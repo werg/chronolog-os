@@ -34,9 +34,12 @@ export function validateWasiAbi(bytes, allow = []) {
   }
 }
 
+/** @param {string | Uint8Array} bytes */
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+/** @param {unknown} value */
 const json = value => Buffer.from(JSON.stringify(value, null, 2) + '\n')
 
+/** @param {string} dir @returns {Record<string, Buffer<ArrayBuffer>>} */
 function filesUnder(dir, prefix = '') {
   if (!lstatSync(dir).isDirectory()) throw new Error('Expected directory: ' + dir)
   const files = Object.create(null)
@@ -53,12 +56,13 @@ function filesUnder(dir, prefix = '') {
 
 /**
  * @typedef {object} WasiPackageFilesOptions
- * @property {any} [name]
- * @property {any} [version]
- * @property {any} [recipe]
- * @property {any[]} [allow]
- * @property {Record<string, any>} [libFiles]
+ * @property {string} [name]
+ * @property {string} [version]
+ * @property {string} [recipe]
+ * @property {readonly string[]} [allow]
+ * @property {Record<string, Uint8Array>} [libFiles]
  */
+/** @param {Buffer<ArrayBuffer>} bytes @returns {Promise<Record<string, Buffer<ArrayBuffer>>>} */
 export async function wasiPackageFiles(bytes, /** @type {WasiPackageFilesOptions} */ { name, version, recipe, allow = [], libFiles = {} }) {
   if (typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u.test(name) ||
       typeof version !== 'string' || !version || typeof recipe !== 'string' || !recipe) {
@@ -66,14 +70,16 @@ export async function wasiPackageFiles(bytes, /** @type {WasiPackageFilesOptions
   }
   validateWasiAbi(bytes, allow)
   const entry = `bin/${name}.wasm`
+  /** @type {Record<string, Buffer<ArrayBuffer>>} */
   const files = { [entry]: bytes }
   // Use the canonical CAS chunking and tree encoders, without persisting a second copy.
   /** @type {any} only `put` is read: it hashes and keeps nothing */
   const cas = { put: computeCasHash }
+  /** @type {{ bin: Record<string, string>, libRoot?: string }} */
   const tool = { bin: { [name]: entry } }
   if (Object.keys(libFiles).length) {
     tool.libRoot = (await putTreeDag(cas, libFiles)).ref
-    for (const [path, data] of Object.entries(libFiles)) files['lib/' + path] = data
+    for (const [path, data] of Object.entries(libFiles)) files['lib/' + path] = Buffer.from(data)
   }
   const { manifest } = await putPackageDag(cas, {
     name, version, runtime: abi, files: { [entry]: bytes }, wasm: { entry, abi }, tool,
@@ -94,7 +100,7 @@ if (import.meta.main) {
   if (values.verify) {
     if (positionals.length || values.emit) throw new Error('Use --verify DIR alone with any required --allow flags')
     const actual = filesUnder(values.verify)
-    const { name, version, recipe } = JSON.parse(actual['drv.json'])
+    const { name, version, recipe } = JSON.parse(String(actual['drv.json']))
     const libFiles = Object.fromEntries(Object.entries(actual).filter(([path]) => path.startsWith('lib/'))
       .map(([path, bytes]) => [path.slice(4), bytes]))
     const expected = await wasiPackageFiles(actual[`bin/${name}.wasm`], { name, version, recipe, allow: values.allow, libFiles })

@@ -21,7 +21,7 @@ const stubbed = source
   .replace("from './accounts.mjs'", `from '${accountsHref}'`)
 const { default: vm, signerPrincipal } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
 
-const machine = { format: 'chronolog-machine/v1', snapshot: 'cas:sha256-' + '1'.repeat(64), ramRoot: 'cas:sha256-' + '2'.repeat(64) }
+const machine = /** @type {any} only the roots, which is what the reducer reads */ ({ format: 'chronolog-machine/v1', snapshot: 'cas:sha256-' + '1'.repeat(64), ramRoot: 'cas:sha256-' + '2'.repeat(64) })
 const owner = 'a'.repeat(64)
 const stranger = 'b'.repeat(64)
 const ctxOf = config => ({ config, topic: () => ({}) })
@@ -92,7 +92,7 @@ test('vm topic: with owners, only an owner (by key or account) may write', () =>
   assert.equal(vm.reduce(state, tx(stranger), ctxOf(vmTopicConfig('cas:sha256-' + '3'.repeat(64)))).ok, true)
   assert.equal(vm.reduce(state, tx(owner), ctxOf({ derive: config.derive, owners: 'everyone' })).code, 'vm:not_owner')
   assert.throws(() => vmTopicConfig('d', { owners: [{ key: 'nothex' }] }), /VM_OWNERS_INVALID/u)
-  assert.throws(() => vmTopicConfig('d', { owners: [{ account: 'a', key: owner }] }), /VM_OWNERS_INVALID/u)
+  assert.throws(() => vmTopicConfig('d', { owners: [/** @type {any} refused */ ({ account: 'a', key: owner })] }), /VM_OWNERS_INVALID/u)
 })
 
 test('vm topic: an unbound state (no initial state) refuses every command', () => {
@@ -185,7 +185,7 @@ test('vm topic: a run signs only itself: what it wrote applies as derived applie
   assert.equal(vm.query(known, { query: 'result', operationId: 'o2' }, { results: () => [kept] }).factId, 'f')
   assert.deepEqual(vm.query(known, null, { results: () => null }).results, [])
   const derive = globalThis.__vmTopicStubs.derive
-  globalThis.__vmTopicStubs.derive = req => ({ ...derive(req), commands: [{ command: 'writeFile', arguments: { path: '/a', text: 'x' } }], writes: { db: [{ command: 'exec', arguments: { sql: 'x' } }] } })
+  globalThis.__vmTopicStubs.derive = req => /** @type {any} derives commands the stub's type never does */ ({ ...derive(req), commands: [{ command: 'writeFile', arguments: { path: '/a', text: 'x' } }], writes: { db: [{ command: 'exec', arguments: { sql: 'x' } }] } })
   try {
     const self = { topic: 'vm/dev', input: { command: 'run' } }
     const wrote = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op3', updates: [self], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'] } }), ctx)

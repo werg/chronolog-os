@@ -51,7 +51,7 @@ const normalized = {
   KBUILD_BUILD_HOST: 'chronolog', KBUILD_BUILD_VERSION: '1', LC_ALL: 'C', TZ: 'UTC',
 }
 /** @type {Record<string, string>} */
-const env = { ...normalized, PATH: process.env.PATH, TMPDIR: work, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+const env = { ...normalized, PATH: /** @type {string} an unset PATH is left unset */ (process.env.PATH), TMPDIR: work, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
 function run(command, args, log) {
   const result = spawnSync(command, args, { env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 })
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`

@@ -14,9 +14,16 @@
 import { base64Decode, base64Encode, utf8Encode, writeAt } from './bytes.mjs'
 import { decodeP9Message, encodeP9Message, P9_ERRNO, P9_QID_TYPE, P9_TYPE } from './ninep.mjs'
 import { CONTROL_FILES, isControlPath, LogPort } from './log-port.mjs'
+/** @import { Drive, DriveEntry, VfsCommand } from './drive.mjs' */
+/** @import { DecodedP9Message, DirEntry, Qid } from './ninep.mjs' */
+/** @import { OsAccount } from '../../../wasm-os/src/shapes.mjs' */
 
 export const DEVICE_STATE_FORMAT = 'chronolog-machine-9p-state/v1'
 
+/**
+ * @param {string} base
+ * @param {string} name
+ */
 function joinPath(base, name) {
   if (name === '' || name === '.') return base
   if (name === '..') {
@@ -27,12 +34,14 @@ function joinPath(base, name) {
   return base === '/' ? `/${name}` : `${base}/${name}`
 }
 
+/** @param {string} path */
 function parentDir(path) {
   if (path === '/') return '/'
   const idx = path.lastIndexOf('/')
   return idx <= 0 ? '/' : path.slice(0, idx)
 }
 
+/** @param {Pick<DriveEntry, 'kind' | 'version' | 'ino'>} entry */
 function qidOf(entry) {
   return {
     type: entry.kind === 'dir' ? P9_QID_TYPE.DIR : entry.kind === 'symlink' ? P9_QID_TYPE.SYMLINK : P9_QID_TYPE.FILE,
@@ -50,6 +59,8 @@ export const SHARED_GID = 1000
  * that reports owners uses this rule. `/home/<user>` and everything under it
  * is that user's, `/home` and a home nobody has are root's, all under their stored modes, so Linux
  * itself refuses a write into someone else's home. Everything else is root's and open to every user.
+ * @param {string} path
+ * @param {{ get: (user: string) => number | undefined }} homes
  */
 export function driveOwner(path, homes) {
   if (path === '/home') return { uid: 0, gid: 0, strict: true }
@@ -65,10 +76,14 @@ export function driveOwner(path, homes) {
  * A machine user's passwd line (`/etc/passwd` for the one a command runs as, `chronolog nscd` for the
  * rest). The GECOS field stays empty: every user can read these lines, and a principal there would
  * tie each Linux user to its Chronolog account.
+ * @param {Pick<MachineUser, 'user' | 'uid'>} u
  */
 export function passwdLine(u) {
   return `${u.user}:x:${u.uid}:${SHARED_GID}::/home/${u.user}:/bin/bash\n`
 }
+
+/** @typedef {OsAccount & { principal: string }} MachineUser */
+/** @typedef {{ names: Record<string, string | null>, uids: Record<string, string | null> }} UserReads a looked-up name or uid -> its passwd line, or null */
 
 /**
  * The machine's users (`[{ principal, user, uid }]`) as one command looks them up: by name (a home's
@@ -77,18 +92,22 @@ export function passwdLine(u) {
  * it looked up, never on the rest: someone else taking a user leaves its claim valid.
  */
 export class UserTable {
+  /** @param {readonly MachineUser[]} [users] */
   constructor(users = []) {
     this.byNameMap = new Map(users.map(u => [u.user, u]))
     this.byUidMap = new Map(users.map(u => [String(u.uid), u]))
+    /** @type {UserReads} */
     this.reads = { names: {}, uids: {} }
   }
 
+  /** @param {string} name */
   byName(name) {
     const u = this.byNameMap.get(name)
     this.reads.names[name] = u === undefined ? null : passwdLine(u)
     return u
   }
 
+  /** @param {number | string} uid */
   byUid(uid) {
     const u = this.byUidMap.get(String(uid))
     this.reads.uids[String(uid)] = u === undefined ? null : passwdLine(u)
@@ -96,18 +115,23 @@ export class UserTable {
   }
 }
 
-/** Whether `users` gives every lookup in `reads` (a `UserTable`'s) what it found. */
+/**
+ * Whether `users` gives every lookup in `reads` (a `UserTable`'s) what it found.
+ * @param {unknown} users the replica's `MachineUser[]`
+ * @param {unknown} reads a claim's `UserReads`, as signed
+ */
 export function userReadsHold(users, reads) {
   if (reads === undefined) return true
-  if (!reads || typeof reads !== 'object' || !reads.names || !reads.uids) return false
+  const claimed = /** @type {Partial<UserReads> | null} */ (reads)
+  if (!claimed || typeof claimed !== 'object' || !claimed.names || !claimed.uids) return false
   const t = new UserTable(Array.isArray(users) ? users : [])
-  for (const [name, line] of Object.entries(reads.names)) if ((t.byName(name) === undefined ? null : passwdLine(t.byName(name))) !== line) return false
-  for (const [uid, line] of Object.entries(reads.uids)) if ((t.byUid(uid) === undefined ? null : passwdLine(t.byUid(uid))) !== line) return false
+  for (const [name, line] of Object.entries(claimed.names)) if ((t.byName(name) === undefined ? null : passwdLine(/** @type {MachineUser} */ (t.byName(name)))) !== line) return false
+  for (const [uid, line] of Object.entries(claimed.uids)) if ((t.byUid(uid) === undefined ? null : passwdLine(/** @type {MachineUser} */ (t.byUid(uid)))) !== line) return false
   return true
 }
 
 /** Every account may read and write every drive file outside the homes (see the live bridge's `guestMode`). */
-export function guestMode(kind, mode, writable) {
+export function guestMode(/** @type {DriveEntry['kind']} */ kind, /** @type {number} */ mode, /** @type {boolean} */ writable) {
   if (!writable) return mode
   if (kind === 'dir') return mode | 0o777
   if (kind === 'symlink') return mode
@@ -115,7 +139,7 @@ export function guestMode(kind, mode, writable) {
 }
 
 /** ISO-8601 UTC for `ms` (`Date` is not available in the sandbox). */
-export function isoUtc(ms) {
+export function isoUtc(/** @type {number} */ ms) {
   const days = Math.floor(ms / 86_400_000)
   const rem = ms - days * 86_400_000
   // civil-from-days (Howard Hinnant)
@@ -128,7 +152,7 @@ export function isoUtc(ms) {
   const d = doy - Math.floor((153 * mp + 2) / 5) + 1
   const m = mp < 10 ? mp + 3 : mp - 9
   const y = yoe + era * 400 + (m <= 2 ? 1 : 0)
-  const p2 = n => String(n).padStart(2, '0')
+  const p2 = (/** @type {number} */ n) => String(n).padStart(2, '0')
   const h = Math.floor(rem / 3_600_000)
   const mi = Math.floor((rem % 3_600_000) / 60_000)
   const sec = Math.floor((rem % 60_000) / 1000)
@@ -150,25 +174,54 @@ const SYNTH_DIRS = new Map(/** @type {[string, { ino: bigint, children: string[]
 ]))
 const USER_FILE_INO = 0x7100_0000_0000_0000n
 const CONTROL_INO = 0x7200_0000_0000_0000n
-const controlIno = path => CONTROL_INO + BigInt([...path].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7))
-const isSynth = p => p === SYNTH_DIR || p.startsWith(SYNTH_DIR + '/')
+const controlIno = (/** @type {string} */ path) => CONTROL_INO + BigInt([...path].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7))
+const isSynth = (/** @type {string} */ p) => p === SYNTH_DIR || p.startsWith(SYNTH_DIR + '/')
+
+/**
+ * A fid's conversation on a control file: the request written so far, then its answer.
+ * @typedef {{ request: Uint8Array, answer: Uint8Array | null, base: number }} Conversation
+ */
+/** @typedef {{ path: string, open: boolean, orphanId?: number, ctl?: Conversation, dirCache?: { gen: number, path: string, children: [string, DriveEntry][] } }} Fid */
+/** @typedef {{ bytes: Uint8Array, mode: number, ino: bigint, version: number, refCount: number }} Orphan an open file that was unlinked */
+/** @typedef {{ lockType: number, procId: number, clientId: string }} Lock */
+/**
+ * A file, directory or symlink the command wrote, not yet applied to the drive.
+ * @typedef {{ kind: DriveEntry['kind'], ino: bigint, version: number, mode: number, bytes?: Uint8Array, target?: string, updatedAtMs: number }} Staged
+ */
+/**
+ * The device state a command leaves for the next, as JSON (bytes are base64, inodes decimal).
+ * @typedef {object} NineDeviceState
+ * @property {string} format `DEVICE_STATE_FORMAT`
+ * @property {{ fid: number, path: string, open: boolean, orphanId?: number, ctl?: { request: string, answer: string | null, base?: number } }[]} fids
+ * @property {{ id: number, bytes: string, mode: number, ino: string, version: number, refCount: number }[]} orphans
+ * @property {[string, Lock][]} locks
+ * @property {string} nextSynthIno
+ * @property {number} nextOrphanId
+ */
 
 export class NinePServer {
   /**
    * `users`: the machine's users (`[{ principal, user, uid }]`), looked up through a `UserTable`.
    * `log`: the command's way to the log (a `LogPort`; by default one with no log).
    */
-  constructor(/** @type {{ drive?: any, timeMs?: any, state?: any, users?: any[], log?: any }} */ { drive, timeMs, state = null, users = [], log = null }) {
+  constructor(/** @type {{ drive: Drive, timeMs: number, state?: NineDeviceState | null, users?: readonly MachineUser[], log?: LogPort | null }} */ { drive, timeMs, state = null, users = [], log = null }) {
     this.drive = drive
     this.log = log ?? new LogPort({ digest: s => s })
     this.users = new UserTable(users)
-    this.homes = { get: name => this.users.byName(name)?.uid }
+    this.homes = { get: (/** @type {string} */ name) => this.users.byName(name)?.uid }
     this.timeMs = timeMs
+    /** @type {Map<number, Fid>} */
     this.fids = new Map()
+    /** @type {Map<number, Orphan>} */
     this.orphans = new Map()
+    /** @type {Map<string, Lock>} by path, or `orphan:<id>` */
     this.locks = new Map()
-    this.overlay = new Map() // path -> { kind, ino, version, mode, bytes?, target?, updatedAtMs }
+    /** @type {Map<string, Staged>} by path */
+    this.overlay = new Map()
+    /** @type {Set<string>} */
     this.deleted = new Set()
+    /** @type {unknown} the failure last answered as EIO */
+    this.lastError = undefined
     this.nextSynthIno = 1_000_000n
     this.nextOrphanId = 1
     this.#mutGen = 0
@@ -179,10 +232,13 @@ export class NinePServer {
   }
 
   #mutGen = 0
-  #readCache = null
+  /** @type {Map<string, Uint8Array>} */
+  #readCache
   #readCacheBytes = 0
-  #synthUserCache = null
+  /** @type {Map<number, Uint8Array>} by uid */
+  #synthUserCache
 
+  /** @returns {NineDeviceState} */
   exportState() {
     return {
       format: DEVICE_STATE_FORMAT,
@@ -198,6 +254,7 @@ export class NinePServer {
     }
   }
 
+  /** @param {NineDeviceState} s */
   restoreState(s) {
     if (!s || s.format !== DEVICE_STATE_FORMAT) throw new Error('MACHINE_9P_STATE_INVALID')
     this.fids = new Map(s.fids.map(f => [f.fid, {
@@ -211,6 +268,7 @@ export class NinePServer {
     this.nextOrphanId = s.nextOrphanId
   }
 
+  /** @type {Uint8Array | null} */
   #utcBytes = null
   #utcPayload() {
     if (this.#utcBytes === null) {
@@ -221,7 +279,7 @@ export class NinePServer {
   }
 
   /** A synthetic file's bytes; null for a directory or nothing. */
-  #synthBytes(path) {
+  #synthBytes(/** @type {string} */ path) {
     if (path === SYNTH_UTC) return this.#utcPayload()
     const user = this.#synthUser(path)
     if (user === undefined) return null
@@ -233,12 +291,16 @@ export class NinePServer {
     return cached
   }
 
-  #synthUser(path) {
+  #synthUser(/** @type {string} */ path) {
     const m = /^\/chronolog\/users\/(name|uid)\/([^/]+)$/u.exec(path)
     if (m === null) return undefined
     return m[1] === 'name' ? this.users.byName(m[2]) : /^\d{1,10}$/u.test(m[2]) ? this.users.byUid(m[2]) : undefined
   }
 
+  /**
+   * @param {string} path
+   * @returns {DriveEntry | null}
+   */
   #statSynth(path) {
     const dir = SYNTH_DIRS.get(path)
     if (dir !== undefined) return { kind: 'dir', ino: dir.ino, version: 1, mode: 0o555, size: 0, updatedAtMs: this.timeMs }
@@ -257,6 +319,10 @@ export class NinePServer {
     return null
   }
 
+  /**
+   * @param {string} path
+   * @returns {DriveEntry | null}
+   */
   #stat(path) {
     if (isSynth(path)) return this.#statSynth(path)
     const o = this.overlay.get(path)
@@ -271,6 +337,10 @@ export class NinePServer {
     return entry
   }
 
+  /**
+   * @param {string} path
+   * @param {DriveEntry} st
+   */
   #committedBytes(path, st) {
     const size = Number(st.size ?? 0)
     if (size === 0) return new Uint8Array(0)
@@ -288,11 +358,16 @@ export class NinePServer {
     return bytes
   }
 
+  /**
+   * @param {string} path
+   * @returns {Staged}
+   */
   #stage(path) {
     const cur = this.overlay.get(path)
     if (cur !== undefined) return cur
     const st = this.deleted.has(path) ? null : this.drive.stat(path)
     const bytes = st && st.kind === 'file' ? this.#committedBytes(path, st).slice() : new Uint8Array(0)
+    /** @type {Staged} */
     const entry = { kind: 'file', ino: st ? BigInt(st.ino) : this.nextSynthIno++, version: Number(st?.version ?? 1), mode: st?.mode ?? 0o644, bytes, updatedAtMs: this.timeMs }
     this.overlay.set(path, entry)
     this.deleted.delete(path)
@@ -303,6 +378,7 @@ export class NinePServer {
   /** Apply the overlay to the drive as vfs commands (deletes, dirs, symlinks, files). Null or a rejection code. */
   flush() {
     if (this.deleted.size === 0 && this.overlay.size === 0) return null
+    /** @type {VfsCommand[]} */
     const cmds = []
     for (const path of [...this.deleted].sort((a, b) => b.length - a.length)) {
       if (this.overlay.has(path)) continue
@@ -310,7 +386,7 @@ export class NinePServer {
       cmds.push({ command: 'delete', arguments: { path } })
     }
     const entries = [...this.overlay.entries()]
-    const byPath = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+    const byPath = (/** @type {[string, Staged]} */ a, /** @type {[string, Staged]} */ b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
     for (const [path, e] of entries.filter(([, e]) => e.kind === 'dir').sort((a, b) => a[0].length - b[0].length || byPath(a, b))) {
       cmds.push({ command: 'mkdir', arguments: { path, mode: e.mode ?? 0o755 } })
     }
@@ -332,20 +408,24 @@ export class NinePServer {
     return null
   }
 
-  /** One request frame in, one reply frame out. A failure is the guest's EIO, never a dead device. */
+  /**
+   * One request frame in, one reply frame out. A failure is the guest's EIO, never a dead device.
+   * @param {Uint8Array} reqBytes
+   */
   handleFrame(reqBytes) {
     const req = decodeP9Message(reqBytes)
     try {
       return this.#handle(req)
     } catch (e) {
-      if (e && e.name === 'MissingDependencyError') throw e
+      if (e && /** @type {{ name?: unknown }} */ (e).name === 'MissingDependencyError') throw e
       this.lastError = e
       return encodeP9Message({ type: P9_TYPE.Rlerror, tag: req.tag, ecode: P9_ERRNO.EIO })
     }
   }
 
+  /** @param {DecodedP9Message} req */
   #handle(req) {
-    const err = ecode => encodeP9Message({ type: P9_TYPE.Rlerror, tag: req.tag, ecode })
+    const err = (/** @type {number} */ ecode) => encodeP9Message({ type: P9_TYPE.Rlerror, tag: req.tag, ecode })
     switch (req.type) {
       case P9_TYPE.Tversion:
         return encodeP9Message({ type: P9_TYPE.Rversion, tag: req.tag, msize: Math.min(req.msize, 65536), version: '9P2000.L' })
@@ -369,6 +449,7 @@ export class NinePServer {
           return encodeP9Message({ type: P9_TYPE.Rwalk, tag: req.tag, qids: [] })
         }
         let cur = base.path
+        /** @type {Qid[]} */
         const qids = []
         for (let i = 0; i < req.wnames.length; i++) {
           const next = joinPath(cur, req.wnames[i])
@@ -398,6 +479,7 @@ export class NinePServer {
         if ((req.flags & 0o1000) !== 0 && st.kind === 'file' && !isSynth(f.path)) {
           // O_TRUNC: the old content is never read, so it is no input
           const cur = this.overlay.get(f.path)
+          /** @type {Staged} */
           const staged = cur ?? { kind: 'file', ino: BigInt(st.ino), version: Number(st.version ?? 1), mode: st.mode ?? 0o644, bytes: new Uint8Array(0), updatedAtMs: this.timeMs }
           staged.bytes = new Uint8Array(0)
           staged.version += 1
@@ -414,6 +496,7 @@ export class NinePServer {
         if (!dir) return err(P9_ERRNO.ENOENT)
         const target = joinPath(dir.path, req.name)
         if (isSynth(target)) return err(P9_ERRNO.EROFS)
+        /** @type {Staged} */
         const entry = { kind: 'file', ino: this.nextSynthIno++, version: 1, mode: (req.mode ?? 0o644) & 0o7777, bytes: new Uint8Array(0), updatedAtMs: this.timeMs }
         this.overlay.set(target, entry)
         this.deleted.delete(target)
@@ -426,7 +509,7 @@ export class NinePServer {
         const f = this.fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
         const offset = Number(req.offset)
-        const slice = bytes => bytes.subarray(Math.min(offset, bytes.byteLength), Math.min(offset + req.count, bytes.byteLength))
+        const slice = (/** @type {Uint8Array} */ bytes) => bytes.subarray(Math.min(offset, bytes.byteLength), Math.min(offset + req.count, bytes.byteLength))
         if (f.orphanId !== undefined) {
           const o = this.orphans.get(f.orphanId)
           if (!o) return err(P9_ERRNO.ENOENT)
@@ -488,7 +571,7 @@ export class NinePServer {
         }
         if (isSynth(f.path)) return err(P9_ERRNO.EROFS)
         const staged = this.#stage(f.path)
-        staged.bytes = writeAt(staged.bytes, offset, req.data)
+        staged.bytes = writeAt(/** @type {Uint8Array} a file's */ (staged.bytes), offset, req.data)
         staged.version += 1
         staged.updatedAtMs = this.timeMs
         return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
@@ -547,7 +630,8 @@ export class NinePServer {
           const staged = this.#stage(f.path)
           if ((req.valid & 0x08) !== 0) {
             const next = new Uint8Array(Number(req.size))
-            next.set(staged.bytes.subarray(0, Math.min(next.byteLength, staged.bytes.byteLength)), 0)
+            const bytes = /** @type {Uint8Array} a file's */ (staged.bytes)
+            next.set(bytes.subarray(0, Math.min(next.byteLength, bytes.byteLength)), 0)
             staged.bytes = next
           }
           if ((req.valid & 0x01) !== 0) staged.mode = req.mode & 0o7777
@@ -585,9 +669,10 @@ export class NinePServer {
         if (f.dirCache && f.dirCache.gen === this.#mutGen && f.dirCache.path === f.path) {
           children = f.dirCache.children
         } else {
+          /** @type {Map<string, DriveEntry>} */
           const byName = new Map()
           if (isSynth(f.path)) {
-            for (const name of SYNTH_DIRS.get(f.path)?.children ?? []) byName.set(name, this.#statSynth(joinPath(f.path, name)))
+            for (const name of SYNTH_DIRS.get(f.path)?.children ?? []) byName.set(name, /** @type {DriveEntry} every listed child exists */ (this.#statSynth(joinPath(f.path, name))))
           } else {
             const dirGone = this.deleted.has(f.path) && !this.overlay.has(f.path)
             if (!dirGone) {
@@ -599,11 +684,12 @@ export class NinePServer {
             for (const [p, o] of this.overlay.entries()) {
               if (p !== '/' && parentDir(p) === f.path) byName.set(p.slice(p.lastIndexOf('/') + 1), { kind: o.kind, ino: o.ino, version: o.version })
             }
-            if (f.path === '/') byName.set('chronolog', this.#statSynth(SYNTH_DIR))
+            if (f.path === '/') byName.set('chronolog', /** @type {DriveEntry} a `SYNTH_DIRS` key */ (this.#statSynth(SYNTH_DIR)))
           }
           children = [...byName.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           f.dirCache = { gen: this.#mutGen, path: f.path, children }
         }
+        /** @type {DirEntry[]} */
         const entries = []
         let used = 0
         for (let i = Number(req.offset); i < children.length; i++) {
@@ -657,6 +743,7 @@ export class NinePServer {
         if (!dir) return err(P9_ERRNO.ENOENT)
         const target = joinPath(dir.path, req.name)
         if (isSynth(target)) return err(P9_ERRNO.EROFS)
+        /** @type {Staged} */
         const entry = { kind: 'dir', ino: this.nextSynthIno++, version: 1, mode: (req.mode ?? 0o755) & 0o7777, updatedAtMs: this.timeMs }
         this.overlay.set(target, entry)
         this.deleted.delete(target)
@@ -669,6 +756,7 @@ export class NinePServer {
         if (!dir) return err(P9_ERRNO.ENOENT)
         const target = joinPath(dir.path, req.name)
         if (isSynth(target)) return err(P9_ERRNO.EROFS)
+        /** @type {Staged} */
         const entry = { kind: 'symlink', ino: this.nextSynthIno++, version: 1, mode: 0o777, target: req.symtgt, updatedAtMs: this.timeMs }
         this.overlay.set(target, entry)
         this.deleted.delete(target)
@@ -682,7 +770,9 @@ export class NinePServer {
         if (!dir || !src) return err(P9_ERRNO.ENOENT)
         const dst = joinPath(dir.path, req.name)
         if (isSynth(dst)) return err(P9_ERRNO.EROFS)
+        /** @type {Uint8Array} */
         let bytes
+        /** @type {number} */
         let mode
         if (src.orphanId !== undefined) {
           const o = this.orphans.get(src.orphanId)

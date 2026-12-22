@@ -32,6 +32,7 @@ import { installStarterPackages, readStarterPackageBytes } from '../packages/was
 import { createAutoJetRegistry, enableAutoJets } from '../packages/wasm-os/src/jets.mjs'
 import { ContentAddressedStore, computeBlobDagHash, computeCasHash, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 /** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
 function buildShoutWasm() {
@@ -250,7 +251,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     console.log(`# wasm-native git clone+edit+commit+push: ${gitCloneMs} ms`)
     assert.equal(rGitClone.result?.exitCode, 0, rGitClone.result?.stderr)
     assert.match(rGitClone.result.stdout, /hello from wasm-native git/u)
-    const sha2 = rGitClone.result.stdout.trim().split('\n').at(-1)
+    const sha2 = present(rGitClone.result.stdout.trim().split('\n').at(-1))
     assert.match(sha2, /^[0-9a-f]{40}$/u)
     assert.notEqual(sha2, sha1)
     assert.equal((await submitter.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
@@ -412,20 +413,22 @@ echo "$XARGS_OUT"
       attest: 'deferred',
       wait: false,
     })
+    assert.ok(q1.operation)
     const q2 = await runOnOs(submitter, {
       name: 'dev',
       cmd: 'printf "fast-path-2" > /mnt/notes/fast2.txt && cat /mnt/notes/fast2.txt',
       attest: 'deferred',
       wait: false,
     })
+    assert.ok(q2.operation)
     const enqueueMs = performance.now() - tEnqueue
     console.log(`# shared-machine fast path enqueue (2 concurrent commands, attest: 'deferred'): ${enqueueMs.toFixed(1)} ms`)
     assert.equal(q1.queued, true)
     assert.equal(q2.queued, true)
     // The intents fold here once the service has them back; nobody waits for finality
     await submitter.sync()
-    assert.equal((await q1.operation.materialized()).outcome, 'accepted')
-    assert.equal((await q2.operation.materialized()).outcome, 'accepted')
+    assert.equal((await present(q1.operation.materialized)()).outcome, 'accepted')
+    assert.equal((await present(q2.operation.materialized)()).outcome, 'accepted')
     // Trusting replica converges with ZERO local Wasm execution!
     await truster.caughtUp()
     assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast1.txt', encoding: 'utf8' } }))?.text, 'fast-path-1')
@@ -478,7 +481,7 @@ test('a reopened session reuses the shell its store already holds and stores onl
 
   // An interrupted earlier store left the shell incomplete: the missing chunk is stored again.
   const keys = await store.keys()
-  await store.delete(keys.find(key => key.endsWith('/' + nodes[3])))
+  await store.delete(present(keys.find(key => key.endsWith('/' + nodes[3]))))
   const third = await reopen()
   await assert.doesNotReject(createOs(third, { name: 'c', packages: {} }), 'a shell missing a chunk is stored again')
   assert.ok(store.shellWrites >= 1, 'a shell missing a chunk is stored again')

@@ -32,7 +32,7 @@ export const readTar = tar => readTarEntries(tar, 'CLANG_IMAGE')
  * The toolchain's files in `archive` (bytes), checked: the archive against `sha256`, then each file
  * below `index.dir` against `index.files`. Returns Map(path below the dir → bytes).
  */
-export function unpackClangImage(archive, /** @type {{ index?: any, sha256?: any }} */ { index, sha256: expected }) {
+export function unpackClangImage(archive, /** @type {{ index?: any, sha256?: string | null }} */ { index, sha256: expected }) {
   if (typeof expected !== 'string' || !HEX64.test(expected)) fail('CLANG_IMAGE_ARCHIVE_UNPINNED')
   if (sha256(archive) !== expected) fail('CLANG_IMAGE_ARCHIVE_DIGEST_MISMATCH')
   if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(index.dir) || !index.files || typeof index.files !== 'object') {

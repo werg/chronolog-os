@@ -280,7 +280,7 @@ const inner = [
   '  aarch64-linux-gnu-objdump -d --no-show-raw-insn "$d/prog" > "$d/prog.dis"',
   '  qemu-aarch64 -cpu neoverse-n1 -one-insn-per-tb -d cpu,fpu,nochain -D "$d/prog.log" "$d/prog" > "$d/prog.out"',
   'done',
-  ...(opt.host ? [] : [`chown -R ${process.getuid()}:${process.getgid()} /w`]),
+  ...(opt.host ? [] : [`chown -R ${/** @type {() => number} */ (process.getuid)()}:${/** @type {() => number} */ (process.getgid)()} /w`]),
 ].join('\n')
 if (opt.host) execFileSync('sh', ['-c', inner], { cwd: work, stdio: 'inherit' })
 else execFileSync('docker', ['run', '--rm', '-v', `${work}:/w`, '-w', '/w', IMAGE, 'sh', '-c', inner], { stdio: 'inherit' })

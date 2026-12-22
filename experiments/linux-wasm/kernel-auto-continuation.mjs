@@ -41,14 +41,16 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 let phase = 'offline native metering and Asyncify transform'
 /** @type {{ summary(): any } | undefined} */
 let machine
+// The execute stage, which is all that collects, runs with --expose-gc (checked above).
+const gc = /** @type {() => void} */ (global.gc)
 try {
   const prepared = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'], {
     cacheOnly: options['--child'] === 'execute',
   })
   if (options['--child'] === 'prepare') {
     process.stdout.write('Offline native kernel and user preparation completed.\n')
-    if (process.send) await new Promise((resolve, reject) => {
-      process.send(preparedMessage, error => error ? reject(error) : resolve())
+    if (process.send) await new Promise((/** @type {(value?: unknown) => void} */ resolve, reject) => {
+      process.send?.(preparedMessage, error => error ? reject(error) : resolve())
     })
     process.exit(0)
   }
@@ -65,7 +67,7 @@ try {
     }
     throw new Error('Automatic transition search exceeded its bound')
   }
-  const collect = () => { machine = undefined; global.gc() }
+  const collect = () => { machine = undefined; gc() }
   const snapshotHash = target => hash(target.snapshot())
   const projectionHash = target => hash(stringifyUserProbe(target.guestProjection()))
   const workOf = state => state.host.instructionFuel + state.host.hostFuel
@@ -169,6 +171,7 @@ try {
 
   const targetCut = async (kind, absoluteFuel, inspect, negative, start) => {
     phase = `automatic ${kind} interruption and fresh reconstruction`
+    /** @type {Awaited<ReturnType<typeof fromCheckpoint>> | undefined} */
     let retained = await fromCheckpoint(start)
     machine = retained
     const quantumFuel = absoluteFuel - (start ? Number(start.work) : 0)
@@ -176,7 +179,7 @@ try {
     assert.equal(outcome.status, 'suspended', outcome.error)
     inspect(outcome.stopped, retained)
     const checkpoint = await saveCheckpoint(retained, kind)
-    global.gc()
+    gc()
     finish(retained, [777_779])
     const retainedFinalHash = snapshotHash(retained)
     assert.equal(projectionHash(retained), referenceData.projectionHash)
@@ -189,7 +192,7 @@ try {
       const bytes = await readFile(checkpoint.path, 'utf8')
       assert.throws(() => createAutomaticUserMachine(changed, bytes), /AUTOMATIC_MACHINE_SNAPSHOT_BINDING/)
     }
-    global.gc()
+    gc()
     if (negative) {
       negative(await readFile(checkpoint.path, 'utf8'))
       collect()
@@ -197,12 +200,13 @@ try {
 
     // Run the two executors sequentially. Hash the entire encoded checkpoint,
     // including private stacks and host frames, rather than a guest projection.
+    /** @type {Awaited<ReturnType<typeof fromCheckpoint>> | undefined} */
     let restored = await fromCheckpoint(checkpoint)
     machine = restored
     assert.equal(snapshotHash(restored), checkpoint.hash, 'Fresh construction changed the complete suspended state')
     assert.equal(restored.summary().liveControlBytes, checkpoint.liveControlBytes,
       'Retained and reconstructed control capacity differs after retirement')
-    global.gc()
+    gc()
     finish(restored, [777_779])
     const restoredFinalHash = snapshotHash(restored)
     assert.equal(restoredFinalHash, retainedFinalHash, 'Restored automatic continuation changed complete result bytes')

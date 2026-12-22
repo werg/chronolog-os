@@ -10,6 +10,7 @@ import { MemoryBytesStore, casRef, putBlobDag, seedStandardModules } from '@chro
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { readDriveFile, readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 // A 300-byte line doubled ten times: 307,200 bytes.
@@ -20,9 +21,9 @@ const five = Buffer.concat(Array(17).fill(big))
 
 const hostRange = (app, args) => readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', args)
 async function hostRead(app, path) {
-  const res = await hostRange(app, { path })
+  const res = present(await hostRange(app, { path }))
   assert.equal(typeof res?.base64, 'string', 'a file stored by reference reads on the host')
-  return Buffer.from(res.base64, 'base64')
+  return Buffer.from(present(res.base64), 'base64')
 }
 
 test('shell commands write and read 300 KB and 5 MB files, the same on every replica', async t => {
@@ -59,7 +60,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   // A file put in the drive by reference reads as its bytes, not as an empty file.
   const { hash } = await putBlobDag(app.cas, five, 'public')
   const put = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/byref.txt', casRef: casRef(hash) } } }] })).materialized()
-  assert.equal(put.outcome, 'accepted', put.rejectionCode)
+  assert.equal(put.outcome, 'accepted', put.rejectionCode ?? undefined)
   assert.equal(await sh('wc -c < /mnt/byref.txt && sha256sum /mnt/byref.txt'), `${five.length}\n${sha256(five)}  /mnt/byref.txt\n`)
   assert.deepEqual(await hostRange(app, { path: '/byref.txt', offset: five.length - 300, length: 300, encoding: 'utf8' }),
     { size: five.length, offset: five.length - 300, length: 300, pageRoot: null, ref: casRef(hash), version: 1, text: seed + '\n' },
@@ -73,9 +74,24 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   // when the command only reads and when it also writes, so its result is in the log.
   assert.equal(await sh('cat /mnt/big.txt'), big.toString(), 'a large stdout reads back')
   const teed = await runOnOs(app, { name, cmd: 'cat /mnt/big.txt | tee /mnt/tee.txt' })
+  assert.ok(teed.result)
+  assert.ok(teed.result.stdoutRef)
   assert.equal(teed.ephemeral, false)
   assert.equal(teed.result?.stdout, big.toString(), 'a large stdout reads back')
   assert.match(teed.result.stdoutRef, /^cas:sha256-[0-9a-f]{64}$/u)
+  // A device that does not hold that blob yet says so, and reads it once it arrives: the same
+  // operation, asked again, keeps nothing empty from the first try.
+  const content = app.content
+  let held = false
+  Object.defineProperty(app, 'content', { configurable: true, value: {
+    get: async (id, options) => !held && present(teed.result).stdoutRef === 'cas:sha256-' + id ? null : content.get(id, options),
+    put: (/** @type {Parameters<typeof content.put>} */ ...args) => content.put(...args),
+  } })
+  const late = { name, cmd: 'cat /mnt/big.txt | tee /mnt/tee2.txt', operationId: 'os.late-blob' }
+  await assert.rejects(runOnOs(app, late), { message: 'CAS_MISSING_NODE:' + teed.result.stdoutRef, operationId: 'os.late-blob' })
+  held = true
+  assert.equal((await runOnOs(app, late)).result?.stdout, big.toString())
+  Object.defineProperty(app, 'content', { configurable: true, value: content })
   // The nearest refusal: 5 MB of stdout is past a run's 4 MiB stream ceiling. The command is
   // refused cleanly, never cut short, and the computer keeps working.
   const loud = await runOnOs(app, { name, cmd: 'cat /mnt/five.txt > /mnt/also.txt; cat /mnt/five.txt' })
@@ -116,7 +132,7 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   await app.sync()
   const write = async args => {
     const done = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()
-    assert.equal(done.outcome, 'accepted', done.rejectionCode)
+    assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
   }
   const paged = Buffer.from(big.subarray(0, 150_000))
   await write({ path: '/paged.txt', base64: paged.toString('base64') })
@@ -137,6 +153,15 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   assert.deepEqual(await readDriveFile(app, query, 'vfs', '/byref.txt'), new Uint8Array(five))
   assert.deepEqual(await readDriveFile(app, query, 'vfs', '/empty.txt'), new Uint8Array(0))
   assert.equal(await readDriveFile(app, query, 'vfs', '/missing.txt'), null, 'a missing file is null')
+
+  // A blob this device does not hold yet is an error, not an empty file, and the same cache reads it once it arrives.
+  let arrived = false
+  const late = { content: { get: async () => arrived ? blob : null } }
+  const blobs = new Map()
+  await assert.rejects(readDriveFile(late, query, 'vfs', '/byref.txt', { blobs }), { message: 'CAS_MISSING_NODE:' + casRef(hash) })
+  assert.equal(blobs.size, 0)
+  arrived = true
+  assert.deepEqual(await readDriveFile(late, query, 'vfs', '/byref.txt', { blobs }), new Uint8Array(five))
 
   const stat = await query('vfs', { query: 'stat', arguments: { path: '/paged.txt' } })
   assert.deepEqual(await readDriveFile(app, query, 'vfs', '/paged.txt', { expect: stat }), new Uint8Array(paged))

@@ -29,9 +29,9 @@ test('refresh stays on the owner\'s device and only selected scalar fields enter
   }, host)
   assert.equal(b.headers.get('x-api-key'), 'fresh')
   const encode = value => new TextEncoder().encode(JSON.stringify(value))
-  assert.equal(new TextDecoder().decode(await b.project(encode({ item: { name: 'a', private: 'fresh' }, ok: true }))), '{"item":{"name":"a"},"ok":true}')
+  assert.equal(new TextDecoder().decode(await b.project(encode({ item: { name: 'a', private: 'fresh' }, ok: true }), 200)), '{"item":{"name":"a"},"ok":true}')
   for (const name of ['fresh', { token: 'bad' }]) {
-    await assert.rejects(b.project(encode({ item: { name }, ok: true })), /PROJECTION_DENIED/)
+    await assert.rejects(b.project(encode({ item: { name }, ok: true }), 200), /PROJECTION_DENIED/)
   }
   await assert.rejects(credentialHeaders({ hostname: 'other.example', fields: ['ok'], resolve: () => 't' }, host), /HANDLE_DENIED/)
 })

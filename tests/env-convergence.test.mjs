@@ -2,13 +2,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { bindProcTree, listDueProcs, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { applyEnv, diffEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 test('one signed environment fact, stale diffs, idempotence and multi-topic rollback', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -39,7 +40,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
     seeds: { '/mnt/work/first': 'hello', '/mnt/work/second': 'world' },
     sql: ['CREATE TABLE setup(v TEXT)', "INSERT INTO setup VALUES ('boot')"],
     policy: { maxFuel: 200000000, writes: [], env: { PROJECT: 'dev' } },
-    daemons: { watcher: { descriptorRef, permissions: { deliver: 'writers' },
+    daemons: { watcher: { descriptorRef: present(descriptorRef), permissions: { deliver: 'writers' },
       capabilities: { vfsAllow: ['/mnt/work/'], topicWrites: [], fuelBudget: 50000 } } },
   }, { cas: sourceCas })
   let submits = 0
@@ -63,13 +64,16 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   const watcher = await app.query('procs', { query: 'get', arguments: { pid: 'watcher' } })
   assert.deepEqual(watcher.capabilities, { vfsAllow: ['/mnt/work'], topicWrites: [], fuelBudget: 50000 })
   const changed = structuredClone(lock)
+  assert.ok(changed.daemons)
+  assert.ok(changed.daemons)
+  assert.ok(changed.daemons.watcher.capabilities)
   changed.daemons.watcher.capabilities.vfsAllow = ['/mnt']
   await assert.rejects(diffEnv(app, { lock: changed }), /ENV_DAEMON_CONFLICT/)
   assert.equal((await runOnOs(app, { name: 'dev', cmd: 'echo 1', writes: ['db'] })).code, 'os:write_denied')
-  assert.equal((await run('echo edited > work/first')).result.exitCode, 0)
+  assert.equal(present((await run('echo edited > work/first')).result).exitCode, 0)
   assert.equal((await applyEnv(counted, { lock, sourceCas })).changed, false)
   assert.equal(submits, 1)
-  assert.equal((await run('cat work/first')).result.stdout, 'edited\n')
+  assert.equal(present((await run('cat work/first')).result).stdout, 'edited\n')
   const stale = await app.submit({ updates: before.updates.slice(0, 1) })
   assert.notEqual((await stale.materialized()).outcome, 'accepted')
   const smaller = { ...lock, packages: { jq: lock.packages.jq } }
@@ -77,7 +81,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.deepEqual((await applyEnv(app, { lock: smaller, prune: true })).removed, ['json'])
   assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages), ['jq'])
   assert.equal((await listDueProcs(app))[0].pid, 'watcher')
-  assert.equal((await stepProc(app, { pid: 'watcher', attest: true })).status, 'exited')
+  assert.equal(present((await stepProc(app, { pid: 'watcher', attest: true }))).status, 'exited')
 })
 
 test('verified transfer walks past the single collectSubgraph page and deduplicates aliases', async () => {
@@ -114,8 +118,8 @@ test('environment operations preserve complete mount records and require a signe
   }
   const options = { lock: { ...base, policy: { maxFuel: 42 } }, operationId: 'edit-policy' }
   const { task } = await diffEnv(app, options)
-  assert.equal(task.reads['os/dev'], '7')
-  assert.deepEqual(task.writes, ['os/dev'])
+  assert.equal(present(task).reads['os/dev'], '7')
+  assert.deepEqual(present(task).writes, ['os/dev'])
   await assert.rejects(applyEnv(app, options), /ENV_WRITE_REQUIRED/, 'a preview must never acknowledge installation')
   app.submit = async () => ({ materialized: async () => ({ outcome:'accepted', conflictRecorded:true }) })
   await assert.rejects(applyEnv(app, options), /ENV_APPLY_CONFLICT/, 'a conflict fact must never acknowledge installation')

@@ -66,7 +66,7 @@ export function scanSource(input) {
   const space = lineBreak => { if (lineBreak) gap = '\n'; else if (!gap) gap = ' ' }
   const regexAllowed = () => {
     if (!code) return true
-    const last = code.at(-1)
+    const last = /** @type {string} */ (code.at(-1))
     if (/[\w$]/.test(last)) {
       const word = /[A-Za-z_$][\w$]*$/.exec(code.slice(-24))?.[0]
       return word !== undefined && AFTER_KEYWORD.has(word)
@@ -168,6 +168,7 @@ export async function lockedVersion(lockFile, name) {
 
 /** Concatenates input specs (see registry.mjs): modules, files, aliases, packages, tendrillerPackages, lock. */
 export function mergeInputs(...specs) {
+  /** @type {{ modules: string[], files: string[], aliases: Record<string, string>, packages: string[], tendrillerPackages: string[], locks: string[] }} */
   const merged = { modules: [], files: [], aliases: {}, packages: [], tendrillerPackages: [], locks: [] }
   for (const spec of specs.filter(Boolean)) {
     merged.modules.push(...(spec.modules ?? []))
@@ -216,7 +217,7 @@ export async function sourceInputs(spec, /** @type {{ repo: string, tendriller?:
     if (digests.has(path) || NOT_INPUTS.has(relative(repo, path).split(sep).join('/'))) return
     let bytes
     try { bytes = await readFile(path) } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
       throw Error(`${importer ? `${keyOf(importer)} imports` : 'The registry lists'} ${path}, which does not exist`)
     }
     if (!isJs(path)) { digests.set(path, sha256(bytes)); return }

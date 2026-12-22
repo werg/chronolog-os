@@ -7,6 +7,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { RESULTS_KEPT } from '../packages/wasm-os/src/accounts.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 async function snapshot(app) {
   const os = await app.query('os/dev', null)
@@ -42,7 +43,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd,
       ephemeral: 'never', wait: false, attest })
     await app.sync()
-    return operation.materialized()
+    return present(present(operation).materialized)()
   }
   const setup = await run('setup', [
     'echo pending > /mnt/status',
@@ -63,12 +64,14 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   ].join(' && ')
   for (const attest of /** @type {(boolean | 'deferred')[]} */ ([true, 'deferred'])) {
     const failure = await run('conflict-' + attest, command(1), attest)
+    assert.ok(failure.rejectionCode)
     assert.equal(failure.outcome, 'rejected')
     assert.match(failure.rejectionCode, /^sql:constraint_unique/)
     assert.deepEqual(await snapshot(app), before)
   }
   const rejected = await runOnOs(app, { name: 'dev', writes: ['db'], operationId: 'reported-conflict', cmd: command(1),
     ephemeral: 'never', attest: 'deferred' })
+  assert.ok(rejected.code)
   assert.match(rejected.code, /^sql:constraint_unique/)
   assert.equal(rejected.result, null)
   assert.deepEqual(await snapshot(app), before)

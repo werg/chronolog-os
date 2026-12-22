@@ -16,6 +16,7 @@ import { fixPuzzleMenu } from '../scripts/desktop-apps/puzzle-menu.mjs'
 import { bundlePuzzles } from '../scripts/desktop-apps/puzzle-pack.mjs'
 import { installPuzzleTheme } from '../scripts/desktop-apps/puzzle-theme.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 // The menu as jspage.pl writes it (puzzles 20261129.8291b01)
 const menu = `<form id="gamemenu"><ul>
@@ -88,21 +89,22 @@ const VOID = new Set(['br', 'hr', 'img', 'input', 'link', 'meta'])
 /** @typedef {{ tag: string, attrs: Record<string, string>, text: string, children: Node[] }} Node */
 /** @returns {Node} */
 function parse(/** @type {string} */ markup) {
+  /** @type {Node} */
   const root = { tag: '#root', attrs: {}, text: '', children: [] }
   const stack = [root]
   for (const part of markup.split(/(<[^>]+>)/)) {
     const tag = /^<(\/?)([a-z][a-z0-9]*)((?:\s[^>]*?)?)(\/?)>$/i.exec(part)
-    if (!tag) { stack.at(-1).text += part.trim(); continue }
+    if (!tag) { present(stack.at(-1)).text += part.trim(); continue }
     const [, closing, name, attrs, selfClosing] = tag
     const lower = name.toLowerCase()
     if (closing) {
-      while (stack.length > 1 && stack.pop().tag !== lower);
+      while (stack.length > 1 && present(stack.pop()).tag !== lower);
       continue
     }
     /** @type {Node} */
     const node = { tag: lower, text: '', children: [], attrs: Object.fromEntries([...attrs.matchAll(/([a-z][a-z0-9-]*)(?:=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/gi)]
       .map(([, key, quoted, single, bare]) => [key.toLowerCase(), quoted ?? single ?? bare ?? ''])) }
-    stack.at(-1).children.push(node)
+    present(stack.at(-1)).children.push(node)
     if (!VOID.has(lower) && !selfClosing) stack.push(node)
   }
   return root

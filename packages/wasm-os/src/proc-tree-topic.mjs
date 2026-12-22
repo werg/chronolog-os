@@ -5,38 +5,66 @@ import { noteKernelRuns } from './kernel-runs.mjs'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
 
+/** @typedef {import('./shapes.mjs').ProcRecord} ProcRecord */
+/** @typedef {import('./shapes.mjs').Refusal} Refusal */
+/** @typedef {import('./shapes.mjs').TopicEvent} TopicEvent */
+/** @typedef {import('./shapes.mjs').VfsState} VfsState */
+/** @typedef {{ incarnation: number, sequence: number, digest: string }} WatchCursor what a service process last saw of a topic it watches */
+/** @typedef {{ pid: string, profile: string, digest: string }} JobTemplate a warm process: which launch it stands for, and its exact state */
+/** @typedef {{ id: string, digest: string, requestId: string, incarnation: number }} VirtualEffect a virtual HTTP request a process waits on */
+/** @typedef {VirtualEffect & { status: 'claimed' | 'completed' | 'inherited', author?: string, claimToken?: string, receiptDigest?: string }} VirtualHttpClaim */
 /**
- * The component's reducer as this file uses it: its state, transactions and results are plain JSON
- * (the declaration types them `unknown`).
- * @type {{ reduce(state: any, tx: any, ctx: any): any, query(state: any, query: any, ctx: any): any, describe(): any }}
+ * The tree's state with what this program adds. It is null before the first command.
+ * @typedef {import('./shapes.mjs').ProcTreeState & { watchCursors?: Record<string, WatchCursor>, jobTemplates?: JobTemplate[],
+ *   virtualHttp?: Record<string, VirtualHttpClaim> }} TreeState
  */
-const procTreeComponent = component
-/** @typedef {{ ok: false, code: string }} Refusal */
+/** @typedef {Record<string, unknown> & { action?: string }} ProcCommand a signed command's fields, each checked before use */
+/** @typedef {import('./shapes.mjs').OsTx<ProcCommand>} ProcTx */
+/** @typedef {import('./shapes.mjs').OsContext<{ derive?: { descriptors?: readonly string[] }, capabilities?: unknown } | null>} ProcContext */
+/** @typedef {{ ok: true, state: TreeState, events: TopicEvent[] }} ProcDone */
+/** @typedef {{ ok: true, state: TreeState, events?: readonly TopicEvent[] } | Refusal} ProcOutcome */
+/** @typedef {{ expectedProcess?: unknown, inputAfter?: unknown }} DeliveryGuards */
+
+/**
+ * The component's reducer as this file uses it: the declaration types its state and results `unknown`.
+ * @typedef {{ reduce(state: TreeState | null, tx: ProcTx, ctx: ProcContext): ProcDone | Refusal,
+ *   query(state: TreeState | null, query: unknown, ctx: ProcContext): unknown,
+ *   describe: import('chronolog/reducer').BuiltReducer['describe'] }} ProcTreeComponent
+ */
+const procTreeComponent = /** @type {ProcTreeComponent} */ (/** @type {unknown} */ (component))
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const isRecord = value => value !== null && typeof value === 'object'
 /** @param {string} action @returns {Refusal} */
 const denied = action => ({ ok: false, code: `proc:${action}_denied` })
 const signalNames = new Set(['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGKILL', 'SIGUSR1', 'SIGUSR2', 'SIGTERM', 'SIGWINCH'])
 const hex = /^[a-f0-9]{64}$/u
 const anyObj = { type: 'object', properties: {}, additionalProperties: true }
-const own = (map, key) => map && Object.hasOwn(map, key) ? map[key] : null
+/** @template T @param {Record<string, T> | null | undefined} map @param {string | null | undefined} key @returns {T | null} */
+const own = (map, key) => map && key != null && Object.hasOwn(map, key) ? map[key] : null
+/** @param {{ procs?: Record<string, ProcRecord> } | null | undefined} state @param {unknown} pid */
 const procOf = (state, pid) => typeof pid === 'string' ? own(state?.procs, pid) : null
-const liveProc = proc => proc && proc.status !== 'killed' && proc.status !== 'exited'
+/** @param {ProcRecord | null} proc @returns {proc is ProcRecord} */
+const liveProc = proc => proc !== null && proc.status !== 'killed' && proc.status !== 'exited'
 /** @param {string} code @returns {Refusal} */
 const refuse = code => ({ ok: false, code: 'proc:' + code })
 const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
 // An exec with `writes` also narrows the process's capabilities (topicWrites).
 const SPAWN_WITH_CAPABILITIES = [...SPAWN_FIELDS, 'capabilities']
 
-function watchKey(/** @type {{ pid?: any, subject?: any, prefix?: any }} */ { pid, subject, prefix }) {
+/** @param {Record<string, unknown>} watched */
+function watchKey({ pid, subject, prefix }) {
   if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.length === 0 || value.length > 512)) return null
   return sha256(JSON.stringify([pid, subject, prefix]))
 }
 
+/** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
 function watch(state, tx, ctx) {
   if (!ctx.can('administrator', tx.author)) return refuse('watch_denied')
-  const { pid, incarnation, digest, sequence, subject, prefix } = tx.payload
+  const { pid, digest, subject, prefix } = tx.payload
+  const { incarnation, sequence } = /** @type {{ incarnation: number, sequence: number }} */ (tx.payload) // checked below
   const key = watchKey(tx.payload)
   const proc = procOf(state, pid)
-  if (!key || !hex.test(digest ?? '') || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
+  if (!key || typeof digest !== 'string' || !hex.test(digest) || !Number.isSafeInteger(sequence) || sequence < -1) return refuse('invalid_watch')
   if (!liveProc(proc) || incarnation !== proc.incarnation) return refuse('watch_incarnation_changed')
   const cursors = state.watchCursors ?? {}
   const retained = own(cursors, key)
@@ -46,6 +74,7 @@ function watch(state, tx, ctx) {
   if (previous?.digest === digest) return { ok: true, state }
   const next = { incarnation, sequence: sequence + 1, digest }
   const eventId = sha256(JSON.stringify([key, incarnation, next.sequence, digest]))
+  /** @type {ProcOutcome} */
   const baseline = { ok: true, state: { ...state, driveOutput: null, staged: null } }
   const result = previous ? reduceProc(state, { ...tx, payload: { action: 'deliver', pid, kind: 'message',
     data: JSON.stringify({ type: 'watch', topic: subject, prefix, eventId, sequence: next.sequence }), step: false } }, ctx) : baseline
@@ -58,6 +87,7 @@ const token = /^[a-f0-9]{32}$/u
 const requestId = /^[A-Za-z0-9._-]{1,80}$/u
 const limits = { maxBytes: 32 * 1024, maxNodes: 32768, maxDepth: 32 }
 
+/** @param {ProcRecord | null} proc @returns {VirtualEffect | null} */
 function virtualEffect(proc) {
   if (!liveProc(proc) || proc.frame?.format !== 'chronolog-virtual-http/v1') return null
   const request = proc.frame.request
@@ -68,19 +98,23 @@ function virtualEffect(proc) {
   } catch { return null }
 }
 
+/** @param {import('./shapes.mjs').PermissionRule | undefined} rule @param {ProcRecord} proc @param {ProcTx} tx @param {ProcContext} ctx */
 function permits(rule, proc, tx, ctx) {
   const principal = tx.account || tx.author
   return ctx.can('administrator', tx.author) || rule === 'anyone' ||
     (rule === 'writers' && tx.guest === undefined && ctx.can('writer', tx.author)) ||
     (rule === 'owner' && (proc.owner === principal || proc.ownerKey === tx.author)) ||
-    (Array.isArray(rule?.principals) && (rule.principals.includes(principal) || rule.principals.includes(tx.author)))
+    (typeof rule === 'object' && Array.isArray(rule?.principals) && (rule.principals.includes(principal) || rule.principals.includes(tx.author)))
 }
 
+/** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
 function virtualHttpAction(state, tx, ctx) {
-  const { action, pid, effectId, claimToken, response } = tx.payload
+  const { action, effectId, claimToken } = tx.payload
+  const response = isRecord(tx.payload.response) ? tx.payload.response : null
+  const pid = /** @type {string} */ (tx.payload.pid)
   const proc = procOf(state, pid)
   const effect = virtualEffect(proc)
-  if (!effect || effect.id !== effectId || typeof claimToken !== 'string' || !token.test(claimToken)) return refuse('virtual_http_fenced')
+  if (!proc || !effect || effect.id !== effectId || typeof claimToken !== 'string' || !token.test(claimToken)) return refuse('virtual_http_fenced')
   if (!permits(proc.permissions?.deliver, proc, tx, ctx) || !permits(proc.permissions?.compute, proc, tx, ctx)) return refuse('virtual_http_denied')
   const records = state.virtualHttp ?? {}
   const record = own(records, pid)
@@ -96,7 +130,7 @@ function virtualHttpAction(state, tx, ctx) {
     return refuse('virtual_http_claimed')
   }
   if (response?.type !== 'http_response' || response.id !== effect.requestId || !Number.isSafeInteger(response.status) ||
-      response.status < 100 || response.status > 599 || typeof response.body !== 'string' ||
+      Number(response.status) < 100 || Number(response.status) > 599 || typeof response.body !== 'string' ||
       (response.error !== undefined && typeof response.error !== 'string') ||
       Object.keys(response).some(key => !['type', 'id', 'status', 'body', 'error'].includes(key))) return refuse('virtual_http_invalid_receipt')
   let data
@@ -116,6 +150,7 @@ const TEMPLATE_SEEDS = ['initialCheckpointRoot', 'initialRamRoot', 'initialStdou
 
 // The pinned component's general data-write gate includes admitted guests.
 // A process's explicit 'writers' permission is narrower than data admission.
+/** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @param {boolean} [virtualReceipt] @returns {ProcDone | Refusal} */
 function reduceProc(state, tx, ctx, virtualReceipt = false) {
   const { action, pid, parentPid, step, signal, immediate } = tx.payload
   const rootSpawn = action === 'spawn' && !(typeof parentPid === 'string' && parentPid.length > 0)
@@ -138,8 +173,7 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
     } catch { return refuse('virtual_http_receipt_required') }
   }
   if (!ctx.can('administrator', tx.author) && (tx.guest !== undefined || !ctx.can('writer', tx.author))) {
-    const key = action === 'spawn' ? parentPid : pid
-    const proc = state?.procs && Object.hasOwn(state.procs, key) ? state.procs[key] : null
+    const proc = procOf(state, action === 'spawn' ? parentPid : pid)
     const permissions = proc?.permissions
     if (permissions) {
       if ((action === 'spawn' || action === 'fork') && permissions.fork === 'writers') return denied('fork')
@@ -150,7 +184,7 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
         const principal = tx.account || tx.author
         const allowed = alternate === 'anyone' ||
           (alternate === 'owner' && (principal === proc.owner || tx.author === proc.ownerKey)) ||
-          (Array.isArray(alternate?.principals) && (alternate.principals.includes(principal) || alternate.principals.includes(tx.author)))
+          (typeof alternate === 'object' && Array.isArray(alternate?.principals) && (alternate.principals.includes(principal) || alternate.principals.includes(tx.author)))
         if (!allowed) return denied('resize')
       }
       const steps = action === 'step' || (step === true && (action === 'deliver' || action === 'resize' ||
@@ -162,15 +196,16 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
   if (!result.ok) return result
   let claims = state?.virtualHttp
   let procs = result.state.procs
-  if (templateSpawn && procOf(result.state, pid)) {
-    procs = { ...procs, [pid]: { ...procs[pid], sharedTemplate: true } }
+  const spawned = templateSpawn ? procOf(result.state, pid) : null
+  if (templateSpawn && spawned) {
+    procs = { ...procs, [pid]: { ...spawned, sharedTemplate: true } }
   }
   // A notebook cell run's fact, author and reply digest (kernel-runs.mjs): its provenance is read here
   const target = typeof pid === 'string' ? procOf({ procs }, pid) : null
   const noted = target ? noteKernelRuns(target, tx, tx.payload, sha256) : target
-  if (noted !== target) procs = { ...procs, [pid]: noted }
+  if (noted && noted !== target) procs = { ...procs, [/** @type {string} */ (pid)]: noted }
   if (action === 'fork') {
-    const childPid = result.events?.find(event => event.type === 'proc.forked')?.payload?.childPid
+    const childPid = /** @type {string} */ (result.events?.find(event => event.type === 'proc.forked')?.payload?.childPid)
     const inherited = virtualEffect(procOf(result.state, childPid))
     if (inherited) claims = { ...claims, [childPid]: { ...inherited, status: 'inherited' } }
     const child = procOf(result.state, childPid)
@@ -193,31 +228,47 @@ const templatePrograms = ['python', 'python3', 'sqlite3', 'js', 'ipython', 'pi']
 const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
 // The usable templates a tree keeps, most recently used last.
 const MAX_TEMPLATES = 8
+/** @param {ProcRecord | null} proc */
 function templateDigest(proc) {
   try { return sha256(canonicalJson({ ...proc, children: [] })) }
   catch { return null }
 }
 // A template is usable while its process is live and unchanged since it was taken.
+/** @param {TreeState} tree @param {JobTemplate} entry */
 function usableTemplate(tree, entry) {
   const proc = procOf(tree, entry?.pid)
   return liveProc(proc) && templateDigest(proc) === entry.digest
 }
 
+/**
+ * An OS launch's spawn, as its reducer staged it.
+ * @typedef {object} JobSpawn
+ * @property {string} pid
+ * @property {string} descriptorRef
+ * @property {string[]} argv
+ * @property {Record<string, string>} env
+ * @property {Partial<import('./shapes.mjs').ProcPermissions>} permissions
+ * @property {boolean} runFirstQuantum
+ * @property {import('./shapes.mjs').ProcCapabilities} [capabilities]
+ */
+/** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @param {string} source @param {JobSpawn} input @returns {ProcOutcome} */
 function applyJob(state, tx, ctx, source, input) {
-  const run = (tree, action, args) => reduceProc(tree, { ...tx, payload: { ...args, action } }, ctx)
+  const run = (/** @type {TreeState} */ tree, /** @type {string} */ action, /** @type {object} */ args) => reduceProc(tree, { ...tx, payload: { ...args, action } }, ctx)
   const cold = () => run(state, 'spawn', input)
   if (tx.payload.useTemplate !== true || input.argv?.length !== 1 ||
       input.env?.PYTHONSTARTUP || input.env?.CHRONOLOG_PYTHON_LIBDIRS || input.capabilities || !input.runFirstQuantum ||
       !ctx.config?.derive?.descriptors?.includes(input.descriptorRef)) return cold()
   const exec = tx.updates[tx.updateIndex - 1]
-  const argv = exec?.input?.command?.argv
+  // The source folded and applied this update before: an exec, whose `command` is what to run
+  const execInput = /** @type {{ command?: { argv?: string[], env?: unknown }, pid?: string } | null | undefined} */ (exec?.input)
+  const argv = execInput?.command?.argv
   const prog = argv?.[0]
-  if (exec?.topic !== source || argv?.length !== 1 || exec.input.command.env ||
-      !templatePrograms.includes(prog) || exec.input.pid !== input.pid) return cold()
+  if (exec?.topic !== source || argv?.length !== 1 || prog === undefined || execInput?.command?.env ||
+      !templatePrograms.includes(prog) || execInput?.pid !== input.pid) return cold()
   const isPython = prog === 'python' || prog === 'python3'
   if (isPython && (input.argv[0] !== '/pkg/python3/bin/python3.wasm' || input.env?.PYTHON_BASIC_REPL !== '1')) return cold()
 
-  const drive = ctx.topic(state?.drive ?? 'vfs')
+  const drive = /** @type {VfsState | undefined} */ (ctx.topic(state?.drive ?? 'vfs'))
   // A user site can run arbitrary startup code (.pth, sitecustomize), even
   // with no input. Always let such a launch execute its startup hooks.
   if (input.env?.PYTHONUSERBASE && (input.env.PYTHONUSERBASE !== '/mnt/shared/.venv' ||
@@ -261,8 +312,9 @@ function applyJob(state, tx, ctx, source, input) {
 
 // Capture only the destination and its ancestors, never the drive root. The
 // guest still has to produce exactly this write and VFS still authorizes it.
+/** @param {TreeState} state @param {ProcContext} ctx @param {string} path */
 function fileBasis(state, ctx, path) {
-  const root = ctx.topic(state.drive ?? 'vfs')?.treeRoot
+  const root = /** @type {VfsState | undefined} */ (ctx.topic(state.drive ?? 'vfs'))?.treeRoot
   const entries = []
   for (let p = path; p; p = p.slice(0, p.lastIndexOf('/'))) {
     const raw = root ? prollyGet(root, p) : null
@@ -271,6 +323,7 @@ function fileBasis(state, ctx, path) {
   return sha256(JSON.stringify(entries))
 }
 
+/** @param {ProcOutcome} result @param {JobSpawn} input @param {unknown} path @param {ProcContext} ctx @returns {ProcOutcome} */
 function protectLaunch(result, input, path, ctx) {
   if (!result.ok || path === undefined) return result
   const proc = procOf(result.state, input.pid)
@@ -285,8 +338,15 @@ function protectLaunch(result, input, path, ctx) {
 // One reducer invocation per conversation. Keep the individual metered guest
 // deliveries and check each fresh prompt before passing on the next answer.
 // The drive stays fixed throughout this update, so check the guard once.
+/**
+ * What the guest must do with one answer: wait for more input, or exit; write exactly one file, or none;
+ * and show these lines.
+ * @typedef {{ status: 'stdin' | 'exited', write?: string, lines?: string[], tail?: string }} StepExpectation
+ */
+/** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
 function interact(state, tx, ctx) {
-  const { pid, steps, expectedProcess, inputAfter } = tx.payload
+  const { pid, steps, inputAfter } = tx.payload
+  const expectedProcess = /** @type {Partial<import('./shapes.mjs').ExpectedProcess> | undefined} */ (tx.payload.expectedProcess)
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > 16) return refuse('prompt_changed')
   const before = procOf(state, pid)
   if (!before || expectedProcess?.stateRoot !== before.stateRoot ||
@@ -300,6 +360,7 @@ function interact(state, tx, ctx) {
     if (apply?.topic !== state.drive || apply.input?.command !== 'applyFrom' ||
         apply.input?.arguments?.topic !== tx.updates[tx.updateIndex].topic) return refuse('write_unapplied')
   }
+  /** @type {TopicEvent[]} */
   const events = []
   for (let i = 0; i < steps.length; i++) {
     const { data, expect } = steps[i] ?? {}
@@ -313,6 +374,7 @@ function interact(state, tx, ctx) {
   return { ok: true, state, events }
 }
 
+/** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @param {unknown} pid @param {unknown} data @param {StepExpectation | undefined} expect @param {DeliveryGuards} guards */
 function checkedDelivery(state, tx, ctx, pid, data, expect, guards) {
   const before = procOf(state, pid)
   if (!before || before.status !== 'waiting' || before.waitReason !== 'stdin' ||
@@ -342,6 +404,7 @@ function checkedDelivery(state, tx, ctx, pid, data, expect, guards) {
   return result
 }
 
+/** @template {Partial<ProcRecord> | null} P @param {P} proc @returns {P} */
 function slimProcHistory(proc) {
   if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) return proc
   return {
@@ -358,9 +421,11 @@ function slimProcHistory(proc) {
   }
 }
 
+/** @typedef {Record<string, unknown> & { query?: string, kind?: string, history?: string, pid?: string, arguments?: { history?: string } }} TreeQuery */
+
 export default componentProgram({
   ...component,
-  /** @param {any} state @param {any} tx @param {any} ctx */
+  /** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
   reduce(state, tx, ctx) {
     if (tx.payload.action === 'interact') return interact(state, tx, ctx)
     if (tx.payload.action === 'watch') return watch(state, tx, ctx)
@@ -371,31 +436,34 @@ export default componentProgram({
       // An OS topic's exec: its reducer chose the job build, account environment and budget.
       if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') &&
           (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
-        return protectLaunch(applyJob(next, tx, ctx, source, input), input, tx.payload.protectFile, ctx)
+        const launch = /** @type {JobSpawn} */ (/** @type {unknown} */ (input)) // the OS reducer wrote these fields
+        return protectLaunch(applyJob(next, tx, ctx, source, launch), launch, tx.payload.protectFile, ctx)
       }
       if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
         return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
       }
-      if (command === 'signal' && fieldsMatch(input, ['pid', 'signal']) && signalNames.has(input.signal)) {
+      if (command === 'signal' && fieldsMatch(input, ['pid', 'signal']) && signalNames.has(/** @type {string} */ (input.signal))) {
         return reduceProc(next, { ...tx, payload: { ...input, action: 'signal' } }, ctx)
       }
       return { ok: false, code: 'proc:invalid_staged_write' }
     } })
   },
-  /** @param {any} state @param {any} query @param {any} ctx */
+  /** @param {TreeState | null} state @param {TreeQuery | null} query @param {ProcContext} ctx */
   query(state, query, ctx) {
     if (query?.query === 'watchCursor') return own(state?.watchCursors, watchKey(query))
     if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)
     const result = procTreeComponent.query(state, query, ctx)
-    if (query?.query === 'describe') return { ...result, templatePrograms, supportsInteraction: true, supportsSlimHistory: true }
+    if (query?.query === 'describe') return { .../** @type {object} */ (result), templatePrograms, supportsInteraction: true, supportsSlimHistory: true }
     const historyMode = query?.history ?? query?.arguments?.history
     if (historyMode === 'refs' && result && typeof result === 'object') {
       const kind = query?.query ?? query?.kind ?? 'list'
-      if (kind === 'get') return slimProcHistory(result)
-      if (kind === 'list' && result.procs && typeof result.procs === 'object') {
+      if (kind === 'get') return slimProcHistory(/** @type {ProcRecord} */ (result))
+      const list = /** @type {Partial<TreeState>} */ (result)
+      if (kind === 'list' && list.procs && typeof list.procs === 'object') {
+        /** @type {TreeState['procs']} */
         const procs = {}
-        for (const [pid, proc] of Object.entries(result.procs)) procs[pid] = slimProcHistory(proc)
-        return { ...result, procs }
+        for (const [pid, proc] of Object.entries(list.procs)) procs[pid] = slimProcHistory(proc)
+        return { ...list, procs }
       }
     }
     return result

@@ -162,6 +162,7 @@ async function readArchive(source) {
  * already match; else read the archive (`archive`, else the cache, else the index's URL), check it,
  * keep it in the cache and install it. Returns what it did.
  */
+/** @param {{ dir?: string, archive?: string | null, verify?: boolean, force?: boolean, cacheDir?: string }} [options] */
 export async function fetchOsImage({ dir = IMAGE_DIR, archive = null, verify = false, force = false, cacheDir = imageCacheDir() } = {}) {
   const index = readImageIndex(dir)
   if (index === null) return { fetched: false, reason: 'committed' }

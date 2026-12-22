@@ -14,7 +14,65 @@ export { diffEnv, applyEnv, mergeLocks } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
-function validZipMember(name) {
+/** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
+/** @typedef {import('./shapes.mjs').Session} Session */
+
+/**
+ * The policy of an environment: the OS's ceilings (os-topic) and the environment variables of its runs.
+ * @typedef {Record<string, unknown> & { env?: Record<string, string>, egress?: unknown }} EnvPolicy
+ */
+/**
+ * A `chronolog.env.json` manifest. Read from outside: `lockEnv` checks it.
+ * @typedef {object} EnvManifest
+ * @property {string} format `chronolog-env/v1`
+ * @property {string} [runtime] `wasm-os`
+ * @property {Readonly<Record<string, string>>} [packages] mount -> spec (see `lockEnv`)
+ * @property {readonly string[]} [presets] keys of `ENV_PRESETS`
+ * @property {{ npm?: Record<string, string>, pypi?: Record<string, string> }} [libraries] name -> version
+ * @property {Parameters<typeof import('./channels.mjs').channelResolver>[0]['declarations']} [channels]
+ * @property {readonly string[]} [topics]
+ * @property {Record<string, string>} [seeds] drive path -> contents
+ * @property {readonly string[]} [sql]
+ * @property {Record<string, import('./converge.mjs').EnvDaemon>} [daemons]
+ * @property {EnvPolicy} [policy]
+ * @property {string} [executionBackend]
+ * @property {unknown} [egress] Removed; a manifest that has it is refused.
+ */
+/**
+ * One package of a lock.
+ * @typedef {object} LockedPackage
+ * @property {string} ref
+ * @property {string} [source]
+ * @property {string} [version]
+ * @property {string | null} [description]
+ * @property {unknown} [schema]
+ * @property {string} [url]
+ * @property {string} [sha256]
+ * @property {string} [digest]
+ * @property {string} [manifestDigest]
+ * @property {string | null} [drvRef]
+ * @property {string[]} [auditors]
+ * @property {string} [integrity]
+ * @property {string} [entry]
+ * @property {Record<string, string>} [dependencies]
+ * @property {string | null} [compiler]
+ * @property {{ path: string, ref: string, sha256: string }[]} [wasmExtensions]
+ */
+/**
+ * A `chronolog.lock.json`, as `lockEnv` writes it.
+ * @typedef {object} EnvLock
+ * @property {string} format `chronolog-env-lock/v1`
+ * @property {string} [runtime]
+ * @property {Record<string, LockedPackage>} packages
+ * @property {string[]} [topics]
+ * @property {Record<string, string>} [seeds]
+ * @property {readonly string[]} [sql]
+ * @property {Record<string, import('./converge.mjs').EnvDaemon>} [daemons]
+ * @property {EnvPolicy} [policy]
+ * @property {boolean} [mergePolicy]
+ */
+
+function validZipMember(/** @type {string} */ name) {
   return name.length <= 512 && !/[\\\0]/u.test(name) &&
     name.split('/').every(part => part && part !== '.' && part !== '..' && part !== '__proto__')
 }
@@ -106,7 +164,7 @@ export const ENV_PRESETS = Object.freeze({
   }),
 })
 
-function sha256Hex(bytes) {
+function sha256Hex(/** @type {Uint8Array} */ bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
@@ -130,8 +188,11 @@ export const ZIP_MAX_BYTES = 256 * 1024 * 1024
  * `maxBytes`: the most the selected entries may hold uncompressed, together (default 256 MiB: a
  * scientific wheel such as SciPy's holds over 80 MiB); more is `ZIP_TOO_LARGE`. An entry whose
  * local header disagrees with the central directory is `ZIP_INVALID_ENTRY`.
+ * @param {Uint8Array | ArrayBuffer} zipBytes
+ * @param {{ select?: (path: string) => boolean, maxBytes?: number }} [options]
+ * @returns {Record<string, Buffer>}
  */
-export function extractZipEntries(zipBytes, /** @type {{ select?: (path: string) => boolean, maxBytes?: number }} */ { select = () => true, maxBytes = ZIP_MAX_BYTES } = {}) {
+export function extractZipEntries(zipBytes, { select = () => true, maxBytes = ZIP_MAX_BYTES } = {}) {
   const buf = zipBytes instanceof Uint8Array ? Buffer.from(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength) : Buffer.from(zipBytes)
   // Locate End of Central Directory (EOCD, signature 0x06054b50)
   let eocd = -1
@@ -144,6 +205,7 @@ export function extractZipEntries(zipBytes, /** @type {{ select?: (path: string)
   if (eocd < 0) throw new Error('ZIP_EOCD_NOT_FOUND')
   const cdCount = buf.readUInt16LE(eocd + 10)
   const cdOffset = buf.readUInt32LE(eocd + 16)
+  /** @type {Record<string, Buffer>} */
   const files = Object.create(null)
   let budget = maxBytes
   let pos = cdOffset
@@ -184,13 +246,15 @@ export function extractZipEntries(zipBytes, /** @type {{ select?: (path: string)
  * Ingest a Python wheel (`.whl` bytes, with optional expected `sha256`) into CAS as a
  * canonical `chronolog-tree/v1` + `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`, `tool.libRoot`),
  * mountable read-only at `/pkg/<name>/lib/` in ONE fact (zero `pip` runtime mutation!).
+ * @param {ContentAddressedStore} cas
+ * @param {{ name: string, version?: string, wheelBytes: Uint8Array | ArrayBuffer, expectedSha256?: string | null }} wheel
  */
-export async function importPyPiWheelToCas(cas, /** @type {{ name?: any, version?: string, wheelBytes?: any, expectedSha256?: any }} */ {
+export async function importPyPiWheelToCas(cas, {
   name,
   version = '0.0.0',
   wheelBytes,
   expectedSha256 = null,
-} = {}) {
+} = /** @type {{ name: string, wheelBytes: Uint8Array }} */ ({})) {
   const bytes = wheelBytes instanceof Uint8Array ? wheelBytes : new Uint8Array(wheelBytes)
   const actualSha = sha256Hex(bytes)
   if (expectedSha256 !== null && actualSha !== expectedSha256.toLowerCase()) {
@@ -203,6 +267,13 @@ const ociImage = /^(?:oci:\/\/)?([a-zA-Z0-9.-]+(?::\d{1,5})?)\/([a-z0-9][a-z0-9.
 
 // A host-supplied routing table is exhaustive. Keep mirror locations and
 // transports outside the package, its provenance and the guest environment.
+/**
+ * @typedef {Map<string, { repository: string, fetchFn?: typeof fetch }>} OciMirrors `registry/repository` -> where to fetch it.
+ * @param {string} registry
+ * @param {string} repository
+ * @param {OciMirrors | undefined} ociMirrors
+ * @param {typeof fetch} fetchFn
+ */
 function ociSource(registry, repository, ociMirrors, fetchFn) {
   if (ociMirrors === undefined) return { base: 'https://' + registry + '/v2/' + repository, fetchFn }
   const source = registry + '/' + repository
@@ -215,25 +286,26 @@ function ociSource(registry, repository, ociMirrors, fetchFn) {
   return { base: 'https://' + target[1] + '/v2/' + target[2], fetchFn: mirror.fetchFn ?? fetchFn }
 }
 
+/** @typedef {{ mediaType: string, digest: string, size: number }} OciLayer */
 /**
  * @typedef {object} ImportOciWasmToCasOptions
- * @property {any} [imageRef]
- * @property {any} [name]
- * @property {any} [version]
- * @property {any} [ociMirrors]
- * @property {any} [fetchFn]
+ * @property {string} imageRef
+ * @property {string | null} [name]
+ * @property {string | null} [version]
+ * @property {OciMirrors} [ociMirrors]
+ * @property {typeof fetch} [fetchFn]
  */
 /**
  * Ingest an OCI 1.1 WebAssembly artifact (`oci://ghcr.io/org/tool:tag`) into CAS as a
  * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`), verifying the layer's exact SHA-256 digest.
  */
-export async function importOciWasmToCas(cas, /** @type {ImportOciWasmToCasOptions} */ {
+export async function importOciWasmToCas(/** @type {ContentAddressedStore} */ cas, /** @type {ImportOciWasmToCasOptions} */ {
   imageRef,
   name = null,
   version = null,
   ociMirrors,
   fetchFn = globalThis.fetch,
-} = {}) {
+} = /** @type {ImportOciWasmToCasOptions} */ ({})) {
   const match = ociImage.exec(imageRef)
   if (!match) throw new Error('OCI_REF_INVALID:' + imageRef)
   const [, registry, repository, tag, pinned] = match
@@ -244,7 +316,8 @@ export async function importOciWasmToCas(cas, /** @type {ImportOciWasmToCasOptio
   const manifestDigest = 'sha256:' + sha256Hex(bytes)
   if (pinned && manifestDigest !== pinned) throw new Error('OCI_MANIFEST_DIGEST_MISMATCH')
   const manifest = JSON.parse(bytes.toString('utf8'))
-  const layers = Array.isArray(manifest.layers) ? manifest.layers.filter(l =>
+  const allLayers = /** @type {OciLayer[]} */ (Array.isArray(manifest.layers) ? manifest.layers : [])
+  const layers = Array.isArray(manifest.layers) ? allLayers.filter(l =>
     ['application/vnd.wasm.content.layer.v1+wasm', 'application/wasm', 'application/vnd.module.wasm.content.layer.v1+wasm'].includes(l.mediaType)) : []
   const [layer] = layers
   if (manifest.schemaVersion !== 2 || layers.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
@@ -259,7 +332,7 @@ export async function importOciWasmToCas(cas, /** @type {ImportOciWasmToCasOptio
   // The compiler's verified SDK is a second OCI layer. Both descriptors
   // belong to the same manifest and both digests must match before install.
   const stdlib = 'application/vnd.chronolog.cpython.stdlib.v1+zip'
-  const libs = manifest.layers.filter(l => l.mediaType === 'application/vnd.chronolog.library.v1+zip' || l.mediaType === stdlib)
+  const libs = allLayers.filter(l => l.mediaType === 'application/vnd.chronolog.library.v1+zip' || l.mediaType === stdlib)
   let libFiles = null
   if (libs.length) {
     const [lib] = libs
@@ -269,11 +342,11 @@ export async function importOciWasmToCas(cas, /** @type {ImportOciWasmToCasOptio
     if (zip.length !== lib.size || 'sha256:' + sha256Hex(zip) !== lib.digest) throw new Error('OCI_LIBRARY_DIGEST_MISMATCH')
     libFiles = extractZipEntries(zip)
   }
-  const pkgName = name ?? repository.split('/').pop()
+  const pkgName = name ?? /** @type {string} */ (repository.split('/').pop())
   let env = null
   if (libs[0]?.mediaType === stdlib) {
     assertMount(pkgName)
-    if (!libFiles['python3.13/encodings/__init__.py'] || !libFiles.LICENSE) throw new Error('OCI_STDLIB_INVALID')
+    if (!libFiles?.['python3.13/encodings/__init__.py'] || !libFiles.LICENSE) throw new Error('OCI_STDLIB_INVALID')
     // Only fixed runtime settings are inferred: the image's Python environment (the layers are the
     // image's interpreter and library, packages/core/python.mjs) at this mount. No environment
     // variables or commands are accepted from the remote registry configuration.
@@ -293,13 +366,15 @@ export async function importOciWasmToCas(cas, /** @type {ImportOciWasmToCasOptio
 /**
  * Package pure-JS/TS library files (e.g. from npm/JSR or `@tendriller/runtime-bundle`) into CAS as
  * a read-only `chronolog-pkg/v1` mounted at `/pkg/<name>/lib/`.
+ * @param {ContentAddressedStore} cas
+ * @param {{ name: string, version?: string, files: Record<string, string | Uint8Array>, description?: string | null }} library
  */
-export async function importLibraryTreeToCas(cas, /** @type {{ name?: any, version?: string, files?: any, description?: any }} */ {
+export async function importLibraryTreeToCas(cas, {
   name,
   version = '1.0.0',
   files,
   description = null,
-} = {}) {
+} = /** @type {{ name: string, files: Record<string, Uint8Array> }} */ ({})) {
   const tree = await putTreeDag(cas, files, 'public')
   const pkg = await putPackageDag(cas, {
     name,
@@ -320,6 +395,8 @@ export async function importLibraryTreeToCas(cas, /** @type {{ name?: any, versi
  * commands: a python-lib, a PyPI wheel, a Core library), in mount order, joined with `:`; '' when
  * there is none. The image's Python appends exactly these to its path (sitecustomize), so it never
  * looks through /pkg. Each package's node must be in `cas` (ENV_PACKAGE_UNAVAILABLE).
+ * @param {ContentAddressedStore} cas
+ * @param {Readonly<Record<string, string | { ref?: string }>> | null} [packages]
  */
 export async function pythonLibraryDirs(cas, packages) {
   const dirs = []
@@ -334,15 +411,16 @@ export async function pythonLibraryDirs(cas, packages) {
   return dirs.join(':')
 }
 
+/** @typedef {Parameters<typeof import('./channels.mjs').channelResolver>[0]} ResolverOptions */
 /**
  * @typedef {object} LockEnvOptions
- * @property {any} [cas]
- * @property {Record<string, any>} [channels]
- * @property {Record<string, any>} [verifyPublishers]
+ * @property {ContentAddressedStore} cas
+ * @property {ResolverOptions['channels']} [channels]
+ * @property {ResolverOptions['verifyPublishers']} [verifyPublishers]
  * @property {boolean} [precompile]
- * @property {any} [ociMirrors]
- * @property {any} [fetchFn]
- * @property {any} [onProgress]
+ * @property {OciMirrors} [ociMirrors]
+ * @property {typeof fetch} [fetchFn]
+ * @property {((progress: { phase: 'lock', name: string, spec: string, index: number, total: number }) => void) | null} [onProgress]
  */
 /**
  * Resolve a declarative `chronolog.env.json` manifest into a deterministic `chronolog.lock.json`.
@@ -355,8 +433,11 @@ export async function pythonLibraryDirs(cas, packages) {
  *   the lock names in `policy.env.CHRONOLOG_PYTHON_LIBDIRS` (as it does any library package, a Core
  *   one too) for the image's Python to put on its path; `precompile` adds its bytecode (needs
  *   python3.13 on the host)
+ * @param {EnvManifest} manifest
+ * @param {LockEnvOptions} options
+ * @returns {Promise<EnvLock>}
  */
-export async function lockEnv(manifest, /** @type {LockEnvOptions} */ {
+export async function lockEnv(manifest, {
   cas,
   channels = {},
   verifyPublishers = {},
@@ -364,12 +445,13 @@ export async function lockEnv(manifest, /** @type {LockEnvOptions} */ {
   ociMirrors,
   fetchFn = globalThis.fetch,
   onProgress = null,
-} = {}) {
+} = /** @type {LockEnvOptions} */ ({})) {
   if (!manifest || manifest.format !== ENV_MANIFEST_FORMAT) {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
   }
   if ((manifest.runtime ?? 'wasm-os') !== 'wasm-os') throw new Error('ENV_UNSUPPORTED_RUNTIME')
   const execution = executionPolicy(manifest.executionBackend ?? manifest.policy?.env?.CHRONOLOG_EXECUTION_BACKEND)
+  /** @type {ReturnType<typeof import('./channels.mjs').channelResolver> | null} */
   let resolveChannel = null
   const getResolveChannel = async () => {
     if (resolveChannel === null) {
@@ -378,13 +460,14 @@ export async function lockEnv(manifest, /** @type {LockEnvOptions} */ {
     }
     return resolveChannel
   }
+  /** @type {Record<string, string>} */
   const packages = {}
   for (const key of manifest.presets ?? []) {
     if (!Object.hasOwn(ENV_PRESETS, key)) throw new Error('ENV_PRESET_INVALID:' + key)
-    Object.assign(packages, ENV_PRESETS[key].packages)
+    Object.assign(packages, /** @type {Record<string, EnvManifest>} */ (ENV_PRESETS)[key].packages)
   }
   const specs = { ...packages, ...manifest.packages }
-  function libraryMount(name) {
+  function libraryMount(/** @type {string} */ name) {
     const mount = name.replace(/^@/u, '').replace('/', '-')
     assertMount(mount)
     if (Object.hasOwn(specs, mount)) throw new Error('ENV_DUPLICATE_MOUNT:' + mount)
@@ -414,8 +497,11 @@ export async function lockEnv(manifest, /** @type {LockEnvOptions} */ {
     if (explicit.has(name)) continue
     specs[libraryMount(name)] = 'npm:' + name + '@' + item.version
   }
+  /** @type {Record<string, string>} */
   const modules = Object.create(null)
+  /** @type {Record<string, LockedPackage>} */
   const lockedPackages = {}
+  /** @type {Map<string, string>} */
   const starters = new Map()
   const sortedSpecs = Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   let specIndex = 0
@@ -480,7 +566,7 @@ export async function lockEnv(manifest, /** @type {LockEnvOptions} */ {
         ...(pkg.wasmExtensions && { wasmExtensions: pkg.wasmExtensions }) }
     } else if (spec.startsWith('npm:')) {
       const name = spec.slice(4, spec.lastIndexOf('@'))
-      const item = graph.get(name)
+      const item = /** @type {import('./imports.mjs').NpmRelease} */ (graph.get(name)) // every npm spec is in the graph
       if (item.entry) modules[name] ??= '/pkg/' + mountName + '/lib/' + item.entry
       lockedPackages[mountName] = { source: spec, ...item }
     } else {

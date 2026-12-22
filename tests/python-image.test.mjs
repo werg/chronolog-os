@@ -11,12 +11,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { FLAGS, definedGlobals, exceptionProfile, initSymbol, localizeExtension, readLinking, rewriteObject, symbols } from '../packages/nix-autoport/python/pyext-object.mjs'
-import { expandResponseFiles, linkPlan } from '../packages/nix-autoport/python/pyext-link.mjs'
-import { collect, extensionModule } from '../packages/nix-autoport/python/collect.mjs'
-import { dynamicMainProblems, exportNames, inittab } from '../packages/nix-autoport/python/image.mjs'
-import { missingExports, mistyped, sideModuleInfo, unresolved, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
+import { FLAGS, definedGlobals, exceptionProfile, initSymbol, localizeExtension, readLinking, rewriteObject, symbols, expandResponseFiles, linkPlan, collect, extensionModule, dynamicMainProblems, exportNames, inittab, missingExports, mistyped, sideModuleInfo, unresolved, wheelName } from './python-recipe.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const fixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-mod.o', import.meta.url)))
 const defined = bytes => symbols(bytes).filter(s => !(s.flags & FLAGS.undefined) && s.name)
@@ -38,9 +35,9 @@ test('localizing an extension object leaves only its init function global and dr
   assert.deepEqual(undef(symbols(bytes)), undef(symbols(fixture)))
   assert.ok(symbols(bytes).some(s => s.kind === 'tag' && (s.flags & FLAGS.undefined)))
   assert.equal(exceptionProfile(bytes), 'wasm-eh-v1')
-  assert.ok(WebAssembly.validate(bytes))
+  assert.ok(WebAssembly.validate(new Uint8Array(bytes)))
   // The edit touches only the linking section: code, data and relocations are byte-identical.
-  assert.equal(bytes.length - fixture.length, -(readLinking(fixture).subsections.find(s => s.type === 7).payload.length + 2))
+  assert.equal(bytes.length - fixture.length, -(present(present(readLinking(fixture).subsections.find(s => s.type === 7)).payload).length + 2))
 })
 
 test('renaming the init function and rejecting an edit that does not apply', () => {
@@ -128,7 +125,7 @@ const sideFixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures
  * the imported name; with `stub`, its function is named as wasm-ld names a call through a mismatched
  * declaration of `stub`.
  */
-function sideModuleImporting(module, name, { ctors = true, tag = false, define = false, params = [], results = [], stub = null } = {}) {
+function sideModuleImporting(module, name, /** @type {{ ctors?: boolean, tag?: boolean, define?: boolean, params?: number[], results?: number[], stub?: string | null }} */ { ctors = true, tag = false, define = false, params = [], results = [], stub = null } = {}) {
   const str = t => [t.length, ...Buffer.from(t)]
   const section = (id, body) => [id, body.length, ...body]
   const dylink = [...str('dylink.0'), 1, 4, 0, 0, 0, 0]

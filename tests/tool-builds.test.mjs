@@ -19,6 +19,7 @@ import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/imag
 import { CLANG_IMAGE_FORMAT, CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const base = tempDir(test, 'tool-builds-')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -69,7 +70,7 @@ test('packing builds each program once per lowering; preparing pins those builds
     const bytes = new Uint8Array(readFileSync(join(dir, 'artifacts', 'tool-builds', `${key}.wasm`)))
     assert.equal(program.root, (await putBlobDag(newCas(), bytes, 'public')).hash, `${key}: its root is its bytes' blob root`)
     assert.equal(program.bytes, bytes.byteLength)
-    assert.equal(key, wasiProcV3BuildKey(program.sourceHash, { maxMemoryBytes: CLANG_LIMITS.maxMemoryBytes, lowering: program.lowering }))
+    assert.equal(key, wasiProcV3BuildKey(present(program.sourceHash), { maxMemoryBytes: CLANG_LIMITS.maxMemoryBytes, lowering: present(program.lowering) }))
   }
   checkToolBuilds(dir)
 
@@ -77,7 +78,7 @@ test('packing builds each program once per lowering; preparing pins those builds
   const cas = newCas()
   const packages = await preinstalledPackages(cas, { dir })
   const pins = {}
-  for (const command of ['cc', 'wasm-ld']) Object.assign(pins, (await toolOf(cas, packages[command])).builds)
+  for (const command of ['cc', 'wasm-ld']) Object.assign(pins, present((await toolOf(cas, packages[command]))).builds)
   assert.deepEqual(pins, Object.fromEntries(Object.entries(index.programs).map(([key, p]) => [key, casRef(p.root)])),
     'the image pins every prebuilt build')
   for (const program of Object.values(index.programs)) {
@@ -110,8 +111,8 @@ test('nearest refusals: a build file that is not the indexed build, a missing or
   assert.throws(() => checkToolBuilds(dir), /run scripts\/build-tool-builds\.mjs/u)
 
   // Other bytes or other memory: their keys are not the index's, so nothing is pinned.
-  const limits = { maxMemoryBytes: CLANG_LIMITS.maxMemoryBytes, lowerings: ['none', 'static'] }
-  assert.equal(Object.keys(await pinnedWasiToolBuilds(index, FILES['bin/cc.wasm'], limits)).length, 2)
+  const limits = /** @type {Parameters<typeof pinnedWasiToolBuilds>[2]} */ ({ maxMemoryBytes: CLANG_LIMITS.maxMemoryBytes, lowerings: ['none', 'static'] })
+  assert.equal(Object.keys(present(await pinnedWasiToolBuilds(index, FILES['bin/cc.wasm'], limits))).length, 2)
   assert.equal(await pinnedWasiToolBuilds(index, utf8('\0asm another driver'), limits), null)
   assert.equal(await pinnedWasiToolBuilds(index, FILES['bin/cc.wasm'], { ...limits, maxMemoryBytes: 64 * 1024 * 1024 }), null)
   assert.equal(await pinnedWasiToolBuilds(null, FILES['bin/cc.wasm'], limits), null, 'no index: no pins')

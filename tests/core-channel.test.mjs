@@ -24,7 +24,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   t.after(() => app.close())
   await app.sync()
   await createPackageRegistry(app)
-  const releases = {}
+  const releases = /** @type {Record<string, { ref: string, version: string }>} */ ({})
   const wasmBytes = await readFile(new URL('../packages/wasm-os-tools/artifacts/jq.wasm', import.meta.url))
   for (const name of presets.web) {
     const version = name === 'biome' ? '25.0' : '1.0.0'
@@ -95,7 +95,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   await rm(join(dir, 'env'))
   await assert.rejects(runCli(['env', 'apply', ...args], { openSession: () => ({ app }) }), /CORE_CHANNEL_REQUIRED/)
   const modified = structuredClone(actual)
-  delete modified.corePreset
+  Reflect.deleteProperty(modified, 'corePreset')
   delete modified.packages.js
   await writeFile(join(dir, 'lock'), JSON.stringify(modified))
   await assert.rejects(runCli(['env', 'apply', ...args], {

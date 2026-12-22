@@ -19,6 +19,7 @@ import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, kernelOutputs, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const TTY = Object.freeze({ cols: 80, rows: 24 })
 // The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim, attest
@@ -94,11 +95,11 @@ async function countInstances(fn) {
     record(args[0])
     return Reflect.construct(target, args, newTarget)
   } })
-  WebAssembly.instantiate = async function (source, imports) {
+  WebAssembly.instantiate = /** @type {typeof WebAssembly.instantiate} */ (/** @type {unknown} */ (async function (source, imports) {
     const result = await instantiate.call(this, source, imports)
-    record(result.module ?? source)
+    record(/** @type {{ module?: unknown }} */ (result).module ?? source)
     return result
-  }
+  }))
   try { return { value: await fn(), made } } finally {
     WebAssembly.Instance = Instance
     WebAssembly.instantiate = instantiate
@@ -161,11 +162,12 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   // Peer A: an OS whose terminal job and notebook kernel are the stub kernel.
   const aliceStore = new MemoryBytesStore()
   const a = await opened(alice, { store: aliceStore })
+  assert.ok(a.session.authority)
   await bindOsTopic(a, 'vfs', { accountsTopic: 'os/dev' })
   const kernelRef = await putJobProgram(a.cas, await buildJobProgram(stubKernelWasm()))
   await createOs(a, { name: 'dev', packages: {}, jobs: { kern: kernelRef } })
   // A binding's config is JSON
-  const osConfig = /** @type {any} */ (a.session.authority.latest().registers.bindings.get('os/dev').config)
+  const osConfig = /** @type {any} */ (present(a.session.authority.latest().registers.bindings.get('os/dev')).config)
   await bindProcTree(a, { descriptors: jobDescriptors(osConfig) })
   await a.sync()
 
@@ -175,7 +177,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   await execOnOs(a, { name: 'dev', argv: ['kern'], pid: 'job-1', tty: TTY, permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
   const typed = await (await a.submit({ attest: true, updates: [{ topic: 'procs', command: 'deliver',
     input: { command: 'deliver', arguments: { pid: 'job-1', kind: 'stdin', data: '{"id":"j1","op":"execute","cell":"term","source":"x"}\r', step: true } } }] })).materialized()
-  assert.equal(typed.outcome, 'accepted', typed.rejectionCode)
+  assert.equal(typed.outcome, 'accepted', typed.rejectionCode ?? undefined)
 
   // A runs three notebook cells on one kernel process.
   const kernelOf = app => createKernelSession({ transport: procTreeKernelTransport(app, { simulate: s => app.simulate(s) }),
@@ -183,13 +185,14 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   let named = null
   for (const cell of ['load', 'regions', 'walk', 'walk']) {
     const result = await kernelOf(a).execute({ named, cell, source: `print(${cell})` })
+    assert.ok(result.reply)
     assert.equal(result.reply.status, 'ok')
     named = result.kernel
   }
-  assert.equal(named.count, 4)
+  assert.equal(present(named).count, 4)
   await a.sync()
   const job = await a.query('procs', { query: 'get', arguments: { pid: 'job-1' } })
-  const kernel = await a.query('procs', { query: 'get', arguments: { pid: named.pid } })
+  const kernel = await a.query('procs', { query: 'get', arguments: { pid: present(named).pid } })
   assert.equal(job.status, 'waiting')
   assert.equal(kernel.status, 'waiting')
 
@@ -221,7 +224,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   assert.ok(activity.some(r => r.principal === 'alice' && r.result.job?.pid === 'job-1'), 'the visitor sees the job A started')
   assert.equal((await b.query('vfs', { query: 'readRange', arguments: { path: '/note.txt', encoding: 'utf8' } }))?.text, 'from-alice\n')
   const seenJob = await b.query('procs', { query: 'get', arguments: { pid: 'job-1' } })
-  const seenKernel = await b.query('procs', { query: 'get', arguments: { pid: named.pid } })
+  const seenKernel = await b.query('procs', { query: 'get', arguments: { pid: present(named).pid } })
   assert.equal(seenJob.stateRoot, job.stateRoot, 'the visitor folds the job to A\'s state')
   assert.equal(seenKernel.stateRoot, kernel.stateRoot, 'the visitor folds the kernel to A\'s state')
   console.log(`# background fold: ${counted.fetched.nodes.size} nodes, ${counted.fetched.bytes} bytes fetched; ` +
@@ -229,7 +232,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
 
   // B opens the notebook: the latest outputs come from the folded kernel state.
   const beforeOpen = counted.fetched.nodes.size
-  const opening = await countInstances(async () => kernelOutputs(await b.query('procs', { query: 'get', arguments: { pid: named.pid } })))
+  const opening = await countInstances(async () => kernelOutputs(await b.query('procs', { query: 'get', arguments: { pid: present(named).pid } })))
   const view = opening.value
   assert.deepEqual(view.runs.map(r => [r.cell, r.executionCount]), [['load', 1], ['regions', 2], ['walk', 3], ['walk', 4]],
     'the notebook shows which cell ran, in order')
@@ -240,7 +243,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
 
   // The nearest refusal: a run against a kernel state that moved on is refused before B runs or
   // fetches anything.
-  const stale = await countInstances(() => assert.rejects(kernelOf(b).execute({ named: { ...named, step: named.step - 1 }, cell: 'walk', source: 'walk' }),
+  const stale = await countInstances(() => assert.rejects(kernelOf(b).execute({ named: /** @type {import('../packages/wasm-os/src/notebook-kernel.mjs').KernelName} */ ({ ...named, step: present(present(named).step) - 1 }), cell: 'walk', source: 'walk' }),
     (/** @type {any} */ error) => error.code === 'kernel:stale'))
   assert.deepEqual(guests(stale.made), [], 'a stale run executes nothing')
   assert.equal(counted.fetched.nodes.size, beforeOpen, 'a stale run fetches nothing')
@@ -262,17 +265,17 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   // Every replica ends in one state: the author, the visitor, a replica that executes everything,
   // and the visitor restored from its own store.
   const a2 = await opened(alice, { store: aliceStore })
-  const final = await a2.query('procs', { query: 'get', arguments: { pid: named.pid } })
-  assert.equal((await b.query('procs', { query: 'get', arguments: { pid: named.pid } })).stateRoot, final.stateRoot)
+  const final = await a2.query('procs', { query: 'get', arguments: { pid: present(named).pid } })
+  assert.equal((await b.query('procs', { query: 'get', arguments: { pid: present(named).pid } })).stateRoot, final.stateRoot)
   const executing = await opened(createLogIdentity(), { derive: { policy: { mode: 'execute' } } })
-  const replayed = await executing.query('procs', { query: 'get', arguments: { pid: named.pid } })
+  const replayed = await executing.query('procs', { query: 'get', arguments: { pid: present(named).pid } })
   assert.equal(replayed.stateRoot, final.stateRoot, 'an executing replica agrees with the claims it never took')
   assert.equal(replayed.stdout, final.stdout)
   assert.equal((await executing.query('procs', { query: 'get', arguments: { pid: 'job-1' } })).stateRoot, job.stateRoot)
   await b.close()
   const reopened = await opened(bob, { store: bobStore })
-  assert.equal((await reopened.query('procs', { query: 'get', arguments: { pid: named.pid } })).stateRoot, final.stateRoot,
+  assert.equal((await reopened.query('procs', { query: 'get', arguments: { pid: present(named).pid } })).stateRoot, final.stateRoot,
     'the visitor reopened from its own store agrees')
-  assert.deepEqual(kernelOutputs(await reopened.query('procs', { query: 'get', arguments: { pid: named.pid } })).runs.map(r => r.cell),
+  assert.deepEqual(kernelOutputs(await reopened.query('procs', { query: 'get', arguments: { pid: present(named).pid } })).runs.map(r => r.cell),
     ['load', 'regions', 'walk', 'walk', 'next'])
 })

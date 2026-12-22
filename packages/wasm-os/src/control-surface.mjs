@@ -1,23 +1,37 @@
 // SPDX-License-Identifier: MIT
 
+/** @typedef {boolean | number | number[] | string | null} ControlValue checked, the selected index or indices, the text, or an ARIA state */
+/**
+ * An input, textarea, select, button or ARIA widget. Its kind says which of these fields it has.
+ * @typedef {HTMLElement & Pick<HTMLInputElement, 'type' | 'value' | 'checked' | 'readOnly' | 'maxLength' | 'labels' | 'form'> &
+ *   Pick<HTMLSelectElement, 'multiple' | 'selectedIndex' | 'options'>} ControlElement
+ */
+/** @typedef {{ el: ControlElement, kind: string, value: ControlValue }} ControlRecord */
+/** @typedef {['click', address: string, kind: string] | ['set', address: string, kind: string, value: ControlValue] | ['sequence', commands: string]} ControlCommand a sequence is the JSON of the others */
+/** @typedef {Readonly<{ summary: string, scope: string, command: Readonly<ControlCommand> | null }>} ControlAction `command` is null when it was too much to replay */
+/** @typedef {{ format: string, controls: { address: string, kind: string, value: ControlValue }[] }} ControlCheckpoint */
+
 /**
  * Observe and replay bounded browser form interactions. This function can be
  * serialized into a sandboxed renderer without imports.
+ * @param {{ root?: Document | ShadowRoot | HTMLElement, onAction?: (action: ControlAction) => void, settleMs?: number }} [options]
  */
-export function createControlSurface(/** @type {{ root?: any, onAction?: any, settleMs?: number }} */ { root = document, onAction, settleMs = 80 } = {}) {
+export function createControlSurface({ root = document, onAction, settleMs = 80 } = {}) {
   const format = 'tendriller-control-surface/v1';
   const limit = 128 * 1024;
   const maxControls = 192;
   const maxElements = 8192;
   const maxValue = 4096;
   const quietMs = Number.isFinite(settleMs) ? Math.min(500, Math.max(12, settleMs)) : 80;
-  const doc = root.nodeType === 9 ? root : root.ownerDocument;
-  const browser = doc.defaultView;
+  const doc = /** @type {Document} */ (root.nodeType === 9 ? root : root.ownerDocument);
+  const browser = /** @type {Window & typeof globalThis} */ (doc.defaultView); // it runs in a page
   const encoder = new TextEncoder();
   const sensitive = /(?:password|passwd|passcode|secret|token|credential|otp|one.time|auth.code|credit.card|card.number|cc.number|cc.csc|cvv|ssn|social.security)/iu;
   const textInput = new Set(['text', 'search', 'number', 'date', 'datetime-local', 'time', 'month', 'week', 'range', 'color']);
+  /** @type {Map<Node, MutationObserver>} */
   const watched = new Map();
   const seenEvents = new WeakSet();
+  /** @type {{ summary: string, command: ControlCommand }[]} */
   const pending = [];
   const maxActions = 24;
   const commandBytes = 2048;
@@ -25,12 +39,17 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
   let overflowing = false;
   let active = true;
   let muted = 0;
-  let timer = null;
+  /** @type {number | undefined} */
+  let timer;
+  /** @type {ControlAction | null} */
   let detail = null;
+  /** @type {Map<string, ControlValue>} */
   let baseline = new Map();
 
+  /** @param {ControlElement} el */
   function isPrivate(el) {
-    for (let node = el; node?.nodeType === 1; node = node.parentElement ?? node.getRootNode()?.host) {
+    for (let node = /** @type {HTMLElement | undefined} */ (el); node?.nodeType === 1;
+      node = node.parentElement ?? /** @type {{ host?: HTMLElement }} */ (/** @type {unknown} */ (node.getRootNode()))?.host) {
       if (node.hidden || node.inert || node.getAttribute('aria-hidden') === 'true' ||
           node.hasAttribute('data-private') || node.hasAttribute('data-sensitive') ||
           node.getAttribute('data-control-surface') === 'off') return true;
@@ -40,6 +59,7 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
       Array.from(el.labels ?? []).some(label => sensitive.test(label.textContent ?? ''));
   }
 
+  /** @param {ControlElement} el @returns {string | null} */
   function identify(el) {
     if (isPrivate(el) || el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return null;
     const tag = el.localName;
@@ -54,12 +74,13 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     if (tag === 'select') return el.multiple ? 'select:multiple' : 'select';
     if (tag === 'button') return el.hasAttribute('popovertarget') ? null : 'button';
     if (tag === 'a' || el.isContentEditable) return null;
-    const role = el.getAttribute('role');
+    const role = el.getAttribute('role') ?? '';
     if (['button', 'checkbox', 'switch', 'radio', 'tab', 'option', 'menuitemcheckbox', 'menuitemradio', 'treeitem'].includes(role)) return 'aria:' + role;
     if (['slider', 'spinbutton', 'progressbar', 'scrollbar', 'meter'].includes(role)) return 'aria:number';
     return null;
   }
 
+  /** @param {ControlElement} el @param {string} kind @returns {ControlValue} */
   function valueOf(el, kind) {
     if (kind === 'checkbox' || kind === 'radio') return el.checked;
     if (kind === 'select') return el.selectedIndex;
@@ -73,6 +94,7 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     return el.value;
   }
 
+  /** @param {ControlElement} el */
   function fingerprint(el) {
     const id = el.getAttribute('id') ?? '';
     const name = el.getAttribute('name') ?? '';
@@ -88,20 +110,24 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
   }
 
   function getRecords({ attach = false } = {}) {
+    /** @type {Map<string, ControlRecord>} */
     const records = new Map();
+    /** @type {Set<Node>} */
     const foundRoots = new Set();
     let count = 0;
+    /** @param {Document | ShadowRoot | Element} node @param {string} address @param {number} depth */
     const scan = (node, address, depth) => {
       if (depth > 48 || ++count > maxElements) throw Error('Control surface exceeds its DOM bounds.');
       if (node.nodeType === 1) {
-        const kind = identify(node);
+        const el = /** @type {ControlElement} */ (node);
+        const kind = identify(el);
         if (kind) {
           if (records.size >= maxControls) throw Error('Control surface has too many controls.');
-          records.set(address + '~' + fingerprint(node), { el: node, kind, value: valueOf(node, kind) });
+          records.set(address + '~' + fingerprint(el), { el, kind, value: valueOf(el, kind) });
         }
-        if (node.shadowRoot) {
-          foundRoots.add(node.shadowRoot);
-          scan(node.shadowRoot, address + '.s', depth + 1);
+        if (el.shadowRoot) {
+          foundRoots.add(el.shadowRoot);
+          scan(el.shadowRoot, address + '.s', depth + 1);
         }
       }
       Array.from(node.children ?? []).forEach((child, i) => scan(child, address + '.' + i, depth + 1));
@@ -125,25 +151,29 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     return records;
   }
 
+  /** @param {Node} node @param {MutationObserver} observer */
   function unwatch(node, observer) {
     observer.disconnect();
     for (const event of ['input', 'change', 'click']) node.removeEventListener(event, capture, true);
     watched.delete(node);
   }
 
-  const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  const same = (/** @type {unknown} */ left, /** @type {unknown} */ right) => JSON.stringify(left) === JSON.stringify(right);
 
+  /** @param {string} kind @param {unknown} value */
   function bounded(kind, value) {
     if (kind === 'checkbox' || kind === 'radio') return typeof value === 'boolean';
-    if (kind === 'select') return Number.isInteger(value) && value >= -1 && value < 4096;
+    if (kind === 'select') return typeof value === 'number' && Number.isInteger(value) && value >= -1 && value < 4096;
     if (kind === 'select:multiple') return Array.isArray(value) && value.length <= 192 &&
       value.every((index, i) => Number.isInteger(index) && index >= 0 && index < 4096 && (i === 0 || index > value[i - 1]));
     if (kind === 'aria:number') return value === null || typeof value === 'string' && /^-?(?:\d{1,15})(?:\.\d{1,15})?$/u.test(value);
-    if (kind.startsWith('aria:')) return value === null || ['true', 'false', 'mixed', 'undefined'].includes(value);
+    if (kind.startsWith('aria:')) return value === null || typeof value === 'string' && ['true', 'false', 'mixed', 'undefined'].includes(value);
     return typeof value === 'string' && value.length <= maxValue;
   }
 
+  /** @param {Map<string, ControlRecord>} records */
   function serialize(records) {
+    /** @type {ControlCheckpoint['controls']} */
     const controls = [];
     for (const [address, { kind, value }] of records) {
       if (kind === 'button' || kind === 'aria:button' && value === null) continue;
@@ -155,18 +185,20 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     return text;
   }
 
-  const describeControl = kind => ({
+  const describeControl = (/** @type {string} */ kind) => (/** @type {Record<string, string>} */ ({
     button: 'Activate button', checkbox: 'Toggle checkbox', radio: 'Select radio option',
     select: 'Choose option', 'select:multiple': 'Choose options', 'input:range': 'Adjust slider',
-  })[kind] ?? (kind.startsWith('aria:') ? 'Activate control' : 'Edit field');
+  }))[kind] ?? (kind.startsWith('aria:') ? 'Activate control' : 'Edit field');
 
+  /** @param {ControlElement} el */
   function safeButton(el) {
     if (!el.form || (el.type !== 'submit' && el.type !== 'reset')) return true;
-    return !Array.from(el.form.elements).some(node =>
+    return !Array.from(/** @type {Iterable<ControlElement>} */ (el.form.elements)).some(node =>
       ['password', 'file', 'hidden', 'email', 'tel', 'url'].includes(node.type) || isPrivate(node));
 
   }
 
+  /** @param {Event} event */
   function capture(event) {
     if (!active || muted || !event.isTrusted || seenEvents.has(event)) return;
     seenEvents.add(event);
@@ -185,6 +217,7 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
       if (replaces) pending.pop();
       if (click || !same(record.value, baseline.get(address)) ||
           pending.some(action => action.command[1] === address)) {
+        /** @type {ControlCommand} */
         const command = click ? ['click', address, record.kind] :
           ['set', address, record.kind, record.kind === 'select:multiple' ? JSON.stringify(record.value) : record.value];
         if (pending.length < maxActions) pending.push({ summary: describeControl(record.kind), command });
@@ -197,7 +230,7 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
   }
 
   async function flush() {
-    timer = null;
+    timer = undefined;
     if (!active || muted) return;
     const captured = revision;
     try {
@@ -206,13 +239,14 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
       const actions = pending.splice(0);
       baseline = new Map([...getRecords({ attach: true })].map(([address, { value }]) => [address, value]));
       if (!actions.length) return;
+      /** @type {ControlCommand} */
       const proposed = actions.length === 1 ? actions[0].command :
         ['sequence', JSON.stringify(actions.map(action => action.command))];
       const command = !overflowing && encoder.encode(JSON.stringify(proposed)).byteLength <= commandBytes
         ? Object.freeze(proposed) : null;
       overflowing = false;
-      detail = Object.freeze({ summary: actions.length === 1 ? actions[0].summary : 'Update controls', scope: 'Controls', command });
-      onAction?.(detail);
+      const action = detail = Object.freeze({ summary: actions.length === 1 ? actions[0].summary : 'Update controls', scope: 'Controls', command });
+      onAction?.(action);
     } catch {
       if (captured === revision) {
         pending.length = 0;
@@ -233,6 +267,7 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     throw Error('Control surface did not settle.');
   }
 
+  /** @param {Element} el @param {string} key @param {unknown} value */
   function setProperty(el, key, value) {
     let prototype = Object.getPrototypeOf(el);
     while (prototype) {
@@ -246,11 +281,13 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     throw Error('Control setter is unavailable.');
   }
 
+  /** @param {Element} el */
   function dispatch(el) {
     el.dispatchEvent(new browser.Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new browser.Event('change', { bubbles: true, composed: true }));
   }
 
+  /** @param {ControlRecord} record @param {ControlValue} value one that `validValue` passed for its kind */
   function apply(record, value) {
     const { el, kind } = record;
     if (same(record.value, value)) return;
@@ -262,11 +299,12 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
         dispatch(el);
       }
     } else if (kind === 'select:multiple') {
-      if (value.some(index => index >= el.options.length)) throw Error('Control option is unavailable.');
-      for (const [i, option] of Array.from(el.options).entries()) setProperty(option, 'selected', value.includes(i));
+      const chosen = /** @type {number[]} */ (value);
+      if (chosen.some(index => index >= el.options.length)) throw Error('Control option is unavailable.');
+      for (const [i, option] of Array.from(el.options).entries()) setProperty(option, 'selected', chosen.includes(i));
       dispatch(el);
     } else if (kind === 'select') {
-      if (value >= el.options.length) throw Error('Control option is unavailable.');
+      if (/** @type {number} */ (value) >= el.options.length) throw Error('Control option is unavailable.');
       setProperty(el, 'selectedIndex', value);
       dispatch(el);
     } else if (kind.startsWith('input:') || kind === 'textarea') {
@@ -277,6 +315,7 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     }
   }
 
+  /** @param {unknown} command @param {Map<string, ControlRecord>} records */
   function find(command, records) {
     if (!Array.isArray(command) || command.length < 3 || command.length > 4 ||
         typeof command[1] !== 'string' || command[1].length > 320) throw Error('Invalid control action.');
@@ -286,24 +325,32 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     return record;
   }
 
+  /** @param {ControlRecord} record @param {unknown} value @returns {value is ControlValue} */
   function validValue(record, value) {
     const { el, kind } = record;
     if (!bounded(kind, value)) return false;
-    if (kind === 'select') return value < el.options.length;
-    if (kind === 'select:multiple') return value.every(index => index < el.options.length);
+    if (kind === 'select') return Number(value) < el.options.length;
+    if (kind === 'select:multiple') return /** @type {number[]} */ (value).every(index => index < el.options.length);
     if (kind.startsWith('input:') || kind === 'textarea') {
-      const probe = el.cloneNode(false);
-      probe.value = value;
-      return probe.value === value && (el.maxLength < 0 || value.length <= el.maxLength);
+      const text = /** @type {string} */ (value);
+      const probe = /** @type {ControlElement} */ (el.cloneNode(false));
+      probe.value = text;
+      return probe.value === text && (el.maxLength < 0 || text.length <= el.maxLength);
     }
     return true;
   }
 
+  /**
+   * @param {unknown} command
+   * @param {Map<string, ControlRecord>} records
+   * @returns {{ verb: 'click' | 'set', address: string, kind: string, value?: ControlValue }}
+   */
   function prepareAction(command, records) {
     const record = find(command, records);
-    const [verb, address, kind, encoded] = command;
+    const action = /** @type {['click' | 'set', address: string, kind: string, value?: unknown]} */ (command); // as `find` checked
+    const [verb, address, kind, encoded] = action;
     if (verb === 'click') {
-      if (command.length !== 3 || kind !== 'button' && (!kind.startsWith('aria:') || kind === 'aria:number') || !safeButton(record.el)) {
+      if (action.length !== 3 || kind !== 'button' && (!kind.startsWith('aria:') || kind === 'aria:number') || !safeButton(record.el)) {
         throw Error('Control cannot be activated.');
       }
       return { verb, address, kind };
@@ -312,21 +359,22 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     if (kind === 'select:multiple' && typeof value === 'string') {
       try { value = JSON.parse(value); } catch { throw Error('Invalid control selection.'); }
     }
-    if (command.length !== 4 || kind.startsWith('aria:') || kind === 'button' || !validValue(record, value)) {
+    if (action.length !== 4 || kind.startsWith('aria:') || kind === 'button' || !validValue(record, value)) {
       throw Error('Invalid control action value.');
     }
     return { verb, address, kind, value };
   }
 
+  /** @param {() => Promise<void>} fn */
   async function mutate(fn) {
     if (!active || muted) throw Error('Control surface is unavailable.');
     browser.clearTimeout(timer);
-    timer = null;
+    timer = undefined;
     pending.length = 0;
     overflowing = false;
     revision++;
     muted++;
-    const cancelSubmit = event => event.preventDefault();
+    const cancelSubmit = (/** @type {Event} */ event) => event.preventDefault();
     const submitRoots = new Set([doc, ...watched.keys()]);
     for (const node of submitRoots) node.addEventListener('submit', cancelSubmit, true);
     try {
@@ -345,20 +393,22 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
     observe: () => serialize(getRecords({ attach: active })),
     save: () => encoder.encode(serialize(getRecords({ attach: active }))),
     describe: () => detail,
+    /** @param {Uint8Array} bytes what `save` answered */
     async restore(bytes) {
       if (!(bytes instanceof Uint8Array) || bytes.byteLength > limit) throw Error('Invalid control checkpoint bytes.');
+      /** @type {ControlCheckpoint} */
       let saved;
       try { saved = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
       catch { throw Error('Invalid control checkpoint JSON.'); }
       const records = getRecords();
-      const expected = JSON.parse(serialize(records)).controls;
+      const expected = /** @type {ControlCheckpoint} */ (JSON.parse(serialize(records))).controls;
       if (saved?.format !== format || Object.keys(saved).length !== 2 || !Array.isArray(saved.controls) || saved.controls.length !== expected.length) {
         throw Error('Control checkpoint structure does not match.');
       }
       for (const [i, entry] of saved.controls.entries()) {
         const target = expected[i];
         if (!entry || Object.keys(entry).length !== 3 || entry.kind !== target.kind ||
-            entry.address !== target.address || !validValue(records.get(target.address), entry.value)) {
+            entry.address !== target.address || !validValue(/** @type {ControlRecord} */ (records.get(target.address)), entry.value)) {
           throw Error('Invalid control checkpoint entry.');
         }
       }
@@ -374,10 +424,12 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
       const canonical = JSON.stringify({ format, controls: saved.controls.map(({ address, kind, value }) => ({ address, kind, value })) });
       if (serialize(getRecords()) !== canonical) throw Error('Control checkpoint did not restore completely.');
     },
+    /** @param {unknown} command a ControlCommand, checked here */
     async perform(command) {
       if (!Array.isArray(command) || encoder.encode(JSON.stringify(command)).byteLength > commandBytes) {
         throw Error('Invalid control action.');
       }
+      /** @type {unknown[]} */
       let commands = [command];
       if (command[0] === 'sequence') {
         if (command.length !== 2 || typeof command[1] !== 'string') throw Error('Invalid control sequence.');
@@ -396,7 +448,7 @@ export function createControlSurface(/** @type {{ root?: any, onAction?: any, se
             throw Error('Control action target changed during replay.');
           }
           if (verb === 'click') record.el.click();
-          else apply(record, value);
+          else apply(record, value ?? null);
           await Promise.resolve();
         }
       });

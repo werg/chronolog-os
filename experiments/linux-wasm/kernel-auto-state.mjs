@@ -10,6 +10,7 @@ const maxStateBytes = 256 * 1024 * 1024
 const maxWireBytes = 384 * 1024 * 1024
 const maxStaging = 4 * 1024 * 1024
 const maxDepth = 1024 // WASM_MAX_CALL_DEPTH in the pinned metering transform
+/** @type {(ok: unknown, reason: string) => asserts ok} */
 const check = (ok, reason) => {
   if (!ok) throw new Error(`AUTOMATIC_MACHINE_SNAPSHOT_${reason}`)
 }
@@ -204,20 +205,31 @@ function validateFrame(frame, taskId, user, active, execution, programs, kernelB
   }
 }
 
+/**
+ * @typedef {{ imageId: number, memoryId: string, entry: { kind: string, fn?: number, arg?: number }, installed?: boolean }} Image
+ * @typedef {{ kind: string, token: number, address: number, timeoutNs: bigint, deadlineNs: bigint | null }} Wait
+ * @typedef {{ kind: 'notification', token: number, notifierTaskId: number } | { kind: 'timeout', token: number, nowNs: bigint }} Completion
+ * @typedef {{ id: number, descriptor: Record<string, any> }} Frame a parsed frame record; validateFrame checks its descriptor by kind
+ * @typedef {{ frames: Frame[], active: string[], user: Image | null, pendingImage: Image | null,
+ *   stagingBytes: number | null, halted: boolean, wait: Wait | null, completion: Completion | null,
+ *   slices: bigint, dispatched: boolean }} History what the trace says one task holds
+ */
+
 // Reconstruct the references from host operations instead of accepting the
 // final aliases as self-authenticating. Clone modes 1 and 2 share and copy
 // respectively; neither can reuse another instance's executable generation.
 function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTasks?: any, programs?: any }} */ { execution, boot, maxTasks, programs }, kernelBytes) {
   const { host, tasks } = snapshot
   const replacementExec = execution?.replacementExec === true
-  let nextEntry = null
+  let nextEntry = /** @type {{ taskId: number, descriptor: Record<string, unknown> } | null} */ (null)
   let images = 1, memories = 1, spawned = 0, entered = 0, waits = 0, dispatches = 0
   let clockReads = 0n, advanceNs = 0n, previousWork = 0n, consoleIndex = 0
-  let termination = null
+  let termination = /** @type {{ reason: number, taskId: number } | null} */ (null)
   const live = new Set(['kernel'])
-  const known = () => ({ frames: [], active: ['kernel'], user: null, pendingImage: null,
+  const known = () => /** @type {History} */ ({ frames: [], active: ['kernel'], user: null, pendingImage: null,
     stagingBytes: null, halted: false, wait: null, completion: null, slices: 0n, dispatched: false })
   const states = new Map([[-1, known()]])
+  /** @param {string | null} [shared] */
   const nextImage = shared => {
     const memoryId = shared ?? `user:${memories++}`
     live.add(memoryId)
@@ -225,7 +237,7 @@ function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTa
   }
   /** @returns {bigint} */
   const time = () => boot.clock.epochNs + clockReads * boot.clock.incrementPerReadNs + advanceNs
-  const hostCall = (item, state) => {
+  const hostCall = (item, /** @type {History} */ state) => {
     const { args: a, name, value } = item
     check(functions.has(name), 'TRACE_CALL')
     // While Linux leaves execve the old instance still owns its suspended
@@ -283,7 +295,7 @@ function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTa
           check(replacementExec && state.frames.length === 2 && entry.descriptor.kind === 'user-entry' &&
             call.descriptor.kind === 'syscall' && call.descriptor.args[0] === 221, 'EXEC_CALL')
           check(![...states.values()].some(other => other !== state &&
-            other.user?.memoryId === state.user.memoryId), 'EXEC_SHARED')
+            other.user?.memoryId === state.user?.memoryId), 'EXEC_SHARED')
           state.pendingImage.installed = true
           break
         }
@@ -337,7 +349,8 @@ function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTa
         check(replacementExec && pending?.installed && !state.wait && state.frames.length === 2,
           'EXEC_UNWIND')
         const { stackPointer, baseDepth, execCount } = state.frames[0].descriptor
-        check(item.oldImageId === state.user.imageId && item.oldMemoryId === state.user.memoryId &&
+        const old = /** @type {Image} an installed image replaces one */ (state.user)
+        check(item.oldImageId === old.imageId && item.oldMemoryId === old.memoryId &&
           item.imageId === pending.imageId && item.memoryId === pending.memoryId &&
           item.execCount === execCount + 1, 'EXEC_GENERATION')
         // No return postlude runs on the superseded entry or its syscall.
@@ -388,10 +401,10 @@ function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTa
         integer(item.count, 0, 0xffff_ffff, 'NOTIFY')
         check(item.address % 4 === 0, 'NOTIFY')
         const queue = [...states].filter(([id, s]) => id !== -1 && s.wait?.address === item.address && !s.completion)
-          .sort((a, b) => a[1].wait.token - b[1].wait.token).slice(0, item.count)
+          .sort((a, b) => /** @type {Wait} */ (a[1].wait).token - /** @type {Wait} */ (b[1].wait).token).slice(0, item.count)
         check(item.woken === queue.length, 'NOTIFY_COUNT')
         for (const [, waiter] of queue) {
-          waiter.completion = { kind: 'notification', token: waiter.wait.token, notifierTaskId: taskId }
+          waiter.completion = { kind: 'notification', token: /** @type {Wait} filtered on its wait */ (waiter.wait).token, notifierTaskId: taskId }
         }
         break
       }
@@ -646,14 +659,14 @@ export function admitAutomaticSnapshot(text, context, expectedHash) {
   const meter = verifyUsage(snapshot, execution, boot)
   let invocation = null
   for (const task of all) {
-    const state = states.get(task.id)
+    const state = /** @type {History} every task has the history its spawn made */ (states.get(task.id))
     if (task.id !== -1) check(state.dispatched === (task.status !== 'new'), 'DISPATCH')
     check(same(task.user, state.user) && same(task.pendingImage, state.pendingImage), 'IMAGE_ALIAS')
     if (state.pendingImage) {
       // compile_end allocated fresh zero pages. There is no addressable
       // instance until the old stack unwinds, even after instantiate(1).
       // The canonical base64 of zero bytes uses only A and final padding.
-      const staged = memories.find(memory => memory.id === state.pendingImage.memoryId)
+      const staged = memories.find(memory => memory.id === state.pendingImage?.memoryId)
       check(staged?.pages === 2 && !/[^A=]/u.test(staged.bytes), 'STAGED_MEMORY')
     }
     check((task.status === 'halted') === state.halted && same(task.frames, state.frames), 'FRAME_INVENTORY')

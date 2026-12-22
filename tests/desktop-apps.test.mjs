@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 import { buildSelection, buildApp } from '../scripts/desktop-apps/build.mjs'
 import { ownedTempDir, tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 test('desktop selects only declared packages without a visitor server', () => {
   assert.deepEqual(buildSelection(['build','puzzles','nethack','puzzles']), ['puzzles','nethack'])
@@ -53,7 +54,7 @@ test('corrupt local puzzle source cannot replace an existing installation', asyn
 
 // The document the bridge labels and speaks through (bridge.mjs label() and announce()).
 function fakeDocument(root = {}) {
-  const element = tagName => ({ tagName, hidden: false, children: [], attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
+  const element = tagName => ({ tagName, hidden: false, children: /** @type {unknown[]} */ ([]), attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
     setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })
   return { title: 'Test', readyState: 'complete', documentElement: Object.assign(element('HTML'), { dataset: {}, style: {} }, root),
     head: null, body: element('BODY'), querySelector: () => ({}), createElement: element }
@@ -64,16 +65,18 @@ test('desktop bridge copies the selected view and survives a rejected restore', 
   const { runInNewContext } = await import('node:vm')
   const config = { protocol:'chronolog-desktop/1', branch:'branch', token:'nonce', origin:'https://desktop.example' }
   const window = {name:JSON.stringify(config)}
-  let peer
+  /** @type {MessagePort | undefined} */
+  let sent
   const parent = {postMessage(message, origin, ports) {
     assert.equal(origin, config.origin)
     assert.equal(message.token, config.token)
-    peer = ports[0]
+    sent = ports[0]
   }}
   runInNewContext('(' + installDesktopBridge + ')()', {
     window, parent, MessageChannel, Uint8Array, clearTimeout, setTimeout,
     location:{pathname:'/'}, addEventListener() {}, document: fakeDocument(),
   })
+  const peer = present(sent)
   t.after(() => peer.close())
   assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   const bridge = window.chronologDesktop
@@ -104,13 +107,14 @@ test('a notebook sends kernel runs through the bridge and gets the reply, the re
   const { runInNewContext } = await import('node:vm')
   const config = { protocol:'chronolog-desktop/1', branch:'branch', token:'nonce', origin:'https://desktop.example' }
   const window = {name:JSON.stringify(config)}
-  /** @type {MessagePort} */ // the bridge's port, set when it posts to its parent
-  let peer
-  const parent = {postMessage(message, origin, ports) { peer = ports[0] }}
+  /** @type {MessagePort | undefined} */ // the bridge's port, set when it posts to its parent
+  let sent
+  const parent = {postMessage(message, origin, ports) { sent = ports[0] }}
   runInNewContext('(' + installDesktopBridge + ')()', {
     window, parent, MessageChannel, Uint8Array, clearTimeout, setTimeout,
     location:{pathname:'/'}, addEventListener() {}, document: fakeDocument(),
   })
+  const peer = present(sent)
   t.after(() => peer.close())
   assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   const bridge = window.chronologDesktop
@@ -175,14 +179,17 @@ test('settled observations verify compact commands and reject divergence or unfi
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
   const { runInNewContext } = await import('node:vm')
   const config = {protocol:'chronolog-desktop/1', branch:'demo', token:'test', origin:'https://demo.example'}
-  let peer, joint = 0, probes = 0, id = 0
+  /** @type {MessagePort | undefined} */
+  let sent
+  let joint = 0, probes = 0, id = 0
   const window = {name:JSON.stringify(config)}
   const listeners = new Map()
   runInNewContext('(' + installDesktopBridge + ')()', {
-    window, parent:{postMessage(_msg,_origin,[port]) { peer=port }},
+    window, parent:{postMessage(_msg,_origin,[port]) { sent=port }},
     MessageChannel, Uint8Array, clearTimeout, setTimeout, TextEncoder, crypto,
     location:{pathname:'/'}, addEventListener(type, handle) { listeners.set(type,handle) }, document: fakeDocument(),
   })
+  const peer = present(sent)
   t.after(() => peer.close())
   assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   window.chronologDesktop.register({
@@ -212,16 +219,17 @@ test('appearance messages change only presentation even while a checkpoint is in
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
   const { runInNewContext } = await import('node:vm')
   const config = {protocol:'chronolog-desktop/1', branch:'theme', token:'test', origin:'https://demo.example',theme:'dark'}
-  /** @type {MessagePort} */ // the bridge's port, set when it posts to its parent
-  let peer
-  /** @type {(bytes: Uint8Array) => void} */
+  /** @type {MessagePort | undefined} */ // the bridge's port, set when it posts to its parent
+  let sent
+  /** @type {((bytes: Uint8Array) => void) | undefined} */
   let finish
   const root = {dataset:{},style:{}}
   const window = {name:JSON.stringify(config)}
   runInNewContext('(' + installDesktopBridge + ')()', {
-    window, parent:{postMessage(_msg,_origin,[port]) {peer=port}},document:fakeDocument(root),
+    window, parent:{postMessage(_msg,_origin,[port]) {sent=port}},document:fakeDocument(root),
     MessageChannel, Uint8Array, clearTimeout, setTimeout, location:{pathname:'/'}, addEventListener() {},
   })
+  const peer = present(sent)
   t.after(() => peer.close())
   assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   assert.equal(root.dataset.desktopTheme,'dark')
@@ -236,7 +244,7 @@ test('appearance messages change only presentation even while a checkpoint is in
   assert.deepEqual((await once(peer,'message'))[0],{id:2,error:'The application is busy.'})
   assert.equal(root.dataset.desktopTheme,'light')
   assert.equal(root.style.colorScheme,'light')
-  finish(Uint8Array.of(17))
+  present(finish)(Uint8Array.of(17))
   assert.deepEqual((await once(peer,'message'))[0],{id:1,label:'Test',bytes:Uint8Array.of(17)})
 })
 

@@ -219,7 +219,7 @@ async function main() {
     const tmp = ownedTempDir('chronolog-npm-')
     try {
       for (const name of Object.keys(PACKAGES)) {
-        const file = run('npm', ['pack', `${name}@${values['from-npm']}`, '--silent'], { cwd: tmp }).trim().split('\n').pop()
+        const file = /** @type {string} */ (run('npm', ['pack', `${name}@${values['from-npm']}`, '--silent'], { cwd: tmp }).trim().split('\n').pop())
         sources[name] = join(tmp, file)
       }
       const pin = vendor(sources)

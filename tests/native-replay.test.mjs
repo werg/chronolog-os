@@ -8,6 +8,7 @@ import { createAutomaticUserMachine, parseUserProbe } from '../experiments/linux
 import { putNativeCheckpoint, readNativeCheckpoint } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
 import { nativeSnapshotFixture } from './native-snapshot-fixture.mjs'
 import { mulberry32 } from './chaos/harness.mjs'
+import { present } from './present.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const maxFuel = 1_000_000
@@ -67,7 +68,7 @@ test('a new manifest cannot relabel a checkpoint with a different snapshot diges
   const admission = { ...config, format, binding }
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const { ref } = await putNativeCheckpoint(cas, before, admission)
-  const { bytes, links } = await cas.get(parseCasRef(ref), 'public')
+  const { bytes, links } = present(await cas.get(parseCasRef(ref), 'public'))
   const manifest = JSON.parse(Buffer.from(bytes).toString())
   manifest.snapshotSha256 = '0'.repeat(64)
   const changed = casRef(await cas.put(Buffer.from(canonicalJson(manifest)), links, 'public'))

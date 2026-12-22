@@ -10,16 +10,52 @@ import { validateWasiAbi } from '../../scripts/validate-wasi-abi.mjs'
 import { putWasiToolPackage } from '../wasm-os/src/registry.mjs'
 import { elfInfo, fileKind, wasmSections } from './postprocess.mjs'
 import { nix, nixErrorLine } from './check.mjs'
+/** @import { Cas } from '../wasm-os/src/shapes.mjs' */
+/** @import { OutputBinary, OutputManifest } from './postprocess.mjs' */
+/** @import { SmokeSummary } from './smoke.mjs' */
+
+/** @typedef {{ kind: string, category: string, detail: string, dependency?: string | null }} BuildFailure `dependency`: the package that failed, when not the one asked for */
+/**
+ * @typedef {{ ok: false, installable: string, durationMs: number, failure: BuildFailure, drvPath?: undefined, outPath?: undefined, narHash?: undefined }
+ *   | { ok: true, installable: string, durationMs: number, failure?: undefined, drvPath: string, outPath: string, narHash: string | null }} Build the absent members let the loose check read either
+ */
+/** @typedef {Extract<Build, { ok: true }>} Built */
+/** @typedef {{ name: string, bytes: number, errors: string[], exceptions?: 'wasm-eh-v1' | null }} BinaryCheck */
+/** @typedef {{ ok: boolean, errors: string[], binaries: BinaryCheck[], manifest?: OutputManifest }} Validation */
+/** @typedef {{ name: string, pkgRef: string, sha256: string, bytes: number, exceptions: 'wasm-eh-v1' | null, aliasOf?: string }} PackagedCommand */
+/**
+ * The package manifest a registry release's `drvRef` names, as stored.
+ * @typedef {object} PackageManifest
+ * @property {string} format `PACKAGE_FORMAT`
+ * @property {string | null} name its primary command
+ * @property {string} attr
+ * @property {string} target
+ * @property {string} runtime
+ * @property {string} pname
+ * @property {string} version
+ * @property {string} description
+ * @property {{ format: string, nixpkgsRev: string, attr: string, target: string, overlaySha256: string, drvPath: string | null }} recipe
+ * @property {{ storePath: string | null, narHash: string | null }} output
+ * @property {PackagedCommand[]} commands
+ * @property {string | null} libRoot
+ * @property {OutputManifest['data']} data
+ * @property {string[]} compatStubs
+ * @property {OutputManifest['dropped']} dropped
+ * @property {OutputManifest['storePaths']} storePaths
+ * @property {{ ok: boolean, errors: string[], binaries: BinaryCheck[] } | null} validation
+ * @property {SmokeSummary | null} smoke
+ */
+/** @typedef {PackageManifest & { ref: string }} ConvertedPackage a manifest and where `packageOutput` stored it */
 
 export const PACKAGE_FORMAT = 'chronolog-autoport-package/v1'
 export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', 'wasi-posix': 'wasi-proc-v3', rv64: 'linux-rv64-static' })
 /** Executable format of a target's outputs. */
-export const formatOf = target => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
+export const formatOf = (/** @type {string} */ target) => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
 /** The wasi_ext imports libchronolog-posix may pull in (packages/wasi-posix/CONTRACT.md). */
 export const POSIX_IMPORTS = Object.freeze(['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set']
   .map(name => `wasi_ext.${name}`))
 export const LIMITS = Object.freeze({ binaryBytes: 16 * 1024 * 1024, packageBytes: 48 * 1024 * 1024, memoryBytes: 64 * 1024 * 1024 })
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (/** @type {Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
 
 const PROCESS_SYMBOLS = /^(?:v?fork|exec[lv]p?e?|posix_spawnp?|popen|pclose|system|wait|waitpid|wait3|wait4|W[A-Z]+|pipe2?|dup2?|dup3|kill|killpg|setsid|setpgid|getppid|sys\/wait\.h)$/u
 const TERMIOS_SYMBOLS = /^(?:tc[gs]etattr|cfmakeraw|cfset[io]speed|cfget[io]speed|ttyname|openpty|forkpty|termios\.h|sys\/ioctl\.h|TIOC\w+|struct termios)$/u
@@ -27,7 +63,7 @@ const NETWORK_SYMBOLS = /^(?:socket|connect|bind|listen|accept|getaddrinfo|freea
 const THREAD_SYMBOLS = /^(?:pthread_\w+|pthread\.h)$/u
 
 /** Map a symbol or header the build missed to the blocker category it belongs to. */
-export function symbolCategory(name) {
+export function symbolCategory(/** @type {string} */ name) {
   if (PROCESS_SYMBOLS.test(name)) return 'processes'
   if (TERMIOS_SYMBOLS.test(name)) return 'termios'
   if (NETWORK_SYMBOLS.test(name)) return 'network'
@@ -35,7 +71,12 @@ export function symbolCategory(name) {
   return 'posix-gap'
 }
 
-/** Why a `nix build` of an autoport output failed, from its error output. */
+/**
+ * Why a `nix build` of an autoport output failed, from its error output.
+ * @param {unknown} text
+ * @param {string | null} [attr]
+ * @returns {BuildFailure}
+ */
 export function buildFailure(text, attr = null) {
   const s = String(text)
   const dep = [...s.matchAll(/builder for '\/nix\/store\/[0-9a-z]{32}-([^']+?)\.drv' failed/gu)].map(m => m[1])
@@ -44,6 +85,7 @@ export function buildFailure(text, attr = null) {
   const base = { dependency: pkg && attr && !pkg.startsWith(attr + '-') ? pkg : null }
   let m
   if ((m = /AUTOPORT_NO_EXECUTABLES (\[.*\])/u.exec(s))) {
+    /** @type {{ name: string, reason: string }[]} default.nix prints its `dropped` */
     const dropped = JSON.parse(m[1])
     const scripts = dropped.filter(d => d.reason === 'script')
     return { ...base, kind: scripts.length && scripts.length === dropped.length ? 'script-only' : 'no-executables', category: scripts.length ? 'script-only' : 'no-executables', detail: dropped.map(d => `${d.name}: ${d.reason}`).join('; ').slice(0, 300) }
@@ -65,7 +107,7 @@ export function buildFailure(text, attr = null) {
 }
 
 /** Extract the failing derivation path mentioned in a `nix build` error, if any. */
-export function failedDrvPath(text) {
+export function failedDrvPath(/** @type {unknown} */ text) {
   const s = String(text)
   const logHint = /nix log\s+(\/nix\/store\/[0-9a-z]{32}-[^\s'"]+\.drv)/u.exec(s)
   if (logHint) return logHint[1]
@@ -73,14 +115,20 @@ export function failedDrvPath(text) {
   return matches.map(m => m[1]).find(p => !p.includes('chronolog-autoport-')) ?? matches[0]?.[1] ?? null
 }
 
-/** `nix build` an autoport output; `rebuild` repeats the build and fails if the bytes differ. */
-export async function build(attr, target, /** @type {{ flake?: string, cwd?: any, timeoutMs?: number, rebuild?: boolean }} */ { flake = '.', cwd, timeoutMs = 1_800_000, rebuild = false } = {}) {
+/**
+ * `nix build` an autoport output; `rebuild` repeats the build and fails if the bytes differ.
+ * @param {string} attr
+ * @param {string} target
+ * @returns {Promise<Build>}
+ */
+export async function build(attr, target, /** @type {{ flake?: string, cwd?: string, timeoutMs?: number, rebuild?: boolean }} */ { flake = '.', cwd, timeoutMs = 1_800_000, rebuild = false } = {}) {
   const t0 = performance.now()
   const installable = `${flake}#autoport.${target}.${attr}`
   const res = await nix(['build', '--no-link', '--json', ...(rebuild ? ['--rebuild'] : []), installable], { cwd, timeoutMs })
   const durationMs = Math.round(performance.now() - t0)
   if (!res.ok) {
     let detailText = res.stderr
+    /** @type {BuildFailure} */
     let failure = rebuild && /may not be deterministic|not reproducible/u.test(detailText)
       ? { kind: 'not-reproducible', category: 'reproducibility', detail: nixErrorLine(detailText) }
       : buildFailure(detailText, attr)
@@ -106,7 +154,7 @@ export async function build(attr, target, /** @type {{ flake?: string, cwd?: any
 }
 
 /** @returns {Record<string, Uint8Array>} */
-function filesUnder(dir, prefix = '') {
+function filesUnder(/** @type {string} */ dir, prefix = '') {
   /** @type {Record<string, Uint8Array>} */
   const out = {}
   for (const name of readdirSync(dir).sort()) {
@@ -123,24 +171,30 @@ function filesUnder(dir, prefix = '') {
  * within the size cap, matching its recorded digest, and admitted by the runtime (WASI: imports
  * and exports, then the kernel's own instrumentation with the module's exception profile; rv64:
  * a static RISC-V ELF).
+ * @param {string} dir
+ * @returns {Validation}
  */
 export function validateOutput(dir, { limits = LIMITS } = {}) {
+  /** @type {string[]} */
   const errors = []
   const manifestPath = join(dir, 'autoport.json')
   if (!existsSync(manifestPath)) return { ok: false, errors: ['AUTOPORT_MANIFEST_MISSING'], binaries: [] }
+  /** @type {OutputManifest} */
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const want = formatOf(manifest.target)
   const posix = manifest.target === 'wasi-posix'
   if (!want) errors.push(`AUTOPORT_TARGET_INVALID:${manifest.target}`)
-  const recorded = new Map(manifest.binaries.filter(b => b.file).map(b => [b.file, b]))
+  const recorded = new Map(manifest.binaries.filter(b => b.file).map(b => [/** @type {string} filtered */ (b.file), b]))
   const binDir = join(dir, 'bin')
   const names = existsSync(binDir) ? readdirSync(binDir).sort() : []
+  /** @type {BinaryCheck[]} */
   const binaries = []
   let total = 0
   for (const name of names) {
     const file = `bin/${name}`
     const bytes = new Uint8Array(readFileSync(join(dir, file)))
     total += bytes.length
+    /** @type {BinaryCheck} */
     const b = { name, bytes: bytes.length, errors: [] }
     const kind = fileKind(bytes)
     if (kind !== want) b.errors.push(kind === 'script' ? 'BIN_SCRIPT' : `BIN_NOT_${(want ?? 'executable').toUpperCase()}`)
@@ -150,12 +204,15 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
     else if (entry.sha256 !== sha256(bytes)) b.errors.push('BIN_DIGEST_MISMATCH')
     if (!b.errors.length && want === 'wasm') {
       const usesExceptions = wasmSections(bytes).usesExceptions
-      if (usesExceptions !== (entry.exceptions === 'wasm-eh-v1')) b.errors.push('BIN_EXCEPTIONS_MISMATCH')
-      try { validateWasiAbi(bytes, posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${error.message}`) }
+      if (usesExceptions !== (entry?.exceptions === 'wasm-eh-v1')) b.errors.push('BIN_EXCEPTIONS_MISMATCH')
+      try { validateWasiAbi(bytes, posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${/** @type {Error} */ (error).message}`) }
       // Checked as it runs: a program with exceptions is lowered to plain Wasm first (wasi-proc-v3)
       try {
         instrumentWasmModule(usesExceptions ? lowerWasmExceptions(bytes) : bytes, { allowWasiImports: true, allowProcImports: posix, memoryMaxBytes: limits.memoryBytes })
-      } catch (error) { b.errors.push(`ADMISSION:${error.message ?? error.code}`) }
+      } catch (e) {
+        const error = /** @type {{ message?: string, code?: string }} */ (e)
+        b.errors.push(`ADMISSION:${error.message ?? error.code}`)
+      }
       b.exceptions = usesExceptions ? 'wasm-eh-v1' : null
     }
     if (!b.errors.length && want === 'elf') {
@@ -174,7 +231,7 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
 }
 
 /** Data files as a `lib/` tree (`share/...` keys), or null. */
-export function dataFiles(dir) {
+export function dataFiles(/** @type {string} */ dir) {
   return existsSync(join(dir, 'share')) ? filesUnder(join(dir, 'share'), 'share/') : null
 }
 
@@ -182,17 +239,25 @@ export function dataFiles(dir) {
  * Store a validated output in `cas`. WASI: one `chronolog-pkg/v1` per command (aliases share the
  * module blob), all with the same `libRoot`. rv64: one `chronolog-tree/v1` per command holding
  * `bin/<command>` and `lib/...`. Returns the manifest that a registry `drvRef` points at.
+ * @param {Cas} cas
+ * @param {string} dir
+ * @param {{ build?: Pick<Built, 'drvPath' | 'outPath' | 'narHash'> | null, validation?: Validation | null, smoke?: SmokeSummary | null }} [made]
+ * @returns {Promise<ConvertedPackage>}
  */
 export async function packageOutput(cas, dir, { build: built = null, validation = null, smoke = null } = {}) {
+  /** @type {OutputManifest} */
   const manifest = JSON.parse(readFileSync(join(dir, 'autoport.json'), 'utf8'))
-  const runtime = RUNTIME_BY_TARGET[manifest.target]
+  const runtime = RUNTIME_BY_TARGET[/** @type {keyof typeof RUNTIME_BY_TARGET} a validated target */ (manifest.target)]
   const data = dataFiles(dir)
   const libRoot = data && formatOf(manifest.target) === 'wasm' ? (await putTreeDag(cas, data, 'public')).ref : null
+  /** @type {Map<string, string>} command name -> its module blob */
   const blobs = new Map()
+  /** @type {PackagedCommand[]} */
   const commands = []
   const description = `${manifest.pname} ${manifest.version} from nixpkgs (${manifest.attr}), converted for ${runtime}`
   for (const b of manifest.binaries) {
-    const source = b.aliasOf ? manifest.binaries.find(x => x.name === b.aliasOf) : b
+    // an alias names a converted entry, which has its file (postprocess.mjs)
+    const source = /** @type {OutputBinary & { file: string, sha256: string, bytes: number }} */ (b.aliasOf ? manifest.binaries.find(x => x.name === b.aliasOf) : b)
     const bytes = new Uint8Array(readFileSync(join(dir, source.file)))
     let pkgRef
     if (formatOf(manifest.target) === 'wasm') {
@@ -208,6 +273,7 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
     commands.push({ name: b.name, pkgRef, sha256: source.sha256, bytes: source.bytes, exceptions: source.exceptions ?? null,
       ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}) })
   }
+  /** @type {PackageManifest} */
   const pkg = {
     format: PACKAGE_FORMAT,
     name: manifest.primary,
@@ -235,6 +301,6 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
 }
 
 /** The relative files of an output, for copying it into the repository's artifacts. */
-export function outputFiles(dir) {
+export function outputFiles(/** @type {string} */ dir) {
   return Object.keys(filesUnder(dir)).map(p => relative('', p))
 }

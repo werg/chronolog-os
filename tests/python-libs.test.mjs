@@ -4,10 +4,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import binaryen from 'binaryen'
 import { createHash } from 'node:crypto'
-import { ContentAddressedStore, MemoryBytesStore, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/peer-session/kernel'
 import pins from '../packages/wasm-os/src/python-libs.json' with { type: 'json' }
 import { putPythonLibrary } from '../packages/wasm-os/src/python-libs.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT } from '../packages/wasm-os/src/env.mjs'
+import { present } from './present.mjs'
 
 function compile(wat, layout) {
   const mod = binaryen.parseText(wat)
@@ -71,21 +72,23 @@ test('putPythonLibrary locks loadable Wasm PIC members and rejects native wheels
   const spec = 'python-lib:1'
   const install = async (archive, precompile = false) => {
     pin.sha256 = digest(archive)
-    return putPythonLibrary(cas, pin.name, spec, () => new Response(archive), precompile)
+    return putPythonLibrary(cas, pin.name, spec, async () => new Response(archive), precompile)
   }
   pins.push(pin)
   try {
     const archive = wheel(path, pic)
     const installed = await install(archive)
     const locked = await lockEnv({ format: ENV_MANIFEST_FORMAT, packages: { demo: spec } },
-      { cas, fetchFn: () => new Response(archive) })
+      { cas, fetchFn: async () => new Response(archive) })
     assert.deepEqual(locked.packages.demo, installed)
     const cold = new ContentAddressedStore({ store })
-    const pkg = decodePackageNode((await cold.get(parseCasRef(installed.ref))).bytes)
-    const tree = decodeTreeNode((await cold.get(parseCasRef(pkg.tool.libRoot))).bytes)
+    const pkg = decodePackageNode(present((await cold.get(parseCasRef(installed.ref)))).bytes)
+    assert.ok(pkg.tool)
+    assert.ok(pkg.tool.libRoot)
+    const tree = decodeTreeNode(present((await cold.get(parseCasRef(pkg.tool.libRoot)))).bytes)
     assert.deepEqual(installed.wasmExtensions, [{ path, ref: tree.entries[path], sha256: digest(pic) }])
     const metadata = await readBlobDag(cold, parseCasRef(pkg.files['manifest.json']), 'public')
-    assert.deepEqual(JSON.parse(new TextDecoder().decode(metadata)).wasmExtensions, installed.wasmExtensions)
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(present(metadata))).wasmExtensions, installed.wasmExtensions)
     for (const [member, data] of [[path, elf(243)], [path, Buffer.from('feedfacf', 'hex')],
       [path, Buffer.from('MZ')], [path, pic.slice(0, 5)], ['demo.pyd', Buffer.from('MZ')], ['demo.dll', pic]]) {
       await assert.rejects(install(wheel(member, data)), /PYPI_NATIVE_EXTENSION/, 'invalid wheel binary must be refused')

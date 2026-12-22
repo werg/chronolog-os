@@ -12,6 +12,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ownedTempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const SOURCE = readFileSync(new URL('../packages/wasm-os/src/chronolog_pip.py', import.meta.url), 'utf8')
 const PIP_LIB = new URL('../packages/nix-autoport/artifacts/python-libs/pip/lib', import.meta.url).pathname
@@ -105,7 +106,7 @@ function probe(mode) {
     + 'def link(source, target):\n    return sys.modules["__main__"].link(source, target)\n')
   const child = spawnSync('python3', ['-I', '-B', '-c', PROBE, root, PIP_LIB, mode], { encoding: 'utf8' })
   assert.equal(child.status, 0, child.stderr)
-  return JSON.parse(child.stdout.trim().split('\n').at(-1))
+  return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
 }
 
 const INSTALLED = ['demo-1.0.dist-info/INSTALLER', 'demo-1.0.dist-info/METADATA', 'demo-1.0.dist-info/RECORD',
@@ -176,7 +177,7 @@ function installWithCli(env = {}) {
   const child = spawnSync('python3', ['-I', '-B', '-c', CLI, root, PIP_LIB, join(root, 'target')],
     { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, ...env } })
   assert.equal(child.status, 0, child.stderr)
-  return JSON.parse(child.stdout.trim().split('\n').at(-1))
+  return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
 }
 
 test('pip keeps the bytecode a wheel ships and compiles none', () => {

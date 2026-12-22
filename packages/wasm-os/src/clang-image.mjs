@@ -12,6 +12,20 @@
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { toolLimits } from './wasi-package.mjs'
 
+/** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
+/** @typedef {import('./wasi-package.mjs').ProgramLimits} ProgramLimits */
+/**
+ * `clang.json`, the index of the packed toolchain.
+ * @typedef {object} ClangImageIndex
+ * @property {string} format
+ * @property {string} dir
+ * @property {Record<string, unknown>} files path below `dir` -> what the pack recorded of it
+ * @property {ProgramLimits} limits
+ * @property {string} llvm
+ * @property {string} wasiSdk
+ * @property {string} rev
+ */
+
 export const CLANG_IMAGE_FORMAT = 'chronolog-os-clang-image/v1'
 // The driver compiles C++ as c++, g++ or clang++ (or with --driver-mode=g++).
 export const CC_COMMANDS = Object.freeze(['cc', 'gcc', 'clang', 'c++', 'g++', 'clang++', 'ld'])
@@ -36,8 +50,12 @@ export const CLANG_IMAGE_ARCHIVE = Object.freeze({
  * `readFile(path)` returns the bytes of a path below the artifacts directory (`clang/bin/cc.wasm`).
  * `builds(bytes, limits)` gives the pins of a program's prebuilt builds (`tool.builds`, made at pack
  * time: os.mjs `imageToolBuilds`), or null for none: pins only, the build bytes are not stored here.
+ * @param {ContentAddressedStore} cas
+ * @param {{ index: ClangImageIndex, readFile: (path: string) => Uint8Array | Promise<Uint8Array>,
+ *   builds?: ((bytes: Uint8Array, limits: ProgramLimits) => Record<string, string> | null | Promise<Record<string, string> | null>) | null }} options
+ * @returns {Promise<Record<string, string>>}
  */
-export async function clangImagePackages(cas, /** @type {{ index?: any, readFile?: any, builds?: any }} */ { index, readFile, builds = null } = {}) {
+export async function clangImagePackages(cas, { index, readFile, builds = null } = /** @type {{ index: ClangImageIndex, readFile: (path: string) => Uint8Array }} */ ({})) {
   if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || typeof index.files !== 'object' ||
       !index.files['bin/cc.wasm'] || !index.files['bin/llvm.wasm']) {
     throw new Error('CLANG_IMAGE_INDEX_INVALID')
@@ -48,16 +66,17 @@ export async function clangImagePackages(cas, /** @type {{ index?: any, readFile
   } catch {
     throw new Error('CLANG_IMAGE_LIMITS_INVALID')
   }
-  const read = async path => {
+  const read = async (/** @type {string} */ path) => {
     const bytes = await readFile(`${index.dir}/${path}`)
     if (!(bytes instanceof Uint8Array)) throw new Error(`CLANG_IMAGE_FILE_MISSING:${path}`)
     return bytes
   }
-  const run = async store => {
+  const run = async (/** @type {ContentAddressedStore} */ store) => {
     const libPaths = Object.keys(index.files).filter(path => path.startsWith('lib/')).sort()
     const libEntries = await Promise.all(libPaths.map(async path => [path.slice(4), await read(path)]))
     const libRoot = (await putTreeDag(store, Object.fromEntries(libEntries), 'public')).ref
     const version = String(index.llvm)
+    /** @param {string} name @param {string} entry @param {readonly string[]} commands @param {{ libRoot?: string, description: string }} tool */
     const program = async (name, entry, commands, tool) => {
       const bytes = await read(entry)
       const { hash } = await putBlobDag(store, bytes, 'public')
@@ -84,7 +103,7 @@ export async function clangImagePackages(cas, /** @type {{ index?: any, readFile
   const batch = cas.beginBatch()
   const staged = new Proxy(cas, {
     get(target, prop) {
-      if (prop === 'put') return (bytes, links = [], partition = 'public', opts = {}) => target.put(bytes, links, partition, { ...opts, staged: true })
+      if (prop === 'put') return (/** @type {Parameters<ContentAddressedStore['put']>} */ ...[bytes, links = [], partition = 'public', opts = {}]) => target.put(bytes, links, partition, { ...opts, staged: true })
       const value = Reflect.get(target, prop, target)
       return typeof value === 'function' ? value.bind(target) : value
     },

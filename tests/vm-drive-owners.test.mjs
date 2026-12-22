@@ -5,7 +5,9 @@ import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { Drive } from '../packages/vm/src/machine-host/drive.mjs'
 import { decodeP9Message, encodeP9Message, P9_TYPE } from '../packages/vm/src/machine-host/ninep.mjs'
+import { bootMachine } from '../packages/vm/src/machine-host/run.mjs'
 import { NinePServer, passwdLine, SHARED_GID, userReadsHold } from '../packages/vm/src/machine-host/server.mjs'
+import { present } from './present.mjs'
 
 const dir = (path, ino, mode = 0o755) => ({ kind: 'dir', ino, path, mode, version: 1, updatedAtMs: 0 })
 const file = (path, ino, mode = 0o644) => ({ kind: 'file', ino, path, mode, version: 1, updatedAtMs: 0, base64: '', size: 0 })
@@ -25,7 +27,7 @@ test('drive owners: /home/<user> is the user\'s with its own modes; /home and un
   const ada = { principal: 'acct_ada', user: 'ada', uid: 1001 }
   const server = new NinePServer({ drive, timeMs: 0, users: [ada] })
   let tag = 1
-  const call = msg => decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg })))
+  const call = msg => /** @type {any} the test knows which reply it asked for */ (decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg }))))
   call({ type: P9_TYPE.Tversion, msize: 65536, version: '9P2000.L' })
   call({ type: P9_TYPE.Tattach, fid: 1, uname: 'root', aname: '', nUname: 0 })
   const attr = path => {
@@ -50,7 +52,7 @@ test('drive users: the share answers one user at a time, and a run depends only 
   const drive = new Drive({ vfs, state: { entries }, digest: s => s, author: 'a', timeMs: 0, opId: 'op' })
   const server = new NinePServer({ drive, timeMs: 0, users: [ada, bob] })
   let tag = 1
-  const call = msg => decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg })))
+  const call = msg => /** @type {any} the test knows which reply it asked for */ (decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg }))))
   call({ type: P9_TYPE.Tversion, msize: 65536, version: '9P2000.L' })
   call({ type: P9_TYPE.Tattach, fid: 1, uname: 'root', aname: '', nUname: 0 })
   const read = path => {
@@ -63,7 +65,7 @@ test('drive users: the share answers one user at a time, and a run depends only 
     return Buffer.from(r.data).toString()
   }
   // What `chronolog nscd` answers: the user, never the account behind it (an empty GECOS field)
-  const answer = read('/chronolog/users/uid/1002')
+  const answer = present(read('/chronolog/users/uid/1002'))
   assert.doesNotMatch(answer, /acct_bob|chronolog=/u, 'no user can read another user\'s account id')
   assert.equal(answer, 'bob:x:1002:1000::/home/bob:/bin/bash\n')
   assert.equal(read('/chronolog/users/name/carol'), null)
@@ -77,13 +79,26 @@ test('drive users: the share answers one user at a time, and a run depends only 
   assert.equal(userReadsHold([ada], undefined), true, 'a run that recorded no lookups')
 })
 
+test('a refused boot still says which users it looked up, so its claim holds on another replica', () => {
+  const drive = new Drive({ vfs, state: { entries }, digest: s => s, author: 'a', timeMs: 0, opId: 'op' })
+  const users = [{ principal: 'acct_ada', user: 'ada', uid: 1001 }]
+  const step = kind => ({ kind, cycles: 0, mtime: 0 })
+  const booting = kinds => ({ step: () => step(kinds.shift() ?? 'budget'), uart: () => new Uint8Array(0), vsockPush() {}, vsockDrain: () => [], read9p: () => new Uint8Array(0), complete9p() {} })
+  for (const [kinds, maxCycles, rejected] of /** @type {[string[], number, string][]} */ ([[['budget', 'halted'], 10, 'boot_halted'], [['budget'], 0, 'boot_out_of_fuel']])) {
+    const out = bootMachine({ machine: /** @type {any} a machine that only steps */ (booting(kinds)), drive, users, timeMs: 0, maxCycles })
+    assert.equal(out.rejected, rejected)
+    assert.deepEqual(out.users, { names: {}, uids: {} })
+    assert.equal(userReadsHold(users, out.users), true)
+  }
+})
+
 test('control files: one fid carries a request and its answer, which starts where its first read starts', async () => {
   const { LogPort } = await import('../packages/vm/src/machine-host/log-port.mjs')
   const drive = new Drive({ vfs, state: { entries }, digest: s => s, author: 'a', timeMs: 0, opId: 'op' })
   const log = new LogPort({ query: () => ({ answered: true }), writes: [], digest: s => s })
   const server = new NinePServer({ drive, timeMs: 0, log })
   let tag = 1
-  const call = msg => decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg })))
+  const call = msg => /** @type {any} the test knows which reply it asked for */ (decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg }))))
   call({ type: P9_TYPE.Tversion, msize: 65536, version: '9P2000.L' })
   call({ type: P9_TYPE.Tattach, fid: 1, uname: 'root', aname: '', nUname: 0 })
   assert.equal(call({ type: P9_TYPE.Twalk, fid: 1, newfid: 2, wnames: ['chronolog', 'log', 'query'] }).type, P9_TYPE.Rwalk)

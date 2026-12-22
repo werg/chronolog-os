@@ -38,7 +38,7 @@ export async function prepareNativeUserProbe(work, compilerPath) {
     const cached = JSON.parse(await readFile(cachePath, 'utf8'))
     if (cached.recipeHash === recipeHash && cached.compilerHash === compilerHash &&
         JSON.stringify(cached.sourceHashes) === JSON.stringify(pins)) manifest = cached
-  } catch (error) { if (error.code !== 'ENOENT') throw error }
+  } catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error }
   if (!manifest) {
     const { default: binaryen } = await import(pathToFileURL(compilerPath).href)
     const programs = {}

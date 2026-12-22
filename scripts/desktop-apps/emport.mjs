@@ -23,6 +23,8 @@ const families = { sdl2: { runtime: sdl2Adapter, profile: sdl2Profile } }
 
 export function parseArguments(argv) {
   const [command, ...rest] = argv
+  /** @type {{ adapters: string[], args: string[], files: string[], allowTraps: boolean, json: boolean,
+   *   title?: string, width?: number, height?: number, seed?: number, fps?: number }} */
   const options = { adapters: [], args: [], files: [], allowTraps: false, json: false }
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i]
@@ -63,6 +65,11 @@ export function check(wasm, glue = '', adapters = []) {
 const policy = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"
 
 // A Desktop package: { digest, data } with the gzipped, self-contained page.
+/**
+ * @param {Uint8Array} wasm
+ * @param {string} glue
+ * @param {{ adapters?: string[], title?: string, width?: number, height?: number, seed?: number, fps?: number, args?: string[], allowTraps?: boolean }} [options]
+ */
 export function wrap(wasm, glue, { adapters = [], title = 'Emscripten app', width = 640, height = 480, seed = 1, fps = 60, args = [], allowTraps = false } = {}) {
   const factory = /export\s+default\s+([\w$]+)/.exec(glue)?.[1]
   if (!factory) throw new Error('emport: rebuild with -sMODULARIZE=1 -sEXPORT_ES6=1')
@@ -99,7 +106,7 @@ runCapturedPage({
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   let options
   try { options = parseArguments(process.argv.slice(2)) } catch (error) {
-    console.error(error.message)
+    console.error(/** @type {Error} */ (error).message)
     process.exit(1)
   }
   const [wasmPath, gluePath, out] = options.files
@@ -115,7 +122,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       await writeFile(out, JSON.stringify(asset) + '\n')
       console.log(`${out}: build ${build}, page ${asset.digest}`)
     } catch (error) {
-      console.error(error.message)
+      console.error(/** @type {Error} */ (error).message)
       process.exitCode = 1
     }
   }

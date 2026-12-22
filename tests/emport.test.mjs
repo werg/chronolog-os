@@ -9,6 +9,7 @@ import { sdl2Adapter, sdl2Profile } from '../scripts/desktop-apps/emport/sdl2.mj
 import { exposeWasmGlobals } from '../scripts/desktop-apps/emport/wasm.mjs'
 import { replayableProcess } from '../packages/wasm-os/src/interaction.mjs'
 import { runCapturedPage } from '../scripts/desktop-apps/emport/page.mjs'
+import { present } from './present.mjs'
 
 // A small program shaped like Emscripten output: main() registers input
 // handlers and a main loop, and each frame reads the clock and randomness.
@@ -74,7 +75,7 @@ async function fakeGlue(Module) {
   /** @type {any} */ // the instance's exports, set by instantiateWasm below
   let exports
   Module.refreshes = 0
-  await new Promise(resolve => Module.instantiateWasm({ env: nondeterministic, wasi_snapshot_preview1: nondeterministic },
+  await new Promise((/** @type {(value?: unknown) => void} */ resolve) => Module.instantiateWasm({ env: nondeterministic, wasi_snapshot_preview1: nondeterministic },
     instance => { exports = instance.exports; Module.refreshes++; resolve() }))
   for (const hook of [Module.preRun ?? []].flat()) hook(Module)
   try { exports.main() } catch (error) { if (error !== 'unwind') throw error }
@@ -209,7 +210,7 @@ test('the SDL2 adapter owns canvas queries, refuses WebGL and shows the presente
   const image = draw.createImageData(2, 1)
   image.data.set([1, 2, 3, 255, 4, 5, 6, 255])
   draw.putImageData(image, 0, 0)
-  assert.deepEqual([...adapter.frame(context).rgba], [1, 2, 3, 255, 4, 5, 6, 255])
+  assert.deepEqual([...present(adapter.frame(context)).rgba], [1, 2, 3, 255, 4, 5, 6, 255])
   assert.deepEqual(adapter.save(context), { width: 320, height: 200 })
   assert.throws(() => adapter.restore({ width: -1, height: 2 }, context), /invalid SDL2 canvas state/)
   adapter.restore({ width: 64, height: 48 }, context)

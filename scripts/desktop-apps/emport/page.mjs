@@ -78,7 +78,7 @@ export async function runCapturedPage(/** @type {RunCapturedPageOptions} */ { ca
       }
     } catch (error) {
       failed = true
-      status.textContent = String(error.message || error)
+      status.textContent = String(/** @type {Error} */ (error).message || error)
       return
     }
     schedule()

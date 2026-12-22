@@ -169,6 +169,10 @@
       "types": "./types/provenance.d.mts",
       "default": "./src/provenance.mjs"
     },
+    "./shapes": {
+      "types": "./types/shapes.d.mts",
+      "default": "./src/shapes.mjs"
+    },
     "./friendly-errors": {
       "types": "./types/friendly-errors.d.mts",
       "default": "./src/friendly-errors.mjs"

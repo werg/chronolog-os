@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import * as chess from '../scripts/desktop-apps/chess-game.mjs'
 import { style } from '../scripts/desktop-apps/chess.mjs'
 import { contrast, declarations } from './contrast.mjs'
+import { present } from './present.mjs'
 
 const play = (state, ...moves) => moves.reduce((s, uci) => chess.playMove(s, uci), state)
 const engineMove = (state, uci, nodes = 100000) => chess.playMove(state, uci, { nodes, hash: 16 })
@@ -105,7 +106,7 @@ test('of two moves made on one position exactly one joins the game; the other is
   const alice = [{ type: 'move', uci: 'd7d5' }]
   const bob = [{ type: 'move', uci: 'f8c5' }]
   const aliceCommand = chess.commandFor(position, alice)
-  const bobCommand = chess.commandFor(position, bob)
+  const bobCommand = present(chess.commandFor(position, bob))
   assert.deepEqual(aliceCommand, ['chess', chess.view(position).position, 'm:d7d5:b'], 'a hand move names the side it is for')
   assert.equal(aliceCommand[1], bobCommand[1], 'both name the position they were made from')
 
@@ -270,7 +271,7 @@ test('the move list names who made each move from the signed history, and a badg
 
 test('a hand move names the side to move; replaying it for the other side is refused', async () => {
   const position = chess.newGame('two-knights')
-  const both = chess.commandFor(position, [{ type: 'move', uci: 'd7d5' }, { type: 'move', uci: 'e4d5' }])
+  const both = present(chess.commandFor(position, [{ type: 'move', uci: 'd7d5' }, { type: 'move', uci: 'e4d5' }]))
   assert.deepEqual(both.slice(2), ['m:d7d5:b', 'm:e4d5:w'])
   assert.deepEqual(chess.parseStep('m:d7d5:b'), { type: 'move', uci: 'd7d5', as: 'b' })
   assert.equal((await chess.performCommand(position, both)).moves.at(-1).san, 'exd5')
@@ -371,8 +372,8 @@ test('move identities are SHA-256 chains over the whole line', () => {
 // axe-core's color-contrast (serious, WCAG 1.4.3) found white text on the dark theme's light-green accent
 // (2.1:1) on #engine-move. Every text colour the window sets keeps 4.5:1 on what it sits on, in both themes.
 test('the Chess window\'s text keeps 4.5:1 on its surfaces in the light and dark themes', () => {
-  const light = declarations(style.match(/:root\{([^}]*)\}/u)[1])
-  const dark = { ...light, ...declarations(style.match(/\[data-desktop-theme=dark\]\{([^}]*)\}/u)[1]) }
+  const light = declarations(present(style.match(/:root\{([^}]*)\}/u))[1])
+  const dark = { ...light, ...declarations(present(style.match(/\[data-desktop-theme=dark\]\{([^}]*)\}/u))[1]) }
   const rule = (selector, property) => {
     const at = style.indexOf(selector + '{')
     assert.notEqual(at, -1, 'a rule for ' + selector)

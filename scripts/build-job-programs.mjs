@@ -64,7 +64,7 @@ async function withoutMissingImports(bytes) {
     let changed = false
     for (let i = module.getNumFunctions() - 1; i >= 0; i--) {
       const fn = binaryen.getFunctionInfo(module.getFunctionByIndex(i))
-      if (fn.module !== 'wasi_snapshot_preview1' || CONTINUATION_WASI.has(fn.base)) continue
+      if (fn.module !== 'wasi_snapshot_preview1' || CONTINUATION_WASI.has(fn.base ?? '')) continue
       if (fn.results !== binaryen.i32) throw new Error(`JOB_IMPORT_UNSUPPORTED:${fn.base}`)
       module.removeFunction(fn.name)
       module.addFunction(fn.name, fn.params, fn.results, [], module.i32.const(ENOSYS))

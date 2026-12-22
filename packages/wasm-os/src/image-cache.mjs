@@ -38,8 +38,10 @@ export function imageCacheMaxBytes(env = process.env) {
  * pack just written), and remove temporary files a killed save left over an hour ago. Returns the
  * names removed.
  */
-export function pruneImageCache(dir, /** @type {{ maxBytes?: any, keep?: any, now?: any }} */ { maxBytes = imageCacheMaxBytes(), keep = null, now = Date.now() } = {}) {
+export function pruneImageCache(/** @type {string} */ dir, /** @type {{ maxBytes?: number, keep?: string | null, now?: number }} */ { maxBytes = imageCacheMaxBytes(), keep = null, now = Date.now() } = {}) {
+  /** @type {string[]} */
   const removed = []
+  /** @type {{ name: string, path: string, size: number, used: number }[]} */
   const packs = []
   for (const name of readdirSync(dir)) {
     const path = join(dir, name)
@@ -65,7 +67,7 @@ export function pruneImageCache(dir, /** @type {{ maxBytes?: any, keep?: any, no
   return removed
 }
 
-function markUsed(file) {
+function markUsed(/** @type {string} */ file) {
   const now = new Date()
   try { utimesSync(file, now, now) } catch {}
 }
@@ -79,7 +81,7 @@ export function defaultImageCacheDir() {
 }
 
 /** Return `dir` created with 0o700, or null if symlinked, group/world-accessible, or foreign-owned. */
-export function privateImageCacheDir(dir) {
+export function privateImageCacheDir(/** @type {string | null} */ dir) {
   if (!dir) return null
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -93,7 +95,7 @@ export function privateImageCacheDir(dir) {
 }
 
 /** Return true iff `file` is a regular file owned by this user with no group/other access bits. */
-function isPrivateFile(file) {
+function isPrivateFile(/** @type {string} */ file) {
   try {
     const stat = lstatSync(file)
     if (!stat.isFile() || stat.isSymbolicLink()) return false
@@ -104,6 +106,7 @@ function isPrivateFile(file) {
   }
 }
 
+/** @param {import('node:crypto').Hash} hash @param {string} label @param {string} path */
 function hashFileIfExists(hash, label, path) {
   hash.update(label)
   if (!existsSync(path)) {
@@ -118,11 +121,11 @@ function hashFileIfExists(hash, label, path) {
 
 /**
  * @typedef {object} ComputeImageCacheKeyOptions
- * @property {any} [dir]
- * @property {any} [exceptions]
- * @property {any} [shellWasmPath]
- * @property {any} [osTopicPath]
- * @property {any} [accountsPath]
+ * @property {string} dir
+ * @property {string} [exceptions]
+ * @property {string} shellWasmPath
+ * @property {string} osTopicPath
+ * @property {string} accountsPath
  */
 /**
  * Deterministic cache key covering every input to `osImageRoot(cas, { exceptions, dir })`:
@@ -140,7 +143,7 @@ export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ 
   if (jobsBytes) {
     try {
       const jobs = JSON.parse(jobsBytes.toString('utf8'))
-      for (const [name, entry] of Object.entries(jobs?.programs ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+      for (const [name, entry] of Object.entries(/** @type {Record<string, { file?: unknown } | null>} */ (jobs?.programs ?? {})).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
         const file = typeof entry?.file === 'string' ? resolve(dir, entry.file) : null
         if (file && existsSync(file)) {
           const st = statSync(file)
@@ -189,7 +192,15 @@ export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ 
   return hash.digest('hex')
 }
 
-/** Encode `{ key, root }` metadata + array of `{ hash, bytes }` CAS nodes into one binary pack. */
+/** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
+/** @typedef {{ ref: string, builds?: string[] }} ImageRoot What of an `osImageRoot` descriptor the cache reads. */
+/** @typedef {{ format: string, key: string, root: ImageRoot }} ImagePackMeta */
+
+/**
+ * Encode `{ key, root }` metadata + array of `{ hash, bytes }` CAS nodes into one binary pack.
+ * @param {unknown} meta
+ * @param {readonly { hash: string, bytes: Uint8Array }[]} nodes
+ */
 export function encodeImageCasPack(meta, nodes) {
   const metaBytes = Buffer.from(JSON.stringify(meta), 'utf8')
   let total = MAGIC.byteLength + 4 + metaBytes.byteLength + 4
@@ -209,6 +220,11 @@ export function encodeImageCasPack(meta, nodes) {
 }
 
 /** Decode a binary CAS pack, validating framing strictly before returning `{ meta, items }`. */
+/**
+ * `meta` is what the pack says: check it before use.
+ * @param {Uint8Array | ArrayBuffer} buf
+ * @returns {{ meta: Partial<ImagePackMeta> | null, items: { hash: string, bytes: Uint8Array, partition: 'public' }[] }}
+ */
 export function decodeImageCasPack(buf) {
   const view = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
   if (view.byteLength < MAGIC.byteLength + 8) throw new Error('IMAGE_CACHE_CORRUPT:truncated_header')
@@ -229,14 +245,14 @@ export function decodeImageCasPack(buf) {
     off += 32
     const len = dv.getUint32(off); off += 4
     if (off + len > view.byteLength) throw new Error('IMAGE_CACHE_CORRUPT:truncated_body')
-    items[i] = { hash, bytes: view.subarray(off, off + len), partition: 'public' }
+    items[i] = { hash, bytes: view.subarray(off, off + len), partition: /** @type {const} */ ('public') }
     off += len
   }
   if (off !== view.byteLength) throw new Error('IMAGE_CACHE_CORRUPT:trailing_bytes')
   return { meta, items }
 }
 
-function packPath(dir, key) {
+function packPath(/** @type {string} */ dir, /** @type {string} */ key) {
   if (!HEX64.test(key)) throw new Error('IMAGE_CACHE_KEY_INVALID')
   return join(dir, `${key}.cimg`)
 }
@@ -244,6 +260,8 @@ function packPath(dir, key) {
 /**
  * Try to hydrate `cas` from a local content-keyed CAS pack for `key`.
  * Returns the cached `osImageRoot` descriptor on a verified hit, or `null` on miss/invalid pack.
+ * @param {ContentAddressedStore} cas
+ * @param {string} key
  */
 export async function loadImageCasPack(cas, key, { cacheDir = defaultImageCacheDir() } = {}) {
   const dir = privateImageCacheDir(cacheDir)
@@ -284,6 +302,9 @@ export async function loadImageCasPack(cas, key, { cacheDir = defaultImageCacheD
 /**
  * Persist all public CAS nodes reachable from `root.ref` and `root.builds` into a private
  * content-keyed pack file so future fresh CAS instances hydrate in < 500 ms.
+ * @param {ContentAddressedStore} cas
+ * @param {string} key
+ * @param {ImageRoot} root
  */
 export async function saveImageCasPack(cas, key, root, { cacheDir = defaultImageCacheDir() } = {}) {
   const dir = privateImageCacheDir(cacheDir)

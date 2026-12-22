@@ -12,13 +12,13 @@ import { BOOT_IMAGE_FORMAT, bootImageKey, findBootImage, rememberBootImage } fro
 import { ownedTempDir } from './temp-dir.mjs'
 
 const hex = s => createHash('sha256').update(s).digest('hex')
-const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
+const newCas = () => /** @type {any} each vendored package declares its own copy of the class */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
 const enc = s => new TextEncoder().encode(s)
 
 async function machineIn(cas, seed) {
   const snapshot = await cas.put(enc('snapshot ' + seed), [], 'public')
   const ramRoot = await cas.put(enc('ram ' + seed), [], 'public')
-  return { format: 'chronolog-machine/v1', snapshot: `cas:sha256-${snapshot}`, ramRoot: `cas:sha256-${ramRoot}`, ramSize: 256 << 20, profile: 1, device: { ninep: null, nextPort: 40000 } }
+  return { format: 'chronolog-machine/v1', snapshot: `cas:sha256-${snapshot}`, ramRoot: `cas:sha256-${ramRoot}`, ramSize: 256 << 20, profile: 1, device: { ninep: /** @type {any} no 9P state yet, as a run reads it */ (null), nextPort: 40000 } }
 }
 
 function privateIndex(t) {

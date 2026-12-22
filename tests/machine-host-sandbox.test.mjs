@@ -11,6 +11,7 @@ import { DEFAULT_RUNTIME_MANIFEST } from '@chronolog/protocol'
 import { preloadRamTree } from '../packages/riscv-core/ts/reactor.mjs'
 import { installMachineHost, linuxBootBundle, putBootBundle } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
@@ -27,7 +28,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
     const { emulator, host, hostImports: std } = await installMachineHost(cas)
     const snapshot = app.session.captureSnapshot()
     // A topic's state is open JSON
-    const drive = /** @type {any} */ (snapshot.domains.get(snapshot.topicToDomain.get('vfs')).states.get('vfs'))
+    const drive = /** @type {any} */ (present(snapshot.domains.get(present(snapshot.topicToDomain.get('vfs')))).states.get('vfs'))
     const sandbox = new QuickJsSandbox()
     const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
     const bundle = await putBootBundle(cas, linux.bytes)

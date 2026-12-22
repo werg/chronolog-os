@@ -6,6 +6,7 @@ import {
   excalidrawPage, fontNotice, inlineFonts, packDocument, packageNotice,
 } from '../scripts/desktop-apps/excalidraw.mjs'
 import { seedScene } from '../scripts/desktop-apps/excalidraw-seed.mjs'
+import { present } from './present.mjs'
 
 // Shaped like Excalidraw 0.18.1's dist/prod chunk that declares font faces.
 const chunk = 'var a="./fonts/Excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2";' +
@@ -24,7 +25,7 @@ test('Excalidraw fonts become data URIs and the CJK fallback makes no request', 
 
 test('the page is offline: no network origin, bridge first, licenses inside', () => {
   const page = excalidrawPage({ script: 'console.log("</script>")', css: '.x{color:red}</style>', notices: 'MIT <b>' })
-  const policy = page.match(/Content-Security-Policy" content="([^"]+)"/)[1]
+  const policy = present(page.match(/Content-Security-Policy" content="([^"]+)"/))[1]
   assert.match(policy, /^default-src 'none';/)
   assert.doesNotMatch(policy, /https?:|\*|'self'/)
   assert.match(policy, /connect-src data: blob:;/)
@@ -78,7 +79,7 @@ test('gesture release resumes a restore once even without a final scene change',
   const drawing = { newElement: {} }
   assert.equal(gate.waitForGesture({}), null)
   gate.change(drawing)
-  const restored = gate.waitForGesture(drawing).then(() => applied.push('restore'))
+  const restored = present(gate.waitForGesture(drawing)).then(() => applied.push('restore'))
   gate.release({ editingTextElement: {} })
   await Promise.resolve()
   assert.deepEqual(applied, [])
@@ -114,7 +115,7 @@ test('overlapping restores during one gesture each resume once, and one timing o
   const drawing = { newElement: {} }
   const settled = []
   const flush = () => new Promise(resolve => setImmediate(resolve))
-  const wait = name => gate.waitForGesture(drawing).then(() => settled.push(name), error => settled.push(name + ': ' + error.message))
+  const wait = name => present(gate.waitForGesture(drawing)).then(() => settled.push(name), error => settled.push(name + ': ' + error.message))
   gate.change(drawing)
   const first = wait('first')
   t.mock.timers.tick(20000)

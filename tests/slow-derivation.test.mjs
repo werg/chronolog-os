@@ -58,7 +58,7 @@ async function setup(t, { claim = true } = {}) {
     await meanwhile
     return sync.apply(app, args)
   }
-  t.after(() => { delete app.sync })
+  t.after(() => { Reflect.deleteProperty(app, 'sync') })
   return { app }
 }
 

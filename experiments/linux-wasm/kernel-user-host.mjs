@@ -17,7 +17,8 @@ const maxTasks = 128
 const format = 'chronolog-native-user-machine-probe/v1'
 const adapterSha256 = hash(readFileSync(new URL(import.meta.url)))
 
-export function createNativeUserMachine(/** @type {{ programs?: any, boot?: any }} */ { programs, boot }, snapshotText) {
+/** @param {{ programs?: any, boot?: any }} config @param {string} [snapshotText] */
+export function createNativeUserMachine({ programs, boot }, snapshotText) {
   const binding = hash(stringifyUserProbe({
     format, adapterSha256, kernel: programs.kernel.hash, user: programs.user.hash,
     deviceTree: hash(boot.deviceTree), initcpio: hash(boot.initcpio), initramfs: hash(boot.initramfs),

@@ -10,10 +10,11 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LogService, createLogIdentity } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createOs, imageToolBuildSources, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
 import { PYTHON_IMAGE_INDEX, pythonImageMissing } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 const index = pythonImageMissing ? null : JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8'))
 const gate = {
@@ -70,7 +71,7 @@ test('python3 -c pass takes the interpreter\'s pinned build and fetches no exten
   const { app } = await imageOs(t)
   const run = await runOnOs(app, { name: 'dev', cmd: 'python3 -c pass' })
   assert.equal(run.result?.exitCode, 0, run.result?.stderr)
-  const [, main] = programs().find(([, p]) => p.source === 'python3/bin/python3.wasm')
+  const [, main] = present(programs().find(([, p]) => p.source === 'python3/bin/python3.wasm'))
   assert.ok(await held(app.cas, main.root), 'the interpreter\'s build was not taken')
   const fetched = []
   for (const [, program] of programs()) {

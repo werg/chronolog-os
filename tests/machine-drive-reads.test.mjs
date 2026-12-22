@@ -230,7 +230,7 @@ test('9P server caches multi-chunk reads and invalidates readdir cache on create
     readdir: p => (p === '/' ? [{ path: '/big.txt', kind: 'file', ino: 2, version: 1 }] : []),
     apply: () => null,
   }
-  const srv = new NinePServer({ drive, timeMs: 1000 })
+  const srv = new NinePServer({ drive: /** @type {any} a fake */ (drive), timeMs: 1000 })
   const pack = (type, writeBody) => {
     const buf = new ArrayBuffer(256)
     const dv = new DataView(buf)
@@ -292,7 +292,7 @@ test('9P readdir uses exact UTF-8 byte boundaries and identical cached and resto
     stat: () => ({ kind: 'dir', ino: 1, version: 1 }),
     readdir() { listings++; return [{ path: '/' + name, kind: 'file', ino: 2, version: 3 }] },
   }
-  const server = new NinePServer({ drive, timeMs: 0 })
+  const server = new NinePServer({ drive: /** @type {any} a fake */ (drive), timeMs: 0 })
   server.handleFrame(encodeP9Message({ type: P9_TYPE.Tattach, fid: 1 }))
   const request = (srv, count) => {
     const frame = Buffer.alloc(23)
@@ -305,7 +305,7 @@ test('9P readdir uses exact UTF-8 byte boundaries and identical cached and resto
   assert.deepEqual(request(server, 29), reply([]))
   assert.deepEqual(request(server, 30), expected)
   assert.equal(listings, 1)
-  const restored = new NinePServer({ drive, timeMs: 0, state: server.exportState() })
+  const restored = new NinePServer({ drive: /** @type {any} a fake */ (drive), timeMs: 0, state: server.exportState() })
   assert.deepEqual(request(restored, 30), expected)
   assert.equal(listings, 2)
 })

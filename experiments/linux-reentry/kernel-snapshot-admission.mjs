@@ -18,7 +18,9 @@ export const NATIVE_SNAPSHOT_LIMITS = Object.freeze({
 })
 
 const PAGE = 65_536
+/** @type {(label: string) => never} */
 const fail = label => { throw new Error(`NATIVE_SNAPSHOT_INVALID:${label}`) }
+/** @type {(condition: unknown, label: string) => asserts condition} */
 const requireValue = (condition, label) => { if (!condition) fail(label) }
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const keys = (value, required, optional = [], label = 'fields') => {
@@ -69,6 +71,7 @@ export function parseBoundedNativeSnapshot(text, /** @type {ParseBoundedNativeSn
   const counterLimit = 1n << BigInt(maxCounterBytes * 8)
   let at = 0, nodes = 0
   const whitespace = () => { while (at < text.length && /[ \n\r\t]/u.test(text[at])) at++ }
+  /** @returns {[number, number]} */
   function quoted(maximum) {
     const begin = at++
     let escaped = false
@@ -157,12 +160,18 @@ function base64(value, expectedBytes, maximumBytes, label) {
 // Rebuild image ownership from allocation order. A task can lose its own
 // image on exec or exit without releasing memory still held by a shared clone.
 // No guest bytes or task-supplied reference counts are used for this check.
+/**
+ * A checkpoint is parsed JSON, checked field by field before it is used, so its records are open.
+ * @typedef {{ program?: unknown, imageId: number, memoryId: string, entry: { kind: string, fn?: number, arg?: number } }} Image
+ * @typedef {{ user: Image | null, pending: Image | null, replacement: Image | null, staging: number | null,
+ *   halted: boolean, execCount: number | null, boundary: { kernelStackPointer: number, depth: number } | null }} Owner
+ */
 function verifyImageLifetimes(/** @type {{ main?: any, tasks?: any, host?: any }} */ { main, tasks, host }) {
-  const state = () => ({ user: null, pending: null, replacement: null, staging: null,
+  const state = () => /** @type {Owner} */ ({ user: null, pending: null, replacement: null, staging: null,
     halted: false, execCount: null, boundary: null })
   const owners = [state()]
-  let nextImage = 1, nextMemory = 1, termination = null, installing = null
-  const allocate = (program, shared) => ({ program, imageId: nextImage++,
+  let nextImage = 1, nextMemory = 1, termination = null, installing = /** @type {Owner | null} */ (null)
+  const allocate = (/** @type {unknown} */ program, /** @type {string | null} */ shared = null) => ({ program, imageId: nextImage++,
     memoryId: shared ?? `user:${nextMemory++}`, entry: { kind: 'start' } })
   for (const event of host.trace) {
     const owner = owners[event.taskId + 1]
@@ -172,14 +181,14 @@ function verifyImageLifetimes(/** @type {{ main?: any, tasks?: any, host?: any }
     if (event.kind === 'frame-enter') {
       const d = event.frame.descriptor
       requireValue(!owner.replacement && owner.user?.imageId === d.imageId &&
-        (d.kind !== 'user-entry' || equal(d.entry, owner.user.entry)), 'trace-entry-image')
+        (d.kind !== 'user-entry' || equal(d.entry, owner.user?.entry)), 'trace-entry-image')
       if (d.kind === 'preemption') {
         owner.execCount ??= d.execCount
         requireValue(owner.execCount === d.execCount, 'trace-exec-count')
       }
     } else if (event.kind === 'image-installed') {
       requireValue(!owner.replacement && owner.user?.imageId === event.oldImageId &&
-        owner.pending?.imageId === event.imageId && owner.pending.memoryId === event.memoryId, 'trace-install-image')
+        owner.pending !== null && owner.pending.imageId === event.imageId && owner.pending.memoryId === event.memoryId, 'trace-install-image')
       installing = owner
     } else if (event.kind === 'image-retired') {
       requireValue(owner.replacement?.imageId === event.imageId, 'trace-retired-image')
@@ -257,8 +266,10 @@ function verifyImageLifetimes(/** @type {{ main?: any, tasks?: any, host?: any }
 // halt, or the exact retirement of the old image can remove it.
 function verifyControlHistory(saved, limits) {
   const tasks = [saved.main, ...saved.tasks]
-  const histories = tasks.map(() => ({ frames: [], installed: null, acknowledged: new Set(), completed: 0n }))
-  let serial = 0, restart = null
+  const histories = tasks.map(() => ({ frames: /** @type {{ id: number, descriptor: Record<string, any> }[]} */ ([]),
+    installed: /** @type {Record<string, any> | null} parsed `image-installed` event */ (null),
+    acknowledged: new Set(), completed: 0n }))
+  let serial = 0, restart = /** @type {Record<string, any> | null} parsed `image-retired` event */ (null)
   for (const event of saved.host.trace) {
     const history = histories[event.taskId + 1]
     const { frames, acknowledged, installed } = history
@@ -295,7 +306,7 @@ function verifyControlHistory(saved, limits) {
       case 'preemption-return':
       case 'signal-return':
       case 'syscall-return': {
-        requireValue(top?.id === event.frameId, 'trace-frame-return')
+        requireValue(top !== undefined && top.id === event.frameId, 'trace-frame-return')
         const d = top.descriptor
         if (event.kind === 'preemption-return') {
           requireValue(d.kind === 'preemption' && d.eventId === event.eventId, 'trace-interrupt-return')
@@ -313,7 +324,7 @@ function verifyControlHistory(saved, limits) {
       case 'image-retired': {
         const interrupts = frames.filter(frame => frame.descriptor.kind === 'preemption')
           .map(frame => frame.descriptor.eventId)
-        requireValue(installed?.oldImageId === event.oldImageId && installed.imageId === event.imageId &&
+        requireValue(installed !== null && installed.oldImageId === event.oldImageId && installed.imageId === event.imageId &&
           equal(event.frameIds, frames.map(frame => frame.id)) && equal(event.interruptEventIds, interrupts) &&
           interrupts.every(id => acknowledged.has(id)), 'trace-retirement')
         restart = event

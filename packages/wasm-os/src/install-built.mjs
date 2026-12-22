@@ -12,14 +12,15 @@ import { putWasiToolPackage } from './registry.mjs'
 export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
   ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
 
+/** @typedef {import('./shapes.mjs').Session} Session */
 /**
  * @typedef {object} InstallOsPackageFromVfsOptions
  * @property {string} [name]
- * @property {any} [pkgName]
- * @property {any} [path]
- * @property {any} [sha256]
+ * @property {string} pkgName
+ * @property {string} path a `/mnt/…` file
+ * @property {string} sha256 the digest the person approved
  * @property {string} [version]
- * @property {any} [exceptions]
+ * @property {string} [exceptions]
  */
 /**
  * Install a digest-approved WASI command from a /mnt file in one fact.
@@ -29,9 +30,9 @@ export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
  * provisional read can at worst fail the digest check, never install other
  * bytes. The install is this device's own write and reports its own outcome.
  */
-export async function installOsPackageFromVfs(app, /** @type {InstallOsPackageFromVfsOptions} */ {
+export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @type {InstallOsPackageFromVfsOptions} */ {
   name = 'dev', pkgName, path, sha256, version = '1.0.0', exceptions,
-} = {}) {
+} = /** @type {InstallOsPackageFromVfsOptions} */ ({})) {
   const topic = osTopic(name)
   if (typeof pkgName !== 'string') throw new Error('OS_BUILD_NAME_REQUIRED')
   assertMount(pkgName)
@@ -44,7 +45,7 @@ export async function installOsPackageFromVfs(app, /** @type {InstallOsPackageFr
   }
   if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(sha256)) throw new Error('OS_BUILD_DIGEST_REQUIRED')
   await app.caughtUp()
-  const domain = app.session.domainOfTopic(topic)
+  const domain = /** @type {string} */ (app.session.domainOfTopic(topic)) // an unbound topic has no public domain below
   if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('OS_BUILD_PRIVATE')
   const view = await app.readView()
   let bytes
@@ -78,14 +79,18 @@ export async function installOsPackageFromVfs(app, /** @type {InstallOsPackageFr
   return installOsPackage(app, { name, pkgName, ref, domain })
 }
 
-/** The file's bytes, from one read view; a change between chunks is refused. */
-async function readApproved(view, /** @type {{ topic?: any, domain?: any, file?: any, session?: any, app?: any }} */ { topic, domain, file, session, app }) {
-  const query = (target, input) => view.query(target, input)
-  const { drive } = await query(topic, { query: 'environment' })
+/**
+ * The file's bytes, from one read view; a change between chunks is refused.
+ * @param {Awaited<ReturnType<Session['readView']>>} view
+ * @param {{ topic: string, domain: string, file: string, session: Session['session'], app: Session }} target
+ */
+async function readApproved(view, { topic, domain, file, session, app }) {
+  const query = (/** @type {string} */ target, /** @type {unknown} */ input) => view.query(target, input)
+  const { drive } = /** @type {{ drive: string }} */ (await query(topic, { query: 'environment' }))
   if (session.domainOfTopic(drive) !== domain) throw new Error('OS_BUILD_DOMAIN_MISMATCH')
-  const stat = await query(drive, { query: 'stat', arguments: { path: file } })
+  const stat = /** @type {import('./shapes.mjs').VfsEntry | null} */ (await query(drive, { query: 'stat', arguments: { path: file } }))
   if (stat?.kind !== 'file' || (!stat.pageRoot && typeof stat.ref !== 'string') || !Number.isSafeInteger(stat.size) ||
-      stat.size < 8 || stat.size > 16 * 1024 * 1024) throw new Error('OS_BUILD_FILE_INVALID')
+      /** @type {number} */ (stat.size) < 8 || /** @type {number} */ (stat.size) > 16 * 1024 * 1024) throw new Error('OS_BUILD_FILE_INVALID')
   // A file a command wrote by reference reads from its blob.
   return readDriveFile(app, query, drive, file, { expect: stat, changed: 'OS_BUILD_FILE_CHANGED' })
 }

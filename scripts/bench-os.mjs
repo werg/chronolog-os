@@ -135,7 +135,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
   async function counters() {
     if (inspector && profiling) {
       const { profile } = await inspector.post('Profiler.stop')
-      writeFileSync(resolve(profileDir, profiling + '.cpuprofile'), JSON.stringify(profile))
+      writeFileSync(resolve(/** @type {string} */ (profileDir), profiling + '.cpuprofile'), JSON.stringify(profile))
       profiling = null
     }
     const d = (a, b) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] - b[k]]))
@@ -155,7 +155,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
     await begin('prepare-os-image')
     const start = performance.now()
     const cas = new ContentAddressedStore({ store })
-    image = (await os.osImageRoot(cas)).ref
+    image = (await os.osImageRoot(/** @type {any} each vendored package declares its own copy of the class */ (cas))).ref
     const held = await cas.reachable([image.slice('cas:sha256-'.length)])
     sharedContent = { store, holdsWhole: async hash => held.has(hash) }
     results['prepare-os-image'] = { wallMs: round2(performance.now() - start), counters: await counters() }
@@ -177,7 +177,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
   // The drive, bound as every OS binds it: native path policy against the accounts of os/dev
   assert.equal(await bindOsTopic(app, 'vfs', { accountsTopic: 'os/dev' }), true)
   const tVfs = performance.now()
-  await bounded(os.createOs(app, shellOnly ? { name: 'dev', packages: null } : { name: 'dev', image }), 'createOs')
+  await bounded(os.createOs(app, shellOnly ? { name: 'dev', packages: {} } : { name: 'dev', image }), 'createOs')
   const tCreate = performance.now()
   results[scenario] = {
     wallMs: round2(tCreate - tVfs),
@@ -263,6 +263,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
   await bounded(os.createOs(app, { name: 'inst' }), 'createOs inst')
   {
     const jq = pkgs.readStarterPackageBytes('jq')
+    assert.ok(jq, 'no starter package jq')
     await begin('install')
     const t = performance.now()
     await bounded(os.installOsPackage(app, { name: 'inst', pkgName: 'jq', wasmBytes: jq }), 'installOsPackage')
@@ -281,6 +282,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
   // all of them stay open (every process lives in the one `procs` topic state)
   {
     const tuiProg = procTree.readInteractiveAppProgram('pi')
+    assert.ok(tuiProg, 'no interactive app pi')
     const { descriptorRef: desc } = await procTree.bindProcTree(app, {
       programs: [{ name: 'pi', compiledProgram: tuiProg, maxMemoryBytes: tuiProg.maxMemoryBytes, maxFuel: 30_000_000 }],
     })
@@ -574,7 +576,7 @@ export async function vmCreateGroup() {
     import('../packages/vm/src/machines.mjs'), import('../packages/vm/src/db.mjs'),
   ])
   /** @type {any} peer-session and materializer each declare their own ReducerSandbox */
-  const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
+  const sandbox = new QuickJsSandbox({ builtins: /** @type {any} each vendored package declares its own copy of the class */ (osBuiltins()) })
   const counter = { boots: 0 }
   const counted = new Proxy(sandbox, {
     get(target, key) {
@@ -632,7 +634,7 @@ function runChild(group, args, env = {}) {
     process.stderr.write(r.stderr ?? '')
     throw new Error(`BENCH_CHILD_FAILED:${group} ${args.join(' ')} (status ${r.status}, signal ${r.signal})`)
   }
-  return { result: JSON.parse(r.stdout.trim().split('\n').at(-1)), stderr: r.stderr }
+  return { result: JSON.parse(/** @type {string} */ (r.stdout.trim().split('\n').at(-1))), stderr: r.stderr }
 }
 
 /** `[JIT_STATS] compiles=.. compile_ms=.. calls=.. insns=.. bails=..` lines, summed. */
@@ -844,7 +846,7 @@ async function childMain() {
     cycles: { type: 'string', default: String(HOT_LOOP_CYCLES) }, loop: { type: 'string', default: 'sv39' },
   } })
   let result
-  if (['os', 'os-shell', 'os-shared'].includes(values.child)) result = await osGroup({ rounds: Number(values.rounds), shared: values.child === 'os-shared', shellOnly: values.child === 'os-shell' })
+  if (['os', 'os-shell', 'os-shared'].includes(values.child ?? '')) result = await osGroup({ rounds: Number(values.rounds), shared: values.child === 'os-shared', shellOnly: values.child === 'os-shell' })
   else if (values.child === 'riscv-loop') result = await riscvLoopGroup({ engine: values.engine, cycles: Number(values.cycles), variant: values.loop })
   else if (values.child === 'vm-boot') result = await vmBootGroup({ engine: values.engine })
   else if (values.child === 'vm-create') result = await vmCreateGroup()

@@ -7,6 +7,7 @@ import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs, plain } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
 
@@ -17,7 +18,7 @@ const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers',
  */
 export async function runPromptJob(t, /** @type {{ main?: any, lib?: any }} */ { main, lib }) {
   const g = await openJobOs(t, async cas => ({ dl: await putJobProgram(cas, await buildJobProgram(main)) }))
-  const started = await g.exec(['dl'], 'dl', { permissions })
+  const started = present(await g.exec(['dl'], 'dl', { permissions }))
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
   assert.match(plain(started.stdout), /library\? $/u)
 
@@ -35,7 +36,7 @@ export async function runPromptJob(t, /** @type {{ main?: any, lib?: any }} */ {
   // The library is written after the process started: dlopen builds it from the bytes it reads.
   const put = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
     input: { command: 'writeFile', arguments: { path: '/libprompt.so', base64: Buffer.from(lib).toString('base64') } } }] })).materialized()
-  assert.equal(put.outcome, 'accepted', put.rejectionCode)
+  assert.equal(put.outcome, 'accepted', put.rejectionCode ?? undefined)
   await g.app.sync()
   const inside = await g.send('dl', './libprompt.so\r')
   assert.equal(inside.status, 'waiting', JSON.stringify(inside).slice(-1500))
@@ -43,7 +44,7 @@ export async function runPromptJob(t, /** @type {{ main?: any, lib?: any }} */ {
   assert.match(plain(inside.stdoutDelta), /name\? $/u, 'the process waits inside the library')
 
   // A fork taken there has the library at the same addresses, with its own data.
-  const fork = await forkProc(g.app, { pid: 'dl', childPid: 'dl-fork' })
+  const fork = present(await forkProc(g.app, { pid: 'dl', childPid: 'dl-fork' }))
   assert.equal(fork.status, 'waiting')
   assert.match(plain((await g.send('dl', 'ada\r')).stdoutDelta), /hello ada from main #1[\s\S]*name\? $/u)
   assert.match(plain((await g.send('dl-fork', 'grace\r')).stdoutDelta), /hello grace from main #1[\s\S]*name\? $/u)

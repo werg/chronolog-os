@@ -10,6 +10,11 @@
 import { base64Decode, utf8Decode } from './bytes.mjs'
 import { decodeVsock, ExecCall, refuse } from './exec.mjs'
 import { NinePServer } from './server.mjs'
+/** @import { MachineStepResult } from '@chronolog/materializer' */
+/** @import { Drive } from './drive.mjs' */
+/** @import { ExecRequest } from './exec.mjs' */
+/** @import { LogPort } from './log-port.mjs' */
+/** @import { MachineUser, NineDeviceState, UserReads } from './server.mjs' */
 
 /**
  * Where a command's caches go unless it says otherwise: the run's own memory (`/tmp`), never the
@@ -17,7 +22,7 @@ import { NinePServer } from './server.mjs'
  * bytes, and make a command depend on another's cache writes. A session keeps its /tmp, so its
  * caches stay warm from one command to the next.
  */
-export function cacheEnv(user) {
+export function cacheEnv(/** @type {string | null | undefined} */ user) {
   const dir = `/tmp/.cache-${user ?? 'root'}`
   return {
     XDG_CACHE_HOME: dir,
@@ -34,15 +39,47 @@ const IDLE_TICK = 50_000
 const FIRST_PORT = 40_000
 
 /**
+ * The open `chronolog:machine` a run steps (`@chronolog/materializer`'s machine shim).
+ * @typedef {{
+ *   step(maxCycles: number, advanceMtime: number): MachineStepResult,
+ *   read9p(): Uint8Array,
+ *   complete9p(reply: Uint8Array): void,
+ *   vsockPush(packet: Uint8Array): void,
+ *   vsockDrain(): Uint8Array[],
+ *   uart(): Uint8Array,
+ *   checkpoint(): { snapshot: string, ramRoot: string | null },
+ *   close(): void,
+ * }} HostedMachine
+ */
+/** @typedef {{ ninep: NineDeviceState, nextPort: number }} DeviceState what one command leaves the next, besides the machine's memory */
+/**
+ * @typedef {object} MachineCommand
+ * @property {string[]} [argv]
+ * @property {string} [cmd]
+ * @property {string} [stdin] base64
+ * @property {string} [cwd]
+ * @property {Record<string, string>} [env]
+ * @property {number} [timeoutMs]
+ * @property {string} [name]
+ * @property {MachineUser} [account]
+ */
+/** @typedef {{ exitCode?: number, stdout: string, stderr: string, user?: string }} CommandResult */
+/**
+ * @typedef {{ rejected: string, cycles: number, users: UserReads, console?: string, result?: undefined, device?: undefined }
+ *   | { rejected?: undefined, console?: undefined, result: CommandResult, device: DeviceState | null, cycles: number, users: UserReads }} RunOutcome
+ */
+/** @typedef {Omit<MachineStepResult, 'kind'> & { kind: MachineStepResult['kind'] | 'io' }} Stop the last step; `io` once its request is served */
+
+/**
  * @typedef {object} RunCommandOptions
- * @property {any} [machine]
- * @property {any} [drive]
- * @property {any[]} [users]
- * @property {any} [log]
- * @property {any} [device]
- * @property {any} [command]
- * @property {any} [timeMs]
- * @property {any} [maxCycles]
+ * @property {Pick<HostedMachine, 'step' | 'read9p' | 'complete9p' | 'vsockPush' | 'vsockDrain'>} machine
+ * @property {Drive} drive
+ * @property {readonly MachineUser[]} [users]
+ * @property {LogPort | null} [log]
+ * @property {DeviceState | null} [device]
+ * @property {MachineCommand} command
+ * @property {number} timeMs
+ * @property {number} maxCycles
  * @property {boolean} [keep]
  */
 /**
@@ -54,20 +91,23 @@ const FIRST_PORT = 40_000
  * command runs as `account.user`; `chronolog-execd` refuses one without an account (`EXEC_NO_ACCOUNT`).
  * Returns `{ result, device, cycles, users }` or `{ rejected, cycles, users }` (`users`: the lookups
  * it made, `UserTable.reads`).
+ * @returns {RunOutcome}
  */
 export function runCommand(/** @type {RunCommandOptions} */ { machine, drive, users = [], log = null, device = null, command, timeMs, maxCycles, keep = true }) {
   const server = new NinePServer({ drive, timeMs, state: device?.ninep ?? null, users, log })
   let nextPort = device?.nextPort ?? FIRST_PORT
+  /** @type {Uint8Array[]} */
   const rx = []
-  const send = pkt => { rx.push(pkt) }
+  const send = (/** @type {Uint8Array} */ pkt) => { rx.push(pkt) }
+  /** @type {ExecCall[]} */
   const calls = []
   const user = command.account?.user ?? null
-  const begin = request => {
+  const begin = (/** @type {ExecRequest} */ request) => {
     const call = new ExecCall({ localPort: nextPort, request, send })
     nextPort = nextPort >= 60_000 ? FIRST_PORT : nextPort + 1
     calls.push(call)
   }
-  const execRequest = () => ({
+  const execRequest = () => /** @type {ExecRequest} */ ({
     op: 'exec',
     ...(command.argv ? { argv: command.argv } : { cmd: command.cmd ?? '' }),
     env: { ...cacheEnv(user), ...command.env },
@@ -80,9 +120,10 @@ export function runCommand(/** @type {RunCommandOptions} */ { machine, drive, us
   begin(execRequest())
 
   const start = machine.step(0, 0).cycles
+  /** @type {Stop | null} */
   let last = null
   for (;;) {
-    while (rx.length > 0) machine.vsockPush(rx.shift())
+    while (rx.length > 0) machine.vsockPush(/** @type {Uint8Array} */ (rx.shift()))
     const current = calls[calls.length - 1]
     if (current.done && last !== null && last.kind === 'wfi' && rx.length === 0) break
     const used = (last?.cycles ?? start) - start
@@ -114,7 +155,7 @@ export function runCommand(/** @type {RunCommandOptions} */ { machine, drive, us
   const code = server.flush()
   if (code !== null) return { rejected: `drive:${code}`, cycles: (last?.cycles ?? start) - start, users: server.users.reads }
   const final = calls[calls.length - 1]
-  /** @type {{ exitCode: any, stdout: string, stderr: string, user?: string }} */
+  /** @type {CommandResult} */
   let result
   if (final.error) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.error.message}\n` }
   else if (!final.answer?.ok) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.answer?.error ?? 'failed'}\n` }
@@ -137,12 +178,12 @@ const CONSOLE_KEPT = 8192
 
 /**
  * @typedef {object} BootMachineOptions
- * @property {any} [machine]
- * @property {any} [drive]
- * @property {any[]} [users]
- * @property {any} [log]
- * @property {any} [timeMs]
- * @property {any} [maxCycles]
+ * @property {Pick<HostedMachine, 'step' | 'read9p' | 'complete9p' | 'vsockPush' | 'vsockDrain' | 'uart'>} machine
+ * @property {Drive} drive
+ * @property {readonly MachineUser[]} [users]
+ * @property {LogPort | null} [log]
+ * @property {number} timeMs
+ * @property {number} maxCycles
  */
 /**
  * Boot a fresh machine (opened with `open({ boot })`) to the point every command starts from: Linux
@@ -152,21 +193,25 @@ const CONSOLE_KEPT = 8192
  * the checkpoint is idle. Deterministic like a command: guest time moves only by its own cycles.
  * Returns `{ result, device, cycles, users }` (`result.stdout`: the console's last bytes) or
  * `{ rejected, cycles, console }`.
+ * @returns {RunOutcome}
  */
 export function bootMachine(/** @type {BootMachineOptions} */ { machine, drive, users = [], log = null, timeMs, maxCycles }) {
   const server = new NinePServer({ drive, timeMs, state: null, users, log })
   let nextPort = FIRST_PORT
+  /** @type {Uint8Array[]} */
   const rx = []
-  const send = pkt => { rx.push(pkt) }
+  const send = (/** @type {Uint8Array} */ pkt) => { rx.push(pkt) }
+  /** @type {ExecCall | null} */
   let call = null
   let callAt = 0
   let console = ''
   let ready = false
   const start = machine.step(0, 0).cycles
+  /** @type {Stop | null} */
   let last = null
   const used = () => (last?.cycles ?? start) - start
   for (;;) {
-    while (rx.length > 0) machine.vsockPush(rx.shift())
+    while (rx.length > 0) machine.vsockPush(/** @type {Uint8Array} */ (rx.shift()))
     const out = machine.uart()
     if (out.byteLength > 0) {
       console = (console + utf8Decode(out)).slice(-CONSOLE_KEPT)
@@ -182,7 +227,7 @@ export function bootMachine(/** @type {BootMachineOptions} */ { machine, drive, 
         nextPort += 1
       }
     }
-    if (used() >= maxCycles) return { rejected: ready ? 'execd_unreachable' : 'boot_out_of_fuel', cycles: used(), console }
+    if (used() >= maxCycles) return { rejected: ready ? 'execd_unreachable' : 'boot_out_of_fuel', cycles: used(), console, users: server.users.reads }
     let advance = 0
     if (last !== null && last.kind === 'wfi') {
       const wake = last.wakeAtMtime
@@ -202,11 +247,11 @@ export function bootMachine(/** @type {BootMachineOptions} */ { machine, drive, 
       }
       last = { ...res, kind: 'io' }
     } else if (res.kind === 'halted' || res.kind === 'fatal') {
-      return { rejected: `boot_${res.kind}`, cycles: used(), console }
+      return { rejected: `boot_${res.kind}`, cycles: used(), console, users: server.users.reads }
     }
   }
   const code = server.flush()
-  if (code !== null) return { rejected: `drive:${code}`, cycles: used(), console }
+  if (code !== null) return { rejected: `drive:${code}`, cycles: used(), console, users: server.users.reads }
   return {
     result: { exitCode: 0, stdout: console, stderr: '' },
     device: { ninep: server.exportState(), nextPort },

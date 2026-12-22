@@ -9,6 +9,7 @@ import { classifyEffectCommand, describeJobEffects, effectsForJob } from '../pac
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { openJobOs } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 const CONT_WASM = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts/chronolog-tools.continuation.wasm')
 const CONT_JSON = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts/chronolog-tools.continuation.json')
@@ -89,12 +90,13 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
   assert.deepEqual(caps.npm.effects, ['http', 'compute'])
 
   // 1. Successful owner-approved HTTP fetch via `curl`
-  const approved = await execOnOs(g.app, {
+  const approved = present(await execOnOs(g.app, {
     name: 'dev',
     argv: ['curl', 'https://api.example.test/hello.json'],
     pid: 'curl-ok',
     tty: { cols: 80, rows: 24 },
-  })
+  }))
+  assert.ok(approved.owner)
   assert.equal(approved.status, 'waiting', JSON.stringify(approved))
   assert.match(String(approved.waitReason), /^http:/u)
   assert.equal(approved.httpRequest?.url, 'https://api.example.test/hello.json')
@@ -102,7 +104,7 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
   const seenRequests = []
   const gwAllow = createEgressGateway(g.app, {
     owner: approved.owner,
-    approve: async req => { seenRequests.push(req); return 'once' },
+    approve: async req => { seenRequests.push(req); return /** @type {const} */ ('once') },
     fetchFn: async url => {
       assert.equal(url, 'https://api.example.test/hello.json')
       return new Response('{"hello":"chronolog"}', { status: 200, headers: { 'content-type': 'application/json' } })
@@ -118,17 +120,18 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
   assert.equal(seenRequests.length, 1)
 
   // 2. Nearest rejected: owner denies the HTTP origin -> guest receives http:denied and exits non-zero
-  const denied = await execOnOs(g.app, {
+  const denied = present(await execOnOs(g.app, {
     name: 'dev',
     argv: ['curl', 'https://blocked.example.test/secret'],
     pid: 'curl-deny',
     tty: { cols: 80, rows: 24 },
-  })
+  }))
+  assert.ok(denied.owner)
   assert.equal(denied.status, 'waiting')
   assert.match(String(denied.waitReason), /^http:/u)
   const gwDeny = createEgressGateway(g.app, {
     owner: denied.owner,
-    approve: async () => 'denied',
+    approve: async () => /** @type {const} */ ('denied'),
     fetchFn: async () => { throw new Error('fetch must not run when denied') },
   })
   await gwDeny.tick()

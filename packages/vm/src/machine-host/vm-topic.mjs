@@ -84,9 +84,50 @@ import {
   resolveAccountForRun,
   signerPrincipal as resolveSignerPrincipal,
 } from './accounts.mjs'
+/** @import { DriveOutput, OsAccount, OsAccounts, OsContext, OsOwner, OsTx, StagedWrites } from '../../../wasm-os/src/shapes.mjs' */
+/** @import { MachineOutput, MachineState } from './entry.mjs' */
+/** @import { CommandResult, MachineCommand } from './run.mjs' */
+
+/** @typedef {{ machine: MachineState, step: number, owner?: string }} VmSession `owner`: its creator's principal */
+/**
+ * A `vm/<name>` topic's state.
+ * @typedef {object} VmState
+ * @property {string} format `VM_TOPIC_FORMAT`
+ * @property {string} drive the drive's topic
+ * @property {MachineState | null} image what every command starts from
+ * @property {OsAccounts} accounts
+ * @property {number} nextUid
+ * @property {Record<string, VmSession>} sessions
+ * @property {DriveOutput | null} driveOutput
+ * @property {StagedWrites | null} staged
+ */
+/**
+ * The binding's config (`vmTopicConfig`).
+ * @typedef {object} VmConfig
+ * @property {{ descriptors?: readonly string[] }} [derive]
+ * @property {number} [results]
+ * @property {readonly OsOwner[]} [owners]
+ * @property {'claimed'} [accounts]
+ * @property {'generated' | 'allow'} [anonymousNames]
+ * @property {string} [accountsFrom]
+ */
+/**
+ * A command's record, the `result` the topic keeps of its last runs and boots.
+ * @typedef {object} VmRunRecord
+ * @property {string} opId
+ * @property {string | null} session
+ * @property {string} principal
+ * @property {string} user
+ * @property {{ argv?: string[], cmd?: string, cwd?: string, boot?: string }} command
+ * @property {CommandResult} result
+ * @property {number} cycles
+ */
+/** @typedef {VmRunRecord & { factId: string, operationId: string, timeMs: number }} VmKeptRun a record with its write's ids */
+/** @typedef {OsTx<Record<string, unknown>> & { account?: string, intent?: unknown }} VmTx */
+/** @typedef {OsContext<VmConfig>} VmContext */
 
 /** The principal a Linux user records for an id: the id when Linux can store it, else its hash. */
-export function guestPrincipal(id) {
+export function guestPrincipal(/** @type {unknown} */ id) {
   return resolveGuestPrincipal(id, sha256)
 }
 
@@ -96,52 +137,69 @@ const DEFAULT_MAX_CYCLES = 20_000_000_000
 const SESSION_RE = /^[A-Za-z0-9_.-]{1,64}$/u
 const WRITE_TOPIC_RE = /^(?:db|source)(\/[A-Za-z0-9_.-]+)?$/u
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'cwd', 'env', 'timeoutMs', 'name'])
+/**
+ * @param {unknown} v
+ * @returns {v is Record<string, string>}
+ */
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
 
 /** The principal of the Linux user a fact's signer runs as (see the module doc). */
-export function signerPrincipal(tx) {
+export function signerPrincipal(/** @type {VmTx} */ tx) {
   return resolveSignerPrincipal(tx, sha256)
 }
 
 /**
  * The command as the machine runs it: only the fields a member may choose.
- * @returns {{ argv?: string[], cmd?: string, stdin?: string, cwd?: string, env?: Record<string, string>, timeoutMs?: number } | null}
+ * @param {unknown} raw
+ * @returns {MachineCommand | null}
  */
-function commandOf(c) {
-  if (!c || typeof c !== 'object' || Object.keys(c).some(k => !COMMAND_FIELDS.has(k))) return null
+function commandOf(raw) {
+  if (!raw || typeof raw !== 'object' || Object.keys(raw).some(k => !COMMAND_FIELDS.has(k))) return null
+  const c = /** @type {Record<string, unknown>} */ (raw)
   const argv = Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(a => typeof a === 'string') ? c.argv : null
   if (argv === null && typeof c.cmd !== 'string') return null
-  for (const [k, ok] of /** @type {[string, boolean][]} */ ([['stdin', typeof c.stdin === 'string'], ['cwd', typeof c.cwd === 'string'], ['env', isStringMap(c.env)], ['timeoutMs', Number.isSafeInteger(c.timeoutMs) && c.timeoutMs > 0], ['name', typeof c.name === 'string']])) {
+  for (const [k, ok] of /** @type {[string, boolean][]} */ ([['stdin', typeof c.stdin === 'string'], ['cwd', typeof c.cwd === 'string'], ['env', isStringMap(c.env)], ['timeoutMs', Number.isSafeInteger(c.timeoutMs) && /** @type {number} */ (c.timeoutMs) > 0], ['name', typeof c.name === 'string']])) {
     if (c[k] !== undefined && !ok) return null
   }
-  return {
+  // each field was checked above
+  return /** @type {MachineCommand} */ ({
     ...(argv !== null ? { argv } : { cmd: c.cmd }),
     ...(c.stdin !== undefined ? { stdin: c.stdin } : {}),
     ...(c.cwd !== undefined ? { cwd: c.cwd } : {}),
     ...(c.env !== undefined ? { env: c.env } : {}),
     ...(c.timeoutMs !== undefined ? { timeoutMs: c.timeoutMs } : {}),
-  }
+  })
 }
 
-function descriptorOf(ctx) {
+function descriptorOf(/** @type {VmContext} */ ctx) {
   const list = ctx.config && ctx.config.derive && ctx.config.derive.descriptors
   return Array.isArray(list) && typeof list[0] === 'string' ? list[0] : null
 }
 
-const isMachine = m => !!m && typeof m === 'object' && m.format === 'chronolog-machine/v1'
+/**
+ * @param {unknown} m
+ * @returns {m is MachineState}
+ */
+const isMachine = m => !!m && typeof m === 'object' && /** @type {{ format?: unknown }} */ (m).format === 'chronolog-machine/v1'
 
+/**
+ * @param {VmState} state
+ * @param {Record<string, unknown>} input
+ * @param {VmTx} tx
+ * @param {VmContext} ctx
+ */
 function run(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
   if (!isMachine(state.image)) return { ok: false, code: 'vm:no_image' }
   const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'vm:invalid_command' }
-  const writes = writesOf(input.writes, t => WRITE_TOPIC_RE.test(t))
+  const writes = writesOf(input.writes, (/** @type {string} */ t) => WRITE_TOPIC_RE.test(t))
   if (writes === null) return { ok: false, code: 'vm:invalid_writes' }
-  const session = input.session ?? null
+  const session = /** @type {string | null} checked on the next line */ (input.session ?? null)
   if (session !== null && !(typeof session === 'string' && SESSION_RE.test(session))) return { ok: false, code: 'vm:invalid_session' }
   const current = session === null ? null : (state.sessions[session] ?? null)
-  const requires = input.requires && typeof input.requires === 'object' ? input.requires : {}
+  const requires = /** @type {{ step?: unknown }} */ (input.requires && typeof input.requires === 'object' ? input.requires : {})
   if (requires.step !== undefined) {
     if (session === null) return { ok: false, code: 'vm:invalid_requires' }
     if (requires.step !== (current?.step ?? 0)) return { ok: false, code: 'vm:precondition_failed' }
@@ -149,11 +207,13 @@ function run(state, input, tx, ctx) {
   const principal = signerPrincipal(tx)
   if (current !== null && current.owner !== undefined && current.owner !== principal) return { ok: false, code: 'vm:not_your_session' }
   const shared = sharedAccounts(ctx)
-  const resolved = resolveAccountForRun(state, tx, ctx, input.command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'vm', sha256, shared })
+  const resolved = resolveAccountForRun(state, tx, ctx, /** @type {MachineCommand} */ (input.command).name, { systemNames: SYSTEM_NAMES, codePrefix: 'vm', sha256, shared })
   if (!resolved.ok) return { ok: false, code: resolved.code }
-  const { accounts, nextUid, account } = resolved
-  const maxCycles = Number.isSafeInteger(input.maxCycles) && input.maxCycles > 0 ? Math.min(input.maxCycles, DEFAULT_MAX_CYCLES) : DEFAULT_MAX_CYCLES
-  const out = derive({
+  // `ok` sets all three
+  const { accounts, nextUid, account } = /** @type {{ accounts: OsAccounts, nextUid: number, account: OsAccount }} */ (resolved)
+  const asked = /** @type {number} */ (input.maxCycles)
+  const maxCycles = Number.isSafeInteger(asked) && asked > 0 ? Math.min(asked, DEFAULT_MAX_CYCLES) : DEFAULT_MAX_CYCLES
+  const out = /** @type {MachineOutput} */ (derive({
     fn,
     inputs: {
       machine: current?.machine ?? state.image,
@@ -164,12 +224,12 @@ function run(state, input, tx, ctx) {
     // What the run may read: a claim names what it did read, so a new user (or a drive write) it
     // never looked at leaves the claim valid
     context: { drive: ctx.topic(state.drive), users: usersOf(accounts) },
-  })
+  }))
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}` }
   const staged = out.writes ?? {}
   const undeclared = Object.keys(staged).find(t => !writes.includes(t))
   if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
-  const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: out.machine, step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
+  const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: /** @type {MachineState} kept for a session */ (out.machine), step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
   const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
   const driveCommands = Array.isArray(out.commands) ? out.commands : []
   const stagedTopics = Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort()
@@ -195,7 +255,7 @@ function run(state, input, tx, ctx) {
 }
 
 /** The topics the fact applies from this one in a signed part after it. */
-function signedApplies(tx) {
+function signedApplies(/** @type {VmTx} */ tx) {
   const self = tx.updates?.[tx.updateIndex]?.topic
   return new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
     .filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === self).map(u => u.topic))
@@ -204,6 +264,8 @@ function signedApplies(tx) {
 /**
  * Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the topics the fold runs `applyFrom` this
  * topic on right after the part, less those the fact applies from it in a signed part after it.
+ * @param {VmTx} tx
+ * @param {string[]} topics
  */
 function appliesOf(tx, topics) {
   const self = tx.updates?.[tx.updateIndex]?.topic
@@ -215,20 +277,27 @@ function appliesOf(tx, topics) {
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/
 const BOOT_MAX_CYCLES = 200_000_000_000
 
-/** Make the image by booting `input.bundle` in a derivation (see the module doc). */
+/**
+ * Make the image by booting `input.bundle` in a derivation (see the module doc).
+ * @param {VmState} state
+ * @param {Record<string, unknown>} input
+ * @param {VmTx} tx
+ * @param {VmContext} ctx
+ */
 function boot(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
   if (typeof input.bundle !== 'string' || !CAS_REF_RE.test(input.bundle)) return { ok: false, code: 'vm:invalid_boot' }
-  const ramSize = input.ramSize ?? 256 * 1024 * 1024
-  const profile = input.profile ?? 1
+  const ramSize = /** @type {number} checked below */ (input.ramSize ?? 256 * 1024 * 1024)
+  const profile = /** @type {number} checked below */ (input.profile ?? 1)
   if (!Number.isSafeInteger(ramSize) || ramSize <= 0 || ramSize % 65536 !== 0 || ![1, 2, 3].includes(profile)) return { ok: false, code: 'vm:invalid_boot' }
-  const maxCycles = Number.isSafeInteger(input.maxCycles) && input.maxCycles > 0 ? Math.min(input.maxCycles, BOOT_MAX_CYCLES) : BOOT_MAX_CYCLES
-  const out = derive({
+  const asked = /** @type {number} */ (input.maxCycles)
+  const maxCycles = Number.isSafeInteger(asked) && asked > 0 ? Math.min(asked, BOOT_MAX_CYCLES) : BOOT_MAX_CYCLES
+  const out = /** @type {MachineOutput} */ (derive({
     fn,
     inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles },
     context: { drive: ctx.topic(state.drive), users: [] },
-  })
+  }))
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}`, detail: String(out.console ?? '').slice(-400) }
   const driveCommands = Array.isArray(out.commands) ? out.commands : []
   return {
@@ -244,19 +313,24 @@ function boot(state, input, tx, ctx) {
 }
 
 /** The users of the machine `config.accountsFrom` names (`{ accounts, nextUid }`), or null when this one keeps its own. */
-function sharedAccounts(ctx) {
+function sharedAccounts(/** @type {VmContext} */ ctx) {
   const from = ctx.config?.accountsFrom
   if (from === undefined) return null
-  const other = typeof from === 'string' ? ctx.topic(from) : undefined
+  const other = /** @type {VmState | undefined} */ (typeof from === 'string' ? ctx.topic(from) : undefined)
   return other?.format === VM_TOPIC_FORMAT ? { accounts: other.accounts, nextUid: other.nextUid } : { accounts: {}, nextUid: FIRST_UID }
 }
 
 /** Every user, as each run's machine may look them up: `[{ principal, user, uid }]` by uid. */
-function usersOf(accounts) {
+function usersOf(/** @type {OsAccounts} */ accounts) {
   return Object.entries(accounts).map(([principal, a]) => ({ principal, user: a.user, uid: a.uid })).sort((a, b) => a.uid - b.uid)
 }
 
 export default {
+  /**
+   * @param {VmState | null | undefined} state
+   * @param {VmTx} tx
+   * @param {VmContext} ctx
+   */
   reduce(state, tx, ctx) {
     const input = tx.payload && typeof tx.payload === 'object' ? tx.payload : {}
     const action = typeof tx.intent === 'string' ? tx.intent : input.action
@@ -284,14 +358,19 @@ export default {
       if (action === 'promote' ? !isAdmin(tx, ctx) : (s.owner !== undefined && s.owner !== signerPrincipal(tx) && !isAdmin(tx, ctx))) {
         return { ok: false, code: action === 'promote' ? 'vm:admin_only' : 'vm:not_your_session' }
       }
-      const { [input.session]: _gone, ...rest } = state.sessions
+      const { [/** @type {string} a session found above */ (input.session)]: _gone, ...rest } = state.sessions
       return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }), driveOutput: null, staged: null } }
     }
     return { ok: false, code: 'vm:unknown_command' }
   },
+  /**
+   * @param {VmState | null | undefined} state
+   * @param {{ query?: string, operationId?: string, principal?: string } | null} q
+   * @param {VmContext} ctx
+   */
   query(state, q, ctx) {
     if (q && q.query === 'accountCount') return { count: Object.keys(state?.accounts ?? {}).length }
-    if (q && q.query === 'result') return runsKept(ctx).find(r => r.operationId === q.operationId) ?? null
+    if (q && q.query === 'result') return runsKept(ctx).find((/** @type {{ operationId: string }} */ r) => r.operationId === q.operationId) ?? null
     if (q && q.query === 'account') return state?.accounts[guestPrincipal(q.principal)] ?? null
     if (q && q.query === 'describe') {
       return {

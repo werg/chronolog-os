@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export async function automaticUserConfiguration(prepared, work, execution, { bootTaskAddress = 403520, guestSliceFuel = 64 } = {}) {
+export async function automaticUserConfiguration(prepared, work, execution, { bootTaskAddress = /** @type {number | null} null: the guest reports it */ (403520), guestSliceFuel = 64 } = {}) {
   const original = new WebAssembly.Module(prepared.sourceKernel)
   const custom = name => {
     const found = WebAssembly.Module.customSections(original, name)

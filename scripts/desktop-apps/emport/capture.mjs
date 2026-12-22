@@ -12,6 +12,14 @@
 // Between frames the Wasm stack is idle, so linear memory, mutable globals,
 // the logical host state, the MEMFS tree with its open streams and each
 // adapter's state form the whole checkpoint.
+
+/** @typedef {{ id: number, kind: string, func: number, arg: number, due: number, period: number | null }} Timer */
+/** @typedef {{ func: number, arg: number | null, fps: number, paused: boolean }} MainLoop */
+/** @typedef {{ type: number, target: number, userData: number, callback: number }} Handler */
+/**
+ * @typedef {{ frame: number, calls: number, rng: number[], exited: number | null, loop: MainLoop | null, timing: number[],
+ *   timers: Timer[], nextTimer: number, handlers: Handler[], pointer: number[], held: string[] }} HostState
+ */
 export function emscriptenCapture(config = {}) {
   const {
     build, binary, globals: descriptors = [], plan = {}, adapters = [],
@@ -36,6 +44,7 @@ export function emscriptenCapture(config = {}) {
   const O_CREAT = 64, O_EXCL = 128, O_TRUNC = 512
 
   // Logical host state. Everything in here is saved and restored.
+  /** @returns {HostState} */
   function initialHost() {
     let x = seed >>> 0
     const next = () => {
@@ -192,11 +201,12 @@ export function emscriptenCapture(config = {}) {
   function guarded(body) {
     try { return body() } catch (error) {
       if (error === 'unwind') return undefined
-      if (error?.name === 'ExitStatus') { host.exited = error.status ?? 0; return undefined }
+      const exit = /** @type {{ name?: string, status?: number } | null | undefined} */ (error)
+      if (exit?.name === 'ExitStatus') { host.exited = exit.status ?? 0; return undefined }
       throw error
     }
   }
-  function addTimer(kind, func, arg, delay, period = null) {
+  function addTimer(kind, func, arg, delay, /** @type {number | null} */ period = null) {
     const id = host.nextTimer++
     const due = kind === 'raf' || kind === 'rafLoop' ? host.frame + 1 : host.frame * frameMs + Math.max(0, delay)
     host.timers.push({ id, kind, func, arg, due, period })
@@ -237,11 +247,11 @@ export function emscriptenCapture(config = {}) {
       clearTimer(due.id)
       if (due.kind === 'timeout') call(due.func, [due.arg])
       else if (due.kind === 'interval') {
-        host.timers.push({ ...due, due: due.due + Math.max(due.period, frameMs) })
+        host.timers.push({ ...due, due: due.due + Math.max(/** @type {number} */ (due.period), frameMs) })
         call(due.func, [due.arg])
       } else {
         const again = due.kind === 'timeoutLoop' ? call(due.func, [time, due.arg]) : call(due.func, [due.arg])
-        if (again) host.timers.push({ ...due, due: time + Math.max(due.period, frameMs) })
+        if (again) host.timers.push({ ...due, due: time + Math.max(/** @type {number} */ (due.period), frameMs) })
       }
     }
   }
@@ -682,7 +692,7 @@ export function emscriptenCapture(config = {}) {
 
   // Layout: header, u32 metadata length, JSON metadata, globals (8 bytes
   // each), the nonzero memory pages in run order, then file contents.
-  function save(app = null) {
+  function save(/** @type {unknown} */ app = null) {
     idle()
     const values = new Uint8Array(descriptors.length * 8)
     const valueView = new DataView(values.buffer)
@@ -809,7 +819,7 @@ export function emscriptenCapture(config = {}) {
     get exited() { return host.exited },
     get module() { return Module },
     get exports() { return exports },
-    stateDigest: (app = null) => sha256(save(app)),
+    stateDigest: (/** @type {unknown} */ app = null) => sha256(save(app)),
     frameDigest() {
       const shown = adapters.map(adapter => adapter.frame?.(context)).find(Boolean)
       return shown ? sha256(shown.rgba) : Promise.resolve(null)

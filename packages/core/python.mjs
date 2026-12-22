@@ -12,6 +12,10 @@ import { extractZipEntries, importLibraryTreeToCas } from '../wasm-os/src/env.mj
 import { download } from '../wasm-os/src/imports.mjs'
 import { PREINSTALLED_DIR, preinstalledPythonRelease } from '../wasm-os/src/os.mjs'
 import sources from './python-sources.json' with { type: 'json' }
+/** @import { Cas } from '../wasm-os/src/shapes.mjs' */
+
+/** @typedef {{ version: string, url: string, sha256: string }} Pin */
+const pins = /** @type {Record<string, Pin>} */ (sources)
 
 export const pythonLibraries = Object.freeze(Object.keys(sources).sort())
 
@@ -20,13 +24,13 @@ export const pythonLibraries = Object.freeze(Object.keys(sources).sort())
  * and write the OCI layers of the image's interpreter: cpython.wasm (bin/python3.wasm) and
  * cpython.lib.zip (its library below lib/, and LICENSE).
  */
-export async function preparePython(dir, { fetchFn = fetch } = {}) {
+export async function preparePython(/** @type {string} */ dir, { fetchFn = fetch } = {}) {
   await mkdir(dir, { recursive: true })
   for (const pin of Object.values(sources)) {
-    const file = join(dir, pin.url.split('/').at(-1))
+    const file = join(dir, /** @type {string} a split has a last part */ (pin.url.split('/').at(-1)))
     let bytes
     try { bytes = await readFile(file) } catch (err) {
-      if (err.code !== 'ENOENT') throw err
+      if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'ENOENT') throw err
       bytes = await download(pin.url, (url, opts) => fetchFn(url, { ...opts, redirect: 'error', signal: AbortSignal.timeout(120000) }))
     }
     if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256) throw new Error('CORE_DIGEST_MISMATCH:' + file)
@@ -36,7 +40,7 @@ export async function preparePython(dir, { fetchFn = fetch } = {}) {
   await prepareInterpreter(dir)
 }
 
-export async function prepareInterpreter(dir) {
+export async function prepareInterpreter(/** @type {string} */ dir) {
   const index = JSON.parse(await readFile(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
   const slot = join(PREINSTALLED_DIR, 'artifacts', index.python.dir)
   await writeFile(join(dir, 'cpython.wasm'), await readFile(join(slot, 'bin/python3.wasm')))
@@ -59,12 +63,17 @@ with zipfile.ZipFile(out, 'w') as dest:
             dest.writestr(info, source.read(), compress_type=zipfile.ZIP_DEFLATED)
 `
 
-/** Core's Python releases: the image's interpreter as `cpython`, and each pinned library. */
+/**
+ * Core's Python releases: the image's interpreter as `cpython`, and each pinned library.
+ * @param {Cas} cas
+ * @param {string} dir
+ */
 export async function buildPython(cas, dir) {
+  /** @type {Record<string, { version: string, ref: string }>} */
   const packages = { cpython: await preinstalledPythonRelease(cas, { name: 'cpython' }) }
   for (const name of pythonLibraries) {
     const files = extractZipEntries(await readFile(join(dir, name + '.lib.zip')))
-    const { version } = sources[name]
+    const { version } = pins[name]
     const { ref } = await importLibraryTreeToCas(cas, { name, version, files, description: 'Python library ' + name })
     packages[name] = { ref, version }
   }

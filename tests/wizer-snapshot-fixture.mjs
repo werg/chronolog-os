@@ -8,6 +8,7 @@ import {
   casRef, computeBlobDagHash, computeCasHash, instrumentWasmModule, parseCasRef,
   putBlobDag, readBlobDag, WASM_FUEL_GLOBAL_EXPORT,
 } from '@chronolog/peer-session/kernel'
+import { present } from './present.mjs'
 
 const FORMAT = 'chronolog-wizer-snapshot/v1'
 export const WARM_SNAPSHOT_CATALOG_FORMAT = 'chronolog-warm-snapshots/v1'
@@ -55,7 +56,7 @@ function u32(n) {
 function exposeState(bytes) {
   if (!WebAssembly.validate(bytes)) throw new Error('WIZER_INVALID_WASM')
   let pos = 8, globals = 0, tables = 0, section, end, entries, count
-  const names = [null, [], null, []]
+  const names = /** @type {(string[] | null)[]} */ ([null, [], null, []])
   function readU32() {
     let n = 0, shift = 0
     for (;;) {
@@ -86,13 +87,13 @@ function exposeState(bytes) {
   const extra = []
   for (const [kind, length] of [[1, tables], [3, globals]]) {
     for (let i = 0; i < length; i++) {
-      if (names[kind][i] !== undefined) continue
-      const name = names[kind][i] = `__wizer_${kind}_${i}`
+      if (present(names[kind])[i] !== undefined) continue
+      const name = present(names[kind])[i] = `__wizer_${kind}_${i}`
       extra.push(Buffer.concat([u32(name.length), Buffer.from(name), Buffer.from([kind]), u32(i)]))
     }
   }
   if (extra.length) {
-    const body = Buffer.concat([u32(count + extra.length), bytes.subarray(entries, end), ...extra])
+    const body = Buffer.concat([u32(present(count) + extra.length), bytes.subarray(entries, end), ...extra])
     bytes = Buffer.concat([bytes.subarray(0, section + 1), u32(body.length), body, bytes.subarray(end)])
   }
   return { bytes, globals: names[3], tables: names[1] }
@@ -139,7 +140,7 @@ function memoryOf(exports, name) {
 
 // Ordered page hashes live in the payload, not the CAS links (sorted and
 // deduplicated by CAS). Two levels keep even a 4 GiB memory below node limits.
-async function commitMemory(cas, memory, previous = null, partition = 'private') {
+async function commitMemory(cas, memory, /** @type {(string | null)[] | null} */ previous = null, partition = 'private') {
   const bytes = Buffer.from(memory.buffer)
   const pageCount = bytes.length / PAGE_SIZE
   const groups = [], changedPages = []

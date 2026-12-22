@@ -4,10 +4,12 @@
 import { resolve } from 'node:path'
 import { optionalArtifactPath } from './optional-artifacts.mjs'
 
-const toolArtifact = file => optionalArtifactPath('wasm-os-tools', file)
+const toolArtifact = (/** @type {string} */ file) => optionalArtifactPath('wasm-os-tools', file)
 const FILTER_WASM_PATH = resolve(import.meta.dirname, '..', '..', 'wasm-apps', 'artifacts', 'chronolog-filter.wasm')
 
-export const STARTER_PACKAGES = Object.freeze({
+/** @typedef {Readonly<{ name: string, version?: string, wasmPath: string, libZipPath?: string, description: string }>} StarterPackage */
+
+export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterPackage>} */ ({
   js: Object.freeze({
     name: 'js',
     wasmPath: toolArtifact('js.wasm'),
@@ -92,4 +94,4 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: FILTER_WASM_PATH,
     description: 'Deterministic WASI text filter (uppercase/lowercase/reverse)',
   }),
-})
+}))

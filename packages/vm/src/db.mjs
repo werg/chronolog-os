@@ -10,16 +10,18 @@ import { submitAuthorTime } from '../../wasm-os/src/author-time.mjs'
 import { createBuiltinRuntime, machineProvider, sqliteProvider } from '@chronolog/peer-session/log-service'
 
 import { isReadStatement, ROW_FORMATS, renderRows, SqlError, sqlErrorFrom } from './machine-host/sql-text.mjs'
+/** @import { Session, TopicReader } from '../../wasm-os/src/shapes.mjs' */
 
 export { isReadStatement, ROW_FORMATS, renderRows, SqlError, sqlErrorFrom }
 
 export const DEFAULT_SQL_TOPIC = 'db'
 
 /** `db` and `db/<name>` are SQL databases. */
-export function isSqlTopic(topic) {
+export function isSqlTopic(/** @type {unknown} */ topic) {
   return typeof topic === 'string' && /^db(\/[A-Za-z0-9_.-]+)?$/u.test(topic)
 }
 
+/** @type {ReturnType<typeof createBuiltinRuntime> | null} */
 let builtins = null
 /**
  * The process's heavy builtins (`chronolog:sqlite`, `chronolog:machine`): one runtime, so each loads
@@ -30,27 +32,31 @@ export function osBuiltins() {
   return builtins
 }
 
-function requireSqlTopic(topic) {
+function requireSqlTopic(/** @type {unknown} */ topic) {
   if (!isSqlTopic(topic)) throw new SqlError('db:no_database', `${topic} is not a database topic (db or db/<name>)`)
 }
 
-/** Run one read-only statement at the current state: `{ columns, rows }` with rows as arrays. */
-export async function sqlQuery(app, /** @type {{ topic?: any, sql?: any, params?: any[] }} */ { topic = DEFAULT_SQL_TOPIC, sql, params = [] }) {
+/**
+ * Run one read-only statement at the current state: `{ columns, rows }` with rows as arrays.
+ * @param {TopicReader} app
+ */
+export async function sqlQuery(app, /** @type {{ topic?: string, sql?: unknown, params?: unknown }} */ { topic = DEFAULT_SQL_TOPIC, sql, params = [] }) {
   requireSqlTopic(topic)
   if (typeof sql !== 'string' || sql.trim() === '') throw new SqlError('sql:invalid', 'sql must be a non-empty string')
   try {
-    const res = await app.query(topic, { query: 'sql', arguments: { sql, params: Array.isArray(params) ? params : [params] } })
+    const res = /** @type {{ columns?: string[], rows?: unknown[][] } | null | undefined} */ (
+      await app.query(topic, { query: 'sql', arguments: { sql, params: Array.isArray(params) ? params : [params] } }))
     return { columns: res?.columns ?? [], rows: res?.rows ?? [] }
   } catch (e) {
     throw sqlErrorFrom(e, { readOnly: true })
   }
 }
 
-function normalizeStatements(/** @type {{ statements?: any, sql?: any, params?: any }} */ { statements, sql, params }) {
+function normalizeStatements(/** @type {{ statements?: unknown, sql?: unknown, params?: unknown }} */ { statements, sql, params }) {
   const list = statements ?? (sql === undefined ? [] : [{ sql, params }])
   if (!Array.isArray(list) || list.length === 0) throw new SqlError('sql:invalid', 'nothing to execute: give sql or statements')
-  return list.map(s => {
-    const stmt = typeof s === 'string' ? { sql: s } : s
+  return list.map(/** @param {unknown} s */ s => {
+    const stmt = /** @type {{ sql?: unknown, params?: unknown } | null | undefined} */ (typeof s === 'string' ? { sql: s } : s)
     if (typeof stmt?.sql !== 'string' || stmt.sql.trim() === '') throw new SqlError('sql:invalid', 'every statement needs sql')
     return { sql: stmt.sql, params: Array.isArray(stmt.params) ? stmt.params : stmt.params === undefined ? [] : [stmt.params] }
   })
@@ -58,22 +64,24 @@ function normalizeStatements(/** @type {{ statements?: any, sql?: any, params?: 
 
 /**
  * @typedef {object} SqlExecOptions
- * @property {any} [topic]
- * @property {any} [statements]
- * @property {any} [sql]
- * @property {any} [params]
- * @property {any} [preconditions]
- * @property {any} [postconditions]
- * @property {any} [operationId]
+ * @property {string} [topic]
+ * @property {unknown} [statements] each a string or `{ sql, params? }`
+ * @property {unknown} [sql]
+ * @property {unknown} [params]
+ * @property {unknown} [preconditions]
+ * @property {unknown} [postconditions]
+ * @property {string} [operationId]
  * @property {boolean} [dryRun]
  */
 /**
  * Execute statements as one atomic, signed transaction. Optional `preconditions` /
  * `postconditions` are `{ sql, params, code }` checks that must return a truthy first column.
  * `dryRun` only simulates. Resolves to `{ opId, dbRoot }` (`opId` is null for a dry run).
+ * @param {Session} app
  */
 export async function sqlExec(app, /** @type {SqlExecOptions} */ { topic = DEFAULT_SQL_TOPIC, statements, sql, params, preconditions, postconditions, operationId, dryRun = false }) {
   requireSqlTopic(topic)
+  /** @type {Record<string, unknown>} */
   const args = { statements: normalizeStatements({ statements, sql, params }) }
   if (preconditions !== undefined) args.preconditions = preconditions
   if (postconditions !== undefined) args.postconditions = postconditions
@@ -87,17 +95,17 @@ export async function sqlExec(app, /** @type {SqlExecOptions} */ { topic = DEFAU
   }
   const outcome = sim.outcomes?.[0]
   if (outcome?.outcome !== 'accepted') throw sqlErrorFrom(outcome?.reason ?? 'rejected')
-  if (dryRun) return { opId: null, dbRoot: sim.states?.[topic]?.dbRoot ?? null }
+  if (dryRun) return { opId: null, dbRoot: /** @type {{ dbRoot?: string | null } | undefined} */ (sim.states?.[topic])?.dbRoot ?? null }
 
   const domain = app.session?.domainOfTopic?.(topic)
   const id = operationId ?? sim.operationId
   const op = await submitOperation(app, { updates, operationId: id,
-    ...(domain && Number.isSafeInteger(sim.authorTimeMs) && { authorTimeMs: submitAuthorTime(app, domain, sim.authorTimeMs) }),
+    ...(domain && Number.isSafeInteger(sim.authorTimeMs) && { authorTimeMs: submitAuthorTime(app, domain, /** @type {number} checked */ (sim.authorTimeMs)) }),
   })
   // Answer from this device's fold, like any optimistic write; finality is not waited for.
   const mat = await observeOperation(op)
   if (mat.outcome !== 'accepted') throw operationError(sqlErrorFrom(mat.rejectionCode ?? 'rejected'), id, 'materialized')
   await observeOperation(op, 'caughtUp', () => app.caughtUp())
   const state = await observeOperation(op, 'readback', () => app.query(topic, null))
-  return { opId: mat.opId ?? op.id, dbRoot: state?.dbRoot ?? null }
+  return { opId: mat.opId ?? op.id, dbRoot: /** @type {{ dbRoot?: string | null } | null | undefined} */ (state)?.dbRoot ?? null }
 }

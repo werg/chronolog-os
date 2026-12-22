@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 
 // Strip custom sections (names, DWARF) at packaging time, before hashing or chunking. The
 // regular WASI instrumenter drops them too.
-export function stripCustomSections(wasm) {
+export function stripCustomSections(/** @type {Buffer} */ wasm) {
   const parts = [wasm.subarray(0, 8)]
   for (let pos = 8; pos < wasm.length;) {
     const start = pos
@@ -25,7 +25,8 @@ export function stripCustomSections(wasm) {
   return result
 }
 
-const leb = (bytes, pos) => {
+/** @returns {[value: number, next: number]} */
+const leb = (/** @type {Uint8Array} */ bytes, /** @type {number} */ pos) => {
   let value = 0
   for (let shift = 0; ; shift += 7) {
     if (shift > 28 || pos >= bytes.length) throw new Error('CPYTHON_WASM_SECTION')
@@ -34,15 +35,18 @@ const leb = (bytes, pos) => {
     if ((b & 128) === 0) return [value, pos]
   }
 }
-const uleb = n => { const out = []; do { let b = n & 127; n = Math.floor(n / 128); if (n) b |= 128; out.push(b) } while (n); return out }
+const uleb = (/** @type {number} */ n) => { /** @type {number[]} */ const out = []; do { let b = n & 127; n = Math.floor(n / 128); if (n) b |= 128; out.push(b) } while (n); return out }
 
 /**
  * Export the function the name section calls `name` as `exportName` (unchanged when it is already
  * exported or has no such function). CPython's libc `raise` is exported this way so that a job
  * delivers SIGINT to its handler (`WASM_CONTINUATION_SIGNAL_EXPORT` of Chronolog's resumable compiler).
  */
+/** @param {Buffer} wasm @param {string} name */
 export function exportNamedFunction(wasm, name, exportName = name) {
+  /** @type {{ id: number, start: number, body: number, end: number }[]} */
   const sections = []
+  /** @type {number | null} */
   let index = null
   for (let pos = 8; pos < wasm.length;) {
     const start = pos
@@ -98,7 +102,7 @@ const ipythonDriver = readFileSync(new URL('./chronolog_ipython.py', import.meta
 // The notebook kernel (`python3 -m chronolog_kernel`, notebook-kernel.mjs) uses
 // IPython when it is mounted and the standard library otherwise.
 const kernelDriver = readFileSync(new URL('./chronolog_kernel.py', import.meta.url))
-const source = name => readFileSync(new URL(name, import.meta.url))
+const source = (/** @type {string} */ name) => readFileSync(new URL(name, import.meta.url))
 
 /**
  * The Chronolog modules every /pkg/python3 adds to its standard library, by path below lib/: the
@@ -119,7 +123,7 @@ export const PYTHON_LIBRARIES_PTH = 'python3.13/site-packages/chronolog-image.pt
  * standard library and the user site (where pip installs), so importlib.metadata and pip see the
  * libraries' dist-info as installed.
  */
-export function librariesPth(names) {
+export function librariesPth(/** @type {Iterable<string>} */ names) {
   return Buffer.from(['# The image\'s Python libraries, each mounted at /pkg/<name>/lib.',
     ...[...new Set(names)].sort().map(name => `/pkg/${name}/lib`), ''].join('\n'))
 }

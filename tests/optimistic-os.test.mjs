@@ -5,13 +5,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { bindProcTree, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { applyEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { sqlExec } from '../packages/vm/src/db.mjs'
 import { neverAnchors, promptly } from './helpers.mjs'
+import { present } from './present.mjs'
 
 test('installs, deferred commands, SQL writes and process steps complete on a log that never settles', { timeout: 600_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -42,7 +43,7 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
     seeds: { '/mnt/work/first': 'hello' },
     sql: ['CREATE TABLE setup(v TEXT)'],
     policy: { maxFuel: 200000000, writes: [] },
-    daemons: { watcher: { descriptorRef, permissions: { deliver: 'writers' },
+    daemons: { watcher: { descriptorRef: present(descriptorRef), permissions: { deliver: 'writers' },
       capabilities: { vfsAllow: ['/mnt/work/'], topicWrites: [], fuelBudget: 50000 } } },
   }, { cas: sourceCas })
 
@@ -62,7 +63,7 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   assert.equal((await promptly(stepProc(app, { pid: 'watcher' }), 'a process step must not wait for finality')).status, 'exited')
 
   // None of it is final, and none of it needed to be
-  const op = await app.operations.get(installed.operationId)
+  const op = present(await app.operations.get(installed.operationId))
   assert.equal((await op.inspect()).finalized, false, 'the log must not have settled anything')
 })
 
@@ -80,8 +81,9 @@ test('native command receipts use the binding scope while retries keep the local
       return { operationId: reply, result: { stdout: 'ok' } }
     },
   }
-  const run = () => runOnOs(app, { name: 'dev', cmd: 'echo ok', ephemeral: 'never', operationId: 'run1' })
+  const run = () => runOnOs(/** @type {any} a partial fake */ (app), { name: 'dev', cmd: 'echo ok', ephemeral: 'never', operationId: 'run1' })
   const first = await run()
+  assert.ok(first.result)
   assert.equal(first.operationId, 'run1')
   assert.equal(first.result.stdout, 'ok')
   reply = 'other.run1'
@@ -143,5 +145,5 @@ test('runOnOs signs the run alone with the OS\'s write capability, submits a wri
   calls.length = 0
   await runOnOs(app, { name: 'dev', cmd: 'touch /mnt/a', writes: ['wm'], operationId: 'os.c' })
   assert.deepEqual(calls[0][1].updates[0].input.writes, ['wm'])
-  await assert.rejects(runOnOs(app, { name: 'dev', cmd: 'ls', ephemeral: 'smart' }), /OS_EPHEMERAL_INVALID/u)
+  await assert.rejects(runOnOs(app, { name: 'dev', cmd: 'ls', ephemeral: /** @type {any} refused */ ('smart') }), /OS_EPHEMERAL_INVALID/u)
 })

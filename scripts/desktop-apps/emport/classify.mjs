@@ -189,7 +189,7 @@ export function classifyModule(/** @type {{ wasm?: any, glue?: string, adapters?
     blockers.push('a mutable reference or vector global cannot be checkpointed')
   }
   const plan = {}
-  /** @type {{ name: string, category: string, action: string, reason: string, signature?: string }[]} */
+  /** @type {{ name: string, category: string, action: string, reason: string, signature?: string | null }[]} */
   const imports = []
   const real = importNames(glue)
   for (const entry of parsed.imports.filter(({ kind }) => kind === 'function')) {

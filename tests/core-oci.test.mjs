@@ -8,6 +8,7 @@ import {
   ContentAddressedStore, MemoryBytesStore, executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT,
 } from '@chronolog/peer-session/kernel'
 import { importOciWasmToCas } from '../packages/wasm-os/src/env.mjs'
+import { present } from './present.mjs'
 
 test('a mirrored CPython command runs with its digest-pinned stdlib and no host installation', {
   skip: !process.env.CORE_PYTHON_DIR && 'Prepare Core Python artifacts first',
@@ -16,7 +17,7 @@ test('a mirrored CPython command runs with its digest-pinned stdlib and no host 
   const blobs = new Map()
   const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
   async function layer(file, mediaType) {
-    const bytes = await readFile(join(process.env.CORE_PYTHON_DIR, file))
+    const bytes = await readFile(join(present(process.env.CORE_PYTHON_DIR), file))
     blobs.set('/v2/werg/chronolog-pkg/cpython/blobs/' + digest(bytes), bytes)
     return { mediaType, size: bytes.length, digest: digest(bytes) }
   }
@@ -53,7 +54,7 @@ test('the Core interpreter layer carries the license from the pinned CPython 3.1
   skip: !process.env.CORE_PYTHON_DIR && 'Prepare Core Python artifacts first',
 }, async () => {
   const { extractZipEntries } = await import('../packages/wasm-os/src/env.mjs')
-  const archive = await readFile(join(process.env.CORE_PYTHON_DIR, 'cpython.lib.zip'))
+  const archive = await readFile(join(present(process.env.CORE_PYTHON_DIR), 'cpython.lib.zip'))
   const { LICENSE } = extractZipEntries(archive)
   assert.ok(LICENSE, 'missing CPython license')
   assert.equal(createHash('sha256').update(LICENSE).digest('hex'), '78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb')

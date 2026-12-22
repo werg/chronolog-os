@@ -10,6 +10,7 @@ import {
   COMMON_COMMAND_HINTS, CPU_LIMIT_STATUS, ERROR_MESSAGES, explainFailure, explainLimit, explainMissingCommand,
   explainMissingModule, failureCodes, hasOwnMessage, MISSING_COMMAND_FALLBACK, TIME_LIMIT, wheelhouseNames,
 } from '../packages/wasm-os/src/friendly-errors.mjs'
+import { present } from './present.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const SRC = join(ROOT, 'packages/wasm-os/src')
@@ -90,58 +91,58 @@ test('codes a visitor meets have an entry of their own', () => {
 test('a fold waiting for an older private key reads as a friendly wait; another interruption does not', () => {
   const wait = /^Waiting for access to older content from another member/u
   // The structured interruption (`interruptedFolds`), and its message as an error carries it
-  const folded = explainFailure({ domain: 'notes', reason: 'key-missing', missing: [], key: { group: 'g', epoch: 2 },
-    message: 'FOLD_INTERRUPTED: waiting for the key of group g epoch 2 (PRIVATE_CONTENT_GET:CONTENT_KEY_MISSING)' })
+  const folded = present(explainFailure({ domain: 'notes', reason: 'key-missing', missing: [], key: { group: 'g', epoch: 2 },
+    message: 'FOLD_INTERRUPTED: waiting for the key of group g epoch 2 (PRIVATE_CONTENT_GET:CONTENT_KEY_MISSING)' }))
   assert.equal(folded.kind, 'pending')
   assert.match(folded.title, wait)
   assert.equal(folded.code, 'CONTENT_KEY_MISSING')
-  assert.equal(explainFailure(new Error('FOLD_INTERRUPTED: host fault: PRIVATE_CONTENT_SEAL:CONTENT_KEY_MISSING (before fact ab)')).kind, 'pending')
-  assert.equal(explainFailure({ reason: 'key-missing', missing: [] }).kind, 'pending')
+  assert.equal(present(explainFailure(new Error('FOLD_INTERRUPTED: host fault: PRIVATE_CONTENT_SEAL:CONTENT_KEY_MISSING (before fact ab)'))).kind, 'pending')
+  assert.equal(present(explainFailure({ reason: 'key-missing', missing: [] })).kind, 'pending')
   // Nearest other: a host fault is still an interruption, not a wait for a member
-  const fault = explainFailure({ reason: 'host-fault', missing: [], message: 'FOLD_INTERRUPTED: host fault: PRIVATE_CONTENT_GET:CONTENT_CLOSED' })
+  const fault = present(explainFailure({ reason: 'host-fault', missing: [], message: 'FOLD_INTERRUPTED: host fault: PRIVATE_CONTENT_GET:CONTENT_CLOSED' }))
   assert.equal(fault.code, 'FOLD_INTERRUPTED')
   assert.equal(fault.kind, 'unavailable')
 })
 
 test('a concurrent edit and a malformed check give different guidance', () => {
-  assert.equal(explainFailure('OS_EXEC_REFUSED:proc:state_moved').kind, 'conflict')
-  assert.equal(explainFailure('proc:wrong_tree').kind, 'conflict')
+  assert.equal(present(explainFailure('OS_EXEC_REFUSED:proc:state_moved')).kind, 'conflict')
+  assert.equal(present(explainFailure('proc:wrong_tree')).kind, 'conflict')
   for (const code of ['proc:invalid_process_expectation', 'vfs:invalid_read_set']) {
-    assert.equal(explainFailure(code).kind, 'internal')
+    assert.equal(present(explainFailure(code)).kind, 'internal')
     assert.ok(hasOwnMessage(code))
   }
 })
 
 test('the innermost known code explains a nested failure, and the whole text stays in details', () => {
-  const nested = explainFailure('OS_EXEC_REFUSED:proc:compute_denied')
+  const nested = present(explainFailure('OS_EXEC_REFUSED:proc:compute_denied'))
   assert.equal(nested.code, 'proc:compute_denied', 'the innermost code explains a nested failure')
   assert.deepEqual(nested.codes, ['OS_EXEC_REFUSED', 'proc:compute_denied'])
   assert.equal(nested.kind, 'denied')
   assert.equal(nested.details, 'OS_EXEC_REFUSED:proc:compute_denied')
   // An unknown inner reason falls back to the outer code's own words.
-  assert.equal(explainFailure('OS_EXEC_REFUSED:refused').code, 'OS_EXEC_REFUSED')
+  assert.equal(present(explainFailure('OS_EXEC_REFUSED:refused')).code, 'OS_EXEC_REFUSED')
   // The OS topic's prefix on a runner code.
-  const fuel = explainFailure({ outcome: 'rejected', rejectionCode: 'os:wasi:fuel_exhausted' })
+  const fuel = present(explainFailure({ outcome: 'rejected', rejectionCode: 'os:wasi:fuel_exhausted' }))
   assert.equal(fuel.title, TIME_LIMIT.title, 'the os: topic prefix on a runner code')
   assert.equal(fuel.kind, 'limit-time')
-  assert.equal(explainFailure({ reason: 'vfs:path_locked' }).kind, 'denied')
-  assert.equal(explainFailure(Object.assign(new Error('Interrupted.'), { code: 'kernel:interrupted' })).code, 'kernel:interrupted')
+  assert.equal(present(explainFailure({ reason: 'vfs:path_locked' })).kind, 'denied')
+  assert.equal(present(explainFailure(Object.assign(new Error('Interrupted.'), { code: 'kernel:interrupted' }))).code, 'kernel:interrupted')
   assert.deepEqual(failureCodes('REGISTRY_PACKAGE_NOT_FOUND:foo then os:unknown_package'), ['REGISTRY_PACKAGE_NOT_FOUND', 'os:unknown_package'])
-  assert.equal(explainFailure('IMPORT_HTTP_404').kind, 'network')
+  assert.equal(present(explainFailure('IMPORT_HTTP_404')).kind, 'network')
   // A program the continuation compiler cannot transform is refused in words, whatever the expression.
-  assert.equal(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7')).code, 'WASM_CONTINUATION_UNSUPPORTED')
-  assert.equal(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7')).kind, 'denied')
+  assert.equal(present(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7'))).code, 'WASM_CONTINUATION_UNSUPPORTED')
+  assert.equal(present(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7'))).kind, 'denied')
   // Chronolog's compile budget, as a recorded refusal and as the error a build or a host throws:
   // its own words, not the generic module refusal.
-  const tooComplex = explainFailure({ outcome: 'rejected', rejectionCode: 'os:wasi:module_too_complex:function_3014:locals_39246:blocks_18509' })
+  const tooComplex = present(explainFailure({ outcome: 'rejected', rejectionCode: 'os:wasi:module_too_complex:function_3014:locals_39246:blocks_18509' }))
   assert.equal(tooComplex.code, 'os:wasi:module_too_complex')
   assert.match(tooComplex.title, /too complex to compile safely/u)
   assert.match(tooComplex.next, /-O2, or wasm-opt --coalesce-locals/u)
   const thrown = Object.assign(new Error('WASM_MODULE_REJECTED:compile_cost: function 3014 has 39246 locals and 18509 blocks'),
     { code: 'WASM_MODULE_REJECTED', rejection: 'wasi:module_too_complex:function_3014:locals_39246:blocks_18509' })
-  assert.equal(explainFailure(thrown).code, 'wasi:module_too_complex', "a module refusal's recorded rejection")
+  assert.equal(present(explainFailure(thrown)).code, 'wasi:module_too_complex', "a module refusal's recorded rejection")
   // Nearest rejected: another module refusal keeps the generic words.
-  assert.equal(explainFailure(Object.assign(new Error('WASM_MODULE_REJECTED:import'), { code: 'WASM_MODULE_REJECTED' })).code, 'WASM_MODULE_REJECTED')
+  assert.equal(present(explainFailure(Object.assign(new Error('WASM_MODULE_REJECTED:import'), { code: 'WASM_MODULE_REJECTED' }))).code, 'WASM_MODULE_REJECTED')
 })
 
 test('engine text never becomes the explanation: the same failure reads the same in every engine', () => {
@@ -149,22 +150,22 @@ test('engine text never becomes the explanation: the same failure reads the same
   const engines = ['RangeError: Maximum call stack size exceeded', 'InternalError: too much recursion', 'RangeError: Maximum call stack size exceeded.']
   for (const text of engines) assert.equal(explainFailure(new Error(text)), null)
   const coded = engines.map(text => explainFailure(Object.assign(new Error(text), { code: 'vm:stack_exhausted' })))
-  assert.equal(new Set(coded.map(e => JSON.stringify([e.code, e.title, e.next]))).size, 1)
-  assert.ok(!coded.some(e => /recursion|call stack/u.test(e.details)), 'details hold the code, not the message')
+  assert.equal(new Set(coded.map(e => JSON.stringify([present(e).code, present(e).title, present(e).next]))).size, 1)
+  assert.ok(!coded.some(e => /recursion|call stack/u.test(present(present(e).details))), 'details hold the code, not the message')
   // Nothing to explain: no code, no limit.
   assert.equal(explainFailure('ls: cannot access'), null)
   assert.equal(explainFailure(null), null)
 })
 
 test('the time limit: SIGXCPU status 152 or the shell line, in DX19 words', () => {
-  const line = explainLimit({ stderr: 'partial output\nsh: python3: CPU time limit exceeded\n' })
+  const line = present(explainLimit({ stderr: 'partial output\nsh: python3: CPU time limit exceeded\n' }))
   assert.deepEqual([line.kind, line.command, line.title, line.next], ['limit-time', 'python3', 'This program reached its time limit.',
     'Press Ctrl-C to stop a running job; very long work may need a higher limit set by its package.'])
   assert.equal(explainFailure({ status: CPU_LIMIT_STATUS, stderr: '' })?.code, 'SIGXCPU', 'status 152 is the time limit')
   // Nearest rejected: another signal's status and an ordinary failure are not a time limit.
   assert.equal(explainLimit({ status: 130, stderr: '' }), null)
   assert.equal(explainLimit({ status: 1, stderr: 'sh: cat: x: No such file' }), null)
-  assert.equal(explainFailure('wasi:memory_limit').kind, 'limit-memory')
+  assert.equal(present(explainFailure('wasi:memory_limit')).kind, 'limit-memory')
   for (const code of ['wasi:fuel_exhausted', 'vm:fuel_exhausted', 'FUEL_EXHAUSTED', 'proc:fuel_budget', 'kernel:budget']) {
     assert.equal(ERROR_MESSAGES[code].title, TIME_LIMIT.title, code)
   }
@@ -179,56 +180,56 @@ test('command not found: a close installed command, a wheel or a registry packag
   const wheels = wheelhouseNames(WHEELHOUSE)
   assert.deepEqual(wheels, ['asciichartpy', 'numpy', 'pandas', 'pillow'])
   const commands = ['ls', 'cat', 'python', 'python3', 'py', 'sqlite3', 'jq', 'rg']
-  const typo = explainMissingCommand('sh: pyhton: command not found\n', { commands, wheels })
+  const typo = present(explainMissingCommand('sh: pyhton: command not found\n', { commands, wheels }))
   assert.equal(typo.title, 'There is no command called pyhton.')
   assert.deepEqual(typo.suggestions.map(s => s.run), ['python', 'python3'])
-  const wheel = explainMissingCommand('sh: numpy: command not found', { commands, wheels })
+  const wheel = present(explainMissingCommand('sh: numpy: command not found', { commands, wheels }))
   assert.deepEqual(wheel.suggestions, [{ kind: 'pip', run: 'pip install numpy',
     text: 'numpy is a Python package. Install it with pip install numpy, then use it from python3.' }])
-  const pkg = explainMissingCommand('sh: duckdb: command not found', { commands, wheels, installable: { duckdb: 'pkg install duckdb' } })
+  const pkg = present(explainMissingCommand('sh: duckdb: command not found', { commands, wheels, installable: { duckdb: 'pkg install duckdb' } }))
   assert.deepEqual(pkg.suggestions.map(s => s.run), ['pkg install duckdb'])
-  const guest = explainMissingCommand('sh: duckdb: command not found', { commands, installable: { duckdb: 'pkg install duckdb' }, canInstall: false })
+  const guest = present(explainMissingCommand('sh: duckdb: command not found', { commands, installable: { duckdb: 'pkg install duckdb' }, canInstall: false }))
   assert.equal(guest.suggestions[0].run, undefined)
   assert.match(guest.suggestions[0].text, /Ask the owner or an admin to install it\./u)
   // Nearest rejected: an unknown name gets no suggestion at all, only the clean fallback hint, and other lines are not this.
-  const unknown = explainMissingCommand('sh: frobnicate: command not found', { commands, wheels })
+  const unknown = present(explainMissingCommand('sh: frobnicate: command not found', { commands, wheels }))
   assert.deepEqual(unknown.suggestions, [])
   assert.equal(unknown.fallback, MISSING_COMMAND_FALLBACK)
   assert.equal(explainMissingCommand('sh: cat: x: No such file or directory', { commands }), null)
 
   // Semantic UNIX-to-sandbox hints are filtered against installed commands.
   assert.ok(Object.hasOwn(COMMON_COMMAND_HINTS, 'vim'))
-  const vimWithNano = explainMissingCommand('sh: vim: command not found', { commands: ['ls', 'nano'] })
+  const vimWithNano = present(explainMissingCommand('sh: vim: command not found', { commands: ['ls', 'nano'] }))
   assert.equal(vimWithNano.suggestions[0].kind, 'hint')
   assert.equal(vimWithNano.suggestions[0].run, 'nano')
   assert.match(vimWithNano.suggestions[0].text, /nano.*File Explorer/u)
-  const vimWithoutNano = explainMissingCommand('sh: vim: command not found', { commands: ['ls'] })
+  const vimWithoutNano = present(explainMissingCommand('sh: vim: command not found', { commands: ['ls'] }))
   assert.equal(vimWithoutNano.suggestions[0].run, undefined)
   assert.doesNotMatch(vimWithoutNano.suggestions[0].text, /\bnano\b/u)
   assert.match(vimWithoutNano.suggestions[0].text, /File Explorer/u)
 
-  const aptHint = explainMissingCommand('sh: apt: command not found', { commands: ['npm', 'pip', 'cargo'] })
+  const aptHint = present(explainMissingCommand('sh: apt: command not found', { commands: ['npm', 'pip', 'cargo'] }))
   assert.match(aptHint.suggestions[0].text, /npm install.*pip install.*cargo add/u)
-  const aptMinimal = explainMissingCommand('sh: brew: command not found', { commands: ['ls'] })
+  const aptMinimal = present(explainMissingCommand('sh: brew: command not found', { commands: ['ls'] }))
   assert.doesNotMatch(aptMinimal.suggestions[0].text, /npm install|pip install|cargo add/u)
   assert.match(aptMinimal.suggestions[0].text, /ls \/pkg/u)
 
-  assert.match(explainMissingCommand('sh: htop: command not found', { commands }).suggestions[0].text, /Process Manager/u)
-  assert.match(explainMissingCommand('sh: sudo: command not found', { commands }).suggestions[0].text, /without sudo/u)
-  assert.match(explainMissingCommand('sh: man: command not found', { commands: ['help'] }).suggestions[0].text, /--help.*help/u)
-  assert.equal(explainMissingCommand('sh: ll: command not found', { commands: ['ls', 'ln'] }).suggestions[0].run, 'ls -la')
+  assert.match(present(explainMissingCommand('sh: htop: command not found', { commands })).suggestions[0].text, /Process Manager/u)
+  assert.match(present(explainMissingCommand('sh: sudo: command not found', { commands })).suggestions[0].text, /without sudo/u)
+  assert.match(present(explainMissingCommand('sh: man: command not found', { commands: ['help'] })).suggestions[0].text, /--help.*help/u)
+  assert.equal(present(explainMissingCommand('sh: ll: command not found', { commands: ['ls', 'ln'] })).suggestions[0].run, 'ls -la')
 
   // Authority & session codes translate cleanly even inside multi-word errors.
-  assert.equal(explainFailure('AUTHORITY_UNAUTHORIZED: defining a role needs govern').kind, 'denied')
-  assert.equal(explainFailure('GUEST_RATE_LIMITED: slow down').kind, 'unavailable')
-  assert.equal(explainFailure('LOG_OWNER_UNREACHABLE: timed out').kind, 'network')
+  assert.equal(present(explainFailure('AUTHORITY_UNAUTHORIZED: defining a role needs govern')).kind, 'denied')
+  assert.equal(present(explainFailure('GUEST_RATE_LIMITED: slow down')).kind, 'unavailable')
+  assert.equal(present(explainFailure('LOG_OWNER_UNREACHABLE: timed out')).kind, 'network')
 })
 
 test('a missing Python module suggests pip only for a wheel the image has', () => {
   const wheels = wheelhouseNames(WHEELHOUSE)
-  assert.deepEqual(explainMissingModule("ModuleNotFoundError: No module named 'PIL'", { wheels, notebook: true }).suggestions,
+  assert.deepEqual(present(explainMissingModule("ModuleNotFoundError: No module named 'PIL'", { wheels, notebook: true })).suggestions,
     [{ kind: 'pip', text: 'Install it: %pip install pillow', run: '%pip install pillow' }])
-  assert.equal(explainMissingModule("ModuleNotFoundError: No module named 'pandas.core'", { wheels }).dist, 'pandas')
+  assert.equal(present(explainMissingModule("ModuleNotFoundError: No module named 'pandas.core'", { wheels })).dist, 'pandas')
   assert.equal(explainMissingModule("ModuleNotFoundError: No module named 'sklearn'", { wheels }), null, 'pip is suggested only for a wheel the image has')
 })
 

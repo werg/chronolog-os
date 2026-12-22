@@ -47,6 +47,7 @@ test('cc uses guest Clang and LLD to build runnable WASI commands from C and C++
   for (const [ext, header, call] of [['c', 'stdio.h', 'puts'], ['cpp', 'cstdio', 'std::puts']]) {
     const cmd = `printf '#include <${header}>\\nint main(){${call}("${ext}");}\\n' > main.${ext} && cc main.${ext} -o tool.wasm`
     const built = await run(casRef(shell.hash), ['sh', '-c', cmd], packages)
+    assert.ok(built.commands)
     const file = built.commands.find(c => c.command === 'writeFile' && c.arguments.path === '/tool.wasm')
     assert.ok(file)
     const wasm = Buffer.from(file.arguments.base64, 'base64')

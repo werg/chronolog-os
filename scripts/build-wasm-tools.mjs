@@ -28,7 +28,7 @@ const version = execFileSync('rustc', ['--version'], { cwd, encoding: 'utf8' }).
 if (!channel || version !== channel) throw new Error(`Expected rustc ${channel}, got ${version}`)
 
 const target = 'wasm32-wasip1'
-const crates = [...new Set(names.map(name => tools.get(name)))]
+const crates = [...new Set(names.map(name => /** @type {string} */ (tools.get(name))))]
 const flags = ['--locked', '--target', target, ...crates.flatMap(crate => ['-p', crate])]
 // Resolve this subset first, so a fresh registry cache has a source directory.
 execFileSync('cargo', ['tree', ...flags], { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
@@ -86,9 +86,9 @@ for (const name of names) {
   // The installed artifact is the cached value. A missing, truncated or
   // stale record cannot match unless all inputs and the output match.
   const stamp = path + '.binaryen.sha256'
-  const key = check ? null : [recipe, file, sha256(raw)].join(' ')
+  const key = check ? '' : [recipe, file, sha256(raw)].join(' ')
   const installed = !check && existsSync(stamp) && existsSync(dest) ? readFileSync(dest) : null
-  const installedDigest = installed && sha256(installed)
+  const installedDigest = installed ? sha256(installed) : ''
   const reuse = installed && readFileSync(stamp, 'utf8') === sha256(key + installedDigest)
   const bytes = reuse ? installed : await shrinkWasm(raw)
   if (!WebAssembly.validate(bytes)) throw new Error('Invalid module ' + file)

@@ -8,6 +8,7 @@ import { cellLabel, editorLabel, kernelLine, keyboardScroll, outputsLabel, peerA
 import { notebookPage } from '../scripts/desktop-apps/notebook.mjs'
 import { SYNTAX, SYNTAX_TAGS, highlightSpecs } from '../scripts/desktop-apps/notebook-theme.mjs'
 import { contrast, declarations } from './contrast.mjs'
+import { present } from './present.mjs'
 
 test('a cell is named by its kind, number, run count and state', () => {
   const code = { cell_type: 'code', execution_count: 4, outputs: [] }
@@ -43,7 +44,7 @@ test('the cell view labels cells and outputs, and hides the visual [n]: prompt',
 test('the kernel line is a few words; its details are plain words and the raw ids only debug facts', () => {
   const kernel = { implementation: 'ipython', python: '3.13.18', pid: 'nb-gui-8cbf', step: 6, count: 2, forkedFrom: { pid: 'tpl-python-kernel-bda58', step: 2 } }
   const debug = 'process nb-gui-8cbf · state 6 · forked from tpl-python-kernel-bda58 at state 2'
-  const idle = kernelLine(kernel, { viewers: ['Ada', '', null, 'Bob'] })
+  const idle = kernelLine(kernel, { viewers: ['Ada', '', /** @type {any} a viewer without a name */ (null), 'Bob'] })
   assert.deepEqual(idle, {
     summary: 'Python 3.13 · idle',
     details: 'IPython 3.13.18 · 2 runs · started from the Python template · shared with Ada, Bob',
@@ -136,7 +137,7 @@ const cssRule = selector => {
 }
 
 test('the editor\'s text and code colours keep 4.5:1 on both editor backgrounds in the light and dark schemes', () => {
-  const root = declarations(page.match(/:root\{([^}]*)\}/u)[1])
+  const root = declarations(present(page.match(/:root\{([^}]*)\}/u))[1])
   const pair = name => root[name].match(/^light-dark\((#[0-9a-f]+),(#[0-9a-f]+)\)$/iu)?.slice(1)
   // The editor sits on --panel (a code cell) or --bg (a text cell)
   assert.match(cssRule('.editor'), /background:var\(--panel\)/u)

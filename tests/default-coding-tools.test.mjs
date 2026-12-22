@@ -12,10 +12,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { seedStandardModules } from '@chronolog/materializer'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createOs, preinstalledJobs, preinstalledPackages, runOnOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { tempDir } from './temp-dir.mjs';
+import { present } from './present.mjs';
 
 function runPy(code, input = '') {
   const srcDir = join(import.meta.dirname, '..', 'packages', 'wasm-os', 'src')
@@ -262,7 +263,7 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
     ].join(' && '),
   })
   assert.equal(r2.result?.exitCode, 0, r2.result?.stderr)
-  const mergeSha = r2.result.stdout.trim().split('\n').at(-1)
+  const mergeSha = present(r2.result.stdout.trim().split('\n').at(-1))
   assert.match(mergeSha, /^[0-9a-f]{40}$/u)
 
   const r2Tag = await runOnOs(submitter, {

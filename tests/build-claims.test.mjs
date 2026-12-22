@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { buildOutputRef, CC_BUILD_FORMAT, CC_DRIVER_DEFAULTS, ccBuildSpec } from '../packages/wasm-os/src/build-claims.mjs'
 import { CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
+import { present } from './present.mjs'
 
 const file = (hex, size = 10) => ({ kind: 'file', contentRef: `cas:sha256-${hex.repeat(64)}`, size })
 const A = file('a'), B = file('b'), H = file('c')
@@ -18,7 +19,7 @@ const link = target => ({ kind: 'symlink', contentRef: null, size: target.length
 const compile = (cwd, reads, extra = {}) => ccBuildSpec({ argv: ['cc', 'hello.c', '-o', 'hello'], cwd, image: IMAGE, reads, output: `${cwd}/hello`, ...extra })
 
 test('the same inputs in another folder are the same build; the output is not an input', async () => {
-  const ada = await compile('/mnt/home/ada/p', { '/mnt/home/ada/p/hello.c': A, '/mnt/home/ada/p/greet.h': H, '/mnt/home/ada/p/hello': B })
+  const ada = present(await compile('/mnt/home/ada/p', { '/mnt/home/ada/p/hello.c': A, '/mnt/home/ada/p/greet.h': H, '/mnt/home/ada/p/hello': B }))
   const bob = await compile('/mnt/shared', { '/mnt/shared/greet.h': H, '/mnt/shared/hello.c': A })
   assert.deepEqual(ada, bob)
   assert.equal(ada.format, CC_BUILD_FORMAT)
@@ -33,8 +34,8 @@ test('a read set as the OS keeps it: the working directory and the folders above
   const ada = await compile('/mnt/home/ada/p', { '/mnt': DIR, '/mnt/home': DIR, '/mnt/home/ada': DIR, '/mnt/home/ada/p': DIR,
     '/mnt/home/ada/p/hello.c': A, '/mnt/home/ada/p/empty.h': EMPTY, '/mnt/home/ada/p/greet.h': link('../../lib/greet.h'),
     '/mnt/home/lib/greet.h': H, '/mnt/home/ada/p/hello': null })
-  const bob = await compile('/mnt/home/bob', { '/mnt': DIR, '/mnt/home': DIR, '/mnt/home/bob': DIR,
-    '/mnt/home/bob/hello.c': A, '/mnt/home/bob/empty.h': EMPTY, '/mnt/home/bob/greet.h': link('../../lib/greet.h'), '/mnt/home/lib/greet.h': H })
+  const bob = present(await compile('/mnt/home/bob', { '/mnt': DIR, '/mnt/home': DIR, '/mnt/home/bob': DIR,
+    '/mnt/home/bob/hello.c': A, '/mnt/home/bob/empty.h': EMPTY, '/mnt/home/bob/greet.h': link('../../lib/greet.h'), '/mnt/home/lib/greet.h': H }))
   assert.ok(ada, 'a compile that looked up its folder, an empty file and a symlink is a build')
   assert.deepEqual(ada, bob, 'the folders above the working directory are where it is, not an input')
   const others = [
@@ -45,11 +46,11 @@ test('a read set as the OS keeps it: the working directory and the folders above
     await compile('/mnt/home/bob', { '/mnt/home/bob': DIR, '/mnt/home/bob/hello.c': A, '/mnt/home/bob/empty.h': DIR,
       '/mnt/home/bob/greet.h': link('../../lib/greet.h'), '/mnt/home/lib/greet.h': H }),
   ]
-  for (const other of others) assert.notEqual(other.source, bob.source, 'a symlink by its target, a file by its bytes, and a folder is not an empty file')
+  for (const other of others) assert.notEqual(present(other).source, bob.source, 'a symlink by its target, a file by its bytes, and a folder is not an empty file')
 })
 
 test('nearest refusals: any changed input, a header included, the image or the arguments make another build; no read set, no build', async () => {
-  const base = await compile('/mnt/shared', { '/mnt/shared/hello.c': A, '/mnt/shared/greet.h': H })
+  const base = present(await compile('/mnt/shared', { '/mnt/shared/hello.c': A, '/mnt/shared/greet.h': H }))
   const others = [
     await compile('/mnt/shared', { '/mnt/shared/hello.c': A, '/mnt/shared/greet.h': B }),
     await compile('/mnt/shared', { '/mnt/shared/hello.c': A }),
@@ -57,8 +58,8 @@ test('nearest refusals: any changed input, a header included, the image or the a
     await compile('/mnt/shared', { '/mnt/shared/hello.c': A, '/mnt/shared/greet.h': H }, { image: 'image-2' }),
     await compile('/mnt/shared', { '/mnt/shared/hello.c': A, '/mnt/shared/greet.h': H }, { argv: ['cc', '-O2', 'hello.c', '-o', 'hello'] }),
   ]
-  for (const other of others) assert.notEqual(other.source, base.source)
-  assert.equal((await compile('/mnt/shared', { '/mnt/shared/hello.c': { ...A, size: 99, version: 7 }, '/mnt/shared/greet.h': H })).source, base.source,
+  for (const other of others) assert.notEqual(present(other).source, base.source)
+  assert.equal(present((await compile('/mnt/shared', { '/mnt/shared/hello.c': { ...A, size: 99, version: 7 }, '/mnt/shared/greet.h': H }))).source, base.source,
     'the content reference names the input, not its version or other metadata')
   for (const extra of [{ reads: undefined }, { argv: ['ls', 'hello.c'] }, { argv: ['ld', 'x.o'] }, { image: '' },
     { reads: { '/mnt/shared/hello.c': 'a'.repeat(64) } }, { reads: { '/mnt/shared/hello.c': { kind: 'file', size: 3 } } }, { output: undefined },

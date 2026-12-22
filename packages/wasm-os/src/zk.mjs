@@ -47,7 +47,7 @@ export const ZK_VERIFY_FUEL = 500_000_000
 const ZK_VERIFY_MEMORY = 64 * 1024 * 1024
 
 export class ZkProverUnavailableError extends Error {
-  constructor(message) {
+  constructor(/** @type {string} */ message) {
     super(message)
     this.name = 'ZkProverUnavailableError'
     this.code = 'ZK_PROVER_UNAVAILABLE'
@@ -65,17 +65,21 @@ export function locateProver(prover = process.env.CHRONOLOG_WASI_PROVER) {
   return prover
 }
 
-const pinned = (path, sha256, what) => {
+const pinned = (/** @type {string} */ path, /** @type {string} */ sha256, /** @type {string} */ what) => {
   if (!existsSync(path)) throw new Error(`Missing ${path}; install @chronolog/wasm-os-tools`)
   const buf = readFileSync(path)
   if (createHash('sha256').update(buf).digest('hex') !== sha256) throw new Error(`ZK_${what}_MISMATCH`)
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
-let zkBytes, verifierBytes
+/** @type {Uint8Array | undefined} */
+let zkBytes
+/** @type {Uint8Array | undefined} */
+let verifierBytes
 const zkWasm = () => (zkBytes ??= pinned(ZK_WASM_PATH, ZK_WASM_SHA256, 'COMMAND'))
 /** The pinned process-proof verifier (Chronolog also refuses any other bytes). */
 export const zkVerifierWasm = () => (verifierBytes ??= pinned(ZK_VERIFIER_WASM_PATH, ZK_VERIFIER_SHA256, 'VERIFIER'))
 
+/** @type {Promise<Uint8Array> | null} */
 let verifierLoad = null
 /** The pinned verifier, read and checked when first asked for (a failed read is not kept). */
 export function loadZkVerifier() {
@@ -97,26 +101,26 @@ export function loadZkVerifier() {
  * not at open. A replica without these options stops its fold at such a command (host fault) and
  * never folds a different verdict. (A page passes `zkVerifierLoader` from `zk-verifier.mjs`.)
  */
-export function zkDeriveOptions(/** @type {{ trustedJetImages?: any }} */ { trustedJetImages } = {}) {
+export function zkDeriveOptions(/** @type {{ trustedJetImages?: Iterable<string> }} */ { trustedJetImages } = {}) {
   return { processProofs: { loadVerifier: loadZkVerifier, ...(trustedJetImages ? { trustedJetImages: new Set(trustedJetImages) } : {}) } }
 }
 
 /**
  * @typedef {object} ProveProcessOptions
- * @property {any} [wasmBytes]
- * @property {any[]} [args]
- * @property {Record<string, any>} [env]
+ * @property {Uint8Array} wasmBytes
+ * @property {string[]} [args]
+ * @property {Record<string, string>} [env]
  * @property {string} [cwd]
- * @property {any} [stdin]
+ * @property {Uint8Array} [stdin]
  * @property {number} [timeMs]
- * @property {any} [intentId]
+ * @property {string} [intentId]
  * @property {number} [maxFuel]
- * @property {any} [maxMemoryBytes]
- * @property {any} [salt]
+ * @property {number} [maxMemoryBytes]
+ * @property {Parameters<typeof runWasiProcessForProof>[0]['salt']} [salt]
  * @property {boolean} [jet]
- * @property {any} [prover]
- * @property {any} [workDir]
- * @property {any} [po2]
+ * @property {string} [prover]
+ * @property {string} workDir
+ * @property {number} [po2]
  */
 /**
  * Prove one command run. Returns the `chronolog-wasi-process-proof/v2` bundle (certificate and
@@ -142,7 +146,7 @@ export async function proveProcess(/** @type {ProveProcessOptions} */ {
   const recorded = await runWasiProcessForProof({ cas, descriptor, inputs, context: {}, partition: 'public', ...(salt ? { salt } : {}) })
   await writeFile(join(dir, 'module.wasm'), wasmBytes)
   await writeFile(join(dir, 'request.json'), JSON.stringify(recorded.input))
-  const exec = (argv) => run('nice', ['-n', '15', binary, ...argv], { maxBuffer: 64 * 1024 * 1024, env: { RISC0_PROVER: 'ipc', ...process.env } })
+  const exec = (/** @type {string[]} */ argv) => run('nice', ['-n', '15', binary, ...argv], { maxBuffer: 64 * 1024 * 1024, env: { RISC0_PROVER: 'ipc', ...process.env } })
   const extra = []
   if (jet) {
     const { stdout: ref } = await exec(['ref', join(dir, 'module.wasm')])
@@ -165,13 +169,13 @@ export async function proveProcess(/** @type {ProveProcessOptions} */ {
 }
 
 /** Parse a bundle and load its blobs into a fresh store, checking each against its reference. */
-async function loadBundle(bundle) {
+async function loadBundle(/** @type {string | object} */ bundle) {
   const parsed = typeof bundle === 'string' ? JSON.parse(bundle) : bundle
   if (parsed?.certificate?.format !== ZK_PROOF_FORMAT || typeof parsed.blobs !== 'object' || parsed.blobs === null) throw new Error('ZK_PROOF_FORMAT')
   /** @type {any} each vendored package declares its own ContentAddressedStore class */
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   for (const [ref, base64] of Object.entries(parsed.blobs)) {
-    const { hash } = await putBlobDag(cas, new Uint8Array(Buffer.from(base64, 'base64')), 'public')
+    const { hash } = await putBlobDag(cas, new Uint8Array(Buffer.from(/** @type {string} */ (base64), 'base64')), 'public')
     if (casRef(hash) !== ref) throw new Error('ZK_PROOF_BLOB_MISMATCH')
   }
   return { cas, certificate: parsed.certificate }
@@ -181,20 +185,23 @@ async function loadBundle(bundle) {
  * Verify a bundle with Chronolog's pinned verifier. A jet proof is accepted only for a
  * `trustedJetImage` the caller vouches for (it rebuilt the jet or trusts the build record). With
  * `expect`, also binds the statement to a module and the disclosed output to a stdout.
+ * @param {string | object} bundle
+ * @param {{ trustedJetImage?: string, expect?: { module?: string, stdout?: string } }} [options]
+ * @returns {Promise<Pick<Awaited<ReturnType<typeof verifyWasiProcessProof>>, 'statement' | 'output' | 'reads'>>}
  */
-export async function verifyProcessProof(bundle, /** @type {{ trustedJetImage?: any, expect?: Record<string, any> }} */ { trustedJetImage, expect = {} } = {}) {
+export async function verifyProcessProof(bundle, { trustedJetImage, expect = {} } = {}) {
   const { cas, certificate } = await loadBundle(bundle)
-  /** @type {any} */
+  /** @type {Awaited<ReturnType<typeof verifyWasiProcessProof>>} */
   let verdict
   try {
     verdict = await verifyWasiProcessProof(cas, certificate, {
       verifierWasm: zkVerifierWasm(), ...(trustedJetImage ? { trustedJetImages: new Set([trustedJetImage]) } : {}),
     })
   } catch (error) {
-    throw new Error(`ZK_PROOF_INVALID: ${error.message}`, { cause: error })
+    throw new Error(`ZK_PROOF_INVALID: ${/** @type {Error} */ (error).message}`, { cause: error })
   }
   if (expect.module !== undefined && verdict.statement.module !== expect.module) throw new Error('ZK_PROOF_MODULE_MISMATCH')
-  if (expect.stdout !== undefined && verdict.output?.stdout !== expect.stdout) throw new Error('ZK_PROOF_OUTPUT_MISMATCH')
+  if (expect.stdout !== undefined && /** @type {{ stdout?: string } | null | undefined} */ (verdict.output)?.stdout !== expect.stdout) throw new Error('ZK_PROOF_OUTPUT_MISMATCH')
   return { statement: verdict.statement, output: verdict.output, reads: verdict.reads }
 }
 
@@ -202,18 +209,21 @@ export async function verifyProcessProof(bundle, /** @type {{ trustedJetImage?: 
  * Verify a bundle the way the shell does: run `zk verify -` (the pinned `zk` command) as a
  * `wasi-proc-v3` process with the pinned verifier behind `chronolog_proc.zk_verify`, on the
  * default fuel budget. Returns the statement the command printed and its resource usage.
+ * @param {string | object} bundle
+ * @param {{ trustedJetImage?: string, maxFuel?: number }} [options]
  */
-export async function verifyProcessProofInProcess(bundle, /** @type {{ trustedJetImage?: any, maxFuel?: any }} */ { trustedJetImage, maxFuel = ZK_VERIFY_FUEL } = {}) {
+export async function verifyProcessProofInProcess(bundle, { trustedJetImage, maxFuel = ZK_VERIFY_FUEL } = {}) {
   const text = typeof bundle === 'string' ? bundle : JSON.stringify(bundle)
   /** @type {any} each vendored package declares its own ContentAddressedStore class */
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef((await putBlobDag(cas, zkWasm(), 'public')).hash)
-  /** @type {{ output: any }} the run's output is plain JSON the command wrote */
-  const { output } = await executeWasiProcV3({
+  const ran = await executeWasiProcV3({
     cas, partition: 'public', context: {}, zkVerifier: { verifierWasm: zkVerifierWasm() },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes: ZK_VERIFY_MEMORY },
     inputs: { args: ['zk', 'verify', '-', ...(trustedJetImage ? ['--jet-image', trustedJetImage] : [])], stdin: text },
   })
+  // The run's output is the plain JSON the command wrote
+  const output = /** @type {{ exitCode: number, stdout: string, stderr: string, rejected?: string, usage: unknown }} */ (ran.output)
   if (output.exitCode !== 0 || !output.stdout.startsWith('verified ')) {
     throw new Error(`ZK_PROOF_INVALID: ${output.rejected ?? output.stderr.trim()}`)
   }

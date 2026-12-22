@@ -11,6 +11,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { drivePath, fileHistory, pathProvenance } from '../packages/wasm-os/src/provenance.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 test('drive paths: the OS mount is stripped, dot segments resolve, an escape above the root is refused', () => {
   assert.equal(drivePath('/mnt/shared/notes.txt'), '/shared/notes.txt')
@@ -77,7 +78,7 @@ test('a file written by a command resolves to that command, its author and time,
   assert.equal(second.result?.exitCode, 0, second.code ?? second.result?.stderr)
   await ada.sync()
   const appended = await ada.query('os/dev', { query: 'result', operationId: 'append-notes' })
-  const now = await pathProvenance(asks(ada), '/shared/notes.txt', OS)
+  const now = present(await pathProvenance(asks(ada), '/shared/notes.txt', OS))
   assert.deepEqual([now.version, now.author, now.createdBy, now.user, now.command, now.cwd, now.atMs, now.opId, now.factId],
     [2, keys.bob, keys.ada, 'bob', 'echo more >> notes.txt', '/mnt/shared', appended.timeMs, appended.opId, appended.factId])
   // What Bob's run read: the file as it was before his append, by content, never by version or time
@@ -87,16 +88,19 @@ test('a file written by a command resolves to that command, its author and time,
   assert.deepEqual([bobRead['/mnt/shared/notes.txt'].kind, bobRead['/mnt/shared/notes.txt'].size], ['file', 6])
   assert.equal(typeof bobRead['/mnt/shared/notes.txt'].contentRef, 'string')
   assert.deepEqual(second.result.reads, bobRead, 'the OS bridge returns the same reads the topic kept')
-  assert.deepEqual((await pathProvenance(asks(ada), '/shared/notes.txt', OS)).reads, bobRead, "a file's provenance names what its command read")
+  assert.deepEqual(present((await pathProvenance(asks(ada), '/shared/notes.txt', OS))).reads, bobRead, "a file's provenance names what its command read")
   assert.ok(Object.keys(bobRead).every(path => path === '/mnt' || path.startsWith('/mnt/')), 'reads are named by their path in the OS')
   const history = await fileHistory(asks(ada), '/mnt/shared/notes.txt', OS)
-  assert.deepEqual(history.map(h => [h.user, h.command, h.operationId, h.factId]), [
+  assert.deepEqual(history.map(h => [present(h).user, present(h).command, present(h).operationId, present(h).factId]), [
     ['bob', 'echo more >> notes.txt', 'append-notes', appended.factId],
     ['ada', 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', 'write-notes', row.factId],
   ])
 
   // A command that fails before writing changes no file's provenance.
   const failed = await runOnOs(bob, { name: 'dev', cmd: 'cat /mnt/missing > /mnt/shared/other.txt && echo x > /mnt/shared/notes.txt' })
+  assert.ok(failed.result)
+  assert.ok(failed.result)
+  assert.ok(failed.result.reads)
   assert.notEqual(failed.result?.exitCode, 0)
   assert.ok(Object.hasOwn(failed.result.reads ?? {}, '/mnt/missing') && failed.result.reads['/mnt/missing'] === null,
     'a path the run looked for and did not find is in its reads as null')
@@ -107,8 +111,8 @@ test('a file written by a command resolves to that command, its author and time,
   // A write that is not a command names its author and time, and says it was direct.
   const direct = await (await ada.submit({ updates: [{ topic: 'vfs', command: 'writeFile',
     input: { command: 'writeFile', arguments: { path: '/shared/direct.txt', text: 'saved\n' } } }] })).materialized()
-  assert.equal(direct.outcome, 'accepted', direct.rejectionCode)
-  const saved = await pathProvenance(asks(ada), '/shared/direct.txt', OS)
+  assert.equal(direct.outcome, 'accepted', direct.rejectionCode ?? undefined)
+  const saved = present(await pathProvenance(asks(ada), '/shared/direct.txt', OS))
   assert.deepEqual([saved.source, saved.command, saved.factId, saved.author, saved.version], ['direct', null, null, keys.ada, 1])
   assert.equal(await pathProvenance(asks(ada), '/shared/nothing-here.txt', OS), null)
   assert.equal(await pathProvenance(asks(ada), '/../escape', OS), null)

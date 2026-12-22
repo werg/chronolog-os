@@ -13,6 +13,7 @@ import { extractZipEntries } from '../wasm-os/src/env.mjs'
 import { buildPython } from './python.mjs'
 import { presets, publishCore } from './publish.mjs'
 import { expectedFiles } from '../../scripts/verify-wasi-builds.mjs'
+/** @import { Cas } from '../wasm-os/src/shapes.mjs' */
 
 async function localRegistry() {
   const identity = createLogIdentity()
@@ -35,16 +36,17 @@ async function localRegistry() {
   return { app, mirror, close: () => app.close() }
 }
 
-export async function assemble(cas, /** @type {{ verified?: any, python?: any, version?: any }} */ { verified, python, version }) {
+export async function assemble(/** @type {Cas} */ cas, /** @type {{ verified: string, python?: string, version: string }} */ { verified, python, version }) {
   if (!/^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/u.test(version)) throw new Error('CORE_VERSION_REQUIRED')
   const manifest = (await readFile(join(verified, 'SHA256SUMS'), 'utf8')).trim().split('\n')
   if (manifest.length !== expectedFiles.length) throw new Error('CORE_INCOMPLETE_SET')
-  const bytes = async file => {
+  const bytes = async (/** @type {string} */ file) => {
     const value = await readFile(join(verified, file))
     const digest = createHash('sha256').update(value).digest('hex')
     if (!manifest.includes(digest + '  ' + file)) throw new Error('CORE_HASH_MISMATCH:' + file)
     return value
   }
+  /** @type {import('./publish.mjs').Releases} */
   const releases = {}
   for (const file of expectedFiles.filter(f => f.endsWith('.wasm'))) {
     const tool = file.slice(0, -5)
@@ -73,16 +75,18 @@ if (import.meta.main) {
     if (values.session && (!mirror || app.logId !== host.core.logId || app.publicKeyHex !== host.core.publisher)) {
       throw new Error('CORE_DESTINATION_UNTRUSTED')
     }
-    const releases = await assemble(app.cas, values)
+    const releases = await assemble(app.cas, /** @type {{ verified: string, python?: string, version: string }} a missing one fails at its first read */ (values))
     const { locks, published, status, settlement } = await publishCore(app, { topic, releases, mirror, selected })
-    await mkdir(values.out, { recursive: true })
+    await mkdir(/** @type {string} mkdir rejects a missing one */ (values.out), { recursive: true })
     for (const [preset, lock] of Object.entries(locks)) {
-      await writeFile(join(values.out, preset + '.json'), JSON.stringify(lock, null, 2) + '\n')
+      await writeFile(join(/** @type {string} mkdir took it */ (values.out), preset + '.json'), JSON.stringify(lock, null, 2) + '\n')
     }
     console.log(JSON.stringify({ local: !values.session, logId: app.logId, published, presets: selected, status }))
     // The releases are usable already; report how the log settles them before the session closes.
     const lost = (await settlement).filter(result => result.status !== 'confirmed')
-    for (const { name, version, status: outcome, by, code } of lost) {
+    for (const result of lost) {
+      // `by` and `code` are absent for some outcomes
+      const { name, version, status: outcome, by, code } = /** @type {{ name: string, version: string, status: string, by?: string | null, code?: string }} */ (result)
       console.error(outcome === 'taken'
         ? `${name}@${version}: the name is taken by ${by ?? 'another publisher'}, whose claim came first; publish it under another name`
         : `${name}@${version}: ${outcome}${code ? ' (' + code + ')' : ''}`)

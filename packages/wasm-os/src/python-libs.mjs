@@ -7,14 +7,19 @@ import { gunzipSync } from 'node:zlib'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import pins from './python-libs.json' with { type: 'json' }
 
+/** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
+/** @typedef {typeof pins[number] & { source?: string }} PythonPin */
+/** @typedef {Record<string, Buffer>} FileBytes Files of an unpacked library, by path. */
+/** @typedef {{ name: string, version: string, files: FileBytes, sha256: string }} Wheel */
+
 export const pythonPackages = Object.freeze(Object.fromEntries(pins.map(({ name, version }) => [name, 'python-lib:' + version])))
 
 // Validate the whole archive before compiling sources or writing any CAS nodes.
-function wheelExtensions(files) {
+function wheelExtensions(/** @type {FileBytes} */ files) {
   const paths = []
   for (const [path, data] of Object.entries(files)) {
     if (!/\.(so|pyd|dll|dylib)$/iu.test(path)) continue
-    if (!path.endsWith('.so') || data.toString('latin1', 0, 4) !== '\0asm' || !WebAssembly.validate(data)) {
+    if (!path.endsWith('.so') || data.toString('latin1', 0, 4) !== '\0asm' || !WebAssembly.validate(/** @type {Uint8Array<ArrayBuffer>} */ (data))) { // the cast: never a SharedArrayBuffer view
       throw new Error('PYPI_NATIVE_EXTENSION')
     }
     paths.push(path)
@@ -27,11 +32,13 @@ function wheelExtensions(files) {
   return paths.sort()
 }
 
+/** @param {ContentAddressedStore} cas @param {Wheel} wheel */
 export function putWheelFiles(cas, wheel) {
   return storeWheel(cas, wheel, wheelExtensions(wheel.files))
 }
 
-async function storeWheel(cas, /** @type {{ name?: any, version?: any, files?: any, sha256?: any }} */ { name, version, files, sha256 }, paths) {
+/** @param {ContentAddressedStore} cas @param {Wheel} wheel @param {string[]} paths its Wasm side modules */
+async function storeWheel(cas, { name, version, files, sha256 }, paths) {
   const tree = await putTreeDag(cas, files, 'public')
   // Use the canonical blob references already linked from the wheel tree.
   const extensions = paths.length ? { wasmExtensions: paths.map(path => ({
@@ -47,10 +54,12 @@ async function storeWheel(cas, /** @type {{ name?: any, version?: any, files?: a
   return { ...pkg, libRoot: tree.ref, sha256, fileCount: Object.keys(files).length, ...extensions }
 }
 
+/** @param {Buffer} bytes @param {PythonPin & { source: string }} pin */
 async function pureSource(bytes, pin) {
   const [{ extract }, { validMember }] = await Promise.all([import('tar-stream'), import('./imports.mjs')])
   const archive = extract()
   archive.end(gunzipSync(bytes, { maxOutputLength: 16 * 1024 * 1024 }))
+  /** @type {FileBytes} */
   const files = Object.create(null)
   const base = pin.name + '-' + pin.version + '/'
   const prefix = base + pin.source + '/'
@@ -61,11 +70,11 @@ async function pureSource(bytes, pin) {
       entry.resume()
       continue
     }
-    const key = name.startsWith(prefix) ? name.slice(prefix.length - pin.source.split('/').at(-1).length - 1) : name.slice(base.length)
+    const key = name.startsWith(prefix) ? name.slice(prefix.length - /** @type {string} */ (pin.source.split('/').at(-1)).length - 1) : name.slice(base.length)
     if (!validMember(key) || Object.hasOwn(files, key)) throw new Error('PYTHON_SOURCE_PATH')
-    /** @type {any[]} the tar entry's chunks are Buffers */
+    /** @type {Buffer[]} */
     const parts = []
-    for await (const part of entry) parts.push(part)
+    for await (const part of entry) parts.push(/** @type {Buffer} */ (part))
     files[key] = Buffer.concat(parts)
   }
   if (!files[pin.source.split('/').at(-1) + '/__init__.py']) throw new Error('PYTHON_SOURCE_EMPTY')
@@ -91,18 +100,22 @@ sys.stdout.buffer.write(out.getvalue())
 /**
  * The files of a pinned library as it is mounted at /pkg/<name>/lib: the wheel's (or the pinned
  * source's) files, checked against the pinned digest, and with `precompile` their bytecode.
+ * @param {string} name
+ * @param {string} spec `python-lib:<version>`
+ * @param {typeof fetch} fetchFn
+ * @param {boolean} [precompile]
  */
 export async function pythonLibraryFiles(name, spec, fetchFn, precompile) {
   const [{ extractZipEntries }, { download }] = await Promise.all([
     import('./env.mjs'),
     import('./imports.mjs'),
   ])
-  const pin = pins.find(x => x.name === name && spec === 'python-lib:' + x.version)
+  const pin = /** @type {PythonPin[]} */ (pins).find(x => x.name === name && spec === 'python-lib:' + x.version)
   if (!pin) throw new Error('PYTHON_LIBRARY_UNKNOWN:' + name)
   const { url, sha256 } = pin
   const bytes = await download(url, fetchFn)
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('PYTHON_LIBRARY_HASH:' + name)
-  const files = pin.source ? await pureSource(bytes, pin) : extractZipEntries(bytes)
+  const files = pin.source ? await pureSource(bytes, { ...pin, source: pin.source }) : extractZipEntries(bytes)
   const paths = pin.source ? [] : wheelExtensions(files)
   // CPython WASI has struct but no FFI. SymPy only needs the native C long
   // width to compute LONG_MAX in this module. Keep the upstream digest above.
@@ -132,12 +145,19 @@ export async function pythonLibraryFiles(name, spec, fetchFn, precompile) {
   return { pin, files, paths, compiler }
 }
 
+/**
+ * @param {ContentAddressedStore} cas
+ * @param {string} name
+ * @param {string} spec
+ * @param {typeof fetch} fetchFn
+ * @param {boolean} [precompile]
+ */
 export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
   const { importLibraryTreeToCas } = await import('./env.mjs')
   const { pin, files, paths, compiler } = await pythonLibraryFiles(name, spec, fetchFn, precompile)
   const { version, url, sha256 } = pin
   const processed = pin.source || precompile || name === 'sympy'
-  /** @type {{ ref: string, wasmExtensions?: any }} */
+  /** @type {{ ref: string, wasmExtensions?: { path: string, ref: string, sha256: string }[] }} */
   const { ref, wasmExtensions } = processed && !paths.length
     ? await importLibraryTreeToCas(cas, { name, version, files })
     : await storeWheel(cas, { name, version, files, sha256 }, paths)

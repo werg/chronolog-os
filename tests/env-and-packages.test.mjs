@@ -44,6 +44,7 @@ import {
   importPyPiWheelToCas,
   lockEnv,
 } from '../packages/wasm-os/src/env.mjs'
+import { present } from './present.mjs';
 
 /** Build a valid minimal ZIP/wheel archive in memory (STORE + DEFLATE entries) for testing PyPI `.whl` ingestion. */
 function buildTestZip(entries) {
@@ -179,7 +180,8 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     assert.equal(Object.keys(lock.packages).length, 4)
     assert.equal(lock.packages.js.version, '0.18.0')
     assert.deepEqual(lock.packages.js.schema, schema)
-    const pkgNode = decodePackageNode((await app.cas.get(parseCasRef(lock.packages.js.ref))).bytes)
+    const pkgNode = decodePackageNode(present((await app.cas.get(parseCasRef(lock.packages.js.ref)))).bytes)
+    assert.ok(pkgNode.tool)
     assert.deepEqual(pkgNode.tool.schema, schema)
     const applied = await applyEnv(app, { lock, osName: 'dev', domain: 'os' })
     assert.equal(applied.installed.length, 4)
@@ -300,6 +302,7 @@ EOF
     console.log(`# on-sandbox tendril-build page (TSX + importmap + minify): ${buildMs.toFixed(1)} ms (${report.totalBytes} B total!)`)
 
     const distHtml = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/dist/index.html && echo "---" && cat /mnt/dist/page.mjs' })
+    assert.ok(distHtml.result)
     assert.ok(distHtml.result.stdout.includes('<script type="importmap">'))
     assert.ok(distHtml.result.stdout.includes('/_runtime/browser-owner.mjs'))
     assert.ok(distHtml.result.stdout.includes('./helper.mjs'), 'relative .ts import must be rewritten to .mjs')
@@ -312,18 +315,20 @@ EOF
     assert.equal(preview.result?.exitCode, 0, preview.result?.stderr)
     assert.equal(preview.result.stdout.trim(), 'https://example.org/~review-1/')
     const manifestRead = await runOnOs(app, { name: 'dev', cmd: 'cat .chronolog/previews/review-1.json' })
+    assert.ok(manifestRead.result)
     const intent = JSON.parse(manifestRead.result.stdout)
     assert.equal(intent.format, 'chronolog-preview/v1')
     assert.equal(intent.topic, '$publications')
     assert.equal(intent.outDir, '/.chronolog/preview-output/review-1')
     assert.equal(intent.branch, 'review-1')
     const index = await runOnOs(app, { name: 'dev', cmd: `cat /mnt${intent.outDir}/index.html` })
+    assert.ok(index.result)
     assert.match(index.result.stdout, /importmap/u)
     assert.equal(createHash('sha256').update(index.result.stdout).digest('hex'), intent.files['index.html'].sha256)
     const tree = await readPreviewTree(app, { branch: 'review-1' })
     assert.match(tree.treeRoot, /^cas:sha256-[a-f0-9]{64}$/u)
     assert.equal(Buffer.from(tree.files['index.html']).toString(), index.result.stdout)
-    const queryOnly = { query: (/** @type {[string, any?]} */ ...args) => app.query(...args) }
+    const queryOnly = /** @type {any} a partial app */ ({ query: (/** @type {[string, any?]} */ ...args) => app.query(...args) })
     assert.equal((await readPreviewTree(queryOnly, { branch: 'review-1' })).treeRoot, tree.treeRoot)
     await runOnOs(app, { name: 'dev', cmd: 'echo changed > /mnt/.chronolog/preview-output/review-1/index.html' })
     await assert.rejects(readPreviewTree(app, { branch: 'review-1' }), /PREVIEW_FILE_CHANGED/u)
@@ -356,7 +361,7 @@ EOF
     assert.equal(rPy.result?.stdout.trim(), 'PYPI-CAS!')
 
     // 8. OCI 1.1 Wasm importer (`importOciWasmToCas`) with SHA-256 verification + tamper rejection
-    const jqBytes = readStarterPackageBytes('jq')
+    const jqBytes = present(readStarterPackageBytes('jq'))
     const jqDigest = `sha256:${createHash('sha256').update(jqBytes).digest('hex')}`
     const ociManifest = JSON.stringify({
       schemaVersion: 2,
@@ -433,9 +438,10 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
   }, { cas: app.cas })
   await applyEnv(app, { lock })
   const { result } = await runOnOs(app, { name: 'dev', cmd: 'node test/main.mjs' })
-  assert.equal(result.exitCode, 0, result.stderr)
-  assert.equal(result.stdout.trim(), '/mnt/a b abc🙌 ba7816bf')
+  assert.equal(present(result).exitCode, 0, present(result).stderr)
+  assert.equal(present(result).stdout.trim(), '/mnt/a b abc🙌 ba7816bf')
   const failure = await runOnOs(app, { name: 'dev', cmd: 'node test/fail.mjs' })
+  assert.ok(failure.result)
   assert.equal(failure.result.exitCode, 1)
   assert.match(failure.result.stderr, /intentional failure/)
 })

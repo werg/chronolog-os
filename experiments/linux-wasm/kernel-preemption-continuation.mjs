@@ -73,6 +73,8 @@ const loadSeed = async name => {
 const hasPreemption = task => task?.frames.some(frame => frame.descriptor.kind === 'preemption')
 // Test-only result normalization. All execution remains in the single standard
 // automatic adapter; an advance may cross several Linux task handoffs.
+/** @typedef {{ machine: ReturnType<typeof createMachine> | null }} Holder */
+const live = (/** @type {Holder} */ holder) => { assert.ok(holder.machine, 'no machine is loaded'); return holder.machine }
 const createMachine = (configuration, checkpoint) => {
   const machine = createAutomaticUserMachine(configuration, checkpoint)
   return { ...machine, step(quantumFuel) {
@@ -186,15 +188,15 @@ try {
   }
   const coldStep = async (holder, name, allowance) => {
     await saveSeed(name, holder.machine)
-    const retained = holder.machine.step(allowance)
-    const expectedHash = hash(holder.machine.snapshot())
+    const retained = live(holder).step(allowance)
+    const expectedHash = hash(live(holder).snapshot())
     holder.machine = null
     collect()
     holder.machine = createMachine(configuration, await loadSeed(name))
-    assert.equal(hash(holder.machine.snapshot()), seeds[name].sha256, 'Fresh restore changed the checkpoint')
-    const restored = holder.machine.step(allowance)
+    assert.equal(hash(live(holder).snapshot()), seeds[name].sha256, 'Fresh restore changed the checkpoint')
+    const restored = live(holder).step(allowance)
     assert.deepEqual(restored, retained, 'Fresh restore changed the next quantum outcome')
-    assert.equal(hash(holder.machine.snapshot()), expectedHash, 'Fresh restore changed the complete successor')
+    assert.equal(hash(live(holder).snapshot()), expectedHash, 'Fresh restore changed the complete successor')
     collect()
     return restored
   }
@@ -204,11 +206,11 @@ try {
   // The discovery allowance is finite even if the first user call spins.
   phase = 'discovering the source-built Linux boot prefix'
   process.stderr.write(`${phase}\n`)
-  const holder = { machine: createMachine(configuration) }
+  const holder = /** @type {Holder} */ ({ machine: createMachine(configuration) })
   activeHolder = holder
   let prefixSteps = 0, prefixOutcome
   for (; prefixSteps < 8192; prefixSteps++) {
-    const outcome = holder.machine.step(bootAllowance)
+    const outcome = live(holder).step(bootAllowance)
     if (outcome.usage.byKind.user > 0) break
     assert.equal(outcome.termination, null, 'The fixture terminated before reaching native user code')
     prefixOutcome = outcome
@@ -219,7 +221,7 @@ try {
   holder.machine = createMachine(configuration)
   let replayed
   for (let step = 0; step < prefixSteps; step++) {
-    replayed = holder.machine.step(bootAllowance)
+    replayed = live(holder).step(bootAllowance)
     assert.equal(replayed.usage.byKind.user, 0)
   }
   assert.deepEqual(replayed, prefixOutcome)
@@ -228,7 +230,7 @@ try {
   phase = 'running the real Linux preemption reference'
   process.stderr.write(`${phase}\n`)
   for (let step = 0; step < 4096; step++) {
-    const outcome = holder.machine.step(unpausedAllowance)
+    const outcome = live(holder).step(unpausedAllowance)
     if (outcome.termination === null) await saveParkedPreemption(holder.machine)
     if (outcome.termination !== null) break
     assert.ok(step < 4095, 'Logical user preemption did not complete the CPU-only handshake')
@@ -244,12 +246,12 @@ try {
   holder.machine = createMachine(configuration, await loadSeed('beforeUser'))
   let pendingTaskId, pendingSlice
   for (let step = 0; step < 4096; step++) {
-    const outcome = holder.machine.step(4096)
+    const outcome = live(holder).step(4096)
     assert.equal(outcome.termination, null, 'The fixture completed before exposing its CPU loop')
-    if (outcome.status !== 'paused' || outcome.pause.name !== 'user') continue
-    const summary = holder.machine.summary()
+    if (outcome.status !== 'paused' || outcome.pause?.name !== 'user') continue
+    const summary = live(holder).summary()
     const running = summary.tasks.find(item => item.id === outcome.taskId)
-    const observed = probeState(parseUserProbe(holder.machine.snapshot()))
+    const observed = probeState(parseUserProbe(live(holder).snapshot()))
     if (observed.userTaskIds.length !== 2) continue
     const state = observed.state
     const inWaitLoop = running.user.entry.kind === 'start'
@@ -260,12 +262,12 @@ try {
     assert.ok(task)
     const remaining = execution.policy.taskSliceFuel - Number(task.sliceFuelUsed)
     if (remaining > 0) {
-      const boundary = holder.machine.step(remaining)
+      const boundary = live(holder).step(remaining)
       assert.equal(boundary.taskId, outcome.taskId)
       assert.equal(boundary.status, 'paused')
-      assert.equal(boundary.pause.name, 'user')
+      assert.equal(boundary.pause?.name, 'user')
     }
-    const boundary = holder.machine.summary()
+    const boundary = live(holder).summary()
     pendingTaskId = outcome.taskId
     pendingSlice = boundary.work.tasks.find(item => item.id === pendingTaskId)
     assert.ok(BigInt(pendingSlice.sliceFuelUsed) >= BigInt(execution.policy.taskSliceFuel))
@@ -277,8 +279,8 @@ try {
   assert.ok(seeds.pendingUserSlice)
   const inside = await coldStep(holder, 'pendingUserSlice', 1)
   assert.equal(inside.status, 'paused')
-  assert.equal(inside.pause.name, 'kernel')
-  const insideSummary = holder.machine.summary()
+  assert.equal(inside.pause?.name, 'kernel')
+  const insideSummary = live(holder).summary()
   assert.ok(hasPreemption(insideSummary.tasks.find(task => task.id === pendingTaskId)))
   assert.deepEqual(insideSummary.work.tasks.find(task => task.id === pendingTaskId), pendingSlice,
     'Entering or checkpointing the kernel cannot acknowledge a still-pending slice')
@@ -286,7 +288,7 @@ try {
   let outcome = await coldStep(holder, 'preemptKernelPause', 3072)
   for (let step = 0; outcome.termination === null && step < 4096; step++) {
     await saveParkedPreemption(holder.machine)
-    outcome = holder.machine.step(seeds.preemptWait ? unpausedAllowance : 3072)
+    outcome = live(holder).step(seeds.preemptWait ? unpausedAllowance : 3072)
   }
   const targeted = observation(holder.machine)
   sameGuestAndSlices(targeted, reference)
@@ -303,7 +305,7 @@ try {
     holder.machine = createMachine(configuration, await loadSeed('beforeUser'))
     let paused = 0, restoredTransitions = 0
     for (let step = 0; step < 8192; step++) {
-      let outcome = holder.machine.step(schedule[step % schedule.length])
+      let outcome = live(holder).step(schedule[step % schedule.length])
       if (outcome.status === 'paused') {
         paused++
         if (paused === 17 || paused === 71) {
@@ -327,14 +329,14 @@ try {
   phase = 'restoring wait and notification inside the preemption frame'
   holder.machine = createMachine(configuration, await loadSeed('preemptWait'))
   {
-    const summary = holder.machine.summary()
+    const summary = live(holder).summary()
     const parked = summary.tasks.find(task => task.pending?.kind === 'atomic' && hasPreemption(task))
     assert.ok(parked && parked.suspendedInstances.includes('user') && parked.suspendedInstances.includes('kernel'))
     const counter = summary.work.tasks.find(task => task.id === parked.id)
     assert.ok(counter && BigInt(counter.sliceFuelUsed) >= BigInt(execution.policy.taskSliceFuel))
   }
   outcome = await coldStep(holder, 'preemptWait', 3072)
-  for (let step = 0; outcome.termination === null && step < 4096; step++) outcome = holder.machine.step(unpausedAllowance)
+  for (let step = 0; outcome.termination === null && step < 4096; step++) outcome = live(holder).step(unpausedAllowance)
   const afterWait = observation(holder.machine)
   sameGuestAndSlices(afterWait, reference)
   holder.machine = null
@@ -345,10 +347,10 @@ try {
     assert.ok(task)
     if (seedName === 'preemptKernelPause') assert.ok(task.preemption)
     mutate(corrupted, task)
-    let checkpoint = stringifyUserProbe(corrupted)
+    let checkpoint = /** @type {string | undefined | null} */ (stringifyUserProbe(corrupted))
     corrupted = null
     collect()
-    assert.throws(() => createMachine(configuration, checkpoint), /AUTOMATIC_MACHINE_SNAPSHOT_/)
+    assert.throws(() => createMachine(configuration, checkpoint ?? undefined), /AUTOMATIC_MACHINE_SNAPSHOT_/)
     checkpoint = null
     collect()
   }
@@ -374,11 +376,11 @@ try {
   collect()
   const bootSpinner = boundConfiguration => {
     holder.machine = createMachine(boundConfiguration)
-    for (let step = 0; step < prefixSteps; step++) assert.equal(holder.machine.step(bootAllowance).usage.byKind.user, 0)
+    for (let step = 0; step < prefixSteps; step++) assert.equal(live(holder).step(bootAllowance).usage.byKind.user, 0)
     for (let step = 0; step < 256; step++) {
-      const outcome = holder.machine.step(8192)
+      const outcome = live(holder).step(8192)
       assert.equal(outcome.termination, null)
-      if (outcome.status !== 'paused' || outcome.pause.name !== 'user') continue
+      if (outcome.status !== 'paused' || outcome.pause?.name !== 'user') continue
       const observed = observation(holder.machine)
       if (observed.userTaskIds.length === 2 && observed.state.parentReady + observed.state.childReady === 1)
         return { state: observed.state, work: observed.work, taskId: outcome.taskId }
@@ -392,9 +394,9 @@ try {
   const runSpinner = start => {
     let userFuel = BigInt(start.work.byKind.user)
     for (let step = 0; step < spinnerQuantumBound; step++) {
-      const outcome = holder.machine.step(spinnerAllowance)
+      const outcome = live(holder).step(spinnerAllowance)
       assert.equal(outcome.status, 'paused')
-      assert.equal(outcome.pause.name, 'user')
+      assert.equal(outcome.pause?.name, 'user')
       assert.equal(outcome.taskId, start.taskId)
       assert.equal(outcome.termination, null)
       userFuel += BigInt(outcome.usage.byKind.user)
@@ -442,25 +444,25 @@ try {
   assert.ok(beforeFailure.state.parentSpins > hardStart.state.parentSpins ||
     beforeFailure.state.childSpins > hardStart.state.childSpins)
   await saveSeed('beforeHardFailure', holder.machine)
-  const failure = holder.machine.advance({ maxFuel: hardCap, quantumFuel: hardCap })
+  const failure = live(holder).advance({ maxFuel: hardCap, quantumFuel: hardCap })
   assert.equal(failure.status, 'failed')
   assert.equal(failure.successor, null)
-  assert.match(failure.error, /FUEL/)
-  assert.throws(() => holder.machine.snapshot(), /FAILED_NO_SUCCESSOR/)
-  assert.throws(() => holder.machine.step(1), /FAILED_NO_SUCCESSOR/)
+  assert.match(String(failure.error), /FUEL/)
+  assert.throws(() => live(holder).snapshot(), /FAILED_NO_SUCCESSOR/)
+  assert.throws(() => live(holder).step(1), /FAILED_NO_SUCCESSOR/)
   assert.equal(hash(await loadSeed('beforeHardFailure')), seeds.beforeHardFailure.sha256,
     'Failed execution changed its accepted predecessor bytes')
   holder.machine = null
   collect()
   holder.machine = createMachine(hardConfiguration, await loadSeed('beforeHardFailure'))
-  assert.equal(hash(holder.machine.snapshot()), seeds.beforeHardFailure.sha256,
+  assert.equal(hash(live(holder).snapshot()), seeds.beforeHardFailure.sha256,
     'Fresh hard-failure retry changed its predecessor before executing')
-  const retried = holder.machine.step(spinnerAllowance)
+  const retried = live(holder).step(spinnerAllowance)
   assert.equal(retried.status, 'paused')
   assert.equal(retried.taskId, hardStart.taskId)
-  assert.equal(retried.pause.name, 'user')
+  assert.equal(retried.pause?.name, 'user')
   assert.equal(retried.termination, null)
-  const retrySuccessorSha256 = hash(holder.machine.snapshot())
+  const retrySuccessorSha256 = hash(live(holder).snapshot())
   const hardFailure = { policy: hardPolicy, largestSuccessfulTransitionFuel: largestObserved, reserve,
     acceptedSpinnerQuanta: hardRun.quanta, acceptedSpinnerQuantumFuel: spinnerAllowance,
     acceptedUserFuel: hardRun.userFuel, acceptedGuestSha256: beforeFailure.guestSha256,

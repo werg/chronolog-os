@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { pack } from 'tar-stream'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { seedStandardModules } from '@chronolog/materializer'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
@@ -54,6 +54,9 @@ test('a shared import map locks a cyclic graph, reuses aliases and satisfies lat
   ])
   const packages = { zulu: 'npm:zulu@1', a: 'npm:@demo/shared@^1', alias: 'npm:alpha@*', b: 'npm:alpha@1' }
   const lock = await lockEnv({ format, packages }, { cas: store(), fetchFn })
+  assert.ok(lock.policy)
+  assert.ok(lock.policy)
+  assert.ok(lock.policy.env)
   assert.equal(lock.packages.a.version, '1.0.0')
   assert.equal(lock.packages.b.ref, lock.packages.alias.ref)
   assert.deepEqual(Object.keys(lock.packages), ['a', 'alias', 'b', 'zulu'])
@@ -77,6 +80,7 @@ test('a remote dependency runs through QuickJS from a transferred lock without a
     format, packages: { js: 'starter:js', answer: 'npm:answer@2' },
     seeds: { '/mnt/main.mjs': 'import n from "answer"; console.log(n)' },
   }, { cas: sourceCas, fetchFn })
+  assert.ok(lock.packages.base.integrity)
   assert.equal(lock.packages['demo-math'].source, 'npm:@demo/math@1.2.3')
   assert.deepEqual(lock.packages.answer.dependencies, { '@demo/math': '^1' })
   assert.match(lock.packages.base.integrity, /^sha512-/u)

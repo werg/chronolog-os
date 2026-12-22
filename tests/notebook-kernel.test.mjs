@@ -13,6 +13,7 @@ import {
   KERNEL_ARGS, KERNEL_PROTOCOL, KERNEL_TEMPLATE_PID, coprocessBackupDelayMs, createKernelCoprocessor, createKernelSession, decideKernelRun, encodeKernelRequest, isCleanKernelTemplate, kernelBasis,
   kernelLiveStatus, kernelProgress, kernelReady, kernelReply, kernelUpdates, parseKernelFrames, procTreeKernelTransport, summarizeProgress,
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { present } from './present.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
 const frame = value => MARK + JSON.stringify(value) + '\n'
@@ -38,7 +39,8 @@ function runCell(vars, count, source) {
         outputs.push({ output_type: 'execute_result', execution_count: count, data: { 'text/plain': String(value(line)) }, metadata: {} })
     }
     return { status: 'ok', outputs }
-  } catch (error) {
+  } catch (thrown) {
+    const error = /** @type {Error & { ename: string }} */ (thrown)
     outputs.push({ output_type: 'error', ename: error.ename, evalue: error.message, traceback: [error.ename + ': ' + error.message] })
     return { status: 'error', outputs, ename: error.ename, evalue: error.message }
   }
@@ -189,7 +191,7 @@ test('a reply is accepted only from a kernel that finished the cell and waits ag
   const ok = frame({ type: 'execute_reply', id: 'r', status: 'ok', execution_count: 2,
     outputs: [{ output_type: 'stream', name: 'stdout', text: 'hi\n' },
       { output_type: 'display_data', data: { 'image/png': 'iVBO', 'application/json': { a: 1 } }, metadata: {} }] })
-  const waiting = { status: 'waiting', waitReason: 'stdin', stdoutDelta: ok }
+  const waiting = /** @type {any} a partial process */ ({ status: 'waiting', waitReason: 'stdin', stdoutDelta: ok })
   assert.deepEqual(kernelReply(waiting, 'r').executionCount, 2)
   assert.throws(() => kernelReply({ ...waiting, status: 'yielded', waitReason: null }, 'r', { cellFuel: 1000, cell: 'c' }),
     (/** @type {any} */ error) => error.code === 'kernel:budget' && /did not finish within its budget of 1,000 fuel. The kernel keeps its state/u.test(error.message))
@@ -222,7 +224,7 @@ test('kernel operations are ordinary procs updates', () => {
   assert.throws(() => kernelUpdates.spawn({ pid: 'nb-w-1', descriptorRef: undefined }), /no CPython kernel program/u)
   assert.deepEqual(kernelUpdates.execute({ pid: 'p', line: 'L\n' })[0].input,
     { command: 'deliver', arguments: { pid: 'p', kind: 'stdin', data: 'L\n', step: true } })
-  assert.deepEqual(kernelUpdates.fork({ from: { pid: 'p', step: 3, checkpointRoot: root(3) }, childPid: 'c' })[0].input.arguments,
+  assert.deepEqual(kernelUpdates.fork({ from: /** @type {any} a state without an incarnation */ ({ pid: 'p', step: 3, checkpointRoot: root(3) }), childPid: 'c' })[0].input.arguments,
     { pid: 'p', childPid: 'c', fromStep: 3, fromCheckpointRoot: root(3) })
 })
 
@@ -247,6 +249,7 @@ test('cells run in one kernel in order; a stale run is refused and run anyway re
   assert.equal(text(anyway.reply), '42', 'requeued at the head, after Ada\'s cell')
   assert.equal(anyway.kernel.count, 3)
   const failed = await ada.execute({ named: anyway.kernel, cell: 'c4', source: 'y' })
+  assert.ok(failed.reply)
   assert.equal(failed.reply.status, 'error')
   assert.equal(failed.reply.ename, 'NameError')
   assert.equal(text((await ada.execute({ named: failed.kernel, cell: 'c5', source: 'x' })).reply), '42', 'a failed cell keeps the kernel')
@@ -303,13 +306,13 @@ test('restoring an earlier notebook point forks the kernel state it names', asyn
 
 test('the process tree transport previews first and signs only an accepted run', async () => {
   const submitted = []
-  const proc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
+  const proc = /** @type {any} a partial process */ ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 })
   const app = {
     async query(topic, /** @type {{ arguments?: any }} */ { arguments: { pid } }) { return { ...proc, pid } },
     async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
   const simulate = async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: { ...proc, status: 'yielded' } } } } })
-  const transport = procTreeKernelTransport(app, { simulate })
+  const transport = procTreeKernelTransport(/** @type {any} a partial fake */ (app), { simulate })
   const updates = kernelUpdates.execute({ pid: 'k', line: 'x\n' })
   const refused = Error('over budget')
   const outcome = await transport.apply(updates, { check: () => { throw refused } }).then(() => null, error => error)
@@ -348,20 +351,20 @@ test('a cell that waits for its owner\'s HTTP receipt is committed, and the deli
 
 test('the process tree transport applies the files a cell writes in the cell\'s own fact', async () => {
   const submitted = []
-  const proc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
+  const proc = /** @type {any} a partial process */ ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 })
   const app = {
     async query(topic, /** @type {{ arguments?: any }} */ { arguments: { pid } }) { return { ...proc, pid } },
     async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
   const staged = { procs: { k: proc }, drive: 'files', driveOutput: { opId: 'o', commands: [{ command: 'writeFile', arguments: { path: '/shared/x' } }] } }
-  const transport = procTreeKernelTransport(app, { simulate: async () => ({ operationId: 'kernel.file', authorTimeMs: 12345, outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
+  const transport = procTreeKernelTransport(/** @type {any} a partial fake */ (app), { simulate: async () => ({ operationId: 'kernel.file', authorTimeMs: 12345, outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
   const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
   assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver'], ['files', 'applyFrom']],
     'the drive the process tree names applies the staged files')
   assert.equal(submitted[0].operationId, 'kernel.file')
   assert.equal(submitted[0].authorTimeMs, 12345)
-  assert.deepEqual(Object.keys(procs), ['k'])
-  const quiet = procTreeKernelTransport(app, { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: proc } } } }) })
+  assert.deepEqual(Object.keys(present(procs)), ['k'])
+  const quiet = procTreeKernelTransport(/** @type {any} a partial fake */ (app), { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: proc } } } }) })
   await quiet.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
   assert.deepEqual(submitted[1].updates.map(u => u.command), ['deliver'], 'a cell without files applies none')
 })
@@ -378,11 +381,12 @@ test('the CPython driver speaks the same protocol and ships in the CPython packa
 test('a pending cell waits for delivery without polling and releases its listener on completion or abort', async () => {
   const listeners = new Set()
   let proc = { status: 'waiting', waitReason: 'http:r', step: 1 }
-  const transport = procTreeKernelTransport({
+  const transport = procTreeKernelTransport(/** @type {any} a partial fake */ ({
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     async query() { return proc },
     async sync() { assert.fail('a wait must not drive another sync') },
-  })
+  }))
+  assert.ok(transport.settled)
   const controller = new AbortController()
   const pending = transport.settled('k', { signal: controller.signal })
   controller.abort()
@@ -434,6 +438,7 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
     maxQuanta: 4,
     onProgress: p => progress.push(p),
   })
+  assert.ok(finished.reply)
   tree.transport.get = get
   assert.equal(checkpointReads, 1, 'one initial read per continuation, with every step still fenced')
   assert.equal(finished.steps, 2)
@@ -442,7 +447,7 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
   assert.equal(text(finished.reply), '42')
 
   // Peer A can now run the next cell on top of Peer B's finished checkpoint seamlessly
-  const next = await peerA.execute({ named: finished.kernel, cell: 'c3', source: 'base + 8' })
+  const next = await peerA.execute({ named: /** @type {import('../packages/wasm-os/src/notebook-kernel.mjs').KernelName} */ (finished.kernel), cell: 'c3', source: 'base + 8' })
   assert.equal(text(next.reply), '50')
 
   // Single-call multi-quantum execution also works end-to-end when yieldAfterFirst is false
@@ -459,16 +464,16 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
 test('kernelLiveStatus detects yielded cooperative kernels and cross-owner HTTP waits without execution', () => {
   assert.equal(kernelLiveStatus(null, { pid: 'k1' }).state, 'missing')
 
-  const yielded = { pid: 'k1', status: 'yielded', step: 5, checkpointRoot: root(5), incarnation: 1, ownerKey: 'peer-a' }
+  const yielded = /** @type {any} a partial process */ ({ pid: 'k1', status: 'yielded', step: 5, checkpointRoot: root(5), incarnation: 1, ownerKey: 'peer-a' })
   const yStatus = kernelLiveStatus(yielded, { deviceKey: 'peer-b' })
   assert.equal(yStatus.state, 'yielded')
   assert.equal(yStatus.canContinue, true)
   assert.equal(yStatus.waitingForOtherOwner, false)
 
-  const httpWait = {
+  const httpWait = /** @type {any} a partial process */ ({
     pid: 'k1', status: 'waiting', waitReason: 'http:r2', step: 6, checkpointRoot: root(6), incarnation: 1, ownerKey: 'peer-a',
     stdout: frame({ type: 'progress', id: 'r2', event: 'fetch', url: 'https://files.pythonhosted.org/packages/numpy-2.0.whl' }),
-  }
+  })
   const otherPeer = kernelLiveStatus(httpWait, { deviceKey: 'peer-b' })
   assert.equal(otherPeer.state, 'waiting_http')
   assert.equal(otherPeer.waitingForOtherOwner, true, 'peer-b sees that peer-a owns the pending HTTP fetch')
@@ -495,6 +500,7 @@ test('createKernelCoprocessor avoids duplicate work via baton leases, takes over
   const peerB = session(tree, 'win-shared')
   const init = await peerA.execute({ cell: 'c1', source: 'x = 10' })
   const kicked = await peerA.execute({ named: init.kernel, cell: 'c2', source: 'work:4:x = x + 5\nx', maxQuanta: 8, yieldAfterFirst: true })
+  assert.ok(kicked.requestId)
   assert.equal(kicked.yielded, true)
 
   let clock = 10_000
@@ -536,7 +542,7 @@ test('createKernelCoprocessor avoids duplicate work via baton leases, takes over
   assert.equal(text(kernelReply(proc, kicked.requestId)), '15')
 
   // Relay mode hands off baton after each step
-  const kicked2 = await peerA.execute({ named: { ...kernelBasis(proc, kicked.kernel.pid), window: 'win-shared' }, cell: 'c3', source: 'work:3:x + 1', maxQuanta: 8, yieldAfterFirst: true })
+  const kicked2 = await peerA.execute({ named: /** @type {import('../packages/wasm-os/src/notebook-kernel.mjs').KernelName} */ ({ ...kernelBasis(proc, kicked.kernel.pid), window: 'win-shared' }), cell: 'c3', source: 'work:3:x + 1', maxQuanta: 8, yieldAfterFirst: true })
   const relayA = createKernelCoprocessor({
     session: peerA, transport: tree.transport, pid: kicked2.kernel.pid,
     peerId: 'peer-a', by: 'Ada', mode: 'relay', relayHandOffMs: 50, now: () => clock,
@@ -546,6 +552,74 @@ test('createKernelCoprocessor avoids duplicate work via baton leases, takes over
   const rHandoff = await relayA.tick()
   assert.equal(rHandoff.action, 'handoff', 'relay mode yields baton to other caring peers after stepping')
   relayA.stop()
+})
+
+// Signals with a page's signature, `send(topic, payload)` and `subscribe({ topics, signal })`,
+// heard by every subscriber of the topic.
+function signalBus() {
+  const listeners = new Set()
+  return {
+    available: true,
+    async send(/** @type {string} */ topic, /** @type {unknown} */ payload) {
+      for (const hear of listeners) hear(topic, structuredClone(payload))
+    },
+    async *subscribe(/** @type {{ topics: readonly string[], signal: AbortSignal }} */ { topics, signal }) {
+      const queue = []
+      let wake = () => {}
+      const hear = (topic, payload) => { if (topics.includes(topic)) { queue.push({ topic, payload }); wake() } }
+      const stop = () => wake()
+      listeners.add(hear)
+      signal.addEventListener('abort', stop)
+      try {
+        while (!signal.aborted) {
+          if (queue.length) yield queue.shift()
+          else await new Promise(resolve => { wake = () => resolve(undefined) })
+        }
+      } finally {
+        listeners.delete(hear)
+        signal.removeEventListener('abort', stop)
+      }
+    },
+  }
+}
+
+test('a coprocessor sees another participant\'s lease over signals and does not repeat the step', async () => {
+  const tree = stubTree()
+  const signals = signalBus()
+  const ada = session(tree, 'win-shared')
+  const bo = session(tree, 'win-shared')
+  const init = await ada.execute({ cell: 'c1', source: 'x = 10' })
+  const kicked = await ada.execute({ named: init.kernel, cell: 'c2', source: 'work:4:x = x + 5\nx', maxQuanta: 8, yieldAfterFirst: true })
+  let release = () => {}
+  const held = new Promise(resolve => { release = () => resolve(undefined) })
+  const steps = { ada: 0, bo: 0 }
+  const events = []
+  const peer = (name, kernel, wait, onStatus) => createKernelCoprocessor({
+    session: { stepOnce: async (pid, options) => { steps[name] += 1; await wait; return kernel.stepOnce(pid, options) } },
+    transport: tree.transport, pid: kicked.kernel.pid, peerId: name, by: name, signals, now: () => 10_000, onStatus,
+  })
+  let heard = () => {}
+  const lease = new Promise(resolve => { heard = () => resolve(undefined) })
+  const second = peer('bo', bo, undefined, event => { events.push(event); if (event.event === 'peer-stepping') heard() })
+  // Bo listens before Ada claims; its first look is at a kernel with nothing to step.
+  const process = tree.procs.get(kicked.kernel.pid)
+  const yielded = process.status
+  process.status = 'waiting'
+  second.start()
+  await new Promise(resolve => setImmediate(resolve))
+  process.status = yielded
+  const first = peer('ada', ada, held, undefined)
+  const working = first.tick()
+  // The claim is sent before Ada's step runs.
+  await Promise.race([lease, new Promise(resolve => setImmediate(resolve))])
+  const tick = await second.tick()
+  assert.equal(tick.action, 'deferred')
+  assert.equal(tick.by, 'ada')
+  assert.deepEqual(steps, { ada: 1, bo: 0 })
+  second.stop()
+  first.stop()
+  release()
+  await working
 })
 
 test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched or dirty templates', async () => {
@@ -651,14 +725,14 @@ print(json.dumps({'streamed_raw': streamed_raw, 'reply_stream': reply_stream, 'p
 `
   const run = spawnSync('python3', ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
   assert.equal(run.status, 0, run.stderr)
-  const parsed = JSON.parse(run.stdout.trim().split('\n').at(-1))
+  const parsed = JSON.parse(present(run.stdout.trim().split('\n').at(-1)))
 
   // Without stream: true, zero progress frames are written
   assert.equal(parsed.plain_raw, '', 'non-streaming request emits no extra progress frames')
   assert.deepEqual(parsed.reply_plain.outputs, [{ output_type: 'stream', name: 'stdout', text: 'quiet\n' }])
 
   // With stream: true, incremental progress frames arrive in order and summarize cleanly
-  const fakeProc = { status: 'yielded', step: 2, checkpointRoot: root(2), stdout: parsed.streamed_raw }
+  const fakeProc = /** @type {any} a partial process */ ({ status: 'yielded', step: 2, checkpointRoot: root(2), stdout: parsed.streamed_raw })
   const events = kernelProgress(fakeProc, 's1')
   assert.equal(events.length, 3)
   const summary = summarizeProgress(events)
@@ -681,24 +755,23 @@ print(json.dumps({'streamed_raw': streamed_raw, 'reply_stream': reply_stream, 'p
 })
 
 test('kernel callers receive the failing update reason when earlier updates rolled back', async () => {
-  const transport = procTreeKernelTransport({}, { simulate: async () => ({ outcomes: [
+  const transport = procTreeKernelTransport(/** @type {any} a partial fake */ ({}), { simulate: async () => ({ outcomes: [
     { outcome: 'rejected', reason: 'ATOMIC_FACT_ROLLED_BACK' },
     { outcome: 'rejected', reason: 'proc:compute_denied' },
   ] }) })
-  await assert.rejects(transport.apply([{}, {}], { check() {} }),
+  await assert.rejects(transport.apply(/** @type {any} refused updates */ ([{}, {}]), { check() {} }),
     (/** @type {any} */ error) => error.code === 'kernel:refused' && error.reason === 'proc:compute_denied')
 })
 
 test('coprocessor reserves the read and stops before stepping a late checkpoint', async () => {
-  /** @type {(value?: any) => void} */
-  let release
-  const checkpoint = new Promise(resolve => { release = resolve })
+  /** @type {PromiseWithResolvers<unknown>} */
+  const { promise: checkpoint, resolve: release } = Promise.withResolvers()
   let reads = 0
   let steps = 0
   const runner = createKernelCoprocessor({
     pid: 'late', peerId: 'reader',
-    transport: { get() { reads++; return checkpoint } },
-    session: { stepOnce() { steps++; return { stepped: true } } },
+    transport: /** @type {any} a partial fake */ ({ get() { reads++; return checkpoint } }),
+    session: /** @type {any} a partial fake */ ({ stepOnce() { steps++; return { stepped: true } } }),
   })
   const pending = runner.tick()
   const overlap = runner.tick()

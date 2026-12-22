@@ -12,6 +12,7 @@ import { foregroundArgv, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc, signalProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram, isTerminalProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs as openOs, plain, TTY } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 const binary = (attr, name) => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', attr, 'bin', name)))
 // Exercise the actual shipped jobs. The independent job rebuild checks the
@@ -146,7 +147,7 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   assert.match(plain((await g.send('sql', 'select count(*) from t;\r')).stdoutDelta), /\b1\b/u, 'a retried input applies once')
   assert.equal(retried.status, 'waiting')
 
-  const fork = await forkProc(g.app, { pid: 'sql', childPid: 'sql-fork' })
+  const fork = present(await forkProc(g.app, { pid: 'sql', childPid: 'sql-fork' }))
   assert.equal(fork.status, 'waiting')
   await g.send('sql', 'insert into t values (2);\r')
   await g.send('sql-fork', 'insert into t values (-40);\r')
@@ -161,7 +162,7 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   assert.match(after, /\b7\b/u)
   assert.doesNotMatch(after, /syntax error/u)
 
-  const killed = await signalProc(g.app, { pid: 'sql-fork', signal: 'SIGKILL', step: true })
+  const killed = present(await signalProc(g.app, { pid: 'sql-fork', signal: 'SIGKILL', step: true }))
   assert.equal(killed.status, 'killed')
   assert.equal(killed.exitCode, 137)
   assert.equal((await g.send('sql', '.quit\r')).exitCode, 0)
@@ -217,7 +218,7 @@ test('Ctrl-C interrupts a waiting job through its own raise; a program without o
   assert.match(interrupted.stdoutDelta, /caught 02\r?\n/u, 'Ctrl-C runs the handler and interrupts the read')
   assert.match((await g.send('catch', 'hi\r')).stdoutDelta, /got hi\r?\n/u, 'the interrupted line is gone')
   // A queued signal interrupts the wait in the same way, by its number.
-  const usr1 = await signalProc(g.app, { pid: 'catch', signal: 'SIGUSR1', step: true })
+  const usr1 = present(await signalProc(g.app, { pid: 'catch', signal: 'SIGUSR1', step: true }))
   assert.match(usr1.stdout, /caught 10\r?\n$/u)
   assert.equal(usr1.status, 'waiting')
 

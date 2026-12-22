@@ -37,6 +37,7 @@ export async function writeManifest({ external, manifest }) {
   const before = await readManifest(manifest)
   await writeFile(manifest, manifestSource(entries))
   const names = new Set([...Object.keys(before), ...Object.keys(entries)])
+  /** @type {{ added: string[], changed: string[], removed: string[] }} */
   const diff = { added: [], changed: [], removed: [] }
   for (const name of [...names].sort()) {
     if (!(name in before)) diff.added.push(name)

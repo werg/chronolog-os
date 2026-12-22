@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { guestCompiler } from '../packages/nix-autoport/python/image.mjs'
+import { guestCompiler } from './python-recipe.mjs'
 import { tempDir } from './temp-dir.mjs'
 
 const SOURCE = readFileSync(new URL('../packages/wasm-os/src/chronolog_pip.py', import.meta.url), 'utf8')

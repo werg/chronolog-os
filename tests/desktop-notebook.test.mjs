@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { notebookPage, notebookPolicy } from '../scripts/desktop-apps/notebook.mjs'
 import { nextCellAfterFreshRun } from '../scripts/desktop-apps/notebook-status.mjs'
+import { present } from './present.mjs'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('the Notebook page is offline: no network origin, bridge first, licenses inside', () => {
   const page = notebookPage({ script: 'console.log("</script>")', notices: 'MIT <b>' })
-  const policy = page.match(/Content-Security-Policy" content="([^"]+)"/)[1]
+  const policy = present(page.match(/Content-Security-Policy" content="([^"]+)"/))[1]
   assert.equal(policy, notebookPolicy)
   assert.match(policy, /^default-src 'none';/)
   assert.doesNotMatch(policy, /https?:|\*|'self'|wasm/)
@@ -53,7 +54,7 @@ test('the Notebook inputs are pinned and carry no Pyodide or Jupyter runtime', (
 })
 
 test('nextCellAfterFreshRun advances cursor past freshly run cells without pulling a further-down cursor backward', () => {
-  const mk = (id, cell_type = 'code', execution_count = null, run = null) => ({
+  const mk = (id, cell_type = 'code', /** @type {number | null} */ execution_count = null, /** @type {{ pid: string, request: string, at: number } | null} */ run = null) => ({
     id, cell_type, execution_count,
     metadata: {}, ...(run && { run }),
   })

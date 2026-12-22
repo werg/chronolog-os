@@ -12,6 +12,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, SHELL_WASM_PATH, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_FUEL } from '../packages/wasm-os/src/jobs.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const needs = (!existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first') ||
   (!existsSync(`${PREINSTALLED_DIR}/python.json`) && 'build the Python image: node scripts/build-python-image.mjs')
@@ -44,11 +45,11 @@ except OSError as error:
     print('cannot spawn', error)`)
   if (!/^0$/mu.test(spawns)) return t.skip('this CPython cannot spawn processes; needs the DX12 build (libchronolog-posix)')
 
-  const out = JSON.parse((await python(`import chronolog_ipython as ipy, json
+  const out = JSON.parse(present((await python(`import chronolog_ipython as ipy, json
 ran = ipy.execute('n = 6\\n!echo value {n * 7}')
 status = ipy.execute('_exit_code')
 failed = ipy.execute('!exit 3')
 after = ipy.execute('_exit_code')
-print(json.dumps([ran['status'], ran['stdout'], status['outputs'][0]['data']['text/plain'], failed['status'], after['outputs'][0]['data']['text/plain']]))`)).trim().split('\n').at(-1))
+print(json.dumps([ran['status'], ran['stdout'], status['outputs'][0]['data']['text/plain'], failed['status'], after['outputs'][0]['data']['text/plain']]))`)).trim().split('\n').at(-1)))
   assert.deepEqual(out, ['ok', 'value 42\n', '0', 'ok', '3'], 'the expanded command ran, its output is the cell\'s, and _exit_code follows each command')
 })

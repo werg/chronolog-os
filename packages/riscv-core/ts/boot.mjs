@@ -16,15 +16,15 @@ export const GUEST_PROFILES = Object.freeze({
 })
 
 /** Is `profile` an AArch64 guest? */
-export function isArm64Profile(profile) {
-  return GUEST_PROFILES[profile] === 3
+export function isArm64Profile(/** @type {string} */ profile) {
+  return /** @type {Partial<Record<string, number>>} */ (GUEST_PROFILES)[profile] === 3
 }
 
 /**
  * Encode a BOOT_LINUX bundle `[fw_len][img_len][initrd_len][args_len][fw][img][initrd][args]`
  * (little-endian u32 lengths). AArch64 needs no firmware.
  */
-export function encodeBootBundle(/** @type {{ fwJump?: any, kernelImage?: any, initrd?: any, bootargs?: any }} */ { fwJump = new Uint8Array(0), kernelImage, initrd = new Uint8Array(0), bootargs }) {
+export function encodeBootBundle(/** @type {{ fwJump?: Uint8Array, kernelImage: Uint8Array, initrd?: Uint8Array, bootargs: string }} */ { fwJump = new Uint8Array(0), kernelImage, initrd = new Uint8Array(0), bootargs }) {
   const argsBytes = new TextEncoder().encode(bootargs)
   const out = new Uint8Array(16 + fwJump.byteLength + kernelImage.byteLength + initrd.byteLength + argsBytes.byteLength)
   const dv = new DataView(out.buffer)
@@ -44,14 +44,14 @@ export function encodeBootBundle(/** @type {{ fwJump?: any, kernelImage?: any, i
  * The kernel command line per guest ISA. Machines are headless (no framebuffer: `virtio_gpu.modeset=0`);
  * a run's only console is its command's output.
  */
-export function defaultBootargs(profile = 'rv64gc-lp64d') {
+export function defaultBootargs(/** @type {string} */ profile = 'rv64gc-lp64d') {
   return isArm64Profile(profile)
     ? 'console=ttyS0 earlycon=uart8250,mmio,0x10000000 rdinit=/init swiotlb=noforce virtio_gpu.modeset=0'
     : 'console=ttyS0 earlycon=sbi rdinit=/init virtio_gpu.modeset=0'
 }
 
 /** `riscv64` or `aarch64` for the names people use. */
-export function normalizeArch(arch = 'riscv64') {
+export function normalizeArch(/** @type {string} */ arch = 'riscv64') {
   const a = String(arch).toLowerCase()
   if (a === 'arm64' || a === 'aarch64') return 'aarch64'
   if (a === 'riscv64' || a === 'rv64' || a === 'riscv') return 'riscv64'
@@ -62,7 +62,7 @@ export function normalizeArch(arch = 'riscv64') {
  * The boot artifacts this checkout builds for an architecture (`artifacts/linux` by default):
  * `{ arch, profile, profileId, fwPath, imgPath, initrdPath, bootargs }`.
  */
-export function linuxBootArtifacts({ arch = 'riscv64', linuxDir = DEFAULT_LINUX_DIR, initrdFile = null } = {}) {
+export function linuxBootArtifacts(/** @type {{ arch?: string, linuxDir?: string, initrdFile?: string | null }} */ { arch = 'riscv64', linuxDir = DEFAULT_LINUX_DIR, initrdFile = null } = {}) {
   const a = normalizeArch(arch)
   const profile = a === 'aarch64' ? 'aarch64' : 'rv64gc-lp64d'
   const paths = a === 'aarch64'

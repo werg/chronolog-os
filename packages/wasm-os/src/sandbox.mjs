@@ -26,10 +26,301 @@ import { osTopic, runOnOs } from './os-browser.mjs'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.mjs'
 import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
+/** @import { OsApp, CasRef, RunResult, LogTopicUpdate, Session, VfsEntry } from './shapes.mjs' */
+/** @import { KernelName, KernelLiveStatus, KernelRun, KernelTransport, OnKernelProgress, CreateKernelSessionOptions } from './notebook-kernel.mjs' */
+/** @import { FailureExplanation } from './friendly-errors.mjs' */
+
+/** The parent application, or a page's attachment. @typedef {OsApp & Partial<Pick<Session, 'operations' | 'status' | 'signals'>>} SandboxApp */
+/** @typedef {Awaited<ReturnType<typeof forkComputer>>} ComputerFork */
+/** @typedef {Awaited<ReturnType<ComputerFork['diff']>>} ComputerDiff */
+/** @typedef {Parameters<ComputerFork['publish']>[0]} PublishForkOptions */
+/** @typedef {Awaited<ReturnType<ComputerFork['publish']>>} PublishedFork */
+/** @typedef {ReturnType<typeof createKernelSession>} KernelSession */
+/** @typedef {ReturnType<typeof createProcessTemplatePool>} TemplatePool */
+
+/** @typedef {{ tag: ' ' | '-' | '+', text: string }} PatchLine */
+/** @typedef {{ oldStart: number, oldCount: number, newStart: number, newCount: number, lines: PatchLine[] }} PatchHunk */
+/** @typedef {{ oldPath: string | null, newPath: string | null, hunks: PatchHunk[] }} PatchFile a null path is `/dev/null` */
+/** @typedef {{ name: string, kind: string, line: number, signature: string }} CodeSymbol */
+/** @typedef {{ startLine: number, endLine: number, score: number, snippet: string }} ClosestMatch */
+/** @typedef {{ text: string, truncated: boolean, totalLines: number, omittedLines: number, logPath: string | null }} TruncatedOutput */
+/** @typedef {{ name: string, message: string, runner: 'node:test' | 'pytest' }} FailedTest */
+/** @typedef {{ file: string, line: number, col: number | null, severity: string, message: string }} Diagnostic */
+
+/** @typedef {{ operationId: string, accepted: boolean, forked: boolean }} SandboxWrite */
+/** A drive path as `stat` and `tree` answer it. @typedef {{ kind: string, size?: number, mode?: number, contentRef?: string | null, version?: number }} SandboxStat */
+/** @typedef {SandboxStat & { path: string }} SandboxEntry */
+/** @typedef {{ name: string | undefined, path: string, kind?: string | null, size?: number | null }} SandboxDirEntry */
+/** @typedef {{ path: string, action: 'added' | 'modified' | 'deleted', hunks: number, bytes?: number }} PatchedFile */
+/**
+ * The shared drive. Paths are `/...` or `/mnt/...`.
+ * @typedef {object} SandboxFs
+ * @property {(path: string) => Promise<VfsEntry | null>} stat
+ * @property {(path: string) => Promise<boolean>} exists
+ * @property {(path: string) => Promise<Uint8Array | null>} readBytes
+ * @property {(path: string) => Promise<string | null>} read
+ * @property {(path: string, options?: { parents?: boolean, operationId?: string }) => Promise<{ path: string, created?: boolean } & Partial<SandboxWrite>>} mkdir
+ * @property {(path: string, content: string | Uint8Array, options?: { mkdirp?: boolean, expectedVersion?: number, operationId?: string }) =>
+ *   Promise<{ path: string, bytes: number } & SandboxWrite>} write
+ * @property {(path: string, edit: { oldText: string, newText: string, replaceAll?: boolean, operationId?: string }) =>
+ *   Promise<{ path: string, replacements: number, bytes: number, operationId: string }>} edit
+ * @property {(patchText: string, options?: { operationId?: string }) => Promise<{ files: PatchedFile[] } & SandboxWrite>} applyPatch
+ * @property {(path: string) => Promise<{ path: string, symbols: CodeSymbol[] }>} symbols
+ * @property {(path: string, options?: { recursive?: boolean, operationId?: string }) => Promise<{ path: string } & SandboxWrite>} rm
+ * @property {(from: string, to: string, options?: { operationId?: string }) => Promise<{ from: string, to: string } & SandboxWrite>} mv
+ * @property {(dir?: string) => Promise<SandboxDirEntry[]>} list
+ * @property {(prefix?: string) => Promise<SandboxEntry[]>} tree
+ * @property {(pattern: string | RegExp, options?: { path?: string, glob?: string | null, ignoreCase?: boolean, maxResults?: number }) =>
+ *   Promise<{ ok: boolean, exitCode: number | null, matches: { path: string | null, line: number | null, text: string }[], raw: string, stderr: string }>} search
+ * @property {(options?: { path?: string, ext?: string | null, name?: string | null, kind?: string | null, maxResults?: number }) => Promise<SandboxEntry[]>} find
+ */
+
+/** Options of one command; the rest go to `runOnOs`. */
+/** @typedef {{ operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: 'auto' | 'always' | 'never', maxFuel?: number, stdin?: string, env?: Record<string, string>, writes?: readonly string[] }} SandboxExecOptions */
+/** @typedef {{ operation: string, forked: boolean, code: string | null, message: string, phase?: string, operationId?: string, reason?: string, outcome?: string, pid?: string }} SandboxError */
+/**
+ * @typedef {object} SandboxExecResult
+ * @property {boolean} ok
+ * @property {number | null} exitCode
+ * @property {string} stdout
+ * @property {string} stderr
+ * @property {string} cwd
+ * @property {RunResult['reads'] | null} reads
+ * @property {readonly string[] | null} wrote the drive paths it changed (at most 64); null for a refused run
+ * @property {RunResult['usage']} usage
+ * @property {{ durationMs: number, fuelUsed: number | null, fuelLimit: number | null, ephemeral: boolean, modified: boolean }} telemetry
+ * @property {boolean} truncated
+ * @property {string | null} logPath where the full output of a truncated run is
+ * @property {boolean} ephemeral
+ * @property {boolean} modified
+ * @property {string} operationId
+ * @property {string | null} code why a run was refused
+ * @property {FailureExplanation | null} failure
+ * @property {ReturnType<typeof explainMissingCommand>} missingCommand
+ * @property {ReturnType<typeof suggestRecovery> | null} recovery
+ * @property {{ operationId: string, cmd: string | string[], cwd: string, exitCode: number | null, code: string | null } | null} repro
+ * @property {SandboxError[]} [warnings]
+ */
+/** @typedef {{ calls: number, failures: number, totalMs: number, maxMs: number }} LatencyStats */
+/** @typedef {{ syncError: unknown, contentPublishError: unknown, lastPrefetchError: unknown, latency?: Record<string, LatencyStats>, recentErrors: SandboxError[] }} SandboxDiagnostics */
+/** @typedef {Awaited<ReturnType<NonNullable<Awaited<ReturnType<Session['operations']['get']>>>['inspect']>> | null} OperationReport */
+
+/**
+ * @typedef {object} RepoMap
+ * @property {number} fileCount
+ * @property {Record<string, number>} languages files by language
+ * @property {Record<string, string>} scripts `package.json` scripts
+ * @property {string[]} makeTargets
+ * @property {string[]} testFiles
+ * @property {{ path: string, size: number | null }[]} topFiles
+ * @property {{ hasRepo: boolean, branch: string | null }} git
+ */
+/** @typedef {{ name: string, descriptor?: CasRef, argv?: string[], env?: Record<string, string>, maxFuel?: number }} SandboxJob */
+/**
+ * @typedef {object} SandboxInfo
+ * @property {'chronolog-sandbox-info/v1'} format
+ * @property {string} osName
+ * @property {string} topic
+ * @property {string} domain
+ * @property {string} drive
+ * @property {boolean} forked
+ * @property {unknown} image
+ * @property {number} envRevision
+ * @property {object} policy
+ * @property {{ vfs: boolean, db: boolean, source: boolean, procs: boolean }} topics
+ * @property {{ shell: string, python: boolean, javascript: boolean, c: boolean, sqlite: boolean, git: boolean }} runtimes
+ * @property {string[]} builtins
+ * @property {{ name: string, ref: CasRef, description: string | null }[]} packages
+ * @property {SandboxJob[]} jobs
+ * @property {RepoMap} [repoMap]
+ */
+/** @typedef {string | { name?: string, cmd: string }} SandboxCheck */
+/**
+ * @typedef {object} CheckResult
+ * @property {string} name
+ * @property {string} cmd
+ * @property {boolean} ok
+ * @property {number | null} exitCode
+ * @property {number} durationMs
+ * @property {FailedTest[]} failedTests
+ * @property {Diagnostic[]} diagnostics
+ * @property {string} stdout
+ * @property {string} stderr
+ * @property {SandboxExecResult['recovery']} recovery
+ */
+/** @typedef {{ label: string, createdAt: number, files: number }} CheckpointInfo */
+/** @typedef {{ label: string, added: string[], modified: string[], deleted: string[] }} CheckpointDiff */
+
+/**
+ * @template [T=unknown]
+ * @typedef {object} Speculation
+ * @property {T} result
+ * @property {ComputerDiff} diff
+ * @property {ForkedSandbox} fork
+ * @property {(options?: PublishForkOptions) => Promise<PublishedFork>} publish
+ * @property {() => ReturnType<ComputerFork['discard']>} discard
+ */
+/** @typedef {{ title?: string, author?: string | null } & SandboxForkOptions} ProposeOptions */
+/**
+ * @template [T=unknown]
+ * @typedef {Speculation<T> & { id: string, title: string, author: string | null, patch: string,
+ *   saveProposal(path?: string, options?: { operationId?: string }): Promise<{ path: string, bytes: number } & SandboxWrite> }} Proposal
+ */
+/** @typedef {{ cmd: string, ok: boolean, exitCode: number | null, operationId: string, durationMs: number, failedTests: FailedTest[], diagnostics: Diagnostic[] }} VerifiedRun */
+/**
+ * @template [T=unknown]
+ * @typedef {Proposal<T> & { verified: VerifiedRun | null, previewUrl: string | null,
+ *   saveBundle(path?: string, options?: { operationId?: string }): Promise<{ path: string, bytes: number } & SandboxWrite> }} ProposalBundle
+ */
+/** @typedef {{ name?: string, patch?: string, cmd?: string, fn?: (fork: ForkedSandbox) => unknown }} Candidate */
+/** @typedef {{ name: string, ok: boolean, result: unknown, diff: ComputerDiff | null, error: string | null }} CandidateResult */
+
+/** @typedef {{ format: 'chronolog-lease/v1', id: string, agent: string, paths: string[], intent: string | null, createdAt: number, expiresAt: number }} Lease */
+/** @typedef {{ leaseId: string, agent: string, intent: string | null, paths: string[], expiresAt: number }} LeaseConflict */
+/**
+ * Advisory edit leases kept on the drive.
+ * @typedef {object} SandboxLeases
+ * @property {(options?: { includeExpired?: boolean, now?: number }) => Promise<Lease[]>} list
+ * @property {(paths: string | readonly string[], options?: { agent?: string | null, now?: number }) => Promise<LeaseConflict[]>} checkConflicts
+ * @property {(paths: string | readonly string[], options?: { agent?: string, ttlMs?: number, intent?: string | null, force?: boolean, operationId?: string }) => Promise<Lease>} claim
+ * @property {(leaseId: string, options?: { operationId?: string }) => Promise<{ released: boolean, id: string }>} release
+ */
+/** A tool for a model's function calling; `execute` takes what `inputSchema` describes. */
+/** @typedef {{ name: string, description: string, inputSchema: object, execute(input?: unknown): unknown }} AgentTool */
+
+/**
+ * @typedef {object} SandboxShell a `cwd` and environment kept across commands
+ * @property {string} cwd
+ * @property {Record<string, string>} env
+ * @property {() => void} reset
+ * @property {(cmd: string, options?: SandboxExecOptions) => Promise<SandboxExecResult>} exec
+ */
+
+/**
+ * @typedef {object} SandboxKernelOptions
+ * @property {string | null} [pid] a live kernel to attach to
+ * @property {KernelName | null} [named]
+ * @property {string} [window]
+ * @property {CasRef | null} [descriptorRef]
+ * @property {string} [procsTopic]
+ * @property {number} [cellFuel]
+ * @property {Record<string, string>} [env]
+ * @property {object} [permissions]
+ * @property {((input: { updates: import('./notebook-kernel.mjs').KernelUpdate[], signal?: AbortSignal }) => unknown) | null} [simulate]
+ * @property {KernelTransport | null} [transport]
+ * @property {boolean} [attest]
+ * @property {number} [maxQuanta]
+ * @property {string | null} [templatePid]
+ * @property {CreateKernelSessionOptions['useTemplate']} [useTemplate]
+ * @property {boolean} [autoSeedTemplate]
+ */
+/** @typedef {import('./notebook-kernel.mjs').CreateKernelCoprocessorOptions} CoprocessorOptions */
+/**
+ * @typedef {object} SandboxKernel
+ * @property {string | null} pid
+ * @property {KernelName | null} named
+ * @property {(options?: { deviceKey?: string | null }) =>
+ *   Promise<(KernelLiveStatus & { window: string, status: string | null, waitReason: string | null }) | null>} state
+ * @property {() => Promise<ReturnType<typeof kernelOutputs>>} outputs
+ * @property {(source: string, options?: { cell?: string, intent?: string, named?: KernelName | null, requestId?: string, signal?: AbortSignal | null,
+ *   onProgress?: OnKernelProgress | null, maxQuanta?: number, yieldAfterFirst?: boolean }) => Promise<KernelRun>} run
+ * @property {(options?: { signal?: AbortSignal | null }) => ReturnType<KernelSession['stepOnce']>} stepOnce
+ * @property {(requestId: string, options?: { cell?: string, maxQuanta?: number, signal?: AbortSignal | null, onProgress?: OnKernelProgress | null }) =>
+ *   ReturnType<KernelSession['continueRun']>} continueRun
+ * @property {(options?: { window?: string, fromStep?: number | null, fromCheckpointRoot?: CasRef | null }) => Promise<SandboxKernel>} fork
+ * @property {() => Promise<boolean>} end
+ * @property {(pid?: string) => ReturnType<KernelSession['warmTemplate']>} warmTemplate
+ * @property {(options?: Partial<Pick<CoprocessorOptions, 'signals' | 'peerId' | 'by' | 'maxQuanta' | 'leaseMs' | 'mode' | 'relayHandOffMs' | 'onStatus' | 'onError'>>) =>
+ *   Promise<ReturnType<typeof createKernelCoprocessor>>} coprocess
+ */
+
+/**
+ * What a warm template is booted from; unset fields come from the OS's job of that name.
+ * @typedef {object} TemplateOverrides
+ * @property {CasRef} [descriptorRef]
+ * @property {string[]} [argv]
+ * @property {Record<string, string>} [env]
+ * @property {string} [cwd]
+ * @property {{ cols: number, rows: number, raw?: boolean }} [tty]
+ * @property {number} [maxFuel]
+ * @property {AbortSignal | null} [signal]
+ */
+/** @typedef {import('./proc-templates.mjs').WarmedProgram} WarmedProgram */
+/**
+ * @typedef {object} SandboxTemplates
+ * @property {TemplatePool} pool
+ * @property {typeof templatePidFor} templatePidFor
+ * @property {TemplatePool['list']} list
+ * @property {TemplatePool['evictStale']} evictStale
+ * @property {(program?: string, overrides?: TemplateOverrides) => ReturnType<TemplatePool['warm']>} warm
+ * @property {(options?: { programs?: readonly string[], signal?: AbortSignal | null }) => Promise<WarmedProgram[]>} warmDefaults
+ * @property {(programOrSpec: string | Parameters<TemplatePool['forkOrSpawn']>[0], options: TemplateOverrides & Parameters<TemplatePool['forkOrSpawn']>[1]) =>
+ *   ReturnType<TemplatePool['forkOrSpawn']>} forkOrSpawn
+ */
+
+/** @typedef {{ shared?: boolean, follow?: boolean, at?: import('./fork.mjs').ForkComputerOptions['at'], cwd?: string, accountName?: string | null }} SandboxForkOptions */
+/**
+ * @typedef {object} SandboxOptions
+ * @property {SandboxApp} [rootApp] the parent, when the sandbox wraps a branch
+ * @property {string} [name] the `os/<name>`
+ * @property {string} [domain]
+ * @property {string} [drive]
+ * @property {string} [dbTopic]
+ * @property {string} [sourceTopic]
+ * @property {string} [procTopic]
+ * @property {string} [cwd]
+ * @property {string | null} [accountName]
+ * @property {boolean} [isFork]
+ * @property {ComputerFork | null} [forkHandle]
+ * @property {SandboxError[]} [recentErrors]
+ * @property {boolean} [latency] keep per-operation timings
+ * @property {Map<string, LatencyStats> | null} [timings]
+ */
+/**
+ * The computer as an agent uses it. A fork also has `branch`, `diff`, `publish` and `discard`.
+ * @typedef {object} Sandbox
+ * @property {string} name
+ * @property {string} topic
+ * @property {string} domain
+ * @property {string} drive
+ * @property {boolean} forked
+ * @property {ComputerFork['branch']} [branch]
+ * @property {() => Promise<ComputerDiff>} [diff]
+ * @property {(options?: PublishForkOptions) => Promise<PublishedFork>} [publish]
+ * @property {() => ReturnType<ComputerFork['discard']>} [discard]
+ * @property {(cmdOrArgv: string | string[], options?: SandboxExecOptions) => Promise<SandboxExecResult>} exec
+ * @property {(options?: { cwd?: string, env?: Record<string, string> }) => SandboxShell} shell
+ * @property {SandboxFs} fs
+ * @property {(args: string | string[], options?: SandboxExecOptions) => Promise<SandboxExecResult>} git
+ * @property {(statement: string, params?: unknown[], options?: { write?: boolean, operationId?: string }) => Promise<unknown>} sql the query's answer, or the write
+ * @property {(options?: { repoMap?: boolean, maxFiles?: number }) => Promise<SandboxInfo>} inspect
+ * @property {() => SandboxDiagnostics} diagnostics
+ * @property {(operationId: string) => Promise<OperationReport>} operation
+ * @property {(options?: { cwd?: string, checks?: SandboxCheck[] | null }) => Promise<{ ok: boolean, checks: CheckResult[] }>} verify
+ * @property {(label?: string) => Promise<CheckpointInfo>} checkpoint
+ * @property {() => CheckpointInfo[]} checkpoints
+ * @property {(label: string) => Promise<CheckpointDiff>} diffSince
+ * @property {(label: string, options?: { operationId?: string }) =>
+ *   Promise<{ label: string, restored: string[], deleted: string[] } & Partial<Omit<SandboxWrite, 'operationId'>> & { operationId: string | null }>} rewind
+ * @property {(options?: SandboxForkOptions) => Promise<ForkedSandbox>} fork
+ * @property {<T>(fn: (fork: ForkedSandbox) => T | Promise<T>, options?: SandboxForkOptions) => Promise<Speculation<T>>} try
+ * @property {(candidates: Candidate[], options?: { publishWinner?: boolean }) =>
+ *   Promise<{ ok: boolean, winner: string | null, published: boolean, results: CandidateResult[] }>} tryAll
+ * @property {<T>(fn: (fork: ForkedSandbox) => T | Promise<T>, options?: ProposeOptions) => Promise<Proposal<T>>} propose
+ * @property {<T>(fn: (fork: ForkedSandbox) => T | Promise<T>, options?: ProposeOptions & { verifyCmd?: string | null, previewUrl?: string | null }) =>
+ *   Promise<ProposalBundle<T>>} proposeBundle
+ * @property {SandboxLeases} leases
+ * @property {typeof HTTP_EGRESS_PRESETS} egressPresets
+ * @property {(options?: SandboxKernelOptions) => SandboxKernel} kernel
+ * @property {(options?: { procsTopic?: string, maxTemplates?: number, transport?: import('./proc-templates.mjs').TemplateTransport | null, attest?: boolean }) => SandboxTemplates} templates
+ * @property {() => AgentTool[]} agentTools
+ */
+/** @typedef {Sandbox & Required<Pick<Sandbox, 'branch' | 'diff' | 'publish' | 'discard'>>} ForkedSandbox */
+
 const TEXT_ENCODER = new TextEncoder()
 const TEXT_DECODER = new TextDecoder()
 
-function sandboxError(code, message, extra = {}) {
+function sandboxError(/** @type {string} */ code, /** @type {string} */ message, /** @type {Record<string, unknown>} */ extra = {}) {
   return Object.assign(new Error(message), { code, ...extra })
 }
 
@@ -38,11 +329,12 @@ function sandboxError(code, message, extra = {}) {
  * Accepts either `/mnt/work/a.txt` or `/work/a.txt`. Rejects relative paths, `..` traversal,
  * backslashes and NUL bytes.
  */
-export function normalizeDrivePath(rawPath) {
+export function normalizeDrivePath(/** @type {string} */ rawPath) {
   if (typeof rawPath !== 'string' || !rawPath.startsWith('/') || rawPath.includes('\0') || rawPath.includes('\\')) {
     throw sandboxError('SANDBOX_INVALID_PATH', `Invalid sandbox path: ${String(rawPath)}`)
   }
   let stripped = rawPath === '/mnt' ? '/' : rawPath.startsWith('/mnt/') ? rawPath.slice(4) : rawPath
+  /** @type {string[]} */
   const parts = []
   for (const seg of stripped.split('/')) {
     if (!seg || seg === '.') continue
@@ -53,12 +345,12 @@ export function normalizeDrivePath(rawPath) {
 }
 
 /** Convert a canonical drive path (`/...`) to its guest shell path (`/mnt/...`). */
-export function toGuestPath(drivePath) {
+export function toGuestPath(/** @type {string} */ drivePath) {
   const norm = normalizeDrivePath(drivePath)
   return norm === '/' ? '/mnt' : '/mnt' + norm
 }
 
-function parentDir(drivePath) {
+function parentDir(/** @type {string} */ drivePath) {
   const idx = drivePath.lastIndexOf('/')
   return idx <= 0 ? '/' : drivePath.slice(0, idx)
 }
@@ -67,14 +359,16 @@ function parentDir(drivePath) {
  * Parse a standard unified diff into per-file hunks (`{ oldPath, newPath, hunks }`).
  * Rejects empty or malformed patches with `SANDBOX_PATCH_FAILED`.
  */
-export function parseUnifiedPatch(patchText) {
+/** @returns {PatchFile[]} */
+export function parseUnifiedPatch(/** @type {string} */ patchText) {
   if (typeof patchText !== 'string' || !patchText.trim()) {
     throw sandboxError('SANDBOX_PATCH_FAILED', 'Patch text must be a non-empty unified diff.')
   }
   const lines = patchText.replace(/\r\n/gu, '\n').split('\n')
+  /** @type {PatchFile[]} */
   const files = []
   let i = 0
-  const stripPrefix = raw => {
+  const stripPrefix = (/** @type {string} */ raw) => {
     const clean = raw.split('\t')[0].trim()
     if (clean === '/dev/null') return null
     const stripped = clean.replace(/^[ab]\//u, '')
@@ -92,6 +386,7 @@ export function parseUnifiedPatch(patchText) {
     const newPath = stripPrefix(next.slice(4))
     if (!oldPath && !newPath) throw sandboxError('SANDBOX_PATCH_FAILED', 'Patch file entry has neither old nor new path.')
     i += 2
+    /** @type {PatchHunk[]} */
     const hunks = []
     while (i < lines.length && !lines[i].startsWith('--- ') && !lines[i].startsWith('diff --git ')) {
       const hdr = lines[i]
@@ -103,6 +398,7 @@ export function parseUnifiedPatch(patchText) {
       const newStart = Number(m[3])
       const newCount = m[4] === undefined ? 1 : Number(m[4])
       i += 1
+      /** @type {PatchLine[]} */
       const hunkLines = []
       let seenOld = 0
       let seenNew = 0
@@ -129,9 +425,10 @@ export function parseUnifiedPatch(patchText) {
   return files
 }
 
-function applyHunksToText(beforeText, hunks, pathLabel) {
+function applyHunksToText(/** @type {string} */ beforeText, /** @type {PatchHunk[]} */ hunks, /** @type {string} */ pathLabel) {
   const hadTrailingNewline = beforeText.endsWith('\n')
   const origLines = beforeText === '' ? [] : (hadTrailingNewline ? beforeText.slice(0, -1).split('\n') : beforeText.split('\n'))
+  /** @type {string[]} */
   const out = []
   let cursor = 0
   for (const hunk of hunks) {
@@ -161,7 +458,7 @@ function applyHunksToText(beforeText, hunks, pathLabel) {
 }
 
 /** Generate a simple unified diff between two UTF-8 strings for one file path. */
-function makeSimpleUnifiedDiff(path, beforeText, afterText) {
+function makeSimpleUnifiedDiff(/** @type {string} */ path, /** @type {string | null} */ beforeText, /** @type {string | null} */ afterText) {
   const aLines = beforeText === null ? [] : (beforeText.endsWith('\n') ? beforeText.slice(0, -1).split('\n') : beforeText === '' ? [] : beforeText.split('\n'))
   const bLines = afterText === null ? [] : (afterText.endsWith('\n') ? afterText.slice(0, -1).split('\n') : afterText === '' ? [] : afterText.split('\n'))
   const oldHdr = beforeText === null ? '/dev/null' : `a${path}`
@@ -178,11 +475,12 @@ function makeSimpleUnifiedDiff(path, beforeText, afterText) {
 }
 
 /** Extract top-level symbol declarations with 1-based line numbers for common coding languages. */
-export function extractSymbols(source, path = '') {
+export function extractSymbols(/** @type {string | null | undefined} */ source, path = '') {
   const ext = String(path).split('.').pop()?.toLowerCase() ?? ''
   const lines = String(source ?? '').split('\n')
+  /** @type {CodeSymbol[]} */
   const symbols = []
-  const push = (kind, name, line, signature) => symbols.push({ name, kind, line, signature: signature.trim().slice(0, 140) })
+  const push = (/** @type {string} */ kind, /** @type {string} */ name, /** @type {number} */ line, /** @type {string} */ signature) => symbols.push({ name, kind, line, signature: signature.trim().slice(0, 140) })
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const n = i + 1
@@ -220,7 +518,7 @@ export function extractSymbols(source, path = '') {
 }
 
 /** Submit one or more topic updates cleanly on either a live `app` or a forked `branch`. */
-async function submitVfs(target, /** @type {{ domain?: any, updates?: any, operationId?: any }} */ { domain, updates, operationId }) {
+async function submitVfs(/** @type {OsApp} */ target, /** @type {{ domain: string, updates: LogTopicUpdate[], operationId?: string }} */ { domain, updates, operationId }) {
   const id = operationId ?? `sandbox.${globalThis.crypto.randomUUID()}`
   if (typeof target.sync !== 'function') {
     const preview = await submitOperation(target, { operationId: id, updates })
@@ -236,11 +534,12 @@ async function submitVfs(target, /** @type {{ domain?: any, updates?: any, opera
     const reason = refusalReason(done) ?? 'vfs:rejected'
     throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
   }
-  if (target.caughtUp) await observeOperation(op, 'caughtUp', () => target.caughtUp())
+  const { caughtUp } = target
+  if (caughtUp) await observeOperation(op, 'caughtUp', () => caughtUp.call(target))
   return { operationId: id, accepted: true, forked: false }
 }
 
-function vfsCommand(drive, command, args) {
+function vfsCommand(/** @type {string} */ drive, /** @type {string} */ command, /** @type {Record<string, unknown>} */ args) {
   return { topic: drive, command, input: { command, arguments: args } }
 }
 
@@ -253,13 +552,15 @@ function vfsCommand(drive, command, args) {
  * Find the closest fuzzy line window in `sourceText` when an exact `oldText` edit fails.
  * Uses whitespace-normalized line & token overlap so agents recover in 1 turn.
  */
-export function findClosestMatch(sourceText, oldText) {
+/** @returns {ClosestMatch | null} */
+export function findClosestMatch(/** @type {string | null | undefined} */ sourceText, /** @type {string | null | undefined} */ oldText) {
   const srcLines = String(sourceText ?? '').split('\n')
   const wantLines = String(oldText ?? '').split('\n').map(l => l.trim()).filter(Boolean)
   if (srcLines.length === 0 || wantLines.length === 0) return null
-  const tokenize = s => new Set(s.toLowerCase().split(/[^a-z0-9_]+/u).filter(Boolean))
+  const tokenize = (/** @type {string} */ s) => new Set(s.toLowerCase().split(/[^a-z0-9_]+/u).filter(Boolean))
   const wantTokens = tokenize(wantLines.join(' '))
   const win = Math.max(1, Math.min(srcLines.length, wantLines.length))
+  /** @type {ClosestMatch | null} */
   let best = null
   for (let start = 0; start <= srcLines.length - win; start++) {
     const slice = srcLines.slice(start, start + win)
@@ -283,7 +584,8 @@ export function findClosestMatch(sourceText, oldText) {
  * Truncate noisy stdout/stderr to head + tail lines, preserving stack traces and pointing
  * agents to a spillover log path when full output was persisted.
  */
-export function truncateOutput(text, /** @type {{ maxLines?: number, headLines?: number, tailLines?: number, logPath?: any }} */ { maxLines = 120, headLines = 40, tailLines = 80, logPath = null } = {}) {
+/** @returns {TruncatedOutput} */
+export function truncateOutput(/** @type {string | null | undefined} */ text, /** @type {{ maxLines?: number, headLines?: number, tailLines?: number, logPath?: string | null }} */ { maxLines = 120, headLines = 40, tailLines = 80, logPath = null } = {}) {
   const raw = String(text ?? '')
   const lines = raw.split('\n')
   if (!Number.isInteger(maxLines) || maxLines <= 0 || lines.length <= maxLines) {
@@ -306,9 +608,11 @@ export function truncateOutput(text, /** @type {{ maxLines?: number, headLines?:
 }
 
 /** Parse structured compiler/linter diagnostics and failed test names from tool stdout/stderr. */
-export function parseDiagnostics(output) {
+export function parseDiagnostics(/** @type {string | null | undefined} */ output) {
   const text = String(output ?? '')
+  /** @type {Diagnostic[]} */
   const diagnostics = []
+  /** @type {FailedTest[]} */
   const failedTests = []
   const seenDiag = new Set()
   for (const line of text.split('\n')) {
@@ -336,14 +640,15 @@ export function parseDiagnostics(output) {
   return { failedTests, diagnostics }
 }
 
-const EXT_TO_LANG = Object.freeze({
+const EXT_TO_LANG = Object.freeze(/** @type {Record<string, string>} */ ({
   '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'javascript',
   '.ts': 'typescript', '.mts': 'typescript', '.tsx': 'typescript',
   '.py': 'python', '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.hpp': 'cpp',
   '.rs': 'rust', '.go': 'go', '.sh': 'shell', '.sql': 'sql', '.wat': 'wasm', '.lua': 'lua',
-})
+}))
 
-function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?: string, drive?: string, dbTopic?: string, sourceTopic?: string, procTopic?: string, cwd?: string, accountName?: any, isFork?: boolean, forkHandle?: any, recentErrors?: any[], latency?: boolean, timings?: any }} */ {
+/** @returns {Sandbox} */
+function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOptions} */ {
   rootApp = target,
   name = 'dev',
   domain = 'os',
@@ -361,9 +666,16 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
 } = {}) {
   const topic = osTopic(name)
   // Fixed labels only. No path, payload, command text or per-request samples.
+  /**
+   * @template {Function} F
+   * @param {string} label
+   * @param {F} fn
+   * @returns {F}
+   */
   function timed(label, fn) {
     if (!timings) return fn
-    return async function (...args) {
+    /** @this {unknown} @param {unknown[]} args */
+    const timedFn = async function (...args) {
       const start = performance.now()
       let failed = false
       try {
@@ -386,30 +698,35 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         stats.maxMs = Math.max(stats.maxMs, elapsed)
       }
     }
+    return /** @type {F} */ (/** @type {unknown} */ (timedFn))
   }
-  const queryFn = timed('drive.query', (t, input) => target.query(t, input))
+  const queryFn = timed('drive.query', (/** @type {string} */ t, /** @type {unknown} */ input) => target.query(t, input))
   const writeDrive = timed('drive.commit', submitVfs)
-  async function operation(operationId) {
+  async function operation(/** @type {string} */ operationId) {
     if (typeof operationId !== 'string' || !operationId) throw new TypeError('An operation ID is required.')
     if (!rootApp?.operations?.get) throw sandboxError('SANDBOX_OPERATION_UNAVAILABLE', 'Session has no operation index.')
     const handle = await rootApp.operations.get(operationId)
     return handle ? handle.inspect() : null
   }
+  /** @type {string[] | null} */
   let cachedCommands = null
 
   // Local to the agent and its speculative children. Never append diagnostics to the log.
-  function recordError(error, operation, context = {}) {
+  function recordError(/** @type {unknown} */ thrown, /** @type {string} */ operation, /** @type {{ operationId?: string, pid?: string }} */ context = {}) {
+    const error = /** @type {Partial<Record<'phase' | 'operationId' | 'reason' | 'outcome' | 'code' | 'message', unknown>> | null | undefined} */ (thrown)
+    /** @type {SandboxError} */
     const entry = {
       operation, ...context, forked: isFork,
-      ...Object.fromEntries(['phase', 'operationId', 'reason', 'outcome'].filter(k => typeof error?.[k] === 'string').map(k => [k, error[k]])),
+      ...Object.fromEntries(/** @type {const} */ (['phase', 'operationId', 'reason', 'outcome']).filter(k => typeof error?.[k] === 'string').map(k => [k, error?.[k]])),
       code: typeof error?.code === 'string' ? error.code : null,
-      message: String(error?.message ?? error).slice(0, 2048),
+      message: String(error?.message ?? thrown).slice(0, 2048),
     }
     if (recentErrors.length >= 32) recentErrors.shift()
     recentErrors.push(entry)
     return { ...entry }
   }
 
+  /** @returns {SandboxDiagnostics} */
   function diagnostics() {
     const status = rootApp?.status
     return {
@@ -422,13 +739,13 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
   }
 
   async function jobDescriptors() {
-    const jobs = await target.query(topic, { query: 'jobs', includeDescriptors: true })
+    const jobs = /** @type {SandboxJob[]} */ (await target.query(topic, { query: 'jobs', includeDescriptors: true }))
     return Object.fromEntries(jobs.filter(job => typeof job?.name === 'string').map(job => [job.name, job]))
   }
 
   async function knownCommands() {
     if (cachedCommands !== null) return cachedCommands
-    const desc = await target.query(topic, { query: 'describe' })
+    const desc = /** @type {{ builtins?: string[], packages?: { name: string }[] } | null | undefined} */ (await target.query(topic, { query: 'describe' }))
     const names = new Set([...(desc?.builtins ?? []), ...((desc?.packages ?? []).map(p => p.name))])
     cachedCommands = [...names].sort()
     return cachedCommands
@@ -436,33 +753,37 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
 
   /** Execute a command (`cmd` string or `argv` array) with telemetry, optional output spillover, repro handle, and recovery hints. */
   const exec = timed('exec', executeCommand)
-  async function executeCommand(cmdOrArgv, /** @type {{ operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: string, maxFuel?: number, [key: string]: any }} */ opts = {}) {
+  /** @returns {Promise<SandboxExecResult>} */
+  async function executeCommand(/** @type {string | string[]} */ cmdOrArgv, /** @type {SandboxExecOptions} */ opts = {}) {
     const isArgv = Array.isArray(cmdOrArgv)
     const operationId = opts.operationId ?? `sandbox.exec.${globalThis.crypto.randomUUID()}`
     const { maxOutputLines = 0, spillover = true, ...runOpts } = opts
     const effectiveCwd = runOpts.cwd ?? cwd
     const t0 = Date.now()
-    const run = await runOnOs(target, {
+    const run = /** @type {import('./shapes.mjs').OsRun} */ (await runOnOs(target, {
       name,
       domain,
-      drive,
       cwd: effectiveCwd,
       ...(accountName !== null && runOpts.accountName === undefined ? { accountName } : {}),
       ...runOpts,
       ...(isArgv ? { argv: cmdOrArgv } : { cmd: String(cmdOrArgv) }),
       operationId,
-    })
+    }))
     const durationMs = Date.now() - t0
-    const result = run.result
+    const result = run.result ?? null
     const ok = result !== null && result.exitCode === 0
     const rawStderr = result?.stderr ?? ''
     const rawStdout = result?.stdout ?? ''
+    /** @type {SandboxError[]} */
     const warnings = []
+    /** @type {FailureExplanation | null} */
     let failure = null
+    /** @type {SandboxExecResult['missingCommand']} */
     let missingCommand = null
+    /** @type {SandboxExecResult['recovery']} */
     let recovery = null
     if (!ok) {
-      failure = explainFailure(run.code ?? result, { status: result?.exitCode, stderr: rawStderr })
+      failure = explainFailure(run.code ?? result, { status: /** @type {number | undefined} */ (result?.exitCode), stderr: rawStderr })
       if (rawStderr) {
         const commands = await knownCommands().catch(error => {
           warnings.push(recordError(error, 'Looking up commands', { operationId }))
@@ -474,6 +795,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     }
     let stdout = rawStdout
     let stderr = rawStderr
+    /** @type {string | null} */
     let logPath = null
     let truncated = false
     if (Number.isInteger(maxOutputLines) && maxOutputLines > 0) {
@@ -498,11 +820,10 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     const usage = result?.usage ?? null
     const telemetry = {
       durationMs,
-      fuelUsed: usage?.fuel ?? usage?.fuelUsed ?? null,
-      fuelLimit: runOpts.maxFuel ?? usage?.fuelLimit ?? null,
+      fuelUsed: usage?.wasmOps ?? null, // what `maxFuel` bounds
+      fuelLimit: runOpts.maxFuel ?? null,
       ephemeral: run.ephemeral === true,
       modified: run.modified === true,
-      bytesWritten: Array.isArray(result?.wrote) ? result.wrote.reduce((n, w) => n + (w?.bytes ?? 0), 0) : 0,
     }
     const repro = ok ? null : {
       operationId: run.operationId ?? operationId,
@@ -518,7 +839,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       stderr,
       cwd: result?.cwd ?? effectiveCwd,
       reads: result?.reads ?? null,
-      wrote: result?.wrote ?? null,
+      wrote: result ? run.wrote ?? [] : null,
       usage,
       telemetry,
       truncated,
@@ -535,11 +856,12 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     }
   }
 
+  /** @type {SandboxFs} */
   const fsApi = {
     /** Stat a file or directory on the shared drive (returns null if missing). */
     async stat(path) {
       const p = normalizeDrivePath(path)
-      return target.query(drive, { query: 'stat', arguments: { path: p } })
+      return /** @type {VfsEntry | null} */ (await target.query(drive, { query: 'stat', arguments: { path: p } }))
     },
 
     /** Whether a file or directory exists at `path`. */
@@ -560,7 +882,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     },
 
     /** Create a directory (`parents: true` by default). */
-    async mkdir(path, /** @type {{ parents?: boolean, operationId?: any }} */ { parents = true, operationId } = {}) {
+    async mkdir(path, { parents = true, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') return { path: '/', created: false }
       const res = await writeDrive(target, {
@@ -575,10 +897,11 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
      * Write a UTF-8 string or Uint8Array directly to `vfs` (zero shell escaping).
      * Creates missing parent directories automatically when `mkdirp` is true (default).
      */
-    async write(path, content, /** @type {{ mkdirp?: boolean, expectedVersion?: any, operationId?: any }} */ { mkdirp = true, expectedVersion, operationId } = {}) {
+    async write(path, content, { mkdirp = true, expectedVersion, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot write to drive root /')
       const bytes = content instanceof Uint8Array ? content : TEXT_ENCODER.encode(String(content))
+      /** @type {LogTopicUpdate[]} */
       const updates = []
       const parent = parentDir(p)
       if (mkdirp && parent !== '/') {
@@ -599,7 +922,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
      * Refuses with `SANDBOX_FILE_NOT_FOUND` if missing, `SANDBOX_EDIT_NOT_FOUND` if `oldText`
      * does not match, or `SANDBOX_EDIT_AMBIGUOUS` if it matches more than once without `replaceAll`.
      */
-    async edit(path, /** @type {{ oldText?: any, newText?: any, replaceAll?: boolean, operationId?: any }} */ { oldText, newText, replaceAll = false, operationId } = {}) {
+    async edit(path, { oldText, newText, replaceAll = false, operationId } = /** @type {{ oldText: string, newText: string }} */ ({})) {
       if (typeof oldText !== 'string' || oldText.length === 0 || typeof newText !== 'string') {
         throw sandboxError('SANDBOX_EDIT_NOT_FOUND', 'oldText must be a non-empty string and newText a string')
       }
@@ -644,9 +967,11 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
      * Atomically apply a unified diff patch across one or more files on the shared drive.
      * Validates all hunks and file versions in memory before submitting one atomic VFS batch.
      */
-    async applyPatch(patchText, /** @type {{ operationId?: any }} */ { operationId } = {}) {
+    async applyPatch(patchText, { operationId } = {}) {
       const parsed = parseUnifiedPatch(patchText)
+      /** @type {LogTopicUpdate[]} */
       const updates = []
+      /** @type {PatchedFile[]} */
       const planned = []
       const ensuredDirs = new Set()
       for (const entry of parsed) {
@@ -661,7 +986,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           planned.push({ path: oldP, action: 'deleted', hunks: entry.hunks.length })
           continue
         }
-        const targetPath = newP
+        const targetPath = /** @type {string} */ (newP) // the parser refuses a file with neither path
         const st = oldP ? await fsApi.stat(oldP) : null
         if (oldP && (!st || st.kind !== 'file')) {
           throw sandboxError('SANDBOX_FILE_NOT_FOUND', `File not found: ${oldP}`)
@@ -694,7 +1019,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     },
 
     /** Delete a file or directory (`recursive` for non-empty directories). */
-    async rm(path, /** @type {{ recursive?: boolean, operationId?: any }} */ { recursive = false, operationId } = {}) {
+    async rm(path, { recursive = false, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot delete drive root /')
       const res = await writeDrive(target, {
@@ -706,7 +1031,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     },
 
     /** Move or rename a file or directory. */
-    async mv(from, to, /** @type {{ operationId?: any }} */ { operationId } = {}) {
+    async mv(from, to, { operationId } = {}) {
       const src = normalizeDrivePath(from)
       const dst = normalizeDrivePath(to)
       const res = await writeDrive(target, {
@@ -720,8 +1045,10 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     /** List direct children of a directory. */
     async list(dir = '/') {
       const p = normalizeDrivePath(dir)
-      const res = await target.query(drive, { query: 'readdir', arguments: { path: p } })
-      const entries = Array.isArray(res?.entries) ? res.entries : Array.isArray(res) ? res : []
+      const res = /** @type {ReaddirAnswer} */ (await target.query(drive, { query: 'readdir', arguments: { path: p } }))
+      /** @typedef {(string | { name?: string, path?: string, kind?: string, size?: number })[]} Listing */
+      /** @typedef {Listing | { entries?: Listing } | null | undefined} ReaddirAnswer */
+      const entries = !Array.isArray(res) && Array.isArray(res?.entries) ? res.entries : Array.isArray(res) ? res : []
       return entries.map(e => (typeof e === 'string'
         ? { name: e, path: p === '/' ? `/${e}` : `${p}/${e}` }
         : { name: e.name ?? e.path?.split('/').pop(), path: e.path ?? (p === '/' ? `/${e.name}` : `${p}/${e.name}`), kind: e.kind ?? null, size: e.size ?? null }))
@@ -731,6 +1058,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     async tree(prefix = '/') {
       const p = normalizeDrivePath(prefix)
       const all = await snapshotVfsEntries(target, drive)
+      /** @type {SandboxEntry[]} */
       const out = []
       for (const [path, info] of all) {
         if (p === '/' || path === p || path.startsWith(p + '/')) out.push({ path, ...info })
@@ -742,12 +1070,13 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
      * Fast regex code search over the drive using `rg` (ephemeral, zero log writes).
      * Returns `{ ok, matches: [{ path, line, text }], raw, exitCode }`.
      */
-    async search(pattern, /** @type {{ path?: string, glob?: any, ignoreCase?: boolean, maxResults?: number }} */ { path = '/mnt', glob = null, ignoreCase = false, maxResults = 200 } = {}) {
+    async search(pattern, { path = '/mnt', glob = null, ignoreCase = false, maxResults = 200 } = {}) {
       const argv = ['rg', '-n']
       if (ignoreCase) argv.push('-i')
       if (glob) argv.push('-g', String(glob))
       argv.push(String(pattern), toGuestPath(path))
       const run = await exec(argv, { ephemeral: 'always' })
+      /** @type {{ path: string | null, line: number | null, text: string }[]} */
       const matches = []
       for (const line of run.stdout.split('\n')) {
         if (!line) continue
@@ -762,9 +1091,10 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     /**
      * Find files under `path` by extension or name substring using the drive index (zero Wasm cost).
      */
-    async find(/** @type {{ path?: string, ext?: any, name?: any, kind?: any, maxResults?: number }} */ { path = '/', ext = null, name = null, kind = null, maxResults = 500 } = {}) {
+    async find({ path = '/', ext = null, name = null, kind = null, maxResults = 500 } = {}) {
       const entries = await fsApi.tree(path)
       const suffix = ext ? (ext.startsWith('.') ? ext : '.' + ext) : null
+      /** @type {SandboxEntry[]} */
       const out = []
       for (const entry of entries) {
         if (kind && entry.kind !== kind) continue
@@ -782,17 +1112,20 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * Single-call structured capability & environment introspection for coding agents.
    * Eliminates wasted exploration turns probing installed commands, runtimes and topics.
    */
-  async function topicBound(t) {
+  async function topicBound(/** @type {string} */ t) {
     const bindings = rootApp?.session?.authority?.latest?.()?.registers?.bindings ?? null
     if (bindings !== null) return bindings.has(t)
     const state = await queryOptionalTopic(target, t, null)
     return state !== null && state !== undefined
   }
 
+  /** @returns {Promise<RepoMap>} */
   async function buildRepoMap({ maxFiles = 60 } = {}) {
     const entries = await fsApi.tree('/')
     const files = entries.filter(e => e.kind === 'file' && !e.path.startsWith('/.git/') && !e.path.includes('/.git/') && !e.path.includes('/node_modules/') && !e.path.startsWith('/shared/.'))
+    /** @type {Record<string, number>} */
     const languages = {}
+    /** @type {string[]} */
     const testFiles = []
     for (const f of files) {
       const base = f.path.split('/').pop() ?? ''
@@ -803,11 +1136,13 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         testFiles.push(f.path)
       }
     }
+    /** @type {Record<string, string>} */
     let scripts = {}
     const pkgText = await fsApi.read('/package.json')
     if (pkgText) {
       try { const parsed = JSON.parse(pkgText); if (parsed?.scripts && typeof parsed.scripts === 'object') scripts = parsed.scripts } catch (error) { recordError(error, 'Parsing package.json') }
     }
+    /** @type {string[]} */
     const makeTargets = []
     const makeText = await fsApi.read('/Makefile')
     if (makeText) {
@@ -837,17 +1172,21 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
   }
 
   if (timings) {
-    for (const key of Object.keys(fsApi)) fsApi[key] = timed('fs.' + key, fsApi[key])
+    const methods = /** @type {Record<string, Function>} */ (/** @type {unknown} */ (fsApi))
+    for (const key of Object.keys(methods)) methods[key] = timed('fs.' + key, methods[key])
   }
 
   const inspect = timed('inspect', inspectSandbox)
+  /** @returns {Promise<SandboxInfo>} */
   async function inspectSandbox({ repoMap = true, maxFiles = 60 } = {}) {
-    const [desc, envState, jobs, image] = await Promise.all([
+    /** @typedef {{ builtins?: string[], runtime?: string } | null | undefined} Described */
+    /** @typedef {{ packages?: Record<string, { ref: CasRef, description?: string }>, envRevision?: number, policy?: object } | null | undefined} Environment */
+    const [desc, envState, jobs, image] = /** @type {[Described, Environment, unknown, unknown]} */ (await Promise.all([
       target.query(topic, { query: 'describe' }),
       target.query(topic, { query: 'environment' }),
       target.query(topic, { query: 'jobs' }),
       target.query(topic, { query: 'image' }),
-    ])
+    ]))
     const installed = Object.entries(envState?.packages ?? {}).map(([pkgName, info]) => ({
       name: pkgName,
       ref: info.ref,
@@ -887,14 +1226,14 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
   }
 
   /** Run a CAS-native `git` command safely via argv (no shell escaping). */
-  async function git(args, opts = {}) {
+  async function git(/** @type {string | string[]} */ args, /** @type {SandboxExecOptions} */ opts = {}) {
     const list = Array.isArray(args) ? args : String(args).trim().split(/\s+/u).filter(Boolean)
     const writes = opts.writes ?? (list[0] === 'push' ? [sourceTopic] : [])
     return exec(['git', ...list], { ...opts, writes })
   }
 
   /** Execute a read-only SQL query against the bound `db` topic, or stage a write when `write: true`. */
-  async function sql(statement, params = [], /** @type {{ write?: boolean, operationId?: any }} */ { write = false, operationId } = {}) {
+  async function sql(/** @type {string} */ statement, /** @type {unknown[]} */ params = [], /** @type {{ write?: boolean, operationId?: string }} */ { write = false, operationId } = {}) {
     if (!await topicBound(dbTopic)) throw sandboxError('SANDBOX_SQL_UNBOUND', `SQL topic ${dbTopic} is not bound`)
     if (!write) {
       return target.query(dbTopic, { query: 'sql', arguments: { sql: statement, params } })
@@ -912,8 +1251,10 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * Pass `shared: true` to create a collaborative P2P sub-log branch others can join and review,
    * or `at: { factId }` to fork from an earlier historical moment.
    */
-  async function fork(opts = {}) {
-    const handle = await forkComputer(target, {
+  /** @returns {Promise<ForkedSandbox>} */
+  async function fork(/** @type {SandboxForkOptions} */ opts = {}) {
+    // forkComputer checks that what it is given can branch
+    const handle = await forkComputer(/** @type {Session} */ (target), {
       domain,
       osName: name,
       drive,
@@ -922,7 +1263,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       follow: opts.follow ?? true,
       at: opts.at ?? null,
     })
-    return buildSandbox(handle.branch, {
+    return /** @type {ForkedSandbox} */ (buildSandbox(handle.branch, {
       rootApp,
       name,
       domain,
@@ -935,7 +1276,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       isFork: true,
       forkHandle: handle,
       recentErrors, timings,
-    })
+    }))
   }
 
   /**
@@ -943,8 +1284,13 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * the exact VFS + process diff, and returns `{ result, diff, publish, discard }`.
    * Automatically discards the fork if `fn` throws so no speculative branch leaks.
    */
+  /**
+   * @template T
+   * @param {(fork: ForkedSandbox) => T | Promise<T>} fn
+   * @param {SandboxForkOptions} [opts]
+   * @returns {Promise<Speculation<T>>}
+   */
   async function trySpeculative(fn, opts = {}) {
-    /** @type {any} the forked sandbox, which has `diff`, `publish` and `discard` */
     const child = await fork(opts)
     try {
       const result = await fn(child)
@@ -953,7 +1299,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         result,
         diff,
         fork: child,
-        publish: publishOpts => child.publish(publishOpts),
+        publish: (/** @type {PublishForkOptions} */ publishOpts) => child.publish(publishOpts),
         discard: () => child.discard(),
       }
     } catch (error) {
@@ -967,8 +1313,15 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * with a structured diff and unified patch text. Call `saveProposal()` to write the reviewable
    * JSON artifact to `/shared/proposals/`, `publish()` to merge atomically, or `discard()`.
    */
-  async function propose(fn, /** @type {{ title?: string, author?: any, [key: string]: any }} */ { title = 'Agent proposal', author = null, ...forkOpts } = {}) {
+  /**
+   * @template T
+   * @param {(fork: ForkedSandbox) => T | Promise<T>} fn
+   * @param {ProposeOptions} [options]
+   * @returns {Promise<Proposal<T>>}
+   */
+  async function propose(fn, { title = 'Agent proposal', author = null, ...forkOpts } = {}) {
     const spec = await trySpeculative(fn, forkOpts)
+    /** @type {string[]} */
     const patches = []
     const vfsDiff = spec.diff?.vfs ?? {}
     const entries = [
@@ -994,9 +1347,9 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       diff: spec.diff,
       patch,
       fork: spec.fork,
-      publish: publishOpts => spec.publish(publishOpts),
+      publish: (/** @type {PublishForkOptions} */ publishOpts) => spec.publish(publishOpts),
       discard: () => spec.discard(),
-      async saveProposal(path = `/shared/proposals/proposal-${id}.json`, /** @type {{ operationId?: any }} */ { operationId } = {}) {
+      async saveProposal(path = `/shared/proposals/proposal-${id}.json`, /** @type {{ operationId?: string }} */ { operationId } = {}) {
         const record = {
           format: 'chronolog-proposal/v1',
           id,
@@ -1015,8 +1368,8 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * Auto-detect project verifiers (npm test, node --test, pytest, make test) or run caller-provided
    * `checks`, returning structured pass/fail status, failed test names, and file:line diagnostics.
    */
-  async function verify(/** @type {{ cwd?: any, checks?: any }} */ { cwd: dir = cwd, checks = null } = {}) {
-    /** @type {any[] | null} */
+  async function verify(/** @type {{ cwd?: string, checks?: SandboxCheck[] | null }} */ { cwd: dir = cwd, checks = null } = {}) {
+    /** @type {SandboxCheck[] | null} */
     let plan = Array.isArray(checks) && checks.length > 0 ? checks : null
     if (!plan) {
       plan = []
@@ -1026,6 +1379,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       if (map.testFiles.some(f => f.endsWith('.py'))) plan.push({ name: 'pytest', cmd: 'pytest' })
       if (map.makeTargets.includes('test')) plan.push({ name: 'make-test', cmd: 'make test' })
     }
+    /** @type {CheckResult[]} */
     const results = []
     for (const item of plan) {
       const cmd = typeof item === 'string' ? item : item.cmd
@@ -1049,6 +1403,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
   }
 
   // Named O(1) VFS checkpoints & atomic rollback (never pollutes Git history)
+  /** @type {Map<string, { label: string, createdAt: number, files: Map<string, { bytes: Uint8Array, size: number, version: number | undefined }> }>} */
   const savedCheckpoints = new Map()
   async function checkpoint(label = `cp-${savedCheckpoints.size + 1}`) {
     if (typeof label !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/u.test(label)) {
@@ -1059,7 +1414,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     for (const [p, info] of entries) {
       if (info.kind !== 'file' || p.startsWith('/shared/.')) continue
       const bytes = await fsApi.readBytes(p)
-      if (bytes !== null) files.set(p, { bytes, size: bytes.byteLength, version: info.version })
+      if (bytes !== null) files.set(p, { bytes, size: bytes.byteLength, version: /** @type {{ version?: number }} */ (info).version })
     }
     const record = { label, createdAt: Date.now(), files }
     savedCheckpoints.set(label, record)
@@ -1070,16 +1425,20 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     return [...savedCheckpoints.values()].map(c => ({ label: c.label, files: c.files.size, createdAt: c.createdAt }))
   }
 
-  async function diffSince(label) {
+  async function diffSince(/** @type {string} */ label) {
     const cp = savedCheckpoints.get(label)
     if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)
     const entries = await snapshotVfsEntries(target, drive)
+    /** @type {Map<string, SandboxStat>} */
     const liveFiles = new Map()
     for (const [p, info] of entries) {
       if (info.kind === 'file' && !p.startsWith('/shared/.')) liveFiles.set(p, info)
     }
+    /** @type {string[]} */
     const added = []
+    /** @type {string[]} */
     const modified = []
+    /** @type {string[]} */
     const deleted = []
     for (const [p, info] of liveFiles) {
       const prev = cp.files.get(p)
@@ -1095,14 +1454,15 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     return { label, added: added.sort(), modified: modified.sort(), deleted: deleted.sort() }
   }
 
-  async function rewind(label, /** @type {{ operationId?: any }} */ { operationId } = {}) {
+  async function rewind(/** @type {string} */ label, /** @type {{ operationId?: string }} */ { operationId } = {}) {
     const cp = savedCheckpoints.get(label)
     if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)
     const delta = await diffSince(label)
+    /** @type {LogTopicUpdate[]} */
     const updates = []
     const ensuredDirs = new Set()
     for (const p of [...delta.modified, ...delta.deleted]) {
-      const prev = cp.files.get(p)
+      const prev = /** @type {{ bytes: Uint8Array }} */ (cp.files.get(p)) // diffSince names only checkpoint files here
       const parent = parentDir(p)
       if (parent !== '/' && !ensuredDirs.has(parent)) {
         ensuredDirs.add(parent)
@@ -1122,13 +1482,12 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * Parallel hypothesis racing: evaluate multiple candidate patches/commands/functions concurrently
    * in isolated O(1) forks, compare diffs + outcomes, and optionally publish the first passing winner.
    */
-  async function tryAll(candidates, { publishWinner = false } = {}) {
+  async function tryAll(/** @type {Candidate[]} */ candidates, { publishWinner = false } = {}) {
     if (!Array.isArray(candidates) || candidates.length === 0) {
       throw sandboxError('SANDBOX_INVALID_CANDIDATES', 'tryAll requires a non-empty candidates array')
     }
     const runs = await Promise.all(candidates.map(async (cand, idx) => {
       const cname = cand.name ?? `candidate-${idx + 1}`
-      /** @type {any} */
       const child = await fork()
       try {
         let result
@@ -1141,18 +1500,19 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
             : { ok: true, exitCode: 0, stdout: '', stderr: '' }
         }
         const diff = await child.diff()
-        const ok = typeof result?.ok === 'boolean' ? result.ok : result?.exitCode === 0
+        const answer = /** @type {{ ok?: unknown, exitCode?: unknown } | null | undefined} */ (result)
+        const ok = typeof answer?.ok === 'boolean' ? answer.ok : answer?.exitCode === 0
         return { name: cname, ok, result, diff, child, error: null }
       } catch (err) {
         await child.discard().catch(error => recordError(error, 'Discarding speculative sandbox'))
-        return { name: cname, ok: false, result: null, diff: null, child: null, error: err?.message ?? String(err) }
+        return { name: cname, ok: false, result: null, diff: null, child: null, error: /** @type {Error | null} */ (err)?.message ?? String(err) }
       }
     }))
     const winner = runs.find(r => r.ok && r.child) ?? null
     let published = false
     try {
       if (publishWinner && winner) {
-        await winner.child.publish()
+        await /** @type {ForkedSandbox} */ (winner.child).publish() // a winner has its fork
         published = true
       }
     } finally {
@@ -1169,14 +1529,15 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
   /**
    * Stateful shell session that persists `cwd` and exported `env` deterministically across turns.
    */
-  function shell(/** @type {{ cwd?: any, env?: Record<string, any> }} */ { cwd: initialCwd = cwd, env: initialEnv = {} } = {}) {
+  function shell(/** @type {{ cwd?: string, env?: Record<string, string> }} */ { cwd: initialCwd = cwd, env: initialEnv = {} } = {}) {
     let curCwd = initialCwd
+    /** @type {Record<string, string>} */
     let curEnv = { ...initialEnv }
     return {
       get cwd() { return curCwd },
       get env() { return { ...curEnv } },
       reset() { curCwd = initialCwd; curEnv = { ...initialEnv } },
-      async exec(cmd, opts = {}) {
+      async exec(/** @type {string} */ cmd, /** @type {SandboxExecOptions} */ opts = {}) {
         const marker = `__CL_ST_${globalThis.crypto.randomUUID().replace(/-/gu, '')}__`
         const wrapped = `${String(cmd)}\n__cl_rc=$?\nprintf '\\n${marker}\\n%s\\n' "$PWD"\nenv\nexit $__cl_rc`
         const r = await exec(wrapped, { ...opts, cwd: opts.cwd ?? curCwd, env: { ...curEnv, ...(opts.env ?? {}) } })
@@ -1186,6 +1547,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           cleanStdout = r.stdout.slice(0, idx)
           const tail = r.stdout.slice(idx + marker.length + 2).split('\n')
           if (tail[0] && tail[0].startsWith('/')) curCwd = tail[0].trim()
+          /** @type {Record<string, string>} */
           const nextEnv = {}
           for (const line of tail.slice(1)) {
             const eq = line.indexOf('=')
@@ -1205,6 +1567,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * Multi-agent advisory edit leases persisted on the shared drive under `/shared/.leases/`.
    * Surfaces overlapping active claims so parallel agents do not silently clobber each other.
    */
+  /** @type {SandboxLeases} */
   const leases = {
     async list({ includeExpired = false, now = Date.now() } = {}) {
       const entries = await fsApi.tree('/shared/.leases')
@@ -1222,7 +1585,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       }
       return out.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
     },
-    async checkConflicts(paths, /** @type {{ agent?: any, now?: any }} */ { agent = null, now = Date.now() } = {}) {
+    async checkConflicts(paths, { agent = null, now = Date.now() } = {}) {
       const want = new Set((Array.isArray(paths) ? paths : [paths]).map(normalizeDrivePath))
       const active = await leases.list({ includeExpired: false, now })
       const conflicts = []
@@ -1233,7 +1596,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       }
       return conflicts
     },
-    async claim(paths, /** @type {{ agent?: string, ttlMs?: number, intent?: any, force?: boolean, operationId?: any }} */ { agent = 'agent', ttlMs = 300_000, intent = null, force = false, operationId } = {}) {
+    async claim(paths, { agent = 'agent', ttlMs = 300_000, intent = null, force = false, operationId } = {}) {
       const norm = [...new Set((Array.isArray(paths) ? paths : [paths]).map(normalizeDrivePath))].sort()
       if (norm.length === 0) throw sandboxError('SANDBOX_INVALID_PATH', 'At least one path is required to claim a lease')
       const now = Date.now()
@@ -1242,11 +1605,11 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         throw sandboxError('SANDBOX_LEASE_CONFLICT', `Path lease conflict with ${conflicts[0].agent} on ${conflicts[0].paths.join(', ')}`, { conflicts })
       }
       const id = globalThis.crypto.randomUUID().slice(0, 12)
-      const record = { format: 'chronolog-lease/v1', id, agent, paths: norm, intent, createdAt: now, expiresAt: now + ttlMs }
+      const record = { format: /** @type {const} */ ('chronolog-lease/v1'), id, agent, paths: norm, intent, createdAt: now, expiresAt: now + ttlMs }
       await fsApi.write(`/shared/.leases/${id}.json`, JSON.stringify(record, null, 2) + '\n', { operationId })
       return record
     },
-    async release(leaseId, /** @type {{ operationId?: any }} */ { operationId } = {}) {
+    async release(leaseId, { operationId } = {}) {
       const p = `/shared/.leases/${String(leaseId).replace(/[^A-Za-z0-9_-]/gu, '')}.json`
       if (!(await fsApi.exists(p))) return { released: false, id: leaseId }
       await fsApi.rm(p, { operationId })
@@ -1259,7 +1622,14 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * the same fork, and packages diff + unified patch + verification receipt + previewUrl into
    * one `chronolog-pr-bundle/v1` record.
    */
-  async function proposeBundle(fn, /** @type {{ title?: string, author?: any, verifyCmd?: any, previewUrl?: any, [key: string]: any }} */ { title = 'Agent PR bundle', author = null, verifyCmd = null, previewUrl = null, ...forkOpts } = {}) {
+  /**
+   * @template T
+   * @param {(fork: ForkedSandbox) => T | Promise<T>} fn
+   * @param {ProposeOptions & { verifyCmd?: string | null, previewUrl?: string | null }} [options]
+   * @returns {Promise<ProposalBundle<T>>}
+   */
+  async function proposeBundle(fn, { title = 'Agent PR bundle', author = null, verifyCmd = null, previewUrl = null, ...forkOpts } = {}) {
+    /** @type {VerifiedRun | null} */
     let verified = null
     const prop = await propose(async f => {
       const res = await fn(f)
@@ -1274,7 +1644,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       ...prop,
       verified,
       previewUrl,
-      async saveBundle(path = `/shared/proposals/bundle-${prop.id}.json`, /** @type {{ operationId?: any }} */ { operationId } = {}) {
+      async saveBundle(path = `/shared/proposals/bundle-${prop.id}.json`, /** @type {{ operationId?: string }} */ { operationId } = {}) {
         const record = {
           format: 'chronolog-pr-bundle/v1',
           id: prop.id,
@@ -1296,12 +1666,13 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * MCP servers or LLM function-calling agent harnesses (OpenAI / Anthropic / Gemini tool schemas).
    */
   function agentTools() {
+    /** @type {AgentTool[]} */
     const tools = [
       {
         name: 'sandbox_operation',
         description: 'Inspect a live session write by its original operation ID before retrying. Null means this device has no record yet.',
         inputSchema: { type: 'object', properties: { operationId: { type: 'string', minLength: 1 } }, required: ['operationId'], additionalProperties: false },
-        execute: (/** @type {{ operationId?: any }} */ { operationId }) => operation(operationId),
+        execute: (/** @type {{ operationId: string }} */ { operationId }) => operation(operationId),
       },
       {
         name: 'sandbox_diagnostics',
@@ -1329,7 +1700,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['cmd'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ cmd?: any, cwd?: any, stdin?: any, operationId?: any }} */ { cmd, cwd: dir, stdin, operationId }) => exec(cmd, { maxOutputLines: 120, ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ cmd: string, cwd?: string, stdin?: string, operationId?: string }} */ { cmd, cwd: dir, stdin, operationId }) => exec(cmd, { maxOutputLines: 120, ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_read_file',
@@ -1340,7 +1711,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['path'],
           additionalProperties: false,
         },
-        execute: async (/** @type {{ path?: any }} */ { path }) => ({ path: normalizeDrivePath(path), content: await fsApi.read(path) }),
+        execute: async (/** @type {{ path: string }} */ { path }) => ({ path: normalizeDrivePath(path), content: await fsApi.read(path) }),
       },
       {
         name: 'sandbox_write_file',
@@ -1355,7 +1726,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['path', 'content'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ path?: any, content?: any, operationId?: any }} */ { path, content, operationId }) => fsApi.write(path, content, { ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ path: string, content: string, operationId?: string }} */ { path, content, operationId }) => fsApi.write(path, content, { ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_edit_file',
@@ -1372,7 +1743,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['path', 'oldText', 'newText'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ path?: any, oldText?: any, newText?: any, replaceAll?: any, operationId?: any }} */ { path, oldText, newText, replaceAll, operationId }) => fsApi.edit(path, { oldText, newText, replaceAll, ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ path: string, oldText: string, newText: string, replaceAll?: boolean, operationId?: string }} */ { path, oldText, newText, replaceAll, operationId }) => fsApi.edit(path, { oldText, newText, replaceAll, ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_list_files',
@@ -1385,7 +1756,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           },
           additionalProperties: false,
         },
-        execute: (/** @type {{ path?: string, ext?: any }} */ { path = '/', ext = null } = {}) => fsApi.find({ path, ext }),
+        execute: (/** @type {{ path?: string, ext?: string | null }} */ { path = '/', ext = null } = {}) => fsApi.find({ path, ext }),
       },
       {
         name: 'sandbox_search_code',
@@ -1401,7 +1772,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['pattern'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ pattern?: any, path?: any, glob?: any, ignoreCase?: any }} */ { pattern, path, glob, ignoreCase }) => fsApi.search(pattern, { ...(path ? { path } : {}), ...(glob ? { glob } : {}), ignoreCase: ignoreCase === true }),
+        execute: (/** @type {{ pattern: string, path?: string, glob?: string, ignoreCase?: boolean }} */ { pattern, path, glob, ignoreCase }) => fsApi.search(pattern, { ...(path ? { path } : {}), ...(glob ? { glob } : {}), ignoreCase: ignoreCase === true }),
       },
       {
         name: 'sandbox_apply_patch',
@@ -1415,7 +1786,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['patch'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ patch?: any, operationId?: any }} */ { patch, operationId }) => fsApi.applyPatch(patch, { ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ patch: string, operationId?: string }} */ { patch, operationId }) => fsApi.applyPatch(patch, { ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_symbols',
@@ -1426,7 +1797,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['path'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ path?: any }} */ { path }) => fsApi.symbols(path),
+        execute: (/** @type {{ path: string }} */ { path }) => fsApi.symbols(path),
       },
       {
         name: 'sandbox_propose',
@@ -1442,7 +1813,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['title'],
           additionalProperties: false,
         },
-        execute: async (/** @type {{ title?: any, cmd?: any, patch?: any, savePath?: any }} */ { title, cmd, patch, savePath }) => {
+        execute: async (/** @type {{ title: string, cmd?: string, patch?: string, savePath?: string }} */ { title, cmd, patch, savePath }) => {
           const prop = await propose(async f => {
             if (typeof patch === 'string' && patch.trim()) await f.fs.applyPatch(patch)
             return typeof cmd === 'string' && cmd.trim() ? f.exec(cmd) : { ok: true, exitCode: 0, stdout: '', stderr: '' }
@@ -1467,7 +1838,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['cmd'],
           additionalProperties: false,
         },
-        execute: async (/** @type {{ cmd?: any, publishOnPass?: boolean }} */ { cmd, publishOnPass = false }) => {
+        execute: async (/** @type {{ cmd: string, publishOnPass?: boolean }} */ { cmd, publishOnPass = false }) => {
           const spec = await trySpeculative(f => f.exec(cmd))
           let published = false
           if (publishOnPass && spec.result.ok) {
@@ -1490,19 +1861,19 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           },
           additionalProperties: false,
         },
-        execute: (/** @type {{ cwd?: any, checks?: any }} */ { cwd: dir, checks } = {}) => verify({ ...(dir ? { cwd: dir } : {}), ...(checks ? { checks } : {}) }),
+        execute: (/** @type {{ cwd?: string, checks?: SandboxCheck[] }} */ { cwd: dir, checks } = {}) => verify({ ...(dir ? { cwd: dir } : {}), ...(checks ? { checks } : {}) }),
       },
       {
         name: 'sandbox_checkpoint',
         description: 'Create a named O(1) VFS checkpoint before a refactor (zero Git history pollution).',
         inputSchema: { type: 'object', properties: { label: { type: 'string' } }, additionalProperties: false },
-        execute: (/** @type {{ label?: any }} */ { label } = {}) => checkpoint(label),
+        execute: (/** @type {{ label?: string }} */ { label } = {}) => checkpoint(label),
       },
       {
         name: 'sandbox_rewind',
         description: 'Atomically rewind the drive to a previously saved named checkpoint.',
         inputSchema: { type: 'object', properties: { label: { type: 'string' } }, required: ['label'], additionalProperties: false },
-        execute: (/** @type {{ label?: any }} */ { label }) => rewind(label),
+        execute: (/** @type {{ label: string }} */ { label }) => rewind(label),
       },
       {
         name: 'sandbox_try_all',
@@ -1516,7 +1887,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['candidates'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ candidates?: any, publishWinner?: boolean }} */ { candidates, publishWinner = false }) => tryAll(candidates, { publishWinner }),
+        execute: (/** @type {{ candidates: Candidate[], publishWinner?: boolean }} */ { candidates, publishWinner = false }) => tryAll(candidates, { publishWinner }),
       },
       {
         name: 'sandbox_lease_claim',
@@ -1532,13 +1903,13 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           required: ['paths'],
           additionalProperties: false,
         },
-        execute: (/** @type {{ paths?: any, agent?: any, intent?: any, ttlMs?: any }} */ { paths, agent, intent, ttlMs }) => leases.claim(paths, { agent, intent, ttlMs }),
+        execute: (/** @type {{ paths: string[], agent?: string, intent?: string, ttlMs?: number }} */ { paths, agent, intent, ttlMs }) => leases.claim(paths, { agent, intent, ttlMs }),
       },
       {
         name: 'sandbox_lease_release',
         description: 'Release an advisory edit lease by ID.',
         inputSchema: { type: 'object', properties: { leaseId: { type: 'string' } }, required: ['leaseId'], additionalProperties: false },
-        execute: (/** @type {{ leaseId?: any }} */ { leaseId }) => leases.release(leaseId),
+        execute: (/** @type {{ leaseId: string }} */ { leaseId }) => leases.release(leaseId),
       },
       {
         name: 'sandbox_lease_list',
@@ -1549,7 +1920,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     ]
     return tools.map(tool => tool.name === 'sandbox_diagnostics' ? tool : {
       ...tool,
-      async execute(input) {
+      async execute(/** @type {unknown} */ input) {
         try { return await tool.execute(input) }
         catch (error) {
           recordError(error, tool.name)
@@ -1568,7 +1939,8 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * long-running multi-quantum cell (`maxQuanta > 1` + `continueRun()`), or inspect outputs
    * lazily without executing (`outputs()`).
    */
-  function kernel(/** @type {{ pid?: any, named?: any, window?: string, descriptorRef?: any, procsTopic?: string, cellFuel?: any, env?: any, permissions?: Record<string, any>, simulate?: any, transport?: any, attest?: boolean, maxQuanta?: number, templatePid?: any, useTemplate?: string, autoSeedTemplate?: boolean }} */ {
+  /** @returns {SandboxKernel} */
+  function kernel(/** @type {SandboxKernelOptions} */ {
     pid: initialPid = null,
     named: initialNamed = null,
     window: win = 'sandbox',
@@ -1588,10 +1960,12 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, attest, simulate, drive })
     const transport = timings ? {
       get: timed('kernel.read', base.get.bind(base)),
-      apply: timed('kernel.apply', (...args) => base.apply(...args)),
+      apply: timed('kernel.apply', /** @type {KernelTransport['apply']} */ ((...args) => base.apply(...args))),
       ...(base.settled && { settled: timed('kernel.settled', base.settled.bind(base)) }),
     } : base
+    /** @type {KernelName | null} */
     let current = initialNamed ?? null
+    /** @type {string | null} */
     let attachedPid = initialNamed?.pid ?? initialPid ?? null
     let cellCounter = 0
 
@@ -1619,7 +1993,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       })
     }
 
-    async function resolveNamed(explicitNamed = null) {
+    async function resolveNamed(/** @type {KernelName | null} */ explicitNamed = null) {
       if (explicitNamed) return explicitNamed
       if (current) {
         const live = await transport.get(current.pid)
@@ -1631,7 +2005,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       if (attachedPid) {
         const live = await transport.get(attachedPid)
         if (live && live.status !== 'exited' && live.status !== 'killed') {
-          return { ...kernelBasis(live, attachedPid), window: win }
+          return /** @type {KernelName} */ ({ ...kernelBasis(live, attachedPid), window: win })
         }
       }
       return null
@@ -1640,7 +2014,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     return {
       get pid() { return current?.pid ?? attachedPid },
       get named() { return current },
-      async state({ deviceKey = rootApp?.session?.publicKeyHex ?? null } = {}) {
+      async state({ deviceKey = rootApp?.publicKeyHex ?? null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) return null
         const proc = await transport.get(pid)
@@ -1658,7 +2032,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         const proc = await transport.get(pid)
         return kernelOutputs(proc)
       },
-      async run(source, /** @type {{ cell?: string, intent?: string, named?: any, requestId?: any, signal?: any, onProgress?: any, maxQuanta?: any, yieldAfterFirst?: boolean }} */ { cell = `c${++cellCounter}`, intent = 'run', named = null, requestId, signal = null, onProgress = null, maxQuanta = defaultMaxQuanta, yieldAfterFirst = false } = {}) {
+      async run(source, { cell = `c${++cellCounter}`, intent = 'run', named = null, requestId, signal = null, onProgress = null, maxQuanta = defaultMaxQuanta, yieldAfterFirst = false } = {}) {
         const basis = await resolveNamed(named)
         const needsDescriptor = !basis?.pid
         const session = await makeSession(basis?.window ?? win, needsDescriptor)
@@ -1671,7 +2045,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         attachedPid = result.kernel.pid
         return result
       },
-      async stepOnce(/** @type {{ signal?: any }} */ { signal = null } = {}) {
+      async stepOnce({ signal = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to step.')
         const session = await makeSession(win, false)
@@ -1679,15 +2053,15 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         if (res.basis) current = { ...(current ?? {}), ...res.basis, window: current?.window ?? win }
         return res
       },
-      async continueRun(requestId, /** @type {{ cell?: string, maxQuanta?: number, signal?: any, onProgress?: any }} */ { cell = '', maxQuanta = 16, signal = null, onProgress = null } = {}) {
+      async continueRun(requestId, { cell = '', maxQuanta = 16, signal = null, onProgress = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to continue.')
         const session = await makeSession(win, false)
         const res = await session.continueRun({ pid, requestId, cell, maxQuanta, signal, onProgress })
-        current = { ...(current ?? {}), ...res.kernel, window: current?.window ?? win }
+        current = /** @type {KernelName} */ ({ ...(current ?? {}), ...res.kernel, window: current?.window ?? win })
         return res
       },
-      async fork(/** @type {{ window?: string, fromStep?: any, fromCheckpointRoot?: any }} */ { window: forkWindow = `${win}-fork-${globalThis.crypto.randomUUID().slice(0, 6)}`, fromStep = null, fromCheckpointRoot = null } = {}) {
+      async fork({ window: forkWindow = `${win}-fork-${globalThis.crypto.randomUUID().slice(0, 6)}`, fromStep = null, fromCheckpointRoot = null } = {}) {
         const basis = await resolveNamed()
         if (!basis?.pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No live kernel process to fork.')
         const from = {
@@ -1721,7 +2095,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         const session = await makeSession(win, true)
         return session.warmTemplate(pid)
       },
-      async coprocess(/** @type {{ signals?: any, peerId?: any, by?: string, maxQuanta?: number, leaseMs?: number, mode?: string, relayHandOffMs?: number, onStatus?: any, onError?: any }} */ { signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null, onError = null } = {}) {
+      async coprocess({ signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null, onError = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to coprocess.')
         const session = await makeSession(win, false)
@@ -1741,14 +2115,15 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * Pre-boots heavy resident programs (`python-kernel`, `python3`, `ipython`, `pi`, `sqlite3`, `js`)
    * once into write-protected clean templates so every subsequent launch O(1) CoW forks in one fact.
    */
-  function templates(/** @type {{ procsTopic?: string, maxTemplates?: any, transport?: any, attest?: boolean }} */ { procsTopic = 'procs', maxTemplates, transport: customTransport = null, attest = true } = {}) {
+  /** @returns {SandboxTemplates} */
+  function templates(/** @type {NonNullable<Parameters<Sandbox['templates']>[0]>} */ { procsTopic = 'procs', maxTemplates, transport: customTransport = null, attest = true } = {}) {
     const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic, domain, attest })
     const pool = createProcessTemplatePool({
       transport: tx,
       topic: procsTopic,
       ...(maxTemplates !== undefined ? { maxTemplates } : {}),
     })
-    /** @param {string} program @param {Record<string, any>} [overrides] @param {Record<string, any> | null} [jobs] */
+    /** @param {string} program @param {TemplateOverrides} [overrides] @param {Record<string, SandboxJob> | null} [jobs] */
     async function specFor(program, overrides = {}, jobs = null) {
       jobs ??= overrides.descriptorRef ? {} : await jobDescriptors()
       const jobKey = program === 'python-kernel' ? (jobs.python3 ? 'python3' : jobs.python ? 'python' : 'cpython') : program
@@ -1766,7 +2141,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
           cwd: overrides.cwd ?? '/mnt',
           tty: { cols: 80, rows: 24, raw: true },
           maxFuel: overrides.maxFuel ?? KERNEL_BUDGET.cellFuel,
-          readyCheck: proc => isCleanKernelTemplate(proc, descriptorRef),
+          readyCheck: (/** @type {import('./notebook-kernel.mjs').KernelProc} */ proc) => isCleanKernelTemplate(proc, descriptorRef),
           ...overrides,
         }
       }
@@ -1790,23 +2165,24 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       async warm(program = 'python-kernel', overrides = {}) {
         return pool.warm(await specFor(program, overrides), { signal: overrides.signal ?? null })
       },
-      async warmDefaults(/** @type {{ programs?: any, signal?: any }} */ { programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
+      async warmDefaults({ programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
         if (!programs.length) return []
         const jobs = await jobDescriptors()
-        /** @type {{ ok: boolean, program: string, code?: string, reason?: string, message?: string, [key: string]: any }[]} */
+        /** @type {WarmedProgram[]} */
         const results = []
         for (const program of programs) {
           try {
             const spec = await specFor(program, {}, jobs)
             results.push({ ok: true, program, ...(await pool.warm(spec, { signal })) })
-          } catch (error) {
-            if (signal?.aborted) throw error
-            results.push({ ok: false, program, code: error?.code ?? 'template:error', ...(error?.reason && { reason: error.reason }), message: error?.message ?? String(error) })
+          } catch (thrown) {
+            if (signal?.aborted) throw thrown
+            const error = /** @type {{ code?: string, reason?: string, message?: string } | null | undefined} */ (thrown)
+            results.push({ ok: false, program, code: error?.code ?? 'template:error', ...(error?.reason && { reason: error.reason }), message: error?.message ?? String(thrown) })
           }
         }
         return results
       },
-      async forkOrSpawn(programOrSpec, opts = {}) {
+      async forkOrSpawn(programOrSpec, opts = /** @type {TemplateOverrides & Parameters<TemplatePool['forkOrSpawn']>[1]} */ ({})) {
         const spec = typeof programOrSpec === 'string' ? await specFor(programOrSpec, opts) : programOrSpec
         return pool.forkOrSpawn(spec, opts)
       },
@@ -1822,7 +2198,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     ...(forkHandle ? {
       branch: forkHandle.branch,
       diff: () => forkHandle.diff(),
-      publish: opts => forkHandle.publish(opts),
+      publish: (/** @type {PublishForkOptions} */ opts) => forkHandle.publish(opts),
       discard: () => forkHandle.discard(),
     } : {}),
     exec,
@@ -1854,6 +2230,11 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
 /**
  * Open a high-level agentic P2P coding sandbox on an existing Chronolog `app` session.
  * Waits for `app.caughtUp()` by default so fresh or reopened devices never read stale state.
+ */
+/**
+ * @param {SandboxApp} app
+ * @param {SandboxOptions & { caughtUp?: boolean }} [opts]
+ * @returns {Promise<Sandbox>}
  */
 export async function openSandbox(app, opts = {}) {
   if (opts.caughtUp !== false && typeof app?.caughtUp === 'function') {

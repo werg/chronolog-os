@@ -24,11 +24,15 @@ const decode = base64 => Uint8Array.fromBase64 ? Uint8Array.fromBase64(base64)
 const number = n => n.toLocaleString('en-US')
 
 class Engine {
+  /** @type {Worker | null} */
   #worker = null
+  /** @type {((line: string) => void) | null} */
   #lines = null
+  /** @type {string[]} */
   #heard = []
   /** @type {Promise<unknown>} */
   #queue = Promise.resolve()
+  /** @type {Uint8Array | null} */
   #wasm = null
   #listen(pattern, ms) {
     return new Promise((resolve, reject) => {
@@ -48,12 +52,13 @@ class Engine {
     this.#wasm ??= decode(assets.wasm)
     const source = chess.engineWorkerSource(assets.glue)
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
-    try { this.#worker = new Worker(url) } finally { URL.revokeObjectURL(url) }
-    this.#worker.onmessage = (/** @type {{ data?: any }} */ { data }) => { if (typeof data === 'string') this.#lines?.(data) }
-    this.#worker.onerror = () => this.stop()
+    let worker
+    try { worker = this.#worker = new Worker(url) } finally { URL.revokeObjectURL(url) }
+    worker.onmessage = (/** @type {{ data?: any }} */ { data }) => { if (typeof data === 'string') this.#lines?.(data) }
+    worker.onerror = () => this.stop()
     const ready = this.#listen(/^uciok/, 20000)
-    this.#worker.postMessage(this.#wasm.slice())
-    this.#worker.postMessage('uci')
+    worker.postMessage(this.#wasm.slice())
+    worker.postMessage('uci')
     await ready
   }
   search(request) {
@@ -61,10 +66,10 @@ class Engine {
       await this.#start()
       const { setup, search } = chess.engineCommands(request)
       const ready = this.#listen(/^readyok/, 10000)
-      for (const command of setup) this.#worker.postMessage(command)
+      for (const command of setup) /** @type {Worker} */ (this.#worker).postMessage(command)
       await ready
       const done = this.#listen(/^bestmove/, 25000)
-      for (const command of search) this.#worker.postMessage(command)
+      for (const command of search) /** @type {Worker} */ (this.#worker).postMessage(command)
       // The move and the analysis it came with: depth, score and principal variation
       return chess.searchResult(await done)
     }
@@ -122,7 +127,7 @@ function local(action, { trigger = true } = {}) {
       chess.serializePgn(next)
     } else if (action.type === 'new') next = chess.newGame(action.opening, state)
   } catch (error) {
-    say(error.message)
+    say(/** @type {Error} */ (error).message)
     return false
   }
   if (savedRevision === revision) { base = state; pending = [] }
@@ -159,7 +164,7 @@ async function think({ auto = false } = {}) {
     played = local({ type: 'engine', uci: found.uci, nodes, hash: chess.ENGINE.hash, ...found.analysis }, { trigger: false })
     if (played) checks.set(chess.checkKey(chess.view(state).position, state.moves.at(-1)), { status: 'here' })
   } catch (error) {
-    if (token === generation) say(error.message)
+    if (token === generation) say(/** @type {Error} */ (error).message)
   } finally {
     if (token === generation) { thinking = false; render() }
   }
@@ -420,7 +425,7 @@ function renderSeats(node, watching) {
           : take ? `Play ${name}: only you move its pieces until you stop playing` : `Stop playing ${name}`,
         onClick: async () => {
           b.disabled = true
-          try { await globalThis.chronologDesktop?.seat(slot, take) } catch (error) { say(error.message) } finally { b.disabled = false }
+          try { await globalThis.chronologDesktop?.seat(slot, take) } catch (error) { say(/** @type {Error} */ (error).message) } finally { b.disabled = false }
         } })
       b.dataset.seat = String(slot)
       row.append(b)
@@ -446,8 +451,8 @@ async function verifyRecent() {
   const signer = [...new Set(todo.map(item => authors[item.index]).filter(Boolean))].join(' and ') || null
   verifyButton.disabled = true
   verifyProgress.hidden = false
-  /** @type {{ move: string, found: string, same: boolean } | null} */
-  let differs = null
+  /** @typedef {{ move: string, found: string, same: boolean }} Differs */
+  let differs = /** @type {Differs | null} */ (null)
   const run = await runVerify({
     onProgress: p => { verifyProgress.textContent = `Running the search again · ${(p.elapsedMs / 1000).toFixed(1)} s` },
     async verify() {
@@ -474,8 +479,8 @@ async function verifyRecent() {
   })
   verifyButton.disabled = false
   verifyProgress.textContent = run.outcome === 'overturned'
-    ? (differs.same ? `Not reproduced: the same search here plays ${differs.found} but with a different analysis than ${signer ?? 'its signer'} signed.`
-      : `Not reproduced: the same search here plays ${differs.found}, not ${differs.move}.`) + ' The game keeps the signed move; fork the window to continue from your own.'
+    ? (/** @type {Differs} */ (differs).same ? `Not reproduced: the same search here plays ${/** @type {Differs} */ (differs).found} but with a different analysis than ${signer ?? 'its signer'} signed.`
+      : `Not reproduced: the same search here plays ${/** @type {Differs} */ (differs).found}, not ${/** @type {Differs} */ (differs).move}.`) + ' The game keeps the signed move; fork the window to continue from your own.'
     : verifySummary(run, { signer })
   if (token === generation) render()
 }
@@ -530,7 +535,7 @@ globalThis.chronologDesktop?.register({
 
 function boardPicture(fen, size = 192) {
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size })
-  const ctx = canvas.getContext('2d'), cell = size / 8
+  const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')), cell = size / 8
   const glyphs = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
   const rows = fen.split(' ')[0].split('/')
   const flipped = orientation === COLOR.black
@@ -594,7 +599,7 @@ $('#pgn').onclick = () => download('chronolog-game.pgn', chess.serializePgn(stat
 $('#engine-source').onclick = () => download(assets.sourceName, decode(assets.source), 'application/gzip')
 $('#engine-network').onclick = () => {
   try { download(chess.ENGINE.network.name, chess.embeddedNetwork(decode(assets.wasm)), 'application/octet-stream') }
-  catch (error) { say(error.message) }
+  catch (error) { say(/** @type {Error} */ (error).message) }
 }
 $('#notices').textContent = assets.notices
 render()

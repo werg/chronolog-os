@@ -20,11 +20,15 @@ const SIGNAL_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }
 const owned = new Set()
 let removing = false
 
+/** @param {number} pid */
 const alive = pid => {
-  try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' }
+  try { process.kill(pid, 0); return true } catch (error) { return /** @type {NodeJS.ErrnoException} */ (error).code === 'EPERM' }
 }
 
-/** Removes the `<prefix><pid>-*` directories under `base` whose process has ended; returns their names. */
+/**
+ * Removes the `<prefix><pid>-*` directories under `base` whose process has ended; returns their names.
+ * @param {string} prefix
+ */
 export function sweepStale(prefix, { base = tmpdir(), isAlive = alive } = {}) {
   const swept = []
   for (const name of readdirSync(base)) {
@@ -41,7 +45,10 @@ const removeOwned = () => {
   owned.clear()
 }
 
-// One set of handlers for all of a process's directories, installed with the first
+/**
+ * One set of handlers for all of a process's directories, installed with the first.
+ * @param {string} dir
+ */
 function own(dir) {
   owned.add(dir)
   if (removing) return
@@ -58,6 +65,7 @@ function own(dir) {
  * `keep: true` (a run someone wants to inspect) it is `<prefix>XXXXXX` in the system's temporary
  * directory instead (outside any run's private TMPDIR), named for no process, so neither this
  * process, nor its run, nor a later sweep removes it.
+ * @param {string} prefix
  */
 export function ownedTempDir(prefix, { keep = false } = {}) {
   if (keep) return mkdtempSync(join(process.env.OUTER_TMPDIR ?? tmpdir(), prefix))
@@ -72,6 +80,7 @@ export function ownedTempDir(prefix, { keep = false } = {}) {
  * owned `<TMPDIR>/<prefix><pid>-XXXXXX`, returned. The system's temporary directory stays in
  * OUTER_TMPDIR (for `keep`), and Node's compile cache, which defaults to it and is meant to outlive
  * a run, stays there.
+ * @param {string} prefix
  */
 export function privateTmpdir(prefix) {
   const outer = process.env.OUTER_TMPDIR ?? tmpdir()

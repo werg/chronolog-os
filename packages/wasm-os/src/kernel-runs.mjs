@@ -15,11 +15,30 @@
 /** Runs kept per kernel process, oldest dropped first. */
 export const KERNEL_RUNS_KEPT = 128
 
+/** @typedef {import('./notebook-outputs.mjs').NotebookOutput} NotebookOutput */
+/**
+ * What the ledger keeps of one run.
+ * @typedef {object} KernelRun
+ * @property {string} id
+ * @property {string} cell
+ * @property {string} source digest
+ * @property {string} fact
+ * @property {string | null} operation
+ * @property {string} author
+ * @property {number | null} at
+ * @property {string} [reply] digest of the reply's outputs, once printed
+ * @property {number | null} [count]
+ * @property {'ok' | 'error'} [status]
+ */
+/** @typedef {(text: string) => string} Sha256Hex */
+
 const BINARY_IMAGES = ['image/png', 'image/jpeg', 'image/gif']
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-const multiline = value => Array.isArray(value) ? value.map(String).join('') : typeof value === 'string' ? value : ''
+const multiline = (/** @type {unknown} */ value) => Array.isArray(value) ? value.map(String).join('') : typeof value === 'string' ? value : ''
 
 /** JSON with sorted keys and no undefined members: one spelling for one value. */
+/** @param {unknown} value @returns {string} */
 export function canonicalText(value) {
   if (Array.isArray(value)) return '[' + value.map(item => item === undefined ? 'null' : canonicalText(item)).join(',') + ']'
   if (!record(value)) return JSON.stringify(value ?? null)
@@ -30,6 +49,7 @@ export function canonicalText(value) {
 // One output as the notebook document keeps it (ipynb-lens.mjs normalizeOutput): a reply and the
 // cell that shows it spell the same output the same way. A cell's stored plots are read back in
 // (notebook-outputs.mjs inlineOutputs) before it is compared.
+/** @param {unknown} output */
 function normalizedOutput(output) {
   if (!record(output)) return null
   const type = output.output_type
@@ -37,22 +57,24 @@ function normalizedOutput(output) {
   if (type === 'error') return { output_type: type, ename: String(output.ename ?? ''), evalue: String(output.evalue ?? ''),
     traceback: Array.isArray(output.traceback) ? output.traceback.map(String) : [] }
   if (type !== 'display_data' && type !== 'execute_result') return null
+  /** @type {Record<string, unknown>} */
   const data = {}
   for (const [mime, value] of Object.entries(record(output.data) ? output.data : {}))
     data[mime] = mime === 'application/json' || /\+json$/u.test(mime) ? value : multiline(value)
   // A stored plot's placeholder (notebook-outputs.mjs externalizeOutputs) is not part of the reply
   if (data['text/plain'] === 'Image') delete data['text/plain']
   // and a plot read back is base64 without line breaks
-  for (const mime of BINARY_IMAGES) if (typeof data[mime] === 'string') data[mime] = data[mime].replace(/\s/gu, '')
+  for (const mime of BINARY_IMAGES) if (typeof data[mime] === 'string') data[mime] = /** @type {string} */ (data[mime]).replace(/\s/gu, '')
   return { output_type: type, data, metadata: record(output.metadata) ? output.metadata : {},
     ...(type === 'execute_result' && { execution_count: Number.isSafeInteger(output.execution_count) ? output.execution_count : null }) }
 }
 
 /** The text whose sha256 is a reply's digest. */
-export const replyText = outputs => canonicalText((Array.isArray(outputs) ? outputs : []).map(normalizedOutput).filter(Boolean))
+export const replyText = (/** @type {unknown} */ outputs) => canonicalText((Array.isArray(outputs) ? outputs : []).map(normalizedOutput).filter(Boolean))
 
 // The JSON objects among `text`'s lines that start with `prefix` (a stdin request: none; a reply frame: the protocol mark).
-function lines(text, prefix = '') {
+function lines(/** @type {unknown} */ text, prefix = '') {
+  /** @type {Record<string, unknown>[]} */
   const out = []
   for (const line of String(text).split('\n')) {
     if (!line.startsWith(prefix + '{')) continue
@@ -66,22 +88,29 @@ function lines(text, prefix = '') {
 // notebook-kernel.mjs MARK: the kernel driver writes its frames after it; a cell's own prints are streams inside them
 const FRAME_MARK = '\x1echronolog-kernel/1 '
 
-const runId = id => typeof id === 'string' && id.length > 0 && id.length <= 128
-const cellId = cell => typeof cell === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(cell)
+const runId = (/** @type {unknown} */ id) => typeof id === 'string' && id.length > 0 && id.length <= 128
+const cellId = (/** @type {unknown} */ cell) => typeof cell === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(cell)
 
 /**
  * `proc` after `tx` with its ledger brought up to date (the same object when nothing changed).
  * `payload` is the proc-tree command (`deliver`, `step`, …) and `sha256(text)` a lowercase hex digest.
+ *
+ * @template {Partial<import('./shapes.mjs').ProcRecord>} P
+ * @param {P} proc
+ * @param {Partial<Pick<import('./shapes.mjs').ReducerTx, 'factId' | 'opId' | 'operationId' | 'author' | 'authorTimestampMs'>>} tx
+ * @param {{ action?: string, kind?: string, data?: unknown } | null | undefined} payload
+ * @param {Sha256Hex} sha256
+ * @returns {P}
  */
 export function noteKernelRuns(proc, tx, payload, sha256) {
   if (!record(proc)) return proc
-  let runs = Array.isArray(proc.kernelRuns) ? proc.kernelRuns : []
+  let runs = /** @type {KernelRun[]} */ (Array.isArray(proc.kernelRuns) ? proc.kernelRuns : [])
   let changed = false
   if (payload?.action === 'deliver' && payload.kind === 'stdin' && typeof payload.data === 'string') {
     for (const request of lines(payload.data)) {
       if (request.op !== 'execute' || !runId(request.id) || !cellId(request.cell) || typeof request.source !== 'string') continue
-      const run = { id: request.id, cell: request.cell, source: sha256(request.source), fact: tx.factId ?? tx.opId,
-        operation: tx.operationId ?? null, author: tx.author, at: tx.authorTimestampMs ?? null }
+      const run = { id: /** @type {string} */ (request.id), cell: /** @type {string} */ (request.cell), source: sha256(request.source),
+        fact: /** @type {string} */ (tx.factId ?? tx.opId), operation: tx.operationId ?? null, author: /** @type {string} */ (tx.author), at: tx.authorTimestampMs ?? null }
       runs = [...runs.filter(item => item.id !== request.id), run]
       changed = true
     }
@@ -92,14 +121,16 @@ export function noteKernelRuns(proc, tx, payload, sha256) {
       const at = runs.findIndex(run => run.id === frame.id && run.reply === undefined)
       if (at < 0) continue
       runs = runs.map((run, i) => i === at ? { ...run, reply: sha256(replyText(frame.outputs)),
-        count: Number.isSafeInteger(frame.execution_count) ? frame.execution_count : null, status: frame.status === 'ok' ? 'ok' : 'error' } : run)
+        count: Number.isSafeInteger(frame.execution_count) ? /** @type {number} */ (frame.execution_count) : null, status: /** @type {'ok' | 'error'} */ (frame.status === 'ok' ? 'ok' : 'error') } : run)
       changed = true
     }
   }
   return changed ? { ...proc, kernelRuns: runs.slice(-KERNEL_RUNS_KEPT) } : proc
 }
 
+/** @typedef {{ kernelRuns?: unknown } | null | undefined} LedgerHolder a process as the tree shows it */
+const ledger = (/** @type {LedgerHolder} */ proc) => /** @type {KernelRun[]} */ (Array.isArray(proc?.kernelRuns) ? proc.kernelRuns : [])
 /** The ledger entry of run `id` on `proc`, or null. */
-export const kernelRunOf = (proc, id) => (Array.isArray(proc?.kernelRuns) ? proc.kernelRuns : []).find(run => run.id === id) ?? null
+export const kernelRunOf = (/** @type {LedgerHolder} */ proc, /** @type {string} */ id) => ledger(proc).find(run => run.id === id) ?? null
 /** The newest run on `proc` whose reply is recorded, or null. */
-export const lastKernelRun = proc => (Array.isArray(proc?.kernelRuns) ? proc.kernelRuns : []).findLast(run => run.reply !== undefined) ?? null
+export const lastKernelRun = (/** @type {LedgerHolder} */ proc) => ledger(proc).findLast(run => run.reply !== undefined) ?? null

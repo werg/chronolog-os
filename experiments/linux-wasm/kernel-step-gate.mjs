@@ -16,6 +16,7 @@ import { readLinuxState } from './kernel-step-state.mjs'
 import { installLinuxStep } from './kernel-step.mjs'
 
 const { values } = parseArgs({ options: { work: { type: 'string' }, chronolog: { type: 'string' } } })
+assert.ok(values.work && values.chronolog, '--work and --chronolog are required')
 const work = resolve(values.work)
 const root = resolve(values.chronolog)
 const evidence = join(work, 'kernel-step-result.json')
@@ -95,9 +96,14 @@ try {
   assert.deepEqual(second.returns, [10, 14])
   const binaryPages = async ref => {
     const state = await cas.get(parseCasRef(ref), 'public')
+    assert.ok(state, `no checkpoint manifest ${ref}`)
     const leaves = []
     for (const [kind, , hash] of JSON.parse(new TextDecoder().decode(state.bytes)).parts) {
-      if (kind === 'binary') leaves.push(...(await blobDagIndex(cas, hash, 'public')).leaves)
+      if (kind === 'binary') {
+        const index = await blobDagIndex(cas, hash, 'public')
+        assert.ok(index, `no index of ${hash}`)
+        leaves.push(...index.leaves)
+      }
     }
     return leaves
   }

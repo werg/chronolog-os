@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore, MerklePageFile } from '@chronolog/records'
 import { REACTOR_WASM_PATH, ReactorMachine } from '../packages/riscv-core/ts/reactor.mjs'
+import { present } from './present.mjs'
 
 const pageSize = 65536
 const treePageSize = 4096
@@ -32,7 +33,7 @@ test('a resumed RAM read preserves prior stores, cycle count and page charges', 
   const cold = new ContentAddressedStore({ store })
   const loadExceptPage = async hash => {
     if (hash === page) return
-    const node = await cold.get(hash, 'public')
+    const node = present(await cold.get(hash, 'public'))
     await Promise.all(node.links.map(loadExceptPage))
   }
   await loadExceptPage(ramRoot)

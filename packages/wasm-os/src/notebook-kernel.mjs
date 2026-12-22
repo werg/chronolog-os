@@ -9,7 +9,7 @@
 // that state; a rewind forks the retained state a document names.
 
 import { submitAuthorTime } from './author-time.mjs'
-import { observeOperation, submitOperation, queryOptionalTopic, refusalReason } from './operation.mjs'
+import { observeOperation, queryOptionalTopic, refusalReason, writeAndWatch } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import {
   deterministicForkSeed,
@@ -20,6 +20,67 @@ import {
   templatePidFor,
 } from './proc-templates.mjs'
 import { coprocessBackupDelayMs, createProcessCoprocessor, processLiveStatus } from './proc-coprocessor.mjs'
+
+/** @import { OsApp, ProcView, ProcHttpRequest, CasRef } from './shapes.mjs' */
+/** @import { NotebookOutput } from './notebook-outputs.mjs' */
+/** @typedef {ProcView & { sharedTemplate?: boolean }} KernelProc a kernel's process, as the tree answers it */
+/** @typedef {Record<string, KernelProc>} KernelProcs */
+/** @typedef {{ pid: string, incarnation: number | null, step: number | null, checkpointRoot: CasRef | null }} KernelState the state a run names */
+/**
+ * The kernel a document records with its outputs.
+ * @typedef {KernelState & { window?: string, implementation?: string, python?: string, count?: number,
+ *   forkedFrom?: { pid: string, step: number | null | undefined }, forkedFromTemplate?: boolean, templatePid?: string, reseed?: string }} KernelName
+ */
+/**
+ * One protocol line of the kernel's stdout. Only `type` is checked by the parser.
+ * @typedef {object} KernelFrame
+ * @property {string} type `ready`, `execute_reply`, `refused` or `progress`
+ * @property {string} [id] the request
+ * @property {string} [cell]
+ * @property {unknown} [status] a reply's `ok` or `error`; a fetch's HTTP status
+ * @property {number} [execution_count]
+ * @property {unknown} [outputs]
+ * @property {boolean} [clipped]
+ * @property {string} [ename]
+ * @property {string} [evalue]
+ * @property {string} [message]
+ * @property {string} [implementation]
+ * @property {string} [python]
+ * @property {string} [event] a progress frame's `fetch`, `fetched`, `failed` or `stream`
+ * @property {unknown} [url]
+ * @property {number} [bytes]
+ * @property {unknown} [error]
+ * @property {unknown} [name]
+ * @property {unknown} [text]
+ */
+/** @typedef {{ status: 'ok' | 'error', executionCount: number, outputs: NotebookOutput[], clipped?: true, ename?: string, evalue?: string }} KernelReply */
+/**
+ * @typedef {{ event: 'fetch' | 'fetched' | 'failed', url: string, status?: number, bytes?: number, error?: string, name?: undefined, text?: undefined } |
+ *   { event: 'stream', name: 'stdout' | 'stderr', text: string, url?: undefined, status?: undefined, bytes?: undefined, error?: undefined }} KernelEvent
+ */
+/** @typedef {{ name: 'stdout' | 'stderr', text: string }} KernelStream */
+/**
+ * @typedef {object} KernelFetches
+ * @property {number} requests
+ * @property {{ file: string, bytes: number }[]} wheels
+ * @property {number} bytes
+ * @property {string | null} waiting the file still being fetched
+ * @property {{ file: string, error: string }[]} failed
+ * @property {KernelStream[]} [streams]
+ */
+/** @typedef {{ event: 'quantum', pid: string, step: number | null, steps: number, maxQuanta: number, streams?: KernelStream[] }} KernelQuantum */
+/** @typedef {(progress: KernelFetches | KernelQuantum) => void} OnKernelProgress */
+/** @typedef {{ topic: string, command: string, input: { command: string, arguments: Record<string, unknown> } }} KernelUpdate */
+/**
+ * What applies updates to the process tree.
+ * @typedef {object} KernelTransport
+ * @property {(pid: string) => Promise<KernelProc | null | undefined>} get
+ * @property {(updates: KernelUpdate[], options: { check: (procs: KernelProcs) => void, expected?: KernelState | null, signal?: AbortSignal | null }) =>
+ *   Promise<KernelProcs | null | undefined>} apply
+ * @property {(pid: string, options?: { signal?: AbortSignal | null, onStep?: ((proc: KernelProc) => void) | null, fromStep?: number | null }) =>
+ *   Promise<KernelProc | null | undefined>} [settled]
+ */
+/** @typedef {Error & { code?: string, reason?: string, refused?: boolean, templateForkRefused?: boolean }} KernelError */
 
 export const KERNEL_PROTOCOL = 'chronolog-kernel/1'
 export const KERNEL_MODULE = 'chronolog_kernel'
@@ -38,9 +99,10 @@ const observedCheckpoint = Symbol('observed checkpoint')
 const PID = /^[A-Za-z0-9._-]{1,64}$/u
 const CHECKPOINT = /^cas:sha256-[a-f0-9]{64}$/u
 const CELL = /^[A-Za-z0-9_-]{1,64}$/u
-const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const record = (/** @type {unknown} */ value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const outputTypes = new Set(['stream', 'display_data', 'execute_result', 'error'])
 
+/** @param {string} code @param {string} [message] @param {Record<string, unknown>} [extra] */
 function refusal(code, message, extra = {}) {
   return Object.assign(new Error(message), { code: 'kernel:' + code, refused: true, ...extra })
 }
@@ -48,7 +110,7 @@ function refusal(code, message, extra = {}) {
 export const interrupted = () => refusal('interrupted', 'Interrupted. The kernel keeps its state from before the cell.')
 
 /** The request line a run delivers to the kernel's stdin. */
-export function encodeKernelRequest(/** @type {{ id?: any, cell?: any, source?: any, stream?: boolean, reseed?: any }} */ { id, cell, source, stream = false, reseed = null }) {
+export function encodeKernelRequest(/** @type {{ id: string, cell: string, source: string, stream?: boolean, reseed?: string | null }} */ { id, cell, source, stream = false, reseed = null }) {
   if (typeof id !== 'string' || !id || id.length > 128) throw refusal('invalid_request', 'A kernel request needs an id.')
   if (typeof cell !== 'string' || !cell || cell.length > 64) throw refusal('invalid_request', 'A kernel request names one cell.')
   if (typeof source !== 'string') throw refusal('invalid_request', 'A cell source is text.')
@@ -61,20 +123,23 @@ export function encodeKernelRequest(/** @type {{ id?: any, cell?: any, source?: 
   }) + '\n'
 }
 
-function validOutput(item) {
+/** @param {unknown} value @returns {value is NotebookOutput} */
+function validOutput(value) {
+  const item = /** @type {NotebookOutput} */ (value) // every field read is checked
   if (!record(item) || !outputTypes.has(item.output_type)) return false
-  if (item.output_type === 'stream') return ['stdout', 'stderr'].includes(item.name) && typeof item.text === 'string'
+  if (item.output_type === 'stream') return ['stdout', 'stderr'].includes(/** @type {string} */ (item.name)) && typeof item.text === 'string'
   if (item.output_type === 'error')
     return typeof item.ename === 'string' && typeof item.evalue === 'string' &&
       Array.isArray(item.traceback) && item.traceback.every(line => typeof line === 'string')
   if (!record(item.data) || !record(item.metadata ?? {})) return false
   if (item.output_type === 'execute_result' && !Number.isSafeInteger(item.execution_count)) return false
-  return Object.entries(item.data).every(([mime, value]) => /^[a-z]+\/[a-z0-9.+-]+$/u.test(mime) &&
+  return Object.entries(/** @type {Record<string, unknown>} */ (item.data)).every(([mime, value]) => /^[a-z]+\/[a-z0-9.+-]+$/u.test(mime) &&
     (mime === 'application/json' || typeof value === 'string'))
 }
 
 /** Every reply frame in a stretch of kernel stdout, in order. Other text is ignored. */
-export function parseKernelFrames(text) {
+export function parseKernelFrames(/** @type {unknown} */ text) {
+  /** @type {KernelFrame[]} */
   const frames = []
   for (const line of String(text ?? '').split('\n')) {
     if (!line.startsWith(MARK)) continue
@@ -86,27 +151,27 @@ export function parseKernelFrames(text) {
 }
 
 /** The kernel state a run names and a document records. */
-export function kernelBasis(proc, pid = proc?.pid) {
-  if (!record(proc) || typeof pid !== 'string') return null
+export function kernelBasis(/** @type {KernelProc | null | undefined} */ proc, /** @type {string | undefined} */ pid = proc?.pid) {
+  if (!proc || !record(proc) || typeof pid !== 'string') return null
   return {
     pid,
     incarnation: proc.incarnation ?? null,
-    step: Number.isSafeInteger(proc.step) ? proc.step : null,
+    step: Number.isSafeInteger(proc.step) ? /** @type {number} */ (proc.step) : null,
     checkpointRoot: typeof proc.checkpointRoot === 'string' ? proc.checkpointRoot : null,
   }
 }
 
 /** The basis of a process the caller has read as a record and names by a string pid. */
-const basisOf = (proc, pid) => /** @type {NonNullable<ReturnType<typeof kernelBasis>>} */ (kernelBasis(proc, pid))
+const basisOf = (/** @type {KernelProc | null | undefined} */ proc, /** @type {string} */ pid) => /** @type {KernelState} */ (kernelBasis(proc, pid))
 
-export const sameKernelState = (a, b) => !!a && !!b && a.pid === b.pid &&
+export const sameKernelState = (/** @type {Partial<KernelState> | null | undefined} */ a, /** @type {Partial<KernelState> | null | undefined} */ b) => !!a && !!b && a.pid === b.pid &&
   a.step === b.step && a.checkpointRoot === b.checkpointRoot && (a.incarnation ?? null) === (b.incarnation ?? null)
 
-const waitingForInput = proc => proc?.status === 'waiting' && ['stdin', 'input'].includes(proc.waitReason)
+const waitingForInput = (/** @type {KernelProc | null | undefined} */ proc) => proc?.status === 'waiting' && ['stdin', 'input'].includes(/** @type {string} */ (proc.waitReason))
 /** A cell that fetches (`%pip install` from PyPI) waits for its owner's HTTP receipt mid-cell. */
-export const waitingForHttp = proc => proc?.status === 'waiting' && String(proc.waitReason ?? '').startsWith('http:')
+export const waitingForHttp = (/** @type {KernelProc | null | undefined} */ proc) => proc?.status === 'waiting' && String(proc.waitReason ?? '').startsWith('http:')
 /** Whether the process's last step used its whole quantum: for a kernel, the cell's budget. */
-const spentQuantum = proc => {
+const spentQuantum = (/** @type {KernelProc | null | undefined} */ proc) => {
   try {
     return proc?.halt?.quantumFuel != null && proc.fuelUsed != null && BigInt(proc.fuelUsed) >= BigInt(proc.halt.quantumFuel)
   } catch {
@@ -120,14 +185,14 @@ const spentQuantum = proc => {
  * reply is in the step that finishes the cell. A kernel that yielded because its own step used the
  * cell's whole budget is not on its way: that cell is refused (kernelReply, `kernel:budget`).
  */
-export const kernelPending = proc => waitingForHttp(proc) || (proc?.status === 'yielded' && !spentQuantum(proc)) ||
+export const kernelPending = (/** @type {KernelProc | null | undefined} */ proc) => waitingForHttp(proc) || (proc?.status === 'yielded' && !spentQuantum(proc)) ||
   (proc?.status === 'waiting' && proc.waitReason === 'pipe')
 const HTTP_PENDING = Object.freeze({ pending: 'http' })
 const YIELDED_PENDING = Object.freeze({ pending: 'yielded' })
 
 /** Whether the kernel finished starting: it printed its ready frame and waits for a cell. */
-export function kernelReady(proc) {
-  if (!waitingForInput(proc)) return null
+export function kernelReady(/** @type {KernelProc | null | undefined} */ proc) {
+  if (!proc || !waitingForInput(proc)) return null
   const ready = parseKernelFrames(proc.stdout ?? proc.stdoutDelta).find(frame => frame.type === 'ready')
   return ready ? { implementation: String(ready.implementation ?? 'python'), python: String(ready.python ?? '') } : null
 }
@@ -137,9 +202,9 @@ export function kernelReady(proc) {
  * waiting for input at its initial `ready` frame, matching `descriptorRef`, and never having
  * executed or refused any user cell.
  */
-/** @param {any} proc @param {string | null} [descriptorRef] */
+/** @param {KernelProc | null | undefined} proc @param {string | null} [descriptorRef] */
 export function isCleanKernelTemplate(proc, descriptorRef = null) {
-  if (!record(proc) || !waitingForInput(proc)) return false
+  if (!proc || !record(proc) || !waitingForInput(proc)) return false
   if (typeof descriptorRef === 'string' && typeof proc.descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false
   const frames = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
   if (frames.length === 0 || frames.at(-1)?.type !== 'ready') return false
@@ -147,8 +212,9 @@ export function isCleanKernelTemplate(proc, descriptorRef = null) {
 }
 
 /** The argv, env and cwd a kernel spawned by `kernelUpdates.spawn` with `env` starts with. */
-export function kernelTemplateProfile(env = {}) {
-  const { argv, env: bootEnv, cwd } = kernelUpdates.spawn({ pid: KERNEL_TEMPLATE_PID, descriptorRef: 'cas:sha256-', env })[0].input.arguments
+export function kernelTemplateProfile(/** @type {Record<string, string>} */ env = {}) {
+  const { argv, env: bootEnv, cwd } = /** @type {{ argv: string[], env: Record<string, string>, cwd: string }} */ (
+    kernelUpdates.spawn({ pid: KERNEL_TEMPLATE_PID, descriptorRef: 'cas:sha256-', env })[0].input.arguments)
   return { argv, env: bootEnv, cwd }
 }
 
@@ -157,9 +223,9 @@ export function kernelTemplateProfile(env = {}) {
  * that did not finish within its budget, ended the process or produced no
  * reply is refused; its operation must not be committed.
  */
-export function kernelReply(proc, requestId, /** @type {{ cellFuel?: number, cell?: string }} */ { cellFuel = KERNEL_BUDGET.cellFuel, cell = '' } = {}) {
+export function kernelReply(/** @type {KernelProc | null | undefined} */ proc, /** @type {string} */ requestId, /** @type {{ cellFuel?: number, cell?: string }} */ { cellFuel = KERNEL_BUDGET.cellFuel, cell = '' } = {}) {
   const which = cell ? 'This cell' : 'The cell'
-  if (!record(proc)) throw refusal('missing', 'The kernel process is gone.')
+  if (!proc || !record(proc)) throw refusal('missing', 'The kernel process is gone.')
   if (proc.status === 'exited' || proc.status === 'killed')
     throw refusal('exited', `${which} ended the kernel process (exit code ${proc.exitCode ?? 'unknown'}). The kernel keeps its state from before the cell.`)
   if (!waitingForInput(proc))
@@ -167,17 +233,25 @@ export function kernelReply(proc, requestId, /** @type {{ cellFuel?: number, cel
   const frame = parseKernelFrames(proc.stdoutDelta).findLast(item => item.id === requestId && item.type !== 'progress')
   if (!frame) throw refusal('no_reply', 'The kernel did not answer. Its stdout may be full; restart the kernel.')
   if (frame.type === 'refused') throw refusal('kernel_refused', String(frame.message ?? 'The kernel refused the request.'))
-  if (frame.type !== 'execute_reply' || !['ok', 'error'].includes(frame.status) ||
-      !Number.isSafeInteger(frame.execution_count) || !Array.isArray(frame.outputs) || !frame.outputs.every(validOutput))
-    throw refusal('invalid_reply', 'The kernel sent an invalid reply.')
-  return {
-    status: frame.status,
-    executionCount: frame.execution_count,
-    outputs: frame.outputs,
-    ...(frame.clipped ? { clipped: true } : {}),
-    ...(frame.ename ? { ename: frame.ename, evalue: String(frame.evalue ?? '') } : {}),
-  }
+  if (frame.type !== 'execute_reply' || !completeReply(frame)) throw refusal('invalid_reply', 'The kernel sent an invalid reply.')
+  return replyOf(frame)
 }
+
+/**
+ * @param {KernelFrame} frame
+ * @returns {frame is KernelFrame & { status: 'ok' | 'error', execution_count: number, outputs: NotebookOutput[] }}
+ */
+const completeReply = frame => ['ok', 'error'].includes(/** @type {string} */ (frame.status)) &&
+  Number.isSafeInteger(frame.execution_count) && Array.isArray(frame.outputs) && frame.outputs.every(validOutput)
+
+/** @param {KernelFrame & { status: 'ok' | 'error', execution_count: number, outputs: NotebookOutput[] }} frame @returns {KernelReply} */
+const replyOf = frame => ({
+  status: frame.status,
+  executionCount: frame.execution_count,
+  outputs: frame.outputs,
+  ...(frame.clipped ? { clipped: /** @type {const} */ (true) } : {}),
+  ...(frame.ename ? { ename: frame.ename, evalue: String(frame.evalue ?? '') } : {}),
+})
 
 /**
  * What a notebook window shows of a kernel it has not run or loaded: each cell's latest reply, as
@@ -186,16 +260,20 @@ export function kernelReply(proc, requestId, /** @type {{ cellFuel?: number, cel
  * checkpoint or its memory. Returns `{ cells: { [cell]: { requestId, executionCount, status,
  * outputs } }, runs }`, `runs` being the replies in order.
  */
-export function kernelOutputs(proc) {
+export function kernelOutputs(/** @type {KernelProc | null | undefined} */ proc) {
+  /** @typedef {{ cell: string, requestId: string, executionCount: number, status: 'ok' | 'error', outputs: NotebookOutput[] }} CellRun */
+  /** @type {Record<string, CellRun>} */
   const cells = {}
+  /** @type {CellRun[]} */
   const runs = []
-  for (const frame of parseKernelFrames(record(proc) ? proc.stdout : '')) {
+  for (const frame of parseKernelFrames(record(proc) ? proc?.stdout : '')) {
     if (frame.type !== 'execute_reply' || !CELL.test(frame.cell ?? '') || !Array.isArray(frame.outputs) ||
         !Number.isSafeInteger(frame.execution_count) || !frame.outputs.every(validOutput)) continue
-    const run = { cell: frame.cell, requestId: String(frame.id ?? ''), executionCount: frame.execution_count,
-      status: frame.status === 'ok' ? 'ok' : 'error', outputs: frame.outputs }
+    const cell = /** @type {string} */ (frame.cell) // CELL matched it
+    const run = { cell, requestId: String(frame.id ?? ''), executionCount: /** @type {number} */ (frame.execution_count),
+      status: /** @type {'ok' | 'error'} */ (frame.status === 'ok' ? 'ok' : 'error'), outputs: frame.outputs }
     runs.push(run)
-    cells[frame.cell] = run
+    cells[cell] = run
   }
   return { cells, runs }
 }
@@ -206,17 +284,18 @@ export function kernelOutputs(proc) {
  * from the kernel's own progress frames in the process output. A cell that waits for its owner's
  * HTTP receipt has written the request it waits on.
  */
-export function kernelProgress(proc, requestId) {
-  if (!record(proc)) return []
+export function kernelProgress(/** @type {KernelProc | null | undefined} */ proc, /** @type {string} */ requestId) {
+  if (!proc || !record(proc)) return []
+  /** @type {KernelEvent[]} */
   const out = []
   for (const frame of parseKernelFrames(proc.stdout ?? proc.stdoutDelta)) {
     if (frame.type !== 'progress' || frame.id !== requestId) continue
-    if (['fetch', 'fetched', 'failed'].includes(frame.event) && typeof frame.url === 'string') {
+    if (['fetch', 'fetched', 'failed'].includes(/** @type {string} */ (frame.event)) && typeof frame.url === 'string') {
       const { event, url, status, bytes, error } = frame
       out.push({
-        event, url,
-        ...(Number.isSafeInteger(status) && { status }),
-        ...(Number.isSafeInteger(bytes) && bytes >= 0 && { bytes }),
+        event: /** @type {'fetch' | 'fetched' | 'failed'} */ (event), url,
+        ...(Number.isSafeInteger(status) && { status: /** @type {number} */ (status) }),
+        ...(Number.isSafeInteger(bytes) && /** @type {number} */ (bytes) >= 0 && { bytes }),
         ...(typeof error === 'string' && { error }),
       })
     } else if (frame.event === 'stream' && (frame.name === 'stdout' || frame.name === 'stderr') && typeof frame.text === 'string' && frame.text.length > 0) {
@@ -227,7 +306,8 @@ export function kernelProgress(proc, requestId) {
 }
 
 /** Coalesce incremental stream progress events into nbformat-like `{ name, text }` chunks. */
-function coalesceStreams(events) {
+function coalesceStreams(/** @type {readonly KernelEvent[]} */ events) {
+  /** @type {KernelStream[]} */
   const streams = []
   for (const event of events) {
     if (event.event !== 'stream') continue
@@ -239,16 +319,17 @@ function coalesceStreams(events) {
 }
 
 /** A summary of a cell's fetches and live stream output, in order. */
-export function summarizeProgress(events) {
+/** @returns {KernelFetches} */
+export function summarizeProgress(/** @type {readonly KernelEvent[]} */ events) {
   const fetched = events.filter(event => event.event === 'fetched')
   const fetchEvents = events.filter(event => event.event !== 'stream')
   const streams = coalesceStreams(events)
-  const name = url => decodeURIComponent(String(url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? url)
+  const name = (/** @type {unknown} */ url) => decodeURIComponent(String(url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? /** @type {string} */ (url))
   return {
     requests: fetchEvents.filter(event => event.event === 'fetch').length,
     wheels: fetched.filter(event => /\.whl$/u.test(name(event.url))).map(event => ({ file: name(event.url), bytes: event.bytes ?? 0 })),
     bytes: fetched.reduce((sum, event) => sum + (event.bytes ?? 0), 0),
-    waiting: fetchEvents.at(-1)?.event === 'fetch' ? name(fetchEvents.at(-1).url) : null,
+    waiting: fetchEvents.at(-1)?.event === 'fetch' ? name(fetchEvents.at(-1)?.url) : null,
     failed: fetchEvents.filter(event => event.event === 'failed').map(event => ({ file: name(event.url), error: event.error ?? '' })),
     ...(streams.length > 0 && { streams }),
   }
@@ -258,14 +339,14 @@ export function summarizeProgress(events) {
  * @typedef {object} KernelLiveStatus
  * @property {string} state
  * @property {string | null} pid
- * @property {any} step
- * @property {any} checkpointRoot
- * @property {any} incarnation
- * @property {any} ownerKey
+ * @property {number | null} step
+ * @property {CasRef | null} checkpointRoot
+ * @property {number | null} incarnation
+ * @property {string | null} ownerKey
  * @property {boolean} canContinue
  * @property {boolean} waitingForOtherOwner
- * @property {any} waiting
- * @property {any[]} [streams] what the running cell wrote so far, per stream (only while it runs)
+ * @property {string | null} waiting the file another owner's device is fetching
+ * @property {KernelStream[]} [streams] what the running cell wrote so far, per stream (only while it runs)
  * @property {string} [activeCell] the cell that wrote them
  */
 /**
@@ -276,8 +357,8 @@ export function summarizeProgress(events) {
  * fork onto a kernel they own).
  * @returns {KernelLiveStatus}
  */
-export function kernelLiveStatus(proc, /** @type {{ deviceKey?: any, pid?: any }} */ { deviceKey = null, pid = proc?.pid } = {}) {
-  if (!record(proc)) {
+export function kernelLiveStatus(/** @type {KernelProc | null | undefined} */ proc, /** @type {{ deviceKey?: string | null, pid?: string }} */ { deviceKey = null, pid = proc?.pid } = {}) {
+  if (!proc || !record(proc)) {
     return { state: 'missing', pid: typeof pid === 'string' ? pid : null, step: null, checkpointRoot: null,
       incarnation: null, ownerKey: null, canContinue: false, waitingForOtherOwner: false, waiting: null }
   }
@@ -296,10 +377,12 @@ export function kernelLiveStatus(proc, /** @type {{ deviceKey?: any, pid?: any }
     const lastFetch = frames
       .findLast(frame => frame.type === 'progress' && frame.event === 'fetch' && typeof frame.url === 'string')
     if (lastFetch) {
-      waiting = decodeURIComponent(String(lastFetch.url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? lastFetch.url)
+      waiting = decodeURIComponent(String(lastFetch.url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? /** @type {string} */ (lastFetch.url))
     }
   }
+  /** @type {KernelStream[]} */
   let liveStreams = []
+  /** @type {string | null} */
   let activeCell = null
   if (isYielded || isHttp || isPipe) {
     let lastTerminal = -1
@@ -312,8 +395,9 @@ export function kernelLiveStatus(proc, /** @type {{ deviceKey?: any, pid?: any }
     const tail = frames.slice(lastTerminal + 1).filter(f => f.type === 'progress' && f.event === 'stream' &&
       (f.name === 'stdout' || f.name === 'stderr') && typeof f.text === 'string' && f.text.length > 0)
     if (tail.length > 0) {
-      activeCell = typeof tail.at(-1)?.cell === 'string' ? tail.at(-1).cell : null
-      liveStreams = coalesceStreams(tail)
+      const cell = tail.at(-1)?.cell
+      activeCell = typeof cell === 'string' ? cell : null
+      liveStreams = coalesceStreams(/** @type {KernelEvent[]} */ (tail)) // filtered to stream events above
     }
   }
   return {
@@ -336,18 +420,20 @@ export function kernelLiveStatus(proc, /** @type {{ deviceKey?: any, pid?: any }
  * when the process kept no such step that early. Returns `{ pid, incarnation, step,
  * checkpointRoot, timeMs }`.
  */
-export function kernelPointAt(proc, atMs, pid = proc?.pid) {
-  if (!record(proc) || !Array.isArray(proc.stepHistory) || !Number.isFinite(atMs)) return null
+export function kernelPointAt(/** @type {KernelProc | null | undefined} */ proc, /** @type {number} */ atMs, /** @type {string} */ pid = /** @type {string} */ (proc?.pid)) {
+  if (!proc || !record(proc) || !Array.isArray(proc.stepHistory) || !Number.isFinite(atMs)) return null
+  /** @type {KernelState & { step: number, timeMs: number } | null} */
   let point = null
   for (const entry of proc.stepHistory) {
-    if (!record(entry) || !Number.isSafeInteger(entry.step) || !Number.isFinite(entry.timeMs) || entry.timeMs > atMs) continue
+    if (!record(entry) || !Number.isSafeInteger(entry.step) || !Number.isFinite(entry.timeMs) || /** @type {number} */ (entry.timeMs) > atMs) continue
     if (!CHECKPOINT.test(entry.checkpointRoot ?? '')) continue
     // A step's output is the process output so far: it ended between cells when the last thing
     // the kernel wrote is a reply (or its ready frame), not a request it waits on.
     const last = parseKernelFrames(entry.stdout).at(-1)
     const between = last?.type === 'ready' || last?.type === 'execute_reply' || last?.type === 'refused'
     if (between && (!point || entry.step > point.step)) {
-      point = { pid, incarnation: proc.incarnation ?? null, step: entry.step, checkpointRoot: entry.checkpointRoot, timeMs: entry.timeMs }
+      point = { pid, incarnation: proc.incarnation ?? null, step: entry.step, checkpointRoot: /** @type {CasRef} */ (entry.checkpointRoot),
+        timeMs: /** @type {number} */ (entry.timeMs) }
     }
   }
   return point
@@ -363,7 +449,19 @@ export function kernelPointAt(proc, atMs, pid = proc?.pid) {
  *   run      the kernel is at the named state, or the user chose run anyway
  *   stale    the kernel moved on: the user decides, nothing is reordered
  */
-export function decideKernelRun(/** @type {{ named?: any, head?: any, window?: any, intent?: string }} */ { named = null, head = null, window, intent = 'run' }) {
+/**
+ * @typedef {object} KernelDecision
+ * @property {'spawn' | 'fork' | 'run' | 'stale'} decision
+ * @property {KernelState} [basis] with `run` and `stale`: the current state
+ * @property {KernelName} [from] with `fork`
+ * @property {string} [reason]
+ * @property {boolean} [requeued]
+ */
+/**
+ * @param {{ named?: KernelName | null, head?: KernelState | null, window?: string, intent?: string }} run
+ * @returns {KernelDecision}
+ */
+export function decideKernelRun({ named = null, head = null, window, intent = 'run' }) {
   if (!['run', 'run-anyway', 'restore', 'attach'].includes(intent)) throw refusal('invalid_intent', 'Unknown run intent.')
   if (!named?.pid) return { decision: 'spawn' }
   if (intent === 'attach' && head) return { decision: 'run', basis: head }
@@ -382,7 +480,7 @@ export function decideKernelRun(/** @type {{ named?: any, head?: any, window?: a
 }
 
 /** A fresh, deterministic-looking child pid for a window. */
-export function kernelPid(window, suffix) {
+export function kernelPid(/** @type {string} */ window, /** @type {string} */ suffix) {
   const base = String(window).replace(/[^A-Za-z0-9._-]/gu, '').slice(0, 40) || 'nb'
   const pid = `nb-${base}-${String(suffix).replace(/[^A-Za-z0-9]/gu, '').slice(0, 12)}`
   if (!PID.test(pid)) throw refusal('invalid_pid', 'Invalid kernel process id.')
@@ -390,11 +488,12 @@ export function kernelPid(window, suffix) {
 }
 
 const kernelPermissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
-const procUpdate = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+const procUpdate = (/** @type {string} */ topic, /** @type {string} */ command, /** @type {Record<string, unknown>} */ args) =>
+  /** @type {KernelUpdate} */ ({ topic, command, input: { command, arguments: args } })
 
 /** The `procs` updates for the three kernel operations. */
 export const kernelUpdates = {
-  spawn(/** @type {{ topic?: string, pid?: any, descriptorRef?: any, cellFuel?: any, quantumFuel?: any, env?: Record<string, any>, cwd?: string, permissions?: Record<string, any> }} */ { topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, quantumFuel = cellFuel, env = {}, cwd = '/mnt',
+  spawn(/** @type {{ topic?: string, pid: string, descriptorRef?: CasRef | null, cellFuel?: number, quantumFuel?: number, env?: Record<string, string>, cwd?: string, permissions?: object }} */ { topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, quantumFuel = cellFuel, env = {}, cwd = '/mnt',
     permissions = { ...kernelPermissions } }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (typeof descriptorRef !== 'string' || !descriptorRef.startsWith('cas:sha256-'))
@@ -409,28 +508,29 @@ export const kernelUpdates = {
       permissions, runFirstQuantum: true,
     })]
   },
-  execute(/** @type {{ topic?: string, pid?: any, line?: any }} */ { topic = 'procs', pid, line }) {
+  execute(/** @type {{ topic?: string, pid: string, line: string }} */ { topic = 'procs', pid, line }) {
     return [procUpdate(topic, 'deliver', { pid, kind: 'stdin', data: line, step: true })]
   },
-  step(/** @type {{ topic?: string, pid?: any }} */ { topic = 'procs', pid }) {
+  step(/** @type {{ topic?: string, pid: string }} */ { topic = 'procs', pid }) {
     return [procUpdate(topic, 'step', { pid })]
   },
-  fork(/** @type {{ topic?: string, from?: any, childPid?: any }} */ { topic = 'procs', from, childPid }) {
+  fork(/** @type {{ topic?: string, from: KernelState, childPid: string }} */ { topic = 'procs', from, childPid }) {
     if (!PID.test(childPid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
+    /** @type {Record<string, unknown>} */
     const args = { pid: from.pid, childPid }
     if (Number.isSafeInteger(from.step)) args.fromStep = from.step
     if (CHECKPOINT.test(from.checkpointRoot ?? '')) args.fromCheckpointRoot = from.checkpointRoot
     return [procUpdate(topic, 'fork', args)]
   },
   /** Atomic single-fact O(1) fork + optional permissions + initial cell delivery & step. */
-  forkAndExecute(/** @type {{ topic?: string, from?: any, childPid?: any, permissions?: any, line?: any }} */ { topic = 'procs', from, childPid, permissions = null, line }) {
+  forkAndExecute(/** @type {{ topic?: string, from: KernelState, childPid: string, permissions?: object | null, line: string }} */ { topic = 'procs', from, childPid, permissions = null, line }) {
     const updates = kernelUpdates.fork({ topic, from, childPid })
     if (record(permissions)) updates.push(procUpdate(topic, 'setPermissions', { pid: childPid, permissions }))
     updates.push(procUpdate(topic, 'deliver', { pid: childPid, kind: 'stdin', data: line, step: true }))
     return updates
   },
   // End a kernel for good: SIGKILL makes the process `killed`, and it runs no more cells.
-  end(/** @type {{ topic?: string, pid?: any }} */ { topic = 'procs', pid }) {
+  end(/** @type {{ topic?: string, pid: string }} */ { topic = 'procs', pid }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     return [procUpdate(topic, 'signal', { pid, signal: 'SIGKILL' })]
   },
@@ -440,27 +540,27 @@ export const kernelUpdates = {
  * @typedef {object} KernelRun What `execute` answers (the fields a path does not produce are absent).
  * @property {string} decision `spawn`, `run` or `fork`
  * @property {boolean} requeued
- * @property {any} kernel the kernel to name for the next cell
- * @property {any} reply the cell's reply (nbformat outputs); null when the run yielded after its first quantum
+ * @property {KernelName} kernel the kernel to name for the next cell
+ * @property {KernelReply | null} reply the cell's reply (nbformat outputs); null when the run yielded after its first quantum
  * @property {boolean} [yielded] true when the run stopped after its first quantum (`yieldAfterFirst`)
- * @property {any} [requestId] the request to hand to `continueRun` when the run yielded
+ * @property {string} [requestId] the request to hand to `continueRun` when the run yielded
  * @property {number} [steps] the quanta a multi-quantum run took
- * @property {any} [fetches] the requests the cell made, and what they brought
+ * @property {KernelFetches} [fetches] the requests the cell made, and what they brought
  */
 /**
  * @typedef {object} CreateKernelSessionOptions
- * @property {any} [transport]
- * @property {any} [window]
- * @property {any} [descriptorRef]
+ * @property {KernelTransport} transport
+ * @property {string} window
+ * @property {CasRef | null} [descriptorRef]
  * @property {string} [topic]
- * @property {any} [cellFuel]
- * @property {any} [quantumFuel]
- * @property {Record<string, any>} [env]
- * @property {any} [permissions]
- * @property {any} [templatePid]
- * @property {any} [useTemplate]
+ * @property {number} [cellFuel]
+ * @property {number} [quantumFuel]
+ * @property {Record<string, string>} [env]
+ * @property {object} [permissions]
+ * @property {string | null} [templatePid]
+ * @property {boolean | 'auto' | 'always' | 'never' | null} [useTemplate]
  * @property {boolean} [autoSeedTemplate]
- * @property {any} [newId]
+ * @property {() => string} [newId]
  */
 /**
  * A notebook window's kernel. `transport` applies updates to the process tree:
@@ -489,13 +589,13 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     }
     return null
   }
-  const isCleanKernelTpl = proc => isCleanTemplateProcess(proc, {
+  const isCleanKernelTpl = (/** @type {KernelProc | null | undefined} */ proc) => isCleanTemplateProcess(proc, {
     descriptorRef,
-    readyCheck: p => isCleanKernelTemplate(p, descriptorRef),
+    readyCheck: (/** @type {KernelProc} */ p) => isCleanKernelTemplate(p, descriptorRef),
     profile: kernelTemplateProfile(env),
   })
 
-  /** @param {string} pid @param {any[]} updates @param {AbortSignal | null} [signal] */
+  /** @param {string} pid @param {KernelUpdate[]} updates @param {AbortSignal | null} [signal] */
   async function start(pid, updates, signal = null) {
     if (signal?.aborted) throw interrupted()
     let procs = await transport.apply(updates, { check: () => {}, signal })
@@ -534,7 +634,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
   /**
    * Start a kernel (forked off the shared template when there is a clean one, else cold) and name it.
    * @param {AbortSignal | null} [signal]
-   * @returns {Promise<{ pid: string, window?: any, count: number, forkedFromTemplate?: boolean, templatePid?: string, reseed?: string, [key: string]: any }>}
+   * @returns {Promise<KernelName & { count: number }>}
    */
   async function spawn(signal = null) {
     if (signal?.aborted) throw interrupted()
@@ -547,12 +647,12 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
           tpl = await transport.get(activeTplPid)
         } catch (error) {
           // Only an administrator boots a shared template: anyone else starts a kernel cold.
-          if (error?.reason !== 'proc:template_admin_required') throw error
+          if (/** @type {KernelError | null} */ (error)?.reason !== 'proc:template_admin_required') throw error
         }
       }
       if (isCleanKernelTpl(tpl)) {
         const ready = kernelReady(tpl)
-        const forked = await fork({ ...kernelBasis(tpl, activeTplPid), ...ready, count: 0 }, true, signal)
+        const forked = await fork({ ...basisOf(tpl, activeTplPid), ...ready, count: 0 }, true, signal)
         if (forked) return {
           ...forked,
           forkedFromTemplate: true,
@@ -568,7 +668,12 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     return { ...basisOf(proc, pid), window, ...ready, count: 0 }
   }
 
-  /** @param {any} from @param {boolean} [fromTemplate] @param {AbortSignal | null} [signal] */
+  /**
+   * @param {KernelName} from
+   * @param {boolean} [fromTemplate]
+   * @param {AbortSignal | null} [signal]
+   * @returns {Promise<KernelName & { count: number } | null>} null only when a template refused the fork
+   */
   async function fork(from, fromTemplate = false, signal = null) {
     if (signal?.aborted) throw interrupted()
     const childPid = pidFor()
@@ -584,8 +689,9 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     } catch (error) {
       // Only a definitive refusal of this atomic fork permits another launch.
       // Reads and steps below may fail after the child has already committed.
-      const reason = error?.reason ?? error?.code
-      if (fromTemplate && error?.code === 'kernel:refused' && ['proc:fork_denied', 'proc:compute_denied', 'proc:not_found', 'proc:unknown_pid', 'proc:unknown_checkpoint'].includes(reason)) return null
+      const failure = /** @type {KernelError | null | undefined} */ (error)
+      const reason = failure?.reason ?? failure?.code
+      if (fromTemplate && failure?.code === 'kernel:refused' && ['proc:fork_denied', 'proc:compute_denied', 'proc:not_found', 'proc:unknown_pid', 'proc:unknown_checkpoint'].includes(/** @type {string} */ (reason))) return null
       throw error
     }
     const proc = procs?.[childPid] ?? await transport.get(childPid)
@@ -602,7 +708,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * End a kernel process of this window (a comparison's fork once it is closed). Returns false
    * when it had already ended; a refused or unchecked end throws and commits nothing.
    */
-  async function end(pid) {
+  async function end(/** @type {string} */ pid) {
     const proc = await transport.get(pid)
     if (!proc || proc.status === 'exited' || proc.status === 'killed') return false
     await transport.apply(kernelUpdates.end({ topic, pid }), { check: procs => {
@@ -615,7 +721,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * Advance a yielded kernel process by one committed quantum. Any peer with `compute`
    * permission on the kernel can call this to cooperatively step a long-running cell.
    */
-  async function stepOnce(pid, /** @type {{ signal?: any, [observedCheckpoint]?: any }} */ { signal = null, [observedCheckpoint]: observed } = {}) {
+  async function stepOnce(/** @type {string} */ pid, /** @type {{ signal?: AbortSignal | null, [observedCheckpoint]?: KernelProc | null }} */ { signal = null, [observedCheckpoint]: observed } = {}) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (signal?.aborted) throw interrupted()
     const current = observed ?? await transport.get(pid)
@@ -637,7 +743,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * `maxQuanta` steps. If another peer advances the kernel concurrently (`kernel:stale`), re-reads
    * the newer shared checkpoint and continues from there.
    */
-  async function continueRun(/** @type {{ pid: any, requestId?: any, [observedCheckpoint]?: any, cell?: string, maxQuanta?: number, signal?: any, onProgress?: any }} */ { pid, requestId, [observedCheckpoint]: observed, cell = '', maxQuanta = 16, signal = null, onProgress = null }) {
+  async function continueRun(/** @type {{ pid: string, requestId?: string, [observedCheckpoint]?: KernelProc | null, cell?: string, maxQuanta?: number, signal?: AbortSignal | null, onProgress?: OnKernelProgress | null }} */ { pid, requestId, [observedCheckpoint]: observed, cell = '', maxQuanta = 16, signal = null, onProgress = null }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
     let proc = observed ?? await transport.get(pid)
@@ -660,7 +766,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
           ...(streamSummary?.streams?.length ? { streams: streamSummary.streams } : {}),
         })
       } catch (error) {
-        if (error?.code === 'kernel:stale') {
+        if (/** @type {KernelError | null} */ (error)?.code === 'kernel:stale') {
           proc = await transport.get(pid)
           continue
         }
@@ -671,21 +777,16 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
       if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response or for its processes, and this notebook cannot wait for them.')
       proc = await transport.settled(pid, { signal, fromStep: proc?.step ?? null })
     }
+    /** @type {KernelReply | null} */
     let reply = null
     if (waitingForInput(proc) && requestId) {
       try {
         reply = kernelReply(proc, requestId, { cellFuel: cellFuel * maxQuanta, cell })
       } catch (error) {
-        if (error?.code === 'kernel:no_reply') {
-          const all = parseKernelFrames(proc.stdout).findLast(item => item.id === requestId && item.type === 'execute_reply')
-          if (all && ['ok', 'error'].includes(all.status) && Number.isSafeInteger(all.execution_count) && Array.isArray(all.outputs) && all.outputs.every(validOutput)) {
-            reply = {
-              status: all.status,
-              executionCount: all.execution_count,
-              outputs: all.outputs,
-              ...(all.clipped ? { clipped: true } : {}),
-              ...(all.ename ? { ename: all.ename, evalue: String(all.evalue ?? '') } : {}),
-            }
+        if (/** @type {KernelError | null} */ (error)?.code === 'kernel:no_reply') {
+          const all = parseKernelFrames(proc?.stdout).findLast(item => item.id === requestId && item.type === 'execute_reply')
+          if (all && completeReply(all)) {
+            reply = replyOf(all)
           } else throw error
         } else throw error
       }
@@ -711,27 +812,29 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * the initial yielded checkpoint (so another peer can call `continueRun()`).
    * @returns {Promise<KernelRun>}
    */
-  async function execute(/** @type {{ named?: any, cell?: any, source?: any, intent?: string, requestId?: any, signal?: any, onProgress?: any, maxQuanta?: number, yieldAfterFirst?: boolean, stream?: any }} */ { named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null, maxQuanta = 1, yieldAfterFirst = false, stream = maxQuanta > 1 } = {}) {
+  async function execute(/** @type {{ named?: KernelName | null, cell: string, source: string, intent?: string, requestId?: string, signal?: AbortSignal | null, onProgress?: OnKernelProgress | null, maxQuanta?: number, yieldAfterFirst?: boolean, stream?: boolean }} */ { named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null, maxQuanta = 1, yieldAfterFirst = false, stream = maxQuanta > 1 } = /** @type {{ cell: string, source: string }} */ ({})) {
     if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
     const line = encodeKernelRequest({ id: requestId, cell, source, stream: Boolean(stream) })
     const head = named?.pid ? await transport.get(named.pid) : null
-    const live = head && head.status !== 'exited' && head.status !== 'killed' ? kernelBasis(head, named.pid) : null
+    const live = head && head.status !== 'exited' && head.status !== 'killed' ? kernelBasis(head, named?.pid) : null
     const choice = decideKernelRun({ named, head: live, window, intent })
     if (choice.decision === 'stale') throw refusal('stale', choice.reason, { head: live })
-    let basis = choice.basis
-    let kernel = named
+    let basis = /** @type {KernelState} */ (choice.basis) // every other decision sets it below
+    let kernel = /** @type {KernelName} */ (named) // as does this
+    /** @type {KernelReply | typeof HTTP_PENDING | typeof YIELDED_PENDING | null | undefined} */
     let previewed
+    /** @type {KernelProcs | null | undefined} */
     let procs = null
-    const checkProjected = pid => projected => {
+    const checkProjected = (/** @type {string} */ pid) => (/** @type {KernelProcs | null | undefined} */ projected) => {
       const proc = projected?.[pid]
       if (maxQuanta > 1 && proc?.status === 'yielded') previewed = YIELDED_PENDING
       else previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
     }
-    const isTemplateForkRefusal = error => {
+    const isTemplateForkRefusal = (/** @type {KernelError | null | undefined} */ error) => {
       if (typeof error?.templateForkRefused === 'boolean') return error.templateForkRefused
       const reason = error?.reason ?? error?.code
       return error?.code === 'kernel:refused' &&
-        ['proc:fork_denied', 'proc:not_found', 'proc:unknown_pid', 'proc:unknown_checkpoint'].includes(reason)
+        ['proc:fork_denied', 'proc:not_found', 'proc:unknown_pid', 'proc:unknown_checkpoint'].includes(/** @type {string} */ (reason))
     }
 
     if (choice.decision === 'spawn') {
@@ -746,7 +849,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
             await warmTemplate(activeTplPid, signal)
             tpl = await transport.get(activeTplPid)
           } catch (error) {
-            if (error?.reason !== 'proc:template_admin_required') throw error
+            if (/** @type {KernelError | null} */ (error)?.reason !== 'proc:template_admin_required') throw error
           }
         }
         if (isCleanKernelTpl(tpl)) {
@@ -775,7 +878,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
               templatePid: activeTplPid,
             }
           } catch (error) {
-            if (!isTemplateForkRefusal(error)) throw error
+            if (!isTemplateForkRefusal(/** @type {KernelError} */ (error))) throw error
             previewed = undefined
             procs = null
           }
@@ -788,27 +891,28 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
         const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(permissions && { permissions }) }), signal)
         const ready = kernelReady(proc)
         if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
-        kernel = basis = { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
+        kernel = basis = /** @type {KernelName} */ ({ ...basisOf(proc, pid), window, ...ready, count: 0 })
       }
     } else if (choice.decision === 'fork') {
+      const from = /** @type {KernelName} */ (choice.from)
       // Forking an existing waiting kernel (notebook fork / rewind) also combines fork + first cell
       // into one atomic fact whenever the source state is already waiting for input.
       if (head && waitingForInput(head)) {
         if (signal?.aborted) throw interrupted()
         const childPid = pidFor()
         procs = await transport.apply(
-          kernelUpdates.forkAndExecute({ topic, from: choice.from, childPid, line }),
+          kernelUpdates.forkAndExecute({ topic, from, childPid, line }),
           { signal, check: checkProjected(childPid) },
         )
-        basis = { pid: childPid, incarnation: choice.from.incarnation ?? null, step: choice.from.step ?? null, checkpointRoot: choice.from.checkpointRoot ?? null }
+        basis = { pid: childPid, incarnation: from.incarnation ?? null, step: from.step ?? null, checkpointRoot: from.checkpointRoot ?? null }
         kernel = {
           ...basis, window,
-          implementation: choice.from.implementation, python: choice.from.python,
-          count: choice.from.count ?? 0,
-          forkedFrom: { pid: choice.from.pid, step: choice.from.step },
+          implementation: from.implementation, python: from.python,
+          count: from.count ?? 0,
+          forkedFrom: { pid: from.pid, step: from.step },
         }
       } else {
-        kernel = basis = await fork(choice.from, false, signal)
+        kernel = basis = /** @type {KernelName} */ (await fork(from, false, signal)) // null only for a template
       }
     }
     if (!procs) {
@@ -829,8 +933,9 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     let after = procs?.[basis.pid] ?? await transport.get(basis.pid)
     // Progress is what the cell itself reported, step by step: the requests it made and the bytes
     // each receipt brought.
+    /** @type {KernelEvent[]} */
     let events = []
-    const heard = proc => {
+    const heard = (/** @type {KernelProc | null | undefined} */ proc) => {
       const all = kernelProgress(proc, requestId)
       if (all.length <= events.length) return
       events = all
@@ -860,10 +965,11 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
         ...(events.length > 0 && { fetches: summarizeProgress(events) }),
       }
     }
+    /** @type {KernelReply} */
     let reply
     try { reply = kernelReply(after, requestId, { cellFuel, cell }) } catch (error) {
       if (!previewed || previewed === HTTP_PENDING || previewed === YIELDED_PENDING) throw error
-      reply = previewed
+      reply = /** @type {KernelReply} */ (previewed) // not one of the pending marks
     }
     return {
       decision: choice.decision, requeued: !!choice.requeued,
@@ -883,17 +989,28 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
  * the run commits first; a refused cell then leaves the kernel past the state
  * the document names, and the next run is stale until the user restores it.
  */
-export function procTreeKernelTransport(app, /** @type {{ topic?: string, domain?: string, attest?: boolean, simulate?: any, drive?: string }} */ { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
-  const query = pid => app.query(topic, { query: 'get', arguments: { pid } })
+/**
+ * @param {OsApp & { subscribe?: import('./shapes.mjs').LogBranch['subscribe'] }} app a session, or a fork's branch
+ * @param {object} [options]
+ * @param {string} [options.topic]
+ * @param {string} [options.domain]
+ * @param {boolean} [options.attest]
+ * @param {((input: { updates: KernelUpdate[], signal?: AbortSignal }) => unknown) | null} [options.simulate]
+ * @param {string} [options.drive]
+ * @returns {KernelTransport}
+ */
+export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
+  const query = async (/** @type {string} */ pid) => /** @type {KernelProc | null | undefined} */ (await app.query(topic, { query: 'get', arguments: { pid } }))
   return {
     get: query,
-    async apply(updates, /** @type {{ check?: any, expected?: any, signal?: any }} */ { check, expected = null, signal = null }) {
+    async apply(updates, { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
         throw refusal('stale', 'The kernel moved on before this run was sent.')
       /** @type {{ operationId?: string, authorTimeMs?: number } | undefined} */
       let identity
       if (simulate) {
-        const preview = await simulate({ updates, ...(signal && { signal }) })
+        const preview = /** @type {{ outcomes?: { outcome?: string, reason?: string | null }[], operationId?: string, authorTimeMs?: number,
+          states?: Record<string, import('./shapes.mjs').ProcTreeState | undefined> }} */ (await simulate({ updates, ...(signal && { signal }) }))
         const outcomes = preview?.outcomes
         const deniedAt = Array.isArray(outcomes) ? outcomes.findIndex(item => item?.outcome !== 'accepted') : -1
         if (!Array.isArray(outcomes) || outcomes.length !== updates.length || deniedAt >= 0) {
@@ -905,7 +1022,7 @@ export function procTreeKernelTransport(app, /** @type {{ topic?: string, domain
         // Keep the preview identity even when applyFrom changes the update list.
         if (typeof preview.operationId === 'string') {
           identity = { operationId: preview.operationId }
-          if (Number.isSafeInteger(preview.authorTimeMs)) identity.authorTimeMs = submitAuthorTime(app, domain, preview.authorTimeMs)
+          if (Number.isSafeInteger(preview.authorTimeMs)) identity.authorTimeMs = submitAuthorTime(app, domain, /** @type {number} */ (preview.authorTimeMs))
         }
         const tree = preview.states?.[topic]
         if (tree?.driveOutput?.commands?.length) {
@@ -914,33 +1031,31 @@ export function procTreeKernelTransport(app, /** @type {{ topic?: string, domain
         }
       }
       if (signal?.aborted) throw interrupted()
-      const op = await submitOperation(app, { domain, attest, updates, ...identity, ...(signal && { signal }) })
-      const done = await observeOperation(op)
-      if (done.outcome !== 'accepted') {
-        const reason = refusalReason(done)
-        throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
-      }
-      if (app.sync) await observeOperation(op, 'sync', () => app.sync())
+      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, attest, updates, ...identity, ...(signal && { signal }) })
+      if (!accepted) throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
       const pids = new Set(updates.filter(update => update.topic === topic).map(update => update.input.arguments.childPid ?? update.input.arguments.pid))
+      /** @type {KernelProcs} */
       const procs = {}
-      for (const pid of pids) procs[pid] = await observeOperation(op, 'readback', () => query(pid))
+      for (const pid of /** @type {Set<string>} */ (pids)) procs[pid] = /** @type {KernelProc} */ (await observeOperation(op, 'readback', () => query(pid)))
       if (!simulate) check(procs)
       return procs
     },
     /** The process once it no longer waits for an HTTP receipt or its processes (kernelPending). */
-    async settled(pid, /** @type {{ signal?: any, onStep?: any, fromStep?: any }} */ { signal = null, onStep = null, fromStep = null } = {}) {
+    async settled(pid, { signal = null, onStep = null, fromStep = null } = {}) {
+      /** @type {number | null | undefined} */
       let seen = fromStep
       for (;;) {
         // Subscribe before reading so a receipt arriving during the query
         // wakes us. Syncing here can issue its own change notification and
         // starve the gateway that is about to deliver the receipt.
-        let wake
-        const changed = new Promise(resolve => { wake = resolve })
-        const off = app.onChange(wake)
+        /** @type {() => void} */
+        let wake = () => {}
+        const changed = new Promise(resolve => { wake = () => resolve(undefined) })
+        const off = writeAndWatch(app).watch(wake)
         signal?.addEventListener('abort', wake, { once: true })
         try {
           const proc = await query(pid)
-          if (proc?.step !== seen) { seen = proc?.step; onStep?.(proc) }
+          if (proc?.step !== seen) { seen = proc?.step; onStep?.(/** @type {KernelProc} */ (proc)) }
           if (!kernelPending(proc)) return proc
           if (signal?.aborted) throw interrupted()
           await changed
@@ -954,24 +1069,24 @@ export function procTreeKernelTransport(app, /** @type {{ topic?: string, domain
 }
 
 export const KERNEL_ACTIVITY_FORMAT = 'chronolog-notebook-activity/v1'
-export const kernelActivityTopic = pid => `os-nb-activity:${pid}`
+export const kernelActivityTopic = (/** @type {string} */ pid) => `os-nb-activity:${pid}`
 export { coprocessBackupDelayMs }
 
 /**
  * @typedef {object} CreateKernelCoprocessorOptions
- * @property {any} [session]
- * @property {any} [transport]
- * @property {any} [pid]
- * @property {any} [peerId]
+ * @property {Pick<ReturnType<typeof createKernelSession>, 'stepOnce'>} session
+ * @property {KernelTransport} transport
+ * @property {string} pid
+ * @property {string} [peerId]
  * @property {string} [by]
- * @property {any} [signals]
+ * @property {import('./proc-coprocessor.mjs').ActivitySignals | null} [signals]
  * @property {number} [maxQuanta]
  * @property {number} [leaseMs]
  * @property {string} [mode]
  * @property {number} [relayHandOffMs]
- * @property {any} [now]
- * @property {any} [onStatus]
- * @property {any} [onError]
+ * @property {() => number} [now]
+ * @property {((event: import('./proc-coprocessor.mjs').CoprocessorEvent) => void) | null} [onStatus]
+ * @property {(error: unknown, operation: string) => void} [onError]
  */
 /**
  * Deterministic cross-peer coprocessor for a shared notebook kernel, delegating
@@ -991,11 +1106,12 @@ export function createKernelCoprocessor(/** @type {CreateKernelCoprocessorOption
   now = () => Date.now(),
   onStatus = null,
   onError = (error, operation) => console.warn(operation, error),
-} = {}) {
+} = /** @type {CreateKernelCoprocessorOptions} */ ({})) {
   if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
   return createProcessCoprocessor({
-    getProc: id => transport.get(id),
-    stepProc: (id, proc, signal) => session.stepOnce(id, { signal, [observedCheckpoint]: proc }),
+    getProc: async id => /** @type {KernelProc & { step: number } | null | undefined} */ (await transport.get(id)),
+    stepProc: async (id, proc, signal) => /** @type {{ stepped: boolean, yielded: boolean, proc?: KernelProc & { step: number } | null }} */ (
+      await session.stepOnce(id, { signal, [observedCheckpoint]: proc })),
     pid,
     peerId,
     by,
@@ -1019,9 +1135,11 @@ export function createKernelCoprocessor(/** @type {CreateKernelCoprocessorOption
  * owner/admin session so the very first visitor who runs a Notebook cell gets an instant O(1)
  * CoW fork instead of a cold CPython boot.
  * Idempotent: returns `{ pid, reused: true }` immediately when a clean `ready` template exists.
+ * On a fork, `parent` is the session it was made from, whose bindings name the OS's Python job.
  * @returns {Promise<import('./proc-templates.mjs').WarmTemplate>}
  */
-export async function ensureWarmNotebookKernel(app, /** @type {{ domain?: string, wmTopic?: string, osTopic?: string, descriptorRef?: any, permissions?: any }} */ {
+export async function ensureWarmNotebookKernel(/** @type {OsApp} */ app, /** @type {{ domain?: string, wmTopic?: string, osTopic?: string, descriptorRef?: CasRef | null, permissions?: object | null, parent?: Pick<OsApp, 'session'> | null }} */ {
+  parent = null,
   domain = 'os',
   wmTopic = 'wm',
   osTopic = 'os/desktop',
@@ -1030,11 +1148,12 @@ export async function ensureWarmNotebookKernel(app, /** @type {{ domain?: string
 } = {}) {
   let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
   if (resolved === null && wmTopic) {
-    const wm = await queryOptionalTopic(app, wmTopic, null)
+    const wm = /** @type {{ apps?: Record<string, { descriptorRef?: CasRef } | undefined> } | null | undefined} */ (await queryOptionalTopic(app, wmTopic, null))
     resolved = wm?.apps?.['python-kernel']?.descriptorRef ?? null
   }
   if (typeof resolved !== 'string') {
-    const pyJob = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs?.python3
+    const config = /** @type {{ jobs?: import('./shapes.mjs').JobMap } | undefined} */ ((parent ?? app).session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config)
+    const pyJob = config?.jobs?.python3
     resolved = typeof pyJob === 'string' ? pyJob : pyJob?.descriptor ?? null
   }
   if (typeof resolved !== 'string' || !resolved.startsWith('cas:sha256-')) {
@@ -1045,18 +1164,17 @@ export async function ensureWarmNotebookKernel(app, /** @type {{ domain?: string
   const tplPerms = normalizeTemplatePermissions(permissions)
   // Only a kernel an administrator booted as a template with the kernel's own argv, env and cwd is
   // reused or has its permissions reconciled; any other process at this PID is never approved.
-  const isClean = proc => isCleanTemplateProcess(proc, { descriptorRef: resolved, profile: kernelTemplateProfile(),
-    readyCheck: p => isCleanKernelTemplate(p, resolved) }) && proc.lastInput == null && !proc.inbox?.length
+  const isClean = (/** @type {KernelProc | null | undefined} */ proc) => isCleanTemplateProcess(proc, { descriptorRef: resolved, profile: kernelTemplateProfile(),
+    readyCheck: (/** @type {KernelProc} */ p) => isCleanKernelTemplate(p, resolved) }) && proc?.lastInput == null && !proc?.inbox?.length
   const request = { query: 'get', arguments: { pid: tplPid, history: 'refs' } }
-  const apply = async updates => {
-    const op = await submitOperation(app, { domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
-    const done = await observeOperation(op)
-    if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
-    if (app.caughtUp) await observeOperation(op, 'caughtUp', () => app.caughtUp())
-    return observeOperation(op, 'readback', () => app.query(topic, request))
+  const apply = async (/** @type {KernelUpdate[]} */ updates) => {
+    const { op, accepted, rejectionCode } = await writeAndWatch(app).write(
+      { domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates }, { after: 'caughtUp' })
+    if (!accepted) throw new Error(String(rejectionCode ?? 'prewarm refused'))
+    return /** @type {KernelProc | null | undefined} */ (await observeOperation(op, 'readback', () => app.query(topic, request)))
   }
-  const existing = await queryOptionalTopic(app, topic, request)
-  if (isClean(existing)) {
+  const existing = /** @type {KernelProc | null | undefined} */ (await queryOptionalTopic(app, topic, request))
+  if (existing && isClean(existing)) {
     const needsPerms = (permissions != null || existing.permissions != null) && !sameTemplatePermissions(existing.permissions, tplPerms)
     if (needsPerms) {
       const updated = await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])

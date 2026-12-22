@@ -33,6 +33,7 @@ import { PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv } from '../
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
+import { present } from './present.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
@@ -124,7 +125,9 @@ async function python(source, env = {}, { maxFuel = PYTHON_FUEL } = {}) {
   const out = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output ?? result)
   assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')
   assert.equal(out.rejected, undefined, ran(out, 'python'))
-  return out
+  const { stdout } = out
+  assert.ok(typeof stdout === 'string', ran(out, 'python'))
+  return { ...out, stdout }
 }
 /** A run's outcome for an assertion message: a refusal (`rejected`), or its exit, ops and output. */
 const ran = (out, label) => out.rejected !== undefined ? `${label}: rejected ${out.rejected}`
@@ -291,7 +294,7 @@ print('pyc', len(glob.glob(${JSON.stringify(VENV_SITE)} + '/**/*.pyc', recursive
   const installed = /^Successfully installed (.*)$/mu.exec(out.stdout)?.[1].split(' ') ?? []
   const shipped = installed.map(dist => {
     // pip names a distribution `name-version`; its wheel file, `name_with_underscores-version-...`.
-    const [, name, version] = /^(.*)-([^-]+)$/u.exec(dist)
+    const [, name, version] = present(/^(.*)-([^-]+)$/u.exec(dist))
     const prefix = `${name.toLowerCase().replace(/[-_.]+/gu, '_')}-${version}-`
     const file = Object.keys(house.files).find(f => f.endsWith('.whl') && f.toLowerCase().startsWith(prefix))
     assert.ok(file, `the wheel of ${dist}`)

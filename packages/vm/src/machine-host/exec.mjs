@@ -14,15 +14,24 @@ const CHUNK = 16_384
 export const EXECD_PORT = 2000
 
 /**
+ * The one JSON request line a conversation sends: a command, or a liveness ping.
+ * @typedef {{ op: 'ping' } | {
+ *   op: 'exec', argv?: string[], cmd?: string, env: Record<string, string>, cwd?: string,
+ *   account?: { user: string, uid: number }, stdinB64?: string, timeoutMs: number
+ * }} ExecRequest
+ */
+/** @typedef {{ ok?: boolean, error?: string, exitCode?: number, stdoutB64?: string, stderrB64?: string }} ExecAnswer `chronolog-execd`'s answer line */
+
+/**
  * @typedef {object} EncodeVsockOptions
- * @property {any} [srcPort]
- * @property {any} [dstPort]
- * @property {any} [op]
+ * @property {number} srcPort
+ * @property {number} dstPort
+ * @property {number} op
  * @property {number} [flags]
  * @property {number} [fwdCnt]
- * @property {any} [payload]
- * @property {any} [srcCid]
- * @property {any} [dstCid]
+ * @property {Uint8Array} [payload]
+ * @property {bigint} [srcCid]
+ * @property {bigint} [dstCid]
  */
 export function encodeVsock(/** @type {EncodeVsockOptions} */ { srcPort, dstPort, op, flags = 0, fwdCnt = 0, payload = new Uint8Array(0), srcCid = CID_HOST, dstCid = CID_GUEST }) {
   const out = new Uint8Array(HDR + payload.byteLength)
@@ -41,6 +50,7 @@ export function encodeVsock(/** @type {EncodeVsockOptions} */ { srcPort, dstPort
   return out
 }
 
+/** @param {Uint8Array} b */
 export function decodeVsock(b) {
   if (b.byteLength < HDR) return null
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
@@ -58,27 +68,37 @@ export function decodeVsock(b) {
   }
 }
 
+/** @typedef {NonNullable<ReturnType<typeof decodeVsock>>} VsockPacket */
+
 export class ExecCall {
   /** `send(pkt)` queues a packet for the guest. */
-  constructor(/** @type {{ localPort?: any, request?: any, send?: any }} */ { localPort, request, send }) {
+  constructor(/** @type {{ localPort: number, request: ExecRequest, send: (packet: Uint8Array) => void }} */ { localPort, request, send }) {
     this.localPort = localPort
     this.send = send
     this.state = 'connecting'
     this.done = false
+    /** @type {ExecAnswer | null} */
     this.answer = null
+    /** @type {Error | null} */
     this.error = null
     this.fwdCnt = 0
     this.lastCredit = 0
     this.txCnt = 0
     this.peerBufAlloc = BUF_ALLOC
     this.peerFwdCnt = 0
+    /** @type {Uint8Array[]} */
     this.queue = []
+    /** @type {Uint8Array[]} */
     this.received = []
     const bytes = utf8Encode(`${JSON.stringify(request)}\n`)
     for (let o = 0; o < bytes.byteLength; o += CHUNK) this.queue.push(bytes.subarray(o, Math.min(bytes.byteLength, o + CHUNK)))
     this.#packet(OP.REQUEST)
   }
 
+  /**
+   * @param {number} op
+   * @param {Uint8Array} [payload]
+   */
   #packet(op, payload, flags = 0) {
     this.send(encodeVsock({ srcPort: this.localPort, dstPort: EXECD_PORT, op, flags, fwdCnt: this.fwdCnt, payload }))
   }
@@ -96,6 +116,7 @@ export class ExecCall {
     }
   }
 
+  /** @param {Error | null} error */
   #finish(error) {
     if (this.done) return
     this.done = true
@@ -106,7 +127,10 @@ export class ExecCall {
     }
   }
 
-  /** A packet from the guest for this conversation's port. */
+  /**
+   * A packet from the guest for this conversation's port.
+   * @param {VsockPacket} p
+   */
   onPacket(p) {
     this.peerBufAlloc = p.bufAlloc || this.peerBufAlloc
     this.peerFwdCnt = p.fwdCnt
@@ -148,7 +172,11 @@ export class ExecCall {
   }
 }
 
-/** Answer a packet for no conversation of ours (a guest-initiated connection, a stale port) with RST. */
+/**
+ * Answer a packet for no conversation of ours (a guest-initiated connection, a stale port) with RST.
+ * @param {VsockPacket} p
+ * @param {(packet: Uint8Array) => void} send
+ */
 export function refuse(p, send) {
   if (p.op === OP.RST) return
   send(encodeVsock({ srcPort: p.dstPort, dstPort: p.srcPort, op: OP.RST, dstCid: p.srcCid }))

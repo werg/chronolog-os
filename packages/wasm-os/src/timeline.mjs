@@ -12,31 +12,61 @@ import { observeOperation, submitOperation, queryOptionalTopic } from './operati
 import { readDriveFile } from './drive-read.mjs'
 import { bytesToBase64 } from './base64.mjs'
 
+/** @import { OsApp, TopicReader, VfsEntry } from './shapes.mjs' */
+/** @import { Session } from './shapes.mjs' */
+/** @typedef {import('@chronolog/peer-session').LogMomentTarget} MomentTarget */
+/** @typedef {import('@chronolog/peer-session').LogHistoryPage} HistoryPage */
+/** @typedef {'shell' | 'files' | 'input' | 'window' | 'other'} MomentKind */
+/** @typedef {HistoryPage['commands'][number]['parts'][number]} CommandPart */
+/** @typedef {Pick<CommandPart, 'topic'> & Partial<CommandPart>} MomentPart one command part, as far as it is described */
+/**
+ * @typedef {object} Moment one command that changed the machine
+ * @property {string} id its fact id
+ * @property {number | null} atMs
+ * @property {string | null} author
+ * @property {string | null} account
+ * @property {boolean} final
+ * @property {string} label
+ * @property {MomentKind} kind
+ * @property {readonly string[]} paths
+ */
+/** What two entries are compared by: a `VfsEntry`, or `fork.mjs`'s summary of one. @typedef {Partial<Omit<VfsEntry, 'kind'>> & { kind?: string, contentRef?: string | null }} ComparableEntry */
+
 /** The topics whose commands are moments of the machine: drive, processes, windows, shell, database. */
 export const MACHINE_TOPICS = Object.freeze(['vfs', 'procs', 'wm', 'os/desktop', 'os/journals', 'db'])
 
-const timeTravelError = (code, message) => Object.assign(new Error(message), { code })
+const timeTravelError = (/** @type {string} */ code, /** @type {string} */ message) => Object.assign(new Error(message), { code })
 
-const clip = (text, max = 60) => (text.length <= max ? text : text.slice(0, max - 1) + '…')
-const argsOf = part => (part?.input && typeof part.input === 'object' && part.input.arguments && typeof part.input.arguments === 'object'
-  ? part.input.arguments : part?.input && typeof part.input === 'object' ? part.input : {})
-const commandOf = part => part?.command ?? part?.input?.command ?? ''
+const clip = (/** @type {string} */ text, max = 60) => (text.length <= max ? text : text.slice(0, max - 1) + '…')
+/** @typedef {{ command?: unknown, arguments?: unknown }} PartInput */
+const inputOf = (/** @type {MomentPart} */ part) => /** @type {PartInput | null | undefined} */ (part?.input)
+const argsOf = (/** @type {MomentPart} */ part) => {
+  const input = inputOf(part)
+  return /** @type {Record<string, unknown>} */ (input && typeof input === 'object' && input.arguments && typeof input.arguments === 'object'
+    ? input.arguments : input && typeof input === 'object' ? input : {})
+}
+const commandOf = (/** @type {MomentPart} */ part) => /** @type {string} */ (part?.command ?? inputOf(part)?.command ?? '')
 
 /**
  * What one command did, in plain words, from its parts alone: `{ label, kind, paths }`. `kind` is
  * `shell`, `files`, `input`, `window` or `other`; `paths` are the drive paths it names (for a
  * search, and for Restore to offer). A shell command's label is the command line it ran.
+ * @param {{ parts?: readonly MomentPart[] } | null | undefined} command
+ * @returns {{ label: string, kind: MomentKind, paths: string[] }}
  */
 export function describeMoment(command) {
-  const parts = Array.isArray(command?.parts) ? command.parts.filter(p => p && typeof p.topic === 'string') : []
+  const parts = Array.isArray(command?.parts) ? /** @type {readonly MomentPart[]} */ (command.parts).filter(p => p && typeof p.topic === 'string') : []
+  /** @type {string[]} */
   const paths = []
+  /** @type {string | null} */
   let label = null
+  /** @type {MomentKind} */
   let kind = 'other'
   for (const part of parts) {
     const name = commandOf(part)
     const args = argsOf(part)
     if (part.topic.startsWith('os/') && part.topic !== 'os/journals' && name === 'run') {
-      const run = args.command ?? part.input?.command ?? {}
+      const run = /** @type {{ cmd?: unknown, argv?: unknown }} */ (args.command ?? inputOf(part)?.command ?? {})
       const line = typeof run?.cmd === 'string' ? run.cmd : Array.isArray(run?.argv) ? run.argv.join(' ') : ''
       if (line) { label ??= 'Ran ' + clip(line.trim()); kind = 'shell' }
       continue
@@ -44,8 +74,8 @@ export function describeMoment(command) {
     if (part.topic === 'vfs') {
       const path = typeof args.path === 'string' ? args.path : null
       if (path) paths.push(path)
-      const verb = { writeFile: 'Wrote', writeRange: 'Wrote', append: 'Appended to', truncate: 'Truncated', mkdir: 'Made folder',
-        delete: 'Deleted', move: 'Moved', symlink: 'Linked', chmod: 'Changed mode of', resolveConflict: 'Resolved' }[name]
+      const verb = /** @type {Record<string, string>} */ ({ writeFile: 'Wrote', writeRange: 'Wrote', append: 'Appended to', truncate: 'Truncated', mkdir: 'Made folder',
+        delete: 'Deleted', move: 'Moved', symlink: 'Linked', chmod: 'Changed mode of', resolveConflict: 'Resolved' })[name]
       if (verb && path) {
         if (name === 'move' && typeof args.to === 'string') paths.push(args.to)
         if (kind !== 'shell') { label = label && kind === 'files' ? label : verb + ' ' + clip(path); kind = 'files' }
@@ -55,13 +85,14 @@ export function describeMoment(command) {
     if (part.topic === 'procs') {
       const pid = typeof args.pid === 'string' ? args.pid : null
       if (kind === 'other' && pid) {
-        label = ({ deliver: 'Input to ', spawn: 'Started ', signal: 'Signalled ', fork: 'Forked ', resize: 'Resized ', step: 'Ran ' }[name] ?? 'Changed ') + clip(pid, 32)
+        label = (/** @type {Record<string, string>} */ ({ deliver: 'Input to ', spawn: 'Started ', signal: 'Signalled ', fork: 'Forked ', resize: 'Resized ', step: 'Ran ' })[name] ?? 'Changed ') + clip(pid, 32)
         kind = 'input'
       }
       continue
     }
     if (part.topic === 'wm' && kind === 'other') {
-      const summary = args.point?.action?.summary ?? args.point?.label
+      const point = /** @type {{ action?: { summary?: unknown }, label?: unknown } | undefined} */ (args.point)
+      const summary = point?.action?.summary ?? point?.label
       label = name === 'openWindow' ? 'Opened ' + clip(String(args.title ?? args.appName ?? 'a window'))
         : name === 'closeWindow' ? 'Closed a window'
           : name === 'saveGui' && typeof summary === 'string' ? clip(summary)
@@ -81,9 +112,14 @@ export function describeMoment(command) {
  * async over a page's port): `{ moments, next, more }`. A moment is `{ id, atMs, author, final,
  * label, kind, paths, accepted }`; `id` is the command's fact id, which `openPast` and a link take.
  * Refused and withdrawn commands changed nothing and are left out.
+ *
+ * @param {{ history(query: NonNullable<Parameters<Session['history']>[0]>): HistoryPage | Promise<HistoryPage> }} app
+ * @param {{ topics?: readonly string[], cursor?: string, limit?: number }} [options]
+ * @returns {Promise<{ moments: Readonly<Moment>[], next: string | null, more: boolean }>}
  */
-export async function machineMoments(app, /** @type {{ topics?: any, cursor?: any, limit?: number }} */ { topics = MACHINE_TOPICS, cursor, limit = 200 } = {}) {
+export async function machineMoments(app, { topics = MACHINE_TOPICS, cursor, limit = 200 } = {}) {
   const page = await app.history({ topics: [...topics], ...(cursor ? { cursor } : {}), limit })
+  /** @type {Readonly<Moment>[]} */
   const moments = []
   for (const command of page?.commands ?? []) {
     if (command.withdrawn) continue
@@ -105,14 +141,14 @@ export async function machineMoments(app, /** @type {{ topics?: any, cursor?: an
 /**
  * What `openPast` answers: a read-only machine (`query`, `readFile`) and what it could not show.
  * @typedef {object} PastView
- * @property {(topic: string, input?: any) => Promise<any>} query
- * @property {Readonly<{ factId: any, atMs: any, final: boolean, pending: readonly Readonly<{ domain: any, factId: any, reason: any }>[], withheld: readonly Readonly<{ domain: any, access: any }>[] }>} at
+ * @property {TopicReader['query']} query
+ * @property {Readonly<{ factId: string | null, atMs: number | null, final: boolean, pending: readonly Readonly<{ domain: string, factId: string, reason: string }>[], withheld: readonly Readonly<{ domain: string, access: 'then' | 'now' }>[] }>} at
  * @property {Readonly<{ reused: number, folded: number }>} cost
  * @property {string} drive
  * @property {string} procTopic
  * @property {string} wmTopic
- * @property {(path: string) => Promise<any>} readFile
- * @property {() => any} release
+ * @property {(path: string) => Promise<Uint8Array | null>} readFile
+ * @property {() => unknown} release
  */
 
 /**
@@ -129,10 +165,13 @@ const readOnly = (query, extra) => Object.freeze({ query, ...extra })
  * runs a step again. Throws `TIME_TRAVEL_UNAVAILABLE` on a session without it, and passes on the
  * session's `TIME_TRAVEL_*` refusals (unknown moment, before the history this device can reach,
  * no access). `release()` lets the session drop what it pinned.
+ * @param {OsApp & { readViewAt?: Session['readViewAt'] }} app
+ * @param {MomentTarget | null | undefined} target
  * @returns {Promise<PastView>}
  */
 export async function openPast(app, target, { drive = 'vfs', procTopic = 'procs', wmTopic = 'wm' } = {}) {
-  if (!target || (typeof target.factId !== 'string' && !Number.isFinite(target.atMs))) {
+  const named = /** @type {{ factId?: string, atMs?: number } | null | undefined} */ (target)
+  if (!target || (typeof named?.factId !== 'string' && !Number.isFinite(named?.atMs))) {
     throw timeTravelError('TIME_TRAVEL_UNKNOWN_FACT', 'Name a moment by its fact id or time.')
   }
   if (typeof app?.readViewAt !== 'function') {
@@ -140,7 +179,7 @@ export async function openPast(app, target, { drive = 'vfs', procTopic = 'procs'
   }
   const view = await app.readViewAt(target)
   let released = false
-  const query = (topic, input) => {
+  const query = (/** @type {string} */ topic, /** @type {unknown} */ input) => {
     if (released) return Promise.reject(timeTravelError('TIME_TRAVEL_RELEASED', 'This view of the past was closed.'))
     return Promise.resolve(view.query(topic, input))
   }
@@ -149,8 +188,8 @@ export async function openPast(app, target, { drive = 'vfs', procTopic = 'procs'
     // without running them (their domain shows the state before them), the private domains it
     // leaves out (`access`: 'then' or 'now'), and what reading it cost
     at: Object.freeze({
-      factId: view.at?.factId ?? target.factId ?? null,
-      atMs: view.at?.authorTimeMs ?? target.atMs ?? null,
+      factId: view.at?.factId ?? named?.factId ?? null,
+      atMs: view.at?.authorTimeMs ?? named?.atMs ?? null,
       final: view.at?.final === true,
       pending: Object.freeze((Array.isArray(view.at?.pending) ? view.at.pending : []).map(p => Object.freeze({ domain: p.domain, factId: p.factId, reason: p.reason }))),
       withheld: Object.freeze((Array.isArray(view.at?.withheld) ? view.at.withheld : []).map(w => Object.freeze({ domain: w.domain, access: w.access }))),
@@ -158,7 +197,7 @@ export async function openPast(app, target, { drive = 'vfs', procTopic = 'procs'
     cost: Object.freeze({ reused: view.cost?.reused ?? 0, folded: view.cost?.folded ?? 0 }),
     drive, procTopic, wmTopic,
     /** The whole file at `path` as bytes, or null when there was none. */
-    readFile: path => readDriveFile(app, query, drive, path),
+    readFile: (/** @type {string} */ path) => readDriveFile(app, query, drive, path),
     release() {
       if (released) return
       released = true
@@ -168,8 +207,9 @@ export async function openPast(app, target, { drive = 'vfs', procTopic = 'procs'
 }
 
 /** Every entry of `drive` on `target`, by path, with its stat (one `tree` query). */
-async function driveEntries(target, drive) {
-  const tree = await target.query(drive, { query: 'tree', arguments: {} })
+async function driveEntries(/** @type {TopicReader} */ target, /** @type {string} */ drive) {
+  const tree = /** @type {{ entries?: VfsEntry[] } | null} */ (await target.query(drive, { query: 'tree', arguments: {} }))
+  /** @type {Map<string, VfsEntry>} */
   const out = new Map()
   for (const entry of Array.isArray(tree?.entries) ? tree.entries : []) {
     if (typeof entry?.path === 'string' && entry.path !== '/') out.set(entry.path, entry)
@@ -177,23 +217,29 @@ async function driveEntries(target, drive) {
   return out
 }
 
-const beneath = (path, root) => path === root || path.startsWith(root === '/' ? '/' : root + '/')
+const beneath = (/** @type {string} */ path, /** @type {string} */ root) => path === root || path.startsWith(root === '/' ? '/' : root + '/')
 // What an entry holds: its pages, its blob, or its link target (a `tree` entry or fork.mjs's summary of one)
-const contentOf = e => e.contentRef ?? e.pageRoot ?? e.ref ?? e.target ?? null
-const sameFile = (a, b) => (a.kind ?? 'file') === (b.kind ?? 'file') && (a.kind === 'dir' || ((a.size ?? 0) === (b.size ?? 0) && contentOf(a) === contentOf(b)))
+const contentOf = (/** @type {ComparableEntry} */ e) => e.contentRef ?? e.pageRoot ?? e.ref ?? e.target ?? null
+const sameFile = (/** @type {ComparableEntry} */ a, /** @type {ComparableEntry} */ b) => (a.kind ?? 'file') === (b.kind ?? 'file') && (a.kind === 'dir' || ((a.size ?? 0) === (b.size ?? 0) && contentOf(a) === contentOf(b)))
 
 /**
  * What restoring `root` from `past` into `present` does (both `Map<path, stat>`): `create` are
  * entries missing now, `same` are unchanged, `conflicts` are paths that hold something else now.
  * Parents come before children. Nothing outside `root` is touched.
+ * @param {ReadonlyMap<string, ComparableEntry>} past
+ * @param {ReadonlyMap<string, ComparableEntry>} present
+ * @param {string} root
  */
 export function planRestore(past, present, root) {
+  /** @type {string[]} */
   const create = []
+  /** @type {string[]} */
   const conflicts = []
+  /** @type {string[]} */
   const same = []
   const paths = [...past.keys()].filter(path => beneath(path, root)).sort()
   for (const path of paths) {
-    const was = past.get(path)
+    const was = /** @type {ComparableEntry} */ (past.get(path)) // a key of past
     const now = present.get(path)
     if (!now) create.push(path)
     else if (sameFile(was, now)) same.push(path)
@@ -203,6 +249,7 @@ export function planRestore(past, present, root) {
 }
 
 /** The path a kept-both copy takes: `name (restored <label>)` beside the original, before any extension. */
+/** @param {string} path @param {string} label */
 export function restoredName(path, label) {
   const slash = path.lastIndexOf('/')
   const dir = path.slice(0, slash + 1)
@@ -212,17 +259,28 @@ export function restoredName(path, label) {
   return dir + stem + ' (restored ' + label + ')' + ext
 }
 
-const command = (topic, name, args) => ({ topic, command: name, input: { command: name, arguments: args } })
+const command = (/** @type {string} */ topic, /** @type {string} */ name, /** @type {Record<string, unknown>} */ args) => ({ topic, command: name, input: { command: name, arguments: args } })
 
 /**
  * @typedef {object} RestoreFromPastOptions
  * @property {string} [drive]
- * @property {any} [domain]
- * @property {string} [onConflict]
+ * @property {string} [domain]
+ * @property {'refuse' | 'replace' | 'keep-both'} [onConflict]
  * @property {string} [label]
- * @property {any} [operationId]
- * @property {any} [maxBytes]
- * @property {any} [byReference]
+ * @property {string} [operationId]
+ * @property {number} [maxBytes]
+ * @property {boolean} [byReference]
+ */
+/** The part of a past machine a restore reads; `at` marks a view of the past. @typedef {TopicReader & { at?: unknown }} PastMachine */
+/**
+ * @typedef {object} RestoreResult
+ * @property {string | null} operationId
+ * @property {string[]} created
+ * @property {string[]} replaced
+ * @property {string[]} kept
+ * @property {string[]} same
+ * @property {Awaited<ReturnType<typeof submitOperation>> | null} operation
+ * @property {'pages' | 'bytes' | null} form
  */
 /**
  * Bring `root` back from `past` (a target from `openPast`, or any read-only machine) into the
@@ -240,8 +298,13 @@ const command = (topic, name, args) => ({ topic, command: name, input: { command
  * cannot copy by reference (it would write an empty file: `supportsPageRoot` asks without
  * writing), or when the write is refused with `vfs:page_size_mismatch` (then sent again with the
  * bytes, under `operationId + '.bytes'`). `result.form` says which was sent: 'pages' or 'bytes'.
+ * @param {OsApp} app
+ * @param {PastMachine} past
+ * @param {string} root
+ * @param {RestoreFromPastOptions} [options]
+ * @returns {Promise<RestoreResult>}
  */
-export async function restoreFromPast(app, past, root, /** @type {RestoreFromPastOptions} */ {
+export async function restoreFromPast(app, past, root, {
   drive = 'vfs', domain, onConflict = 'refuse', label = 'earlier', operationId, maxBytes = 4 * 1024 * 1024,
   byReference = Boolean(past?.at),
 } = {}) {
@@ -253,6 +316,7 @@ export async function restoreFromPast(app, past, root, /** @type {RestoreFromPas
   if (plan.conflicts.length && onConflict === 'refuse') {
     throw Object.assign(timeTravelError('RESTORE_CONFLICT', plan.conflicts.length + ' path(s) changed since then.'), { paths: plan.conflicts })
   }
+  /** @type {Map<string, string>} */
   const renamed = new Map()
   if (onConflict === 'keep-both') {
     // A kept-both copy of a folder renames the folder: everything beneath it follows
@@ -261,22 +325,28 @@ export async function restoreFromPast(app, past, root, /** @type {RestoreFromPas
       renamed.set(path, restoredName(path, label))
     }
   }
-  const destination = path => {
+  const destination = (/** @type {string} */ path) => {
     for (const [from, to] of renamed) if (beneath(path, from)) return to + path.slice(from.length)
     return path
   }
+  /** @type {string[]} */
   const created = []
+  /** @type {string[]} */
   const replaced = []
+  /** @type {string[]} */
   const kept = []
   // Each write in order: a folder or link as it is, a file as its pages or its bytes (`build`)
+  /** @typedef {{ path: string, to: string, entry: VfsEntry, guard: { expectedVersion: number, onConflict: 'reject' } }} FileStep */
+  /** @typedef {ReturnType<typeof command>} Update */
+  /** @type {({ update: Update, file?: undefined } | { file: FileStep, update?: undefined })[]} */
   const steps = []
   const writes = [...plan.create, ...plan.conflicts].sort()
   for (const path of writes) {
-    const entry = was.get(path)
+    const entry = /** @type {VfsEntry} */ (was.get(path)) // the plan's paths are the past's
     const to = destination(path)
     const current = to === path ? now.get(path) : now.get(to)
     if (to !== path && current) throw Object.assign(timeTravelError('RESTORE_CONFLICT', to + ' exists too.'), { paths: [to] })
-    const guard = current ? { expectedVersion: current.version, onConflict: 'reject' } : { expectedVersion: 0, onConflict: 'reject' }
+    const guard = current ? { expectedVersion: current.version, onConflict: /** @type {const} */ ('reject') } : { expectedVersion: 0, onConflict: /** @type {const} */ ('reject') }
     if (entry.kind === 'dir') {
       // A file standing where the folder was is never deleted by a restore: keep both instead
       if (current) throw Object.assign(timeTravelError('RESTORE_CONFLICT', to + ' is a file now.'), { paths: [to] })
@@ -295,8 +365,9 @@ export async function restoreFromPast(app, past, root, /** @type {RestoreFromPas
   const id = operationId ?? null
   if (!steps.length) return { operationId: id, created, replaced, kept, same: plan.same, operation: null, form: null }
   const blobs = new Map()
-  const build = async pages => {
+  const build = async (/** @type {boolean} */ pages) => {
     let bytes = 0
+    /** @type {Update[]} */
     const updates = []
     for (const step of steps) {
       if (step.update) { updates.push(step.update); continue }
@@ -313,13 +384,15 @@ export async function restoreFromPast(app, past, root, /** @type {RestoreFromPas
     }
     return updates
   }
-  const submit = (updates, opId) => submitOperation(app, { ...(domain ? { domain } : {}), ...(opId ? { operationId: opId } : {}), updates })
+  const submit = (/** @type {Update[]} */ updates, /** @type {string | null} */ opId) => submitOperation(app, { ...(domain ? { domain } : {}), ...(opId ? { operationId: opId } : {}), updates })
   const firstFile = steps.find(step => step.file && typeof step.file.entry.pageRoot === 'string')?.file
   const pages = byReference && firstFile !== undefined && await supportsPageRoot(app, drive, domain, firstFile)
   if (!pages) return { operationId: id, created, replaced, kept, same: plan.same, operation: await submit(await build(false), id), form: 'bytes' }
   const first = await submit(await build(true), id)
   // Pages of another size than the file's: the drive refuses, and the bytes go instead
+  /** @type {RestoreResult} */
   const result = { operationId: id, created, replaced, kept, same: plan.same, operation: null, form: 'pages' }
+  /** @type {ReturnType<typeof observeOperation> | null} */
   let settled = null
   const materialized = () => {
     settled ??= (async () => {
@@ -347,8 +420,12 @@ export async function restoreFromPast(app, past, root, /** @type {RestoreFromPas
  * without writing: a drive that can refuses `pageRoot` together with bytes (`vfs:invalid_ref`); an
  * older one ignores `pageRoot`, takes the bytes, and would write an empty file for `pageRoot`
  * alone. Anything else (no `simulate`, another refusal) answers no, and the bytes go.
+ * @param {OsApp} app
+ * @param {string} drive
+ * @param {string | undefined} domain
+ * @param {{ to: string, entry: VfsEntry, guard: Record<string, unknown> }} file
  */
-export async function supportsPageRoot(app, drive, domain, /** @type {{ to?: any, entry?: any, guard?: any }} */ { to, entry, guard }) {
+export async function supportsPageRoot(app, drive, domain, { to, entry, guard }) {
   if (typeof app?.simulate !== 'function') return false
   try {
     const probe = await app.simulate({ ...(domain ? { domain } : {}),
@@ -361,15 +438,25 @@ export async function supportsPageRoot(app, drive, domain, /** @type {{ to?: any
 }
 
 /** A stable operation id for restoring `root` from moment `factId`: retries and other tabs share it. */
+/** @param {string} factId @param {string} root */
 export async function restoreOperationId(factId, root, mode = 'refuse') {
   const data = new TextEncoder().encode(factId + '\n' + root + '\n' + mode)
   const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', data))
   return 'restore.' + [...digest.subarray(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-const windowsOf = state => (state && typeof state === 'object' && state.windows && typeof state.windows === 'object' ? state.windows : {})
-const procsOf = value => (Array.isArray(value) ? value : value && typeof value === 'object' && value.procs && typeof value.procs === 'object'
-  ? Object.values(value.procs) : [])
+/** @typedef {{ title?: string, pid?: string, points?: { id?: string }[] }} WindowState a window of the `wm` topic, as far as it is compared */
+/** @returns {Record<string, WindowState>} */
+const windowsOf = (/** @type {unknown} */ state) => {
+  const windows = state && typeof state === 'object' ? /** @type {{ windows?: unknown }} */ (state).windows : undefined
+  return windows && typeof windows === 'object' ? /** @type {Record<string, WindowState>} */ (windows) : {}
+}
+/** @returns {import('./shapes.mjs').ProcRecord[]} */
+const procsOf = (/** @type {unknown} */ value) => {
+  if (Array.isArray(value)) return value
+  const procs = value && typeof value === 'object' ? /** @type {{ procs?: unknown }} */ (value).procs : undefined
+  return procs && typeof procs === 'object' ? Object.values(procs) : []
+}
 
 /**
  * The difference between two machines (any targets with `query`: a session, a branch, a past
@@ -377,9 +464,18 @@ const procsOf = value => (Array.isArray(value) ? value : value && typeof value =
  * { opened, closed, changed } }`, each sorted. `right` is the newer or forked side. The drive is
  * compared with one `treeRoot` query per side, and walked with one `tree` query per side only when
  * the roots differ. Windows are compared when `wmTopic` is given.
+ *
+ * @param {TopicReader} left
+ * @param {TopicReader} right
+ * @param {{ drive?: string, procTopic?: string, wmTopic?: string | null,
+ *   snapshot?: (target: TopicReader, drive: string) => Promise<ReadonlyMap<string, ComparableEntry>> }} [options]
  */
-export async function diffMachines(left, right, /** @type {{ drive?: string, procTopic?: string, wmTopic?: any, snapshot?: any }} */ { drive = 'vfs', procTopic = 'procs', wmTopic = null, snapshot = driveEntries } = {}) {
-  const rootOf = v => (typeof v === 'string' ? v : typeof v?.treeRoot === 'string' ? v.treeRoot : null)
+export async function diffMachines(left, right, { drive = 'vfs', procTopic = 'procs', wmTopic = null, snapshot = driveEntries } = {}) {
+  const rootOf = (/** @type {unknown} */ v) => {
+    if (typeof v === 'string') return v
+    const root = /** @type {{ treeRoot?: unknown } | null | undefined} */ (v)?.treeRoot
+    return typeof root === 'string' ? root : null
+  }
   const [lRoot, rRoot, lProcs, rProcs, lWm, rWm] = await Promise.all([
     left.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
     right.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
@@ -388,8 +484,11 @@ export async function diffMachines(left, right, /** @type {{ drive?: string, pro
     wmTopic ? queryOptionalTopic(left, wmTopic, { query: 'wm', arguments: {} }) : null,
     wmTopic ? queryOptionalTopic(right, wmTopic, { query: 'wm', arguments: {} }) : null,
   ])
+  /** @type {string[]} */
   const added = []
+  /** @type {string[]} */
   const modified = []
+  /** @type {string[]} */
   const deleted = []
   const a = rootOf(lRoot)
   const b = rootOf(rRoot)
@@ -404,6 +503,7 @@ export async function diffMachines(left, right, /** @type {{ drive?: string, pro
   }
   const before = new Map(procsOf(lProcs).map(p => [p.pid, p]))
   const after = new Map(procsOf(rProcs).map(p => [p.pid, p]))
+  /** @type {{ pid: string, before: string | null, after: string | null, step: number | null }[]} */
   const procs = []
   for (const [pid, p] of after) {
     const q = before.get(pid)
@@ -418,7 +518,7 @@ export async function diffMachines(left, right, /** @type {{ drive?: string, pro
   if (wmTopic) {
     const was = windowsOf(lWm)
     const now = windowsOf(rWm)
-    const head = w => w?.points?.at?.(-1)?.id ?? null
+    const head = (/** @type {WindowState} */ w) => w?.points?.at?.(-1)?.id ?? null
     for (const id of Object.keys(now)) {
       if (!Object.hasOwn(was, id)) windows.opened.push(id)
       else if (head(was[id]) !== head(now[id]) || was[id].title !== now[id].title || was[id].pid !== now[id].pid) windows.changed.push(id)

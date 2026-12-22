@@ -49,13 +49,13 @@ export async function checkBuiltin(page, screenshot) {
   const id = await copies.locator('[data-resume]').filter({hasText:'fork'}).getAttribute('data-resume')
   await page.evaluate(async id => {
     const databases = await indexedDB.databases()
-    const matches = databases.filter(db => db.name.startsWith('chronolog.desktop.checkpoints.v1.'))
+    const matches = databases.filter(db => db.name?.startsWith('chronolog.desktop.checkpoints.v1.'))
     if (matches.length !== 1) throw Error('Run the check with a clean storage partition.')
     const read = request => new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
-    const db = await read(indexedDB.open(matches[0].name))
+    const db = await read(indexedDB.open(/** @type {string} */ (matches[0].name)))
     const tx = db.transaction(['branches','frames'],'readwrite')
     const branch = await read(tx.objectStore('branches').get(id))
     const older = branch.entries[0]

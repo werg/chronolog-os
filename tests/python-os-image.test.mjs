@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { join } from 'node:path'
-import { ContentAddressedStore, MemoryBytesStore, computeBlobDagHash, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore, computeBlobDagHash, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/peer-session/kernel'
 import { wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, WHEEL_FILES, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
@@ -22,6 +22,7 @@ import { librariesPth, PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mj
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { checkPythonImage } from '../scripts/check-wasm-os-package.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -50,7 +51,7 @@ const PROVENANCE = Object.freeze({ kind: 'cpython-source-build',
   sdk: { version: '34.0', build: '/nix/store/bbbb-wasi-sdk-34.0' }, libffi: '/nix/store/cccc-chronolog-libffi-wasi-0.1.0',
   posix: '/nix/store/dddd-chronolog-posix-wasi-sdk-0.1.0', zlib: '/nix/store/eeee-chronolog-zlib-wasi-1.3.2' })
 
-function imageDir(t, wasm, { exceptions = null, linking = { mode: 'static' }, source = PROVENANCE } = {}) {
+function imageDir(t, wasm, /** @type {{ exceptions?: string | null, linking?: { mode: string }, source?: typeof PROVENANCE | null }} */ { exceptions = null, linking = { mode: 'static' }, source = PROVENANCE } = {}) {
   const dir = tempDir(t, 'python-image-')
   mkdirSync(join(dir, 'bin'))
   mkdirSync(join(dir, 'lib/python3.13/site-packages/numpy'), { recursive: true })
@@ -63,7 +64,8 @@ function imageDir(t, wasm, { exceptions = null, linking = { mode: 'static' }, so
   return dir
 }
 
-const reader = files => async path => files.has(path) ? new Uint8Array(Buffer.from(files.get(path))) : null
+const reader = files => /** @type {import('../packages/wasm-os/src/preinstalled.mjs').ImageReader} answers null for a missing file, which the image refuses */
+  (async path => files.has(path) ? new Uint8Array(Buffer.from(files.get(path))) : null)
 
 test('an interpreter image fills the slot as it is, with the Chronolog modules added and raise exported', async t => {
   const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ names: true })), libraryNames: [] })
@@ -79,9 +81,9 @@ test('an interpreter image fills the slot as it is, with the Chronolog modules a
     'with no libraries the .pth lists none')
   assert.equal(String(librariesPth(['traitlets', 'pip', 'traitlets'])),
     "# The image's Python libraries, each mounted at /pkg/<name>/lib.\n/pkg/pip/lib\n/pkg/traitlets/lib\n", 'site finds every library')
-  const wasm = files.get('python3/bin/python3.wasm')
-  assert.ok(WebAssembly.Module.exports(new WebAssembly.Module(wasm)).some(e => e.name === 'raise'), 'raise is exported from the name section')
-  assert.equal(WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'name').length, 0, 'custom sections are stripped')
+  const wasm = present(files.get('python3/bin/python3.wasm'))
+  assert.ok(WebAssembly.Module.exports(new WebAssembly.Module(new Uint8Array(wasm))).some(e => e.name === 'raise'), 'raise is exported from the name section')
+  assert.equal(WebAssembly.Module.customSections(new WebAssembly.Module(new Uint8Array(wasm)), 'name').length, 0, 'custom sections are stripped')
   for (const [path, digest] of Object.entries(index.python.files)) assert.equal(sha256(files.get(`python3/${path}`)), digest, path)
   // An interpreter that already exports raise keeps it; one with no raise at all is refused.
   assert.ok((await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [] })).files.has('python3/bin/python3.wasm'))
@@ -112,7 +114,7 @@ test('every Chronolog module the slot adds is bytes, and a slot with a file that
 
 test('the index mounts one interpreter as python3, python and py and each library at its name', async t => {
   const built = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [] })
-  const files = new Map(built.files)
+  const files = new Map(/** @type {Map<string, Uint8Array | string>} */ (built.files))
   files.set('python-libs/demo/lib/demo/__init__.py', 'answer = 42\n')
   const index = { ...built.index, libraries: [{ name: 'demo', version: '1.0', dir: 'python-libs/demo',
     files: { 'lib/demo/__init__.py': sha256('answer = 42\n') } }] }
@@ -122,13 +124,16 @@ test('the index mounts one interpreter as python3, python and py and each librar
   assert.equal(map.python, map.python3)
   assert.equal(map.py, map.python3)
   const python = await pkgNode(cas, map.python3)
+  assert.ok(python.tool)
+  assert.ok(python.tool.libRoot)
   assert.equal(python.name, 'python3')
   assert.deepEqual(python.tool.bin, { python3: 'bin/python3.wasm', python: 'bin/python3.wasm', py: 'bin/python3.wasm' })
   assert.deepEqual(python.tool.env, pythonEnv())
-  const lib = decodeTreeNode((await cas.get(parseCasRef(python.tool.libRoot))).bytes)
+  const lib = decodeTreeNode(present((await cas.get(parseCasRef(python.tool.libRoot)))).bytes)
   assert.deepEqual(Object.keys(lib.entries).sort(), Object.keys(index.python.files).filter(p => p.startsWith('lib/')).map(p => p.slice(4)).sort(),
     'lib/ is the library root, mounted at /pkg/python3/lib')
   const demo = await pkgNode(cas, map.demo)
+  assert.ok(demo.tool)
   assert.ok(demo.tool.libRoot)
   // A wheelhouse is DX12's directory as it is, at /pkg/wheels, where pip looks first.
   const dir = tempDir(t, 'wheelhouse-')
@@ -153,7 +158,7 @@ test('the index mounts one interpreter as python3, python and py and each librar
     files: Object.fromEntries(Object.entries(read.files).map(([path, bytes]) => [path, sha256(bytes)])) } }, readFile: reader(files) })
   assert.deepEqual(Object.keys(housed).sort(), ['demo', ...PYTHON_COMMANDS, 'wheels'].sort())
   assert.equal(housed.python3, map.python3)
-  assert.deepEqual(Object.keys(decodeTreeNode((await houseCas.get(parseCasRef(housed.wheels))).bytes).entries).sort(),
+  assert.deepEqual(Object.keys(decodeTreeNode(present((await houseCas.get(parseCasRef(housed.wheels)))).bytes).entries).sort(),
     [wheel, `${wheel}.metadata`, 'simple/demo/index.html', 'simple/index.html', 'wheelhouse.json'], 'the wheelhouse is mounted as it is')
   await assert.rejects(pythonImagePackages(newCas(), { index: { ...index, wheelhouse: { dir: 'python-wheels', files: { '../x.whl': 'x' } } },
     readFile: reader(files) }), /PYTHON_IMAGE_INDEX_INVALID/u, 'a wheelhouse path stays inside it')
@@ -195,24 +200,24 @@ function zip(entries) {
 
 test('the index names each one-shot build next to its source\'s digest, and the interpreter package pins it lazily', async t => {
   const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
-  const source = new Uint8Array(files.get('python3/bin/python3.wasm'))
+  const source = new Uint8Array(present(files.get('python3/bin/python3.wasm')))
   const maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes
   const key = wasiProcV3BuildKey(sha256(source), { maxMemoryBytes, lowering: 'none' })
   const build = wasiProcV3Build(source, { maxMemoryBytes, lowering: 'none' })
   const root = computeBlobDagHash(build)
   // A build is what a run makes of the source, named by its key, next to the source's digest
-  assert.equal(index.builds.maxMemoryBytes, maxMemoryBytes)
-  assert.deepEqual(index.builds.programs, { [key]: { lowering: 'none', source: 'python3/bin/python3.wasm', sourceSha256: sha256(source), root } },
+  assert.equal(present(index.builds).maxMemoryBytes, maxMemoryBytes)
+  assert.deepEqual(present(index.builds).programs, { [key]: { lowering: 'none', source: 'python3/bin/python3.wasm', sourceSha256: sha256(source), root } },
     'the build is lowered as a run lowers it')
-  assert.deepEqual(new Uint8Array(files.get(`python-builds/${key}.wasm`)), build)
-  assert.equal(index.builds.files[`${key}.wasm`], sha256(build))
+  assert.deepEqual(new Uint8Array(present(files.get(`python-builds/${key}.wasm`))), build)
+  assert.equal(present(index.builds).files[`${key}.wasm`], sha256(build))
   // The interpreter package pins it, and does not link it: no closure or prefetch of it carries it
   const cas = newCas()
   const read = []
   const readFile = async path => { read.push(path); return reader(files)(path) }
   const ref = (await pythonImagePackages(cas, { index, readFile })).python3
-  const node = await cas.get(parseCasRef(ref))
-  assert.deepEqual(decodePackageNode(node.bytes).tool.builds, { [key]: `cas:sha256-${root}` }, 'the interpreter package pins its builds')
+  const node = present(await cas.get(parseCasRef(ref)))
+  assert.deepEqual(present(decodePackageNode(node.bytes).tool).builds, { [key]: `cas:sha256-${root}` }, 'the interpreter package pins its builds')
   assert.ok(!(await cas.reachable([parseCasRef(ref)])).has(root))
   assert.ok(read.includes(`python-builds/${key}.wasm`))
   // A store that holds the build does not read it again
@@ -226,8 +231,9 @@ test('the index names each one-shot build next to its source\'s digest, and the 
     'a build file that is not the named build is refused')
   // Builds made for another memory than a Python run has are not pinned: no run would take them
   const elsewhere = newCas()
-  const other = await pythonImagePackages(elsewhere, { index: { ...index, builds: { ...index.builds, maxMemoryBytes: maxMemoryBytes / 2 } }, readFile: reader(files) })
-  const tool = (await pkgNode(elsewhere, other.python3)).tool
+  const other = await pythonImagePackages(elsewhere, { index: { ...index, builds: { ...present(index.builds), maxMemoryBytes: maxMemoryBytes / 2 } }, readFile: reader(files) })
+  const tool = present((await pkgNode(elsewhere, other.python3)).tool)
+  assert.ok(tool.bin)
   assert.equal(tool.bin.python3, 'bin/python3.wasm')
   assert.equal(tool.builds, undefined, 'builds for another memory are not pinned')
 })
@@ -256,7 +262,7 @@ test('a wheel is read whatever its size beyond what is inflated: the ceiling cou
   assert.doesNotThrow(() => {
     selected = extractZipEntries(wheel, { maxBytes: 50, select: path => path.endsWith('.so') })
   }, 'the ceiling counts the selected entries')
-  assert.deepEqual(Object.keys(selected), ['pkg/_ext.so'])
+  assert.deepEqual(Object.keys(present(selected)), ['pkg/_ext.so'])
   assert.deepEqual(Object.keys(extractZipEntries(wheel)).sort(), ['pkg/_ext.so', 'pkg/data.py'])
   // A local header naming another file than the central directory does
   const bytes = Buffer.from(wheel)
@@ -292,15 +298,15 @@ test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole
     'demo-1.0-py3-none-any.whl.metadata': 'Name: demo\n',
   }
   const cas = newCas()
-  const ref = await wheelFilesTree(cas, wheels)
-  const { entries } = decodeTreeNode((await cas.get(parseCasRef(ref))).bytes)
+  const ref = present(await wheelFilesTree(cas, /** @type {any} with a file that is no wheel */ (wheels)))
+  const { entries } = decodeTreeNode(present((await cas.get(parseCasRef(ref)))).bytes)
   assert.deepEqual(Object.keys(entries).sort(), ['demo-1.0-py3-none-any.whl/demo-1.0.dist-info/METADATA',
     'demo-1.0-py3-none-any.whl/demo/__init__.py', 'demo-1.0-py3-none-any.whl/demo/data.bin'],
   'each wheel whole but its RECORD; one with a .data directory, or that does not read, not at all')
-  const read = async path => new TextDecoder().decode(await readBlobDag(cas, parseCasRef(entries[path]), 'public'))
+  const read = async path => new TextDecoder().decode(present(await readBlobDag(cas, parseCasRef(entries[path]), 'public')))
   assert.equal(await read('demo-1.0-py3-none-any.whl/demo/__init__.py'), source, 'a deflated file, inflated')
   assert.equal(await read('demo-1.0-py3-none-any.whl/demo/data.bin'), '\x00\x01', 'a stored file, as it is')
-  assert.equal(await wheelFilesTree(newCas(), wheels), ref, 'the same wheels give the same tree')
+  assert.equal(await wheelFilesTree(newCas(), /** @type {any} */ (wheels)), ref, 'the same wheels give the same tree')
   assert.equal(await wheelFilesTree(newCas(), { 'broken-1.0-py3-none-any.whl': wheels['broken-1.0-py3-none-any.whl'] }), null)
   // A member whose bytes do not inflate to the size the archive states leaves its wheel out.
   const misstated = zip([['cut/__init__.py', source, true]])
@@ -329,7 +335,7 @@ test('the committed Python image matches its index, and the OS preinstalls it wi
   const jobs = await preinstalledJobs(cas)
   if (existsSync(join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation.wasm'))) {
     for (const name of ['python3', 'python', 'ipython', 'pip', 'pip3']) assert.ok(jobs[name], `${name} is a job`)
-    assert.deepEqual(jobs.ipython.argv, [PYTHON_EXECUTABLE, '-m', 'chronolog_ipython'])
-    assert.deepEqual(jobs.pip.argv, [PYTHON_EXECUTABLE, '-m', 'pip'])
+    assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.ipython).argv, [PYTHON_EXECUTABLE, '-m', 'chronolog_ipython'])
+    assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.pip).argv, [PYTHON_EXECUTABLE, '-m', 'pip'])
   }
 })

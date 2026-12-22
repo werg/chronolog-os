@@ -8,21 +8,51 @@
 export const ATTESTATION_FORMAT = 'chronolog-attestation/v1'
 const KEY = /^[0-9a-f]{3904}$/u
 
-/** JSON with sorted object keys, as the reducer's `canonicalJson` writes it. */
+/**
+ * One attestation as the registry records it.
+ * @typedef {{ kind: 'build' | 'audit' | (string & {}), signer: string, verdict?: string, drvRef?: string | null, runtime?: string }} RegistryAttestation
+ */
+/**
+ * A release as the `chronolog/registry` topic's `resolve` query returns it.
+ * @typedef {object} RegistryEntry
+ * @property {string} name
+ * @property {string} version
+ * @property {string} pkgRef
+ * @property {string} publisher
+ * @property {string} runtime
+ * @property {string | null} [drvRef]
+ * @property {string} [description]
+ * @property {unknown} [describeSchema]
+ * @property {boolean} [revoked]
+ * @property {RegistryAttestation[]} [attestations]
+ */
+/** Whom `verifyRelease` trusts. @typedef {{ publishers?: string[], builders?: string[], quorum?: number }} ReleaseTrust */
+/** @typedef {{ ok: boolean, reason: string | null, builders: string[] }} ReleaseVerdict */
+
+/**
+ * JSON with sorted object keys, as the reducer's `canonicalJson` writes it.
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function canonicalJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  return `{${Object.keys(value).filter(k => value[k] !== undefined).sort()
-    .map(k => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`
+  const fields = /** @type {Record<string, unknown>} */ (value)
+  return `{${Object.keys(fields).filter(k => fields[k] !== undefined).sort()
+    .map(k => `${JSON.stringify(k)}:${canonicalJson(fields[k])}`).join(',')}}`
 }
 
 /** The signed bytes of an attestation payload (the reducer's `chronolog/attestation/v1:` domain). */
+/** @param {unknown} payload */
 export function attestationMessage(payload) {
   return new TextEncoder().encode('chronolog/attestation/v1:' + canonicalJson(payload))
 }
 
-/** A build attestation: `builder` rebuilt the recipe `drvRef` and produced package `outputRef`. */
-export function buildAttestationPayload(/** @type {{ outputRef?: any, drvRef?: any, runtime?: any, narHash?: any }} */ { outputRef, drvRef, runtime, narHash = null }) {
+/**
+ * A build attestation: `builder` rebuilt the recipe `drvRef` and produced package `outputRef`.
+ * @param {{ outputRef: string, drvRef: string, runtime: string, narHash?: string | null }} build
+ */
+export function buildAttestationPayload({ outputRef, drvRef, runtime, narHash = null }) {
   return { format: ATTESTATION_FORMAT, kind: 'build', outputRef, drvRef, runtime, ...(narHash ? { narHash } : {}) }
 }
 
@@ -30,6 +60,7 @@ export function buildAttestationPayload(/** @type {{ outputRef?: any, drvRef?: a
  * Whether a registry release must not be installed: revoked by its publisher, or audited as revoked
  * by anyone, which is how the registry's own `versions` query reports it. verifyRelease is stricter
  * about trust but counts only audits from trusted signers.
+ * @param {Pick<RegistryEntry, 'revoked' | 'attestations'> | null | undefined} entry
  */
 export function releaseRevoked(entry) {
   return Boolean(entry?.revoked || entry?.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked'))
@@ -40,9 +71,12 @@ export function releaseRevoked(entry) {
  * not revoked or audited as revoked by a trusted builder, and at least `quorum` distinct
  * `builders` attested a rebuild of the same recipe (`drvRef`) producing the same package.
  * Returns `{ ok, reason, builders }`.
+ * @param {RegistryEntry | null | undefined} release
+ * @param {ReleaseTrust} [trust]
+ * @returns {ReleaseVerdict}
  */
-export function verifyRelease(release, /** @type {{ publishers?: any[], builders?: any[], quorum?: number }} */ { publishers = [], builders = [], quorum = 0 } = {}) {
-  const reject = reason => ({ ok: false, reason, builders: [] })
+export function verifyRelease(release, { publishers = [], builders = [], quorum = 0 } = {}) {
+  const reject = (/** @type {string} */ reason) => ({ ok: false, reason, builders: [] })
   if (!release || typeof release.pkgRef !== 'string') return reject('release-missing')
   if (!Number.isSafeInteger(quorum) || quorum < 0) throw new Error('RELEASE_QUORUM_INVALID')
   for (const key of [...publishers, ...builders]) if (!KEY.test(key)) throw new Error('RELEASE_KEY_INVALID')

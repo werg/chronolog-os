@@ -11,6 +11,7 @@ export const starter = ['chronolog-shell', 'chronolog-tools', 'jq', 'wasm-tools'
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'cc', 'llvm', 'wcc', 'typst']
 export const expectedFiles = [...starter, ...specialty].map(name => name + '.wasm').concat('cc.lib.zip', 'dot.lib.zip', 'llvm.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
 
+/** @param {string} dir @param {string} filename */
 function inspect(dir, filename) {
   const path = resolve(dir, filename)
   if (!lstatSync(path).isFile()) throw new Error('Expected a regular file ' + filename)
@@ -27,12 +28,14 @@ function inspect(dir, filename) {
   return { bytes, hash: createHash('sha256').update(bytes).digest('hex') }
 }
 
+/** @param {string} left @param {string} right @param {string} output */
 export function verifyWasiBuilds(left, right, output) {
   for (const dir of [left, right]) {
     if (JSON.stringify(readdirSync(dir).sort()) !== JSON.stringify(expectedFiles)) {
       throw new Error('Unexpected or missing artifacts in ' + dir)
     }
   }
+  /** @type {string[]} */
   const differences = []
   const lines = expectedFiles.map(filename => {
     const a = inspect(left, filename)
@@ -56,5 +59,6 @@ export function verifyWasiBuilds(left, right, output) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length !== 5) throw new Error('Usage: verify-wasi-builds.mjs first second output')
-  verifyWasiBuilds(...process.argv.slice(2))
+  const [left, right, output] = /** @type {[string, string, string]} */ (process.argv.slice(2))
+  verifyWasiBuilds(left, right, output)
 }

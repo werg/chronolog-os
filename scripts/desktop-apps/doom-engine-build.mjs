@@ -185,7 +185,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   if (!process.env.CHRONOLOG_DOOM_SOURCE) {
     const included = join(import.meta.dirname, 'doomgeneric-source.tar.gz')
     try { await readFile(included); process.env.CHRONOLOG_DOOM_SOURCE = included } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
     }
   }
   await buildDoomEngine(out, template)
