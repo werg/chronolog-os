@@ -727,10 +727,10 @@ test('relay ignores leases for a replaced process', async () => {
     getProc: async () => ({ pid: 'editor', status: 'yielded', step: 0, incarnation: 2 }),
     stepProc: async () => ({ stepped: true, yielded: false }),
   })
-  assert.ok(runner.activeLease)
   try {
     runner.notifyRemote({ format: PROC_ACTIVITY_FORMAT, pid: 'editor', peerId: 'remote',
       status: 'stepping', step: 0, incarnation: 1, leaseUntil: Number.MAX_SAFE_INTEGER })
+    assert.ok(runner.activeLease)
     assert.equal(runner.activeLease.leaseUntil, 300)
     assert.equal((await runner.tick()).action, 'stepped', 'a previous incarnation cannot defer step zero')
   } finally { runner.stop() }
