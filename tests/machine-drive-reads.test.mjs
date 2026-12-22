@@ -3,11 +3,11 @@
 //! image or native executable is needed to test this consensus boundary.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { DEFAULT_RUNTIME_MANIFEST } from '@chronolog/protocol'
 import { ContentAddressedStore, MemoryBytesStore, putPackageDag } from '@chronolog/records'
+import { REDUCERS } from '../packages/vm/src/reducers.generated.mjs'
 
 const source = `
 import { sha256 } from 'chronolog:crypto';
@@ -71,7 +71,7 @@ async function harness(t) {
   const imports = await seedStandardModules(cas)
   const files = { 'index.mjs': source }
   for (const file of ['drive.mjs', 'bytes.mjs', 'server.mjs', 'ninep.mjs', 'log-port.mjs', 'sql-text.mjs']) {
-    files[file] = readFileSync(new URL(`../packages/vm/src/machine-host/${file}`, import.meta.url), 'utf8')
+    files[file] = REDUCERS[file] // as a page stores them
   }
   const pkg = await putPackageDag(cas, { name: 'test/drive', version: '1.0.0', runtime: 'esm-quickjs',
     files, exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
