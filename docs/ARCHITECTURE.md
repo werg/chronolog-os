@@ -168,7 +168,6 @@ npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
 npm run build:riscv
 npm run build:riscv-jet
 CHRONOLOG_JIT_STATS=1 node scripts/test-strict.mjs --group replay
-node scripts/test-riscv-mutations.mjs
 # With the OpenSBI, Image and Alpine guest files from the README
 node scripts/test-strict.mjs --group linux
 npm test

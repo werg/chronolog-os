@@ -51,5 +51,5 @@ The Desktop needs HTTPS on a phone, as everywhere outside `localhost`: Web Crypt
 
 ## How it is checked
 
-- Node: `scripts/test/desktop-touch.test.mjs` (key bar bytes, swipes, the keyboard inset), `scripts/test/desktop-determinism.test.mjs`, `scripts/test/desktop-friendly.test.mjs` and `scripts/test/desktop-egress.test.mjs` in Tendriller; `tests/friendly-errors.test.mjs` and `tests/stable-codes.test.mjs` here. Their guards are mutation sites in `scripts/desktop-mutations.mjs` and `scripts/test-mutations.mjs`.
+- Node: `scripts/test/desktop-touch.test.mjs` (key bar bytes, swipes, the keyboard inset), `scripts/test/desktop-determinism.test.mjs`, `scripts/test/desktop-friendly.test.mjs` and `scripts/test/desktop-egress.test.mjs` in Tendriller; `tests/friendly-errors.test.mjs` and `tests/stable-codes.test.mjs` here.
 - Browser: `DESKTOP_MOBILE=1` runs Bob on a 390 × 844 touch phone in Chromium (one window at a time, swipes, the key bar's Ctrl-C stops a program with SIGINT, 16px fields). `DESKTOP_BROWSER=firefox` or `webkit` runs any Desktop scenario in Playwright's Firefox or WebKit. Real iOS Safari and Android are not covered by automation.

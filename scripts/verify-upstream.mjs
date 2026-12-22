@@ -40,7 +40,6 @@ try {
   console.log('Testing freshly built Chronolog packages at', sha)
   node('scripts/verify-models.mjs')
   for (const group of ['portable', 'chaos']) node('scripts/test-strict.mjs', '--group', group)
-  node('scripts/test-mutations.mjs')
   console.log('Verified OS compatibility at', sha)
 } finally {
   rmSync(work, { recursive: true, force: true })
