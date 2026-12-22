@@ -185,14 +185,16 @@ jobs:
         run: |
           set -euo pipefail
           echo "$DIGEST  os.json" | sha256sum --check
+          # GitHub refuses this token a tag on a commit whose workflow files are no longer main's. Push
+          # the tag and a draft release for it by hand then, and rerun this job.
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --target "$GITHUB_SHA" --draft --title "$TAG" --notes "Qualified Chronolog OS package set"
           fi
-          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
           if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]; then
             gh release upload "$TAG" os.json dist/*.tgz --clobber
             gh release edit "$TAG" --draft=false --latest=false
           fi
+          test "$(gh api "repos/$GH_REPO/commits/refs%2Ftags%2F$TAG" --jq .sha)" = "$GITHUB_SHA"
           gh release download "$TAG" --dir published
           for file in os.json dist/*.tgz; do cmp "$file" "published/${file##*/}"; done
 
