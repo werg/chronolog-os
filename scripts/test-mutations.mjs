@@ -502,7 +502,7 @@ export const sites = [
   ['tests/desktop-chess.test.mjs', "a browser's check of an engine move is kept for the search it ran, and for no other",
     'scripts/desktop-apps/chess-game.mjs', [
       ['  return JSON.stringify([id, move.uci, build, nodes, hash, depth ?? null, score ?? null, pv ?? null])',
-        '  return JSON.stringify([id, move.uci, build, nodes, hash])', 'a check of one analysis vouches for another'],
+        '  return JSON.stringify([id, move.uci, build, nodes, hash])', 'a check of one search does not vouch for the other'],
     ]],
   ['tests/desktop-chess.test.mjs', 'a reproduced engine move claims its analysis only when one was signed and compared',
     'scripts/desktop-apps/chess-game.mjs', [
@@ -1069,8 +1069,8 @@ export const sites = [
     ["if (conflicts.length > 0 && !force) {",
       "if (false) {",
       'SANDBOX_LEASE_CONFLICT'],
-    ["async function rewind(label, { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)",
-      "async function rewind(label, { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) return { label, restored: [], deleted: [] }",
+    ["async function rewind(label, /** @type {{ operationId?: any }} */ { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)",
+      "async function rewind(label, /** @type {{ operationId?: any }} */ { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) return { label, restored: [], deleted: [] }",
       'SANDBOX_CHECKPOINT_NOT_FOUND'],
   ]],
   // A run's badge waits for the Desktop without claiming a check, and is asked for again when the Desktop's trustEpoch moves
@@ -1102,16 +1102,11 @@ export const sites = [
   ]],
 ]
 
-export const inputs = ['scripts/desktop-apps/excalidraw-gesture.mjs', 'scripts/desktop-apps/excalidraw.mjs',
-    'scripts/desktop-apps/excalidraw-seed.mjs', notebookPreview, 'experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
-    'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
-    'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
-    'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/notebook-theme.mjs', 'scripts/desktop-apps/notebook.mjs', 'scripts/desktop-apps/notebook-view.mjs', 'scripts/desktop-apps/notebook/package.json', 'scripts/desktop-apps/chess.mjs', 'tests/contrast.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/layout.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs',
-  // The puzzle packers, their menu fix and the theme they serialize, which tests/puzzle-menu.test.mjs runs
-  'scripts/desktop-apps/puzzle-menu.mjs', 'scripts/desktop-apps/puzzle-pack.mjs', 'scripts/desktop-apps/embed.mjs', 'scripts/desktop-apps/puzzle-theme.mjs',
-  // What tests import for their temporary directories, and the ledger the mutation runner is itself tested through
-  'tests/temp-dir.mjs', 'scripts/owned-temp-dir.mjs', 'scripts/mutation-ledger.mjs']
+// The private copy holds every file git tracks (mutation-runner.mjs), so a test's new import or
+// read needs no entry here. These are what git does not track: the pinned dependency that is
+// mutated, and the directories that receive fetched or built files.
+export const inputs = [peerSession, 'packages/nix-autoport', 'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts',
+  'packages/wasm-os-tools', 'packages/wasm-os-apps', 'packages/wasi-posix']
 // The committed counts the list above must still satisfy (scripts/mutation-ledger.mjs):
 // node scripts/test-mutations.mjs --update-inventory records the list's current counts
 export const inventory = 'scripts/test-mutations.inventory.json'
