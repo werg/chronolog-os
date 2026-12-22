@@ -228,6 +228,7 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   assert.deepEqual(file('env.json').packages, { jq: 'starter:jq', 'test-figlet': 'nixpkgs:test-figlet' })
   assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'])
   await assert.rejects(env('add', 'npm:NOT A NAME'), /NPM_INVALID_NAME/u)
+  await assert.rejects(env('add', 'nixpkgs:rg', 'starter:rg'), /ENV_DUPLICATE_MOUNT:rg: both nixpkgs:rg and starter:rg/u)
   assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'], 'a failed add changes nothing')
   await assert.rejects(env('apply'), /ENV_SESSION_REQUIRED.*--session host\.mjs/u)
 

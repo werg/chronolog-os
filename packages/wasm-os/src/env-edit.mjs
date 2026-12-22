@@ -49,12 +49,16 @@ export async function addPackages(before, specs, { fetchFn = globalThis.fetch } 
   const packages = { ...kept.packages }
   /** @type {Record<string, string>} */
   const added = {}
+  const add = (/** @type {string} */ name, /** @type {string} */ spec) => {
+    if (Object.hasOwn(added, name) && added[name] !== spec) throw new Error(`ENV_DUPLICATE_MOUNT:${name}: both ${added[name]} and ${spec}; add one of them`)
+    added[name] = spec
+  }
   /** @type {{ name: string, specifiers: string }[]} */
   const python = []
   for (const arg of specs) {
     const spec = fullSpec(arg, catalogue)
     const attr = nixSpecAttr(spec)
-    if (attr !== null) { added[attr.replaceAll('.', '-').slice(0, 64)] = spec; continue }
+    if (attr !== null) { add(attr.replaceAll('.', '-').slice(0, 64), spec); continue }
     if (spec.startsWith('pypi:')) {
       const match = /^pypi:([A-Za-z0-9][A-Za-z0-9._-]*)\s*((?:===|~=|==|!=|<=|>=|<|>).+)?$/u.exec(spec)
       if (!match) throw new Error(`ENV_PKG_SPEC_INVALID:${arg}: write pypi:<name> or pypi:<name>==<version>`)
@@ -64,19 +68,19 @@ export async function addPackages(before, specs, { fetchFn = globalThis.fetch } 
     if (spec.startsWith('npm:')) {
       const at = spec.lastIndexOf('@')
       const name = at > 4 ? spec.slice(4, at) : spec.slice(4)
-      added[mountOf(name)] = `npm:${name}@${at > 4 ? spec.slice(at + 1) : await latestNpm(name, fetchFn)}`
+      add(mountOf(name), `npm:${name}@${at > 4 ? spec.slice(at + 1) : await latestNpm(name, fetchFn)}`)
       continue
     }
     const name = spec.startsWith('oci://') ? spec.slice(6).replace(/[:@][^/]*$/u, '').split('/').at(-1) ?? '' : spec.slice(spec.indexOf(':') + 1).replace(/@[^@]*$/u, '')
     if (spec.startsWith('cas:') || spec.startsWith('python-lib:') || !name) throw new Error(`ENV_PKG_SPEC_INVALID:${arg}: name it in "packages" of the manifest, which gives it a mount`)
     if (spec.startsWith('starter:') && !Object.hasOwn(STARTER_PACKAGES, name)) throw new Error(`ENV_UNKNOWN_STARTER:${name}: list the built-in tools with: chronolog env search`)
-    added[name] = spec
+    add(name, spec)
   }
   if (python.length) {
     const { resolvePypi } = await import('./pypi-resolve.mjs')
     const asked = new Set(python.map(p => p.name))
     const present = new Set(Object.entries(askedPackages(kept)).filter(([name, spec]) => /^(?:pypi|python-lib):/u.test(spec) && !asked.has(name)).map(([name]) => name))
-    for (const { name, version } of await resolvePypi(python, { fetchFn, present })) added[name] = `pypi:${name}==${version}`
+    for (const { name, version } of await resolvePypi(python, { fetchFn, present })) add(name, `pypi:${name}==${version}`)
   }
   /** @type {Record<string, string>} */
   const replaced = {}
