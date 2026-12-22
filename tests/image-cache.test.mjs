@@ -210,11 +210,13 @@ test('the cache keeps the most recently used packs within its budget; a hit or a
 
 test('runOnOs submits a writing command at once and its write signs the run alone; a read-only one stays a simulation', async t => {
   // The classifier decides only where a run starts (never what it may write)
-  for (const cmd of ['ls -la /mnt', 'cat /mnt/out.txt', 'git status', 'echo ok > /dev/null', 'grep -r x /mnt 2>&1 | wc -l', 'find /mnt -name "*.txt"']) {
+  for (const cmd of ['ls -la /mnt', 'cat /mnt/out.txt', 'git status', 'echo ok > /dev/null', 'grep -r x /mnt 2>&1 | wc -l', 'find /mnt -name "*.txt"',
+    'cat /mnt/a | sort -rn | uniq -c | head -n 2']) {
     assert.equal(likelyReadOnlyShellCommand(cmd), true, cmd)
   }
   for (const cmd of ['echo hi > /mnt/out.txt', 'mkdir -p /mnt/work', 'git commit -m "init"', 'sed -i s/a/b/ /mnt/f', 'cat a >> b',
-    'find /mnt -delete', 'ls $(touch /mnt/x)', 'sqlite3 /db/main.sqlite "INSERT INTO t VALUES (1)"', 'python3 -c "print(1)"', '']) {
+    'find /mnt -delete', 'ls $(touch /mnt/x)', 'sort -o /mnt/f /mnt/f', 'sort -uo /mnt/f /mnt/f', 'sort --output=/mnt/f /mnt/f', 'uniq /mnt/a /mnt/b',
+    'sqlite3 /db/main.sqlite "INSERT INTO t VALUES (1)"', 'python3 -c "print(1)"', '']) {
     assert.equal(likelyReadOnlyShellCommand(cmd), false, cmd)
   }
   assert.equal(likelyReadOnlyShellCommand(null, ['rg', 'pattern', '/mnt']), true)

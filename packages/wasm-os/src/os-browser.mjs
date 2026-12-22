@@ -706,6 +706,9 @@ export function likelyReadOnlyShellCommand(cmd = null, argv = null, commands = R
     const bin = String(tokens[0] ?? '').split('/').at(-1) ?? ''
     if (commands.programs.includes(bin)) return true
     if (bin === 'find') return !tokens.some(t => commands.findWrites.includes(t))
+    // `sort -o FILE` (also `-ro FILE`, `--output=FILE`) and `uniq IN OUT` write a file
+    if (bin === 'sort') return !tokens.some(t => /^(?:-[a-z]*o|--o)/iu.test(t))
+    if (bin === 'uniq') return tokens.slice(1).filter(t => !t.startsWith('-')).length < 2
     if (bin === 'sqlite3') return tokens.some(t => t === '-readonly' || t === '--readonly' || t === '--version')
     const sub = Object.hasOwn(commands.subcommands, bin) ? commands.subcommands[bin] : undefined
     return sub !== undefined && tokens.length > 1 && sub.includes(String(tokens[1]))

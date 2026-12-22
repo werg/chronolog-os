@@ -201,7 +201,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
   // --- shell round trips: read-only commands answer from a simulation (no log write)
   const shellCases = {
     'shell-echo': { cmd: 'echo hello', stdout: 'hello\n' },
-    'shell-ls': { cmd: 'mkdir -p /mnt/d && ls /mnt', check: out => assert.match(out, /\bd\b/u) },
+    'shell-ls': { cmd: 'ls /mnt', check: out => assert.match(out, /\bd\b/u) },
     'shell-pipeline': { cmd: 'printf "b\\na\\nc\\n" | sort | head -n 2 | wc -l', stdout: '2\n' },
   }
   // A directory for ls (a committed write)
