@@ -19,14 +19,14 @@ const preemptionPins = {
   user: '678923e80209534dd9310bce49be07ab62f4612052f6ec5f4e2b7dd4d1d1805c',
   initcpio: '17f17f4507fc406e610600dfcedbeabc807dbac4db45b91a043c3a6dbc4d3c63',
 }
-const preemptionProvenanceHash = 'a0fee44ea44c4bc6c0f68b1e307bdbf1a5a320dce0af44891b0c94d3300282d4'
-const preemptionKernelBuildHash = 'b2dcb93434ad04827aff9cf328e4228c028c701bc6ebc2e0f3d53ec737b698f0'
+const preemptionProvenanceHash = '273cbd10924069449ca6da892f8ff8322e5943568c38307f47f209fdaf13ca9e'
+const preemptionKernelBuildHash = 'f969a32d092134f615c53505861cadaa252c916e529f8a95287fcc2ec3631a81'
 const privatePreemptionPins = {
   kernel: preemptionPins.kernel,
   user: '4c27862977b365de5bdeb7fb2ac136ea1ea2d6a8c1deff95c013fea3e9b37adc',
   initcpio: 'f9c2332f1f38960026b56d262cd99bd509a5676b10db1f2d1c90b4f412885e21',
 }
-const privatePreemptionProvenanceHash = '37d050ac679edb2f9c53558703bf2d7a8df5ee6e336de501e0ad0fff3e839ccc'
+const privatePreemptionProvenanceHash = 'cffcd0f1c09acee2ae6a09dd116c26915d83fb3476bc55bef8102623493d4a5c'
 const sorted = value => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value
 

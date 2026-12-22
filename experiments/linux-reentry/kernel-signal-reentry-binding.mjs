@@ -18,8 +18,8 @@ export const signalReentryPins = Object.freeze({
   user: '141b9b4faa4906d8126d436b30dd88c88b47307074469cbb374f878880b5aa4a',
   initcpio: '7781f584d6396f2fd460172c9adc1253923b0d71658920000abed201826c95c0',
 })
-const provenanceSha256 = "2e3e502d4ea180c5f5f6fd80b53bbd60d642c3ca33fd138a4423fc145d2e7aee"
-const kernelBuildSemanticSha256 = "f49d4e243b618f796e001b84844c45b978c05584a497e025e4eef4812fe7885e"
+const provenanceSha256 = "cb8b67ef4f0eae73da213eb5d0ece78521649ac3c5faff9d3330ca7f665d349d"
+const kernelBuildSemanticSha256 = "1ed4f1986f58231ca18ce3a698761d28cbcba99e9c57c2096ecb965e5df11e5a"
 
 export async function bindSignalReentryFixture(work, source) {
   const bytes = await readFile(join(work, 'signal-reentry-fixture-result.json'))
