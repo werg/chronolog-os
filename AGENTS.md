@@ -9,6 +9,6 @@ Read [the verification guide](docs/VERIFICATION.md) before changing behavior. Id
 3. Follow the guide for each affected variant. For a transition change, update the bounded model or explain why its state space is unchanged. When changing a guard, charge, receipt or cancellation rule, add a test that fails without the change.
 4. Compare retained and restored execution, warm and cold reads, and trusting and executing replicas where applicable. Use a stable operation ID across retries. Compare final outcomes after reopening.
 5. Keep checks strict. Provision missing artifacts or run the corresponding workflow. A skipped test, empty suite, compile error, timeout or missing artifact gives no positive evidence. Preserve any failing seed, first mismatching digest and run link.
-6. Fill in the PR template with actual commands and results for the current revision. Mark queued or unavailable variants explicitly. Keep a draft while required checks remain unresolved.
+6. Say which checks you ran and what they returned. Name anything that failed, was skipped or is still running.
 
 Use the comparison workflow to test an upstream change. Refresh the shipping tarballs only for an intentional pin update. Keep generated images and toolchains out of commits.
