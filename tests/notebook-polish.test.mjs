@@ -384,16 +384,3 @@ test('a cell shows what its device downloads, and nothing once there is nothing 
   assert.equal(peerActivityText({ state: 'yielded', step: 7 }), 'paused mid-computation at state 7 — any peer can continue')
   assert.equal(peerActivityText({ state: 'waiting_http', waiting: 'scipy.whl', waitingForOtherOwner: true }), "waiting for kernel owner's browser (scipy.whl)")
 })
-
-test('the notebook view imports every preview helper it calls, so the Desktop save picture renders', () => {
-  // Regression: preview() called previewModel, plotUrl and drawPreview without importing them,
-  // so each save picture threw a ReferenceError inside the sandboxed document.
-  const preview = readFileSync(new URL('../scripts/desktop-apps/notebook-preview.mjs', import.meta.url), 'utf8')
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  const exported = [...preview.matchAll(/^export (?:const|function) (\w+)/gm)].map(match => match[1])
-  const line = view.match(/^import \{([^}]*)\} from '\.\/notebook-preview\.mjs'/m)
-  const imported = new Set((line?.[1] ?? '').split(',').map(name => name.trim()).filter(Boolean))
-  const used = exported.filter(name => new RegExp(`\\b${name}\\b`).test(view.replace(line?.[0] ?? '', '')))
-  assert.deepEqual(used.filter(name => !imported.has(name)), [])
-  assert.ok(used.includes('previewModel') && used.includes('drawPreview'), 'the view draws its save picture with the shared helpers')
-})

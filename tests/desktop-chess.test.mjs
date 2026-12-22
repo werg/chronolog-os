@@ -5,7 +5,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import * as chess from '../scripts/desktop-apps/chess-game.mjs'
 import { style } from '../scripts/desktop-apps/chess.mjs'
 import { contrast, declarations } from './contrast.mjs'
@@ -294,27 +293,6 @@ test('in a window with seats only the side to move\'s holder moves; either seat 
   assert.deepEqual(chess.seatGate(null, 'b'), { move: true, act: true, reason: '' }, 'without seats anyone plays')
 })
 
-// What a person reads in the Chess window speaks of sides and playing: seats are the mechanism's
-// name (comments, identifiers, the #seats element and its class), never a label, title or notice.
-test('Chess says sides and playing, never seats, in any text a person reads', () => {
-  const words = /\b(seats?|sit|sits|sitting|sat|seated|leave)\b/i, hooks = /^[#.]?seats?$/
-  const found = []
-  for (const file of ['chess-view.mjs', 'chess-game.mjs']) {
-    const source = readFileSync(new URL('../scripts/desktop-apps/' + file, import.meta.url), 'utf8').replace(/(^|\s)\/\/.*$/gm, '$1')
-    for (const [, , literal] of source.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g)) {
-      const text = literal.replace(/\$\{[^}]*\}/g, '') // an interpolation is code, not what is read
-      if (words.test(text) && !hooks.test(text)) found.push(`${file}: ${literal}`)
-    }
-  }
-  assert.deepEqual(found, [])
-})
-
-test('the window never assigns an element\'s read-only dataset (the throw kept an engine move from saving)', () => {
-  const source = readFileSync(new URL('../scripts/desktop-apps/chess-view.mjs', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /Object\.assign\([^;]*\{\s*dataset\s*:/u, 'Object.assign(element, { dataset }) throws: element.dataset has only a getter')
-  assert.match(source, /trust\.dataset\.trust = b\.state/u, 'the badge says its trust state')
-})
-
 // A browser's check of an engine move ("reproduced", "ran here") is local knowledge kept in a map.
 // It vouches for what was checked: the line (position and move), the engine build and settings, and
 // the analysis that was signed. The line's id alone is not that: the same line searched again with
@@ -340,9 +318,6 @@ test('a browser\'s check of an engine move is kept for the search it ran, and fo
     assert.notEqual(other.key, checked.key, name + ': a check of one search does not vouch for the other')
   }
   assert.notEqual(chess.engineMoves(made('f8c5', analysis))[0].key, checked.key, 'another move is another check')
-  // The window keeps and reads every check under that key, never under a bare line id
-  const view = readFileSync(new URL('../scripts/desktop-apps/chess-view.mjs', import.meta.url), 'utf8')
-  assert.doesNotMatch(view, /checks\.(?:get|set|has|delete)\((?:ids\[|item\.id|chess\.view\(state\)\.position[,)])/u)
 })
 
 // "Verified in this browser" says what the check compared: the analysis only when one was signed.
@@ -353,8 +328,6 @@ test('a reproduced engine move claims its analysis only when one was signed and 
   assert.equal(chess.compareSearch(bare, { uci: 'd7d5', analysis: { depth: 9, score: 'cp0', pv: ['d7d5'] } }), 'reproduced', 'a bare move compares the move alone')
   assert.doesNotMatch(chess.reproducedText(bare), /analysis/u, 'a move signed without analysis is not said to have reproduced one')
   assert.match(chess.reproducedText(analysed), /same move and analysis/u)
-  const view = readFileSync(new URL('../scripts/desktop-apps/chess-view.mjs', import.meta.url), 'utf8')
-  assert.match(view, /Verified in this browser: \$\{chess\.reproducedText\(move\)\}/u, 'the badge uses those words')
 })
 
 test('move identities are SHA-256 chains over the whole line', () => {

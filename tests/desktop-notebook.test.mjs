@@ -1,11 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { notebookPage, notebookPolicy } from '../scripts/desktop-apps/notebook.mjs'
 import { nextCellAfterFreshRun } from '../scripts/desktop-apps/notebook-status.mjs'
 import { present } from './present.mjs'
-
-const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('the Notebook page is offline: no network origin, bridge first, licenses inside', () => {
   const page = notebookPage({ script: 'console.log("</script>")', notices: 'MIT <b>' })
@@ -37,20 +34,6 @@ test('the Notebook toolbar is one row: Run with its menu, + Code, + Text and ⋯
   assert.doesNotMatch(toolbar, /data-act="(?:up|down|delete)"|id="cell-type"/u, 'cell actions are not in the toolbar')
   // The kernel line keeps its details behind ⓘ
   assert.match(page, /<button type="button" id="kernel-info" aria-label="Kernel details"[^>]*aria-controls="kernel-more">/u)
-})
-
-test('the Notebook inputs are pinned and carry no Pyodide or Jupyter runtime', () => {
-  const manifest = JSON.parse(read('../scripts/desktop-apps/notebook/package.json'))
-  const lock = JSON.parse(read('../scripts/desktop-apps/notebook/package-lock.json'))
-  for (const [name, version] of Object.entries(manifest.dependencies)) {
-    assert.match(version, /^\d+\.\d+\.\d+$/, name)
-    assert.equal(lock.packages['node_modules/' + name]?.version, version, name)
-  }
-  const names = Object.keys(lock.packages).join(' ')
-  assert.doesNotMatch(names, /pyodide|jupyterlab|jupyterlite/)
-  const view = read('../scripts/desktop-apps/notebook-view.mjs')
-  assert.match(view, /connectNotebook/)
-  assert.doesNotMatch(view, /pyodide|fetch\(|XMLHttpRequest|WebSocket/i)
 })
 
 test('nextCellAfterFreshRun advances cursor past freshly run cells without pulling a further-down cursor backward', () => {

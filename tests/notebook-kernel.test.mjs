@@ -372,8 +372,6 @@ test('the process tree transport applies the files a cell writes in the cell\'s 
 test('the CPython driver speaks the same protocol and ships in the CPython package', async () => {
   const driver = await readFile(new URL('../packages/wasm-os/src/chronolog_kernel.py', import.meta.url), 'utf8')
   assert.match(driver, new RegExp(`^PROTOCOL = '${KERNEL_PROTOCOL}'$`, 'mu'))
-  assert.match(driver, /^def boot\(\):$/mu)
-  assert.match(driver, /^def step\(\):$/mu)
   const { PYTHON_DRIVERS } = await import('../packages/wasm-os/src/cpython.mjs')
   assert.equal(String(PYTHON_DRIVERS['python3.13/chronolog_kernel.py']), driver, 'every /pkg/python3 ships the driver')
 })

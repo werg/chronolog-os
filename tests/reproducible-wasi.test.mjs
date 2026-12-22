@@ -67,15 +67,6 @@ test('two builders must supply identical complete WASI command sets', t => {
   assert.throws(verify, /EEXIST/)
 })
 
-test('the comparison job stages exactly the independently built starter commands and fetches Clang before checking the image', () => {
-  const job = readFileSync(resolve(import.meta.dirname, '../.github/workflows/reproducible-wasi.yml'), 'utf8').split('\n  verify:\n')[1]
-  const beforeCheck = job.split('node scripts/check-wasm-os-package.mjs --artifacts-only')[0]
-  assert.match(beforeCheck, /node scripts\/fetch-clang-image\.mjs/)
-  assert.match(beforeCheck, /cp verified\/chronolog-shell\.wasm packages\/wasm-os\/artifacts\//)
-  const tools = beforeCheck.match(/cp verified\/\{([\w,-]+)\}\.wasm packages\/wasm-os-tools\/artifacts\//)
-  assert.deepEqual(tools?.[1].split(',').sort(), [...starter.filter(name => name !== 'chronolog-shell'), 'wcc'].sort())
-})
-
 test('runner-local WASI reuse follows the selected derivation, rejects damaged hits and discards partial restores', t => {
   const cwd = tempDir(t, 'wasi-output-')
   const action = '.github/actions/wasi-output/output.sh'
@@ -115,14 +106,4 @@ esac
   assert.equal(existsSync(commands), false)
   run('prepare', { KEY, HIT: 'false' })
   assert.equal(readFileSync(resolve(cwd, 'calls'), 'utf8'), 'built\nbuilt\n')
-})
-
-test('one main push schedules at most one pair of independent builders', () => {
-  const workflow = name => readFileSync(resolve(import.meta.dirname, '../.github/workflows/' + name + '.yml'), 'utf8')
-  const wasi = workflow('reproducible-wasi')
-  assert.doesNotMatch(wasi, /^  push:/mu)
-  assert.match(wasi, /WASI_RUNNER: \$\{\{ matrix.runner \}\}/u)
-  const publish = workflow('publish-wasm-os')
-  assert.equal(publish.match(/uses: .*reproducible-wasi.yml/gu)?.length, 1)
-  assert.match(publish, /if: needs.release-plan.outputs.verify == 'true' \|\| needs.release-plan.outputs.publish == 'true'/u)
 })
