@@ -15,7 +15,7 @@
 //! (`LogApplicationSession.open({ derive })`).
 
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
@@ -26,6 +26,8 @@ import { MerklePageFile, putPackageDag } from '@chronolog/records'
 import { encodeBootBundle, linuxBootArtifacts } from '../../riscv-core/ts/boot.mjs'
 import { REACTOR_WASM_PATH } from '../../riscv-core/ts/reactor.mjs'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from '../../wasm-os/src/accounts.mjs'
+import { REDUCERS as OS_REDUCERS } from '../../wasm-os/src/reducers.generated.mjs'
+import { REDUCERS } from './reducers.generated.mjs'
 import { observeOperation, submitOperation } from '../../wasm-os/src/operation.mjs'
 import { submitAuthorTime } from '../../wasm-os/src/author-time.mjs'
 import { ensureDefaultJets } from '../../wasm-os/src/jets.mjs'
@@ -51,8 +53,6 @@ import { ensureDefaultJets } from '../../wasm-os/src/jets.mjs'
 // jet when it is built (opt out with CHRONOLOG_JETS=0, or per session with `jetRegistry: null`)
 await ensureDefaultJets()
 
-const HOST_DIR = resolve(import.meta.dirname, 'machine-host')
-const ACCOUNTS_PATH = resolve(import.meta.dirname, '../../wasm-os/src/accounts.mjs')
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 const MACHINE_RAM_BYTES = 1 << 30
 const MACHINE_FUEL = 1_000_000_000
@@ -124,7 +124,7 @@ export function installMachineHost(cas) {
     done = (async () => {
       const store = /** @type {RecordsCas} */ (/** @type {unknown} */ (cas))
       const materializerStore = /** @type {Parameters<typeof seedStandardPackages>[0]} */ (/** @type {unknown} */ (cas))
-      const files = Object.fromEntries(readdirSync(HOST_DIR).filter(n => n.endsWith('.mjs') && n !== 'vm-topic.mjs').map(n => [n, readFileSync(resolve(HOST_DIR, n), 'utf8')]))
+      const { 'vm-topic.mjs': vmTopic, ...files } = REDUCERS
       const [emulator, host, hostImports, topic, imports] = await Promise.all([
         cas.put(new Uint8Array(readFileSync(REACTOR_WASM_PATH)), [], 'public'),
         putPackageDag(store, { name: 'chronolog/machine-host', version: '1.0.0', runtime: 'esm-quickjs', files, exports: { '.': 'entry.mjs' }, builtins: ['chronolog:machine', 'chronolog:crypto', 'chronolog:cas'] }, 'public'),
@@ -133,7 +133,7 @@ export function installMachineHost(cas) {
           name: 'chronolog-os/vm-topic',
           version: '1.0.0',
           runtime: 'esm-quickjs',
-          files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8'), 'accounts.mjs': readFileSync(ACCOUNTS_PATH, 'utf8') },
+          files: { 'index.mjs': vmTopic, 'accounts.mjs': OS_REDUCERS['accounts.mjs'] },
           exports: { '.': 'index.mjs' },
           builtins: ['chronolog:derive', 'chronolog:crypto'],
         }, 'public'),

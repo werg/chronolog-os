@@ -9,9 +9,9 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
-import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, jobDescriptors, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, claimOsAccount, createOs, isOsRunModifying, jobDescriptors, prepareOsServiceBindings, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { putProcTreeProgram } from '../packages/wasm-os/src/proc-tree.mjs'
 import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
@@ -169,7 +169,7 @@ test('only the requester executes an approved request, once, with the voted argv
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 
 /** @returns {Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }>} */
-async function openRoom(t, { bindServices = admin => bindOsServices(admin, { name: 'dev', mail: null }) } = {}) {
+async function openRoom(t, { bindServices = /** @type {(admin: any) => Promise<unknown>} */ (admin => bindOsServices(admin, { name: 'dev', mail: null })) } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
@@ -380,9 +380,14 @@ test('a log bound before the voter rule gets it from upgradeOsServices, keeping 
     .replace("  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')\n", '')
   // Bound with the Desktop's rules already, which that program does not read
   const rules = { name: 'dev', mail: null, voters: 'members', minQuorum: 2 }
-  const room = await openRoom(t, { bindServices: admin => bindOsServicesFromBytes(admin, { accountsTopic: 'os/dev', mail: null,
-    voters: rules.voters, minQuorum: rules.minQuorum,
-    servicesSource: before, accountsSource: read('accounts.mjs'), stagedTopicSource: read('staged-topic.mjs') }) })
+  const room = await openRoom(t, { bindServices: async admin => {
+    const [binding] = await prepareOsServiceBindings(admin, rules)
+    const { ref: module } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
+      files: { 'index.mjs': before, 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
+      exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
+    assert.equal((await admin.session.bindTopic({ ...binding, module })).ok, true)
+    await admin.sync()
+  } })
   const { admin, bob } = room
   await openGuestWrites(admin)
   const anon = await room.stranger()
