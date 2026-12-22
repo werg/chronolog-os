@@ -6,6 +6,7 @@
 #include_next <signal.h>
 #ifndef CHRONOLOG_POSIX_SIGNAL_H
 #define CHRONOLOG_POSIX_SIGNAL_H
+#include <stddef.h>
 #include <sys/types.h>
 #define __NEED_sigset_t
 #include <bits/alltypes.h>
@@ -31,6 +32,38 @@ extern "C" {
 #define NSIG _NSIG
 #endif
 
+#define SA_ONSTACK 0x08000000
+#define SS_ONSTACK 1
+#define SS_DISABLE 2
+#ifndef MINSIGSTKSZ
+#define MINSIGSTKSZ 2048
+#define SIGSTKSZ 8192
+#endif
+typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
+
+#ifndef FPE_FLTDIV
+#define FPE_INTDIV 1
+#define FPE_INTOVF 2
+#define FPE_FLTDIV 3
+#define FPE_FLTOVF 4
+#define FPE_FLTUND 5
+#define FPE_FLTRES 6
+#define FPE_FLTINV 7
+#define FPE_FLTSUB 8
+#endif
+#ifndef SEGV_MAPERR
+#define SEGV_MAPERR 1
+#define SEGV_ACCERR 2
+#endif
+#ifndef CLD_EXITED
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
+#define CLD_TRAPPED 4
+#define CLD_STOPPED 5
+#define CLD_CONTINUED 6
+#endif
+
 union sigval { int sival_int; void *sival_ptr; };
 
 typedef struct {
@@ -39,6 +72,7 @@ typedef struct {
   uid_t si_uid;
   int si_status;
   union sigval si_value;
+  void *si_addr;
 } siginfo_t;
 
 struct sigaction {
@@ -65,6 +99,15 @@ int sigpending(sigset_t *);
 int kill(pid_t, int);
 int killpg(pid_t, int);
 int siginterrupt(int, int);
+int sigsuspend(const sigset_t *);
+int sigpause(int);
+int sighold(int);
+int sigrelse(int);
+int sigignore(int);
+int sigisemptyset(const sigset_t *);
+int sigorset(sigset_t *, const sigset_t *, const sigset_t *);
+int sigandset(sigset_t *, const sigset_t *, const sigset_t *);
+int sigaltstack(const stack_t *__restrict, stack_t *__restrict);
 
 #ifdef __cplusplus
 }
