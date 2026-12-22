@@ -22,7 +22,12 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   and a `sigset_t` with a bit per signal (`__typedef_sigset_t.h`, musl's layout). `signal.h`,
   `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` `sys/stat.h` and `sys/ioctl.h` add declarations and include
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
-- The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec) and `fstat` (pipes).
+- The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec), `fstat` (pipes), and `open`,
+  `openat` and `creat` (creation modes, `O_CLOEXEC`). It also calls a `main` with `envp`, for which
+  wasi-libc traps.
+- New declarations: `pwd.h`, `grp.h`, `netdb.h`, `net/if.h`, `sys/socket.h`, `syslog.h`, `sys/resource.h`,
+  `sched.h`, `ftw.h`, `utmpx.h`, `wordexp.h`, `libintl.h`, `mntent.h`, `err.h`'s functions and others. A
+  function here does what this system can do or fails with an errno ("What is missing").
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
 - The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
@@ -43,6 +48,7 @@ A module that uses the library imports these functions, which the package's ABI 
 | `wasi_ext.pipe`, `wasi_ext.dup2` | `pipe`, `pipe2`, `dup`, `dup2`, `dup3`, `fcntl(F_DUPFD)` |
 | `wasi_ext.posix_spawn`, `wasi_ext.waitpid` | `posix_spawn*`, `wait*`, `popen`, `system`, `exec*` |
 | `wasi_ext.fd_stat`, `wasi_ext.path_stat` | `fstat`, `stat`, `lstat`, `fstatat`, `access`, `faccessat` |
+| `wasi_ext.path_chmod`, `wasi_ext.fd_chmod` | `chmod`, `fchmod`, `fchmodat` |
 | `wasi_ext.proc_ids` | `getpid`, `getppid`, `kill` |
 | `wasi_ext.sig_next` | the read and poll hooks (signal delivery), so nearly every program |
 | `wasi_ext.tty_get`, `wasi_ext.tty_set` | `tcgetattr`, `tcsetattr`, `ioctl`, `ttyname` |
@@ -92,7 +98,7 @@ the parent's descriptor table. That makes the following exact, not approximate:
   order; `addchdir_np` sets the child's starting directory, which must exist and be a directory
   when the spawn runs (else `ENOENT` or `ENOTDIR`, as the child's chdir would fail). Close-on-exec descriptors
   (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child.
-  `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0); `open` ignores it. A close action for a
+  `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0), and `open` honors it. A close action for a
   descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
   glibc and musl. Spawn attributes that need sessions,
   process groups, schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
@@ -129,8 +135,10 @@ Dispositions, masks and pending sets are per process and live in its memory.
   the process survives. The default action ends the process with status 141.
 - `sigaction` honors `sa_mask`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART` and `SA_SIGINFO`
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
-  `siginterrupt` work on the process's own state. There are no timers (`alarm`, `setitimer`),
-  real-time signal queues or `sigsuspend`.
+  `siginterrupt` work on the process's own state. `sigsuspend`, `sigpause` and `pause` return once a
+  handler has run; with no signal pending and no terminal to send one they fail with `EDEADLK` instead of
+  waiting for ever. There are no real-time signal queues and no timers: `alarm` returns 0 and never fires,
+  and `setitimer` with a time is `ENOSYS`.
 - `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero, and a
   handler left by `siglongjmp` counts as ended (host signals keep arriving however often a
   handler jumps back to a prompt). A handler left by a plain `longjmp` counts as ended once
@@ -170,6 +178,21 @@ the account running the command), else fails with `ENXIO`. `tmpnam` names a file
 wasi-libc's `L_tmpnam` (20). The working directory comes from `PWD` at startup, and
 `posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.
 
+## Accounts and network
+
+There is one account, user and group 0, named by `LOGNAME` or `USER` with the home directory `HOME`.
+`getpwnam`, `getpwuid`, `getgrnam` and `getgrgid` find it and nobody else; with neither variable set
+they find nobody. `chown` to that account succeeds and to another is `EPERM`, as are `setuid` and the
+rest. There is no network: `socket` is `ENOSYS`, `getaddrinfo` fails with `EAI_SYSTEM`, and
+`gethostbyname` and `getservbyname` find nothing.
+
+## What is missing
+
+These compile, link and fail, so a program can report it: file and record locks (`flock`, `lockf`,
+`F_SETLK`: `ENOSYS`; `F_GETLK` reports no holder), FIFOs and device nodes (`mkfifo`, `mknod`),
+`sigaltstack`, pseudo-terminals and `wordexp`. `pthread_create` fails with `ENOTSUP`, so a C++
+`std::thread` throws `std::system_error`; mutexes and condition variables work within the one thread.
+
 ## File permissions
 
 Both stat imports write a 64-byte Preview 1 filestat followed by a little-endian
@@ -177,6 +200,12 @@ Both stat imports write a 64-byte Preview 1 filestat followed by a little-endian
 descriptor on a writable file reports the same mode as the path. Immutable mounts
 clear write bits. When a node has no stored mode, regular files default to 0644,
 directories to 0755, symbolic links to 0777 and devices to 0666.
+
+`chmod` and its variants set the nine permission bits (`wasi_ext.path_chmod`, `fd_chmod`: runs with
+`processes: 'posix-processes-v1'`). In a run without modes they succeed only for the mode a file already
+has. The set-user-ID, set-group-ID and sticky bits are `ENOSYS`. `open` gives a file it creates the mode
+asked for less the `umask` (022 at start) in a program that also uses `chmod` or `fchmod`, and 0644 in
+any other, which therefore needs no runtime with modes; `-Wl,-u,fchmod` links it in. `mkdir` ignores its mode.
 
 The guest has one simulated identity. Access queries check the requested bits
 across the permission classes. They do not grant rights or change ownership.
