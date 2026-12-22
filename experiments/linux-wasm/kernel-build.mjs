@@ -136,7 +136,6 @@ const result = {
   format: 'chronolog-linux-wasm-kernel-build/v1',
   source: pin,
   sourceLockSha256: sha256(readFileSync(join(here, 'source-lock.json'))),
-  recipeSha256: sha256(readFileSync(fileURLToPath(import.meta.url))),
   compilerSha256: toolchain.compilerSha256,
   linkerSha256: toolchain.linkerSha256,
   hostCompilerVersion: run('gcc', ['--version']).split('\n')[0],

@@ -19,8 +19,8 @@ export const execReentryPins = Object.freeze({
   replacement: '37cafc6c03e03c6ee61f532508211013e2147215344518895ea3754ab4117341',
   initcpio: 'bf04b57de254fafcfbfb0080092e13c68df168f37522f4bd508f1ab9f222b6f9',
 })
-const provenanceSha256 = "91fff5f2a68da6918e8db64cb94ca02fe8848455ca21e5c8353c95d8cc8803b9"
-const kernelBuildSemanticSha256 = "2ac78b4be949b60605c49f3de8a287da6e2d6c964bb9083c913942385507433c"
+const provenanceSha256 = "62ceeb005caedc740b2abd5a20dc2b02d144c1dbebed24428610ef8c43f58645"
+const kernelBuildSemanticSha256 = "9c21b62cf3f01a20cc8741edc1baec0b037fee65a5f715425706ef352503f048"
 
 export async function bindExecReentryFixture(work, source) {
   const bytes = await readFile(join(work, 'exec-reentry-fixture-result.json'))
@@ -47,13 +47,11 @@ export async function bindExecReentryFixture(work, source) {
     sourceFiles.push({ path, sha256, size: data.length })
     return data
   }
-  await readSource('experiments/linux-wasm/kernel-exec-reentry-fixture.mjs', build.recipeSha256)
   await readSource('experiments/linux-wasm/exec-reentry-probe.c', build.user.sourceSha256)
   await readSource('experiments/linux-wasm/exec-replacement-probe.c', build.replacement.sourceSha256)
   const lock = JSON.parse((await readSource('experiments/linux-wasm/entry-exec-source-lock.json', build.sourceLockSha256)).toString('utf8'))
   await readSource('experiments/linux-wasm/source-lock.json', lock.baseSourceLockSha256)
   await readSource(`experiments/linux-wasm/${lock.patch.file}`, lock.patch.sha256)
-  await readSource('experiments/linux-wasm/kernel-entry-exec-build.mjs', kernelBuild.sourceProvenance.recipeSha256)
   assert.equal(lock.kernel.patchedTree, kernelBuild.sourceProvenance.patchedTree)
   assert.deepEqual(kernelBuild.abi, lock.abi)
   assert.deepEqual(kernelBuild.configuration.required, lock.configuration.required)

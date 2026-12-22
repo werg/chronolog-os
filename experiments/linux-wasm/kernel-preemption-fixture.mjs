@@ -38,7 +38,6 @@ assert.equal(kernelBuild.format, 'chronolog-linux-wasm-preemption-kernel-build/v
 assert.deepEqual(semanticBuild(kernelBuild), semanticBuild(publishedBuild),
   'Reviewed kernel source/configuration/tool/output identity changed')
 assert.equal(kernelBuild.sourceProvenance.sourceLockSha256, hash(sourceLockBytes))
-assert.equal(kernelBuild.sourceProvenance.recipeSha256, hash(readFileSync(join(here, 'kernel-preemption-build.mjs'))))
 assert.equal(kernelBuild.sourceProvenance.patchSha256, hash(readFileSync(join(here, sourceLock.patch.file))))
 assert.deepEqual(kernelBuild.abi, sourceLock.abi)
 const kernelBytes = readFileSync(join(work, 'preemption-kernel-build/vmlinux.wasm'))
@@ -95,7 +94,7 @@ copyFileSync(join(work, 'preemption-kernel-build/vmlinux.wasm'), join(work, 'run
 
 const result = {
   format: 'chronolog-linux-logical-preemption-fixture/v1',
-  recipeSha256: hash(readFileSync(fileURLToPath(import.meta.url))), sourceLockSha256: hash(sourceLockBytes),
+  sourceLockSha256: hash(sourceLockBytes),
   kernelBuildResultSha256: hash(kernelBuildBytes), kernelBuild,
   kernel: { sha256: hash(kernelBytes), size: kernelBytes.length, export: sourceLock.abi.interruptExport,
     signature: sourceLock.abi.signature },

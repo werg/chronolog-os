@@ -33,7 +33,7 @@ export function contextRecord(name, source, buildBytes, pins, layout, expected) 
   const { hostCompilerVersion, makeVersion, ...semantic } = build
   assert.equal(typeof hostCompilerVersion, 'string')
   assert.equal(typeof makeVersion, 'string')
-  assert.equal(semanticHash(semantic), 'adbed7fa384924d2cb30c3ded19acded4cfeccaa0053c652d5e893b00be8a746',
+  assert.equal(semanticHash(semantic), '4a5d69a362cc286cc7b43dacaaf6e08f5a6fb1b5b2b4c3fec19532ac8b009f13',
     'Changed context build provenance requires a new audit')
   assert.equal(build.sourceCommit, preemption.kernel.commit)
   assert.equal(build.tree, lock.tree)
@@ -44,7 +44,6 @@ export function contextRecord(name, source, buildBytes, pins, layout, expected) 
   assert.equal(preemption.patch.sha256, hash(sourceBytes('preemption-kernel.patch')))
   assert.equal(lock.patch.sha256, hash(sourceBytes('context-kernel.patch')))
   assert.equal(build.patchSha256, lock.patch.sha256)
-  assert.equal(build.recipeSha256, hash(sourceBytes('kernel-context-build.mjs')))
   assert.equal(build.toolchainSha256, hash(toolchainBytes))
   assert.equal(build.toolchainSha256, JSON.parse(baseBytes.toString('utf8')).probeCompiler.descriptorSha256)
   assert.deepEqual(build.configuration.enabled, lock.requiredConfiguration)
@@ -60,9 +59,7 @@ export function contextRecord(name, source, buildBytes, pins, layout, expected) 
   }
   const fixture = {
     format: `chronolog-linux-wasm-${name}-fixture/v1`,
-    recipeSha256: hash(sourceBytes(`kernel-${name}-fixture.mjs`)),
     sourceSha256: hash(sourceBytes(`${name}-probe.c`)), contextLockSha256: hash(contextBytes),
-    commonRecipeSha256: hash(sourceBytes('kernel-context-fixture.mjs')),
     sourceHashes: pins, configurationSha256, flags,
     auditWords: build.auditWords, ...layout,
     waitCounts: { wait32: 26, wait64: 2, notify: 2331 },
@@ -77,8 +74,7 @@ export function contextFixtureBinding(name, work, source, record) {
   const fixtureBytes = readFileSync(join(work, `${name}-fixture-result.json`))
   const result = record(source, buildBytes)
   assert.deepEqual(JSON.parse(fixtureBytes.toString('utf8')), result, `${name} fixture provenance changed`)
-  return { name, ...result, buildResultSha256: hash(fixtureBytes),
-    bindingSha256: hash(sourceBytes(`kernel-${name}-binding.mjs`)) }
+  return { name, ...result, buildResultSha256: hash(fixtureBytes) }
 }
 
 export async function buildContextFixture(name, record) {

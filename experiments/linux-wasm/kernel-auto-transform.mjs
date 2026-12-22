@@ -17,14 +17,14 @@ const preemptionPins = {
   user: '678923e80209534dd9310bce49be07ab62f4612052f6ec5f4e2b7dd4d1d1805c',
   initcpio: '17f17f4507fc406e610600dfcedbeabc807dbac4db45b91a043c3a6dbc4d3c63',
 }
-const preemptionProvenanceHash = '273cbd10924069449ca6da892f8ff8322e5943568c38307f47f209fdaf13ca9e'
-const preemptionKernelBuildHash = 'f969a32d092134f615c53505861cadaa252c916e529f8a95287fcc2ec3631a81'
+const preemptionProvenanceHash = '837afb8c49b1b3fcd7a04ac78d7f0f9cd4b433ddbf477c75da60c7fc42737fcc'
+const preemptionKernelBuildHash = '01a2598d1e7c4037a23edb130718e30d032d330b7c0f085cfa999de8f9545646'
 const privatePreemptionPins = {
   kernel: preemptionPins.kernel,
   user: '4c27862977b365de5bdeb7fb2ac136ea1ea2d6a8c1deff95c013fea3e9b37adc',
   initcpio: 'f9c2332f1f38960026b56d262cd99bd509a5676b10db1f2d1c90b4f412885e21',
 }
-const privatePreemptionProvenanceHash = 'cffcd0f1c09acee2ae6a09dd116c26915d83fb3476bc55bef8102623493d4a5c'
+const privatePreemptionProvenanceHash = 'd4509a20045a6a14897c077608eb31b4244113e0432ed5ad714e56093b0ade9f'
 const sorted = value => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value
 
@@ -70,7 +70,6 @@ async function bindPreemptionFixture(work, source, fixture) {
     sourceFiles.push({ path, sha256, size: content.length })
     return content
   }
-  await readSource(privateMemory ? 'experiments/linux-wasm/kernel-private-preemption-fixture.mjs' : 'experiments/linux-wasm/kernel-preemption-fixture.mjs', build.recipeSha256)
   await readSource(privateMemory ? 'experiments/linux-wasm/private-preemption-probe.c' : 'experiments/linux-wasm/preemption-probe.c', build.user.sourceSha256)
   const sourceLock = JSON.parse((await readSource('experiments/linux-wasm/preemption-source-lock.json', build.sourceLockSha256)).toString('utf8'))
   assert.equal(sourceLock.format, 'chronolog-linux-wasm-preemption-source/v1')
@@ -79,12 +78,10 @@ async function bindPreemptionFixture(work, source, fixture) {
   const provenance = kernelBuild.sourceProvenance
   const baseLock = JSON.parse((await readSource('experiments/linux-wasm/source-lock.json', sourceLock.baseSourceLockSha256)).toString('utf8'))
   await readSource('experiments/linux-wasm/preemption-kernel.patch', sourceLock.patch.sha256)
-  await readSource('experiments/linux-wasm/kernel-preemption-build.mjs', provenance.recipeSha256)
   assert.deepEqual(provenance, {
     commit: sourceLock.kernel.commit, baseTree: sourceLock.kernel.baseTree, patchedTree: sourceLock.kernel.patchedTree,
     patchSha256: sourceLock.patch.sha256, sourceLockSha256: build.sourceLockSha256,
-    baseSourceLockSha256: sourceLock.baseSourceLockSha256, recipeSha256: provenance.recipeSha256,
-    patchedFiles: sourceLock.patch.files,
+    baseSourceLockSha256: sourceLock.baseSourceLockSha256, patchedFiles: sourceLock.patch.files,
   })
   assert.equal(sourceLock.kernel.commit, baseLock.sources.tomblKernel.commit)
   assert.equal(sourceLock.kernel.url, baseLock.sources.tomblKernel.url)

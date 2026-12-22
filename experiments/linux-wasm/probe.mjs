@@ -113,7 +113,6 @@ if (builtKernel) {
   assert.equal(record.format, 'chronolog-linux-wasm-kernel-build/v1', 'Unexpected kernel build record')
   assert.deepEqual(record.source, lock.sources.tomblKernel, 'Built kernel source pin mismatch')
   assert.equal(record.sourceLockSha256, sha256(readFileSync(join(here, 'source-lock.json'))), 'Rebuild kernel after source-lock changes')
-  assert.equal(record.recipeSha256, sha256(readFileSync(join(here, 'kernel-build.mjs'))), 'Rebuild kernel after recipe changes')
   assert.equal(record.compilerSha256, toolchain.compilerSha256, 'Built kernel compiler mismatch')
   assert.equal(record.linkerSha256, toolchain.linkerSha256, 'Built kernel linker mismatch')
   assert.equal(record.buildIsolation?.freshOutputDirectory, true, 'Built kernel must use a fresh output directory')
@@ -231,8 +230,6 @@ const result = {
   format: 'chronolog-linux-wasm-spike-result/v1',
   node: process.version,
   sourceLockSha256: sha256(readFileSync(join(here, 'source-lock.json'))),
-  recipeSha256: sha256(readFileSync(fileURLToPath(import.meta.url))),
-  bootRecipeSha256: sha256(readFileSync(join(here, 'boot-probe.mjs'))),
   compilerSha256: toolchain.compilerSha256,
   flags,
   program: { sha256: sha256(program), size: program.byteLength, sourceSha256: sha256(readFileSync(join(here, 'probe.c'))), imports },

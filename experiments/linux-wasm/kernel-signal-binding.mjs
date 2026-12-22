@@ -13,7 +13,7 @@ export function signalRecord(source, buildBytes) {
     handlerIterations: 16384,
     stateWords: ['childStatus', 'armed', 'spins', 'atAlarm', 'alarms', 'alarmMask', 'users',
       'userMask', 'restoredMask', 'handlerWork', 'handlerDone', 'returned', 'finalMask', 'after'],
-  }, '056435567802fbce69a4b728104cc589aece51b159bb4681dada8cc5bf081546')
+  }, '5f29faa60dc79d6007bd8cb9feb43ed039f1a967a36455f23b0975d81bf36f59')
 }
 
 export function signalFixtureBinding(work, source) {

@@ -121,7 +121,7 @@ for (const [name, file] of [['.linux.sections', 'arch/wasm/sections.json'], ['.l
 const record = {
   format: 'chronolog-linux-wasm-context-kernel/v1', sourceCommit: preemption.kernel.commit,
   contextLockSha256: digest(contextPath), tree: lock.tree, patchSha256: lock.patch.sha256,
-  recipeSha256: digest(fileURLToPath(import.meta.url)), toolchainSha256: digest(toolchainPath),
+  toolchainSha256: digest(toolchainPath),
   normalized, hostCompilerVersion: run('gcc', ['--version']).split('\n')[0], makeVersion: run('make', ['--version']).split('\n')[0],
   configuration: { sha256: hash(config), enabled: lock.requiredConfiguration, optional },
   kernel: { sha256: hash(kernel), size: kernel.length, sections }, auditWords: lock.auditWords,
