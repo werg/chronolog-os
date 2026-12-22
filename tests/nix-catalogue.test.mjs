@@ -246,6 +246,31 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   await assert.rejects(env('remove', 'figlet'), /ENV_PACKAGE_NOT_LISTED:figlet/u)
 })
 
+test('a package that needs a newer runtime is refused where it is locked, applied or installed by vote', { timeout: 120_000 }, async t => {
+  const { source } = await catalogueFiles(t, ['figlet', 'gnused'])
+  const sed = source.catalogue.packages.find(p => p.attr === 'test-gnused')
+  assert.ok(sed?.imports?.includes('wasi_ext.sig_next'), 'an entry records what its commands need')
+  assert.equal(source.catalogue.packages.find(p => p.attr === 'test-figlet')?.imports, undefined)
+  const packages = source.catalogue.packages.map(p => p === sed ? { ...p, imports: [...p.imports ?? [], 'wasi_ext.from_the_future'] } : p)
+  const newer = { dir: source.dir, catalogue: { ...source.catalogue, packages } }
+  const lacks = /RUNTIME_TOO_OLD:.*sed.*needs wasi_ext\.from_the_future.*update @chronolog\/wasm-os/u
+  assert.throws(() => lockNixCatalogue(newer.catalogue, ['test-gnused']), lacks)
+  await assert.rejects(resolveNixPackage(store(), 'nixpkgs:test-gnused', { catalogue: newer, convert: false }), lacks)
+
+  const [app] = await openRoom(t, ['ann'])
+  await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue: await putNixCatalogueMount(app.cas, newer.catalogue) } })
+  await bindOsServices(app, { name: 'dev', mail: null })
+  await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
+  const lock = lockNixCatalogue(source.catalogue, ['test-gnused']) // made by a newer version
+  lock.packages.sed.imports = ['wasi_ext.from_the_future']
+  await assert.rejects(applyLock(app, { lock }), lacks)
+  const asked = await runOnOs(app, { name: 'dev', cmd: 'pkg add test-gnused', writes: ['sudo'] })
+  assert.equal(asked.result?.exitCode, 0, asked.result?.stderr)
+  const [{ id }] = await app.query('sudo', { query: 'recent', arguments: {} })
+  await assert.rejects(runApproved(app, { id }), lacks)
+  assert.deepEqual((await app.query('os/dev', null)).packages, {})
+})
+
 test('a package found nowhere is one error that says what to do', async t => {
   const { source: catalogue } = await catalogueFiles(t, ['figlet'])
   await assert.rejects(resolveNixPackage(store(), 'nixpkgs:no-such', { catalogue, convert: false }), /NIX_PACKAGE_UNAVAILABLE:no-such.*chronolog env search/u)

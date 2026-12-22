@@ -6,7 +6,8 @@
 // all its pages (nix-catalogue-node.mjs `storeNixCatalogue`), so a page installs a package by naming
 // its refs: one fact, nothing uploaded or fetched from elsewhere. Node reads the objects from the
 // release the index names. Either way every object is checked against its hash.
-import { casRef, parseCasRef, putTreeDag } from '@chronolog/peer-session/kernel'
+import { casRef, decodeTreeNode, parseCasRef, putTreeDag, readBlobDag } from '@chronolog/peer-session/kernel'
+import { assertRuntimeProvides } from './wasi-ext.mjs'
 
 /** @import { Cas, CasRef } from './shapes.mjs' */
 /** @import { EnvLock, LockedPackage } from './env.mjs' */
@@ -39,6 +40,7 @@ export const NIX_CATALOGUE_MOUNT = 'catalogue'
  * @property {string} nixpkgsRev
  * @property {string} overlaySha256 the converter's overlay
  * @property {string} narHash of the Nix output
+ * @property {string[]} [imports] what its commands need of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
  * @property {{ ref: CasRef, files: number, bytes: number } | null} data its data tree, at /pkg/<command>/lib
  * @property {CatalogueCommand[]} commands
  * @property {{ offset: number, bytes: number, sha256: string }} [objects] its objects in the archive
@@ -64,6 +66,7 @@ const isRef = (/** @type {unknown} */ v) => { try { parseCasRef(/** @type {strin
 function validPackage(v) {
   return object(v) && ['attr', 'pname', 'version', 'primary', 'nixpkgsRev', 'overlaySha256', 'narHash'].every(key => text(v[key])) &&
     typeof v.description === 'string' && Array.isArray(v.license) && (v.target === 'wasi' || v.target === 'wasi-posix') &&
+    (v.imports === undefined || (Array.isArray(v.imports) && v.imports.every(text))) &&
     (v.data === null || (object(v.data) && isRef(v.data.ref))) &&
     Array.isArray(v.commands) && v.commands.length > 0 && v.commands.every(c => object(c) && text(c.name) && isRef(c.ref) &&
       HEX64.test(String(c.sha256)) && size(c.bytes) && (c.exceptions === undefined || c.exceptions === 'wasm-eh-v1')) &&
@@ -127,9 +130,11 @@ export function searchNixPackages(catalogue, query = '') {
  * @returns {Record<string, LockedPackage>}
  */
 export function nixCatalogueEntries(catalogue, pkg) {
+  assertRuntimeProvides({ ['nixpkgs:' + pkg.attr]: pkg })
   return Object.fromEntries(pkg.commands.map(command => [command.name, {
     ref: command.ref, source: 'nixpkgs:' + pkg.attr, version: pkg.version, description: pkg.description,
     sha256: command.sha256, ...(command.exceptions ? { exceptions: command.exceptions } : {}),
+    ...(pkg.imports ? { imports: pkg.imports } : {}),
     nix: { nixpkgsRev: pkg.nixpkgsRev, target: pkg.target, overlaySha256: pkg.overlaySha256, narHash: pkg.narHash },
     catalogue: catalogue.root,
   }]))
@@ -188,8 +193,22 @@ export async function readNixCatalogueRoot(cas, root) {
  */
 export async function putNixCatalogueMount(cas, catalogue, { image = {}, exceptions } = {}) {
   const list = { format: NIX_CATALOGUE_FORMAT, root: catalogue.root, exceptions: exceptions ?? null,
-    packages: catalogue.packages.map(({ attr, version, description, commands }) => ({ attr, version, description,
+    packages: catalogue.packages.map(({ attr, version, description, imports, commands }) => ({ attr, version, description, ...(imports ? { imports } : {}),
       commands: commands.map(c => ({ name: c.name, ref: c.ref, ...(c.exceptions ? { exceptions: c.exceptions } : {}),
         ...(image[c.name] === c.ref ? { image: true } : {}) })) })) }
   return (await putTreeDag(cas, { 'packages.json': JSON.stringify(list) }, 'public')).ref
+}
+
+/**
+ * What each program of a mounted list needs of the runtime, by its ref.
+ * @param {Cas} cas @param {CasRef} mount @returns {Promise<Map<CasRef, { attr: string, imports: string[] }>>}
+ */
+export async function readNixCatalogueNeeds(cas, mount) {
+  const tree = await cas.get(parseCasRef(mount), 'public')
+  if (tree === null) return new Map()
+  const text = await readBlobDag(cas, parseCasRef(decodeTreeNode(tree.bytes).entries['packages.json']), 'public')
+  if (text === null) return new Map()
+  const list = /** @type {{ packages: { attr: string, imports?: string[], commands: { ref: CasRef }[] }[] }} */ (
+    JSON.parse(new TextDecoder().decode(text)))
+  return new Map(list.packages.flatMap(({ attr, imports = [], commands }) => commands.map(({ ref }) => /** @type {const} */ ([ref, { attr, imports }]))))
 }

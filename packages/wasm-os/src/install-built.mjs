@@ -7,10 +7,7 @@ import { installOsPackage, osTopic } from './os.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
-
-/** POSIX process, terminal and filesystem imports granted to libchronolog-posix guests. */
-export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
-  ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
+import { WASI_EXT_IMPORTS } from './wasi-ext.mjs'
 
 /** @typedef {import('./shapes.mjs').Session} Session */
 /**
@@ -61,7 +58,7 @@ export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @t
       !exports.some(e => e.name === 'memory' && e.kind === 'memory') ||
       exports.some(e => /** @type {string} */ (e.kind) === 'tag') ||
       WebAssembly.Module.imports(mod).some(i => i.kind !== 'function' || (i.module !== 'wasi_snapshot_preview1' &&
-        !(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))))) {
+        !(i.module === 'wasi_ext' && WASI_EXT_IMPORTS.includes(i.name))))) {
     throw new Error('OS_BUILD_ABI_INVALID')
   }
   // A program with exceptions runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
