@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Build the Notebook as one offline Desktop document:
-//   node scripts/desktop-apps/notebook.mjs [../tendriller]
+//   npm run desktop-apps:build -- notebook
 // Installs the locked inputs in artifacts/desktop, bundles CodeMirror, marked,
 // DOMPurify, the ipynb format lens and the demo notebook with esbuild, and
 // writes notebook.json (plus notebook-N.json parts when large) into the
@@ -198,10 +198,4 @@ export async function buildNotebook(tendriller, artifacts = resolve(here, '../..
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const report = await buildNotebook(resolve(process.argv[2] || join(here, '../../../tendriller')))
-  console.log(JSON.stringify(report))
-  if (report.parts) console.log(`Set parts:${report.parts} on the notebook entry in gui-catalog.mjs.`)
 }
