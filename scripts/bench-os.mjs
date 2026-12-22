@@ -47,6 +47,21 @@ async function bounded(promise, what, ms = OP_TIMEOUT_MS) {
   }
 }
 
+/** The perf counters a budget can name. */
+const COUNTER_KEYS = ['mldsa65.sign', 'mldsa65.verify', 'sha256Sync.bytes', 'cbor.decode.bytes', 'vm.reduce', 'vm.image.restore']
+
+/**
+ * The counters a scenario reports: Chronolog's without the timings. Chronolog names a counter only
+ * once it is counted, so each budgetable one starts at 0: work not done (preparing an image from a
+ * warm pack hashes and decodes nothing) is a measured 0, not a missing metric.
+ */
+export function perfReport(/** @type {Record<string, number>} */ counted) {
+  return {
+    ...Object.fromEntries(COUNTER_KEYS.map(k => [k, 0])),
+    ...Object.fromEntries(Object.entries(counted).filter(([k]) => !k.endsWith('.ms'))),
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // OS scenarios (one process: cold creation first, then the warm paths)
 // ---------------------------------------------------------------------------------------------
@@ -124,8 +139,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
       profiling = null
     }
     const d = (a, b) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] - b[k]]))
-    const pc = perfCounters()
-    const pick = Object.fromEntries(Object.entries(pc).filter(([k]) => !k.endsWith('.ms')))
+    const pick = perfReport(perfCounters())
     return {
       finalityWaits: finality.waits,
       store: d(store.snapshot(), scenarioStart.store),
@@ -668,7 +682,6 @@ export function checkBudgets(budgets, results) {
   return failures
 }
 
-const COUNTER_KEYS = ['mldsa65.sign', 'mldsa65.verify', 'sha256Sync.bytes', 'cbor.decode.bytes', 'vm.reduce', 'vm.image.restore']
 const headroom = (v, f = 1.1) => Math.ceil(v * f)
 
 /** Budgets from a run: deterministic counters exact or +10 %, wall times a loose 3x ceiling. */
@@ -681,7 +694,8 @@ export function makeBudgets(results) {
     if (typeof r.usage?.wasmOps === 'number') b.usage = { wasmOps: { max: r.usage.wasmOps } }
     if (r.counters?.finalityWaits !== undefined) {
       b.counters = { finalityWaits: { equal: 0 }, perf: {} }
-      for (const k of COUNTER_KEYS) if (typeof r.counters.perf?.[k] === 'number') b.counters.perf[k] = { max: headroom(r.counters.perf[k]) }
+      // A counter that stayed 0 gets no budget: a warm image pack must not forbid a cold one's work
+      for (const k of COUNTER_KEYS) if (r.counters.perf?.[k] > 0) b.counters.perf[k] = { max: headroom(r.counters.perf[k]) }
       for (const s of ['store', 'hostStore']) if (typeof r.counters[s]?.putBytes === 'number') b.counters[s] = { putBytes: { max: headroom(r.counters[s].putBytes) } }
     }
     if (typeof r.procsStateBytes === 'number') b.procsStateBytes = { max: headroom(r.procsStateBytes) }
