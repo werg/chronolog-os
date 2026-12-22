@@ -10,7 +10,7 @@ import {
 import '@excalidraw/excalidraw/index.css'
 import { connectLens } from 'chronolog-format-lens'
 import { excalidrawLens } from 'chronolog-excalidraw-lens'
-import { gestureGate } from './excalidraw-gesture.mjs'
+import { gestureGate, keepPressThroughFocus } from './excalidraw-gesture.mjs'
 import { seedBackground, seedScene } from './excalidraw-seed.mjs'
 
 const notices = globalThis.chronologExcalidrawNotices ?? ''
@@ -118,4 +118,5 @@ function App() {
   ))
 }
 
+keepPressThroughFocus(window, () => document.hasFocus())
 createRoot(document.getElementById('root')).render(h(App))

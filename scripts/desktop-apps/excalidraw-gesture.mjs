@@ -11,6 +11,20 @@ function isInteracting(appState) {
   )
 }
 
+// A press on an unfocused window focuses it, after its pointerdown. Excalidraw takes a window
+// focus for a release it missed and ends the gesture, so the first stroke in a window was lost.
+// The focus such a press causes is kept from it. Call this before Excalidraw adds its listeners.
+export function keepPressThroughFocus(win, hasFocus) {
+  let focusing = false
+  win.addEventListener('pointerdown', () => { focusing = !hasFocus() }, true)
+  for (const type of ['pointerup', 'pointercancel']) win.addEventListener(type, () => { focusing = false }, true)
+  win.addEventListener('focus', event => {
+    if (!focusing || event.target !== win) return
+    focusing = false
+    event.stopImmediatePropagation()
+  }, true)
+}
+
 // A final scene change and pointer release can arrive in either order.
 // Each pending restore owns its waiter, so overlapping restores neither clear nor consume
 // each other's resume, renewal or timeout.

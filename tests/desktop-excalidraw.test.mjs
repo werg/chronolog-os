@@ -154,3 +154,25 @@ test('two minutes of active text editing keep a restore alive without per-keystr
   await wait
   assert.ok(renewals >= 4 && renewals <= 12)
 })
+
+test('the focus a press causes does not end its stroke; any other focus reaches Excalidraw', async () => {
+  const { keepPressThroughFocus } = await import('../scripts/desktop-apps/excalidraw-gesture.mjs')
+  const win = new EventTarget()
+  let focused = false
+  let seen = 0
+  keepPressThroughFocus(win, () => focused)
+  win.addEventListener('focus', () => { seen++ })
+  const fire = type => win.dispatchEvent(new Event(type))
+  fire('pointerdown')
+  fire('focus')
+  assert.equal(seen, 0, 'the press that focuses the window keeps its stroke')
+  fire('focus')
+  assert.equal(seen, 1, 'a later focus in the same press is a missed release')
+  fire('pointerup')
+  fire('focus')
+  assert.equal(seen, 2)
+  focused = true
+  fire('pointerdown')
+  fire('focus')
+  assert.equal(seen, 3, 'a press in a focused window hides nothing')
+})
