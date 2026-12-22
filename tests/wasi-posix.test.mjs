@@ -12,6 +12,7 @@ import {
   seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
+import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/install-built.mjs'
 import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
@@ -31,7 +32,7 @@ const ttyTest = artifact('tty-test.wasm')
 const cursesDemo = artifact('curses-demo.wasm')
 
 test('the programs import only the granted wasi_ext functions', () => {
-  const grant = ['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set'].map(f => 'wasi_ext.' + f)
+  const grant = POSIX_WASI_EXT_IMPORTS.map(f => 'wasi_ext.' + f)
   for (const bytes of [posixTest, ttyTest, cursesDemo]) validateWasiAbi(bytes, grant)
   assert.throws(() => validateWasiAbi(ttyTest, grant.filter(name => name !== 'wasi_ext.tty_set')), /Forbidden host import: wasi_ext\.tty_set/u)
 })

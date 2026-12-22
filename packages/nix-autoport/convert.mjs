@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { instrumentWasmModule, lowerWasmExceptions, casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { validateWasiAbi } from '../../scripts/validate-wasi-abi.mjs'
+import { POSIX_WASI_EXT_IMPORTS } from '../wasm-os/src/install-built.mjs'
 import { putWasiToolPackage } from '../wasm-os/src/registry.mjs'
 import { elfInfo, fileKind, wasmSections } from './postprocess.mjs'
 import { nix, nixErrorLine } from './check.mjs'
@@ -52,8 +53,7 @@ export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', 'wasi-pos
 /** Executable format of a target's outputs. */
 export const formatOf = (/** @type {string} */ target) => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
 /** The wasi_ext imports libchronolog-posix may pull in (packages/wasi-posix/CONTRACT.md). */
-export const POSIX_IMPORTS = Object.freeze(['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set']
-  .map(name => `wasi_ext.${name}`))
+export const POSIX_IMPORTS = Object.freeze(POSIX_WASI_EXT_IMPORTS.map(name => `wasi_ext.${name}`))
 export const LIMITS = Object.freeze({ binaryBytes: 16 * 1024 * 1024, packageBytes: 48 * 1024 * 1024, memoryBytes: 64 * 1024 * 1024 })
 const sha256 = (/** @type {Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
 

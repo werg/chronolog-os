@@ -40,6 +40,8 @@ int __chronolog_child_known(int pid) {
   return 0;
 }
 
+void __chronolog_child_none(void) { child_count = 0; }
+
 int __chronolog_child_take(int pid) {
   for (int i = 0; i < child_count; i++) {
     if (pid > 0 && children[i] != pid) continue;
