@@ -103,9 +103,15 @@ export async function sqlExec(app, /** @type {SqlExecOptions} */ { topic = DEFAU
     ...(domain && Number.isSafeInteger(sim.authorTimeMs) && { authorTimeMs: submitAuthorTime(app, domain, /** @type {number} checked */ (sim.authorTimeMs)) }),
   })
   // Answer from this device's fold, like any optimistic write; finality is not waited for.
-  const mat = await observeOperation(op)
-  if (mat.outcome !== 'accepted') throw operationError(sqlErrorFrom(mat.rejectionCode ?? 'rejected'), id, 'materialized')
+  const folded = async () => {
+    const mat = await observeOperation(op)
+    if (mat.outcome !== 'accepted') throw operationError(sqlErrorFrom(mat.rejectionCode ?? 'rejected'), id, 'materialized')
+    return mat
+  }
+  await folded()
   await observeOperation(op, 'caughtUp', () => app.caughtUp())
+  // The sync may have found the write late: it is written again, and stands once it folds here again
+  const mat = await folded()
   const state = await observeOperation(op, 'readback', () => app.query(topic, null))
   return { opId: mat.opId ?? op.id, dbRoot: /** @type {{ dbRoot?: string | null } | null | undefined} */ (state)?.dbRoot ?? null }
 }

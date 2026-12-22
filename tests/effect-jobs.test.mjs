@@ -8,6 +8,7 @@ import test from 'node:test'
 import { classifyEffectCommand, describeJobEffects, effectsForJob } from '../packages/wasm-os/src/effect-jobs.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
+import { TEST_SLACK_MS } from './helpers.mjs'
 import { openJobOs } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
@@ -141,4 +142,31 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
   assert.equal(deniedDone.status, 'exited', JSON.stringify(deniedDone))
   assert.notEqual(deniedDone.exitCode, 0)
   assert.match(deniedDone.stdout + deniedDone.stderr, /http:denied/u)
+})
+
+test('a command that reached the log late is written again, and exec still answers with its process', { timeout: 60_000 }, async t => {
+  const g = await openJobOs(t, async cas => ({
+    curl: { descriptor: await putJobProgram(cas, { ...JSON.parse(readFileSync(CONT_JSON, 'utf8')), bytes: new Uint8Array(readFileSync(CONT_WASM)) }), argv: ['curl'], effects: ['http'] },
+  }))
+  const other = await g.open({ policy: { mode: 'execute' }, attest: true })
+  t.after(() => other.close())
+  await other.caughtUp()
+  // Offline from the write until the log's window has closed on another device's write
+  g.app.setOnline(false)
+  const late = new Proxy(g.app, {
+    get(app, key) {
+      if (key === 'caughtUp') return async () => {
+        await new Promise(resolve => setTimeout(resolve, TEST_SLACK_MS + 200))
+        const barrier = await other.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/barrier', text: 'x' } } }] })
+        assert.equal((await barrier.finalized()).outcome, 'accepted')
+        app.setOnline(true)
+        await app.caughtUp()
+      }
+      const value = Reflect.get(app, key, app)
+      return typeof value === 'function' ? value.bind(app) : value
+    },
+  })
+  const proc = present(await execOnOs(late, { name: 'dev', argv: ['curl', 'https://api.example.test/late'], pid: 'curl-late', tty: { cols: 80, rows: 24 } }))
+  assert.equal(proc.status, 'waiting')
+  assert.equal(proc.httpRequest?.url, 'https://api.example.test/late')
 })
