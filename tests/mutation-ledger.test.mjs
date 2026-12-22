@@ -2,13 +2,15 @@
 // A mutation run must cover every mutation its list declares, and the list must not quietly lose
 // entries: the ledger and the committed inventory replace a hand-kept count (scripts/mutation-ledger.mjs).
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   checkInventory, checkVerdicts, countSites, declaredSites, readInventory, renderInventory, runLedger, UPDATE_FLAG, useInventory,
 } from '../scripts/mutation-ledger.mjs'
+import { trackedFiles } from '../scripts/mutation-runner.mjs'
 import { tempDir } from './temp-dir.mjs'
 
 /** @returns {[string, string, string, string[][]][]} */
@@ -125,4 +127,14 @@ test('the committed inventories are satisfied by the lists the runners declare, 
     assert.ok(declared.length > 0)
     checkInventory(declared, readInventory(join(root, inventory)))
   }
+})
+
+test('a mutation run copies every tracked file, staged or committed, and neither an untracked one nor one deleted from the tree', t => {
+  const repo = tempDir(t, 'mutation-copy-')
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  git('init', '-q')
+  for (const name of ['imported.mjs', 'read by a test.txt', 'gone.mjs', 'untracked.mjs']) writeFileSync(join(repo, name), '')
+  git('add', 'imported.mjs', 'read by a test.txt', 'gone.mjs')
+  rmSync(join(repo, 'gone.mjs'))
+  assert.deepEqual(trackedFiles(repo), ['imported.mjs', 'read by a test.txt'])
 })

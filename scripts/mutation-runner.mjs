@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runLedger, useInventory } from './mutation-ledger.mjs'
 import { checkTests } from './test-strict.mjs'
 
 const escapeRegex = RegExp.escape ?? (text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
 
+/** The files git tracks in `root` that are still in the working tree (a deletion may be unstaged). */
+export const trackedFiles = root => execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+  .split('\0').filter(path => path !== '' && existsSync(join(root, path)))
+
 // Use isolated Node subprocesses in a private copy below the project, where
 // imports resolve to the same locked modules as in the regular test suite.
+// The copy holds the tracked files, plus `inputs`: the untracked ones a run needs.
 // `inventory` is the committed file of per-site counts the list must still satisfy, and the
 // ledger requires a detected verdict for every mutation the list declares (mutation-ledger.mjs).
 // With --update-inventory the run only rewrites the inventory from the list.
@@ -18,7 +24,7 @@ export async function verifyMutations(/** @type {{ sites?: any, inputs?: any, in
   if (useInventory(sites, resolve(root, inventory))) return 0
   const cwd = mkdtempSync(join(root, '.os-mutations-'))
   try {
-    for (const path of new Set([...inputs, ...sites.map(([file]) => file)])) {
+    for (const path of new Set([...trackedFiles(root), ...inputs])) {
       cpSync(join(root, path), join(cwd, path), { recursive: true })
     }
     return await runLedger(sites, {

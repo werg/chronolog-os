@@ -596,6 +596,12 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   assert.equal(warmed.reused, true)
   assert.equal(spawns, 1)
 
+  // A kernel started without a cell forks the same template and gets its own permissions in that fact.
+  const spawned = await s2.spawn()
+  assert.equal(spawned.forkedFromTemplate, true)
+  assert.deepEqual(tree.commits.at(-1), ['fork', 'setPermissions'], 'child permissions must be restored atomically')
+  assert.equal(tree.procs.get(spawned.pid).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
+
   // Guard 1: a template with a DIFFERENT descriptorRef (e.g. after Python upgrade) is rejected
   const tplProc = await countingTransport.get(KERNEL_TEMPLATE_PID)
   assert.equal(isCleanKernelTemplate(tplProc, descA), true)
