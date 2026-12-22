@@ -15,6 +15,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
@@ -64,9 +65,9 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     } else if (pkgName === 'wcc') {
       await run(`printf '#include <stdio.h>\\nint main(void) { puts("Hello from C"); return 0; }\\n' > hello.c`)
       await run('wcc hello.c -o hello.wasm')
-      const file = await readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', { path: '/hello.wasm', length: 1 << 20 })
-      assert.equal(Buffer.from(file.base64, 'base64').byteLength, file.size, 'the compiled program reads back whole')
-      const sha256 = createHash('sha256').update(Buffer.from(file.base64, 'base64')).digest('hex')
+      const file = present(await readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', { path: '/hello.wasm', length: 1 << 20 }))
+      assert.equal(Buffer.from(present(file.base64), 'base64').byteLength, file.size, 'the compiled program reads back whole')
+      const sha256 = createHash('sha256').update(Buffer.from(present(file.base64), 'base64')).digest('hex')
       const build = { name, path: '/mnt/hello.wasm', pkgName: 'hello', sha256 }
       await assert.rejects(installOsPackageFromVfs(app, { ...build, sha256: '0'.repeat(64) }), /DIGEST_MISMATCH/u)
       await installOsPackageFromVfs(app, build)

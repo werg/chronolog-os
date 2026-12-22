@@ -4,40 +4,94 @@ import { operation } from './operation.mjs'
 const FORMAT = 'chronolog/persistent-surface/v1'
 const RECONCILIATION = 'chronolog/surface-reconciliation/v1'
 const EDIT_CELLS = 1_000_000
+/** @typedef {'paths' | 'rows' | 'text'} SurfaceKind */
+/** @typedef {{ scope: string, resource?: string, revision?: string | null }} SurfaceIdentity what was observed: `scope` names the log or app, `revision` its version */
+/** @typedef {Record<string, unknown>} SurfaceEntries */
+/** @typedef {{ format: string, scope: string, resource: string, revision: string | null }} SurfaceBase */
+/** @typedef {SurfaceBase & { kind: 'paths', entries: SurfaceEntries }} PathSurface */
+/** @typedef {SurfaceBase & { kind: 'rows', entries: Record<string, unknown[]> } & RowSchema} RowSurface rows by their key's JSON */
+/** @typedef {SurfaceBase & { kind: 'text', text: string }} TextSurface */
+/** @typedef {Readonly<PathSurface> | Readonly<RowSurface> | Readonly<TextSurface>} Surface */
+/** @typedef {{ present: false, value?: undefined } | { present: true, value: unknown }} Entry */
+/** @typedef {{ start: number, end: number, text: string }} TextEdit */
+/** @typedef {{ columns: readonly string[], key: readonly string[] }} RowSchema */
+/** @typedef {SurfaceBase & RowSchema & { kind: SurfaceKind, text: string, entries: SurfaceEntries }} ComparedSurface one of several observations of the same kind, which says the fields it has */
+/** @typedef {string | unknown[]} EntryKey a path, or a row's key values */
+/** @typedef {{ key: EntryKey, before: Entry, after: Entry }} EntryChange */
+/**
+ * @typedef {{ changes: TextEdit[], schema: null } | { changes: EntryChange[], schema: { before: RowSchema, after: RowSchema } | null }} SurfaceDiff
+ */
+/**
+ * @typedef {{ kind: 'text', mine: TextEdit, theirs: TextEdit[] } |
+ *   { kind: 'schema', base: RowSchema, mine: RowSchema, theirs: RowSchema } |
+ *   { kind: 'ancestor', key: EntryKey, parent: string, base: Entry, mine: Entry, theirs: Entry } |
+ *   { kind: 'field', key: EntryKey, column: string, base: unknown, mine: unknown, theirs: unknown } |
+ *   { kind: 'entry', key: EntryKey, base: Entry, mine: Entry, theirs: Entry }} SurfaceConflict
+ */
+/**
+ * @typedef {object} SurfaceReconciliation
+ * @property {string} format
+ * @property {Surface} basis what the others have
+ * @property {Surface} value both sides' changes; where they conflict, the others'
+ * @property {SurfaceConflict[]} conflicts
+ * @property {Surface} [ancestor]
+ * @property {Surface} [proposal]
+ */
+
+/** @type {Entry} */
 const abs = Object.freeze({ present: false })
-const own = (value, key) => Object.hasOwn(value, key)
-const keys = (...objects) => [...new Set(objects.flatMap(Object.keys))].sort()
-const equal = (left, right) => left === right || JSON.stringify(left) === JSON.stringify(right)
+const own = (/** @type {object} */ value, /** @type {string} */ key) => Object.hasOwn(value, key)
+const keys = (/** @type {object[]} */ ...objects) => [...new Set(objects.flatMap(Object.keys))].sort()
+const equal = (/** @type {unknown} */ left, /** @type {unknown} */ right) => left === right || JSON.stringify(left) === JSON.stringify(right)
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
 const record = value => Boolean(value && [Object.prototype, null].includes(Object.getPrototypeOf(value)))
+/** @param {unknown} value @returns {value is string} */
 const name = value => typeof value === 'string' && value.length > 0 && value.length <= 2048
+/** @param {SurfaceEntries} map @param {string} key @returns {Entry} */
 const item = (map, key) => own(map, key) ? { present: true, value: map[key] } : abs
+/** @type {(message: string) => never} */
 const fail = (message) => { throw TypeError('persistent surface: ' + message) }
 
 /**
+ * The value as plain immutable JSON.
+ * @template T
  * @param {string} scope
- * @param {unknown} value
- * @returns {any} the value as plain immutable JSON (its shape is the caller's to know)
+ * @param {T} value
+ * @returns {T}
  */
 function freeze(scope, value) {
   // Use the same plain immutable JSON contract that will carry a prepared change.
-  return operation({ id: FORMAT, scope, basis: null, intent: value }).intent
+  return /** @type {T} */ (operation({ id: FORMAT, scope, basis: null, intent: value }).intent)
 }
 
-function surface(kind, /** @type {{ scope?: any, resource?: any, revision?: any }} */ { scope, resource = kind, revision = null }, fields) {
+/**
+ * @template {SurfaceKind} K
+ * @template {object} F
+ * @param {K} kind
+ * @param {SurfaceIdentity} identity
+ * @param {F} fields
+ */
+function surface(kind, { scope, resource = kind, revision = null }, fields) {
   if (!name(scope) || !name(resource) || (revision !== null && !name(revision))) fail('invalid surface identity or revision')
-  return freeze(scope, { format: FORMAT, kind, scope, resource, revision, ...fields })
+  return freeze(scope, /** @type {SurfaceBase & { kind: K } & F} */ ({ format: FORMAT, kind, scope, resource, revision, .../** @type {object} */ (fields) }))
 }
 
+/** @param {unknown} path @returns {path is string} */
 function canonicalPath(path) {
   return path === '/' || name(path) && path.startsWith('/') && !/[\\\u0000]/u.test(path) &&
     path.slice(1).split('/').every(part => part && part.length <= 255 && part !== '.' && part !== '..')
 }
 
-/** A complete or explicitly scoped path projection. Accepts VFS tree/readdir entries or a path map. */
-export function observePaths(/** @type {{ entries?: any, [key: string]: any }} */ { entries, ...identity }) {
+/**
+ * A complete or explicitly scoped path projection. Accepts VFS tree/readdir entries or a path map.
+ * @param {SurfaceIdentity & { entries: SurfaceEntries | readonly { path: string }[] }} observed
+ * @returns {Readonly<PathSurface>}
+ */
+export function observePaths({ entries, ...identity }) {
   const data = freeze(identity.scope, entries)
   if (!record(data) && !Array.isArray(data)) fail('expected a path map or VFS entries')
   const pairs = Array.isArray(data) ? data.map(entry => [entry?.path, entry]) : Object.entries(data)
+  /** @type {Map<string, unknown>} */
   const map = new Map()
   for (const [path, value] of pairs) {
     if (!canonicalPath(path) || map.has(path) || (record(value) && own(value, 'path') && value.path !== path)) {
@@ -48,15 +102,20 @@ export function observePaths(/** @type {{ entries?: any, [key: string]: any }} *
   return surface('paths', identity, { entries: Object.fromEntries(map) })
 }
 
-/** Rows from a single SQLite SELECT, keyed by named columns. A key component must be a non-null SQLite scalar. */
-export function observeRows(/** @type {{ columns?: any, rows?: any, key?: any, [key: string]: any }} */ { columns, rows, key, ...identity }) {
+/**
+ * Rows from a single SQLite SELECT, keyed by named columns. A key component must be a non-null SQLite scalar.
+ * @param {SurfaceIdentity & { columns: readonly string[], rows: readonly (readonly unknown[])[], key: string | readonly string[] }} observed
+ * @returns {Readonly<RowSurface>}
+ */
+export function observeRows({ columns, rows, key, ...identity }) {
   if (key === undefined) fail('missing explicit row key')
   const data = freeze(identity.scope, { columns, rows, key: typeof key === 'string' ? [key] : key })
-  const labels = fields => Array.isArray(fields) && fields.length > 0 && fields.every(name) && new Set(fields).size === fields.length
+  const labels = (/** @type {readonly string[]} */ fields) => Array.isArray(fields) && fields.length > 0 && fields.every(name) && new Set(fields).size === fields.length
   if (!labels(data.columns) || !labels(data.key) || data.key.some(field => !data.columns.includes(field)) || !Array.isArray(data.rows)) {
     fail('ambiguous row schema or missing explicit key')
   }
   const positions = data.key.map(field => data.columns.indexOf(field))
+  /** @type {Map<string, unknown[]>} */
   const entries = new Map()
   for (const row of data.rows) {
     if (!Array.isArray(row) || row.length !== data.columns.length) fail('row does not match columns')
@@ -69,14 +128,20 @@ export function observeRows(/** @type {{ columns?: any, rows?: any, key?: any, [
   return surface('rows', identity, { columns: data.columns, key: data.key, entries: Object.fromEntries(entries) })
 }
 
-export function observeText(/** @type {{ text?: any, [key: string]: any }} */ { text, ...identity }) {
+/** @param {SurfaceIdentity & { text: string }} observed @returns {Readonly<TextSurface>} */
+export function observeText({ text, ...identity }) {
   if (typeof text !== 'string') fail('expected text')
   return surface('text', identity, { text })
 }
 
-/** Validate an observation read back from untrusted JSON storage. */
-export function restoreSurface(value) {
-  if (!record(value) || value.format !== FORMAT) fail('invalid observation format')
+/**
+ * Validate an observation read back from untrusted JSON storage.
+ * @param {unknown} stored
+ * @returns {Surface}
+ */
+export function restoreSurface(stored) {
+  if (!record(stored) || stored.format !== FORMAT) fail('invalid observation format')
+  const value = /** @type {Surface} */ (/** @type {unknown} */ (stored)) // each observe* below checks its fields
   if (value.kind === 'paths') return observePaths(value)
   if (value.kind === 'text') return observeText(value)
   if (value.kind !== 'rows' || !record(value.entries)) fail('invalid observation kind')
@@ -85,15 +150,17 @@ export function restoreSurface(value) {
   return restored
 }
 
+/** @param {unknown[]} values @returns {ComparedSurface[]} */
 function compatible(...values) {
   const snapshots = values.map(restoreSurface)
   const [first] = snapshots
   if (snapshots.some(other => other.kind !== first.kind || other.scope !== first.scope || other.resource !== first.resource)) {
     fail('cannot combine different surfaces')
   }
-  return snapshots
+  return /** @type {ComparedSurface[]} */ (/** @type {unknown[]} */ (snapshots))
 }
 
+/** @param {readonly string[]} before @param {readonly string[]} after @param {boolean} [fallback] @returns {TextEdit[] | null} */
 function textTokenEdits(before, after, fallback = false) {
   let first = 0
   let end = before.length
@@ -131,27 +198,29 @@ function textTokenEdits(before, after, fallback = false) {
   return edits
 }
 
-/** @returns {{ start: number, end: number, text: string }[]} */
+/** @param {string} before @param {string} after @returns {TextEdit[]} */
 function textEdits(before, after) {
   if (before === after) return []
   const a = Array.from(before)
   const b = Array.from(after)
   const byCharacter = textTokenEdits(a, b)
   if (byCharacter) return byCharacter
-  const lines = text => text.match(/[^\n]*\n|[^\n]+$/gu) ?? []
+  const lines = (/** @type {string} */ text) => text.match(/[^\n]*\n|[^\n]+$/gu) ?? []
   const baseLines = lines(before)
   const byLine = textTokenEdits(baseLines, lines(after))
-  if (!byLine) return /** @type {{ start: number, end: number, text: string }[]} */ (textTokenEdits(a, b, true)) // the fallback always answers
+  if (!byLine) return /** @type {TextEdit[]} */ (textTokenEdits(a, b, true)) // the fallback always answers
   const offsets = [0]
   for (const line of baseLines) offsets.push(offsets[offsets.length - 1] + Array.from(line).length)
   return byLine.map(edit => ({ ...edit, start: offsets[edit.start], end: offsets[edit.end] }))
 }
 
+/** @param {TextEdit} a @param {TextEdit} b */
 function touches(a, b) {
   if (a.start === a.end && b.start === b.end) return a.start === b.start
   return a.start < b.end && b.start < a.end
 }
 
+/** @param {string} base @param {string} mine @param {string} theirs @param {SurfaceConflict[]} conflicts */
 function mergeText(base, mine, theirs, conflicts) {
   if (mine === theirs || mine === base) return theirs
   if (theirs === base) return mine
@@ -174,12 +243,15 @@ function mergeText(base, mine, theirs, conflicts) {
   return parts.join('')
 }
 
-const rowSchema = (/** @type {{ columns?: any, key?: any }} */ { columns, key }) => ({ columns, key })
+const rowSchema = (/** @type {RowSchema} */ { columns, key }) => ({ columns, key })
+/** @param {SurfaceKind} kind @param {string} key @returns {EntryKey} */
 const rowKey = (kind, key) => kind === 'rows' ? JSON.parse(key) : key
 
 /**
  * Report entry changes, an explicit schema transition, or text splices in Unicode code-point offsets.
- * @returns {{ changes: any[], schema: any }}
+ * @param {unknown} before
+ * @param {unknown} after
+ * @returns {SurfaceDiff}
  */
 export function diffSurface(before, after) {
   const [a, b] = compatible(before, after)
@@ -192,6 +264,7 @@ export function diffSurface(before, after) {
   }) }
 }
 
+/** @template T @param {T} base @param {T} mine @param {T} theirs @param {() => void} conflict @returns {T} */
 function choose(base, mine, theirs, conflict) {
   if (equal(base, mine) || equal(mine, theirs)) return theirs
   if (equal(base, theirs)) return mine
@@ -199,6 +272,7 @@ function choose(base, mine, theirs, conflict) {
   return theirs
 }
 
+/** @param {SurfaceEntries} base @param {SurfaceEntries} one @param {SurfaceEntries} other @param {string} key */
 function ancestorChanges(base, one, other, key) {
   if (key === '/') return null
   let path = key
@@ -206,21 +280,28 @@ function ancestorChanges(base, one, other, key) {
     path = path.slice(0, path.lastIndexOf('/')) || '/'
     const before = item(base, path)
     const changed = item(other, path)
-    if ((!changed.present && before.present || changed.present && changed.value?.kind !== 'dir') &&
+    if ((!changed.present && before.present || changed.present && /** @type {{ kind?: string } | null} */ (changed.value)?.kind !== 'dir') &&
       !equal(changed, before) && !equal(changed, item(one, path))) return path
     if (path === '/') return null
   }
 }
 
-/** Reconcile observations from one common ancestor. Conflicts preserve both choices; the candidate keeps the remote value at that location. */
+/**
+ * Reconcile observations from one common ancestor. Conflicts preserve both choices; the candidate keeps the remote value at that location.
+ * @param {unknown} base
+ * @param {unknown} mine
+ * @param {unknown} theirs
+ * @returns {SurfaceReconciliation}
+ */
 export function reconcileSurface(base, mine, theirs) {
   const [a, m, t] = compatible(base, mine, theirs)
+  /** @type {SurfaceConflict[]} */
   const conflicts = []
   let data
   if (a.kind === 'text') {
     data = { text: mergeText(a.text, m.text, t.text, conflicts) }
   } else if (a.kind === 'rows' && ![m, t].every(side => equal(rowSchema(a), rowSchema(side)))) {
-    const projection = value => ({ ...rowSchema(value), entries: value.entries })
+    const projection = (/** @type {ComparedSurface} */ value) => ({ ...rowSchema(value), entries: value.entries })
     data = choose(projection(a), projection(m), projection(t), () => {
       conflicts.push({ kind: 'schema', base: rowSchema(a), mine: rowSchema(m), theirs: rowSchema(t) })
     })
@@ -239,8 +320,9 @@ export function reconcileSurface(base, mine, theirs) {
         conflicts.push({ kind: 'ancestor', key: id, parent, base: prior, mine: local, theirs: remote })
         selected = remote
       } else if (a.kind === 'rows' && prior.present && local.present && remote.present) {
-        selected = { present: true, value: a.columns.map((column, i) => choose(prior.value[i], local.value[i], remote.value[i], () => {
-          conflicts.push({ kind: 'field', key: id, column, base: prior.value[i], mine: local.value[i], theirs: remote.value[i] })
+        const [was, ours, others] = /** @type {unknown[][]} */ ([prior.value, local.value, remote.value])
+        selected = { present: true, value: a.columns.map((column, i) => choose(was[i], ours[i], others[i], () => {
+          conflicts.push({ kind: 'field', key: id, column, base: was[i], mine: ours[i], theirs: others[i] })
         })) }
       } else selected = choose(prior, local, remote, () => conflicts.push({ kind: 'entry', key: id, base: prior, mine: local, theirs: remote }))
       if (selected.present) entries.push([key, selected.value])
@@ -251,31 +333,36 @@ export function reconcileSurface(base, mine, theirs) {
   // conflict, leave the current projection intact for explicit resolution.
   if (conflicts.some(conflict => conflict.kind === 'ancestor')) data = { entries: t.entries }
   const value = surface(a.kind, { scope: a.scope, resource: a.resource }, data)
-  return freeze(a.scope, { format: RECONCILIATION, basis: t, value, conflicts,
-    ...(conflicts.length ? { ancestor: a, proposal: m } : {}) })
+  return /** @type {SurfaceReconciliation} */ (freeze(a.scope, { format: RECONCILIATION, basis: t, value, conflicts,
+    ...(conflicts.length ? { ancestor: a, proposal: m } : {}) }))
 }
 
+/** @param {unknown} value */
 async function version(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(value))
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** Prepare an Operation from a live observation and an edit or conflict-free reconciliation. It authorizes no writes or effects. */
-export async function planSurfaceChange(/** @type {{ id?: any, before?: any, after?: any, dependsOn?: any[] }} */ { id, before, after, dependsOn = [] }) {
+/** Prepare an Operation from a live observation and an edit or conflict-free reconciliation. It authorizes no writes or effects.
+ * @param {{ id: string, before: unknown, after: unknown, dependsOn?: readonly string[] }} change `after`: an observation, or a reconciliation
+ */
+export async function planSurfaceChange({ id, before, after, dependsOn = [] }) {
   const current = restoreSurface(before)
   let target = after
-  if (after?.format === RECONCILIATION) {
-    if (!Array.isArray(after.conflicts) || after.conflicts.length) fail('unresolved reconciliation')
-    if (!equal(current, restoreSurface(after.basis))) fail('reconciliation basis changed')
-    target = after.value
+  const merged = /** @type {Partial<SurfaceReconciliation> | null | undefined} */ (after)
+  if (merged?.format === RECONCILIATION) {
+    if (!Array.isArray(merged.conflicts) || merged.conflicts.length) fail('unresolved reconciliation')
+    if (!equal(current, restoreSurface(merged.basis))) fail('reconciliation basis changed')
+    target = merged.value
   }
   const [a, b] = compatible(current, target)
   const diff = diffSurface(a, b)
-  const qualify = (...parts) => JSON.stringify([a.resource, a.kind, ...parts])
+  const qualify = (/** @type {unknown[]} */ ...parts) => JSON.stringify([a.resource, a.kind, ...parts])
+  /** @type {Map<string, string | null>} */
   const reads = new Map()
   const writes = new Set()
-  const remember = async (key, previous, write = false) => {
+  const remember = async (/** @type {string} */ key, /** @type {Entry} */ previous, write = false) => {
     if (!reads.has(key)) reads.set(key, previous.present ? await version(previous.value) : null)
     if (write) writes.add(key)
   }
@@ -284,10 +371,11 @@ export async function planSurfaceChange(/** @type {{ id?: any, before?: any, aft
   }
   if (a.kind === 'text' && diff.changes.length) await remember(qualify('text'), { present: true, value: a.text }, true)
   if (a.kind !== 'text') {
-    for (const change of diff.changes) await remember(qualify('entry', change.key), change.before, true)
+    const changes = /** @type {EntryChange[]} */ (diff.changes)
+    for (const change of changes) await remember(qualify('entry', change.key), change.before, true)
     if (a.kind === 'paths') {
-      for (const change of diff.changes) {
-        let parent = change.key
+      for (const change of changes) {
+        let parent = /** @type {string} */ (change.key)
         while (parent !== '/') {
           parent = parent.slice(0, parent.lastIndexOf('/')) || '/'
           if (own(a.entries, parent)) await remember(qualify('entry', parent), item(a.entries, parent))

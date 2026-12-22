@@ -32,10 +32,11 @@ export const CC_DRIVER_DEFAULTS = Object.freeze([
   '-Wl,-z,stack-size=8388608', '-lchronolog-posix', '-lsetjmp',
 ])
 
-const hex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
-const sha256Hex = async text => hex(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+const hex = (/** @type {ArrayBuffer} */ bytes) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
+const sha256Hex = async (/** @type {string} */ text) => hex(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
 
 /** `path` (absolute) relative to `cwd` when it is `cwd` (`.`) or below it (`./x`), else as it is. */
+/** @param {string} cwd @param {string} path */
 function relativeTo(cwd, path) {
   const dir = cwd.endsWith('/') ? cwd : `${cwd}/`
   if (path === cwd || path === dir) return '.'
@@ -43,14 +44,19 @@ function relativeTo(cwd, path) {
 }
 
 /** Whether `path` is a directory above `cwd` (`/mnt` for `/mnt/shared`): implied by `cwd` itself. */
-const above = (cwd, path) => path !== cwd && cwd.startsWith(path.endsWith('/') ? path : `${path}/`)
+const above = (/** @type {string} */ cwd, /** @type {string} */ path) => path !== cwd && cwd.startsWith(path.endsWith('/') ? path : `${path}/`)
 
 /**
  * What a read found, as a build input: `[kind, contentRef]` for a file (null only when it is
  * empty, as Chronolog's read set gives it) and a directory (no content of its own), `[kind,
  * target]` for a symlink. Undefined for anything else, which names no build.
  */
-function inputOf(read) {
+/**
+ * @param {unknown} value what the run found: a `DriveRead`, or null
+ * @returns {[kind: string, content: string | null] | null | undefined}
+ */
+function inputOf(value) {
+  const read = /** @type {Partial<import('./shapes.mjs').DriveRead> | null} */ (value) // every field is checked below
   if (read === null) return null
   if (typeof read !== 'object') return undefined
   const ref = read.contentRef
@@ -69,12 +75,16 @@ function inputOf(read) {
  * `reads` ({ '/mnt/…': { kind, contentRef, size, target? } | null }, the run's whole drive read set, its
  * `result.reads`) and
  * `output` (the one file it wrote, absolute). The caller turns it into a key with Chronolog's `buildKey`.
+ *
+ * @param {{ argv?: readonly string[] | null, cwd?: string | null, image?: string | null,
+ *   reads?: Record<string, unknown> | null, output?: string | null }} run
  */
-export async function ccBuildSpec(/** @type {{ argv?: any, cwd?: any, image?: any, reads?: any, output?: any }} */ { argv, cwd, image, reads, output }) {
+export async function ccBuildSpec({ argv, cwd, image, reads, output }) {
   const command = typeof argv?.[0] === 'string' ? argv[0].split('/').pop() ?? '' : ''
-  if (!CC_COMMANDS.includes(command) || command === 'ld') return null
+  if (!argv || !CC_COMMANDS.includes(command) || command === 'ld') return null
   if (typeof cwd !== 'string' || !cwd.startsWith('/') || typeof image !== 'string' || !image) return null
   if (!reads || typeof reads !== 'object' || typeof output !== 'string') return null
+  /** @type {[string, ReturnType<typeof inputOf>][]} */
   const inputs = []
   for (const [path, read] of Object.entries(reads)) {
     if (path === output) continue
@@ -95,4 +105,4 @@ export async function ccBuildSpec(/** @type {{ argv?: any, cwd?: any, image?: an
 }
 
 /** The claimed output of a build: its one file, by its sha256. */
-export const buildOutputRef = sha256 => `cas:sha256-${sha256}`
+export const buildOutputRef = (/** @type {string} */ sha256) => `cas:sha256-${sha256}`

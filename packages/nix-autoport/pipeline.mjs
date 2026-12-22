@@ -7,6 +7,29 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { check } from './check.mjs'
 import { build, formatOf, packageOutput, validateOutput } from './convert.mjs'
 import { openScratchLog, smokeWasi } from './smoke.mjs'
+/** @import { Check } from './check.mjs' */
+/** @import { Build, Built, BuildFailure, ConvertedPackage, Validation } from './convert.mjs' */
+/** @import { OutputManifest } from './postprocess.mjs' */
+/** @import { SmokeSummary } from './smoke.mjs' */
+
+/** @typedef {{ checkMs: number, buildMs?: number, validateMs?: number }} Timings */
+/**
+ * What became of one attribute, filled in as it goes: `pkg` and `smoke` by the smoke runs.
+ * @typedef {object} Row
+ * @property {string} attr
+ * @property {string | null} verdict
+ * @property {Check['targets'] | null} predicted
+ * @property {{ pname?: string, version?: string } | null} package
+ * @property {string | null} target
+ * @property {Timings} timings
+ * @property {{ ok: true, drvPath: string, outPath: string, narHash: string | null, failure?: undefined } | { ok: false, failure: BuildFailure, drvPath?: undefined, outPath?: undefined, narHash?: undefined }} [build]
+ * @property {Pick<Validation, 'ok' | 'errors' | 'binaries'>} [validation]
+ * @property {OutputManifest} [output] autoport.json
+ * @property {Built} [built]
+ * @property {ConvertedPackage} [pkg]
+ * @property {SmokeSummary} [smoke]
+ */
+/** @typedef {{ attr: string, phase: string, target?: string, failure?: BuildFailure, timings?: Timings, ok?: boolean }} Progress */
 
 /** The repository whose flake.nix exposes `autoport`. */
 export const REPO = resolve(import.meta.dirname, '..', '..')
@@ -25,7 +48,15 @@ export async function waitForMemory(minBytes = Number(process.env.AUTOPORT_MIN_F
   }
 }
 
+/**
+ * `fn` over `items`, at most `jobs` at a time; the results in order.
+ * @template T, R
+ * @param {readonly T[]} items
+ * @param {number} jobs
+ * @param {(item: T, index: number) => Promise<R>} fn
+ */
 export async function pool(items, jobs, fn) {
+  /** @type {R[]} */
   const results = new Array(items.length)
   let next = 0
   await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, async () => {
@@ -37,9 +68,12 @@ export async function pool(items, jobs, fn) {
   return results
 }
 
-/** check -> build -> validate for one attribute and target. Smoke runs are batched by the caller. */
-export async function convertOne(attr, /** @type {{ cwd?: string, target?: string | null, rebuild?: boolean, scan?: boolean, log?: (message: string) => void, onProgress?: ((event: any) => void) | null }} */ { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {}, onProgress = null } = {}) {
-  const emit = (phase, extra = {}) => { onProgress?.({ attr, phase, ...extra }) }
+/**
+ * check -> build -> validate for one attribute and target. Smoke runs are batched by the caller.
+ * @returns {Promise<Row>}
+ */
+export async function convertOne(/** @type {string} */ attr, /** @type {{ cwd?: string, target?: string | null, rebuild?: boolean, scan?: boolean, log?: (message: string) => void, onProgress?: ((event: Progress) => void) | null }} */ { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {}, onProgress = null } = {}) {
+  const emit = (/** @type {string} */ phase, /** @type {Omit<Progress, 'attr' | 'phase'>} */ extra = {}) => { onProgress?.({ attr, phase, ...extra }) }
   let verdict = null
   let chosen = target
   let checkMs = 0
@@ -50,8 +84,9 @@ export async function convertOne(attr, /** @type {{ cwd?: string, target?: strin
     const tCheck = performance.now()
     verdict = await check(attr, { cwd, scan })
     checkMs = Math.round(performance.now() - tCheck)
-    chosen ??= ({ 'wasi-A': 'wasi', 'wasi-B': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' }[verdict.verdict] ?? null)
+    chosen ??= (/** @type {Partial<Record<string, string>>} */ ({ 'wasi-A': 'wasi', 'wasi-B': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' })[verdict.verdict] ?? null)
   }
+  /** @type {Row} */
   const row = {
     attr,
     verdict: verdict?.verdict ?? chosen,
@@ -86,13 +121,15 @@ export async function convertOne(attr, /** @type {{ cwd?: string, target?: strin
 }
 
 /** Package validated WASI rows into one scratch log and smoke-run them there. */
-export async function smokeRows(rows) {
+export async function smokeRows(/** @type {Row[]} */ rows) {
   const { app } = await openScratchLog()
   try {
+    /** @type {(Parameters<typeof smokeWasi>[1][number] & { row: Row })[]} */
     const packages = []
     for (const row of rows) {
-      if (formatOf(row.target) !== 'wasm' || !row.validation?.ok) continue
-      row.pkg = await packageOutput(app.cas, row.build.outPath, { build: row.built, validation: row.validation })
+      // a validated row has a target and was built
+      if (formatOf(/** @type {string} */ (row.target)) !== 'wasm' || !row.validation?.ok) continue
+      row.pkg = await packageOutput(app.cas, /** @type {Built} */ (row.built).outPath, { build: row.built, validation: row.validation })
       for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef, exceptions: c.exceptions, row })
     }
     const results = await smokeWasi(app, packages)
@@ -108,14 +145,15 @@ export async function smokeRows(rows) {
 }
 
 /** Package validated rv64 rows into one scratch log and smoke-run them in a reducer machine there. */
-export async function smokeRv64Rows(rows) {
+export async function smokeRv64Rows(/** @type {Row[]} */ rows) {
   const { smokeRv64 } = await import('./smoke.mjs')
   const { app } = await openScratchLog(['vfs', 'vm/smoke'])
   try {
+    /** @type {{ name: string, pkgRef: string }[]} */
     const packages = []
     for (const row of rows) {
       if (row.target !== 'rv64' || !row.validation?.ok) continue
-      row.pkg = await packageOutput(app.cas, row.build.outPath, { build: row.built, validation: row.validation })
+      row.pkg = await packageOutput(app.cas, /** @type {Built} */ (row.built).outPath, { build: row.built, validation: row.validation })
       for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef })
     }
     const results = await smokeRv64(app, packages)

@@ -10,17 +10,31 @@ import { base64ToUtf8, runOnOs } from './os-browser.mjs'
 import { queryOptionalTopic } from './operation.mjs'
 import { diffMachines } from './timeline.mjs'
 
-const vfsInfo = st => st.kind === 'dir'
+/** @import { Session } from './shapes.mjs' */
+
+/** @import { VfsEntry, TopicReader } from './shapes.mjs' */
+/**
+ * What two drives' entries are compared by.
+ * @typedef {{ kind: 'dir', mode: number } | { kind: string, size: number, contentRef: string | null, version: number }} VfsInfo
+ */
+/** @typedef {Partial<Omit<VfsEntry, 'kind'>> & { kind?: string, contentRef?: string | null, name?: string }} ListedEntry an entry as `tree`, `readdir` or `stat` gives it */
+
+/** @returns {VfsInfo} */
+const vfsInfo = (/** @type {ListedEntry} */ st) => st.kind === 'dir'
   ? { kind: 'dir', mode: st.mode ?? 0o755 }
   : { kind: st.kind ?? 'file', size: st.size ?? 0, contentRef: st.contentRef ?? st.pageRoot ?? st.ref ?? st.target ?? null, version: st.version ?? 0 }
 
 /**
  * Every entry of `drive` on `target`, by path. One `tree` query reads the drive's index; a drive
  * without it is walked with `readdir` and `stat`, one query per entry.
+ * @param {TopicReader} target
+ * @param {string} drive
+ * @returns {Promise<Map<string, VfsInfo>>}
  */
 export async function snapshotVfsEntries(target, drive) {
-  const tree = await target.query(drive, { query: 'tree', arguments: {} }).catch(() => null)
+  const tree = /** @type {{ entries?: ListedEntry[] } | null} */ (await target.query(drive, { query: 'tree', arguments: {} }).catch(() => null))
   if (Array.isArray(tree?.entries)) {
+    /** @type {Map<string, VfsInfo>} */
     const out = new Map()
     for (const entry of tree.entries) {
       if (typeof entry?.path === 'string' && entry.path !== '/') out.set(entry.path, vfsInfo(entry))
@@ -30,11 +44,14 @@ export async function snapshotVfsEntries(target, drive) {
   return walkVfsEntries(target, drive)
 }
 
+/** @param {TopicReader} target @param {string} drive */
 async function walkVfsEntries(target, drive) {
+  /** @type {Map<string, VfsInfo>} */
   const out = new Map()
-  const walk = async (dir) => {
-    const res = await target.query(drive, { query: 'readdir', arguments: { path: dir } })
-    const entries = Array.isArray(res?.entries) ? res.entries : Array.isArray(res) ? res : []
+  const walk = async (/** @type {string} */ dir) => {
+    const res = /** @type {{ entries?: (string | ListedEntry)[] } | (string | ListedEntry)[] | null} */ (await target.query(drive, { query: 'readdir', arguments: { path: dir } }))
+    const entries = Array.isArray(res) ? res : Array.isArray(res?.entries) ? res.entries : []
+    /** @type {{ full: string, entry: string | ListedEntry }[]} */
     const items = []
     for (const entry of entries) {
       const full = typeof entry === 'string'
@@ -46,11 +63,12 @@ async function walkVfsEntries(target, drive) {
             : null
       if (full) items.push({ full, entry })
     }
-    const stats = await Promise.all(items.map(({ full, entry }) => (
+    const stats = /** @type {(ListedEntry | null)[]} */ (await Promise.all(items.map(({ full, entry }) => (
       entry && typeof entry === 'object' && typeof entry.kind === 'string'
         ? entry
         : target.query(drive, { query: 'stat', arguments: { path: full } })
-    )))
+    ))))
+    /** @type {string[]} */
     const subdirs = []
     for (let i = 0; i < items.length; i++) {
       const st = stats[i]
@@ -73,8 +91,20 @@ async function walkVfsEntries(target, drive) {
  * Pass `at: { factId }` (a moment from `timeline.mjs`) to fork the computer as it was right after
  * that moment; it needs a session with `readViewAt` whose `branch` takes `at` (Chronolog U-TT), and refuses with
  * `TIME_TRAVEL_UNAVAILABLE` otherwise, rather than forking the present.
+ *
+ * @typedef {object} ForkComputerOptions
+ * @property {string} [domain]
+ * @property {string} [osName]
+ * @property {string} [drive]
+ * @property {string} [procTopic]
+ * @property {boolean} [shared]
+ * @property {boolean} [follow]
+ * @property {NonNullable<Parameters<Session['branch']>[0]>['at'] | null} [at]
+ *
+ * @param {Session} app
+ * @param {ForkComputerOptions} [options]
  */
-export async function forkComputer(app, /** @type {{ domain?: string, osName?: string, drive?: string, procTopic?: string, shared?: boolean, follow?: boolean, at?: any }} */ {
+export async function forkComputer(app, {
   domain = 'os',
   osName = 'dev',
   drive = 'vfs',
@@ -96,22 +126,22 @@ export async function forkComputer(app, /** @type {{ domain?: string, osName?: s
     procTopic,
 
     /** Run a command inside the forked computer's `os/<osName>` topic. */
-    run(opts = {}) {
-      return runOnOs(branch, { name: osName, drive, ...opts })
+    run(/** @type {Partial<import('./os-browser.mjs').RunOnOsOptions>} */ opts = {}) {
+      return runOnOs(branch, { name: osName, ...opts })
     },
 
     /** Query any topic inside the forked computer. */
-    query(topic, q = null) {
+    query(/** @type {string} */ topic, /** @type {unknown} */ q = null) {
       return branch.query(topic, q)
     },
 
     /** Submit arbitrary multi-topic atomic updates to the forked computer. */
-    submit(opts) {
+    submit(/** @type {Parameters<typeof branch.submit>[0]} */ opts) {
       return branch.submit(opts)
     },
 
     /** Read a UTF-8 file from the forked computer's VFS. */
-    async readFile(path) {
+    async readFile(/** @type {string} */ path) {
       const res = await readDriveRange(app, (topic, input) => branch.query(topic, input), drive, { path, encoding: 'utf8' })
       if (res === null || res === undefined) return null
       if (typeof res === 'string') return res
@@ -137,7 +167,7 @@ export async function forkComputer(app, /** @type {{ domain?: string, osName?: s
     },
 
     /** Atomically publish every speculative change on this fork back into the parent computer. */
-    async publish(opts = {}) {
+    async publish(/** @type {Parameters<typeof branch.publish>[0]} */ opts = {}) {
       const res = await branch.publish(opts)
       if (typeof app.sync === 'function') await app.sync()
       return res
@@ -145,7 +175,8 @@ export async function forkComputer(app, /** @type {{ domain?: string, osName?: s
 
     /** Discard this fork and all its speculative state cleanly. */
     discard() {
-      return typeof branch.close === 'function' ? branch.close() : branch.discard?.()
+      const fork = /** @type {{ close?(): Promise<void>, discard?(): Promise<void> }} */ (branch) // an older Chronolog's branch only discards
+      return typeof fork.close === 'function' ? fork.close() : /** @type {Promise<void>} */ (fork.discard?.())
     },
   }
 }

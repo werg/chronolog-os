@@ -12,7 +12,7 @@ import { STARTER_PACKAGES } from './starter-packages.mjs'
 export { STARTER_PACKAGES }
 
 /** Read a starter Wasm module. Unknown tools (and the checkout-only filter) return null. */
-export function readStarterPackageBytes(pkgName) {
+export function readStarterPackageBytes(/** @type {string} */ pkgName) {
   if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) return null
   const { wasmPath } = STARTER_PACKAGES[pkgName]
   const path = pkgName === 'filter'
@@ -27,12 +27,14 @@ export function readStarterPackageBytes(pkgName) {
  * Hot-install one or more starter `/pkg/<name>` Wasm runtimes onto `os/<name>` as canonical
  * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) packages.
  * Deduplicates identical binaries in CAS automatically.
+ * @param {import('./shapes.mjs').Session} app
+ * @param {{ name: string, packages?: string[], domain?: string }} options
  */
-export async function installStarterPackages(app, /** @type {{ name?: any, packages?: any[], domain?: string }} */ {
+export async function installStarterPackages(app, {
   name,
   packages = ['js', 'jq', 'tendril-build'],
   domain = 'os',
-} = {}) {
+} = /** @type {{ name: string, packages?: string[], domain?: string }} */ ({})) {
   const specs = packages.map(pkgName => {
     if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
     return { pkgName, spec: STARTER_PACKAGES[pkgName] }
@@ -52,6 +54,7 @@ export async function installStarterPackages(app, /** @type {{ name?: any, packa
     binName: pkgName,
     description: spec.description,
   })))
+  /** @type {Awaited<ReturnType<typeof installOsPackage>>[]} */
   const installed = []
   for (let i = 0; i < specs.length; i++) {
     const { pkgName, spec } = specs[i]

@@ -83,7 +83,10 @@ async function main(argv) {
     if (rv64Rows.length) {
       if (values['no-smoke']) {
         const memCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-        for (const row of rv64Rows) row.pkg = await packageOutput(memCas, row.build.outPath, { build: row.built, validation: row.validation })
+        for (const row of rv64Rows) {
+          if (!row.build?.ok) throw new Error(`AUTOPORT_ROW_UNBUILT:${row.attr}`)
+          row.pkg = await packageOutput(memCas, row.build.outPath, { build: row.built, validation: row.validation })
+        }
       } else await smokeRv64Rows(rv64Rows)
     }
     for (const row of rows) delete row.built
@@ -178,10 +181,12 @@ async function preinstall(jobsCount = 1) {
     const size = (row.validation?.binaries?.reduce((n, b) => n + b.bytes, 0) ?? 0) + (row.output?.data?.bytes ?? 0)
     if (row.smoke?.pass && total + size > curated.maxBytes) { skipped.push({ attr: row.attr, target: row.target, reason: `image size cap (${curated.maxBytes} bytes)` }); continue }
     if (!row.smoke?.pass) { skipped.push({ attr: row.attr, target: row.target, reason: row.build?.ok === false ? row.build.failure : row.validation?.ok === false ? row.validation.errors : 'smoke' }); continue }
+    const { build, output, pkg, smoke } = row
+    if (!build?.ok || !output || !pkg) throw new Error(`AUTOPORT_ROW_INCOMPLETE:${row.attr}`)
     total += size
-    copyTree(row.build.outPath, join(dir, row.attr))
-    packages.push({ attr: row.attr, target: row.target, pname: row.output.pname, version: row.output.version, primary: row.output.primary,
-      narHash: row.build.narHash, data: Object.keys(dataFiles(row.build.outPath) ?? {}).sort(), commands: row.pkg.commands.filter(c => row.smoke.commands[c.name]?.pass !== false)
+    copyTree(build.outPath, join(dir, row.attr))
+    packages.push({ attr: row.attr, target: row.target, pname: output.pname, version: output.version, primary: output.primary,
+      narHash: build.narHash, data: Object.keys(dataFiles(build.outPath) ?? {}).sort(), commands: pkg.commands.filter(c => smoke.commands[c.name]?.pass !== false)
         .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) })) })
   }
   const index = preinstalledIndex(dir, { bytes: total, packages, skipped })

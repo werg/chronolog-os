@@ -112,7 +112,8 @@ export function installDesktopBridge() {
         const small = document.createElement('canvas')
         small.width = Math.min(width, value.width)
         small.height = Math.max(1, Math.round(value.height * small.width / value.width))
-        small.getContext('2d').drawImage(value, 0, 0, small.width, small.height)
+        const context = /** @type {CanvasRenderingContext2D} */ (small.getContext('2d'))
+        context.drawImage(value, 0, 0, small.width, small.height)
         const blob = await new Promise(resolve => small.toBlob(resolve, 'image/webp', 0.6))
         if (blob && blob.size <= 16384) return { bytes: new Uint8Array(await blob.arrayBuffer()), mediaType: blob.type || 'image/webp' }
       }
@@ -255,7 +256,7 @@ export function installDesktopBridge() {
           [payload.buffer, ...(picture ? [picture.bytes.buffer] : [])])
       }
     } catch (error) {
-      send({ id, error: String(error.message || error).slice(0, 180) })
+      send({ id, error: String(/** @type {Error} */ (error).message || error).slice(0, 180) })
     } finally {
       running = restoring = false
       if (dirty) changed()
@@ -267,7 +268,7 @@ export function installDesktopBridge() {
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchTitle, { once: true })
   else watchTitle()
   addEventListener('pointerdown', e => { pointers.add(e.pointerId); send({type: 'focus'}) }, true)
-  for (const event of ['pointerup','pointercancel','lostpointercapture']) {
+  for (const event of /** @type {const} */ (['pointerup','pointercancel','lostpointercapture'])) {
     addEventListener(event, (/** @type {PointerEvent} */ e) => pointers.delete(e.pointerId), true)
   }
   addEventListener('compositionstart', () => { composing = true }, true)

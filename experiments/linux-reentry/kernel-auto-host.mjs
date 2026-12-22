@@ -32,7 +32,8 @@ export function reachedUserWorkFrontier(targets, next, userFuel) {
   return reached.length === 0 ? null : { ...reached[0], userFuel, reached }
 }
 
-export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: any, execution?: any }} */ { programs, boot, execution }, snapshotText) {
+/** @param {{ programs?: any, boot?: any, execution?: any }} config @param {string} [snapshotText] */
+export function createAutomaticUserMachine({ programs, boot, execution }, snapshotText) {
   const format = execution ? 'chronolog-native-scheduled-machine-probe/v1' : automaticFormat
   const workPolicy = execution ? clone(execution.policy) : null
   const preemptExport = execution?.preemptExport ?? null
@@ -292,7 +293,7 @@ export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: a
       if (name === 'user' && userWorkFrontiers !== null && host.frontiers.next < userWorkFrontiers.length &&
           host.frontiers.userFuel >= BigInt(userWorkFrontiers[host.frontiers.next])) {
         frontier = reachedUserWorkFrontier(userWorkFrontiers, host.frontiers.next, host.frontiers.userFuel)
-        host.frontiers.next += frontier.reached.length
+        host.frontiers.next += /** @type {{ reached: unknown[] }} the condition above reached one */ (frontier).reached.length
       }
       const shouldYield = frontier !== null || (meter ? meter.shouldYield() : fuel.value <= transition.threshold)
       if (shouldYield) {
@@ -556,7 +557,9 @@ export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: a
     assert.ok(task.kernel && task.active.length > 0, 'The audited initializer cannot block')
     const pending = { kind: 'atomic', token: ++host.waitSerial, width, address, expected, timeoutNs,
       deadlineNs: timeoutNs < 0n ? null : clockNow() + timeoutNs }
-    trace({ kind: 'wait-entered', taskId: task.id, ...pending, active: [...task.active] })
+    // The record's serialized kind is the pending wait's (`atomic`), which admission reads; the
+    // first field only fixes the key order.
+    trace({ ...{ kind: 'wait-entered' }, taskId: task.id, ...pending, active: [...task.active] })
     beginUnwind(task, pending)
     return 0
   }

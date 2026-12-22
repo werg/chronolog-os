@@ -23,6 +23,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { ChaosNet, ChaosPeer, healAndConverge, isChaos, mulberry32, trapStrayRejections, vfsSnapshot } from './chaos/harness.mjs'
 import { createOsTestSession } from './helpers.mjs'
 import { rangeBytes } from '../packages/wasm-os/src/bytes.mjs'
+import { present } from './present.mjs'
 
 function chaosPlan({ CHAOS_SEEDS = '7,31', CHAOS_STEPS = '45' }) {
   const seeds = CHAOS_SEEDS.split(',').map(part => {
@@ -85,7 +86,7 @@ async function runChaos(seed, t) {
   const models = Object.fromEntries(names.map(n => [n, new Map()])) // own-dir path -> text, as each writer intends
   // Each writer's submitted own-dir operations in program order. The expected tree replays only the
   // accepted ones: a write that reached the signers after its window closed is refused as `late`.
-  const history = Object.fromEntries(names.map(n => [n, []]))
+  const history = Object.fromEntries(names.map(n => [n, /** @type {{ op: any, apply: (model: Map<string, string>) => void }[]} */ ([])]))
   const own = (p, op, apply) => { apply(models[p.name]); history[p.name].push({ op, apply }) }
   const uncertain = new Set() // own-dir paths whose last op's submit failed ambiguously
   const shared = [] // { token, saw }
@@ -102,7 +103,7 @@ async function runChaos(seed, t) {
     } catch (err) {
       if (!isChaos(err)) throw err
       counters.uncertainSubmits++
-      trace.push(`${p.name} ${label} submit failed: ${err.message}`)
+      trace.push(`${p.name} ${label} submit failed: ${/** @type {Error} */ (err).message}`)
       return null
     }
   }
@@ -189,7 +190,7 @@ async function runChaos(seed, t) {
         concurrency: 'strict-cas',
         expectedOpId: seen ? seen.opId : null,
       })], `ledger ${t}`, operationId)
-      const rec = { token: t, operationId, op, peer: p, early: null }
+      const rec = { token: t, operationId, op, peer: p, early: /** @type {Record<string, unknown> | null} */ (null) }
       op?.finalized().then(
         m => { rec.early = { outcome: m.outcome, genAtResolve: p.crashes, step: currentStep, rev: m.revision?.digest } },
         e => { rec.early = { error: String(e?.message ?? e).slice(0, 60), genAtResolve: p.crashes, step: currentStep } },
@@ -235,7 +236,7 @@ async function runChaos(seed, t) {
   try {
     await drive()
   } catch (err) {
-    err.chaosTrace = trace
+    Reflect.set(/** @type {Error} */ (err), 'chaosTrace', trace)
     throw err
   }
 
@@ -256,7 +257,7 @@ async function runChaos(seed, t) {
   // after its window closed). Wait for that, then compare the trees again: a refusal learnt late
   // removes a write some replica had folded provisionally.
   await healAndConverge(peers, net, rng)
-  for (const p of peers) await p.app.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
+  for (const p of peers) await /** @type {NonNullable<typeof p.app>} */ (p.app).whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const { rounds, snapshots } = await healAndConverge(peers, net, rng)
   const finalOutcome = async (p, op) => {
     const recovered = await p.app.operations.get(op.id)
@@ -347,7 +348,8 @@ for (const seed of SEEDS) {
     try {
       report = await runChaos(seed, t)
     } catch (err) {
-      if (err.chaosTrace) console.log(`# trace (last 25):\n#   ${err.chaosTrace.slice(-25).join('\n#   ')}`)
+      const { chaosTrace } = /** @type {{ chaosTrace?: string[] }} */ (err)
+      if (chaosTrace) console.log(`# trace (last 25):\n#   ${chaosTrace.slice(-25).join('\n#   ')}`)
       throw err
     } finally {
       trap.dispose()
@@ -393,7 +395,7 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
     // the link heals and nobody calls sync(): the awaited outcome still lands, and is the canonical one
     dropPulls = false
     assert.equal(await outcome, 'rejected')
-    assert.equal((await localStat(bob, '/claim')).text, 'alice')
+    assert.equal(present((await localStat(bob, '/claim'))).text, 'alice')
   } finally {
     await bob.close()
     await alice.close()
@@ -427,12 +429,15 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
   net.enabled = false // Only the scripted faults below may run.
   async function writer(name, identity) {
     const peer = await new ChaosPeer({ name, identity, genesis, net, store: new MemoryBytesStore() }).open()
+    assert.ok(peer.app)
     t.after(() => peer.close())
     await peer.app.sync()
     return peer
   }
   const alice = await writer('alice', aliceId)
+  assert.ok(alice.app)
   const bob = await writer('bob', bobId)
+  assert.ok(bob.app)
   // Alice's append is intentionally unconditional. A repeated application
   // would append twice, even if the second write replaces identical text.
   const batch = name => ({ operationId: 'batch-' + name, updates: [
@@ -462,20 +467,21 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
   bob.setPartitioned(false)
   await bob.app.sync()
   const rejected = await losing.finalized({ signal: AbortSignal.timeout(10_000) })
+  assert.ok(rejected.rejectionCode)
   assert.equal(rejected.outcome, 'rejected')
   assert.match(rejected.rejectionCode, /^vfs:version_conflict/)
-  assert.equal((await localStat(bob.app, '/journal')).text, 'start+alice')
+  assert.equal(present((await localStat(bob.app, '/journal'))).text, 'start+alice')
 
   await alice.crashAndRestart()
   await bob.crashAndRestart()
   for (const [peer, original] of /** @type {[typeof alice, typeof winning][]} */ ([[alice, winning], [bob, losing]])) {
-    const retry = await peer.app.operations.retry(original.operationId)
+    const retry = await present(peer.app).operations.retry(original.operationId)
     assert.equal(retry?.id, original.id)
-    assert.equal((await peer.app.submit(batch(peer.name))).id, original.id)
+    assert.equal((await present(peer.app).submit(batch(peer.name))).id, original.id)
   }
   const { snapshots } = await healAndConverge([alice, bob], net, rng)
   for (const [peer, original, outcome] of /** @type {[typeof alice, typeof winning, string][]} */ ([[alice, winning, 'accepted'], [bob, losing, 'rejected']])) {
-    const recovered = await peer.app.operations.get(original.operationId)
+    const recovered = present(await present(peer.app).operations.get(original.operationId))
     assert.equal((await recovered.finalized({ signal: AbortSignal.timeout(10_000) })).outcome, outcome)
   }
   const [canonical, other] = snapshots

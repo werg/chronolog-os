@@ -31,9 +31,8 @@ async function checkpointedRegistry(t) {
   const device = await open()
   t.after(() => device.close())
   // The checkpoint's bundle comes through the device's content store: every read of it waits
-  /** @type {(value?: any) => void} */
-  let release
-  const held = new Promise(resolve => { release = resolve })
+  /** @type {PromiseWithResolvers<void>} */
+  const { promise: held, resolve: release } = Promise.withResolvers()
   const get = device.content.get.bind(device.content)
   let reads = 0
   device.content.get = async (...args) => { reads++; await held; return get(...args) }
@@ -43,7 +42,7 @@ async function checkpointedRegistry(t) {
 test('a new device searches the registry only once its checkpoint is installed', async t => {
   const { device, release, reads } = await checkpointedRegistry(t)
   const query = device.query.bind(device)
-  device.query = (...args) => {
+  device.query = (/** @type {Parameters<typeof query>} */ ...args) => {
     assert.equal(device.session.heldForCheckpoint(domain), false, 'a read must wait for the checkpoint install')
     return query(...args)
   }

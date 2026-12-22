@@ -63,11 +63,11 @@ test('process-tree addressing helpers resolve roots, topics, and addresses and r
   assert.equal(processTreeRoot('proc-tree/root_1'), 'root_1')
   assert.equal(processTreeRoot('procs'), null)
 
-  const procs = {
+  const procs = /** @type {Record<string, { pid: string, parentPid?: string }>} */ ({
     root: { pid: 'root' },
     child: { pid: 'child', parentPid: 'root' },
     grand: { pid: 'grand', parentPid: 'child' },
-  }
+  })
   assert.equal(processGroupRoot('grand', procs, 'procs'), 'root')
   assert.equal(processGroupRoot('grand', procs, 'proc-tree/pinned'), 'pinned')
   assert.equal(processTopicForPid('grand', procs), 'proc-tree/root')
@@ -82,7 +82,7 @@ test('process-tree addressing helpers resolve roots, topics, and addresses and r
 })
 
 test('checkedInteraction and prepareProcessSubmission guard process basis, file protection, and reject stale or unsafe inputs', async () => {
-  const proc = {
+  const proc = /** @type {any} a partial process record */ ({
     incarnation: 'inc-1',
     step: 3,
     checkpointRoot: 'cas:sha256-' + 'a'.repeat(64),
@@ -91,7 +91,7 @@ test('checkedInteraction and prepareProcessSubmission guard process basis, file 
     status: 'waiting',
     waitReason: 'stdin',
     fileGuard: { path: '/shared/note.txt' },
-  }
+  })
   const updates = interactionUpdates('p1', [
     { opKind: 'stdin', data: 'hello' },
     { opKind: 'interaction', steps: [{ data: '\x18y\r', expect: { status: 'exited', write: '/shared/note.txt' } }] },
@@ -115,7 +115,7 @@ test('checkedInteraction and prepareProcessSubmission guard process basis, file 
     expected: { incarnation: proc.incarnation, step: proc.step, checkpointRoot: proc.checkpointRoot, stateRoot: proc.stateRoot, lastInput: proc.lastInput },
     updates,
     authorTimeMs: 1000,
-    read: async () => ({ proc, reads: null }),
+    read: async () => ({ proc }),
   })
   assert.equal(validProcSubmission(task, 'proc-tree/p1'), true)
   assert.equal(validProcSubmission(task, 'proc-tree/other'), false)
@@ -123,14 +123,14 @@ test('checkedInteraction and prepareProcessSubmission guard process basis, file 
   // guardSave builds ancestor assertReads and rejects stale reads or directory deletes
   assert.equal(isCanonicalVfsPath('/shared/note.txt'), true)
   assert.equal(isCanonicalVfsPath('/shared/../note.txt'), false)
-  const expected = {
+  const expected = /** @type {import('../packages/wasm-os/src/proc-interactions.mjs').DriveReads} */ ({
     '/shared': { kind: 'dir', version: 1 },
     '/shared/note.txt': { kind: 'file', version: 2, opId: 'op-0' },
-  }
+  })
   const guard = guardSave([{ command: 'writeFile', arguments: { path: '/shared/note.txt' } }], expected, expected)
   assert.equal(guard.topic, 'vfs')
   assert.equal(guard.command, 'assertReads')
-  assert.deepEqual(Object.keys(guard.input.arguments.basedOnReads).sort(), ['/shared', '/shared/note.txt'])
+  assert.deepEqual(Object.keys(/** @type {object} */ (guard.input.arguments.basedOnReads)).sort(), ['/shared', '/shared/note.txt'])
   assert.throws(
     () => guardSave([{ command: 'writeFile', arguments: { path: '/shared/note.txt' } }], expected, { ...expected, '/shared/note.txt': { kind: 'file', version: 3 } }),
     /vfs:stale_read/u,
@@ -172,12 +172,12 @@ test('terminalJobUpdates and roomProcessPermissions build valid OS updates and g
   })
   assert.equal(updates.length, 2)
   assert.equal(updates[0].command, 'exec')
-  assert.deepEqual(updates[0].input.permissions, { compute: 'anyone', deliver: 'anyone', signal: 'owner', fork: 'anyone' })
-  assert.deepEqual(updates[1].input.arguments, { topic: 'os/desktop', protectFile: '/shared/a.txt' })
+  assert.deepEqual(/** @type {any} the command's input */ (updates[0].input).permissions, { compute: 'anyone', deliver: 'anyone', signal: 'owner', fork: 'anyone' })
+  assert.deepEqual(/** @type {any} the command's input */ (updates[1].input).arguments, { topic: 'os/desktop', protectFile: '/shared/a.txt' })
 })
 
 test('ensureWarmNotebookKernel skips missing program, reuses clean ready template, and refuses dirty template', async () => {
-  const noProg = await ensureWarmNotebookKernel({ query: async () => null })
+  const noProg = await ensureWarmNotebookKernel(/** @type {any} a partial fake */ ({ query: async () => null }))
   assert.deepEqual(noProg, { pid: null, skipped: 'no_kernel_program' })
 
   const ref = 'cas:sha256-' + '1'.repeat(64)
@@ -189,14 +189,14 @@ test('ensureWarmNotebookKernel skips missing program, reuses clean ready templat
     step: 2,
     stdout: `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`,
   }
-  const reused = await ensureWarmNotebookKernel({
+  const reused = await ensureWarmNotebookKernel(/** @type {any} a partial fake */ ({
     query: async topic => topic === 'wm' ? { apps: { 'python-kernel': { descriptorRef: ref } } } : cleanProc,
-  })
+  }))
   assert.deepEqual(reused, { pid: 'tpl-python-kernel-' + '1'.repeat(12), step: 2, reused: true })
 
-  const dirty = await ensureWarmNotebookKernel({
+  const dirty = await ensureWarmNotebookKernel(/** @type {any} a partial fake */ ({
     query: async topic => topic === 'wm' ? { apps: { 'python-kernel': { descriptorRef: ref } } } : { ...cleanProc, lastInput: 'cell-1' },
-  })
+  }))
   assert.deepEqual(dirty, { pid: 'tpl-python-kernel-' + '1'.repeat(12), step: 2, reused: false, skipped: 'dirty' })
 })
 
@@ -221,14 +221,14 @@ test('roomTemplatePermissions derives guest-forkable write-protected permissions
     stdout: `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`,
     permissions: { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' },
   }
-  const reconciled = await ensureWarmNotebookKernel({
+  const reconciled = await ensureWarmNotebookKernel(/** @type {any} a partial fake */ ({
     query: async topic => topic === 'wm' ? { apps: { 'python-kernel': { descriptorRef: ref } } } : staleProc,
     submit: async op => {
       submitted.push(op)
-      staleProc.permissions = op.updates[0].input.arguments.permissions
+      staleProc.permissions = /** @type {any} the command's arguments */ (op.updates[0].input).arguments.permissions
       return { materialized: async () => ({ outcome: 'accepted' }) }
     },
-  }, { permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
+  }), { permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
   assert.equal(reconciled.reused, true)
   assert.equal(reconciled.permissionsUpdated, true)
   assert.equal(submitted.length, 1)
@@ -276,6 +276,7 @@ test('createKernelSession falls back to cold spawn when template fork returns pr
   }
   const session = createKernelSession({ transport, window: 'nb-win', descriptorRef: ref, templatePid: tplPid, newId: () => 'c1' })
   const res = await session.execute({ cell: 'cell-1', source: '1 + 1' })
+  assert.ok(res.reply)
   assert.equal(res.reply.status, 'ok')
   assert.equal(res.kernel.forkedFromTemplate ?? false, false)
   assert.deepEqual(seen.slice(0, 2), [['fork', 'setPermissions', 'deliver'], ['spawn']])
@@ -293,13 +294,13 @@ test('prewarm reports only the process observed after permission reconciliation'
       { ...initial, step: 2 },
       null,
     ]) {
-      let state = initial
+      let state = /** @type {typeof initial | null} */ (initial)
       const histories = []
-      const result = await ensure({
+      const result = await ensure(/** @type {any} a partial fake */ ({
         query: async (_, request) => { histories.push(request.arguments.history); return state },
         submit: async () => ({ materialized: async () => ({ outcome: 'accepted' }) }),
         caughtUp: async () => { state = successor },
-      }, { descriptorRef, permissions })
+      }), { descriptorRef, permissions })
       assert.equal(result.reused, false, 'a stale template must not be reported as reused')
       assert.equal(result.step, successor?.step ?? null)
       assert.equal(result.skipped, 'stale')
@@ -333,7 +334,7 @@ test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-t
       return { materialized: async () => ({ outcome: 'accepted' }) }
     },
   }
-  const warm = await ensureWarmPythonRepl(app, { permissions: roomTemplatePermissions({ who: 'none', topics: null }) })
+  const warm = await ensureWarmPythonRepl(/** @type {any} a partial fake */ (app), { permissions: roomTemplatePermissions({ who: 'none', topics: null }) })
   assert.equal(warm.pid, expectedPid)
   assert.equal(warm.topic, `proc-tree/${expectedPid}`)
   assert.equal(warm.reused, false)
@@ -341,7 +342,7 @@ test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-t
   assert.deepEqual(state.permissions, { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' })
 
   // Widening room to write-anonymous reconciles permissions in place without re-spawning
-  const upgraded = await ensureWarmPythonRepl(app, { permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
+  const upgraded = await ensureWarmPythonRepl(/** @type {any} a partial fake */ (app), { permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
   assert.equal(upgraded.reused, true)
   assert.equal(upgraded.permissionsUpdated, true)
   assert.deepEqual(state.permissions, { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' })
@@ -367,11 +368,12 @@ test('ensureWarmProcessTemplate pre-warms any slow runtime job with write-protec
       return { materialized: async () => ({ outcome: 'accepted' }) }
     },
   }
-  const warm = await ensureWarmProcessTemplate(app, {
+  const warm = await ensureWarmProcessTemplate(/** @type {any} a partial fake */ (app), {
     jobName: 'sqlite3',
     permissions: roomTemplatePermissions({ who: 'anyone', topics: null }),
     readyCheck: p => typeof p?.stdout === 'string' && p.stdout.includes('sqlite>'),
   })
+  assert.ok(warm.pid)
   assert.match(warm.pid, /^tpl-sqlite3-5{12}-[0-9a-f]{8}$/u)
   assert.equal(warm.topic, `proc-tree/${warm.pid}`)
   assert.equal(warm.reused, false)
@@ -435,7 +437,7 @@ test('an aborted kernel launch does not touch the template or submit a preview',
   const calls = []
   const session = createKernelSession({
     window: 'nb-test', templatePid: 'tpl-test', descriptorRef: 'cas:sha256-' + 'a'.repeat(64),
-    transport: { get: async () => { calls.push('get'); return null }, apply: async () => { calls.push('apply') } },
+    transport: /** @type {any} a partial fake */ ({ get: async () => { calls.push('get'); return null }, apply: async () => { calls.push('apply') } }),
   })
   const error = await session.spawn(AbortSignal.abort()).catch(error => error)
   assert.deepEqual(calls, [], 'an abandoned launch must skip template reads')
@@ -444,11 +446,11 @@ test('an aborted kernel launch does not touch the template or submit a preview',
 
 test('incomplete notebook preview cannot authorize a multi-update fork', async () => {
   let signed = false
-  const transport = procTreeKernelTransport({
+  const transport = procTreeKernelTransport(/** @type {any} a partial fake */ ({
     async submit() { signed = true; throw Error('unexpected submit') },
-  }, { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }] }) })
+  }), { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }] }) })
   const updates = ['fork', 'setPermissions'].map(command => ({ topic: 'procs', command }))
-  const error = await transport.apply(updates, { check() {} }).catch(error => error)
+  const error = await transport.apply(/** @type {any} refused updates */ (updates), { check() {} }).catch(error => error)
   assert.equal(signed, false, 'a partial preview must not be signed')
   assert.equal(error.code, 'kernel:refused')
 })
@@ -485,7 +487,7 @@ test('template warm-up never approves a process it did not boot, and a refused s
     query: async () => lookalike,
     submit: async op => { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
-  const warm = await ensureWarmProcessTemplate(app, { jobName: 'sqlite3', permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
+  const warm = await ensureWarmProcessTemplate(/** @type {any} a partial fake */ (app), { jobName: 'sqlite3', permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
   assert.equal(warm.skipped, 'foreign', 'a writer\'s look-alike at the template PID must not be approved')
   assert.equal(warm.reused, false)
   assert.deepEqual(submitted, [], 'a foreign template must not have its permissions reconciled')
@@ -510,7 +512,7 @@ test('template warm-up never approves a process it did not boot, and a refused s
       return { [args.pid]: spawned }
     },
   }
-  const session = createKernelSession({ transport, window: 'nb-member', descriptorRef, templatePid: 'tpl-python-kernel-' + 'd'.repeat(12),
+  const session = createKernelSession({ transport: /** @type {any} a partial fake */ (transport), window: 'nb-member', descriptorRef, templatePid: 'tpl-python-kernel-' + 'd'.repeat(12),
     autoSeedTemplate: true, newId: () => 'm1' })
   const kernel = await session.spawn().catch(() => null)
   assert.ok(kernel && kernel.forkedFromTemplate === undefined, 'a refused template seed must launch the kernel cold')
@@ -528,9 +530,10 @@ test('slimProcessTree strips historical stdout/frame payloads while preserving r
       { step: 2, stepId: 's2', checkpointRoot: 'cas:sha256-' + 'b'.repeat(64), ramRoot: 'cas:sha256-' + 'c'.repeat(64) },
     ],
   }
-  assert.equal(stepHasContent(proc.stepHistory[0]), true)
-  assert.equal(stepHasContent(proc.stepHistory[1]), false)
-  const slim = slimProcessTree({ p1: proc })
+  assert.equal(stepHasContent(/** @type {any} a partial step */ (proc.stepHistory[0])), true)
+  assert.equal(stepHasContent(/** @type {any} a partial step */ (proc.stepHistory[1])), false)
+  const slim = slimProcessTree(/** @type {any} partial records */ ({ p1: proc }))
+  assert.ok(slim.p1.stepHistory)
   assert.equal(slim.p1.stdout, 'live-out')
   assert.equal(stepHasContent(slim.p1.stepHistory[0]), false)
   assert.deepEqual(slim.p1.stepHistory[0], { step: 1, stepId: 's1', checkpointRoot: 'cas:sha256-' + 'a'.repeat(64), timeMs: 10 })
@@ -617,12 +620,12 @@ test('ensureWarmProgramTemplates prefetches job CAS trees and isolates independe
     async caughtUp() {},
   }
   // python3 query after submit will throw UNKNOWN_TOPIC too, testing error isolation cleanly
-  const res = await ensureWarmProgramTemplates(app, {
+  const res = await ensureWarmProgramTemplates(/** @type {any} a partial fake */ (app), {
     jobs: ['sqlite3', 'python3'],
-    onError: (name, err) => errors.push([name, err.message]),
+    onError: (name, err) => errors.push([name, /** @type {Error} */ (err).message]),
   })
   assert.deepEqual(fetched.sort(), ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)])
-  assert.equal(res.sqlite3.error.message, 'sqlite boom')
+  assert.equal(/** @type {Error} */ (res.sqlite3.error).message, 'sqlite boom')
   assert.equal(errors[0][0], 'sqlite3')
 })
 
@@ -646,12 +649,12 @@ test('describeOsProgram, prefetchOsProcess, and prefetchOsShell generalize OS pr
     prefetch: (refs, opts) => { calls.push(['prefetch', refs, opts]) },
     prefetchWasiDescriptor: target => { calls.push(['prefetchWasi', target]) },
   }
-  const shellRes = await prefetchOsShell(app, { warmCompute: true, driveDirs: ['/', '/shared'] })
+  const shellRes = await prefetchOsShell(/** @type {any} a partial fake */ (app), { warmCompute: true, driveDirs: ['/', '/shared'] })
   assert.deepEqual(shellRes, { queued: 2, workerWarmed: true, hasDriveRoot: true })
   assert.equal(calls[0], 'warmCompute')
   assert.deepEqual(calls[3], ['prefetchWasi', { descriptorRef: shellDesc, driveRoot, driveDirs: ['/', '/shared'], priority: 'explicit' }])
 
-  const procRes = prefetchOsProcess(app, { descriptorRef: shellDesc, checkpointRoot: ckpt, priority: 'high' })
+  const procRes = prefetchOsProcess(/** @type {any} a partial fake */ (app), { descriptorRef: shellDesc, checkpointRoot: ckpt, priority: 'high' })
   assert.equal(procRes.queued, 2)
   assert.deepEqual(calls[4], ['prefetchWasi', { descriptorRef: shellDesc, checkpointRoot: ckpt, priority: 'active' }])
   assert.equal(calls.length, 5)
@@ -724,6 +727,7 @@ test('relay ignores leases for a replaced process', async () => {
     getProc: async () => ({ pid: 'editor', status: 'yielded', step: 0, incarnation: 2 }),
     stepProc: async () => ({ stepped: true, yielded: false }),
   })
+  assert.ok(runner.activeLease)
   try {
     runner.notifyRemote({ format: PROC_ACTIVITY_FORMAT, pid: 'editor', peerId: 'remote',
       status: 'stepping', step: 0, incarnation: 1, leaseUntil: Number.MAX_SAFE_INTEGER })
@@ -738,10 +742,10 @@ test('process prefetch deduplicates roots and cancels queued prefetch handles', 
   let cancelled = 0
   const queue = () => ({ cancel: () => { cancelled++ } })
   const options = { descriptorRef: ref('a'), ramRoot: ref('b'), checkpointRoot: ref('b'), signal: signal.signal }
-  assert.equal(prefetchOsProcess({}, options).queued, 0)
+  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ ({}), options).queued, 0)
   const app = { prefetch: queue, prefetchWasiDescriptor: queue }
-  assert.equal(prefetchOsProcess(app, options).queued, 2)
+  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ (app), options).queued, 2)
   signal.abort()
   assert.equal(cancelled, 1)
-  assert.throws(() => prefetchOsProcess(app, options), { name: 'AbortError' })
+  assert.throws(() => prefetchOsProcess(/** @type {any} a partial fake */ (app), options), { name: 'AbortError' })
 })

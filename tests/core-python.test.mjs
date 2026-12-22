@@ -6,6 +6,7 @@ import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE
 import { buildPython } from '../packages/core/python.mjs'
 import { pythonLibraryDirs } from '../packages/wasm-os/src/env.mjs'
 import { installOsHost } from '../packages/wasm-os/src/os.mjs'
+import { present } from './present.mjs'
 
 test('larger jobs opt in per binding, without changing cached defaults', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -22,7 +23,7 @@ test('Core CPython renders YAML, runs pytest and factors an integer without nati
 }, async () => {
   // Each vendored package declares its own copy of the class
   const cas = /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }))
-  const releases = await buildPython(cas, process.env.CORE_PYTHON_DIR)
+  const releases = await buildPython(cas, present(process.env.CORE_PYTHON_DIR))
   const packages = Object.fromEntries(Object.entries(releases).map(([name, p]) => [name, p.ref]))
   packages.python3 = packages.cpython
   const descriptor = {

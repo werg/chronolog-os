@@ -16,9 +16,31 @@
 //! command (the Files app, a GUI save), or whose run is older than the kept results, resolves to
 //! its author and time with `command: null` and says why (`source`).
 
-/** Drive paths as the OS mounts them: `/mnt/shared/a.txt` is the drive's `/shared/a.txt`. */
+/**
+ * Asks a topic's program, as `app.query` or a page session's `query` does.
+ * @typedef {(topic: string, input: Record<string, unknown>) => Promise<unknown>} TopicQuery
+ */
+/**
+ * A kept OS run as the OS topic's `result` and `wrote` queries return it.
+ * @typedef {object} KeptRunRow
+ * @property {string} [opId]
+ * @property {string} [factId]
+ * @property {string} [operationId]
+ * @property {{ cmd?: string, argv?: string[], cwd?: string }} [command]
+ * @property {string} [user]
+ * @property {string} [principal]
+ * @property {number} [timeMs]
+ * @property {{ exitCode?: number, reads?: Record<string, string | null>, readsOver?: number }} [result]
+ * @property {unknown} [sudo]
+ */
+
+/**
+ * Drive paths as the OS mounts them: `/mnt/shared/a.txt` is the drive's `/shared/a.txt`.
+ * @param {unknown} path
+ */
 export function drivePath(path, { mount = '/mnt' } = {}) {
   if (typeof path !== 'string' || !path.startsWith('/')) return null
+  /** @type {string[]} */
   const parts = []
   for (const part of path.split('/')) {
     if (part === '' || part === '.') continue
@@ -30,11 +52,15 @@ export function drivePath(path, { mount = '/mnt' } = {}) {
   return clean
 }
 
-const commandText = command => command?.cmd ?? (Array.isArray(command?.argv) ? command.argv.join(' ') : null)
+const commandText = (/** @type {KeptRunRow['command']} */ command) => command?.cmd ?? (Array.isArray(command?.argv) ? command.argv.join(' ') : null)
 
-/** One kept OS run as provenance: what ran, as whom, when, and how it ended. */
-export function runProvenance(row) {
-  if (!row || typeof row !== 'object') return null
+/**
+ * One kept OS run as provenance: what ran, as whom, when, and how it ended.
+ * @param {unknown} kept a `KeptRunRow`
+ */
+export function runProvenance(kept) {
+  if (!kept || typeof kept !== 'object') return null
+  const row = /** @type {KeptRunRow} */ (kept) // each field is checked below
   return {
     opId: typeof row.opId === 'string' ? row.opId : null,
     // The fact that ran it: what history, a moment link (`#/?t=`) and its evidence name
@@ -44,12 +70,12 @@ export function runProvenance(row) {
     cwd: typeof row.command?.cwd === 'string' ? row.command.cwd : null,
     user: typeof row.user === 'string' ? row.user : null,
     principal: typeof row.principal === 'string' ? row.principal : null,
-    atMs: Number.isSafeInteger(row.timeMs) ? row.timeMs : null,
-    exitCode: Number.isInteger(row.result?.exitCode) ? row.result.exitCode : null,
+    atMs: Number.isSafeInteger(row.timeMs) ? /** @type {number} */ (row.timeMs) : null,
+    exitCode: Number.isInteger(row.result?.exitCode) ? /** @type {number} */ (row.result?.exitCode) : null,
     // What the run read (`/mnt/…` path: what it found by content, null where nothing was), or how
     // many paths when it read more than the OS keeps; null from a run that kept neither
     reads: row.result?.reads && typeof row.result.reads === 'object' ? row.result.reads : null,
-    readsOver: Number.isSafeInteger(row.result?.readsOver) ? row.result.readsOver : null,
+    readsOver: Number.isSafeInteger(row.result?.readsOver) ? /** @type {number} */ (row.result?.readsOver) : null,
     ...(row.sudo !== undefined ? { sudo: row.sudo } : {}),
   }
 }
@@ -57,23 +83,26 @@ export function runProvenance(row) {
 /**
  * Which command made `path` as it is now: its drive entry and, when the fact that last changed it
  * is a kept OS run, that run. Null when the path does not exist.
+ * @param {TopicQuery} query
+ * @param {string} path
  */
 export async function pathProvenance(query, path, { os = 'os/desktop', drive = 'vfs', mount = '/mnt' } = {}) {
   const at = drivePath(path, { mount })
   if (at === null) return null
-  const entry = await query(drive, { query: 'stat', arguments: { path: at } })
-  if (!entry || typeof entry !== 'object') return null
+  const stat = await query(drive, { query: 'stat', arguments: { path: at } })
+  if (!stat || typeof stat !== 'object') return null
+  const entry = /** @type {{ opId?: unknown, kind?: string, version?: number, size?: number, updatedBy?: unknown, updatedAtMs?: number, createdBy?: unknown }} */ (stat)
   const opId = typeof entry.opId === 'string' ? entry.opId : null
   const row = opId === null ? null : await query(os, { query: 'result', opId })
   const run = runProvenance(row)
   return {
     path: at,
     kind: entry.kind ?? null,
-    version: Number.isSafeInteger(entry.version) ? entry.version : null,
-    size: Number.isSafeInteger(entry.size) ? entry.size : null,
+    version: Number.isSafeInteger(entry.version) ? /** @type {number} */ (entry.version) : null,
+    size: Number.isSafeInteger(entry.size) ? /** @type {number} */ (entry.size) : null,
     opId,
     author: typeof entry.updatedBy === 'string' ? entry.updatedBy : null,
-    atMs: Number.isSafeInteger(entry.updatedAtMs) ? entry.updatedAtMs : null,
+    atMs: Number.isSafeInteger(entry.updatedAtMs) ? /** @type {number} */ (entry.updatedAtMs) : null,
     createdBy: typeof entry.createdBy === 'string' ? entry.createdBy : null,
     // `command`: the run made this version; `direct`: a write that names the path itself (the
     // Files app, a GUI save) or a run no longer kept; `unknown`: the entry names no fact.
@@ -97,6 +126,8 @@ export async function pathProvenance(query, path, { os = 'os/desktop', drive = '
  * The kept runs that wrote `path` (created, changed, moved or removed it), newest first, each as
  * `runProvenance`. Reaches back as far as the OS keeps results; a page reads older writes from the
  * log's history.
+ * @param {TopicQuery} query
+ * @param {string} path
  */
 export async function fileHistory(query, path, { os = 'os/desktop', mount = '/mnt' } = {}) {
   const at = drivePath(path, { mount })

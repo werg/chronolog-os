@@ -75,6 +75,32 @@ import {
   sudoGrantCode,
 } from './accounts.mjs'
 
+/** @import { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, StagedCommand, StagedWrites, Tty } from './shapes.mjs' */
+/** @typedef {import('./shapes.mjs').OsTx<Record<string, unknown>>} RunTx */
+/** @typedef {import('./shapes.mjs').OsContext<OsConfig | undefined>} RunContext */
+/**
+ * What a command answers: the state after it, or `keep` for the state as it was; a run's record as
+ * `result`; and the topics that apply what it staged for them.
+ * @typedef {Refusal | { ok: true, state?: OsState, keep?: true, result?: import('./shapes.mjs').RunRecord, applies?: string[] }} OsOutcome
+ */
+/** @typedef {Record<string, { kind: unknown, contentRef?: unknown, size?: unknown, target?: unknown } | null>} ReadSet what a derivation looked up on its drive, by path */
+/**
+ * What the shell derivation answers: a refusal code, or how the command ended and what it asks to write.
+ * @typedef {object} DerivedRun
+ * @property {string} [rejected]
+ * @property {number} exitCode
+ * @property {string} [stdout]
+ * @property {string} [stderr]
+ * @property {CasRef} [stdoutRef]
+ * @property {CasRef} [stderrRef]
+ * @property {string} [cwd]
+ * @property {RunUsage} [usage]
+ * @property {readonly StagedCommand[]} [commands] for the drive
+ * @property {StagedWrites['topics']} [writes] for other topics
+ */
+/** @typedef {Record<string, unknown> & { query?: string, path?: string, opId?: string, operationId?: string, includeDescriptors?: boolean }} OsQuery */
+/** @typedef {{ descriptor: CasRef, argv: readonly string[], env: Readonly<Record<string, string>>, maxFuel?: number, effects?: readonly string[] }} Job a checked job build */
+
 export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
@@ -89,37 +115,43 @@ const DEFAULT_MAX_FUEL = 40_000_000_000
 export const JOB_SLICE_FUEL = 1_000_000_000
 const WRITE_TOPIC_RE = /^(?:db|sql|source|wm|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
-const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
+const FORBIDDEN_WRITE_TOPIC = (/** @type {string} */ t) => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
 // A package or command name, as the kernel accepts it: `c++` and `clang++` are names.
 const PKG_NAME_RE = /^[A-Za-z0-9._+-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
   'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'SUDO_USER', 'SUDO_UID'])
+/** @param {unknown} name @returns {name is string} */
 const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
+/** @param {unknown} v @returns {v is Record<string, unknown>} */
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
 const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes'])
 const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const PERMISSION_KEYS = ['compute', 'deliver', 'signal', 'fork']
+/** @type {ReadonlySet<unknown>} */
 const PERMISSION_RULES = new Set(['owner', 'writers', 'anyone'])
 // What a run's rejection may record. Chronolog's runner turns an unexpected exception in a quantum
 // into `wasi:<its message, lowercased>`, and engines word those differently (V8 "maximum call
 // stack size exceeded", Firefox "too much recursion"), so an engine's text would make replicas
 // record different outcomes. A runner code is one lowercase word; anything else is one fixed code.
 const RUNNER_CODE_RE = /^wasi:[a-z][a-z0-9_]{0,63}$/u
-export const runnerCode = rejected => typeof rejected === 'string' && RUNNER_CODE_RE.test(rejected) ? rejected : 'wasi:quantum_failed'
+export const runnerCode = (/** @type {unknown} */ rejected) => typeof rejected === 'string' && RUNNER_CODE_RE.test(rejected) ? rejected : 'wasi:quantum_failed'
+/** @type {Readonly<ProcPermissions>} */
 const JOB_PERMISSIONS = Object.freeze({ compute: 'owner', deliver: 'owner', signal: 'owner', fork: 'owner' })
 
 /** How many paths a run's `wrote` keeps. */
 const WROTE_KEPT = 64
 
-/** The drive paths a run's write list touches, sorted, once each, at most WROTE_KEPT (its `wrote`). */
+/** The drive paths a run's write list touches, sorted, once each, at most WROTE_KEPT (its `wrote`). @param {readonly StagedCommand[]} commands */
 function wrotePaths(commands) {
+  /** @type {Set<string>} */
   const paths = new Set()
   for (const c of Array.isArray(commands) ? commands : []) {
+    /** @type {Record<string, unknown>} */
     const args = c && typeof c.arguments === 'object' && c.arguments !== null ? c.arguments : {}
-    for (const key of ['path', 'from', 'to']) if (typeof args[key] === 'string' && args[key].startsWith('/')) paths.add(args[key])
+    for (const path of [args.path, args.from, args.to]) if (typeof path === 'string' && path.startsWith('/')) paths.add(path)
   }
   return [...paths].sort().slice(0, WROTE_KEPT)
 }
@@ -133,24 +165,31 @@ const READS_KEPT = 64
  * (`{ kind, contentRef, size }`, a symlink's `target`), or null for a path that was not there. The
  * same on an executing and a trusting replica. Whole or absent: past READS_KEPT paths the run keeps
  * `readsOver` (how many) instead, so nothing reads part of a run's inputs as all of them.
+ * @param {{ entries?: ReadSet | null } | null | undefined} readSet
+ * @returns {{ reads?: Record<string, DriveRead | null>, readsOver?: number }}
  */
 function runReads(readSet) {
   const entries = readSet && typeof readSet.entries === 'object' && readSet.entries !== null ? readSet.entries : null
   if (entries === null) return {}
   const paths = Object.keys(entries).filter(p => p.startsWith('/')).sort()
   if (paths.length > READS_KEPT) return { readsOver: paths.length }
+  /** @param {ReadSet[string]} e @returns {DriveRead | null} */
   const found = e => (e === null || typeof e !== 'object' ? null : {
-    kind: String(e.kind), contentRef: typeof e.contentRef === 'string' ? e.contentRef : null, size: Number.isSafeInteger(e.size) ? e.size : 0,
+    kind: String(e.kind), contentRef: typeof e.contentRef === 'string' ? e.contentRef : null, size: Number.isSafeInteger(e.size) ? Number(e.size) : 0,
     ...(typeof e.target === 'string' ? { target: e.target } : {}),
   })
+  /** @type {Record<string, DriveRead | null>} */
   const reads = {}
   for (const p of paths) reads[p === '/' ? '/mnt' : `/mnt${p}`] = found(entries[p])
   return { reads }
 }
 
+/** @param {unknown} v @returns {v is Record<string, string>} */
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
+/** @param {Record<string, string> | undefined} raw */
 function sanitizeCallerEnv(raw) {
   if (!raw) return {}
+  /** @type {Record<string, string>} */
   const out = {}
   for (const [k, v] of Object.entries(raw)) {
     if (!RESERVED_ENV.has(k) && /^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)) out[k] = v
@@ -158,23 +197,26 @@ function sanitizeCallerEnv(raw) {
   return out
 }
 
+/** @param {import('./accounts.mjs').AccountTx} tx */
 export function signerPrincipal(tx) {
   return resolveSignerPrincipal(tx, sha256)
 }
 
+/** @param {RunContext} ctx */
 function descriptorOf(ctx) {
   const list = ctx.config && ctx.config.derive && ctx.config.derive.descriptors
   return Array.isArray(list) && typeof list[0] === 'string' ? list[0] : null
 }
 
-const standardWriteTopic = t => WRITE_TOPIC_RE.test(t)
-const customWriteTopic = t => CUSTOM_WRITE_TOPIC_RE.test(t) && !FORBIDDEN_WRITE_TOPIC(t)
+const standardWriteTopic = (/** @type {string} */ t) => WRITE_TOPIC_RE.test(t)
+const customWriteTopic = (/** @type {string} */ t) => CUSTOM_WRITE_TOPIC_RE.test(t) && !FORBIDDEN_WRITE_TOPIC(t)
 
 /**
- * @param {any} c
- * @returns {null | { argv?: string[], cmd?: string, stdin?: string, stdinBase64?: string, cwd?: string, env?: Record<string, string>, name?: string }}
+ * @param {unknown} input
+ * @returns {({ argv: readonly string[], cmd?: undefined } | { argv?: undefined, cmd: string }) & Omit<RunCommand, 'argv' | 'cmd'> | null}
  */
-function commandOf(c) {
+function commandOf(input) {
+  const c = /** @type {RunCommand | null | undefined} */ (input) // each field is checked below
   if (!c || typeof c !== 'object' || Object.keys(c).some(k => !COMMAND_FIELDS.has(k))) return null
   const argv = Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(a => typeof a === 'string') ? c.argv : null
   if (argv === null && typeof c.cmd !== 'string') return null
@@ -184,7 +226,7 @@ function commandOf(c) {
   if (c.env !== undefined && !isStringMap(c.env)) return null
   if (c.name !== undefined && typeof c.name !== 'string') return null
   return {
-    ...(argv !== null ? { argv } : { cmd: c.cmd }),
+    ...(argv !== null ? { argv } : { cmd: /** @type {string} */ (c.cmd) }),
     ...(c.stdin !== undefined ? { stdin: c.stdin } : {}),
     ...(c.stdinBase64 !== undefined ? { stdinBase64: c.stdinBase64 } : {}),
     ...(c.cwd !== undefined ? { cwd: c.cwd } : {}),
@@ -193,20 +235,22 @@ function commandOf(c) {
   }
 }
 
+/** @param {unknown} policy @returns {policy is OsPolicy} */
 function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
   if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'env'].includes(k))) return false
   const { maxFuel, writes, env } = policy
-  if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
+  if (maxFuel !== undefined && (typeof maxFuel !== 'number' || !Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
   if (writesOf(writes, customWriteTopic) === null) return false
   if (env !== undefined && (!isStringMap(env) || Object.keys(env).some(k => !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)))) return false
   return true
 }
 
+/** @param {{ ref: CasRef, description?: unknown, schema?: unknown, job?: unknown }} input @param {RunTx} tx @param {{ sudo?: string }} [extra] @returns {OsPackage} */
 function packageEntry(input, tx, extra = {}) {
   return {
     ref: input.ref,
     ...(typeof input.description === 'string' ? { description: input.description } : {}),
-    ...(input.schema && typeof input.schema === 'object' ? { schema: input.schema } : {}),
+    ...(input.schema && typeof input.schema === 'object' ? { schema: /** @type {JsonObject} */ (input.schema) } : {}),
     ...(typeof input.job === 'string' ? { job: input.job } : {}),
     addedBy: signerPrincipal(tx),
     addedAtMs: tx.authorTimestampMs,
@@ -215,16 +259,23 @@ function packageEntry(input, tx, extra = {}) {
 }
 
 // A root run's staged package changes, applied in order to this topic's own package map.
+/**
+ * @param {Record<string, OsPackage>} packages
+ * @param {readonly (StagedCommand | null)[]} writes
+ * @param {RunTx} tx
+ * @param {string} sudo
+ * @returns {Refusal | { ok: true, packages: Record<string, OsPackage> }}
+ */
 function applyRootPackages(packages, writes, tx, sudo) {
   const next = { ...packages }
   for (const write of writes) {
     const args = write?.arguments
-    if (!isObject(args) || !isMount(args.name)) return { ok: false, code: 'os:invalid_package_name' }
+    if (!write || !isObject(args) || !isMount(args.name)) return { ok: false, code: 'os:invalid_package_name' }
     if (write.command === 'installPackage') {
       if (Object.keys(args).some(k => !['name', 'ref', 'description'].includes(k)) ||
           typeof args.ref !== 'string' || !CAS_REF_RE.test(args.ref) ||
           (args.description !== undefined && typeof args.description !== 'string')) return { ok: false, code: 'os:invalid_package_ref' }
-      next[args.name] = packageEntry(args, tx, { sudo })
+      next[args.name] = packageEntry({ ...args, ref: args.ref }, tx, { sudo })
     } else if (write.command === 'removePackage') {
       if (Object.keys(args).length !== 1 || !Object.hasOwn(next, args.name)) return { ok: false, code: 'os:unknown_package' }
       delete next[args.name]
@@ -236,6 +287,7 @@ function applyRootPackages(packages, writes, tx, sudo) {
 }
 
 // Validate every mount against the same prior state. No partial changes on a stale diff.
+/** @param {OsState} state @param {Record<string, unknown>} input @param {RunTx} tx @param {RunContext} ctx @returns {OsOutcome} */
 function applyEnvironment(state, input, tx, ctx) {
   if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
   const { packages: add, expected, remove = [], policy, seeds = {}, migration } = input
@@ -259,10 +311,11 @@ function applyEnvironment(state, input, tx, ctx) {
     packages[name] = {
       ref: item.ref, addedBy, addedAtMs: tx.authorTimestampMs,
       ...(typeof item.description === 'string' ? { description: item.description } : {}),
-      ...(isObject(item.schema) ? { schema: item.schema } : {}),
+      ...(isObject(item.schema) ? { schema: /** @type {JsonObject} */ (item.schema) } : {}),
     }
   }
   for (const name of remove) delete packages[name]
+  /** @type {StagedCommand[]} */
   const commands = []
   for (const [path, text] of Object.entries(seeds)) {
     if (!path.startsWith('/mnt/') || path.split('/').slice(2).some(p => !p || p === '.' || p === '..' || p.includes('\0'))) {
@@ -272,8 +325,8 @@ function applyEnvironment(state, input, tx, ctx) {
   }
   return { ok: true, state: {
     ...state, packages, envRevision: (state.envRevision ?? 0) + 1,
-    ...(policy !== undefined ? { policy } : {}),
-    ...(migration !== undefined ? { migration } : {}),
+    ...(policy !== undefined ? { policy: /** @type {OsPolicy} */ (policy) } : {}),
+    ...(migration !== undefined ? { migration: /** @type {string} */ (migration) } : {}),
     driveOutput: commands.length ? { opId: tx.opId, commands } : null, staged: null,
   } }
 }
@@ -281,18 +334,20 @@ function applyEnvironment(state, input, tx, ctx) {
 // Layer order: caller env (lowest, reserved keys stripped) < admin policy.env < system identity & package map (highest).
 /**
  * @typedef {object} CommandEnvOptions
- * @property {any} [command]
- * @property {any} [cwd]
- * @property {any} [pkgRefs]
- * @property {any} [account]
- * @property {any} [principal]
- * @property {any} [tx]
- * @property {any} [sudo]
- * @property {any} [self]
- * @property {any} [pure]
+ * @property {{ env?: Record<string, string> }} command
+ * @property {string} cwd
+ * @property {PackageRefs} pkgRefs
+ * @property {OsAccount} account
+ * @property {string} principal
+ * @property {RunTx} tx
+ * @property {string | null} sudo the approved request of a root run
+ * @property {string | null} self this topic, for a root run
+ * @property {boolean} pure nothing of who runs it or when
  */
-function commandEnv(state, /** @type {CommandEnvOptions} */ { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }) {
+/** @param {OsState} state @param {CommandEnvOptions} options */
+function commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }) {
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
+  /** @type {Record<string, string>} */
   const env = pure
     ? {
         ...sanitizeCallerEnv(command.env),
@@ -305,7 +360,7 @@ function commandEnv(state, /** @type {CommandEnvOptions} */ { command, cwd, pkgR
         ...sanitizeCallerEnv(command.env),
         ...state.policy?.env,
         ...(sudo !== null
-          ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: self }
+          ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: /** @type {string} */ (self) }
           : { USER: account.user, UID: String(account.uid), HOME: `/mnt/home/${account.user}` }),
         CHRONOLOG_PRINCIPAL: principal,
         CHRONOLOG_IDENTITY: identityKind(tx),
@@ -317,12 +372,15 @@ function commandEnv(state, /** @type {CommandEnvOptions} */ { command, cwd, pkgR
   return env
 }
 
+/** @param {OsState} state */
 function packageRefs(state) {
+  /** @type {PackageRefs} */
   const pkgRefs = {}
   for (const [k, v] of Object.entries(state.packages ?? {})) if (v && typeof v.ref === 'string') pkgRefs[k] = v.ref
   return pkgRefs
 }
 
+/** @param {OsState} state @param {RunContext} ctx */
 function fuelCeiling(state, ctx) {
   return state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
 }
@@ -333,12 +391,17 @@ function fuelCeiling(state, ctx) {
  * `argv` replaces the command name (a launcher such as `ipython` → `python3 -m chronolog_ipython`),
  * `env` is the program's own environment under the account's, and `maxFuel` is the program's own
  * per-input budget, set by whoever bound the OS.
+ * @param {{ packages?: Record<string, OsPackage> }} state
+ * @param {{ jobs?: JobMap } | undefined} config
+ * @param {unknown} program
+ * @returns {Job | null}
  */
 export function jobOf(state, config, program) {
   const name = typeof program === 'string' && program.startsWith('/pkg/') ? program.slice(5) : program
   if (!isMount(name)) return null
-  const installed = Object.hasOwn(state.packages ?? {}, name) ? state.packages[name] : null
+  const installed = state.packages && Object.hasOwn(state.packages, name) ? state.packages[name] : null
   const raw = installed ? installed.job : isObject(config?.jobs) && Object.hasOwn(config.jobs, name) ? config.jobs[name] : undefined
+  /** @type {Partial<import('./shapes.mjs').JobSpec> | undefined} */
   const entry = typeof raw === 'string' ? { descriptor: raw } : raw
   if (!isObject(entry) || typeof entry.descriptor !== 'string' || !CAS_REF_RE.test(entry.descriptor)) return null
   if (entry.argv !== undefined && !(Array.isArray(entry.argv) && entry.argv.length > 0 && entry.argv.every(a => typeof a === 'string'))) return null
@@ -350,26 +413,28 @@ export function jobOf(state, config, program) {
     ...(entry.effects !== undefined ? { effects: entry.effects } : {}) }
 }
 
+/** @param {unknown} raw @returns {Readonly<ProcPermissions> | null} */
 function jobPermissions(raw) {
   if (raw === undefined) return JOB_PERMISSIONS
   if (!isObject(raw) || Object.keys(raw).some(k => !PERMISSION_KEYS.includes(k))) return null
   const out = { ...JOB_PERMISSIONS }
   for (const [k, rule] of Object.entries(raw)) {
     if (!PERMISSION_RULES.has(rule)) return null
-    out[k] = rule
+    out[/** @type {keyof ProcPermissions} */ (k)] = /** @type {PermissionRule} */ (rule)
   }
   return out
 }
 
+/** @param {OsState} state @param {Record<string, unknown>} input @param {RunTx} tx @param {RunContext} ctx @returns {OsOutcome} */
 function execCommand(state, input, tx, ctx) {
   if (Object.keys(input).some(k => !EXEC_FIELDS.has(k))) return { ok: false, code: 'os:invalid_exec' }
   const command = commandOf(input.command)
   if (command === null || command.argv === undefined || command.argv.length > 256 ||
       command.stdin !== undefined || command.stdinBase64 !== undefined) return { ok: false, code: 'os:invalid_command' }
   if (typeof input.pid !== 'string' || !PID_RE.test(input.pid)) return { ok: false, code: 'os:invalid_pid' }
-  const tty = input.tty
+  const tty = /** @type {Partial<Tty> | undefined} */ (input.tty)
   if (!isObject(tty) || Object.keys(tty).some(k => k !== 'cols' && k !== 'rows') ||
-      ![tty.cols, tty.rows].every(n => Number.isSafeInteger(n) && n > 0 && n <= 512)) return { ok: false, code: 'os:invalid_tty' }
+      ![tty.cols, tty.rows].every(n => n !== undefined && Number.isSafeInteger(n) && n > 0 && n <= 512)) return { ok: false, code: 'os:invalid_tty' }
   const permissions = jobPermissions(input.permissions)
   if (permissions === null) return { ok: false, code: 'os:invalid_permissions' }
   // The topics the job may write (`chronolog.execute` to db, say), as for `run`. They become the
@@ -377,7 +442,7 @@ function execCommand(state, input, tx, ctx) {
   const allowCustomWrites = Array.isArray(state.policy?.writes)
   const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
-  if (allowCustomWrites && writes.some(t => !state.policy.writes.includes(t))) return { ok: false, code: 'os:write_denied' }
+  if (allowCustomWrites && writes.some(t => !state.policy?.writes?.includes(t))) return { ok: false, code: 'os:write_denied' }
   // A root job would keep root's identity for every later keystroke: sudo runs one command.
   if (sudoExecution(tx, ctx.config?.sudo) !== null) return { ok: false, code: 'os:sudo_exec_unsupported' }
   const job = jobOf(state, ctx.config, command.argv[0])
@@ -394,7 +459,7 @@ function execCommand(state, input, tx, ctx) {
       u.input?.arguments?.topic === self)) return { ok: false, code: 'os:exec_unapplied' }
 
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
-  if (!resolved.ok) return { ok: false, code: resolved.code }
+  if (!resolved.ok) return { ok: false, code: /** @type {string} */ (resolved.code) }
   // ok: the fields are set
   const { principal, accounts, nextUid, account } = /** @type {Required<typeof resolved>} */ (resolved)
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
@@ -433,6 +498,7 @@ function execCommand(state, input, tx, ctx) {
   }
 }
 
+/** @param {OsState} state @param {Record<string, unknown>} input @param {RunTx} tx @param {RunContext} ctx @returns {OsOutcome} */
 function runCommand(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'os:no_descriptor' }
@@ -441,10 +507,10 @@ function runCommand(state, input, tx, ctx) {
   const allowCustomWrites = Array.isArray(state.policy?.writes)
   const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
-  if (allowCustomWrites && writes.some(t => !state.policy.writes.includes(t))) return { ok: false, code: 'os:write_denied' }
+  if (allowCustomWrites && writes.some(t => !state.policy?.writes?.includes(t))) return { ok: false, code: 'os:write_denied' }
 
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
-  if (!resolved.ok) return { ok: false, code: resolved.code }
+  if (!resolved.ok) return { ok: false, code: /** @type {string} */ (resolved.code) }
   // ok: the fields are set
   const { principal, accounts, nextUid, account } = /** @type {Required<typeof resolved>} */ (resolved)
 
@@ -455,7 +521,7 @@ function runCommand(state, input, tx, ctx) {
     if (input.pure === true || tx.updateIndex !== 0 || typeof self !== 'string' || !self.startsWith('os/')) {
       return { ok: false, code: 'os:sudo_execute_outside_run' }
     }
-    const requests = ctx.topic(ctx.config.sudo)?.requests
+    const requests = /** @type {import('./os-services-topic.mjs').SudoState | undefined} */ (ctx.topic(/** @type {string} */ (ctx.config?.sudo)))?.requests
     const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] : null
     const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, tx.authorTimestampMs)
     if (denied !== null) return { ok: false, code: `os:${denied}` }
@@ -468,7 +534,7 @@ function runCommand(state, input, tx, ctx) {
   const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = fuelCeiling(state, ctx)
-  const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
+  const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const answer = derive({
     fn,
@@ -491,12 +557,13 @@ function runCommand(state, input, tx, ctx) {
     context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
   })
   // With `reads: true` derive answers `{ output, reads }` (reads null when nothing was looked up)
-  const out = answer.output
+  const out = /** @type {DerivedRun} */ (answer.output)
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
 
+  /** @type {StagedWrites['topics']} */
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
   let packages = state.packages
-  if (sudo !== null && Object.hasOwn(staged, self)) {
+  if (sudo !== null && self && Object.hasOwn(staged, self)) {
     const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
     if (!changed.ok) return changed
     packages = changed.packages
@@ -568,6 +635,7 @@ function runCommand(state, input, tx, ctx) {
 }
 
 export default {
+  /** @param {OsState | null | undefined} state @param {RunTx} tx @param {RunContext} ctx @returns {OsOutcome} */
   reduce(state, tx, ctx) {
     if (!state || state.format !== OS_TOPIC_FORMAT) return { ok: false, code: 'os:uninitialized' }
     if (!mayWrite(tx, ctx)) return { ok: false, code: 'os:not_owner' }
@@ -580,12 +648,14 @@ export default {
 
     if (tx.intent === 'account') {
       const claimed = claimAccount(state, tx, ctx, input.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
-      if (!claimed.ok) return { ok: false, code: claimed.code }
+      if (!claimed.ok) return { ok: false, code: /** @type {string} */ (claimed.code) }
+      // ok: the fields are set
+      const { user, accounts, nextUid } = /** @type {Required<typeof claimed>} */ (claimed)
       const driveOutput = {
         opId: tx.opId,
-        commands: [{ command: 'mkdir', arguments: { path: `/home/${claimed.user}`, recursive: true } }],
+        commands: [{ command: 'mkdir', arguments: { path: `/home/${user}`, recursive: true } }],
       }
-      return { ok: true, state: { ...state, accounts: claimed.accounts, nextUid: claimed.nextUid, driveOutput, staged: null } }
+      return { ok: true, state: { ...state, accounts, nextUid, driveOutput, staged: null } }
     }
 
     if (tx.intent === 'installPackage') {
@@ -594,7 +664,7 @@ export default {
       if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
       // A job build runs only if the process tree also lists its descriptor (an admin binding).
       if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
-      const packages = { ...(state.packages || {}), [input.name]: packageEntry(input, tx) }
+      const packages = { ...(state.packages || {}), [input.name]: packageEntry({ ...input, ref: input.ref }, tx) }
       return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
     }
 
@@ -611,12 +681,14 @@ export default {
     return { ok: false, code: 'os:unknown_command' }
   },
 
+  /** @param {OsState | null | undefined} state @param {OsQuery | null | undefined} q @param {RunContext} ctx */
   query(state, q, ctx) {
     if (!state) return null
     if (q?.query === 'jobs') {
       // The commands a terminal runs as foreground/external-effect jobs.
       const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),
         ...Object.entries(state.packages ?? {}).filter(([, p]) => typeof p?.job === 'string').map(([n]) => n)])
+      /** @type {(string | { name: string, descriptor: CasRef })[]} */
       const jobs = []
       for (const name of [...names].sort()) {
         const job = jobOf(state, ctx?.config, name)
@@ -627,6 +699,7 @@ export default {
     if (q?.query === 'jobCapabilities') {
       const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),
         ...Object.entries(state.packages ?? {}).filter(([, p]) => typeof p?.job === 'string').map(([n]) => n)])
+      /** @type {Record<string, { effects: readonly string[], maxFuel?: number }>} */
       const out = {}
       for (const name of [...names].sort()) {
         const job = jobOf(state, ctx?.config, name)
@@ -647,12 +720,13 @@ export default {
         migration: state.migration ?? null, envRevision: state.envRevision ?? 0 }
     }
     if (q && typeof q === 'object' && q.query === 'result') {
-      const kept = runsKept(ctx)
+      const kept = /** @type {KeptRun[]} */ (runsKept(ctx))
       return (typeof q.opId === 'string' ? kept.find(r => r.opId === q.opId) : kept.find(r => r.operationId === q.operationId)) ?? null
     }
     if (q && typeof q === 'object' && q.query === 'wrote') {
-      if (typeof q.path !== 'string') return []
-      return runsKept(ctx).filter(r => Array.isArray(r.wrote) && r.wrote.includes(q.path)).reverse()
+      const { path } = q
+      if (typeof path !== 'string') return []
+      return /** @type {KeptRun[]} */ (runsKept(ctx)).filter(r => r.wrote?.includes(path)).reverse()
     }
     if (q && typeof q === 'object' && q.query === 'describe') {
       return {

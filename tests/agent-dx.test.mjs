@@ -15,6 +15,7 @@ import { createOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { HTTP_EGRESS_PRESETS, suggestRecovery } from '../packages/wasm-os/src/friendly-errors.mjs'
 import { findClosestMatch, openSandbox, parseDiagnostics, truncateOutput } from '../packages/wasm-os/src/sandbox.mjs'
+import { present } from './present.mjs'
 
 async function openTestSandbox(t, { packages = ['js', 'node'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -70,13 +71,13 @@ test('pure agent DX helpers: findClosestMatch, truncateOutput, parseDiagnostics,
 
   // 4. Structured recovery hints & egress presets
   assert.ok(HTTP_EGRESS_PRESETS['dev-registries'].includes('https://registry.npmjs.org'))
-  const recWrite = suggestRecovery(null, { stderr: 'git push: chronolog_proc:unauthorized_or_undeclared' })
+  const recWrite = present(suggestRecovery(null, { stderr: 'git push: chronolog_proc:unauthorized_or_undeclared' }))
   assert.equal(recWrite.code, 'TOPIC_WRITE_UNDECLARED')
   assert.deepEqual(recWrite.requiredWrites, ['source'])
-  const recHttp = suggestRecovery(null, { stderr: 'curl: http:denied https://api.example.com/v1' })
+  const recHttp = present(suggestRecovery(null, { stderr: 'curl: http:denied https://api.example.com/v1' }))
   assert.equal(recHttp.code, 'HTTP_APPROVAL_REQUIRED')
   assert.equal(recHttp.origin, 'https://api.example.com')
-  const recFuel = suggestRecovery({ code: 'SIGXCPU' }, {})
+  const recFuel = present(suggestRecovery({ code: 'SIGXCPU' }, {}))
   assert.equal(recFuel.code, 'FUEL_LIMIT_EXCEEDED')
   assert.equal(recFuel.retryable, true)
 })
@@ -89,6 +90,7 @@ test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry,
 
   // 1. Rich inspect() repoMap
   const info = await sb.inspect()
+  assert.ok(info.repoMap)
   assert.equal(info.repoMap.fileCount, 3)
   assert.equal(info.repoMap.languages.javascript, 2)
   assert.equal(info.repoMap.scripts.test, 'node --test /mnt')
@@ -108,7 +110,7 @@ test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry,
   assert.match(noisy.stdout, /full log saved at/u)
   assert.equal(typeof noisy.telemetry.durationMs, 'number')
   assert.equal(noisy.repro, null)
-  const fullLog = await sb.fs.read(noisy.logPath)
+  const fullLog = present(await sb.fs.read(noisy.logPath))
   assert.match(fullLog, /80/u)
 
   // 4. Failure attaches repro handle + machine-readable recovery
@@ -201,7 +203,7 @@ test('checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(),
   assert.equal(bundle.verified?.ok, true)
   assert.match(bundle.patch, /\+# Hello/u)
   const savedBundle = await bundle.saveBundle()
-  const bundleJson = JSON.parse(await sb.fs.read(savedBundle.path))
+  const bundleJson = JSON.parse(present(await sb.fs.read(savedBundle.path)))
   assert.equal(bundleJson.format, 'chronolog-pr-bundle/v1')
   assert.equal(bundleJson.verified.ok, true)
   await bundle.discard()

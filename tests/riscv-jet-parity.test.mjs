@@ -29,7 +29,7 @@ test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on 
   const store = new MemoryBytesStore()
   // Keep the firmware, Alpine image and warm snapshots resident. The cold
   // case below then faults exactly the nodes selected by its proxy.
-  const cas = new ContentAddressedStore({ store, maxCacheBytes: 512 * 1024 * 1024 })
+  const cas = /** @type {any} each vendored package declares its own copy of the class */ (new ContentAddressedStore({ store, maxCacheBytes: 512 * 1024 * 1024 }))
   const { emulator, host, hostImports: std } = await installMachineHost(cas)
   const { bytes: bundleBytes, profile } = linuxBootBundle()
   const bundle = await putBootBundle(cas, bundleBytes)

@@ -10,6 +10,7 @@ import { CONTINUATION_PROFILE, QuickJsSandbox, readContinuationDescriptor } from
 import { extractClaimAssertions } from '@chronolog/derivations'
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 // Typed `any`: each vendored package declares its own copy of the store class
 const store = () => /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
@@ -31,7 +32,7 @@ test('Linux snapshots keep binary pages aligned across trace growth and direct m
   const pages = async ref => {
     const node = await cas.get(parseCasRef(ref), 'public')
     const parts = JSON.parse(Buffer.from(node.bytes).toString('utf8')).parts
-    const index = await blobDagIndex(cas, parts[1][2], 'public')
+    const index = present(await blobDagIndex(cas, parts[1][2], 'public'))
     return index.leaves.map(leaf => leaf.hash)
   }
   const [original, changed] = await Promise.all([pages(a), pages(b)])

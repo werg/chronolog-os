@@ -54,7 +54,7 @@ function fixture(mode = 2) {
     status: 'new', kernelState: null,
     user: { imageId: 2, memoryId: mode === 1 ? 'user:1' : 'user:2', entry: { kind: 'start' } } }
   const memory = id => ({ id, pages: 2, maximumPages: 2, bytes: encoded(Buffer.alloc(2 * page)) })
-  const call = (taskId, name, args, value = 0) => ({ kind: 'host-call', taskId, name, args, value })
+  const call = (taskId, name, args, /** @type {number | null} */ value = 0) => ({ kind: 'host-call', taskId, name, args, value })
   const trace = [
     call(-1, 'kernel.spawn_worker', [10, 0, 0, 6, 0]),
     { kind: 'dispatch', taskId: 0, sequence: 1 },

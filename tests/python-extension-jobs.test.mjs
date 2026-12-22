@@ -13,11 +13,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { putPythonImage, PYTHON_ENV } from '../packages/nix-autoport/python/package.mjs'
-import { sideModuleInfo } from '../packages/nix-autoport/python/wheel.mjs'
+import { sideModuleInfo } from './python-recipe.mjs'
 import { putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram, PYTHON_JOB_STACK_BYTES } from '../scripts/build-job-programs.mjs'
 import { openJobOs, plain } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 assert.ok(imageDir, 'set PYTHON_DYNAMIC_IMAGE to the output of nix build .#autoport.python.image.dynamic')
@@ -40,14 +41,14 @@ test('a CPython job imports a C extension written after it started, waits inside
     const descriptor = await putJobProgram(cas, program, { packages: { python3: image.ref }, maxFuel: PYTHON_FUEL })
     return { python: { descriptor, argv: [PYTHON_EXECUTABLE], env: { ...PYTHON_ENV }, maxFuel: PYTHON_FUEL } }
   })
-  const started = await g.exec(['python'], 'py', { permissions })
+  const started = present(await g.exec(['python'], 'py', { permissions }))
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
   assert.match(plain(started.stdout), /Python 3\.13[\s\S]*>>> $/u)
 
   const put = async (path, bytes) => {
     const done = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64') } } }] })).materialized()
-    assert.equal(done.outcome, 'accepted', done.rejectionCode)
+    assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await g.app.sync()
   }
   await put(`/ext/${SO}`, extension)
@@ -68,7 +69,7 @@ test('a CPython job imports a C extension written after it started, waits inside
   assert.equal(inside.status, 'waiting')
   assert.equal(inside.waitReason, 'stdin')
   assert.match(plain(inside.stdoutDelta), /name\? $/u)
-  const fork = await forkProc(g.app, { pid: 'py', childPid: 'py-fork' })
+  const fork = present(await forkProc(g.app, { pid: 'py', childPid: 'py-fork' }))
   assert.equal(fork.status, 'waiting')
   assert.match(plain((await g.send('py', 'ada\r')).stdoutDelta), /'ada from C #1'[\s\S]*>>> $/u)
   assert.match(plain((await g.send('py-fork', 'grace\r')).stdoutDelta), /'grace from C #1'[\s\S]*>>> $/u)

@@ -38,6 +38,7 @@ let connection = null
 let running = null // { id, stop }
 let rewound = false
 let peerStatus = null // live shared kernel status from Desktop ({ state, canContinue, waitingForOtherOwner, running, ... })
+/** @type {{ label?: string }[]} */
 let peers = [] // active peers in this notebook window from Desktop presence
 let statusUnsupported = false
 let continuing = false
@@ -64,7 +65,7 @@ const palette = ['#000', '#c4302b', '#2f7d32', '#a6750b', '#2f6fd0', '#9c3fb0', 
   '#555', '#e5534b', '#57ab5a', '#c69026', '#539bf5', '#b083f0', '#39c5cf', '#bbb']
 export function ansiToHtml(text) {
   let out = ''
-  /** @type {{ bold?: boolean, italic?: boolean, underline?: boolean, color?: string, background?: string }} */
+  /** @type {{ bold?: boolean, italic?: boolean, underline?: boolean, color?: string | null, background?: string | null }} */
   let style = {}
   const open = () => {
     const css = [style.color && 'color:' + style.color, style.background && 'background:' + style.background,
@@ -102,7 +103,7 @@ export function ansiToHtml(text) {
 
 // A plot stored on the shared drive: read when it scrolls into view, then kept.
 const lazy = typeof IntersectionObserver === 'function'
-  ? new IntersectionObserver(entries => { for (const entry of entries) if (entry.isIntersecting) { lazy.unobserve(entry.target); void loadStored(entry.target) } })
+  ? new IntersectionObserver((entries, observer) => { for (const entry of entries) if (entry.isIntersecting) { observer.unobserve(entry.target); void loadStored(entry.target) } })
   : null
 function storedView(output) {
   const [mime, ref] = outputFiles(output)[0]
@@ -132,7 +133,7 @@ async function loadStored(box) {
     stored.set(ref.sha256, value)
     showStored(box, value)
   } catch (error) {
-    box.textContent = 'This plot could not be read: ' + (error?.message ?? error)
+    box.textContent = 'This plot could not be read: ' + (/** @type {Partial<Error> | undefined} */ (error)?.message ?? error)
   }
 }
 
@@ -334,7 +335,8 @@ function renderCompare(cell, into) {
   now.append(outputNodes(cell.outputs ?? []))
   const then = document.createElement('div')
   then.innerHTML = '<h4></h4>'
-  then.querySelector('h4').textContent = compare.label
+  const heading = /** @type {HTMLElement} */ (then.querySelector('h4'))
+  heading.textContent = compare.label
   if (compare.error) {
     const note = document.createElement('p')
     note.className = 'note warn'
@@ -474,11 +476,11 @@ function cellView(cell) {
     '<select data-cell="type" aria-label="Cell type" title="Cell type (M: text, Y: code)"><option value="code">Code</option><option value="markdown">Text</option><option value="raw">Raw</option></select>' +
     '<button type="button" data-cell="link" class="cell-link" title="Copy link to this cell" aria-label="Copy link to this cell">Link</button>' +
     '<button type="button" data-cell="delete" title="Delete cell" aria-label="Delete cell">✕</button></div>'
-  const tools = el.querySelector('.cell-tools')
+  const tools = /** @type {HTMLElement} */ (el.querySelector('.cell-tools'))
   const view = { el, prompt: el.querySelector('.prompt'), editor: el.querySelector('.editor'),
-    rendered: el.querySelector('.rendered'), outputs: el.querySelector('.outputs'), note: el.querySelector('.note'),
+    rendered: /** @type {HTMLElement} */ (el.querySelector('.rendered')), outputs: el.querySelector('.outputs'), note: el.querySelector('.note'),
     ran: el.querySelector('.ran'), compare: el.querySelector('.compare'), conflict: el.querySelector('.conflict'),
-    tool: name => tools.querySelector(`[data-cell="${name}"]`),
+    tool: name => /** @type {HTMLElement} */ (tools.querySelector(`[data-cell="${name}"]`)),
     editing: false, editorView: null, type: cell.cell_type }
   // The cell's own actions act on it; pressing one does not move focus into its editor
   tools.addEventListener('mousedown', event => event.stopPropagation())
@@ -487,7 +489,7 @@ function cellView(cell) {
     if (!act) return
     if (act === 'link') {
       // The Desktop builds the cell's link, copies it and says so.
-      try { connection.link(cell.id) } catch (error) { note(cell.id, 'No link: ' + (error?.message ?? error), 'warn') }
+      try { connection.link(cell.id) } catch (error) { note(cell.id, 'No link: ' + (/** @type {Partial<Error> | undefined} */ (error)?.message ?? error), 'warn') }
       return
     }
     select(cell.id, false)
@@ -856,7 +858,7 @@ async function continueSharedKernel() {
     peerStatus = null
     renderKernel()
   } catch (error) {
-    banner('Could not continue the shared kernel: ' + (error?.message ?? error))
+    banner('Could not continue the shared kernel: ' + (/** @type {Partial<Error> | undefined} */ (error)?.message ?? error))
   } finally {
     continuing = false
     renderKernel()
@@ -926,7 +928,7 @@ async function refreshKernelStatus() {
   try {
     applyKernelStatus(await connection.kernel({ op: 'status', pid: doc.kernel.pid }))
   } catch (error) {
-    if (error?.code === 'kernel:invalid_request') statusUnsupported = true
+    if (/** @type {{ code?: string } | undefined} */ (error)?.code === 'kernel:invalid_request') statusUnsupported = true
   }
 }
 
@@ -1035,7 +1037,8 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
       renderedDone = true
       ok = reply.status === 'ok'
     }
-  } catch (error) {
+  } catch (caught) {
+    const error = /** @type {Error & { code?: string, head?: { pid?: string, step: number } }} */ (caught)
     if (unsavedEdits) notify()
     if (error.code === 'kernel:stale') {
       if (!rewound && intent === 'run' && !stop.signal.aborted) {
@@ -1098,7 +1101,7 @@ async function closeCompare(id) {
   try {
     await connection.kernel({ op: 'end-as-of', cell: id })
   } catch (error) {
-    note(id, 'The comparison\'s kernel could not be ended: ' + (error?.message ?? error), 'warn')
+    note(id, 'The comparison\'s kernel could not be ended: ' + (/** @type {Partial<Error> | undefined} */ (error)?.message ?? error), 'warn')
   }
 }
 
@@ -1120,7 +1123,7 @@ async function runAsOf(id) {
     compares.set(id, { label: 'As of ' + at.toLocaleTimeString([], { timeStyle: 'short' }) + ' (kernel state ' + result.point.step + ', a fork)',
       outputs: result.reply.outputs })
   } catch (error) {
-    compares.set(id, { label: 'As of ' + AS_OF_MINUTES + ' minutes ago', error: error?.message ?? String(error) })
+    compares.set(id, { label: 'As of ' + AS_OF_MINUTES + ' minutes ago', error: /** @type {Partial<Error> | undefined} */ (error)?.message ?? String(error) })
   }
   render()
 }
@@ -1282,7 +1285,7 @@ function openMenu(trigger) {
   const wasOpen = openedMenu?.trigger === trigger
   closeMenu(false)
   if (wasOpen) return
-  const menu = document.getElementById(trigger.dataset.menu)
+  const menu = /** @type {HTMLElement} */ (document.getElementById(trigger.dataset.menu))
   openedMenu = { menu, trigger }
   menu.hidden = false
   trigger.setAttribute('aria-expanded', 'true')
@@ -1320,7 +1323,7 @@ function bind() {
   for (const button of document.querySelectorAll('[data-act]')) {
     if (button.tagName === 'BUTTON') button.addEventListener('click', () => { closeMenu(); void actions[button.getAttribute('data-act')]?.() })
   }
-  for (const trigger of document.querySelectorAll('[data-menu]')) {
+  for (const trigger of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-menu]'))) {
     trigger.addEventListener('click', event => { event.stopPropagation(); openMenu(trigger) })
     trigger.addEventListener('keydown', (/** @type {KeyboardEvent} */ event) => {
       if (event.key === 'ArrowDown' && openedMenu?.trigger !== trigger) { event.preventDefault(); openMenu(trigger) }

@@ -16,6 +16,7 @@ import { installResult, linkedCell, peerActivityText, progressText } from '../sc
 import { installDesktopBridge } from '../scripts/desktop-apps/bridge.mjs'
 import vm from 'node:vm'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from '../scripts/desktop-apps/notebook-preview.mjs'
+import { present } from './present.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
 const frame = value => MARK + JSON.stringify(value) + '\n'
@@ -38,7 +39,7 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
   ], 'the same plot twice is one file')
   assert.deepEqual(kept[1], { output_type: 'display_data', data: { 'text/plain': '<Figure 1>' },
     metadata: { width: 3, [OUTPUT_FILES]: { 'image/png': { path: files[0].path, sha256: sha(png), bytes: png.length } } } })
-  assert.equal(kept[2].data['text/plain'], 'Image', 'an output keeps a text representation')
+  assert.equal(present(kept[2].data)['text/plain'], 'Image', 'an output keeps a text representation')
   assert.deepEqual(kept[0], outputs[0])
   assert.deepEqual(kept[4], outputs[4], 'a small output stays in the document')
   assert.ok(JSON.stringify(kept).length < 2048, 'the document keeps references, not plots')
@@ -49,7 +50,7 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
   tampered[0] ^= 1
   await assert.rejects(outputValue(mime, ref, new Uint8Array(tampered)), (/** @type {any} */ error) => error.code === 'output:mismatch',
     'a stored output that does not match its reference is refused')
-  assert.deepEqual(outputFiles({ metadata: { [OUTPUT_FILES]: { 'image/png': { ...ref, path: '/shared/../x' } } } }), [], 'a path stays on the drive')
+  assert.deepEqual(outputFiles(/** @type {any} only the metadata */ ({ metadata: { [OUTPUT_FILES]: { 'image/png': { ...ref, path: '/shared/../x' } } } })), [], 'a path stays on the drive')
 
   const drive = new Map(files.map(file => [file.path, file.bytes]))
   assert.deepEqual(await inlineOutputs(kept, async path => drive.get(path) ?? null), outputs.map(output =>
@@ -60,7 +61,7 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
 
 test('a cell\'s progress is the requests the kernel reported, and the reply is still its last frame', async () => {
   const id = 'r1'
-  const proc = (stdout, waitReason) => ({ status: 'waiting', waitReason, step: 3, stdout, stdoutDelta: stdout })
+  const proc = (stdout, waitReason) => /** @type {any} a partial process */ ({ status: 'waiting', waitReason, step: 3, stdout, stdoutDelta: stdout })
   const fetch = url => frame({ type: 'progress', id, cell: 'c', event: 'fetch', url })
   const fetched = (url, bytes) => frame({ type: 'progress', id, cell: 'c', event: 'fetched', url, status: 200, bytes })
   const index = 'https://pypi.org/simple/tinyhello/'
@@ -97,10 +98,11 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
       return { ...done, step: 5 }
     },
   }
-  const session = createKernelSession({ transport, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+  const session = createKernelSession({ transport: /** @type {any} a partial fake */ (transport), window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
   const named = { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 }
   const result = await session.execute({ named, cell: 'c', source: '%pip install tinyhello', requestId: id,
-    onProgress: progress => heard.push([progress.requests, progress.wheels.length, progress.waiting]) })
+    onProgress: progress => heard.push([/** @type {Extract<typeof progress, { requests: unknown }>} a fetch report */ (progress).requests, /** @type {Extract<typeof progress, { requests: unknown }>} */ (progress).wheels.length, /** @type {Extract<typeof progress, { requests: unknown }>} */ (progress).waiting]) })
+  assert.ok(result.fetches)
   assert.deepEqual(heard, [[2, 0, 'tinyhello-1.0-py3-none-any.whl'], [2, 1, null]], 'once per step that reported something new')
   assert.deepEqual(result.fetches.wheels, summary.wheels)
 })
@@ -110,7 +112,7 @@ test('a cell whose processes wait on pipes is committed and answered by the step
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum' }), true)
   // Left yielded by a pipe wake (its last step waited on the pipe) it is on its way; yielded by a
   // step that used the cell's whole budget it is not (the cell is refused as kernel:budget)
-  const halt = { mode: 'quantum', quantumFuel: 1000 }
+  const halt = /** @type {any} a partial halt */ ({ mode: 'quantum', quantumFuel: 1000 })
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '12' }), true)
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '1000' }), false)
   assert.equal(kernelPending({ status: 'waiting', waitReason: 'http:3' }), true)
@@ -128,7 +130,7 @@ test('a cell whose processes wait on pipes is committed and answered by the step
       return { pid: 'k', status: 'waiting', waitReason: 'stdin', step: 6, checkpointRoot: root(6), incarnation: 1, stdout: reply, stdoutDelta: reply }
     },
   }
-  const session = createKernelSession({ transport, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+  const session = createKernelSession({ transport: /** @type {any} a partial fake */ (transport), window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
   const result = await session.execute({ named: { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 },
     cell: 'c', source: 'import subprocess; print(subprocess.run(["ls"], capture_output=True).stdout.decode())', requestId: id }).catch(error => error)
   assert.equal(result.code, undefined, 'a cell that waits on its processes is not refused')
@@ -136,7 +138,7 @@ test('a cell whose processes wait on pipes is committed and answered by the step
   assert.equal(result.reply.executionCount, 2)
   assert.equal(result.kernel.step, 6)
   const { settled, ...without } = transport
-  await assert.rejects(createKernelSession({ transport: without, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+  await assert.rejects(createKernelSession({ transport: /** @type {any} a partial fake */ (without), window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
     .execute({ named: { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 }, cell: 'c', source: 'x', requestId: id }),
   (/** @type {any} */ error) => error.code === 'kernel:http', 'a transport that cannot wait says so')
 })
@@ -154,13 +156,13 @@ test('as of a time names the last state between cells, never a cell waiting mid-
   ] }
   assert.deepEqual(kernelPointAt(proc, 3500), { pid: 'k', incarnation: 2, step: 2, checkpointRoot: root(2), timeMs: 2000 },
     'a step that waits for a receipt is mid-cell')
-  assert.equal(kernelPointAt(proc, 4500).step, 4)
-  assert.equal(kernelPointAt(proc, 9000).step, 4, 'a step without a checkpoint cannot be forked')
+  assert.equal(present(kernelPointAt(proc, 4500)).step, 4)
+  assert.equal(present(kernelPointAt(proc, 9000)).step, 4, 'a step without a checkpoint cannot be forked')
   assert.equal(kernelPointAt(proc, 999), null, 'nothing kept that early')
 })
 
 test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an ended kernel is left alone', async () => {
-  const applied = []
+  const applied = /** @type {{ command: string, input: { arguments: unknown } }[][]} */ ([])
   const tree = { 'nb-w-asof-1': { pid: 'nb-w-asof-1', status: 'waiting' }, 'nb-w-asof-2': { pid: 'nb-w-asof-2', status: 'killed' } }
   let kills = true
   const transport = {
@@ -176,7 +178,7 @@ test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an 
   const session = createKernelSession({ transport, window: 'w-asof', descriptorRef: null })
   kills = false
   await assert.rejects(session.end('nb-w-asof-1'), (/** @type {any} */ error) => error.code === 'kernel:end', 'a signal that does not end it is not signed')
-  assert.deepEqual(applied, [])
+  assert.deepEqual(applied, /** @type {typeof applied} */ ([]))
   kills = true
   assert.equal(await session.end('nb-w-asof-1'), true)
   assert.deepEqual(applied.map(updates => updates.map(update => [update.command, update.input.arguments])),
@@ -204,11 +206,11 @@ test('the save picture is the last cell that ran with its output, or its plot', 
   const sha = 'b'.repeat(64)
   doc.cells[1].outputs = [{ output_type: 'display_data', data: { 'text/plain': '<Figure 1>' },
     metadata: { [OUTPUT_FILES]: { 'image/svg+xml': { path: `/shared/.notebook-outputs/${sha}.svg`, sha256: sha, bytes: 10 } } } }]
-  assert.equal(previewModel(doc).kind, 'cell', 'a stored plot this window has not read is shown as its text')
+  assert.equal(present(previewModel(doc)).kind, 'cell', 'a stored plot this window has not read is shown as its text')
   assert.deepEqual(previewModel(doc, key => key === sha ? '<svg/>' : undefined), { kind: 'plot', count: 3, mime: 'image/svg+xml', value: '<svg/>' })
   doc.cells[1].outputs = [{ output_type: 'error', ename: 'NameError', evalue: "name 'plt' is not defined", traceback: [] }]
-  assert.deepEqual(previewModel(doc).output, ["NameError: name 'plt' is not defined"])
-  assert.equal(previewModel(doc).error, true)
+  assert.deepEqual(present(previewModel(doc)).output, ["NameError: name 'plt' is not defined"])
+  assert.equal(present(previewModel(doc)).error, true)
 
   // Drawn on any 2D context: here one that records its calls.
   const calls = []
@@ -219,24 +221,25 @@ test('the save picture is the last cell that ran with its output, or its plot', 
   assert.deepEqual(calls.filter(call => call[0] === 'fillText').map(call => call[1]), ['[3]', 'plt.plot([1, 2])', "NameError: name 'plt' is not defined"])
   assert.ok(calls.some(call => call[0] === 'fillStyle=' && call[1] === '#b3261e'), 'an error is drawn as one')
   calls.length = 0
-  drawPreview(context, { kind: 'plot', count: 3, mime: 'image/png', value: 'aGk=' }, { width: 640, height: 480 })
+  drawPreview(context, { kind: 'plot', count: 3, mime: 'image/png', value: 'aGk=' }, /** @type {any} a partial fake image: only its size is read */ ({ width: 640, height: 480 }))
   assert.deepEqual(calls.find(call => call[0] === 'drawImage').slice(2), [54, 26, 277, 208], 'the plot fits, its aspect kept')
 })
 
 // The bridge as a Desktop frame runs it (its source text), against a stub document; `port` is the Desktop's end.
 function frameBridge(t) {
-  const element = tagName => ({ tagName, hidden: false, children: [], attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
+  const element = tagName => ({ tagName, hidden: false, children: /** @type {unknown[]} */ ([]), attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
     setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })
   const document = { title: 'Notebook', readyState: 'complete', documentElement: element('HTML'), head: null, body: element('BODY'),
     querySelector: () => ({}), createElement: element }
   // set when the bridge posts its end of the channel
-  /** @type {MessagePort} */
-  let port
+  /** @type {MessagePort | undefined} */
+  let sent
   const window = { name: JSON.stringify({ protocol: 'chronolog-desktop/1', token: 't', branch: 'b', origin: 'https://desk.example', title: 'Notebook' }),
     document, MessageChannel, JSON, String, Error, Map, Set, Uint8Array, Promise, Number, location: { pathname: '/' }, addEventListener() {}, setTimeout, clearTimeout,
-    parent: { postMessage(message, origin, ports) { port = ports[0] } } }
+    parent: { postMessage(message, origin, ports) { sent = ports[0] } } }
   window.window = window
   vm.runInNewContext(`(${installDesktopBridge})()`, window)
+  const port = present(sent)
   const said = []
   port.onmessage = (/** @type {{ data?: any }} */ { data }) => said.push(data)
   // An open port keeps the test process alive, so it closes however the test ends.
@@ -349,9 +352,9 @@ sys.meta_path.insert(0, Absent())
 third = driver.handle(kernel, json.dumps({'id': 'r3', 'op': 'execute', 'cell': 'c3', 'source': 'import matplotlib'}))
 print(json.dumps({'written': out.getvalue(), 'first': first, 'second': second, 'third': third, 'reporter_cleared': pip.reporter is None, 'open': len(figures)}))
 `
-  const run = spawnSync(python(), ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
+  const run = spawnSync(present(python()), ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
   assert.equal(run.status, 0, run.stderr)
-  const result = JSON.parse(run.stdout.trim().split('\n').at(-1))
+  const result = JSON.parse(present(run.stdout.trim().split('\n').at(-1)))
   assert.ok(result.written.startsWith(MARK) && result.written.endsWith('\n') && result.written.split('\n').length === 2,
     'one progress frame, written while the cell ran')
   assert.deepEqual(JSON.parse(result.written.slice(MARK.length)), { event: 'fetch', url: 'https://pypi.org/simple/x/', type: 'progress', id: 'r1', cell: 'c1' })

@@ -43,6 +43,7 @@ const configuration = await automaticUserConfiguration(prepared, work, execution
 const source = await readFile(resolve(options['--checkpoint']), 'utf8')
 // First establish the expected identity with the actual qualified adapter. A
 // supplied manifest is never allowed to select a different machine binding.
+/** @type {ReturnType<typeof createAutomaticUserMachine> | null} */
 let machine = createAutomaticUserMachine(configuration, source)
 assert.equal(machine.snapshot(), source)
 const observed = machine.summary()
@@ -63,10 +64,13 @@ assert.ok(binding)
 const admission = { ...configuration, format: 'chronolog-native-scheduled-machine-probe/v1', binding }
 const store = new MemoryBytesStore(), cas = new ContentAddressedStore({ store })
 
+/** @template T @param {T} value @returns {NonNullable<T>} */
+function present(value) { assert.ok(value !== null && value !== undefined, 'a stored node is missing'); return value }
+
 // Use whole-region decoding and one independent hash per logical page as the
 // oracle for chunked capture, including duplicate pages and partial tails.
 async function compareFullScan(saved, snapshot) {
-  const metadata = async ref => JSON.parse(new TextDecoder().decode((await cas.get(parseCasRef(ref), 'public')).bytes))
+  const metadata = async ref => JSON.parse(new TextDecoder().decode(present(await cas.get(parseCasRef(ref), 'public')).bytes))
   const manifest = await metadata(saved.ref)
   const state = JSON.parse(snapshot), unique = new Set()
   const zeroHash = computeCasHash(new Uint8Array(PAGE))
@@ -108,6 +112,7 @@ assert.equal(restored, source)
 const request = { maxFuel: execution.policy.maxFuel, quantumFuel: 3072 }
 const expected = machine.advance(request)
 assert.equal(expected.status, 'suspended', expected.error)
+/** @type {string | null} */
 let successor = machine.snapshot()
 const successorHash = hash(successor)
 const persistedSuccessor = await putNativeCheckpoint(cas, successor, admission)
@@ -121,7 +126,7 @@ const { snapshot: freshSuccessor, stats: successorRead } = await coldRead(persis
 assert.equal(hash(freshSuccessor), successorHash)
 const reachable = await cas.reachable([parseCasRef(predecessor.ref), parseCasRef(persistedSuccessor.ref)])
 let payloadBytes = 0
-for (const ref of reachable) payloadBytes += (await cas.get(ref, 'public')).bytes.length
+for (const ref of reachable) payloadBytes += present(await cas.get(ref, 'public')).bytes.length
 for (const [file, expectedHash] of Object.entries(implementation)) assert.equal(hash(await readFile(new URL(file, import.meta.url))), expectedHash,
   `Implementation changed during positive page qualification: ${file}`)
 assert.equal(hash(await readFile(join(work, 'kernel-auto-programs.json'))), preparedManifestSha256,

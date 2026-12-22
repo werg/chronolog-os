@@ -1,10 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "strict": true,
     "noImplicitAny": true,
-    "strictNullChecks": true,
     "tsBuildInfoFile": ".cache/typecheck/strict.tsbuildinfo"
   },
-  "include": ["packages/*/src", "packages/wasi-jet/*.mjs", "types/*.d.ts"]
+  "include": ["packages/*/src", "packages/wasi-jet/*.mjs", "packages/nix-autoport/*.mjs", "packages/core", "types/*.d.ts"],
+  // Build inputs of the published image, hashed whole into its recipe: a comment there would rebuild it.
+  "exclude": ["**/node_modules", "**/artifacts", "**/target", "**/build", "**/dist", "packages/nix-autoport/postprocess.mjs", "packages/nix-autoport/python"]
 }

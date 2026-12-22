@@ -81,7 +81,7 @@ test('persistent VFS and SQLite observations reconcile changes from independent 
   assert.deepEqual(paths.conflicts, [])
   assert.deepEqual(rows.conflicts, [])
   assert.deepEqual(diffSurface(theirs.paths, paths.value).changes.map(c => c.key), ['/left.txt'])
-  assert.deepEqual(Object.values(rows.value.entries), [['a', 1, 'review', 1], ['b', 1, 'new', 0]])
+  assert.deepEqual(Object.values(/** @type {import('../packages/wasm-os/src/persistent-surface.mjs').RowSurface} */ (rows.value).entries), [['a', 1, 'review', 1], ['b', 1, 'new', 0]])
   assert.deepEqual(restoreSurface(JSON.parse(JSON.stringify(rows.value))), rows.value)
   const planned = await Promise.all([
     planSurfaceChange({ id: 'persistent-surfaces-vfs', before: theirs.paths, after: paths }),
@@ -112,17 +112,17 @@ test('persistent text splices preserve independent edits and require explicit ov
   const { observeText, observePaths, diffSurface, reconcileSurface, planSurfaceChange } =
     await import('../packages/wasm-os/src/persistent-surface.mjs')
   const { planOperations } = await import('../packages/wasm-os/src/operation.mjs')
-  const text = (value, revision = null) => observeText({ scope: 'log', resource: '/note.txt', revision, text: value })
+  const text = (value, /** @type {string | null} */ revision = null) => observeText({ scope: 'log', resource: '/note.txt', revision, text: value })
   const base = text('🦉 alpha\nbravo\ncharlie\nmango', 'v1')
   const mine = text('🦉 ALPHA\nbravo\ncharlie\nMANGO')
   const theirs = text('🦉 alpha\nBRAVO\ncharlie\nmango!', 'v2')
   assert.deepEqual(diffSurface(base, mine).changes, [{ start: 2, end: 7, text: 'ALPHA' }, { start: 22, end: 27, text: 'MANGO' }])
   const merged = reconcileSurface(base, mine, theirs)
   assert.deepEqual(merged.conflicts, [])
-  assert.equal(merged.value.text, '🦉 ALPHA\nBRAVO\ncharlie\nMANGO!')
+  assert.equal(/** @type {import('../packages/wasm-os/src/persistent-surface.mjs').TextSurface} */ (merged.value).text, '🦉 ALPHA\nBRAVO\ncharlie\nMANGO!')
   const overlap = reconcileSurface(base, mine, text('🦉 omega\nbravo\ncharlie\nmango', 'v3'))
   assert.ok(overlap.conflicts.some(conflict => conflict.kind === 'text'))
-  assert.equal(overlap.proposal.text, mine.text)
+  assert.equal(/** @type {import('../packages/wasm-os/src/persistent-surface.mjs').TextSurface} */ (overlap.proposal).text, /** @type {import('../packages/wasm-os/src/persistent-surface.mjs').TextSurface} */ (mine).text)
   await assert.rejects(planSurfaceChange({ id: 'unsafe-text', before: overlap.basis, after: overlap }), /unresolved/u)
   const conflict = reconcileSurface(text('xy'), text('x1y'), text('x2y'))
   assert.equal(conflict.conflicts[0].kind, 'text', 'different insertions at the same anchor must be preserved as conflict')
@@ -136,7 +136,7 @@ test('persistent text splices preserve independent edits and require explicit ov
   const edit = paths({ ...tree.entries, '/dir/old.txt': { kind: 'file', ref: 'b' } })
   const treeConflict = reconcileSurface(tree, remove, edit)
   assert.equal(treeConflict.conflicts[0].kind, 'ancestor')
-  assert.deepEqual(treeConflict.value.entries, edit.entries)
+  assert.deepEqual(/** @type {import('../packages/wasm-os/src/persistent-surface.mjs').PathSurface} */ (treeConflict.value).entries, /** @type {import('../packages/wasm-os/src/persistent-surface.mjs').PathSurface} */ (edit).entries)
   const competing = await Promise.all([
     planSurfaceChange({ id: 'remove-directory', before: tree, after: remove }),
     planSurfaceChange({ id: 'edit-child', before: tree, after: edit }),
@@ -158,7 +158,7 @@ test('SQL retains the simulation identity after an uncertain submission', async 
     async query() { return { dbRoot: 'root' } },
   }
   const sql = 'INSERT INTO seen VALUES (2)'
-  await assert.rejects(sqlExec(app, { sql }), (/** @type {any} */ e) => e.operationId === 'sim.db' && e.phase === 'submit')
-  assert.deepEqual(await sqlExec(app, { sql, operationId: 'sim.db' }), { opId: 'original', dbRoot: 'root' })
+  await assert.rejects(sqlExec(/** @type {any} a partial fake */ (app), { sql }), (/** @type {any} */ e) => e.operationId === 'sim.db' && e.phase === 'submit')
+  assert.deepEqual(await sqlExec(/** @type {any} a partial fake */ (app), { sql, operationId: 'sim.db' }), { opId: 'original', dbRoot: 'root' })
   assert.deepEqual(submitted, ['sim.db', 'sim.db'])
 })

@@ -167,7 +167,7 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
         JSON.stringify(cached.fixture) === JSON.stringify(fixtureBinding) &&
         JSON.stringify(cached.compilerSources) === JSON.stringify(compilerSources) &&
         JSON.stringify(cached.limits) === JSON.stringify(limits)) manifest = cached
-  } catch (error) { if (error.code !== 'ENOENT') throw error }
+  } catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error }
   if (!manifest) {
     assert.ok(!cacheOnly, 'AUTOMATIC_PREPARED_ARTIFACT_STALE: run the bounded offline preparation again')
     const { default: binaryen } = await import(pathToFileURL(binaryenPath).href)

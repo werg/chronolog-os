@@ -188,6 +188,9 @@ function kernelOrigin(kernel) {
  * raw `debug` facts (process id, state, fork source) kept for its tooltip and the copy action, and
  * its `state` (none, idle, running, earlier). A `notice` (what the last run did to the kernel, such as
  * "forked for this notebook") stands in for "idle" for a moment, so cell outputs keep only what code produced.
+ * @param {Parameters<typeof pythonName>[0]} kernel
+ * @param {{ running?: boolean, cellNumber?: number, elapsed?: string, rewound?: boolean, activity?: string,
+ *   viewers?: (string | undefined)[], notice?: string }} [options]
  */
 export function kernelLine(kernel, { running = false, cellNumber = 0, elapsed = '', rewound = false, activity = '', viewers = [], notice = '' } = {}) {
   const name = pythonName(kernel)

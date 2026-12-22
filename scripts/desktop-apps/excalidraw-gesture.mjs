@@ -46,7 +46,7 @@ export function gestureGate(notify) {
       if (!isInteracting(state)) return null
       // Renew only while edits continue. One timer per wait, independent of stroke frequency.
       // Leave five seconds for the parent frame to process the reply before its 30 s timeout.
-      return new Promise((resolve, reject) => {
+      return new Promise((/** @type {(value?: unknown) => void} */ resolve, reject) => {
         let seen = changes
         let timer
         const waiter = {

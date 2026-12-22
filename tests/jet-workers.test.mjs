@@ -12,6 +12,7 @@ import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
 import { createRiscvMachineJet, RISCV_JET_NODE_PATH } from '../packages/riscv-core/ts/riscv-jet.mjs'
 import { registerJets } from '../packages/wasi-jet/index.mjs'
 import { helloSetup, runRiscv, runWasiHello } from './fixtures/jet-worker-programs.mjs'
+import { present } from './present.mjs'
 
 const WORKER = new URL('./fixtures/jet-worker.mjs', import.meta.url)
 const WASI_NATIVE = new URL('../packages/wasi-jet/wasmtime-' + process.platform + '-' + process.arch + '.node', import.meta.url)
@@ -103,8 +104,8 @@ test('each jet\'s worker entry builds the same jet in a worker thread, marked wo
   const [wasmtime] = registerJets(new k.JetRegistry(), { programHashes: [hash] })
   const riscv = createRiscvMachineJet('ab'.repeat(32))
   for (const jet of [wasmtime, riscv]) {
-    assert.equal(jet.worker.workerSafe, true)
-    const built = await inWorker('buildFromEntry', { entry: jet.worker })
-    assert.deepEqual(built, [{ jetId: jet.jetId, programHash: jet.programHash, profileId: jet.profileId, workerSafe: true }])
+    assert.equal(present(present(jet).worker).workerSafe, true)
+    const built = await inWorker('buildFromEntry', { entry: present(jet).worker })
+    assert.deepEqual(built, [{ jetId: present(jet).jetId, programHash: present(jet).programHash, profileId: present(jet).profileId, workerSafe: true }])
   }
 })

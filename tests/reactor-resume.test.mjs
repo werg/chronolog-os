@@ -10,7 +10,7 @@ const pageSize = 65_536
 const treePageSize = 4096
 const ramSize = 4 * pageSize
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
-const pages = (cas, dbRoot = null) => new MerklePageFile({
+const pages = (cas, /** @type {string | null} */ dbRoot = null) => new MerklePageFile({
   cas, dbRoot, partition: 'public', pageSize: treePageSize, onMissingCas: hash => assert.fail('Unexpected missing node ' + hash),
 })
 

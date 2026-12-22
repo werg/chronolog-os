@@ -6,6 +6,7 @@ import { registerJets } from '../packages/wasi-jet/index.mjs'
 import * as k from '@chronolog/peer-session/kernel'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 /** @typedef {Parameters<typeof k.executeWasiProcV3>[0]} RunOptions */
 /** @typedef {import('./helpers.mjs').WasiRunOutput} WasiRunOutput */
@@ -182,9 +183,9 @@ test('a session opened after the Node host API loads runs the shell on the nativ
     }
     console.log(JSON.stringify(out))
   `
-  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+  const out = JSON.parse(present(execFileSync(process.execPath, ['--input-type=module', '-e', code], {
     cwd: new URL('../', import.meta.url), env, timeout: 540_000, encoding: 'utf8',
-  }).trim().split('\n').at(-1))
+  }).trim().split('\n').at(-1)))
   assert.equal(out.dev.stdout, 'jet\n')
   assert.ok(out.dev.engineCalls >= 1, 'a default session runs the shell on the jet: ' + JSON.stringify(out))
   assert.equal(out.off.stdout, 'jet\n')

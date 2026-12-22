@@ -12,6 +12,7 @@ import { manifestEntries, manifestMismatches, manifestSource, readManifest, writ
 import { activateEmscripten, missingTools, which } from '../scripts/desktop-apps/toolchain.mjs'
 import { apps as realApps } from '../scripts/desktop-apps/registry.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const document = text => ({ digest: text.length.toString(16).padStart(64, '0'), data: Buffer.from(text).toString('base64') })
 
@@ -172,7 +173,7 @@ test('a failed compile stage fails the apps that need it and no others', async t
   w.compiles.native.build = async () => { throw Error('cmake failed') }
   const { built, failed } = await buildDesktopApps(w.options)
   assert.deepEqual(built.map(entry => entry.id), ['chess'])
-  assert.match(failed.find(f => f.id === 'fifteen').error.message, /cmake failed/)
+  assert.match(present(failed.find(f => f.id === 'fifteen')).error.message, /cmake failed/)
 })
 
 test('missing tools and unknown apps stop the run before anything is built', async t => {

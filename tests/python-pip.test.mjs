@@ -20,8 +20,10 @@ import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { openSandbox } from '../packages/wasm-os/src/sandbox.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
 import { imagePythonPackages, openJobOs, osDevConfig, pythonImageMissing } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 // --- Fixture wheels: stored zip files with a RECORD, as a build backend writes them. ---
 function zip(entries) {
@@ -138,7 +140,7 @@ installed = ipy.execute('%pip install tinyhello')
 imported = ipy.execute('import tinyhello\\ntinyhello.hello()')
 print(json.dumps([installed['status'], installed['stdout'].splitlines()[-1], imported['status'], imported['outputs'][0]['data']['text/plain']]))`)
   assert.equal(run.exitCode, 0, run.stderr)
-  assert.deepEqual(JSON.parse(run.stdout.trim().split('\n').at(-1)), ['ok', 'Successfully installed tinyhello-1.0', 'ok', "'hello from tinyhello'"])
+  assert.deepEqual(JSON.parse(present(run.stdout.trim().split('\n').at(-1))), ['ok', 'Successfully installed tinyhello-1.0', 'ok', "'hello from tinyhello'"])
 })
 
 // --- Through the device: a stand-in PyPI behind the owner's egress gateway. ---
@@ -189,7 +191,7 @@ async function pipOs(t) {
     return { python: entry('python'), pip: entry('pip') }
   })
   const fetchFn = pypi()
-  const gateway = createEgressGateway(g.app, { owner: 'alice', watchFiles: false, fetchFn, approve: async () => 'origin' })
+  const gateway = createEgressGateway(g.app, { owner: 'alice', watchFiles: false, fetchFn, approve: async () => /** @type {const} */ ('origin') })
   t.after(() => gateway.stop())
   /** The owner's device releasing what waits, as the owner's page does. */
   const release = async () => {
@@ -258,6 +260,7 @@ test('%pip in a notebook kernel waits for the receipts, the next cell imports it
   // continually queue another sync while the kernel drains its current one.
   g.gateway.start()
   const pip = await notebook.execute({ cell: 'c1', source: '%pip install tinyhello' })
+  assert.ok(pip.reply)
   assert.equal(pip.reply.status, 'ok', text(pip.reply))
   assert.match(text(pip.reply), /Successfully installed tinyhello-1\.0/u)
   const imported = await notebook.execute({ named: pip.kernel, cell: 'c2', source: 'import tinyhello\ntinyhello.hello()' })
@@ -274,4 +277,29 @@ test('%pip in a notebook kernel waits for the receipts, the next cell imports it
     assert.equal(theirs.stateRoot, mine.stateRoot, pid)
   }
   assert.deepEqual(g.fetchFn.calls, [INDEX_URL, WHEEL_URL], 'fetched once, by the owner; the replica replays the receipts')
+})
+
+test('a forked sandbox\'s kernel runs cells, and a cell that waits for HTTP finishes when its receipt is delivered to the fork (needs DX14d)', { ...deviceGate, timeout: 600_000 }, async t => {
+  if (!await hasDeviceHttp()) return t.skip(DX14D)
+  const g = await pipOs(t)
+  const sb = await openSandbox(g.app, { name: 'dev' })
+  const fork = await sb.fork()
+  const branch = fork.branch
+  // The owner's device releasing what waits on the fork, with its own session and approval.
+  const gateway = createEgressGateway(g.app, { branch, owner: 'alice', watchFiles: false, fetchFn: g.fetchFn, approve: async () => /** @type {const} */ ('origin') })
+  t.after(() => gateway.stop())
+  gateway.start()
+
+  const kernel = fork.kernel()
+  const plain = await kernel.run('x = 6 * 7\nx')
+  assert.ok(plain.reply)
+  assert.equal(present(plain.reply.outputs[0].data)['text/plain'], '42')
+  const pip = await kernel.run('%pip install tinyhello')
+  assert.ok(pip.reply)
+  assert.equal(pip.reply.status, 'ok', JSON.stringify(pip.reply))
+  assert.deepEqual(g.fetchFn.calls, [INDEX_URL, WHEEL_URL])
+  const imported = await kernel.run('import tinyhello\ntinyhello.hello()')
+  assert.ok(imported.reply)
+  assert.equal(present(imported.reply.outputs[0].data)['text/plain'], "'hello from tinyhello'")
+  assert.equal(await g.app.query('procs', { query: 'get', arguments: { pid: kernel.pid } }), null, 'the parent has no such kernel')
 })

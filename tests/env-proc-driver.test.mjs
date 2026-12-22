@@ -3,6 +3,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createProcTreeDriver } from '../packages/wasm-os/src/proc-tree.mjs'
+import { present } from './present.mjs'
+
+// The driver over a fake app, which has only what the case reads.
+const driveFake = /** @type {(app: any, options?: Parameters<typeof createProcTreeDriver>[1]) => ReturnType<typeof createProcTreeDriver>} */ (createProcTreeDriver)
 
 function clock(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
@@ -14,16 +18,16 @@ function clock(t) {
 
 test('a live driver arms only the earliest deadline and skips HTTP waits', async t => {
   const advance = clock(t)
-  const bot = { pid: 'bot', status: 'waiting', nextDeadlineMs: 9000, inbox: [] }
+  const bot = { pid: 'bot', status: 'waiting', nextDeadlineMs: /** @type {number | null} */ (9000), inbox: /** @type {string[]} */ ([]) }
   const procs = {
     bot,
     gateway: { pid: 'gateway', status: 'waiting', nextDeadlineMs: 1100, httpRequest: { id: 'x' }, inbox: ['message'] },
     idle: { pid: 'idle', status: 'waiting' },
   }
-  /** @type {(change?: { changedTopics?: string[] }) => void} */ // the driver's change listener, set by `onChange`
+  /** @type {((change?: { changedTopics?: string[] }) => void) | undefined} */ // the driver's change listener, set by `onChange`
   let notify
   const steps = []
-  const driver = createProcTreeDriver({
+  const driver = driveFake({
     async caughtUp() {},
     onChange(fn) {
       assert.equal(notify, undefined)
@@ -45,11 +49,11 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
   driver.start()
   driver.start()
   await advance(0)
-  notify({ changedTopics: ['vfs'] })
+  present(notify)({ changedTopics: ['vfs'] })
   await advance(4000)
   assert.equal(driver.stats().ticks, 1)
   bot.nextDeadlineMs = 5100
-  for (let i = 0; i < 20; i++) notify({ changedTopics: ['procs'] })
+  for (let i = 0; i < 20; i++) present(notify)({ changedTopics: ['procs'] })
   await advance(0)
   await advance(99)
   assert.equal(driver.stats().ticks, 2)
@@ -59,7 +63,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
   await advance(60000)
   assert.deepEqual(driver.stats(), { ticks: 3, totalSteps: 1, active: true })
   bot.inbox.push('new message')
-  notify()
+  present(notify)()
   await advance(0)
   assert.deepEqual(steps.at(-1), { pid: 'bot' })
   driver.stop()
@@ -70,18 +74,18 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
 
 test('a materialization racing an idle query is rechecked exactly once', async t => {
   const advance = clock(t)
-  /** @type {(change?: { changedTopics?: string[] }) => void} */ // the driver's change listener, set by `onChange`
+  /** @type {((change?: { changedTopics?: string[] }) => void) | undefined} */ // the driver's change listener, set by `onChange`
   let notify
   const pending = Promise.withResolvers()
-  const driver = createProcTreeDriver({
+  const driver = driveFake({
     async caughtUp() {},
     onChange(fn) { notify = fn },
     query: () => pending.promise,
   })
   driver.start()
   await advance(0)
-  notify()
-  notify()
+  present(notify)()
+  present(notify)()
   pending.resolve({ procs: {} })
   await setImmediate()
   await advance(0)
@@ -93,7 +97,7 @@ test('a materialization racing an idle query is rechecked exactly once', async t
 test('a started driver without deadlines keeps no timer', async t => {
   const advance = clock(t)
   const app = { async caughtUp() {}, query: () => ({ procs: {} }) }
-  const driver = createProcTreeDriver(app)
+  const driver = driveFake(app)
   driver.start()
   await advance(0)
   await advance(600_000)
@@ -125,7 +129,7 @@ test('a reopened watch cursor retains a missed change and a lost reply enqueues 
       return { accepted: true }
     },
   }
-  const driver = () => createProcTreeDriver(app, { watches: [{ topic: 'vfs', prefix: '/shared', pid: 'indexer' }] })
+  const driver = () => driveFake(app, { watches: [{ topic: 'vfs', prefix: '/shared', pid: 'indexer' }] })
   await driver().tick()
   version++
   loseReply = true
@@ -161,7 +165,7 @@ test('a watch wakes on provisional state, without a final read', async () => {
       return { materialized: async () => ({ outcome: 'accepted' }) }
     },
   }
-  await createProcTreeDriver(app, { watches: [{ topic: 'vfs', pid: 'indexer' }] }).tick()
+  await driveFake(app, { watches: [{ topic: 'vfs', pid: 'indexer' }] }).tick()
   assert.equal(wakes.length, 1, 'a provisional change must wake the watch at once')
 })
 
@@ -173,7 +177,7 @@ test('a step whose pipe wakes run out of chained quanta leaves the rest yielded,
     reader: { pid: 'reader', status: 'waiting', waitReason: 'pipe', inbox: [] },
   }
   const steps = []
-  const driver = createProcTreeDriver({
+  const driver = driveFake({
     async caughtUp() {},
     onChange() { return () => {} },
     async query(topic, /** @type {{ query?: any, arguments?: any }} */ { query, arguments: { pid } }) { return query === 'list' ? { procs } : procs[pid] },

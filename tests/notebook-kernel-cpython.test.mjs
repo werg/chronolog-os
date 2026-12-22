@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { createHash } from 'node:crypto'
 import { kernelRunOf, replyText } from '../packages/wasm-os/src/kernel-runs.mjs'
+import { present } from './present.mjs'
 
 /** The CPython release the committed image was built from (its python.json). */
 const imagePythonVersion = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
@@ -72,25 +73,25 @@ test('the kernel driver runs cells on the image\'s CPython and answers with nbfo
     { output_type: 'stream', name: 'stderr', text: 'careful\n' },
     { output_type: 'stream', name: 'stdout', text: 'done\n' },
   ], 'streams keep the order the cell wrote them in')
-  assert.deepEqual(rich.outputs.map(out => [out.output_type, Object.keys(out.data).sort()]), [
+  assert.deepEqual(rich.outputs.map(out => [out.output_type, Object.keys(present(out.data)).sort()]), [
     ['display_data', ['application/json', 'image/png', 'image/svg+xml', 'text/plain']],
     ['execute_result', ['text/html', 'text/plain']],
   ])
-  assert.equal(rich.outputs[0].data['image/png'], 'iVBORw==')
-  assert.deepEqual(rich.outputs[0].data['application/json'], { rows: 2 })
+  assert.equal(present(rich.outputs[0].data)['image/png'], 'iVBORw==')
+  assert.deepEqual(present(rich.outputs[0].data)['application/json'], { rows: 2 })
   assert.equal(rich.executionCount, 3)
   assert.equal(error.status, 'error')
   assert.deepEqual([error.ename, error.evalue], ['ZeroDivisionError', 'division by zero'])
-  const traceback = error.outputs.at(-1).traceback.join('\n')
+  const traceback = present(present(error.outputs.at(-1)).traceback).join('\n')
   assert.match(traceback, /File "<cell \[4\]>", line 3/u)
   assert.match(traceback, /in walk\n {4}return 1 \/ n/u, 'the traceback shows the cell\'s own lines')
   assert.doesNotMatch(traceback, /chronolog_kernel/u, 'the driver\'s frames are not shown')
   assert.deepEqual(after.outputs[0].data, { 'text/plain': "'Rome'" }, 'state survives a failed cell')
   assert.deepEqual([exit.status, exit.ename], ['error', 'SystemExit'], 'SystemExit ends the cell, not the kernel')
-  assert.match(input.evalue, /input\(\) cannot wait inside a cell/u)
-  assert.match(random.outputs[0].data['text/plain'], /^0\.\d+$/u)
+  assert.match(present(input.evalue), /input\(\) cannot wait inside a cell/u)
+  assert.match(/** @type {string} */ (present(random.outputs[0].data)['text/plain']), /^0\.\d+$/u)
   assert.deepEqual([silent.executionCount, silent.outputs], [9, []], 'a trailing semicolon hides the result')
-  assert.equal(frames.at(-1).type, 'refused')
+  assert.equal(present(frames.at(-1)).type, 'refused')
   // Re-execution: the same operation gives the same outputs; another operation
   // draws other random numbers.
   assert.equal((await runKernel(cas, python, stdin)).stdout, output.stdout)
@@ -122,12 +123,12 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
   assert.equal(parseKernelFrames(output.stdout)[0].implementation, 'ipython')
   const reply = i => kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i)
-  assert.equal(reply(0).outputs[0].data['text/plain'], '42')
-  assert.deepEqual(reply(1).outputs.map(out => out.output_type === 'stream' ? out.text : out.data['text/html'] ?? out.data['text/plain']),
+  assert.equal(present(reply(0).outputs[0].data)['text/plain'], '42')
+  assert.deepEqual(reply(1).outputs.map(out => out.output_type === 'stream' ? out.text : present(out.data)['text/html'] ?? present(out.data)['text/plain']),
     ['<b>hi</b>', 'out\n', '43'], 'display, print and the result keep their order')
-  assert.match(reply(2).outputs[0].text, /per loop/u)
+  assert.match(/** @type {string} */ (reply(2).outputs[0].text), /per loop/u)
   assert.equal(reply(3).ename, 'ZeroDivisionError')
-  assert.ok(reply(3).outputs.at(-1).traceback.length > 1)
+  assert.ok(present(present(reply(3).outputs.at(-1)).traceback).length > 1)
 })
 
 test('two peers collaboratively share and continue a real CPython notebook kernel across yielded multi-quantum steps', {
@@ -139,8 +140,9 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
     const descriptor = await putJobProgram(cas, pythonJobProgram(), { packages: { python3: packages.python3 }, maxFuel: PYTHON_FUEL })
     return { python: { descriptor, maxFuel: PYTHON_FUEL } }
   }, { factFuel: 16_000_000 })
+  assert.ok(g.app.session.authority)
 
-  const descriptorRef = /** @type {any} */ (g.app.session.authority.latest().registers.bindings.get('os/dev').config).jobs.python.descriptor // the config is a JSON value
+  const descriptorRef = /** @type {any} */ (present(g.app.session.authority.latest().registers.bindings.get('os/dev')).config).jobs.python.descriptor // the config is a JSON value
   const makeKernel = (app, win) => createKernelSession({
     transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }),
     window: win, descriptorRef, cellFuel: PYTHON_FUEL, quantumFuel: QUANTUM_FUEL,
@@ -150,9 +152,10 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   // Peer A spawns the shared CPython kernel and sets state
   const peerA = makeKernel(g.app, 'shared-nb')
   const first = await peerA.execute({ cell: 'c1', source: 'x = 40\nx', requestId: 'run-c1' })
+  assert.ok(first.reply)
   assert.equal(text(first.reply), '40')
   // The process tree records the run: its signer, and the digest of the reply the cell shows
-  const recorded = kernelRunOf(await g.app.query('procs', { query: 'get', arguments: { pid: first.kernel.pid } }), 'run-c1')
+  const recorded = present(kernelRunOf(await g.app.query('procs', { query: 'get', arguments: { pid: first.kernel.pid } }), 'run-c1'))
   const sha = text => createHash('sha256').update(text).digest('hex')
   assert.deepEqual([recorded?.cell, recorded?.source, recorded?.reply], ['c1', sha('x = 40\nx'), sha(replyText(first.reply.outputs))],
     "the real process tree records the run's source and reply")
@@ -176,6 +179,6 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   assert.equal(text(cont.reply), '42')
 
   // Peer B continues on the exact same live CPython kernel, inheriting Peer A's variables
-  const third = await peerB.execute({ named: cont.kernel, cell: 'c3', source: 'x + 8' })
+  const third = await peerB.execute({ named: /** @type {import('../packages/wasm-os/src/notebook-kernel.mjs').KernelName} */ (cont.kernel), cell: 'c3', source: 'x + 8' })
   assert.equal(text(third.reply), '50', 'Peer B inherits Peer A heap state from the shared CPython checkpoint')
 })

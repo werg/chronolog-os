@@ -49,12 +49,60 @@ export const P9_ERRNO = Object.freeze({
   EOPNOTSUPP: 95,
 })
 
+/** @typedef {typeof P9_TYPE} T */
+/** @typedef {{ type: number, version: number, path: bigint | number }} Qid `type`: a `P9_QID_TYPE` */
+/**
+ * One `Rreaddir` entry, named by `name` or its UTF-8 `nameBytes`.
+ * @typedef {{ qid: Qid, offset: bigint, type: number, name?: string, nameBytes?: Uint8Array }} DirEntry
+ */
+/**
+ * A message to encode, by `type`; an optional field has a default on the wire.
+ * @typedef {{ tag?: number } & (
+ *   | { type: T['Tversion'] | T['Rversion'], msize: number, version: string }
+ *   | { type: T['Tattach'], fid: number, afid?: number, uname?: string, aname?: string, nUname?: number }
+ *   | { type: T['Rattach'] | T['Rsymlink'] | T['Rmkdir'], qid: Qid }
+ *   | { type: T['Twalk'], fid: number, newfid: number, wnames: string[] }
+ *   | { type: T['Rwalk'], qids: Qid[] }
+ *   | { type: T['Tlopen'], fid: number, flags?: number }
+ *   | { type: T['Rlopen'] | T['Rlcreate'], qid: Qid, iounit?: number }
+ *   | { type: T['Tlcreate'], fid: number, name: string, flags?: number, mode?: number, gid?: number }
+ *   | { type: T['Tread'] | T['Treaddir'], fid: number, offset: bigint | number, count: number }
+ *   | { type: T['Rread'], data: Uint8Array }
+ *   | { type: T['Twrite'], fid: number, offset: bigint | number, data: Uint8Array }
+ *   | { type: T['Rwrite'], count: number }
+ *   | { type: T['Tgetattr'], fid: number, requestMask?: bigint }
+ *   | { type: T['Rgetattr'], qid: Qid, mode: number, size: bigint, valid?: bigint, uid?: number, gid?: number, nlink?: bigint, mtimeSec?: bigint }
+ *   | { type: T['Tsetattr'], fid: number, valid: number, mode: number, uid: number, gid: number, size: bigint }
+ *   | { type: T['Tstatfs'] | T['Treadlink'] | T['Tclunk'], fid: number }
+ *   | { type: T['Rreadlink'], target?: string }
+ *   | { type: T['Tfsync'], fid: number, datasync?: number }
+ *   | { type: T['Tflush'], oldtag: number }
+ *   | { type: T['Rreaddir'], entries?: DirEntry[] }
+ *   | { type: T['Tsymlink'], fid: number, name: string, symtgt: string, gid?: number }
+ *   | { type: T['Tlock'], fid: number, lockType?: number, flags?: number, start?: bigint, length?: bigint, procId?: number, clientId?: string }
+ *   | { type: T['Rlock'], status?: number }
+ *   | { type: T['Tgetlock'], fid: number, lockType?: number, start?: bigint, length?: bigint, procId?: number, clientId?: string }
+ *   | { type: T['Rgetlock'], lockType?: number, start?: bigint, length?: bigint, procId?: number, clientId?: string }
+ *   | { type: T['Tlink'], dfid: number, fid: number, name: string }
+ *   | { type: T['Tmkdir'], dfid: number, name: string, mode?: number, gid?: number }
+ *   | { type: T['Trenameat'], olddirfid: number, oldname: string, newdirfid: number, newname: string }
+ *   | { type: T['Tunlinkat'], dfid: number, name: string, flags?: number }
+ *   | { type: T['Rstatfs'] | T['Rsetattr'] | T['Rfsync'] | T['Rflush'] | T['Rlink'] | T['Rrenameat'] | T['Runlinkat'] | T['Rclunk'] }
+ *   | { type: T['Rlerror'], ecode: number }
+ * )} P9Message
+ */
+/**
+ * A decoded message: every field its type carries on the wire.
+ * @typedef {P9Message extends infer M ? M extends unknown ? Required<M> : never : never} DecodedP9Message
+ */
+
 class Writer {
   constructor(initialCap = 256) {
     this.buf = new Uint8Array(initialCap)
     this.dv = new DataView(this.buf.buffer)
     this.pos = 7
   }
+  /** @param {number} extra */
   #ensure(extra) {
     const need = this.pos + extra
     if (need <= this.buf.byteLength) return
@@ -65,13 +113,24 @@ class Writer {
     this.buf = next
     this.dv = new DataView(next.buffer)
   }
+  /** @param {number} v */
   u8(v) { this.#ensure(1); this.buf[this.pos++] = v & 0xff }
+  /** @param {number} v */
   u16(v) { this.#ensure(2); this.dv.setUint16(this.pos, v, true); this.pos += 2 }
+  /** @param {number} v */
   u32(v) { this.#ensure(4); this.dv.setUint32(this.pos, v >>> 0, true); this.pos += 4 }
+  /** @param {number | bigint} v */
   u64(v) { this.#ensure(8); this.dv.setBigUint64(this.pos, typeof v === 'bigint' ? v : BigInt(v), true); this.pos += 8 }
+  /** @param {Uint8Array} u8 */
   bytes(u8) { const n = u8.byteLength; this.#ensure(n); this.buf.set(u8, this.pos); this.pos += n }
+  /** @param {string} s */
   str(s) { const b = utf8Encode(s); this.u16(b.byteLength); this.bytes(b) }
+  /** @param {Qid} q */
   qid(q) { this.u8(q.type); this.u32(q.version); this.u64(q.path) }
+  /**
+   * @param {number} type
+   * @param {number} tag
+   */
   finish(type, tag) {
     const total = this.pos
     this.dv.setUint32(0, total, true)
@@ -82,16 +141,19 @@ class Writer {
 }
 
 class Reader {
+  /** @param {Uint8Array} buf */
   constructor(buf) { this.buf = buf; this.dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength); this.pos = 0 }
   u8() { return this.buf[this.pos++] }
   u16() { const v = this.dv.getUint16(this.pos, true); this.pos += 2; return v }
   u32() { const v = this.dv.getUint32(this.pos, true); this.pos += 4; return v }
   u64() { const v = this.dv.getBigUint64(this.pos, true); this.pos += 8; return v }
+  /** @param {number} n */
   bytes(n) { const s = this.buf.subarray(this.pos, this.pos + n); this.pos += n; return s }
   str() { const n = this.u16(); const s = utf8Decode(this.buf.subarray(this.pos, this.pos + n)); this.pos += n; return s }
   qid() { return { type: this.u8(), version: this.u32(), path: this.u64() } }
 }
 
+/** @param {P9Message} msg */
 export function encodeP9Message(msg) {
   let cap = 256
   if (msg.type === P9_TYPE.Rread) cap = 11 + msg.data.byteLength
@@ -156,7 +218,7 @@ export function encodeP9Message(msg) {
         w.qid(e.qid)
         w.u64(e.offset)
         w.u8(e.type)
-        const name = e.nameBytes ?? utf8Encode(e.name)
+        const name = e.nameBytes ?? utf8Encode(/** @type {string} */ (e.name))
         w.u16(name.byteLength); w.bytes(name)
       }
       w.dv.setUint32(countPos, w.pos - dataStart, true)
@@ -202,6 +264,10 @@ export function encodeP9Message(msg) {
   return w.finish(msg.type, msg.tag ?? 0)
 }
 
+/**
+ * @param {Uint8Array} buf
+ * @returns {DecodedP9Message}
+ */
 export function decodeP9Message(buf) {
   const r = new Reader(buf)
   const size = r.u32()
@@ -218,12 +284,14 @@ export function decodeP9Message(buf) {
       return { type, tag, qid: r.qid() }
     case P9_TYPE.Twalk: {
       const fid = r.u32(), newfid = r.u32(), nw = r.u16()
+      /** @type {string[]} */
       const wnames = []
       for (let i = 0; i < nw; i++) wnames.push(r.str())
       return { type, tag, fid, newfid, wnames }
     }
     case P9_TYPE.Rwalk: {
       const nq = r.u16()
+      /** @type {Qid[]} */
       const qids = []
       for (let i = 0; i < nq; i++) qids.push(r.qid())
       return { type, tag, qids }

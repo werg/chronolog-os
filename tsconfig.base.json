@@ -11,8 +11,7 @@
     "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true,
     "maxNodeModuleJsDepth": 0,
-    "strict": false,
-    "noImplicitAny": false,
-    "strictNullChecks": false
+    "strict": true,
+    "noImplicitAny": false
   }
 }

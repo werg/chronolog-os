@@ -19,6 +19,7 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { COMMAND_MEMORY_BYTES, imagePackages, LEAF_COMMAND_FUEL, PREINSTALLED_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
 import { prebuildWasiToolBuilds, putWasiToolPackage, toolLimits } from '../packages/wasm-os/src/wasi-package.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const MIB = 1024 * 1024
 const wasm = wat => {
@@ -70,7 +71,7 @@ test('a package\'s limits are what the kernel admits: memory in whole pages up t
 
 test('a prebuilt tool build is pinned under its build key, and a program that cannot be built fails loudly', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const builds = await prebuildWasiToolBuilds(cas, GROW, { maxMemoryBytes: 64 * MIB })
+  const builds = present(await prebuildWasiToolBuilds(cas, GROW, { maxMemoryBytes: 64 * MIB }))
   const sourceHash = Buffer.from(await crypto.subtle.digest('SHA-256', GROW)).toString('hex')
   assert.deepEqual(Object.keys(builds), [wasiProcV3BuildKey(sourceHash, { maxMemoryBytes: 64 * MIB, lowering: 'none' })])
   assert.match(builds[Object.keys(builds)[0]], /^cas:sha256-[0-9a-f]{64}$/u)
@@ -106,7 +107,7 @@ test('each program runs within its package\'s limits wherever it starts, clamped
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  const ref = async (name, wasmBytes, limits = null) => (await putWasiToolPackage(app.cas, { name, wasmBytes, limits })).ref
+  const ref = async (name, wasmBytes, /** @type {{ maxFuel?: number, maxMemoryBytes?: number } | null} */ limits = null) => (await putWasiToolPackage(app.cas, { name, wasmBytes, limits })).ref
   const packages = {
     grow: await ref('grow', GROW),
     'grow-small': await ref('grow-small', GROW, { maxMemoryBytes: 64 * MIB }),
@@ -120,9 +121,9 @@ test('each program runs within its package\'s limits wherever it starts, clamped
   }
   await createOs(app, { name: 'dev', packages })
   await createOs(app, { name: 'small', packages, maxMemoryBytes: 80 * MIB })
-  const run = async (cmd, { name = 'dev', maxFuel = null } = {}) => {
+  const run = async (cmd, /** @type {{ name?: string, maxFuel?: number | null }} */ { name = 'dev', maxFuel = null } = {}) => {
     const ran = await runOnOs(app, { name, cmd, ...(maxFuel !== null ? { maxFuel } : {}) })
-    return ran.result ?? { code: ran.code }
+    return /** @type {Exclude<typeof ran.result, null | undefined>} a run without a result fails the reads below */ (ran.result ?? { code: ran.code })
   }
   const status = async (cmd, options) => (await run(`${cmd}; echo "status=$?"`, options)).stdout
 

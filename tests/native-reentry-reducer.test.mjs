@@ -12,6 +12,7 @@ import { putNativeCheckpoint } from '../experiments/linux-reentry/kernel-checkpo
 import { proveSignedReentry } from '../experiments/linux-reentry/kernel-reentry-proof.mjs'
 import { nativeSnapshotFixture } from './native-snapshot-fixture.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 // Typed `any`: each vendored package declares its own copy of the store class
 const casStore = () => /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
@@ -109,7 +110,7 @@ test('the descriptor binds its horizon, the original seed and the exact log', as
     const other = await putContinuationSeed(cas, alternate)
     await assert.rejects(table.resolve(continuationRequest(local.definition, { ...alternate, ref: other })),
       /REENTRY_UNAUTHORIZED_CUT/)
-    const last = await table.verifyRequest(second)
+    const last = present(await table.verifyRequest(second))
     const third = continuationRequest(local.definition, { .../** @type {any} */ (last.output), ref: last.continuationStepRef })
     await assert.rejects(table.resolve(third), /REENTRY_UNAUTHORIZED_CUT/)
     assert.equal(table.known(third), undefined)
@@ -256,7 +257,7 @@ test('a checkpoint reader rebuilds only the requested prefix and its receipt sta
     const release = await sibling.effects().request({ effectId, destination,
       payloadDigest: effectPayloadDigest(output.completion.payload) }, { operationId: 'copied-release' })
     await sibling.sync()
-    assert.match((await release.finalized()).rejectionCode, /effect_intention_missing/)
+    assert.match(present((await release.finalized()).rejectionCode), /effect_intention_missing/)
     assert.deepEqual(await releasesOf(sibling), [])
   } finally { await Promise.all([app.close(), peer?.close(), sibling?.close()]) }
 })

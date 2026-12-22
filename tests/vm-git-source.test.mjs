@@ -13,6 +13,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { createMachine, linuxBootBundle, runOnMachine } from '../packages/vm/src/machines.mjs'
 import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 let hasArtifacts = existsSync(REACTOR_WASM_PATH)
 if (hasArtifacts) {
@@ -80,7 +81,7 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
     console.log(`# git commit + push in derivation: ${Date.now() - t0} ms`)
     assert.ok(pushed.result, `push refused: ${pushed.code}`)
     assert.equal(pushed.result.exitCode, 0, pushed.result.stderr + '\n' + pushed.result.stdout)
-    const pushedSha = pushed.result.stdout.trim().split('\n').at(-1)
+    const pushedSha = present(pushed.result.stdout.trim().split('\n').at(-1))
     assert.match(pushedSha, /^[0-9a-f]{40}$/u)
 
     // The `source` topic's main ref moved atomically in the exact same fact!
@@ -104,6 +105,7 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
         'git push chronolog::source feat 2>&1; echo rc=$?',
       ].join(' && '),
     })
+    assert.ok(undeclared.result)
     assert.match(undeclared.result.stdout, /vm:undeclared_write/u)
     assert.equal((await submitter.query('source', { kind: 'resolve', ref: 'feat' })).sha, null)
 
@@ -131,7 +133,7 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
     assert.equal(cloned.result.exitCode, 0, cloned.result.stderr + '\n' + cloned.result.stdout)
     assert.match(cloned.result.stdout, /hello from reducer git/u)
     assert.match(cloned.result.stdout, /export const x = 42;/u)
-    const secondSha = cloned.result.stdout.trim().split('\n').at(-1)
+    const secondSha = present(cloned.result.stdout.trim().split('\n').at(-1))
     assert.match(secondSha, /^[0-9a-f]{40}$/u)
     assert.notEqual(secondSha, pushedSha)
     assert.equal((await submitter.query('source', { kind: 'resolve', ref: 'main' })).sha, secondSha)

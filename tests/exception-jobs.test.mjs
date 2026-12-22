@@ -18,9 +18,10 @@ import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { forkProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram, terminalCommands } from '../scripts/build-job-programs.mjs'
 import { openJobOs, osDevConfig, plain } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 const source = new Uint8Array(readFileSync(new URL('./fixtures/cxx-exceptions/main.wasm', import.meta.url)))
-const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
+const permissions = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcPermissions} */ ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' })
 
 test('the fixture uses Wasm exceptions, and the job program has none left', async () => {
   assert.equal(createHash('sha256').update(source).digest('hex'), '4f18007a55f7405889e4ba44d03f394084a331dd8a8774bc074a870d1d2bc986')
@@ -78,7 +79,7 @@ test('a terminal program built with wasm-eh-v1 gets a job that requires its own 
 
 test('a C++ job throws and catches across terminal waits, forks mid-unwind, and replays', { timeout: 240_000 }, async t => {
   const g = await openJobOs(t, async cas => ({ cxx: await putJobProgram(cas, await buildJobProgram(source)) }))
-  const started = await g.exec(['cxx'], 'cxx', { permissions })
+  const started = present(await g.exec(['cxx'], 'cxx', { permissions }))
   assert.equal(started.status, 'waiting')
   assert.match(plain(started.stdout), /start\? $/u)
 
@@ -88,7 +89,7 @@ test('a C++ job throws and catches across terminal waits, forks mid-unwind, and 
   assert.match(plain(unwinding.stdoutDelta), /cleanup\? $/u)
 
   // A fork taken mid-unwind continues the same exception with its own input.
-  const fork = await forkProc(g.app, { pid: 'cxx', childPid: 'cxx-fork' })
+  const fork = present(await forkProc(g.app, { pid: 'cxx', childPid: 'cxx-fork' }))
   assert.equal(fork.status, 'waiting')
   assert.match(plain((await g.send('cxx', 'parent\r')).stdoutDelta), /cleanup:parent\n?.*caught\? $/su)
   assert.match(plain((await g.send('cxx-fork', 'child\r')).stdoutDelta), /cleanup:child\n?.*caught\? $/su)
@@ -135,17 +136,17 @@ test('stopped every few hundred instructions, a C++ program resumes mid-unwind w
   const descriptorRef = (await g.app.query('os/dev', { query: 'environment' }))?.jobs?.cxx ??
     osDevConfig(g.app).jobs.cxx
   const run = async (pid, quantumFuel) => {
-    let proc = await spawnProc(g.app, { pid, descriptorRef, argv: ['cxx'], stdin: 'go\nquantum\nok\n', permissions,
-      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel } })
-    while (proc.status === 'yielded' || proc.status === 'ready') proc = await stepProc(g.app, { pid, proc })
+    let proc = present(await spawnProc(g.app, { pid, descriptorRef, argv: ['cxx'], stdin: 'go\nquantum\nok\n', permissions,
+      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel } }))
+    while (proc.status === 'yielded' || proc.status === 'ready') proc = present(await stepProc(g.app, { pid, proc }))
     return proc
   }
-  const whole = await run('whole', 400_000_000)
+  const whole = present(await run('whole', 400_000_000))
   assert.equal(whole.status, 'exited')
   assert.equal(whole.exitCode, 0)
   assert.equal(whole.stdout, 'start? cleanup? cleanup:quantum\ncaught? caught:5:ok\nwhat:from libc++\n')
   const quanta = Math.max(150, Math.floor(Number(whole.fuelUsed) / 300))
-  const sliced = await run('sliced', quanta)
+  const sliced = present(await run('sliced', quanta))
   assert.equal(sliced.stdout, whole.stdout)
   assert.equal(sliced.exitCode, 0)
   assert.equal(sliced.fuelUsed, whole.fuelUsed, 'the same work across checkpoint restores')
@@ -155,13 +156,13 @@ test('stopped every few hundred instructions, a C++ program resumes mid-unwind w
 test("the image's Lua, built with setjmp/longjmp as Wasm exceptions, runs as a job and recovers from errors", { timeout: 240_000 }, async t => {
   const lua = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', 'lua5_4', 'bin', 'lua')))
   const g = await openJobOs(t, async cas => ({ lua: await putJobProgram(cas, await buildJobProgram(lua)) }))
-  const started = await g.exec(['lua'], 'lua', { permissions })
+  const started = present(await g.exec(['lua'], 'lua', { permissions }))
   assert.equal(started.status, 'waiting')
   assert.match(plain(started.stdout), /Lua 5\.4/u)
   // error() longjmps out of the call; pcall catches it, and the REPL reports an uncaught one and goes on.
   assert.match(plain((await g.send('lua', "print(pcall(error, 'boom'))\r")).stdoutDelta), /false\s+boom/u)
   assert.match(plain((await g.send('lua', "error('loud')\r")).stdoutDelta), /loud/u)
-  const fork = await forkProc(g.app, { pid: 'lua', childPid: 'lua-fork' })
+  const fork = present(await forkProc(g.app, { pid: 'lua', childPid: 'lua-fork' }))
   assert.equal(fork.status, 'waiting')
   assert.match(plain((await g.send('lua-fork', 'print(6*7)\r')).stdoutDelta), /\b42\b/u)
   assert.match(plain((await g.send('lua', 'print(select(2, pcall(function() local t = nil; return t.x end)))\r')).stdoutDelta),

@@ -5,11 +5,12 @@ import { canonicalJson } from '@chronolog/peer-session/browser'
 
 export const HTTP_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u
+/** @param {unknown} id @returns {id is string} */
 export const validId = id => typeof id === 'string' && idPattern.test(id) && !Object.hasOwn(Object.prototype, id)
 const fields = ['format', 'id', 'url', 'method', 'secret', 'body', 'bodyRef']
 export const casRefPattern = /^cas:sha256-[0-9a-f]{64}$/u
 const encoder = new TextEncoder()
-const withinBytes = (value, max) => {
+const withinBytes = (/** @type {unknown} */ value, /** @type {number} */ max) => {
   try { return encoder.encode(canonicalJson(value, max)).length <= max } catch { return false }
 }
 
@@ -17,20 +18,35 @@ const withinBytes = (value, max) => {
  * The lower-cased `https://host[:port]` prefix of a request URL: the origin a
  * person approves. `chronolog/proc-tree` derives the same string to check the
  * `origin` a receipt records.
+ * @param {unknown} url
  */
 export function httpRequestOrigin(url) {
   const m = typeof url === 'string' ? /^https:\/\/([^/?#\\]+)/u.exec(url) : null
   return m ? 'https://' + m[1].toLowerCase() : null
 }
 
+/** @typedef {'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'} HttpMethod */
+/**
+ * A checked `chronolog-http/v2` request, as a program raises it.
+ * @typedef {object} HttpRequestPayload
+ * @property {'chronolog-http/v2'} format
+ * @property {string} id
+ * @property {string} url
+ * @property {HttpMethod} method
+ * @property {string} [secret] `secret:<name>`, a handle the owner's device holds.
+ * @property {unknown} [body]
+ * @property {string} [bodyRef]
+ */
 /**
  * Check a `chronolog-http/v2` request. Only `https:` without user
  * information, and only when the URL parser agrees with the displayed origin,
  * so the origin a person approves is the one the request reaches.
  * http: stays refused: a page served over https cannot fetch it directly, and a
  * plaintext response is not worth recording as an observation for every replica.
+ * @param {unknown} request
  */
-export function checkHttpRequest(payload) {
+export function checkHttpRequest(request) {
+  const payload = /** @type {HttpRequestPayload} */ (request) // every field is checked below
   const method = payload?.method
   if (payload?.format !== 'chronolog-http/v2' || !validId(payload.id) ||
       typeof payload.url !== 'string' || payload.url.length > 4096 || /[\s\\#\u0000-\u001f]/u.test(payload.url) ||
@@ -49,6 +65,7 @@ export function checkHttpRequest(payload) {
 
 // Only explicit leaf selections. Never copy an entire object when a formerly
 // scalar field grows nested data. Paths are $.field.subfield or bare field names.
+/** @param {Uint8Array} raw @param {readonly unknown[]} paths */
 function projectFields(raw, paths) {
   const root = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
   const out = Object.create(null)
@@ -70,6 +87,7 @@ function projectFields(raw, paths) {
   return encoder.encode(canonicalJson(out))
 }
 
+/** @param {Uint8Array} haystack @param {string} needle */
 function contains(haystack, needle) {
   const bytes = encoder.encode(needle)
   outer: for (let i = 0; i + bytes.length <= haystack.length; i++) {
@@ -80,13 +98,27 @@ function contains(haystack, needle) {
 }
 
 /**
+ * What the owner's device holds behind a `secret:<name>` handle. It gives the response fields to
+ * record either by `project` or by the `fields` paths.
+ * @typedef {object} HttpCredentialBinding
+ * @property {string} hostname
+ * @property {string} [header] `authorization` (the default) or `x-api-key`.
+ * @property {(options: { signal?: AbortSignal }) => string | { accessToken: string, expiresAtMs?: number } | Promise<string | { accessToken: string, expiresAtMs?: number }>} resolve
+ * @property {(options: { signal?: AbortSignal }) => { accessToken: string } | Promise<{ accessToken: string }>} [refresh]
+ * @property {(raw: Uint8Array, status: number) => string | Uint8Array | Promise<string | Uint8Array>} [project]
+ * @property {string[]} [fields]
+ */
+/**
  * Resolve a symbolic `secret:<name>` handle the owner's device holds. The
  * token goes only to the bound host, and only the projected fields enter the
  * recorded receipt, never the token.
+ * @param {HttpCredentialBinding | null | undefined} binding
+ * @param {string} hostname
+ * @param {AbortSignal} [signal]
  */
 export async function credentialHeaders(binding, hostname, signal) {
   const header = binding?.header?.toLowerCase() ?? 'authorization'
-  if (binding?.hostname !== hostname || !['authorization', 'x-api-key'].includes(header) ||
+  if (!binding || binding.hostname !== hostname || !['authorization', 'x-api-key'].includes(header) ||
       !(typeof binding.project === 'function' || (Array.isArray(binding.fields) && binding.fields.length))) {
     throw new Error('HTTP_HANDLE_DENIED')
   }
@@ -94,16 +126,17 @@ export async function credentialHeaders(binding, hostname, signal) {
   try {
     const current = await binding.resolve({ signal })
     token = typeof current === 'string' ? current
-      : Number.isFinite(current.expiresAtMs) && current.expiresAtMs > Date.now() + 30000
-        ? current.accessToken : (await binding.refresh({ signal })).accessToken
+      : Number.isFinite(current.expiresAtMs) && /** @type {number} */ (current.expiresAtMs) > Date.now() + 30000
+        ? current.accessToken : (await /** @type {NonNullable<typeof binding.refresh>} */ (binding.refresh)({ signal })).accessToken // a missing refresh is denied by the catch
   } catch { throw new Error('HTTP_HANDLE_DENIED') }
   if (typeof token !== 'string' || !/^[!-~]+$/u.test(token)) throw new Error('HTTP_HANDLE_DENIED')
   const headers = new Headers({ [header]: header === 'authorization' ? 'Bearer ' + token : token })
   return {
     headers,
-    async project(raw, status) {
+    async project(/** @type {Uint8Array} */ raw, /** @type {number} */ status) {
       try {
-        const projected = binding.project ? await binding.project(raw, status) : projectFields(raw, binding.fields)
+        const projected = binding.project ? await binding.project(raw, status)
+          : projectFields(raw, /** @type {string[]} */ (binding.fields)) // checked above
         const bytes = typeof projected === 'string' ? encoder.encode(projected) : new Uint8Array(projected)
         if (contains(bytes, token) || contains(bytes, JSON.stringify(token).slice(1, -1))) throw new Error()
         return bytes

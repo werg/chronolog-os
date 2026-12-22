@@ -12,6 +12,7 @@ import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 export const TTY = Object.freeze({ cols: 80, rows: 24 })
 /** Terminal output as plain words: escape sequences and carriage returns become spaces. */
@@ -53,12 +54,13 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
   const open = derive => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
     syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })
+  assert.ok(app.session.authority)
   t.after(() => app.close())
   await app.sync()
   await bindOsTopic(app, 'vfs', { accountsTopic: 'os/dev' })
   const os = await createOs(app, { name: 'dev', ...osOptions, jobs: await jobs(app.cas) })
-  const config = app.session.authority.latest().registers.bindings.get('os/dev').config
-  await bindProcTree(app, { descriptors: jobDescriptors(config) })
+  const config = present(app.session.authority.latest().registers.bindings.get('os/dev')).config
+  await bindProcTree(app, { descriptors: jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (config)) })
   const proc = (pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
   const deliver = (pid, data) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
   // Each input is one signed operation; it applies the drive writes its step stages.
@@ -86,7 +88,7 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
    * Run a job's slices until it waits or exits (at most `slices`), as the device that shows it
    * does. `stdoutDelta` is what all of them wrote, from `first` (an input's or exec's state) on.
    */
-  const settle = async (pid, first = null, { slices = 64 } = {}) => {
+  const settle = async (pid, first = /** @type {Awaited<ReturnType<typeof proc>> | null} */ (null), { slices = 64 } = {}) => {
     let cur = first ?? await proc(pid)
     let delta = cur?.stdoutDelta ?? ''
     for (let i = 0; i < slices && (cur?.status === 'yielded' || cur?.status === 'ready'); i++) {
@@ -103,7 +105,7 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
       updates.push({ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
     }
     const done = await (await app.submit({ operationId, attest: true, updates })).materialized()
-    assert.equal(done.outcome, 'accepted', done.rejectionCode)
+    assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
     return proc(pid)
   }
@@ -114,7 +116,7 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
   const writeFile = async (path, text) => {
     const done = await (await app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, text } } }] })).materialized()
-    assert.equal(done.outcome, 'accepted', done.rejectionCode)
+    assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
   }
   return { app, os, host, genesis, identity, open, proc, send, step, settle, preview, exec, file, writeFile }

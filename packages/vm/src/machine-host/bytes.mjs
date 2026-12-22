@@ -6,6 +6,7 @@ const HAS_BUFFER = typeof Buffer === 'function'
 const TEXT_ENCODER = typeof TextEncoder === 'function' ? new TextEncoder() : null
 const TEXT_DECODER = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null
 
+/** @param {string} s */
 export function utf8Encode(s) {
   if (TEXT_ENCODER !== null) return TEXT_ENCODER.encode(s)
   const len = s.length
@@ -39,7 +40,10 @@ export function utf8Encode(s) {
   return out.subarray(0, o)
 }
 
-/** Lenient UTF-8 decoding: a malformed sequence is U+FFFD, as TextDecoder does. */
+/**
+ * Lenient UTF-8 decoding: a malformed sequence is U+FFFD, as TextDecoder does.
+ * @param {Uint8Array} b
+ */
 export function utf8Decode(b) {
   const len = b.length
   if (len === 0) return ''
@@ -91,6 +95,7 @@ const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const B64_CODES = (() => { const a = new Uint8Array(64); for (let i = 0; i < 64; i++) a[i] = B64.charCodeAt(i); return a })()
 const B64_INDEX = (() => { const t = new Int16Array(256).fill(-1); for (let i = 0; i < 64; i++) t[B64.charCodeAt(i)] = i; return t })()
 
+/** @param {Uint8Array} b */
 export function base64Encode(b) {
   const len = b.length
   if (len === 0) return ''
@@ -121,6 +126,7 @@ export function base64Encode(b) {
   return s
 }
 
+/** @param {string} s */
 export function base64Decode(s) {
   let end = s.length
   while (end > 0 && s.charCodeAt(end - 1) === 61) end--
@@ -145,6 +151,7 @@ export function base64Decode(s) {
   return out.subarray(0, o)
 }
 
+/** @param {readonly Uint8Array[]} parts */
 export function concatBytes(parts) {
   let n = 0
   for (const p of parts) n += p.byteLength
@@ -154,7 +161,12 @@ export function concatBytes(parts) {
   return out
 }
 
-/** `existing` with `chunk` written at `offset` (growing it, zero-filled, as needed). */
+/**
+ * `existing` with `chunk` written at `offset` (growing it, zero-filled, as needed).
+ * @param {Uint8Array} existing
+ * @param {number} offset
+ * @param {Uint8Array} chunk
+ */
 export function writeAt(existing, offset, chunk) {
   const end = offset + chunk.byteLength
   const newLen = Math.max(existing.byteLength, end)

@@ -14,6 +14,7 @@ import { ContentAddressedStore, MemoryBytesStore, readWasiImage } from '@chronol
 import { createOs, osImageRoot, PREINSTALLED_DIR, putOsImageRoot, readOsImageRoot, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const hashOf = ref => ref.slice('cas:sha256-'.length)
 const json = node => JSON.parse(new TextDecoder().decode(node.bytes))
@@ -25,7 +26,7 @@ test('an image root names the packages\' image, the shell, the OS descriptor and
   assert.deepEqual(read, { format: 'chronolog-os-image-root/v1', image: root.image, shell: root.shell, descriptor: root.descriptor, jobs: root.jobs, exceptions: null })
 
   // The descriptor names the image and pins only the shell: it is one small node
-  const descriptor = await cas.get(hashOf(root.descriptor), 'public')
+  const descriptor = present(await cas.get(hashOf(root.descriptor), 'public'))
   assert.equal(json(descriptor).image, root.image, 'the descriptor names the image')
   assert.deepEqual(Object.keys(json(descriptor).packages), ['sh'])
   assert.deepEqual([...descriptor.links], [hashOf(root.shell)])
@@ -50,7 +51,7 @@ test('an image root names the packages\' image, the shell, the OS descriptor and
   assert.notEqual((await osImageRoot(cas, { exceptions: 'wasm-eh-v1' })).ref, root.ref, 'the exceptions profile has its own root')
 
   // A root whose bytes or links are not exactly its fields is refused
-  const forged = await cas.put(new TextEncoder().encode(new TextDecoder().decode((await cas.get(hashOf(root.ref), 'public')).bytes)), [hashOf(root.image)], 'public')
+  const forged = await cas.put(new TextEncoder().encode(new TextDecoder().decode(present((await cas.get(hashOf(root.ref), 'public'))).bytes)), [hashOf(root.image)], 'public')
   await assert.rejects(readOsImageRoot(cas, `cas:sha256-${forged}`), /OS_IMAGE_ROOT_INVALID/u)
   const other = await putOsImageRoot(cas, { ...read, jobs: {} })
   assert.notEqual(other, root.ref)
@@ -80,7 +81,7 @@ function watched(host, traffic) {
     },
   })
 }
-const traffic = () => ({ put: [], putBytes: 0, got: [], gotBytes: 0 })
+const traffic = () => ({ put: /** @type {string[]} */ ([]), putBytes: 0, got: /** @type {string[]} */ ([]), gotBytes: 0 })
 
 test('a device without the image creates an OS from the root alone, uploading none of it; a second page uploads none either; a run fetches only its command', { timeout: 300_000 }, async t => {
   const shared = new MemoryBytesStore()
@@ -94,6 +95,7 @@ test('a device without the image creates an OS from the root alone, uploading no
   for (const name of ['first', 'second']) {
     const seen = traffic()
     const page = await createOsTestSession({ host: watched(host, seen) })
+    assert.ok(page.app.session.authority)
     t.after(() => page.app.close())
     // Reject a recursive root request before it materializes the entire image.
     // The traffic checks below also verify what the service actually delivered.
@@ -124,16 +126,17 @@ test('a device without the image creates an OS from the root alone, uploading no
   seen.got.length = 0
   seen.gotBytes = 0
   const hello = await runOnOs(app, { name: 'dev', cmd: '/pkg/hello' })
+  assert.ok(hello.result)
   assert.equal(hello.result.exitCode, 0, hello.result.stderr)
   assert.equal(hello.result.stdout, 'Hello, world!\n')
   const packages = await readWasiImage(hostCas, root.image)
-  const helloNodes = await hostCas.reachable([hashOf(packages.hello)])
+  const helloNodes = /** @type {Iterable<string>} */ (await hostCas.reachable([hashOf(packages.hello)]))
   const manifests = new Set(Object.values(packages).map(hashOf))
   for (const hash of manifests) {
     // The unpacked wheel index is a flat tree of file references. Count
     // it separately so it cannot hide growth in unrelated packages.
     const wheelIndex = hash === hashOf(packages['wheel-files'])
-    const node = await hostCas.get(hash, 'public')
+    const node = present(await hostCas.get(hash, 'public'))
     assert.ok(node.links.length > 0 && node.bytes.length <= (wheelIndex ? 1_250_000 : 65_536), 'only bounded linked manifests may be prefetched')
   }
   const allowed = new Set([...manifests, hashOf(root.image), hashOf(root.descriptor), ...await hostCas.reachable([hashOf(root.shell)]), ...helloNodes])

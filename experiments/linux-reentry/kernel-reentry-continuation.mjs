@@ -175,7 +175,7 @@ try {
       if (!outcome.frontier) continue
       assert.equal(outcome.frontier.index, cuts.length)
       cuts.push(observe(outcome))
-      if (label === 'reference' && (cuts.at(-1).debug.signalDepth === 2 || cuts.length === execution.userWorkFrontiers.length))
+      if (label === 'reference' && (cuts[cuts.length - 1].debug.signalDepth === 2 || cuts.length === execution.userWorkFrontiers.length))
         await save(`cut${outcome.frontier.index}`)
       if (cuts.length === execution.userWorkFrontiers.length) return { schedule, pauses: pauses + 1, cuts }
     }
@@ -184,7 +184,7 @@ try {
   phase = 'executing nested user reentry at fixed semantic cuts'
   process.stderr.write(`${name}: ${phase}\n`)
   const reference = await runCuts([900_000_000], 'reference')
-  const final = reference.cuts.at(-1), lastParent = final.users[0]
+  const final = reference.cuts[reference.cuts.length - 1], lastParent = final.users[0]
   assert.equal(final.debug.maximumSignalDepth, 2)
   assert.ok(final.debug.irqEntries > 0 && final.debug.interruptEntries > 0)
   assert.equal(final.debug.signalEntries, 2)
@@ -277,7 +277,7 @@ try {
   await publishObservation(resultPath, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')
 } catch (error) {
-  process.stderr.write(`${name}: ${phase}: ${error?.stack ?? error}\n`)
+  process.stderr.write(`${name}: ${phase}: ${/** @type {Partial<Error> | undefined} */ (error)?.stack ?? error}\n`)
   if (machine) { try { process.stderr.write(stringifyUserProbe(machine.summary(), 2) + '\n') } catch { /* Preserve the original failure. */ } }
   process.exitCode = 1
 }

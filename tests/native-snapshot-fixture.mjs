@@ -6,7 +6,7 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 // Small, actual Asyncify module for exercising the real adapter's admission and
 // cold reconstruction path. This tests that path, not Linux or an accepted guest
 // compiler. Real source-built Linux remains covered by the pinned kernel gates.
-export function nativeSnapshotFixture({ maximumPages = 2, trapAt = null } = {}) {
+export function nativeSnapshotFixture(/** @type {{ maximumPages?: number, trapAt?: number | null }} */ { maximumPages = 2, trapAt = null } = {}) {
   const module = binaryen.parseText(`(module
     (import "env" "memory" (memory 1 ${maximumPages} shared))
     (import "ledger" "fuel" (global $fuel (mut i64)))

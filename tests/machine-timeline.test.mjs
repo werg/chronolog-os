@@ -10,6 +10,7 @@ import {
 } from '../packages/wasm-os/src/timeline.mjs'
 import { forkComputer } from '../packages/wasm-os/src/fork.mjs'
 import { createOsTestSession } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const vfs = (name, args) => ({ topic: 'vfs', input: { command: name, arguments: args } })
 const b64 = text => Buffer.from(text).toString('base64')
@@ -39,14 +40,15 @@ test('the machine lists each accepted change as a moment with a plain label, old
     'Made folder /project/src', 'Wrote /project/README.md', 'Wrote /project/src/main.py', 'Deleted /project',
   ], 'a refused command is no moment')
   assert.deepEqual(moments.map(m => m.kind), ['files', 'files', 'files', 'files'])
-  assert.deepEqual(moments.at(-1).paths, ['/project'])
+  assert.deepEqual(present(moments.at(-1)).paths, ['/project'])
   for (const m of moments) {
     assert.match(m.id, /^[0-9a-f]{64}$/u)
     assert.ok(Number.isFinite(m.atMs))
   }
-  assert.ok(moments.every((m, i) => i === 0 || m.atMs >= moments[i - 1].atMs), 'oldest first')
+  assert.ok(moments.every((m, i) => i === 0 || present(m.atMs) >= present(moments[i - 1].atMs)), 'oldest first')
   // Pages: two at a time reach the same moments
   const first = await machineMoments(app, { limit: 2 })
+  assert.ok(first.next)
   assert.equal(first.moments.length, 2)
   assert.equal(first.more, true)
   const rest = await machineMoments(app, { cursor: first.next })
@@ -142,7 +144,10 @@ test('a restore never overwrites what changed since unless asked, and a change i
       return app.submit(submission)
     } } })
     const raced = await restoreFromPast(racing, past, '/project/src')
-    const outcome = await raced.operation.materialized()
+    assert.ok(raced.operation)
+    assert.ok(raced.operation)
+    assert.ok(raced.operation.materialized)
+    const outcome = await present(raced.operation.materialized)()
     assert.equal(outcome.outcome, 'rejected', 'a write made between the plan and the restore stands')
     assert.equal(await read(app, '/project/src/main.py'), 'print("theirs")\n', 'their write stands')
   } finally {
@@ -163,9 +168,9 @@ test('kept-both names go before the extension and a folder renames everything be
 test('looking at or forking from an earlier moment says plainly when a session cannot', async () => {
   // A session without Chronolog U-TT's readViewAt (the real one has it: machine-timeline-at.test.mjs)
   const app = { branch: async () => { throw Error('forked the present') } }
-  await assert.rejects(openPast(app, { factId: 'a'.repeat(64) }), { code: 'TIME_TRAVEL_UNAVAILABLE' })
-  await assert.rejects(openPast(app, {}), { code: 'TIME_TRAVEL_UNKNOWN_FACT' })
-  await assert.rejects(forkComputer(app, { at: { factId: 'a'.repeat(64) } }), { code: 'TIME_TRAVEL_UNAVAILABLE' })
+  await assert.rejects(openPast(/** @type {any} a partial fake */ (app), { factId: 'a'.repeat(64) }), { code: 'TIME_TRAVEL_UNAVAILABLE' })
+  await assert.rejects(openPast(/** @type {any} a partial fake */ (app), /** @type {any} names no moment */ ({})), { code: 'TIME_TRAVEL_UNKNOWN_FACT' })
+  await assert.rejects(forkComputer(/** @type {any} a partial fake */ (app), { at: { factId: 'a'.repeat(64) } }), { code: 'TIME_TRAVEL_UNAVAILABLE' })
 })
 
 test('a view of the past says what it could not show: steps it did not run, private domains, and whether the moment is final', async () => {
@@ -175,11 +180,11 @@ test('a view of the past says what it could not show: steps it did not run, priv
     pending: [{ domain: 'os', factId: 'e'.repeat(64), reason: 'DERIVATION_AWAITING_ATTESTATION:d1' }],
     withheld: [{ domain: 'notes', access: 'now' }] }
   const app = { readViewAt: async target => ({ at, cost: { reused: 40, folded: 2 }, grants: {}, query: () => 'q', release: () => { released += 1 } }) }
-  const past = await openPast(app, { factId: at.factId })
+  const past = await openPast(/** @type {any} a partial fake */ (app), { factId: at.factId })
   assert.deepEqual({ ...past.at }, { factId: at.factId, atMs: 1234, final: false, pending: at.pending, withheld: at.withheld })
   assert.deepEqual({ ...past.cost }, { reused: 40, folded: 2 })
   // A view that names none of them shows none, never a guess
-  const plain = await openPast({ readViewAt: async () => ({ at: { factId: null, authorTimeMs: 5, final: true }, query: () => null }) }, { atMs: 5 })
+  const plain = await openPast(/** @type {any} a partial fake */ ({ readViewAt: async () => ({ at: { factId: null, authorTimeMs: 5, final: true }, query: () => null }) }), { atMs: 5 })
   assert.deepEqual([plain.at.pending, plain.at.withheld, plain.at.final, { ...plain.cost }], [[], [], true, { reused: 0, folded: 0 }])
   await past.release(); await past.release()
   assert.equal(released, 1)
@@ -187,7 +192,7 @@ test('a view of the past says what it could not show: steps it did not run, priv
 
 // A present that records each write's form, and answers the probe as a drive with or without
 // writeFile { pageRoot } would (`pageRoot`), refusing by-reference writes with `refuse`
-function recordingPresent({ pageRoot = true, refuse = null } = {}) {
+function recordingPresent(/** @type {{ pageRoot?: boolean, refuse?: string | null }} */ { pageRoot = true, refuse = null } = {}) {
   const sent = []
   const app = {
     query: async (topic, input) => (input?.query === 'tree' ? { entries: [] } : null),
@@ -222,8 +227,9 @@ const pastWith = files => ({
 test('a restore from the past sends each file\'s pages, not its bytes, when the drive can take them', async () => {
   const root = 'a'.repeat(64)
   const { app, sent } = recordingPresent()
-  const done = await restoreFromPast(app, pastWith([['/p/a.txt', 'hello', root], ['/p/b.txt', 'no pages', null]]), '/p', { operationId: 'restore.1' })
-  assert.equal((await done.operation.materialized()).outcome, 'accepted')
+  const done = await restoreFromPast(/** @type {any} a partial fake */ (app), pastWith([['/p/a.txt', 'hello', root], ['/p/b.txt', 'no pages', null]]), '/p', { operationId: 'restore.1' })
+  assert.ok(done.operation)
+  assert.equal((await present(done.operation.materialized)()).outcome, 'accepted')
   assert.equal(done.form, 'pages')
   assert.deepEqual(sent.map(s => s.forms), [['pages', 'bytes']], 'a file whose stat names its pages sends them; one without sends its bytes')
   assert.deepEqual(sent[0].files[0], { path: '/p/a.txt', pageRoot: root, expectedVersion: 0, onConflict: 'reject' })
@@ -233,25 +239,28 @@ test('a restore from the past sends each file\'s pages, not its bytes, when the 
 test('a restore sends bytes to a drive without copies by reference, and again with bytes when pages of another size are refused', async () => {
   const root = 'a'.repeat(64)
   const old = recordingPresent({ pageRoot: false })
-  const before = await restoreFromPast(old.app, pastWith([['/p/a.txt', 'hello', root]]), '/p')
-  await before.operation.materialized()
+  const before = await restoreFromPast(/** @type {any} a partial fake */ (old.app), pastWith([['/p/a.txt', 'hello', root]]), '/p')
+  assert.ok(before.operation)
+  await present(before.operation.materialized)()
   assert.deepEqual([before.form, old.sent.map(s => s.forms)], ['bytes', [['bytes']]], 'an older drive never gets pageRoot alone (it would write an empty file)')
   // Nearest refused: the drive refuses the pages' size, and the bytes go under their own id
   const sized = recordingPresent({ refuse: 'vfs:page_size_mismatch' })
-  const retried = await restoreFromPast(sized.app, pastWith([['/p/a.txt', 'hello', root]]), '/p', { operationId: 'restore.2' })
-  assert.equal((await retried.operation.materialized()).outcome, 'accepted', 'the bytes are sent when the pages are refused')
+  const retried = await restoreFromPast(/** @type {any} a partial fake */ (sized.app), pastWith([['/p/a.txt', 'hello', root]]), '/p', { operationId: 'restore.2' })
+  assert.ok(retried.operation)
+  assert.equal((await present(retried.operation.materialized)()).outcome, 'accepted', 'the bytes are sent when the pages are refused')
   assert.deepEqual(sized.sent.map(s => [s.operationId, s.forms]), [['restore.2', ['pages']], ['restore.2.bytes', ['bytes']]])
   assert.equal(retried.form, 'bytes')
   assert.equal(new TextDecoder().decode(Buffer.from(sized.sent[1].files[0].base64, 'base64')), 'hello')
   // Any other refusal is the answer: nothing is sent again
   const other = recordingPresent({ refuse: 'vfs:version_conflict' })
-  const conflict = await restoreFromPast(other.app, pastWith([['/p/a.txt', 'hello', root]]), '/p')
-  assert.equal((await conflict.operation.materialized()).rejectionCode, 'vfs:version_conflict')
+  const conflict = await restoreFromPast(/** @type {any} a partial fake */ (other.app), pastWith([['/p/a.txt', 'hello', root]]), '/p')
+  assert.ok(conflict.operation)
+  assert.equal((await present(conflict.operation.materialized)()).rejectionCode, 'vfs:version_conflict')
   assert.equal(other.sent.length, 1)
   // Not a view of the past (a fork): bytes, since its pages may be on this device only
   const fork = recordingPresent()
   const { at: _at, ...forked } = pastWith([['/p/a.txt', 'hello', root]])
-  assert.equal((await restoreFromPast(fork.app, forked, '/p')).form, 'bytes', 'a fork\'s pages may be on this device only')
+  assert.equal((await restoreFromPast(/** @type {any} a partial fake */ (fork.app), forked, '/p')).form, 'bytes', 'a fork\'s pages may be on this device only')
 })
 
 test('this Chronolog\'s drive is asked, not assumed: an older one gets bytes and the files keep their contents', async () => {

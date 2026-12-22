@@ -5,6 +5,27 @@
 import { operation } from './operation.mjs'
 import { shouldUseTemplate } from './proc-templates.mjs'
 
+/** @import { CommandUpdate, ExpectedProcess, LogTopicUpdate, ProcPermissions, ProcRecord, ProcStep, ProcTreeState, ProcView, StagedCommand, Tty, VfsEntry } from './shapes.mjs' */
+/** @import { StepExpectation } from './proc-tree-topic.mjs' */
+/** @typedef {Pick<ProcRecord, 'incarnation' | 'step' | 'checkpointRoot' | 'stateRoot' | 'lastInput'>} BasisFields */
+/** @typedef {{ [K in keyof BasisFields]-?: NonNullable<BasisFields[K]> | null }} ProcBasis the process state an input was made for */
+/** @typedef {{ data: string, expect: StepExpectation }} InteractionStep an answer, and what the program must do with it */
+/** @typedef {{ opKind: 'stdin', data: string } | { opKind: 'interaction', steps: InteractionStep[], data?: undefined }} TerminalOp what a terminal queues for a process */
+/** @typedef {Pick<VfsEntry, 'version'> & Partial<VfsEntry>} GuardedEntry */
+/** @typedef {Record<string, GuardedEntry | null | undefined>} DriveReads what the drive has at a path; null or absent: nothing */
+/** @typedef {{ version: number, opId?: string, pageRoot?: string }} FileGuard */
+/** @typedef {{ outcomes?: readonly { outcome?: string, reason?: string | null }[], states?: Readonly<Record<string, unknown>> }} Simulated */
+/**
+ * A process write ready to sign.
+ * @typedef {object} ProcessSubmission
+ * @property {readonly CommandUpdate[]} updates
+ * @property {string} [operationId]
+ * @property {number} [authorTimeMs]
+ * @property {never[]} assumes
+ */
+/** @typedef {(submission: ProcessSubmission & { selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>} SimulateProcess */
+
+/** @param {Partial<BasisFields> | null | undefined} proc @returns {ProcBasis} */
 export const procBasis = proc => ({
   incarnation: proc?.incarnation ?? null,
   step: proc?.step ?? null,
@@ -15,19 +36,23 @@ export const procBasis = proc => ({
 
 // Only a draft anchored to the displayed process needs this condition.
 // Ordinary stream input stays appendable across other process activity.
-export const expectedProcess = (/** @type {{ stateRoot?: any, incarnation?: any }} */ { stateRoot, incarnation }) => ({ stateRoot, incarnation })
+export const expectedProcess = (/** @type {Partial<ExpectedProcess>} */ { stateRoot, incarnation }) => ({ stateRoot, incarnation })
 
-export const sameProcBasis = (left, right) => Object.keys(left).every(key => left[key] === right[key])
-const success = result => result?.outcome === 'accepted'
+/** @param {ProcBasis} left @param {ProcBasis} right */
+export const sameProcBasis = (left, right) => /** @type {(keyof ProcBasis)[]} */ (Object.keys(left)).every(key => left[key] === right[key])
+const success = (/** @type {{ outcome?: string } | null | undefined} */ result) => result?.outcome === 'accepted'
 
+/** @param {string} reason @returns {Error & { outcome: 'rejected' }} */
 export function processRefusal(reason) {
-  return Object.assign(new Error(reason), { outcome: 'rejected' })
+  return Object.assign(new Error(reason), { outcome: /** @type {const} */ ('rejected') })
 }
 
+/** @param {unknown} error */
 export function processNotSent(error) {
-  return Object.assign(new Error(error?.message ?? 'Process input was not sent.', { cause: error }), { unsent: true })
+  return Object.assign(new Error(/** @type {Error | null} */ (error)?.message ?? 'Process input was not sent.', { cause: error }), { unsent: true })
 }
 
+/** @param {unknown} path @returns {path is string} */
 export function isCanonicalVfsPath(path) {
   return typeof path === 'string' && path.startsWith('/') && !/[\\\0]/u.test(path) &&
     path.slice(1).split('/').every(part => part && part !== '.' && part !== '..' && part.length <= 255)
@@ -35,6 +60,7 @@ export function isCanonicalVfsPath(path) {
 
 const GUARDED_VFS_COMMANDS = new Set(['writeFile', 'writeRange', 'truncate', 'append', 'mkdir', 'symlink', 'chmod', 'delete'])
 
+/** @param {GuardedEntry | null | undefined} entry @returns {FileGuard | null} */
 export function fileGuard(entry) {
   if (entry == null) return null
   const { version, opId, pageRoot } = entry
@@ -44,11 +70,14 @@ export function fileGuard(entry) {
 
 // applyFrom consumes the process's actual writes and ignores its own basedOnReads.
 // Guard those paths (including missing files) in the same atomic operation.
+/** @param {readonly StagedCommand[]} commands @param {DriveReads | null | undefined} expected @param {DriveReads | null | undefined} reads @returns {CommandUpdate} */
 export function guardSave(commands, expected, reads) {
   if (!expected || !reads) throw processRefusal('vfs:stale_read')
+  /** @type {Record<string, FileGuard | null>} */
   const basedOnReads = {}
-  for (const { command, arguments: args } of commands) {
-    const paths = command === 'move' ? [args.from, args.to] : GUARDED_VFS_COMMANDS.has(command) ? [args.path] : []
+  for (const staged of commands) {
+    const { command } = staged, args = staged.arguments
+    const paths = /** @type {string[]} */ (command === 'move' ? [args.from, args.to] : GUARDED_VFS_COMMANDS.has(command) ? [args.path] : []) // each checked below
     if (!paths.length) throw processRefusal('vfs:unsupported_draft_write')
     for (let path of paths) {
       if (!isCanonicalVfsPath(path) || (['delete', 'move'].includes(command) && expected[path]?.kind === 'dir')) {
@@ -67,7 +96,8 @@ export function guardSave(commands, expected, reads) {
   return { topic: 'vfs', command: 'assertReads', input: { command: 'assertReads', arguments: { basedOnReads } } }
 }
 
-export function guardProcessInput(updates, /** @type {{ pid?: any, proc?: any, topic?: any }} */ { pid, proc, topic }) {
+/** @param {readonly CommandUpdate[]} updates @param {{ pid: string, proc: ProcView, topic: string }} process @returns {CommandUpdate[]} */
+export function guardProcessInput(updates, { pid, proc, topic }) {
   const first = updates.findIndex(u => u.command === 'deliver' || u.command === 'interact')
   return updates.map((u, i) => {
     const args = u.input.arguments
@@ -83,11 +113,13 @@ export function guardProcessInput(updates, /** @type {{ pid?: any, proc?: any, t
 // A checked interaction declares each input boundary and the only permitted
 // final write. The process reducer verifies these predicates while it executes
 // the signed fact. No simulation or process-tree round trip between answers.
+/** @param {string} pid @param {readonly TerminalOp[]} ops @param {string} [topic] @returns {CommandUpdate[]} */
 export function interactionUpdates(pid, ops, topic = 'procs') {
   const end = ops.at(-1)
   if (end?.opKind !== 'interaction' || !Array.isArray(end.steps) || !end.steps.length ||
       ops.slice(0, -1).some(op => op.opKind !== 'stdin')) throw processRefusal('proc:prompt_changed')
-  const steps = [...ops.slice(0, -1).map(({ data }) => ({ data, expect: { status: 'stdin' } })), ...end.steps]
+  /** @type {{ data?: string, expect?: StepExpectation }[]} */
+  const steps = [...ops.slice(0, -1).map(({ data }) => ({ data, expect: { status: /** @type {const} */ ('stdin') } })), ...end.steps]
   if (steps.length > 16) throw processRefusal('proc:prompt_changed')
   steps.forEach(({ data, expect }, i) => {
     if (typeof data !== 'string' || !data || !expect ||
@@ -98,6 +130,7 @@ export function interactionUpdates(pid, ops, topic = 'procs') {
   return [{ topic, command: 'interact', input: { command: 'interact', arguments: { pid, steps } } }]
 }
 
+/** @param {string} pid @param {ProcView | null | undefined} proc @param {readonly CommandUpdate[]} updates @param {string} [topic] @returns {CommandUpdate[]} */
 export function checkedInteraction(pid, proc, updates, topic = 'procs') {
   if (!proc?.stateRoot || !proc.incarnation || proc.status !== 'waiting' || proc.waitReason !== 'stdin' ||
       updates.length !== 1 || updates.some(u => u.command !== 'interact' || u.topic !== topic || u.input.arguments.pid !== pid)) {
@@ -114,8 +147,9 @@ export function checkedInteraction(pid, proc, updates, topic = 'procs') {
   return guarded
 }
 
+/** @param {Simulated} result @param {number} count */
 function assertPreview(result, count) {
-  if (result?.outcomes?.length !== count) throw new Error('Process simulation did not return an exact result.')
+  if (!result?.outcomes || result.outcomes.length !== count) throw new Error('Process simulation did not return an exact result.')
   const rejected = result.outcomes.find(item => !success(item))
   if (rejected) throw processRefusal(rejected.reason ?? 'proc:preview_refused')
 }
@@ -124,25 +158,31 @@ function assertPreview(result, count) {
 // Presentation and persistence are client concerns. Only the reducer decides whether it lands.
 /**
  * @typedef {object} PrepareProcessSubmissionOptions
- * @property {any} [pid]
+ * @property {string} pid
  * @property {string} [topic]
- * @property {any} [proc]
- * @property {any} [updates]
- * @property {any} [operationId]
- * @property {any} [authorTimeMs]
- * @property {any} [simulate]
- * @property {boolean} [effectFree]
- * @property {boolean} [selectProcess]
+ * @property {ProcView} proc
+ * @property {readonly CommandUpdate[]} updates
+ * @property {string} [operationId]
+ * @property {number} [authorTimeMs]
+ * @property {SimulateProcess | null} [simulate]
+ * @property {boolean} [effectFree] refuse an input that would write or call out
+ * @property {boolean} [selectProcess] ask the simulation for this process alone
  * @property {boolean} [guardInput]
- * @property {boolean} [conditional]
- * @property {any} [expectedReads]
- * @property {any} [reads]
+ * @property {boolean} [conditional] refuse it when the process or a file it writes has moved
+ * @property {DriveReads} [expectedReads]
+ * @property {DriveReads} [reads]
  */
-export async function prepareProcessSubmission(/** @type {PrepareProcessSubmissionOptions} */ {
+/** @typedef {{ submission: ProcessSubmission, preview: ProcRecord | null, displayable?: boolean }} PreparedSubmission `displayable`: the preview waits on nothing outside it */
+/**
+ * @param {PrepareProcessSubmissionOptions} options
+ * @returns {Promise<PreparedSubmission>}
+ */
+export async function prepareProcessSubmission({
   pid, topic = 'procs', proc, updates, operationId, authorTimeMs,
   simulate, effectFree = false, selectProcess = false, guardInput = false,
   conditional = false, expectedReads, reads,
 }) {
+  /** @type {ProcessSubmission} */
   const submission = { updates, operationId, authorTimeMs, assumes: [] }
   if (updates[0]?.command === 'interact') {
     submission.updates = checkedInteraction(pid, proc, updates, topic)
@@ -156,6 +196,7 @@ export async function prepareProcessSubmission(/** @type {PrepareProcessSubmissi
     submission.updates = guardProcessInput(updates, { pid, proc, topic })
   }
   if (effectFree && (!simulate || proc.httpRequest || proc.frame?.request)) throw processRefusal('proc:effect_boundary')
+  const stateIn = (/** @type {Simulated} */ result) => /** @type {ProcTreeState | undefined} */ (result.states?.[topic])
   let next = null
   let displayable = false
   if (simulate) {
@@ -165,48 +206,64 @@ export async function prepareProcessSubmission(/** @type {PrepareProcessSubmissi
     let preview = await run()
     assertPreview(preview, updates.length)
     if (effectFree) {
-      const state = preview.states?.[topic]
+      const state = stateIn(preview)
       const candidate = state?.procs?.[pid]
       if (!candidate?.checkpointRoot || candidate.incarnation !== proc.incarnation || candidate.httpRequest || candidate.frame?.request ||
-          state.staged || state.driveOutput?.commands?.length) throw processRefusal('proc:effect_boundary')
+          state?.staged || state?.driveOutput?.commands?.length) throw processRefusal('proc:effect_boundary')
     }
-    if (preview.states?.[topic]?.driveOutput?.commands?.length) {
+    const commands = stateIn(preview)?.driveOutput?.commands
+    if (commands?.length) {
       const apply = { topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }
-      const commands = preview.states[topic].driveOutput.commands
       const guards = conditional ? [guardSave(commands, expectedReads, reads)] : []
       submission.updates = [...submission.updates, ...guards, apply]
       preview = await run()
       assertPreview(preview, submission.updates.length)
-      if (conditional && JSON.stringify(commands) !== JSON.stringify(preview.states?.[topic]?.driveOutput?.commands)) {
+      if (conditional && JSON.stringify(commands) !== JSON.stringify(stateIn(preview)?.driveOutput?.commands)) {
         throw processRefusal('vfs:stale_read')
       }
     }
-    const state = preview.states?.[topic]
+    const state = stateIn(preview)
     next = state?.procs?.[pid] ?? null
     displayable = !state?.staged && !state?.driveOutput?.commands?.length && !next?.httpRequest && !next?.frame?.request
   }
   return { submission, preview: next, displayable }
 }
 
+/** @typedef {{ pid: string, ordered: boolean, projection: ProcBasis | null, submission: ProcessSubmission }} ProcIntent */
+/** @typedef {Omit<import('./operation.mjs').Operation, 'intent'> & { intent: ProcIntent }} ProcOperation */
 /**
  * @typedef {object} PlanProcOperationOptions
- * @property {any} [id]
- * @property {any} [scope]
- * @property {any} [pid]
+ * @property {string} id
+ * @property {string} scope
+ * @property {string} pid
  * @property {string} [topic]
- * @property {any} [expected]
- * @property {any} [updates]
- * @property {any} [authorTimeMs]
- * @property {any} [ordered]
- * @property {any} [read]
- * @property {any} [simulate]
- * @property {any[]} [dependsOn]
+ * @property {ProcBasis | null} [expected] what the process was when the input was typed
+ * @property {readonly CommandUpdate[]} updates
+ * @property {number} [authorTimeMs]
+ * @property {boolean} [ordered] land only on `expected`
+ * @property {() => Promise<{ proc: ProcView | null | undefined, reads?: DriveReads }>} read
+ * @property {SimulateProcess | null} [simulate]
+ * @property {readonly string[]} [dependsOn]
  * @property {boolean} [effectFree]
  * @property {boolean} [includePreview]
  * @property {boolean} [conditional]
- * @property {any} [expectedReads]
+ * @property {DriveReads} [expectedReads]
  */
-export async function planProcOperation(/** @type {PlanProcOperationOptions} */ {
+/**
+ * @overload
+ * @param {PlanProcOperationOptions & { includePreview: true }} options
+ * @returns {Promise<{ task: ProcOperation, preview: ProcRecord | null }>}
+ */
+/**
+ * @overload
+ * @param {PlanProcOperationOptions & { includePreview?: false }} options
+ * @returns {Promise<ProcOperation>}
+ */
+/**
+ * @param {PlanProcOperationOptions} options
+ * @returns {Promise<ProcOperation | { task: ProcOperation, preview: ProcRecord | null }>}
+ */
+export async function planProcOperation({
   id, scope, pid, topic = 'procs', expected, updates, authorTimeMs,
   ordered, read, simulate, dependsOn = [], effectFree = false, includePreview = false,
   conditional = false, expectedReads,
@@ -222,27 +279,30 @@ export async function planProcOperation(/** @type {PlanProcOperationOptions} */ 
     selectProcess: includePreview, conditional, expectedReads, reads,
   })
   const projection = next ? procBasis(next) : null
-  const task = operation({
+  const task = /** @type {ProcOperation} */ (operation({
     id, scope, basis, dependsOn,
     writes: [...new Set(submission.updates.map(update => update.topic))],
     intent: { pid, ordered, projection, submission },
-  })
+  }))
   return includePreview ? { task, preview: next } : task
 }
 
+/** @param {{ id: string, intent: { pid?: string, submission?: Partial<ProcessSubmission> } }} task as read back from storage @param {string} processTopic */
 export function validProcSubmission(task, processTopic) {
   const { pid, submission } = task.intent
   if (submission?.operationId !== task.id ||
-      !Number.isSafeInteger(submission.authorTimeMs) || submission.authorTimeMs < 0 ||
+      !Number.isSafeInteger(submission?.authorTimeMs) || Number(submission.authorTimeMs) < 0 ||
       !Array.isArray(submission.updates) || submission.updates.length === 0 ||
       !Array.isArray(submission.assumes)) return false
+  /** @type {readonly CommandUpdate[]} */
+  const updates = submission.updates
   return submission.assumes.length === 0 &&
-    submission.updates.every(({ topic, command, input }, index) => {
+    updates.every(({ topic, command, input }, index) => {
       if (input?.command !== command) return false
       if (topic === 'vfs') {
-        if (command === 'applyFrom') return index === submission.updates.length - 1 && input.arguments?.topic === processTopic
-        const { basedOnReads } = input.arguments ?? {}
-        if (index < 1 || index !== submission.updates.length - 2 || submission.updates.at(-1)?.command !== 'applyFrom' ||
+        if (command === 'applyFrom') return index === updates.length - 1 && input.arguments?.topic === processTopic
+        const basedOnReads = /** @type {Record<string, unknown> | undefined} */ (input.arguments?.basedOnReads)
+        if (index < 1 || index !== updates.length - 2 || updates.at(-1)?.command !== 'applyFrom' ||
             !basedOnReads || !Object.keys(basedOnReads).length || !Object.keys(basedOnReads).every(isCanonicalVfsPath)) return false
         return command === 'assertReads' && Object.keys(basedOnReads).every(path => {
           for (let parent = path.slice(0, path.lastIndexOf('/')); parent; parent = parent.slice(0, parent.lastIndexOf('/'))) {
@@ -260,13 +320,15 @@ export function validProcSubmission(task, processTopic) {
 // processes, the admitted audience of a shared window may type into it and fork
 // it (a fork is a new process of the forker's own). Ending a process is for its
 // owner or an administrator, so guests can end what they started but nothing else.
+/** @typedef {{ who?: string, topics?: readonly string[] | null }} GuestPolicy who may write a log without joining it, and to which topics (null: all) */
+/** @param {GuestPolicy | null | undefined} guests @param {ProcPermissions} [rules] @returns {ProcPermissions} */
 export function roomProcessPermissions(guests, rules = {
   compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers',
 }) {
   const permissions = { ...rules }
-  if (['anyone', 'signed-in'].includes(guests?.who) &&
+  if (guests?.who !== undefined && ['anyone', 'signed-in'].includes(guests.who) &&
       (guests.topics === null || (Array.isArray(guests.topics) && guests.topics.includes('procs')))) {
-    for (const action of ['compute', 'deliver', 'fork']) {
+    for (const action of /** @type {const} */ (['compute', 'deliver', 'fork'])) {
       if (permissions[action] === 'writers') permissions[action] = 'anyone'
     }
     if (permissions.signal === 'writers') permissions.signal = 'owner'
@@ -277,6 +339,7 @@ export function roomProcessPermissions(guests, rules = {
 // Write-protected template permissions derived from the same room policy as interactive
 // processes: whoever may launch a process in the room may O(1) fork and finish booting the
 // shared template, while writers and guests can never deliver stdin or signals into it.
+/** @param {GuestPolicy | null | undefined} guests @param {ProcPermissions} [rules] @returns {ProcPermissions} */
 export function roomTemplatePermissions(guests, rules = {
   compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers',
 }) {
@@ -286,8 +349,9 @@ export function roomTemplatePermissions(guests, rules = {
 
 // The OS validates template eligibility against the actual executable,
 // environment and drive. Launch needs no extra describe request.
+/** @param {readonly string[]} argv @param {string} topic @param {string} [cwd] @returns {{ topic: string, protectFile?: string, useTemplate?: boolean }} */
 export function terminalJobApply(argv, topic, cwd) {
-  if (argv.length === 2 && ['nano', 'rnano'].includes(argv[0].split('/').pop()) &&
+  if (argv.length === 2 && ['nano', 'rnano'].includes(argv[0].split('/').pop() ?? '') &&
       typeof cwd === 'string' && !/^[-+]/u.test(argv[1]) && /^[\w./-]+$/u.test(argv[1])) {
     const parts = []
     for (const part of (argv[1].startsWith('/') ? argv[1] : `${cwd}/${argv[1]}`).split('/')) {
@@ -305,12 +369,12 @@ export function terminalJobApply(argv, topic, cwd) {
   return { topic }
 }
 
-/** Whether `tty` is in POSIX canonical cooked line-mode (echo on, raw off). */
+/** Whether `tty` is in POSIX canonical cooked line-mode (echo on, raw off). @param {Partial<Tty> | null | undefined} tty */
 export function isCookedLineTty(tty) {
   return Boolean(tty?.echo === true && !tty.raw)
 }
 
-/** Whether `tty` is in POSIX raw full-screen TUI mode. */
+/** Whether `tty` is in POSIX raw full-screen TUI mode. @param {Partial<Tty> | null | undefined} tty */
 export function isRawTuiTty(tty) {
   return Boolean(tty?.raw === true)
 }
@@ -318,6 +382,8 @@ export function isRawTuiTty(tty) {
 /**
  * Whether a terminal process should rebase pending line-mode input cleanly across concurrent
  * peer lines/resizes (true for any POSIX cooked line-mode TTY unless staged editor mode is active).
+ * @param {Pick<ProcView, 'tty'> | null | undefined} proc
+ * @param {{ stagedEditor?: boolean }} [options]
  */
 export function shouldRebaseLineInput(proc, { stagedEditor = false } = {}) {
   if (stagedEditor) return false
@@ -329,6 +395,8 @@ export function shouldRebaseLineInput(proc, { stagedEditor = false } = {}) {
  * Whether a viewer should commit a shared `resize` step to the process topic.
  * Shared cooked line-mode REPLs wrap locally in each viewer's xterm, so committing per-viewer
  * resizes creates noisy conflicts without changing output; raw TUIs and local windows do resize.
+ * @param {Pick<ProcView, 'tty'> | null | undefined} proc
+ * @param {{ isLocal?: boolean }} [options]
  */
 export function shouldCommitSharedResize(proc, { isLocal = false } = {}) {
   if (isLocal) return true
@@ -341,14 +409,16 @@ export function shouldCommitSharedResize(proc, { isLocal = false } = {}) {
  * - Canonical cooked line-mode TTYs defer Wasm preview while locally echoing printable text.
  * - Any line submission (`\r`/`\n`) acts as a barrier AND enables automatic VFS flush so ANY
  *   POSIX program writing to `/mnt/shared` commits its staged `driveOutput` atomically.
+ * @param {{ data?: string, tty?: Partial<Tty> | null, prompt?: string, stagedEditor?: boolean }} [input]
+ * @returns {{ barrier: boolean, flushVfs: boolean, deferPreview?: boolean }}
  */
-export function posixTerminalInputPolicy(/** @type {{ data?: string, tty?: any, prompt?: string, stagedEditor?: boolean }} */ { data = '', tty = null, prompt = '', stagedEditor = false } = {}) {
+export function posixTerminalInputPolicy({ data = '', tty = null, prompt = '', stagedEditor = false } = {}) {
   if (stagedEditor) {
     const save = ['\r', '\n', '\r\n'].includes(data) && /^(?:File Name to Write|Write to File):[^\r\n]*$/u.test(prompt)
     const discard = (data === 'n' || data === 'N') && /^Save modified buffer\?[ \t]*$/u.test(prompt)
     return { barrier: save || discard, flushVfs: save }
   }
-  if (isCookedLineTty(tty) && tty.blockingStdin !== false && /^[\x20-\x7f]+$/u.test(data)) {
+  if (isCookedLineTty(tty) && tty?.blockingStdin !== false && /^[\x20-\x7f]+$/u.test(data)) {
     return { barrier: false, flushVfs: false, deferPreview: true }
   }
   const submit = /[\r\n]/u.test(data)
@@ -356,29 +426,33 @@ export function posixTerminalInputPolicy(/** @type {{ data?: string, tty?: any, 
   return { barrier: submit || interrupt, flushVfs: submit }
 }
 
-/** True when a local preview reached terminal process exit/kill and should flush staged edits. */
+/** True when a local preview reached terminal process exit/kill and should flush staged edits. @param {{ status?: string } | null | undefined} proc */
 export function terminalPreviewBarrier(proc) {
   return proc?.status === 'exited' || proc?.status === 'killed'
 }
 
 /**
  * @typedef {object} TerminalJobUpdatesOptions
- * @property {any} [topic]
+ * @property {string} topic the OS's
  * @property {string} [procTopic]
- * @property {any} [pid]
- * @property {any} [argv]
- * @property {any} [cwd]
- * @property {any} [tty]
- * @property {any} [permissions]
- * @property {any[]} [extraUpdates]
+ * @property {string} pid
+ * @property {readonly string[]} argv
+ * @property {string} [cwd]
+ * @property {Partial<Tty> | null} [tty]
+ * @property {Partial<ProcPermissions> | null} [permissions]
+ * @property {readonly LogTopicUpdate[]} [extraUpdates]
  */
 /**
  * Build the OS updates (`os/<name> exec` + `<procTopic> applyFrom`) to spawn a foreground job.
  * Callers with a window manager or other co-committed topics may pass `extraUpdates`.
+ * @param {TerminalJobUpdatesOptions} options
+ * @returns {LogTopicUpdate[]}
  */
-export function terminalJobUpdates(/** @type {TerminalJobUpdatesOptions} */ { topic, procTopic = 'procs', pid, argv, cwd, tty, permissions, extraUpdates = [] }) {
+export function terminalJobUpdates({ topic, procTopic = 'procs', pid, argv, cwd, tty, permissions, extraUpdates = [] }) {
+  /** @type {{ command: { argv: readonly string[], cwd?: string }, pid: string, tty?: Partial<Tty> | null, permissions?: Partial<ProcPermissions> }} */
   const input = { command: { argv, cwd }, pid, tty }
   if (permissions) input.permissions = permissions
+  /** @type {LogTopicUpdate[]} */
   const updates = [
     { topic, command: 'exec', input },
     { topic: procTopic, command: 'applyFrom', input: { command: 'applyFrom', arguments: terminalJobApply(argv, topic, cwd) } },
@@ -387,7 +461,7 @@ export function terminalJobUpdates(/** @type {TerminalJobUpdatesOptions} */ { to
   return updates
 }
 
-/** True when a `stepHistory` entry already carries renderable historical output (`stdout` or `frame`). */
+/** True when a `stepHistory` entry already carries renderable historical output (`stdout` or `frame`). @param {Partial<ProcStep> | null | undefined} entry */
 export function stepHasContent(entry) {
   if (!entry || typeof entry !== 'object') return false
   return Object.hasOwn(entry, 'stdout') || Object.hasOwn(entry, 'frame')
@@ -396,9 +470,13 @@ export function stepHasContent(entry) {
 /**
  * Strip bulky historical `stdout`/`frame` payloads from `stepHistory` while keeping all
  * rebase, timeline, and scrubber refs (`step`, `stepId`, `checkpointRoot`, `ramRoot`, `timeMs`).
+ * @template {readonly ProcStep[] | null | undefined} H
+ * @param {H} history
+ * @returns {H | ProcStep[]}
  */
 export function slimStepHistory(history) {
   if (!Array.isArray(history) || history.length === 0) return history
+  /** @type {ProcStep[] | null} */
   let out = null
   for (let i = 0; i < history.length; i += 1) {
     const item = history[i]
@@ -417,7 +495,7 @@ export function slimStepHistory(history) {
   return out ?? history
 }
 
-/** Project one process record to slim `stepHistory` refs while keeping its live `stdout`/`frame` intact. */
+/** Project one process record to slim `stepHistory` refs while keeping its live `stdout`/`frame` intact. @template {ProcView | null | undefined} P @param {P} proc @returns {P} */
 export function slimProcessRecord(proc) {
   if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) {
     return proc
@@ -426,10 +504,11 @@ export function slimProcessRecord(proc) {
   return slimmed === proc.stepHistory ? proc : { ...proc, stepHistory: slimmed }
 }
 
-/** Project every process in a `proc-tree` map to slim `stepHistory` refs. */
+/** Project every process in a `proc-tree` map to slim `stepHistory` refs. @template {ProcView} P @param {Record<string, P> | null | undefined} procs @returns {Record<string, P>} */
 export function slimProcessTree(procs) {
   if (!procs || typeof procs !== 'object') return {}
   let changed = false
+  /** @type {typeof procs} */
   const out = {}
   for (const [pid, proc] of Object.entries(procs)) {
     const slim = slimProcessRecord(proc)

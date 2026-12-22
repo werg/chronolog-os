@@ -5,7 +5,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, sym
 import { join } from 'node:path'
 import test from 'node:test'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import {
   computeImageCacheKey,
   decodeImageCasPack,
@@ -19,6 +19,7 @@ import {
 } from '../packages/wasm-os/src/image-cache.mjs'
 import { createOs, likelyReadOnlyShellCommand, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 test('local CAS image pack round-trips multi-node DAGs and rejects tampering, bad framing, and shared dirs', async t => {
   const base = tempDir(t, 'chronolog-img-cache-')
@@ -53,9 +54,9 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering, ba
   const cas2 = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const hit = await loadImageCasPack(cas2, key, { cacheDir })
   assert.deepEqual(hit, root)
-  assert.deepEqual((await cas2.get(hA, 'public')).bytes, leafA)
-  assert.deepEqual((await cas2.get(hB, 'public')).bytes, leafB)
-  assert.deepEqual((await cas2.get(hBuild, 'public')).bytes, new TextEncoder().encode('pinned-build-blob'))
+  assert.deepEqual(present((await cas2.get(hA, 'public'))).bytes, leafA)
+  assert.deepEqual(present((await cas2.get(hB, 'public'))).bytes, leafB)
+  assert.deepEqual(present((await cas2.get(hBuild, 'public'))).bytes, new TextEncoder().encode('pinned-build-blob'))
 
   // Tamper check: flipping 1 byte in a packed node body causes verification to fail & unlinks bad pack
   const bytes = Buffer.from(readFileSync(packFile))
@@ -154,7 +155,7 @@ test('saving a pack reads each node of the image once, with its links, and no se
 
 test('the cache keeps the most recently used packs within its budget; a hit or a repeat save marks a pack as used', async t => {
   const base = tempDir(t, 'chronolog-img-cache-lru-')
-  const dir = privateImageCacheDir(join(base, 'cache'))
+  const dir = present(privateImageCacheDir(join(base, 'cache')))
   const at = minutesAgo => new Date(Date.now() - minutesAgo * 60_000)
   const pack = (key, size, minutesAgo) => {
     const file = join(dir, `${key.repeat(64)}.cimg`)
@@ -238,7 +239,7 @@ test('runOnOs submits a writing command at once and its write signs the run alon
 
   // Invalid ephemeral value is rejected before running
   await assert.rejects(
-    () => runOnOs(app, { name: 'dev', cmd: 'echo hi', ephemeral: 'bogus' }),
+    () => runOnOs(app, { name: 'dev', cmd: 'echo hi', ephemeral: /** @type {any} refused */ ('bogus') }),
     /OS_EPHEMERAL_INVALID/,
     'OS_EPHEMERAL_INVALID',
   )
@@ -268,7 +269,7 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote
   const kept = await (await app.submit({ operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',
     input: { command: { cmd: 'echo kept > /mnt/kept.txt' }, applyDrive: false } }] })).materialized()
-  assert.equal(kept.outcome, 'accepted', kept.rejectionCode)
+  assert.equal(kept.outcome, 'accepted', kept.rejectionCode ?? undefined)
   const keptResult = await app.query('os/dev', { query: 'result', operationId: 'os.kept' })
   assert.equal(keptResult?.result?.exitCode, 0)
   assert.ok(keptResult.wrote.some(p => p.endsWith('kept.txt')), 'the run wrote the file')

@@ -12,6 +12,7 @@ import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ownedTempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const SCRIPT = new URL('../packages/nix-autoport/python/wheelhouse.py', import.meta.url).pathname
 const dirs = []
@@ -61,7 +62,7 @@ print(json.dumps({'names': names, 'pyc': pyc, 'record': record, 'times': times, 
 function build(root, out, source = 'VALUE = 1\n', python = 'python3.13') {
   const child = spawnSync(python, ['-I', '-B', '-c', PROBE, SCRIPT, root, out, source], { encoding: 'utf8' })
   assert.equal(child.status, 0, child.stderr)
-  return JSON.parse(child.stdout.trim().split('\n').at(-1))
+  return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
 }
 
 const hasPython313 = spawnSync('python3.13', ['-c', 'import packaging'], { encoding: 'utf8' }).status === 0

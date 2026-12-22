@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { installDesktopBridge } from '../scripts/desktop-apps/bridge.mjs'
 import { puzzleTrace } from '../scripts/desktop-apps/puzzle-trace.mjs'
+import { present } from './present.mjs'
 
 /**
  * A stub DOM element: only what the bridge touches.
@@ -83,6 +84,7 @@ test('outside a Desktop frame the bridge does nothing', async () => {
 
 test('announce: a burst of calls is said once, as its last words, in a polite region made in advance', async () => {
   /** @type {StubElement} */
+  /** @type {{ attrs: Record<string, string>, textContent?: string } | undefined} */ // the live region, found below
   let region
   await run({ name: config, body: [element('DIV')], then: async window => {
     region = window.document.body.children.find(el => el.attrs.role === 'status')
@@ -95,7 +97,7 @@ test('announce: a burst of calls is said once, as its last words, in a polite re
     await new Promise(resolve => setTimeout(resolve, 500))
     assert.equal(region.textContent, 'Slide 4 up')
   } })
-  assert.equal(region.attrs.role, 'status')
+  assert.equal(present(region).attrs.role, 'status')
 })
 
 test('puzzles say each change once: the move, not a bare key, and the status bar only when it changes', () => {

@@ -29,8 +29,8 @@ async function prepareForContinuation(bytes) {
     let changed = false
     for (let i = module.getNumFunctions() - 1; i >= 0; i--) {
       const fn = binaryen.getFunctionInfo(module.getFunctionByIndex(i))
-      const stubWasi = fn.module === 'wasi_snapshot_preview1' && !CONTINUATION_WASI.has(fn.base)
-      const stubProc = fn.module === 'chronolog_proc' && ONESHOT_ONLY_PROC_IMPORTS.has(fn.base)
+      const stubWasi = fn.module === 'wasi_snapshot_preview1' && !CONTINUATION_WASI.has(fn.base ?? '')
+      const stubProc = fn.module === 'chronolog_proc' && ONESHOT_ONLY_PROC_IMPORTS.has(fn.base ?? '')
       if (!stubWasi && !stubProc) continue
       if (fn.results !== binaryen.i32) throw new Error(`TOOLS_JOB_IMPORT_UNSUPPORTED:${fn.module}.${fn.base}`)
       module.removeFunction(fn.name)

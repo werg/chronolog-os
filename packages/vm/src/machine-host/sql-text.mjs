@@ -4,6 +4,10 @@
 //! `/chronolog/db/*` files (`log-port.mjs`, inside the machine host) answer through it alike.
 
 export class SqlError extends Error {
+  /**
+   * @param {string} code
+   * @param {string} message
+   */
   constructor(code, message) {
     super(message)
     this.name = 'SqlError'
@@ -14,9 +18,10 @@ export class SqlError extends Error {
 /**
  * Turn a reducer's rejection (`sql:constraint_unique: SQLITE_STEP_ERROR(1555): UNIQUE constraint
  * failed: t.id`, `reducer:crash: SQLITE_PREPARE_ERROR(1): no such table: x`) into a `SqlError`.
+ * @param {unknown} reason an `Error` or its message
  */
 export function sqlErrorFrom(reason, { readOnly = false } = {}) {
-  const text = String(reason?.message ?? reason ?? 'unknown error')
+  const text = String(/** @type {{ message?: unknown } | null | undefined} */ (reason)?.message ?? reason ?? 'unknown error')
   if (text.includes('UNKNOWN_TOPIC')) {
     return new SqlError('db:no_database', `${text.replace(/^.*UNKNOWN_TOPIC:?/u, '') || 'this'} is not a database in this log`)
   }
@@ -38,24 +43,36 @@ export function sqlErrorFrom(reason, { readOnly = false } = {}) {
 
 const READ_STATEMENT = /^\s*(?:(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)\s*)*(?:select|with|values|explain)\b/iu
 
-/** Whether a statement reads (SELECT / WITH / VALUES / EXPLAIN); a `WITH ... INSERT` is found out by `sqlRun`. */
+/**
+ * Whether a statement reads (SELECT / WITH / VALUES / EXPLAIN); a `WITH ... INSERT` is found out by `sqlRun`.
+ * @param {unknown} sql
+ */
 export function isReadStatement(sql) {
   return READ_STATEMENT.test(String(sql))
 }
 
 export const ROW_FORMATS = Object.freeze(['table', 'json', 'jsonl', 'csv', 'tsv', 'line'])
 
+/** @param {unknown} v a column value */
 function cellText(v) {
   if (v === null || v === undefined) return ''
   if (typeof v === 'object') return JSON.stringify(v)
   return String(v)
 }
 
+/**
+ * @param {string} text
+ * @param {string} sep
+ */
 function csvField(text, sep) {
   return text.includes(sep) || /["\n\r]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
-/** Render a result for people (`table`, `line`) or programs (`json`, `jsonl`, `csv`, `tsv`). */
+/**
+ * Render a result for people (`table`, `line`) or programs (`json`, `jsonl`, `csv`, `tsv`).
+ * @param {readonly string[]} columns
+ * @param {readonly (readonly unknown[])[]} rows
+ */
 export function renderRows(columns, rows, format = 'table') {
   const objects = () => rows.map(r => Object.fromEntries(columns.map((c, i) => [c, r[i]])))
   switch (format) {
@@ -76,7 +93,7 @@ export function renderRows(columns, rows, format = 'table') {
       const cells = rows.map(r => r.map(cellText))
       const widths = columns.map((c, i) => Math.max(c.length, ...cells.map(r => r[i].length)))
       const numeric = columns.map((_c, i) => rows.length > 0 && rows.every(r => r[i] === null || typeof r[i] === 'number'))
-      const line = values => values.map((v, i) => (numeric[i] ? v.padStart(widths[i]) : v.padEnd(widths[i]))).join('  ').trimEnd()
+      const line = (/** @type {readonly string[]} */ values) => values.map((v, i) => (numeric[i] ? v.padStart(widths[i]) : v.padEnd(widths[i]))).join('  ').trimEnd()
       return [line(columns), widths.map(w => '-'.repeat(w)).join('  '), ...cells.map(line)].join('\n') + '\n'
     }
     default:

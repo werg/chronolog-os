@@ -29,9 +29,10 @@ const NPM_NETWORK_SUBCMDS = new Set(['install', 'i', 'add'])
 const GIT_NETWORK_SUBCMDS = new Set(['clone', 'fetch', 'push'])
 
 /** Declared external effects for a registered job command name. */
+/** @param {unknown} program @returns {readonly string[]} */
 export function effectsForJob(program) {
   const name = String(program ?? '').replace(/^\/pkg\//u, '')
-  if (Object.hasOwn(EXTERNAL_EFFECT_TOOL_JOBS, name)) return EXTERNAL_EFFECT_TOOL_JOBS[name].effects
+  if (Object.hasOwn(EXTERNAL_EFFECT_TOOL_JOBS, name)) return /** @type {Record<string, { effects: readonly string[] }>} */ (EXTERNAL_EFFECT_TOOL_JOBS)[name].effects
   if (name === 'pip' || name === 'pip3') return Object.freeze(['http', 'compute'])
   if (name === 'python' || name === 'python3' || name === 'ipython') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'pytest') return Object.freeze(['compute'])
@@ -46,6 +47,18 @@ export function effectsForJob(program) {
  * local `git status`/`commit`/`diff`) stay on the fast `oneshot` lane, while network-bearing
  * invocations (`curl https://...`, `wget ...`, `npm install ...`, `git clone https://...`) and
  * interactive/long-running jobs route cleanly to the pausable `procs` lane.
+ *
+ * @typedef {object} EffectCommand
+ * @property {'oneshot' | 'job'} mode
+ * @property {string[]} effects
+ * @property {string | null} program
+ * @property {string[] | null} argv
+ * @property {string | null} reason
+ *
+ * @param {string} line
+ * @param {Set<string> | readonly string[] | Record<string, unknown> | null} [availableJobs] job names
+ * @param {{ parseArgv?: (line: string) => string[] | null }} [options]
+ * @returns {EffectCommand}
  */
 export function classifyEffectCommand(line, availableJobs = [], { parseArgv = foregroundArgv } = {}) {
   const argv = parseArgv(line)
@@ -123,7 +136,7 @@ export function classifyEffectCommand(line, availableJobs = [], { parseArgv = fo
 }
 
 /** Short plain-language description of a job's effect requirements for UI status bars. */
-export function describeJobEffects(effects = []) {
+export function describeJobEffects(/** @type {readonly string[]} */ effects = []) {
   const list = Array.isArray(effects) ? effects : []
   if (list.includes('http')) return 'May request network access (asks the owner once per site with a signed receipt).'
   if (list.includes('tty')) return 'Interactive terminal process (Ctrl+C or Back to shell to detach).'

@@ -27,7 +27,7 @@ test('Tree-sitter syntax, outlines, exact capture ranges and structural source e
   await createOs(app, { name: 'dev' })
   const wasmBytes = readFileSync(new URL('../packages/wasm-os-tools/artifacts/tree-sitter.wasm', import.meta.url))
   await installOsPackage(app, { name: 'dev', pkgName: 'tree-sitter', wasmBytes })
-  const run = async (cmd, stdin = null, code = 0) => {
+  const run = async (cmd, /** @type {string | null} */ stdin = null, code = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin })
     assert.equal(op.result?.exitCode, code, [cmd, op.code, op.result?.stderr].join(' '))
     return op.result

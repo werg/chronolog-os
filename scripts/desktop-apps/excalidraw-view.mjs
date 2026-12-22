@@ -16,6 +16,7 @@ import { seedBackground, seedScene } from './excalidraw-seed.mjs'
 const notices = globalThis.chronologExcalidrawNotices ?? ''
 const desktopTheme = () => document.documentElement.dataset.desktopTheme === 'dark' ? 'dark' : 'light'
 // A painted frame, or 100 ms: a window behind another one never paints, and must still open
+/** @type {() => Promise<void>} */
 const frame = () => new Promise(resolve => { requestAnimationFrame(() => resolve()); setTimeout(resolve, 100) })
 /** @type {(elements: readonly any[], appState: any, files?: any) => void} */
 let sceneListener = () => {}
@@ -120,4 +121,4 @@ function App() {
 }
 
 keepPressThroughFocus(window, () => document.hasFocus())
-createRoot(document.getElementById('root')).render(h(App))
+createRoot(/** @type {HTMLElement} */ (document.getElementById('root'))).render(h(App))

@@ -1,3 +1,4 @@
+import { present } from './present.mjs'
 // SPDX-License-Identifier: MIT
 // WCAG 2 contrast between colours written in a document's CSS, for tests that keep a Desktop app's
 // theme legible in both its light and dark schemes (axe-core's color-contrast rule asks 4.5:1 for
@@ -8,7 +9,7 @@ export function parseColor(text) {
   const hex = String(text).trim().replace(/^#/, '')
   const full = hex.length <= 4 ? [...hex].map(c => c + c).join('') : hex
   if (!/^(?:[0-9a-f]{6}|[0-9a-f]{8})$/iu.test(full)) throw Error('Not a hex colour: ' + text)
-  const [r, g, b, a = 1] = full.match(/../gu).map(pair => parseInt(pair, 16) / 255)
+  const [r, g, b, a = 1] = present(full.match(/../gu)).map(pair => parseInt(pair, 16) / 255)
   return [r, g, b, a]
 }
 

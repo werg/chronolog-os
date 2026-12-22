@@ -94,9 +94,15 @@ export function lineIds(start, moves) {
   return ids
 }
 
+/** @typedef {{ build: string, nodes: number, hash: number, depth?: number, score?: string, pv?: string[] }} EngineRecord */
+/** @typedef {{ uci: string, san: string, engine?: EngineRecord }} Move */
+/** @typedef {{ start: string, moves: Move[], opening: string | null, engineSide: string, engineNodes: number }} Game */
+
+/** @param {string} [openingId] @param {{ engineSide?: string, engineNodes?: number }} [settings] @returns {Game} */
 export function newGame(openingId = 'start', settings = {}) {
   const opening = OPENINGS.find(item => item.id === openingId)
   if (!opening) throw Error('Unknown opening.')
+  /** @type {Game} */
   let state = { start: STANDARD_START, moves: [], opening: opening.id === 'start' ? null : opening.id,
     engineSide: settings.engineSide ?? 'none', engineNodes: settings.engineNodes ?? DEFAULT_NODES }
   checkSettings(state)
@@ -244,27 +250,30 @@ export function parsePgn(text) {
     tags.set(tag[1], tag[2].replace(/\\(.)/g, '$1'))
   }
   const opening = tags.has('OpeningId') ? tags.get('OpeningId') : null
+  /** @type {Game} */
   const state = {
     start: tags.get('SetUp') === '1' ? tags.get('FEN') : STANDARD_START, moves: [], opening,
     engineSide: tags.get('Engine'), engineNodes: Number(tags.get('EngineNodes')),
   }
+  /** @type {{ san: string, engine?: EngineRecord }[]} */
+  const written = []
   const tokens = body.replace(/\n$/, '').match(/\{[^}]*\}|\S+/g) || []
   for (const token of tokens.slice(0, -1)) {
     if (/^\d+\.(?:\.\.)?$/.test(token)) continue
     if (token.startsWith('{')) {
       const engine = annotation.exec(token.slice(1, -1))
-      const last = state.moves.at(-1)
+      const last = written.at(-1)
       if (!engine || !last || last.engine) throw Error('Not a canonical chess game.')
       last.engine = { build: engine[1], nodes: Number(engine[2]), hash: Number(engine[3]),
         ...(engine[4] && { depth: Number(engine[4]), score: engine[5], pv: engine[6].split(',') }) }
       continue
     }
-    state.moves.push({ san: token })
+    written.push({ san: token })
   }
   // Resolve SAN to UCI on the replayed board; any illegal move fails here.
   let game
   try { game = new Chess(state.start) } catch { throw Error('Unsupported start position.') }
-  state.moves = state.moves.map(({ san, engine }) => {
+  state.moves = written.map(({ san, engine }) => {
     let played
     try { played = game.move(san, { strict: true }) } catch { played = null }
     if (!played || played.san !== san) throw Error('Illegal move in the game.')
@@ -300,6 +309,7 @@ export function gameFromDocument(doc) {
   if (!doc || !Array.isArray(doc.headers) || !Array.isArray(doc.moves)) throw Error('Not a chess game.')
   const tags = new Map(doc.headers.map(item => [item?.name, item?.value]))
   const opening = tags.get('OpeningId') ?? null
+  /** @type {Game} */
   let state = {
     start: tags.get('SetUp') === '1' ? tags.get('FEN') : STANDARD_START, moves: [], opening,
     engineSide: tags.get('Engine'), engineNodes: Number(tags.get('EngineNodes')),
@@ -407,7 +417,7 @@ export function describeActions(before, actions) {
       parts.push(`Engine strength · ${action.nodes} nodes`)
       state = { ...state, engineNodes: action.nodes }
     } else if (action.type === 'new') {
-      parts.push('New game · ' + OPENINGS.find(item => item.id === action.opening).name)
+      parts.push('New game · ' + OPENINGS.find(item => item.id === action.opening)?.name) // newGame rejects an unknown one
       state = newGame(action.opening, state)
     }
   }
@@ -497,8 +507,8 @@ export function searchResult(lines) {
   const info = lines.findLast(line => /^info .* score (?:cp|mate) -?\d+.* pv \S/.test(line))
   if (!info) return { uci, analysis: null }
   const depth = Number(/ depth (\d+)/.exec(info)?.[1])
-  const [, kind, n, bound] = / score (cp|mate) (-?\d+)(?: (upperbound|lowerbound))?/.exec(info)
-  const pv = / pv (.+)$/.exec(info)[1].trim().split(/\s+/).slice(0, PV_MAX)
+  const [, kind, n, bound] = /** @type {RegExpExecArray} */ (/ score (cp|mate) (-?\d+)(?: (upperbound|lowerbound))?/.exec(info))
+  const pv = /** @type {RegExpExecArray} */ (/ pv (.+)$/.exec(info))[1].trim().split(/\s+/).slice(0, PV_MAX)
   return { uci, analysis: { depth, score: kind + n + (bound ? bound[0] : ''), pv } }
 }
 
@@ -538,7 +548,7 @@ export function analysisView(state, index) {
     line.push(at.moves.at(-1).san)
   }
   const pawns = whiteScore(engine.score, turn)
-  const share = Math.round(100 / (1 + Math.exp(-0.55 * Math.max(-12, Math.min(12, pawns)))))
+  const share = Math.round(100 / (1 + Math.exp(-0.55 * Math.max(-12, Math.min(12, /** @type {number} */ (pawns))))))
   return { score: `${scoreText(engine.score)} for ${turn === 'w' ? 'White' : 'Black'}`, depth: engine.depth, line: line.join(' '), white: share }
 }
 

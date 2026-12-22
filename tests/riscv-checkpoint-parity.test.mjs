@@ -7,6 +7,7 @@ import { ContentAddressedStore, MemoryBytesStore, MerklePageFile } from '@chrono
 import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
 import { registerRiscvMachineJet, RISCV_JET_NODE_PATH } from '../packages/riscv-core/ts/riscv-jet.mjs'
 import { firstSnapshotDifference, snapshotBytes, snapshotFields, sourceSnapshotMagic } from './riscv-snapshot-fields.mjs'
+import { present } from './present.mjs'
 
 // This reducer runs without firmware. Both engines must go through the actual
 // machine bridge, including checkpoint serialization, page faults and metering.
@@ -73,7 +74,7 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
   const invoke = jet.invoke
   jet.invoke = (...args) => {
     opens++
-    const outcome = invoke(...args)
+    const outcome = /** @type {any} synchronous here */ (invoke(...args))
     const backend = outcome.value
     const { resume, close } = backend
     backend.resume = n => { resumes++; return resume(n) }
@@ -89,7 +90,7 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
   const native = new QuickJsSandbox({ jetRegistry: registry, auditMode: false })
   t.after(() => { canonical.dispose(); native.dispose() })
 
-  async function run(engine, cycles, prior = null, cache = cas) {
+  async function run(engine, cycles, /** @type {{ snapshot: string, ramRoot: string } | null} */ prior = null, cache = cas) {
     const before = opens
     const r = await engine.invoke({
       imports: { 'app/loop': ref(module) }, builtins: {},
@@ -136,7 +137,7 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
     const cold = new ContentAddressedStore({ store })
     async function preload(hash) {
       if (hash === missing) return
-      const node = await cold.get(hash, 'public')
+      const node = present(await cold.get(hash, 'public'))
       await Promise.all(node.links.map(preload))
     }
     await Promise.all([ramRoot, emulator, module].map(preload))
@@ -173,6 +174,6 @@ test('a snapshot comparison names the first field that differs: a register, or t
   // 29 more bytes of mailbox fields before vmgenid) against a jet built after (CRVSNP06).
   const stale = snapshot({ format: 'CRVSNP05', devices: new Uint8Array(16 + 29) })
   assert.deepEqual(firstSnapshotDifference(stale, snapshot()), { field: 'format', a: 'CRVSNP05', b: magic })
-  assert.deepEqual(firstSnapshotDifference(snapshot({ devices: new Uint8Array(45) }), snapshot()).field, 'devices (uart, virtio, vmgenid)')
+  assert.deepEqual(present(firstSnapshotDifference(snapshot({ devices: new Uint8Array(45) }), snapshot())).field, 'devices (uart, virtio, vmgenid)')
   assert.equal(magic, 'CRVSNP06', 'the format src/snapshot.rs writes')
 })

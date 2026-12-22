@@ -31,6 +31,7 @@ import {
 } from '../packages/wasm-os/src/proc-tree.mjs'
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume, resize, and O(1) CoW fork', { timeout: 120_000 }, async t => {
   const tuiProg = readInteractiveAppProgram('pi')
@@ -82,66 +83,66 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
   })
   assert.equal(bound.ok, true)
   await app.sync()
-  const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
+  const permissions = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcPermissions} */ ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' })
 
   // 1. Spawn the full-screen raw TUI (`pi`) -> draws its 80x24 screen and auto-suspends on input
-  const p1 = await spawnProc(app, {
+  const p1 = present(await spawnProc(app, {
     pid: 'tui-main',
     descriptorRef: tuiDesc,
     argv: ['pi', '/mnt/shared'],
     tty: { cols: 80, rows: 24, raw: true },
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
     permissions,
-  })
+  }))
   assert.equal(p1.status, 'waiting')
   assert.match(plain(p1.stdout), /80x24/u)
 
   // 2. Interactive session across multiple facts: switch model + help
-  const p2 = await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model alpha\r/help\r', step: true })
+  const p2 = present(await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model alpha\r/help\r', step: true }))
   assert.equal(p2.status, 'waiting')
   assert.match(plain(p2.stdoutDelta), /Switched model to alpha/u)
   assert.match(plain(p2.stdoutDelta), /Commands: \/help/u)
 
   // 3. Resize virtual TTY + SIGWINCH -> TUI redraws at 120x40
-  const p3 = await resizeProc(app, { pid: 'tui-main', cols: 120, rows: 40, step: true })
+  const p3 = present(await resizeProc(app, { pid: 'tui-main', cols: 120, rows: 40, step: true }))
   assert.match(plain(p3.stdoutDelta), /120x40/u)
 
   // 4. O(1) CoW fork the running TUI -> child inherits model `alpha`, mutates independently
   await forkProc(app, { pid: 'tui-main', childPid: 'tui-branch' })
-  const f1 = await deliverToProc(app, { pid: 'tui-branch', kind: 'stdin', data: '/model\r/model beta\r/model\r', step: true })
+  const f1 = present(await deliverToProc(app, { pid: 'tui-branch', kind: 'stdin', data: '/model\r/model beta\r/model\r', step: true }))
   assert.match(plain(f1.stdoutDelta), /Current model: alpha/u)
   assert.match(plain(f1.stdoutDelta), /Current model: beta/u)
-  const origCheck = await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model\r', step: true })
+  const origCheck = present(await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model\r', step: true }))
   assert.match(plain(origCheck.stdoutDelta), /Current model: alpha/u)
   assert.doesNotMatch(plain(origCheck.stdoutDelta), /beta/u)
 
   // 5. Spawn the Canvas2D program -> emits its initial display list
-  const c1 = await spawnProc(app, {
+  const c1 = present(await spawnProc(app, {
     pid: 'canvas-1',
     descriptorRef: canvasDesc,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
     permissions,
-  })
+  }))
   assert.equal(c1.status, 'waiting')
   assert.equal(c1.frame?.format, 'chronolog-canvas/v1')
   assert.equal(c1.frame?.step, 0)
   assert.equal(c1.frame?.count, 0)
 
   // 6. Deliver semantic actions -> Canvas2D frame updates deterministically
-  const c2 = await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'add' }), step: true })
+  const c2 = present(await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'add' }), step: true }))
   assert.equal(c2.frame?.count, 1)
-  assert.equal(c2.frame?.ops.some(op => op.op === 'rect' && op.x === 1 && op.y === 0), true)
-  const c3 = await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true })
+  assert.equal(/** @type {any} the program's own format */ (c2.frame)?.ops.some(op => op.op === 'rect' && op.x === 1 && op.y === 0), true)
+  const c3 = present(await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true }))
   assert.equal(c3.frame?.step, 1)
 
   // 7. O(1) CoW fork the live Canvas2D program -> the fork adds shapes independently
   await forkProc(app, { pid: 'canvas-1', childPid: 'canvas-fork' })
-  const cf = await deliverToProc(app, { pid: 'canvas-fork', kind: 'message', data: JSON.stringify({ type: 'burst' }), step: true })
+  const cf = present(await deliverToProc(app, { pid: 'canvas-fork', kind: 'message', data: JSON.stringify({ type: 'burst' }), step: true }))
   assert.equal(cf.frame?.step, 1)
-  assert.equal(cf.frame?.count, c3.frame.count + 8)
+  assert.equal(/** @type {any} the program's own format */ (cf.frame)?.count, /** @type {any} */ (c3.frame).count + 8)
   const origCanvas = await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })
   assert.equal(origCanvas.frame?.count, c3.frame.count, 'original canvas must be unaffected by forked canvas edits')
-  assert.equal((await signalProc(app, { pid: 'canvas-fork', signal: 'SIGTERM', step: true })).status, 'exited')
+  assert.equal(present((await signalProc(app, { pid: 'canvas-fork', signal: 'SIGTERM', step: true }))).status, 'exited')
   assert.equal((await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })).status, 'waiting')
 })
 
@@ -190,6 +191,7 @@ async function openGuests(t, programs) {
   return {
     proc,
     reopen,
+    /** @param {string} command @param {Record<string, unknown>} args @param {string | null} [drive] */
     async command(command, args, drive = null) {
       const updates = [{ topic: 'procs', input: { command, arguments: args } }]
       if (drive) updates.push({ topic: drive, input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
@@ -197,7 +199,7 @@ async function openGuests(t, programs) {
       await app.sync()
       return op.materialized()
     },
-    spawn: (pid, name = pid, argv = [name], tty = null, stdin = '') => spawnProc(app, {
+    spawn: (pid, name = pid, argv = [name], /** @type {{ cols: number, rows: number, raw?: boolean } | null} */ tty = null, stdin = '') => spawnProc(app, {
       pid, descriptorRef: descriptors[name].descriptorRef, argv, tty, stdin,
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
     }).then(settle),
@@ -211,7 +213,7 @@ async function openGuests(t, programs) {
       assert.equal(parent.status, 'waiting')
       assert.ok(parent.checkpointRoot)
       assert.ok(parent.ramRoot)
-      const child = await forkProc(app, { pid, childPid })
+      const child = present(await forkProc(app, { pid, childPid }))
       assert.equal(child.checkpointRoot, parent.checkpointRoot)
       assert.equal(child.ramRoot, parent.ramRoot)
       return child
@@ -330,7 +332,10 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
   const otherClaim = { ...firstClaim, claimToken: '2'.repeat(32) }
   assert.equal((await g.command('claimVirtualHttp', otherClaim)).rejectionCode,
     'proc:virtual_http_claimed', 'only one tab can claim an effect')
-  const fork = await g.fork('pi', 'pi-pending')
+  const fork = present(await g.fork('pi', 'pi-pending'))
+  assert.ok(fork.frame)
+  assert.ok(fork.frame)
+  assert.ok(fork.frame.request)
   assert.equal(fork.frame.request.id, reqId1)
   assert.equal((await g.command('claimVirtualHttp', claim(fork))).rejectionCode,
     'proc:virtual_http_claimed', 'forks cannot dispatch inherited effects')

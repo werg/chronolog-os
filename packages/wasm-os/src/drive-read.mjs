@@ -5,24 +5,41 @@ import { base64ToBytes, bytesToBase64 } from './base64.mjs'
 const REF = /^cas:sha256-[0-9a-f]{64}$/u
 const TEXT = new TextDecoder()
 
+/** @param {unknown} n @returns {n is number} */
+const isCount = n => Number.isSafeInteger(n) && Number(n) >= 0
+
+/** @import { CasRef, OsApp, VfsEntry, VfsRange, VfsRangeRequest } from './shapes.mjs' */
+/** @typedef {Pick<OsApp, 'content'>} BlobApp what reads a file stored by reference */
+/** @typedef {(drive: string, query: { query: string, arguments: VfsRangeRequest }) => Promise<unknown>} DriveQuery */
+/** @typedef {Map<CasRef, Uint8Array>} BlobCache whole blobs, by reference */
+/** @typedef {Pick<VfsEntry, 'size'> & Partial<VfsEntry>} ExpectedFile what a file must be: a `stat` answer, or its size alone */
+
 /**
  * A `chronolog/vfs` `readRange` answer through `query`, with the bytes of a file stored by
  * reference (an entry with a `ref` and no `pageRoot`, as a shell command records a large file)
  * read through `app.content` (public blobs up to 16 MiB): the answer a file in pages gives.
  * `blobs` keeps whole blobs across one caller's reads.
+ * @param {BlobApp} app
+ * @param {DriveQuery} query
+ * @param {string} drive
+ * @param {VfsRangeRequest} args
+ * @param {BlobCache} [blobs]
+ * @returns {Promise<VfsRange | null>} null when there is no file at the path
  */
 export async function readDriveRange(app, query, drive, args, blobs = new Map()) {
-  const res = await query(drive, { query: 'readRange', arguments: args })
+  const res = /** @type {VfsRange | null} */ (await query(drive, { query: 'readRange', arguments: args }))
   if (!res || res.pageRoot || typeof res.ref !== 'string' || !REF.test(res.ref)) return res
   let bytes = blobs.get(res.ref)
   if (bytes === undefined) {
-    bytes = await app.content.get(res.ref.slice('cas:sha256-'.length))
+    const read = await app.content?.get(res.ref.slice('cas:sha256-'.length))
+    if (!read) throw new Error(`CAS_MISSING_NODE:${res.ref}`)
+    bytes = read
     blobs.set(res.ref, bytes)
   }
   if (bytes.byteLength !== res.size) throw new Error('OS_DRIVE_BLOB_SIZE_MISMATCH')
   const size = bytes.byteLength
-  const offset = Number.isSafeInteger(args?.offset) && args.offset >= 0 ? Math.min(args.offset, size) : 0
-  const wanted = Number.isSafeInteger(args?.length) && args.length >= 0 ? args.length : size - offset
+  const offset = isCount(args?.offset) ? Math.min(args.offset, size) : 0
+  const wanted = isCount(args?.length) ? args.length : size - offset
   const length = Math.min(wanted, size - offset)
   const part = bytes.subarray(offset, offset + length)
   const base = { size, offset, length, pageRoot: null, ref: res.ref, version: res.version }
@@ -38,45 +55,45 @@ export async function readDriveRange(app, query, drive, args, blobs = new Map())
  * part is read alone, so a file stored by reference fetches its blob once.
  *
  * @overload
- * @param {any} app
- * @param {any} query
+ * @param {BlobApp} app
+ * @param {DriveQuery} query
  * @param {string} drive
  * @param {string} path
- * @param {{ expect: object, blobs?: any, changed?: string, partBytes?: number }} options with `expect`, the file is not looked up: it is bytes or it throws
+ * @param {{ expect: ExpectedFile, blobs?: BlobCache, changed?: string, partBytes?: number }} options with `expect`, the file is not looked up: it is bytes or it throws
  * @returns {Promise<Uint8Array<ArrayBuffer>>}
  */
 /**
  * @overload
- * @param {any} app
- * @param {any} query
+ * @param {BlobApp} app
+ * @param {DriveQuery} query
  * @param {string} drive
  * @param {string} path
- * @param {{ expect?: null, blobs?: any, changed?: string, partBytes?: number }} [options]
+ * @param {{ expect?: null, blobs?: BlobCache, changed?: string, partBytes?: number }} [options]
  * @returns {Promise<Uint8Array<ArrayBuffer> | null>}
  */
 /**
- * @param {any} app
- * @param {any} query
+ * @param {BlobApp} app
+ * @param {DriveQuery} query
  * @param {string} drive
  * @param {string} path
- * @param {{ expect?: any, blobs?: any, changed?: string, partBytes?: number }} [options]
+ * @param {{ expect?: ExpectedFile | null, blobs?: BlobCache, changed?: string, partBytes?: number }} [options]
  * @returns {Promise<Uint8Array<ArrayBuffer> | null>}
  */
 export async function readDriveFile(app, query, drive, path, { expect = null, blobs = new Map(), changed = 'OS_DRIVE_FILE_CHANGED', partBytes = 65536 } = {}) {
   let want = expect
   if (want === null) {
-    want = await query(drive, { query: 'stat', arguments: { path } })
+    want = /** @type {VfsEntry | null} */ (await query(drive, { query: 'stat', arguments: { path } }))
     if (want?.kind !== 'file') return null
   }
-  const size = want.size
-  if (!Number.isSafeInteger(size) || size < 0) throw new Error(changed)
+  const { size, version, pageRoot, ref } = want
+  if (!isCount(size)) throw new Error(changed)
   const bytes = new Uint8Array(size)
-  const readPart = async offset => {
+  const readPart = async (/** @type {number} */ offset) => {
     const length = Math.min(partBytes, size - offset)
     const part = await readDriveRange(app, query, drive, { path, offset, length }, blobs)
     if (part?.size !== size || part.offset !== offset || part.length !== length || typeof part.base64 !== 'string' ||
-        (want.version !== undefined && (part.version !== want.version || (part.pageRoot ?? null) !== (want.pageRoot ?? null) ||
-          (!want.pageRoot && part.ref !== want.ref)))) throw new Error(changed)
+        (version !== undefined && (part.version !== version || (part.pageRoot ?? null) !== (pageRoot ?? null) ||
+          (!pageRoot && part.ref !== ref)))) throw new Error(changed)
     const decoded = base64ToBytes(part.base64)
     if (decoded.length !== length) throw new Error(changed)
     bytes.set(decoded, offset)

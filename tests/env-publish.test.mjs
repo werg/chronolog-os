@@ -4,13 +4,14 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity, settlementPolicyProblem } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
 import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
 import { OS_SETTLEMENT_WINDOW_MS, OWNER_SETTLEMENT, osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
 import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
 import { ownedTempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 test('publish reproduces a reviewed starter in a signed channel and refuses drift, conflicts and revocations', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -38,7 +39,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   await assert.rejects(publish({ ...lock, packages: { [name]: { ...lock.packages[name], version: '9.0.0' } } }), /STARTER_MISMATCH/)
   await writeFile(file, JSON.stringify(lock))
   const channels = { core: { app, topic } }
-  const owner = { openSession: async () => ({ channels }) }
+  const owner = { openSession: async () => /** @type {any} a partial session */ ({ channels }) }
   const args = ['pkg', 'publish', '--channel', 'core', '--name', name, '--lock', file]
   await assert.rejects(runCli(args), /ENV_CHANNEL_MISSING/)
   const result = await runCli(args, owner)
@@ -78,13 +79,13 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   const name = 'filter'
   const lock = await lockEnv({ format, packages: { [name]: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
   const { ref, version } = lock.packages[name]
-  const operationId = publishOperationId({ topic, name, version, pkgRef: ref })
+  const operationId = publishOperationId({ topic, name, version: present(version), pkgRef: ref })
 
   // Nothing waits for finality: the publish returns as soon as this device folds the claim, pending,
   // and the release already resolves here.
   const settled = []
   const published = await publishLockedStarter(app, { name, topic, lock, onSettled: result => settled.push(result) })
-  const queued = await app.operations.get(operationId)
+  const queued = present(await app.operations.get(operationId))
   assert.equal((await queued.inspect()).finalized, false, 'a publish must not wait for finality')
   assert.equal(published.status, 'pending', 'an unsettled claim must show as pending')
   assert.equal(published.changed, true)
@@ -101,7 +102,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   const [first, second] = await Promise.all([published.settlement, again.settlement])
   assert.equal(first.status, 'confirmed', 'the log must confirm an uncontested claim')
   assert.equal(second.status, 'confirmed')
-  assert.equal(first.release.pkgRef, ref)
+  assert.equal(present(first.release).pkgRef, ref)
   assert.deepEqual(settled.map(r => r.status), ['confirmed'], 'onSettled reports the outcome once')
   assert.equal((await queued.inspect()).finalized, true)
   const final = /** @type {{ kind: string, value: any }} */ (await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } }))
@@ -147,7 +148,7 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   const outcomes = [outA.status, outB.status].sort()
   assert.deepEqual(outcomes, ['confirmed', 'taken'], 'exactly one racing claim must win the name')
   const [winner, loser] = outA.status === 'confirmed' ? [a, outB] : [b, outA]
-  assert.equal(loser.by, winner.publicKeyHex, 'the losing publisher must learn who took the name')
+  assert.equal(/** @type {{ by?: string | null }} */ (loser).by, winner.publicKeyHex, 'the losing publisher must learn who took the name')
   for (const replica of [a, b]) {
     await replica.sync()
     const final = /** @type {{ kind: string, value: any }} */ (await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } }))

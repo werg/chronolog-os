@@ -16,6 +16,7 @@ import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs, osDevConfig } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 // Counts forever and never waits.
 const module = binaryen.parseText(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
@@ -23,24 +24,25 @@ const module = binaryen.parseText(`(module (import "wasi_snapshot_preview1" "pro
   (func (export "_start") (local $i i32) (loop $l (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l))))`)
 const LOOP = module.emitBinary()
 module.dispose()
-const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
+const permissions = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcPermissions} */ ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' })
 const QUANTUM = 2_000_000
 
 test('a runaway program compiled to stop at fuel checks runs in quanta, and SIGKILL ends it between two', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, await compileWasmContinuation(LOOP, { maxMemoryBytes: 1 << 20, allowWasi: true })) }))
   const descriptorRef = osDevConfig(g.app).jobs.loop
-  let proc = await spawnProc(g.app, { pid: 'loop', descriptorRef, argv: ['loop'], permissions,
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 40_000_000_000, quantumFuel: QUANTUM } })
+  let proc = present(await spawnProc(g.app, { pid: 'loop', descriptorRef, argv: ['loop'], permissions,
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 40_000_000_000, quantumFuel: QUANTUM } }))
   for (let i = 0; i < 3; i++) {
     assert.equal(proc.status, 'yielded')
     assert.ok(Number(proc.fuelUsed) <= (proc.step) * (QUANTUM + 16), `${proc.fuelUsed} fuel in ${proc.step} quanta`)
-    proc = await stepProc(g.app, { pid: 'loop', proc })
+    proc = present(await stepProc(g.app, { pid: 'loop', proc }))
   }
-  assert.equal((await signalProc(g.app, { pid: 'loop', signal: 'SIGKILL' })).status, 'killed')
+  assert.equal(present((await signalProc(g.app, { pid: 'loop', signal: 'SIGKILL' }))).status, 'killed')
 })
 
 test('a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the next boundary', { timeout: 120_000 }, async t => {
   const program = await buildJobProgram(LOOP)
+  assert.ok(program.profile)
   assert.equal(program.profile.polls, 'io+fuel', 'a job program also stops after its quantum of fuel')
   const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, program) }))
   const started = Date.now()

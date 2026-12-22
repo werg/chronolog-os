@@ -15,6 +15,7 @@ import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
 import { imagePythonPackages, openJobOs, osDevConfig, plain, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 /** The banner names the CPython release the committed image was built from (its python.json). */
 const BANNER = new RegExp(`Python ${JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version.replaceAll('.', '\\.')}[\\s\\S]*>>> $`, 'u')
@@ -42,7 +43,10 @@ async function pythonOs(t, { fuel = REPL_FUEL } = {}) {
       ipython: { descriptor, argv: entries.ipython.argv, env: entries.ipython.env, maxFuel: entries.ipython.maxFuel },
     }
   })
-  const withScreen = (p, errBefore) => p && { ...p, screen: (p.stdoutDelta ?? '') + (p.stderr ?? '').slice(errBefore) }
+  const withScreen = (/** @type {Awaited<ReturnType<typeof g.settle>>} */ p, /** @type {number} */ errBefore) => {
+    const proc = present(p, 'the process record')
+    return { ...proc, screen: (proc.stdoutDelta ?? '') + (proc.stderr ?? '').slice(errBefore) }
+  }
   return { ...g,
     exec: async (argv, pid, extra) => withScreen(await g.settle(pid, await g.exec(argv, pid, extra)), 0),
     send: async (pid, data) => {
@@ -67,7 +71,7 @@ test('python is a CPython REPL whose state survives a fork at its prompt, and th
   assert.equal(started.waitReason, 'stdin')
   assert.match(plain(started.screen), BANNER)
   await g.send('py', 'x = 6 * 7\r')
-  const fork = await forkProc(g.app, { pid: 'py', childPid: 'py-fork' })
+  const fork = present(await forkProc(g.app, { pid: 'py', childPid: 'py-fork' }))
   assert.equal(fork.status, 'waiting')
   await g.send('py', 'x += 1\r')
   await g.send('py-fork', 'x -= 1\r')
@@ -181,7 +185,7 @@ test('a shared Python prompt forks only a clean template on the same drive', gat
   }
   const cold = await start('cold')
   assert.deepEqual((await g.app.query('procs', {query:'describe',arguments:{}})).templatePrograms, ['python', 'python3', 'sqlite3', 'js', 'ipython', 'pi'])
-  assert.equal(cold.children.length, 1, JSON.stringify({step:cold.step,argv:cold.argv,children:cold.children,reason:cold.waitReason,stdout:cold.stdout}))
+  assert.equal(present(cold.children).length, 1, JSON.stringify({step:cold.step,argv:cold.argv,children:cold.children,reason:cold.waitReason,stdout:cold.stdout}))
   const warm = await start('warm')
   assert.match(warm.parentPid ?? '', /^tpl-/, 'second Python is a real fork')
   const template = await g.proc(warm.parentPid)
@@ -206,5 +210,5 @@ test('a shared Python prompt forks only a clean template on the same drive', gat
   await g.writeFile('/changed.txt', 'new')
   const changed = await start('changed')
   assert.equal(changed.parentPid, null, 'changed drive must cold boot')
-  assert.equal(changed.children.length, 1, 'a clean launch on a nonempty drive can seed a fresh template')
+  assert.equal(present(changed.children).length, 1, 'a clean launch on a nonempty drive can seed a fresh template')
 })

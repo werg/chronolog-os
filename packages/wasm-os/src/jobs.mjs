@@ -12,17 +12,20 @@ const kernel = () => import('@chronolog/peer-session/kernel')
 export const PROCESS_TREE_PREFIX = 'proc-tree/'
 const VALID_PID = /^[A-Za-z0-9._-]{1,64}$/u
 
-function assertValidPid(pid) {
+/** @returns {string} */
+function assertValidPid(/** @type {unknown} */ pid) {
   if (typeof pid !== 'string' || !VALID_PID.test(pid) || pid === '.' || pid === '..') {
     throw new TypeError('proc:invalid_pid')
   }
   return pid
 }
 
+/** @param {string} rootPid */
 export function processTreeTopic(rootPid) {
   return PROCESS_TREE_PREFIX + assertValidPid(rootPid)
 }
 
+/** @param {unknown} topic @returns {topic is string} */
 export function isProcessTreeTopic(topic) {
   return typeof topic === 'string' && topic.startsWith(PROCESS_TREE_PREFIX) &&
     VALID_PID.test(topic.slice(PROCESS_TREE_PREFIX.length)) &&
@@ -30,6 +33,7 @@ export function isProcessTreeTopic(topic) {
     topic.slice(PROCESS_TREE_PREFIX.length) !== '..'
 }
 
+/** @param {unknown} topic @returns {string | null} */
 export function processTreeRoot(topic) {
   return isProcessTreeTopic(topic) ? topic.slice(PROCESS_TREE_PREFIX.length) : null
 }
@@ -37,21 +41,30 @@ export function processTreeRoot(topic) {
 /**
  * Walk a process table's `parentPid` links (or extract the root from a `proc-tree/<root>` topic)
  * to resolve the stable root PID of a process tree.
+ * @param {string} pid
+ * @param {Readonly<Record<string, { parentPid?: string | null }>> | null} [procs]
+ * @param {string | null} [topic]
+ * @returns {string}
  */
 export function processGroupRoot(pid, procs, topic) {
   const fromTopic = processTreeRoot(topic)
   if (fromTopic !== null) return fromTopic
   let current = pid
   const seen = new Set()
-  while (typeof current === 'string' && Object.hasOwn(procs ?? {}, current) && procs[current]?.parentPid) {
+  while (typeof current === 'string' && Object.hasOwn(procs ?? {}, current) && procs?.[current]?.parentPid) {
     if (seen.has(current)) throw new TypeError('Cyclic process ancestry')
     seen.add(current)
-    current = procs[current].parentPid
+    current = /** @type {string} */ (procs?.[current]?.parentPid) // the loop's condition
   }
   return current
 }
 
 /** Resolve the owning topic (`proc-tree/<root>` or `fallback`) for a PID. */
+/**
+ * @param {string} pid
+ * @param {Parameters<typeof processGroupRoot>[1]} [procs]
+ * @param {string} [fallback]
+ */
 export function processTopicForPid(pid, procs = null, fallback = 'procs') {
   const root = processGroupRoot(pid, procs, null)
   return typeof root === 'string' && VALID_PID.test(root) && root !== '.' && root !== '..'
@@ -60,6 +73,7 @@ export function processTopicForPid(pid, procs = null, fallback = 'procs') {
 }
 
 /** Format a human/CLI-addressable process reference (`<topic>:<pid>` or bare `<pid>` for the default topic). */
+/** @param {string | null | undefined} topic @param {string} pid */
 export function formatProcessAddress(topic, pid, defaultTopic = 'procs') {
   assertValidPid(pid)
   if (typeof topic !== 'string' || !topic || topic === defaultTopic) return pid
@@ -67,6 +81,7 @@ export function formatProcessAddress(topic, pid, defaultTopic = 'procs') {
 }
 
 /** Parse `<topic>:<pid>` or bare `<pid>` into `{ topic, pid }`. */
+/** @param {unknown} address */
 export function parseProcessAddress(address, fallbackTopic = 'procs') {
   if (typeof address !== 'string' || !address) throw new TypeError('proc:invalid_address')
   const sep = address.lastIndexOf(':')
@@ -82,6 +97,18 @@ export function parseProcessAddress(address, fallbackTopic = 'procs') {
  * Canonical interactive program profiles shared across Chronolog OS UIs (Desktop, CLI clients,
  * embedded terminals) so input mode, line-rebasing, staged editing, virtual HTTP, and warm-template
  * eligibility are declared once upstream instead of hardcoded per app.
+ *
+ * @typedef {object} ProgramInteractionProfile
+ * @property {string} id
+ * @property {string} title
+ * @property {'raw-tui' | 'line-repl'} inputModel
+ * @property {string | null} warmTemplate
+ * @property {boolean} virtualHttp
+ * @property {boolean} stagedEditor
+ * @property {boolean} rebaseLineMode
+ * @property {boolean} holdForBarrier
+ * @property {'transcript' | 'stream'} frameLayout
+ * @property {number} predictMinCol
  */
 export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
   pi: Object.freeze({
@@ -170,11 +197,15 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
   }),
 })
 
-/** Resolve the interactive profile for an OS program name or path (defaults to a generic cooked line REPL). */
+/**
+ * Resolve the interactive profile for an OS program name or path (defaults to a generic cooked line REPL).
+ * @param {unknown} name
+ * @returns {Readonly<ProgramInteractionProfile>}
+ */
 export function describeOsProgram(name) {
   const base = String(name ?? '').split('/').at(-1)?.toLowerCase() ?? ''
-  if (Object.hasOwn(PROGRAM_INTERACTION_PROFILES, base)) return PROGRAM_INTERACTION_PROFILES[base]
-  if (base === 'rnano') return PROGRAM_INTERACTION_PROFILES.nano
+  if (Object.hasOwn(PROGRAM_INTERACTION_PROFILES, base)) return /** @type {Record<string, Readonly<ProgramInteractionProfile>>} */ (PROGRAM_INTERACTION_PROFILES)[base]
+  if (base === 'rnano') return /** @type {Readonly<ProgramInteractionProfile>} */ (PROGRAM_INTERACTION_PROFILES.nano)
   return Object.freeze({
     id: base || 'process',
     title: base || 'Process',
@@ -249,8 +280,9 @@ const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/u
  * line needs the shell (pipes, redirections, expansions, several commands). Single and double
  * quotes group words; a double-quoted `$`, backquote or backslash needs the shell.
  */
-export function foregroundArgv(line) {
+export function foregroundArgv(/** @type {unknown} */ line) {
   if (typeof line !== 'string') return null
+  /** @type {string[]} */
   const argv = []
   let i = 0
   const text = line.trim()
@@ -290,8 +322,11 @@ export function foregroundArgv(line) {
  * `putWasiImage`) whose packages it mounts instead, under its own `packages`: the descriptor then
  * stays one small node and a run fetches only the packages it reads. A job may query the log, as a
  * one-shot run may; what it may write is the exec's `writes`.
+ * @param {import('./shapes.mjs').Cas} cas
+ * @param {ContinuationProgram} program
+ * @param {{ maxFuel?: number, packages?: import('./shapes.mjs').PackageRefs, image?: string | null }} [options]
  */
-export async function putJobProgram(cas, program, /** @type {{ maxFuel?: any, packages?: Record<string, any>, image?: any }} */ { maxFuel = JOB_MAX_FUEL, packages = {}, image = null } = {}) {
+export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, packages = {}, image = null } = {}) {
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } = await kernel()
   const programRef = await putWasmContinuationProgram(cas, program, 'public')
   return putWasiProcV3Descriptor(cas, {
@@ -307,13 +342,15 @@ export async function putJobProgram(cas, program, /** @type {{ maxFuel?: any, pa
   })
 }
 
+/** @typedef {Parameters<typeof import('@chronolog/peer-session/kernel').putWasmContinuationProgram>[1]} ContinuationProgram */
+/** @typedef {{ file?: string, aliasOf?: string, requires?: string[], argv?: string[], env?: Record<string, string>, maxFuel?: number }} JobIndexEntry */
 /**
  * @typedef {object} ImageJobsOptions
- * @property {any} [index]
- * @property {any} [readFile]
- * @property {any} [maxFuel]
- * @property {Record<string, any>} [packages]
- * @property {any} [image]
+ * @property {{ format: string, programs: Record<string, JobIndexEntry> }} index `jobs.json`
+ * @property {(path: string) => Uint8Array | Promise<Uint8Array>} readFile
+ * @property {number} [maxFuel]
+ * @property {import('./shapes.mjs').PackageRefs} [packages]
+ * @property {string | null} [image]
  */
 /**
  * Store an index's job programs (`chronolog-os-jobs/v1`) and return the OS `jobs` map: `{ command:
@@ -322,14 +359,16 @@ export async function putJobProgram(cas, program, /** @type {{ maxFuel?: any, pa
  * `readFile(path)` returns the bytes of a file the index names. With `image` (the image of
  * `packages`), each descriptor names the image instead of pinning `packages`.
  */
-export async function imageJobs(cas, /** @type {ImageJobsOptions} */ { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {}, image = null }) {
+export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /** @type {ImageJobsOptions} */ { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {}, image = null }) {
   if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
+  /** @type {import('./shapes.mjs').JobMap} */
   const out = {}
+  /** @type {Map<string, string>} */
   const stored = new Map()
-  const fileOf = entry => entry.aliasOf ? index.programs[entry.aliasOf]?.file : entry.file
+  const fileOf = (/** @type {JobIndexEntry} */ entry) => entry.aliasOf ? index.programs[entry.aliasOf]?.file : entry.file
   // A descriptor's fuel caps every input, so a program's is the largest its commands set (Python's).
-  const fuelOf = file => Math.max(maxFuel, ...Object.values(index.programs)
-    .filter(entry => fileOf(entry) === file && Number.isSafeInteger(entry.maxFuel)).map(entry => entry.maxFuel))
+  const fuelOf = (/** @type {string} */ file) => Math.max(maxFuel, ...Object.values(index.programs)
+    .filter(entry => fileOf(entry) === file && Number.isSafeInteger(entry.maxFuel)).map(entry => /** @type {number} */ (entry.maxFuel)))
   for (const [command, entry] of Object.entries(index.programs)) {
     if ((entry.requires ?? []).some(name => !Object.hasOwn(packages, name))) continue
     const file = fileOf(entry)
@@ -341,24 +380,25 @@ export async function imageJobs(cas, /** @type {ImageJobsOptions} */ { index, re
       stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, image !== null
         ? { maxFuel: fuelOf(file), image } : { maxFuel: fuelOf(file), packages }))
     }
-    const extra = Object.fromEntries(['argv', 'env', 'maxFuel'].filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
-    out[command] = Object.keys(extra).length > 0 ? { descriptor: stored.get(file), ...extra } : stored.get(file)
+    const extra = Object.fromEntries(/** @type {const} */ (['argv', 'env', 'maxFuel']).filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
+    const descriptor = /** @type {string} */ (stored.get(file)) // set above
+    out[command] = Object.keys(extra).length > 0 ? { descriptor, ...extra } : descriptor
   }
   return out
 }
 
 /**
  * @typedef {object} ExecOnOsOptions
- * @property {any} [name]
- * @property {any} [argv]
- * @property {any} [pid]
- * @property {any} [tty]
- * @property {any} [cwd]
- * @property {any} [env]
- * @property {any} [permissions]
- * @property {any} [writes]
+ * @property {string} name
+ * @property {readonly string[]} argv
+ * @property {string} pid
+ * @property {import('./shapes.mjs').TtySize} tty
+ * @property {string | null} [cwd]
+ * @property {Record<string, string> | null} [env]
+ * @property {Partial<import('./shapes.mjs').ProcPermissions>} [permissions]
+ * @property {readonly string[] | null} [writes]
  * @property {boolean} [useTemplate]
- * @property {any} [protectFile]
+ * @property {{ path: string, digest: string }} [protectFile]
  * @property {string} [procs]
  * @property {string} [domain]
  * @property {string} [operationId]
@@ -371,8 +411,11 @@ export async function imageJobs(cas, /** @type {ImageJobsOptions} */ { index, re
  * the process. `permissions` says who else may type into it, step it, signal it or fork it
  * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
  * (`["db"]` for `chronolog.execute`); a step that stages a write must apply that topic in its fact.
+ * @param {import('./shapes.mjs').OsApp} app
+ * @param {ExecOnOsOptions} options
+ * @returns {Promise<import('./shapes.mjs').ProcView | null>}
  */
-export async function execOnOs(app, /** @type {ExecOnOsOptions} */ {
+export async function execOnOs(app, {
   name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain = 'os',
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
 }) {
@@ -389,18 +432,19 @@ export async function execOnOs(app, /** @type {ExecOnOsOptions} */ {
   let phase = 'submit'
   try {
     if (typeof app.sync !== 'function') {
-      const preview = await app.submit({ operationId, updates })
+      const preview = /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (await app.submit({ operationId, updates }))
       if (!preview.accepted) throw new Error(`OS_EXEC_REFUSED:${preview.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'refused'}`)
-      return preview.states?.[procs]?.procs?.[pid] ?? await app.query(procs, { query: 'get', arguments: { pid } })
+      return /** @type {import('./shapes.mjs').ProcTreeState | undefined} */ (preview.states?.[procs])?.procs?.[pid] ??
+        /** @type {import('./shapes.mjs').ProcView | null} */ (await app.query(procs, { query: 'get', arguments: { pid } }))
     }
-    const op = await app.submit({ domain, operationId, attest, updates })
+    const op = /** @type {import('./shapes.mjs').LogOperation} */ (await app.submit({ domain, operationId, attest, updates }))
     phase = 'materialized'
     const done = await op.materialized()
     if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
     // caughtUp: a new device's sync returns before its checkpoint is installed
     phase = 'readback'
-    await app.caughtUp()
-    return await app.query(procs, { query: 'get', arguments: { pid } })
+    await /** @type {Required<typeof app>} */ (app).caughtUp() // an application that syncs catches up
+    return /** @type {import('./shapes.mjs').ProcView | null} */ (await app.query(procs, { query: 'get', arguments: { pid } }))
   } catch (error) {
     const { operationError } = await import('./operation.mjs')
     throw operationError(error, operationId, phase)

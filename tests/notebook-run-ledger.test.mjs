@@ -11,6 +11,7 @@ import test from 'node:test'
 import { KERNEL_RUNS_KEPT, kernelRunOf, noteKernelRuns, replyText } from '../packages/wasm-os/src/kernel-runs.mjs'
 import { encodeKernelRequest } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { externalizeOutputs, inlineOutputs } from '../packages/wasm-os/src/notebook-outputs.mjs'
+import { present } from './present.mjs'
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
@@ -78,15 +79,15 @@ test('the process tree records each cell run: its fact, signer, source and reply
 
   // A run that yields records its reply on the step that prints it, and keeps its signer
   state = run(state, 'r2', 'c2', 'slow', { author: BO, factId: F2 })
-  assert.equal(kernelRunOf(state.procs['nb-1'], 'r2').reply, undefined, 'no reply yet')
+  assert.equal(present(kernelRunOf(state.procs['nb-1'], 'r2')).reply, undefined, 'no reply yet')
   state = fold(state, { action: 'step', pid: 'nb-1' }, { author: ADA })
-  const slow = kernelRunOf(state.procs['nb-1'], 'r2')
+  const slow = present(kernelRunOf(state.procs['nb-1'], 'r2'))
   assert.deepEqual([slow.author, slow.fact, slow.reply], [BO, F2, reply('SLOW\n')], 'the step that finishes the run records its reply')
-  assert.equal(kernelRunOf(state.procs['nb-1'], 'r1').reply, reply('HELLO\n'), 'a later step does not touch an answered run')
+  assert.equal(present(kernelRunOf(state.procs['nb-1'], 'r1')).reply, reply('HELLO\n'), 'a later step does not touch an answered run')
 
   // A fact with no fact id names its write; input that is not a run is not recorded
   state = run(state, 'r3', 'c1', 'again')
-  assert.equal(kernelRunOf(state.procs['nb-1'], 'r3').fact, 'op-' + op, 'a fold without a fact id names the write')
+  assert.equal(present(kernelRunOf(state.procs['nb-1'], 'r3')).fact, 'op-' + op, 'a fold without a fact id names the write')
   const before = state.procs['nb-1'].kernelRuns
   state = fold(state, { action: 'deliver', pid: 'nb-1', kind: 'stdin', data: '{"op":"execute","id":"x","cell":"../bad","source":"a"}\n' })
   assert.equal(state.procs['nb-1'].kernelRuns, before, 'a request with an invalid cell is no run')
@@ -105,17 +106,17 @@ test("a cell's outputs compare with its run's digest: an honest run matches, sto
   const drive = new Map()
   const { outputs: kept, files } = await externalizeOutputs(outputs)
   for (const file of files) drive.set(file.path, file.bytes)
-  assert.equal(kept[2].data['text/plain'], 'Image', 'a plot with no text gets a placeholder')
+  assert.equal(present(kept[2].data)['text/plain'], 'Image', 'a plot with no text gets a placeholder')
   const shown = await inlineOutputs(kept, async path => drive.get(path) ?? null)
   assert.equal(sha256(replyText(shown)), recorded, "an honest cell's outputs match its run")
-  const respelled = structuredClone(shown).map(output => output.output_type === 'stream' ? { ...output, text: output.text.join('') } : output)
+  const respelled = structuredClone(shown).map(output => output.output_type === 'stream' ? { ...output, text: /** @type {string[]} */ (output.text).join('') } : output)
   assert.equal(sha256(replyText(respelled)), recorded, 'one output spelled as lines or as one text is the same output')
 
   const forged = structuredClone(shown)
   forged[0].text = 'a\nc\n'
   assert.notEqual(sha256(replyText(forged)), recorded, 'a changed stream is not the run')
   const swapped = structuredClone(shown)
-  swapped[1].data['image/png'] = Buffer.alloc(12 * 1024, 8).toString('base64')
+  present(swapped[1].data)['image/png'] = Buffer.alloc(12 * 1024, 8).toString('base64')
   assert.notEqual(sha256(replyText(swapped)), recorded, 'another plot is not the run')
   const extra = [...structuredClone(shown), { output_type: 'stream', name: 'stdout', text: 'x' }]
   assert.notEqual(sha256(replyText(extra)), recorded, 'an added output is not the run')

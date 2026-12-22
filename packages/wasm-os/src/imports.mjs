@@ -26,16 +26,35 @@ export async function download(url, fetchFn, limit = maxSize, init = undefined) 
   return Buffer.concat(chunks, size)
 }
 
-export function validMember(name) {
+export function validMember(/** @type {string} */ name) {
   return name.length <= 512 && !/[\\\0]/u.test(name) &&
     name.split('/').every(part => part && part !== '.' && part !== '..' && part !== '__proto__')
 }
 
-export async function importNpmTarballToCas(cas, /** @type {{ name?: any, version?: any, archive?: any, integrity?: any }} */ { name, version, archive, integrity }) {
+/** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
+/**
+ * One npm release as an environment locks it.
+ * @typedef {object} NpmRelease
+ * @property {string} version
+ * @property {string} [entry] The ESM entry, when the package has one.
+ * @property {string} ref
+ * @property {string} sha256
+ * @property {string} integrity
+ * @property {string} url
+ * @property {Record<string, string>} [dependencies] name -> semver range
+ */
+/** @typedef {{ tarball: string, integrity: string }} NpmDist What the registry index says of one version's archive. */
+
+/**
+ * @param {ContentAddressedStore} cas
+ * @param {{ name: string, version: string, archive: Uint8Array, integrity: string }} release
+ */
+export async function importNpmTarballToCas(cas, { name, version, archive, integrity }) {
   const match = /^(sha512|sha256)-([a-zA-Z0-9+/]+=*)$/u.exec(integrity)
   if (!match || hash(archive, match[1], 'base64') !== match[2]) throw new Error('NPM_INTEGRITY_MISMATCH')
   const tar = extract()
   tar.end(gunzipSync(archive, { maxOutputLength: maxSize }))
+  /** @type {Record<string, Buffer>} */
   const files = Object.create(null)
   let count = 0
   for await (const entry of tar) {
@@ -44,9 +63,9 @@ export async function importNpmTarballToCas(cas, /** @type {{ name?: any, versio
     const key = path.slice('package/'.length)
     if (++count > 16384 || type !== 'file' || !path.startsWith('package/') ||
         !validMember(key) || Object.hasOwn(files, key) || key.endsWith('.node')) throw new Error('NPM_INVALID_FILE:' + key)
-    /** @type {any[]} the tar entry's chunks are Buffers */
+    /** @type {Buffer[]} */
     const chunks = []
-    for await (const chunk of entry) chunks.push(chunk)
+    for await (const chunk of entry) chunks.push(/** @type {Buffer} */ (chunk))
     files[key] = Buffer.concat(chunks)
   }
   const pkg = JSON.parse(files['package.json']?.toString() ?? 'null')
@@ -73,11 +92,20 @@ export async function importNpmTarballToCas(cas, /** @type {{ name?: any, versio
   return { ...stored, dependencies, ...(esm ? { entry } : {}), libRoot: tree.ref, integrity, sha256: hash(archive), fileCount: count }
 }
 
+/** @param {string} name @param {unknown} range @returns {asserts range is string} */
 function validateRequest(name, range) {
   if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u.test(name)) throw new Error('NPM_INVALID_NAME')
   if (typeof range !== 'string' || !range.trim() || !semver.validRange(range)) throw new Error('NPM_INVALID_RANGE:' + name)
 }
 
+/**
+ * @param {ContentAddressedStore} cas
+ * @param {string} name
+ * @param {string} version
+ * @param {NpmDist} dist
+ * @param {typeof fetch} fetchFn
+ * @returns {Promise<NpmRelease>}
+ */
 async function fetchRelease(cas, name, version, dist, fetchFn) {
   const { tarball, integrity } = dist
   const url = new URL(tarball)
@@ -93,18 +121,34 @@ async function fetchRelease(cas, name, version, dist, fetchFn) {
 // QuickJS has one bare import map per environment. Resolve a single version per
 // name, trying lower candidates when a later edge narrows a range. Never retry
 // a failed download or integrity check as a different version.
+/**
+ * @param {ContentAddressedStore} cas
+ * @param {readonly { name: string, range: string }[]} requests
+ * @param {typeof fetch} fetchFn
+ * @returns {Promise<Map<string, NpmRelease>>}
+ */
 export async function resolveNpmGraph(cas, requests, fetchFn) {
+  /** @type {Map<string, Record<string, NpmDist>>} */
   const indexes = new Map()
+  /** @type {Map<string, NpmRelease>} */
   const releases = new Map()
+  /** @type {Map<string, string[]>} */
   const roots = new Map()
   for (const { name, range } of requests) {
     validateRequest(name, range)
     if (!roots.has(name)) roots.set(name, [])
-    roots.get(name).push(range)
+    const ranges = /** @type {string[]} */ (roots.get(name))
+    ranges.push(range)
   }
 
   let attempts = 0
+  /** @type {string | undefined} */
   let conflict
+  /**
+   * @param {Map<string, NpmRelease>} selected
+   * @param {Map<string, string[]>} constraints
+   * @returns {Promise<Map<string, NpmRelease> | null>}
+   */
   async function select(selected, constraints) {
     if (constraints.size > maxNpmPackages) throw new Error('NPM_GRAPH_LIMIT')
     const name = [...constraints.keys()].find(key => !selected.has(key))
@@ -116,10 +160,10 @@ export async function resolveNpmGraph(cas, requests, fetchFn) {
       const { versions } = JSON.parse((await download(url, fetchFn, 16 * 1024 * 1024, {
         headers: { Accept: 'application/vnd.npm.install-v1+json, application/json;q=0.9' },
       })).toString('utf8'))
-      indexes.set(name, Object.fromEntries(Object.entries(versions).map(([v, data]) => [v, data.dist])))
+      indexes.set(name, Object.fromEntries(Object.entries(/** @type {Record<string, { dist: NpmDist }>} */ (versions)).map(([v, data]) => [v, data.dist])))
     }
-    const versions = indexes.get(name)
-    const ranges = constraints.get(name)
+    const versions = /** @type {Record<string, NpmDist>} */ (indexes.get(name))
+    const ranges = /** @type {string[]} */ (constraints.get(name))
     const candidates = Object.keys(versions)
       .filter(v => ranges.every(r => semver.satisfies(v, r)))
       .sort((a, b) => semver.rcompare(a, b) || (a < b ? -1 : a > b ? 1 : 0))
@@ -128,13 +172,13 @@ export async function resolveNpmGraph(cas, requests, fetchFn) {
       if (++attempts > maxNpmAttempts) throw new Error('NPM_GRAPH_LIMIT')
       const key = name + '@' + version
       if (!releases.has(key)) releases.set(key, await fetchRelease(cas, name, version, versions[version], fetchFn))
-      const item = releases.get(key)
+      const item = /** @type {NpmRelease} */ (releases.get(key))
       const next = new Map(selected).set(name, item)
       const required = new Map(constraints)
       let compatible = true
       for (const [dep, range] of Object.entries(item.dependencies ?? {})) {
         validateRequest(dep, range)
-        if (next.has(dep) && !semver.satisfies(next.get(dep).version, range)) {
+        if (next.has(dep) && !semver.satisfies(/** @type {NpmRelease} */ (next.get(dep)).version, range)) {
           conflict = dep
           compatible = false
           break
@@ -153,10 +197,11 @@ export async function resolveNpmGraph(cas, requests, fetchFn) {
   return solution
 }
 
+/** @param {string} name @param {string} version exact @param {typeof fetch} fetchFn */
 export async function resolveWheel(name, version, fetchFn) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name) || !/^[0-9][A-Za-z0-9.+!-]*$/u.test(version)) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
   const metadata = JSON.parse((await download('https://pypi.org/pypi/' + name + '/' + version + '/json', fetchFn, 4194304)).toString('utf8'))
-  const wheel = metadata.urls.find(x => !x.yanked && /-(?:py2\.)?py3-none-any\.whl$/u.test(x.filename))
+  const wheel = metadata.urls.find((/** @type {{ yanked?: boolean, filename: string, url: string, digests?: { sha256: string } }} */ x) => !x.yanked && /-(?:py2\.)?py3-none-any\.whl$/u.test(x.filename))
   if (!wheel || !/^[a-f0-9]{64}$/u.test(wheel.digests?.sha256)) throw new Error('PYPI_PURE_WHEEL_MISSING:' + name)
   const url = new URL(wheel.url)
   if (url.origin !== 'https://files.pythonhosted.org' || url.username || url.password) throw new Error('PYPI_INVALID_URL')

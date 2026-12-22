@@ -16,6 +16,7 @@ import { putProcTreeProgram } from '../packages/wasm-os/src/proc-tree.mjs'
 import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { openGuestWrites, quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
 const href = file => pathToFileURL(resolve(src, file)).href
@@ -203,6 +204,7 @@ test('createOs binds the OS, its drive and what alsoBind names in one bindTopics
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'mail', 'sudo', 'procs'] }] })
   const admin = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
+  assert.ok(admin.session.authority)
   t.after(() => admin.close())
   const batches = []
   const bindTopics = admin.session.bindTopics.bind(admin.session)
@@ -220,8 +222,8 @@ test('createOs binds the OS, its drive and what alsoBind names in one bindTopics
   assert.deepEqual(batches, [['os/dev', 'vfs', 'procs'], ['mail', 'sudo']])
   const bindings = admin.session.authority.latest().registers.bindings
   assert.deepEqual([...bindings.keys()].sort(), ['mail', 'os/dev', 'procs', 'sudo', 'vfs'])
-  assert.deepEqual(/** @type {any} */ (bindings.get('procs').config).derive.descriptors, jobDescriptors(bindings.get('os/dev').config))
-  assert.deepEqual(jobDescriptors(seen), jobDescriptors(bindings.get('os/dev').config))
+  assert.deepEqual(/** @type {any} */ (present(bindings.get('procs')).config).derive.descriptors, jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (present(bindings.get('os/dev')).config)))
+  assert.deepEqual(jobDescriptors(seen), jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (present(bindings.get('os/dev')).config)))
   assert.ok(jobDescriptors(seen).length > 0)
 })
 
@@ -234,7 +236,7 @@ test('the batch API reports the refused OS topic even for a single binding', asy
       return list.map(() => ({ ok: false, code: 'denied' }))
     },
   } }
-  await assert.rejects(bindInstalledOs(app, { topic: 'os/dev', drive: 'vfs', domain: 'os' }),
+  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ topic: 'os/dev', drive: 'vfs', domain: 'os' })),
     /OS_BIND_REFUSED:os\/dev:denied/)
   assert.deepEqual(calls, [['os/dev']])
 })
@@ -262,8 +264,8 @@ test('a fresh OS and its pending account services share one binding batch and pr
     batches.push(list.map(binding => binding.topic))
     return bindTopics(list)
   }
-  await bindInstalledOs(admin, { topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
-    alsoBind: () => prepareOsServiceBindings(admin, options) })
+  await bindInstalledOs(admin, /** @type {any} deliberately without the image's parts */ ({ topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
+    alsoBind: () => prepareOsServiceBindings(admin, options) }))
   assert.deepEqual(batches, [['os/dev', 'mail', 'sudo']])
   await assert.rejects(() => prepareOsServiceBindings(admin, options), /OS_SERVICE_TOPICS_INVALID/)
   const read = app => [...app.session.authority.latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
@@ -301,6 +303,7 @@ test('a passed vote lets its requester run the voted command as root once, which
   // A non-administrator can neither install directly nor stage a package change without root.
   assert.equal(await settle(bob, [{ topic: 'os/dev', command: 'installPackage', input: { name: 'hello', ref } }]), 'os:admin_only')
   const plain = await runOnOs(bob, { name: 'dev', cmd: `chronolog pkg install hello ${ref}` })
+  assert.ok(plain.result)
   assert.equal(plain.result.exitCode, 1)
   assert.match(plain.result.stderr, /needs root; ask the people present with: sudo chronolog pkg install hello/u)
 
@@ -338,6 +341,7 @@ test('a passed vote lets its requester run the voted command as root once, which
   assert.deepEqual(await bob.query('os/dev', null), before, 'a retry does not run again')
   assert.equal(await rootRun(bob, request), 'os:sudo_already_executed', 'an approval runs once')
   const after = await runOnOs(bob, { name: 'dev', cmd: 'whoami; chronolog pkg list' })
+  assert.ok(after.result)
   assert.equal(after.result.stdout, `bob\nhello\t${ref}\n`, 'later runs are the account again, with the package mounted')
 
   await admin.sync()
@@ -438,7 +442,7 @@ test('a denied or expired request never runs as root, and shell votes are signed
   // `late` refusal.
   await bob.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const now = admin.session.nowMs()
-  const boundAt = Math.max(...['os/dev', 'sudo'].map(topic => bob.session.authority.boundSince(bob.session.domainOfTopic(topic)).get(topic) ?? bob.genesis.createdAtMs))
+  const boundAt = Math.max(...['os/dev', 'sudo'].map(topic => present(bob.session.authority).boundSince(present(bob.session.domainOfTopic(topic))).get(topic) ?? bob.genesis.createdAtMs))
   // Signed inline, so bob's own session judges it while authoring. (A deferred intent dated two
   // minutes back would first be refused by the service: bob was not a member yet.)
   const backdated = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: 'sudo whoami',
@@ -463,13 +467,13 @@ test('a page may bind its configured drive with the OS exactly once, without sil
   }
   const drive = { topic: 'vfs', domain: 'os', module: 'page-vfs', config: { policy: { owner: 'page' } } }
   const options = { topic: 'os/dev', drive: 'vfs', domain: 'os', imports: {}, alsoBind: () => [drive] }
-  await bindInstalledOs(app, options)
+  await bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ (options))
   assert.deepEqual(calls[0].map(p => p.topic), ['os/dev', 'vfs'], 'one binding per topic')
   assert.deepEqual(calls[0][1], drive)
-  await assert.rejects(bindInstalledOs(app, { ...options, drivePolicy: {} }), /OS_VFS_POLICY_CONFLICT/)
-  await assert.rejects(bindInstalledOs(app, { ...options, alsoBind: () => [{ ...drive, domain: 'other' }] }), /OS_VFS_DOMAIN_MISMATCH/)
-  await assert.rejects(bindInstalledOs(app, { ...options, alsoBind: () => [drive, drive] }), /OS_VFS_POLICY_CONFLICT/)
+  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ ...options, drivePolicy: {} })), /OS_VFS_POLICY_CONFLICT/)
+  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ ...options, alsoBind: () => [{ ...drive, domain: 'other' }] })), /OS_VFS_DOMAIN_MISMATCH/)
+  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ ...options, alsoBind: () => [drive, drive] })), /OS_VFS_POLICY_CONFLICT/)
   app.session.authority = { latest: () => ({ registers: { bindings: new Map([['vfs', drive]]) } }) }
-  await assert.rejects(bindInstalledOs(app, options), /OS_VFS_ALREADY_BOUND/)
+  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ (options)), /OS_VFS_ALREADY_BOUND/)
   assert.equal(calls.length, 1)
 })

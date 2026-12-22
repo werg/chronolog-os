@@ -7,6 +7,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 test('SQLite writes ordinary VFS databases, with copy-on-success updates and read-only queries', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -27,7 +28,7 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   await createOs(app, { name: 'dev' })
   const wasmBytes = readFileSync(new URL('../packages/wasm-os-tools/artifacts/sqlite3.wasm', import.meta.url))
   await installOsPackage(app, { name: 'dev', pkgName: 'sqlite3', wasmBytes })
-  const run = async (cmd, stdin = null, code = 0) => {
+  const run = async (cmd, /** @type {string | null} */ stdin = null, code = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin })
     assert.equal(op.result?.exitCode, code, [cmd, op.code, op.result?.stderr].join(' '))
     return { ...op.result, ephemeral: op.ephemeral }
@@ -71,7 +72,7 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   // Recent Node versions expose their native SQLite serializer, permitting
   // a round trip independent of the guest runtime and local filesystem.
   const { DatabaseSync } = await import('node:sqlite')
-  if (DatabaseSync.prototype.serialize && DatabaseSync.prototype.deserialize) {
+  if ('serialize' in DatabaseSync.prototype && 'deserialize' in DatabaseSync.prototype) { // missing on older Node
     const native = new DatabaseSync(':memory:')
     t.after(() => native.close())
     native.exec('CREATE TABLE values_from_host (x); INSERT INTO values_from_host VALUES (6)')
@@ -79,6 +80,6 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
     await run('sqlite3 data/host.db "UPDATE values_from_host SET x = x * 7"')
     const image = await run('base64 data/host.db')
     native.deserialize(Buffer.from(image.stdout.trim(), 'base64'))
-    assert.equal(native.prepare('SELECT x FROM values_from_host').get().x, 42)
+    assert.equal(present(native.prepare('SELECT x FROM values_from_host').get()).x, 42)
   }
 })

@@ -21,7 +21,19 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 
-const appArtifact = file => optionalArtifactPath('wasm-os-apps', file)
+/** @import { CasRef, LogSession, OsApp, ProcCapabilities, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.mjs' */
+/** @import { WasmContinuationCompileOptions, WasmContinuationProgram } from '@chronolog/peer-session/kernel' */
+/** @typedef {boolean | 'deferred'} Attest whether the device signs what it derived with the write, or after it */
+/** @typedef {Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic'> }} BindApp */
+/**
+ * What every process call takes besides its own arguments.
+ * @typedef {object} ProcCallOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {string} [operationId]
+ */
+
+const appArtifact = (/** @type {string} */ file) => optionalArtifactPath('wasm-os-apps', file)
 
 export const INTERACTIVE_APPS = Object.freeze({
   'pi': Object.freeze({
@@ -33,20 +45,28 @@ export const INTERACTIVE_APPS = Object.freeze({
   }),
 })
 
-/** Load a pre-instrumented Asyncify continuation program (`pi`) with zero binaryen at runtime. */
+/**
+ * Load a pre-instrumented Asyncify continuation program (`pi`) with zero binaryen at runtime.
+ * @param {string} name
+ * @returns {WasmContinuationProgram | null}
+ */
 export function readInteractiveAppProgram(name) {
   if (!Object.hasOwn(INTERACTIVE_APPS, name)) return null
-  const spec = INTERACTIVE_APPS[name]
+  const spec = INTERACTIVE_APPS[/** @type {keyof typeof INTERACTIVE_APPS} */ (name)]
   const manifest = JSON.parse(readFileSync(requireOptionalArtifact(spec.manifestPath, 'wasm-os-apps'), 'utf8'))
   const bytes = new Uint8Array(readFileSync(requireOptionalArtifact(spec.wasmPath, 'wasm-os-apps')))
   return { ...manifest, bytes }
 }
 
-const sha256Hex = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256Hex = (/** @type {string | Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
 
 const REPL_MEMORY_MIB = new Map([['js', 64], ['sqlite3', 32]])
 
-/** Compile a shipped interpreter for use with args [name, '-i']. */
+/**
+ * Compile a shipped interpreter for use with args [name, '-i'].
+ * @param {string} name
+ * @param {Partial<WasmContinuationCompileOptions>} [options]
+ */
 export async function compileReplProgram(name, options = {}) {
   const memoryMiB = REPL_MEMORY_MIB.get(name)
   if (!memoryMiB) throw new RangeError(`Unknown REPL program: ${name}`)
@@ -85,9 +105,7 @@ export async function compileReplProgram(name, options = {}) {
   })
 }
 
-/**
- * Compile (if `asyncify: true`) and bind a `chronolog/proc-tree` topic on `app`.
- */
+/** @param {Session['cas']} cas */
 export async function putProcTreeProgram(cas) {
   const { ref } = await putPackageDag(cas, {
     name: 'chronolog-os/proc-tree-topic', version: '1.0.0', runtime: 'esm-quickjs',
@@ -104,29 +122,49 @@ export async function putProcTreeProgram(cas) {
 const DEFAULT_PROC_MEMORY_BYTES = 16 * 1024 * 1024
 
 /**
- * @typedef {object} BindProcTreeOptions
- * @property {any} [rootPid]
- * @property {any} [topic]
- * @property {string} [domain]
- * @property {any} [wasmBytes]
- * @property {any} [compiledProgram]
- * @property {any} [programs]
- * @property {boolean} [asyncify]
+ * A program a process tree may run: Wasm bytes to compile, or an already compiled one.
+ * @typedef {object} ProcProgramSpec
+ * @property {string} [name]
+ * @property {Uint8Array | null} [wasmBytes]
+ * @property {WasmContinuationProgram | null} [compiledProgram]
  * @property {boolean} [allowWasi]
- * @property {any} [maxMemoryBytes]
+ * @property {number | null} [maxMemoryBytes]
  * @property {number} [maxFuel]
- * @property {boolean} [allowPublicWrite]
- * @property {any} [capabilities]
- * @property {any[]} [descriptors]
  */
-export async function bindProcTree(app, /** @type {BindProcTreeOptions} */ {
+/** @typedef {{ programRef: CasRef, descriptorRef: CasRef }} StoredProgram */
+/**
+ * @typedef {object} ProcTreeSetup
+ * @property {string} [rootPid] binds that process's own tree topic (`processTreeTopic`)
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {readonly ProcProgramSpec[] | null} [programs] in place of a single program's fields
+ * @property {boolean} [allowPublicWrite]
+ * @property {ProcCapabilities} [capabilities] the ceiling of every process
+ * @property {readonly CasRef[]} [descriptors]
+ */
+/** @typedef {ProcTreeSetup & Omit<ProcProgramSpec, 'name'>} BindProcTreeOptions */
+/**
+ * @typedef {object} BoundProcTree
+ * @property {string} topic
+ * @property {string} domain
+ * @property {CasRef | null} programRef the first program's
+ * @property {CasRef | null} descriptorRef
+ * @property {CasRef[]} descriptors
+ * @property {Record<string, StoredProgram>} programs by name
+ */
+/**
+ * Compile the programs that need it and bind a `chronolog/proc-tree` topic on `app`.
+ * @param {BindApp} app
+ * @param {BindProcTreeOptions} [options]
+ * @returns {Promise<BoundProcTree>}
+ */
+export async function bindProcTree(app, {
   rootPid,
   topic = rootPid === undefined ? 'procs' : processTreeTopic(rootPid),
   domain = 'os',
   wasmBytes = null,
   compiledProgram = null,
   programs = null,
-  asyncify = true,
   allowWasi = true,
   // The descriptor's memory cap. Unset, a precompiled program gets the maximum it was compiled
   // for (a descriptor below it is refused), and source bytes are compiled for 16 MiB.
@@ -142,7 +180,7 @@ export async function bindProcTree(app, /** @type {BindProcTreeOptions} */ {
     ? programs
     : wasmBytes === null && compiledProgram === null && extraDescriptors.length > 0
       ? []
-      : [{ name: 'default', wasmBytes, compiledProgram, asyncify, allowWasi, maxMemoryBytes, maxFuel }]
+      : [{ name: 'default', wasmBytes, compiledProgram, allowWasi, maxMemoryBytes, maxFuel }]
   const [std, resolvedSpecs, module] = await Promise.all([
     seedStandardModules(app.cas),
     Promise.all(specs.map(async spec => {
@@ -151,9 +189,7 @@ export async function bindProcTree(app, /** @type {BindProcTreeOptions} */ {
       let program = spec.compiledProgram ?? null
       if (program === null) {
         if (!(spec.wasmBytes instanceof Uint8Array)) throw new Error('PROC_TREE_WASM_REQUIRED')
-        program = (spec.asyncify ?? asyncify)
-          ? await compileWasmContinuation(spec.wasmBytes, { maxMemoryBytes: mem, allowWasi: spec.allowWasi ?? allowWasi })
-          : { wasmBytes: spec.wasmBytes, maxMemoryBytes: mem }
+        program = await compileWasmContinuation(spec.wasmBytes, { maxMemoryBytes: mem, allowWasi: spec.allowWasi ?? allowWasi })
       }
       const programRef = await putWasmContinuationProgram(app.cas, program, 'public')
       const descriptorRef = await putWasiProcV3Descriptor(app.cas, {
@@ -167,9 +203,13 @@ export async function bindProcTree(app, /** @type {BindProcTreeOptions} */ {
     })),
     putProcTreeProgram(app.cas),
   ])
+  /** @type {CasRef[]} */
   const descriptors = []
+  /** @type {Record<string, StoredProgram>} */
   const byName = {}
+  /** @type {CasRef | null} */
   let firstProgramRef = null
+  /** @type {CasRef | null} */
   let firstDescriptorRef = null
   for (const { name, programRef, descriptorRef } of resolvedSpecs) {
     descriptors.push(descriptorRef)
@@ -188,28 +228,27 @@ export async function bindProcTree(app, /** @type {BindProcTreeOptions} */ {
       ...(allowPublicWrite ? { allowPublicWrite: true } : {}),
     },
   })
-  if (!bound.ok) throw new Error(`PROC_TREE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  if (bound.ok === false) throw new Error(`PROC_TREE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   await app.sync()
   return { topic, domain, programRef: firstProgramRef, descriptorRef: firstDescriptorRef, descriptors, programs: byName }
 }
 
 class ProcRefused extends Error {}
 
+/** @param {boolean} refused @param {string | null | undefined} reason @param {string | undefined} operationId */
 function submissionError(refused, reason, operationId) {
   const ErrorType = refused ? ProcRefused : Error
   return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason, operationId, phase: 'materialized', ...(refused && { outcome: 'rejected' }) })
 }
 
+/** @typedef {ProcCallOptions & { drive?: string | null, input: Record<string, unknown>, attest?: Attest }} SubmitProcActionOptions */
+/** @typedef {{ outcome: string, preview?: import('./shapes.mjs').LogBranchSubmitResult }} ProcActionDone `preview`: a branch's answer, with its states */
 /**
- * @typedef {object} SubmitProcActionOptions
- * @property {string} [topic]
- * @property {string} [domain]
- * @property {any} [drive]
- * @property {any} [input]
- * @property {boolean | 'deferred'} [attest]
- * @property {any} [operationId]
+ * @param {OsApp} app
+ * @param {SubmitProcActionOptions} options
+ * @returns {Promise<ProcActionDone>}
  */
-async function submitProcAction(app, /** @type {SubmitProcActionOptions} */ { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
+async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
   const updates = [
     { topic, input },
     ...(drive ? [{ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }] : []),
@@ -217,48 +256,61 @@ async function submitProcAction(app, /** @type {SubmitProcActionOptions} */ { to
   if (typeof app.sync !== 'function') {
     const preview = await submitOperation(app, { updates, ...(operationId ? { operationId } : {}) })
     if (!preview.accepted) throw submissionError(preview.accepted === false, refusalReason(preview), operationId)
-    return { outcome: 'accepted', preview }
+    return { outcome: 'accepted', preview: /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (preview) }
   }
   const op = await submitOperation(app, { domain, attest, updates, ...(operationId ? { operationId } : {}) })
   if (attest === 'deferred') {
     // A deferred intent folds here once the service has it back; that fold, not finality, answers.
-    await observeOperation(op, 'sync', () => app.sync())
+    await observeOperation(op, 'sync', () => app.sync?.())
     const done = await observeOperation(op)
     if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done), operationId)
     return done
   }
   const done = await observeOperation(op)
   if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done), operationId)
-  await observeOperation(op, 'sync', () => app.sync())
+  await observeOperation(op, 'sync', () => app.sync?.())
   return done
 }
 
+/** @param {ProcActionDone} done @param {string} topic @param {string} pid */
+function previewedProc(done, topic, pid) {
+  return /** @type {ProcTreeState | undefined} */ (done.preview?.states?.[topic])?.procs?.[pid] ?? null
+}
+
+/** The process as an accepted write left it. @param {OsApp} app @param {string} topic @param {string} pid @param {string} operationId */
+function readback(app, topic, pid, operationId) {
+  return observeOperation({ operationId }, 'readback',
+    () => /** @type {Promise<ProcRecord | null>} */ (app.query(topic, { query: 'get', arguments: { pid } })))
+}
+
 /**
- * @typedef {object} SpawnProcOptions
- * @property {string} [topic]
- * @property {string} [domain]
- * @property {any} [drive]
- * @property {any} [pid]
- * @property {any} [programRef]
- * @property {any} [descriptorRef]
- * @property {string} [lifecycle]
+ * @typedef {object} ProcLaunch
+ * @property {string} pid
+ * @property {CasRef | null} [programRef]
+ * @property {CasRef | null} [descriptorRef]
+ * @property {string} [lifecycle] `resident` or `ephemeral`
  * @property {string} [entry]
- * @property {any} [wasi]
- * @property {any[]} [args]
- * @property {any[]} [argv]
- * @property {Record<string, any>} [env]
+ * @property {boolean} [wasi]
+ * @property {readonly unknown[]} [args]
+ * @property {readonly string[]} [argv]
+ * @property {Record<string, string>} [env]
  * @property {string} [cwd]
- * @property {any} [tty]
+ * @property {Tty | null} [tty]
  * @property {string} [stdin]
- * @property {Record<string, any>} [halt]
- * @property {any} [capabilities]
- * @property {Record<string, any>} [permissions]
- * @property {boolean} [step]
- * @property {any} [operationId]
- * @property {boolean} [attest]
+ * @property {ProcHalt} [halt]
+ * @property {ProcCapabilities} [capabilities]
+ * @property {Partial<ProcPermissions>} [permissions]
+ * @property {boolean} [step] run the first quantum in the same write
+ * @property {string | null} [drive] where its staged writes apply
+ * @property {Attest} [attest]
  */
-/** Spawn a process inside `chronolog/proc-tree`. */
-export async function spawnProc(app, /** @type {SpawnProcOptions} */ {
+/** @typedef {ProcCallOptions & ProcLaunch} SpawnProcOptions */
+/**
+ * Spawn a process inside `chronolog/proc-tree`.
+ * @param {OsApp} app
+ * @param {SpawnProcOptions} options
+ */
+export async function spawnProc(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -280,7 +332,7 @@ export async function spawnProc(app, /** @type {SpawnProcOptions} */ {
   step = true,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-} = {}) {
+} = /** @type {SpawnProcOptions} */ ({})) {
   await submitProcAction(app, {
     topic,
     domain,
@@ -309,24 +361,26 @@ export async function spawnProc(app, /** @type {SpawnProcOptions} */ {
       },
     },
   })
-  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
+  return readback(app, topic, pid, operationId)
 }
 
 /**
- * @typedef {object} DeliverToProcOptions
- * @property {string} [topic]
- * @property {string} [domain]
- * @property {any} [drive]
- * @property {any} [pid]
- * @property {string} [kind]
- * @property {any} [data]
+ * @typedef {object} ProcEvent
+ * @property {string} pid
+ * @property {string} [kind] `message` or `stdin`
+ * @property {unknown} [data] text for `stdin`, any JSON for `message`
  * @property {boolean} [step]
- * @property {any} [operationId]
- * @property {boolean} [attest]
- * @property {boolean} [returnProc]
+ * @property {string | null} [drive]
+ * @property {Attest} [attest]
+ * @property {boolean} [returnProc] false: do not read the process back
  */
-/** Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`. */
-export async function deliverToProc(app, /** @type {DeliverToProcOptions} */ {
+/** @typedef {ProcCallOptions & ProcEvent} DeliverToProcOptions */
+/**
+ * Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`.
+ * @param {OsApp} app
+ * @param {DeliverToProcOptions} options
+ */
+export async function deliverToProc(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -337,7 +391,7 @@ export async function deliverToProc(app, /** @type {DeliverToProcOptions} */ {
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
   returnProc = true,
-} = {}) {
+} = /** @type {DeliverToProcOptions} */ ({})) {
   const res = await submitProcAction(app, {
     topic,
     domain,
@@ -347,25 +401,17 @@ export async function deliverToProc(app, /** @type {DeliverToProcOptions} */ {
     input: { command: 'deliver', arguments: { pid, kind, data, step } },
   })
   if (!returnProc) return null
-  if (res?.preview?.states?.[topic]?.procs?.[pid]) return res.preview.states[topic].procs[pid]
-  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
+  const previewed = previewedProc(res, topic, pid)
+  if (previewed) return previewed
+  return readback(app, topic, pid, operationId)
 }
 
 /**
- * @typedef {object} ResizeProcOptions
- * @property {string} [topic]
- * @property {string} [domain]
- * @property {any} [drive]
- * @property {any} [pid]
- * @property {any} [cols]
- * @property {any} [rows]
- * @property {boolean} [signal]
- * @property {boolean} [step]
- * @property {any} [operationId]
- * @property {boolean} [attest]
+ * Resize a process's virtual TTY dimensions (cols, rows) and optionally send SIGWINCH + step.
+ * @param {OsApp} app
+ * @param {ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, drive?: string | null, attest?: Attest }} options
  */
-/** Resize a process's virtual TTY dimensions (cols, rows) and optionally send SIGWINCH + step. */
-export async function resizeProc(app, /** @type {ResizeProcOptions} */ {
+export async function resizeProc(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -376,7 +422,7 @@ export async function resizeProc(app, /** @type {ResizeProcOptions} */ {
   step = true,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-} = {}) {
+} = /** @type {ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, drive?: string | null, attest?: Attest }} */ ({})) {
   await submitProcAction(app, {
     topic,
     domain,
@@ -385,22 +431,15 @@ export async function resizeProc(app, /** @type {ResizeProcOptions} */ {
     operationId,
     input: { command: 'resize', arguments: { pid, cols, rows, signal, step } },
   })
-  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
+  return readback(app, topic, pid, operationId)
 }
 
 /**
- * @typedef {object} SignalProcOptions
- * @property {string} [topic]
- * @property {string} [domain]
- * @property {any} [drive]
- * @property {any} [pid]
- * @property {any} [signal]
- * @property {boolean} [step]
- * @property {any} [operationId]
- * @property {boolean} [attest]
+ * Send a POSIX-style signal (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGKILL`, `SIGWINCH`, ...) to a process.
+ * @param {OsApp} app
+ * @param {ProcCallOptions & { pid: string, signal: string, step?: boolean, drive?: string | null, attest?: Attest }} options
  */
-/** Send a POSIX-style signal (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGKILL`, `SIGWINCH`, ...) to a process. */
-export async function signalProc(app, /** @type {SignalProcOptions} */ {
+export async function signalProc(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -409,7 +448,7 @@ export async function signalProc(app, /** @type {SignalProcOptions} */ {
   step = false,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-} = {}) {
+} = /** @type {ProcCallOptions & { pid: string, signal: string, step?: boolean, drive?: string | null, attest?: Attest }} */ ({})) {
   await submitProcAction(app, {
     topic,
     domain,
@@ -418,21 +457,15 @@ export async function signalProc(app, /** @type {SignalProcOptions} */ {
     operationId,
     input: { command: 'signal', arguments: { pid, signal, step } },
   })
-  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
+  return readback(app, topic, pid, operationId)
 }
 
 /**
- * @typedef {object} ForkProcOptions
- * @property {string} [topic]
- * @property {string} [domain]
- * @property {any} [pid]
- * @property {any} [childPid]
- * @property {any} [capabilities]
- * @property {any} [operationId]
- * @property {boolean} [attest]
+ * O(1) CoW-fork a live suspended process inside `chronolog/proc-tree`.
+ * @param {OsApp} app
+ * @param {ProcCallOptions & { pid: string, childPid: string, capabilities?: ProcCapabilities, attest?: Attest }} options
  */
-/** O(1) CoW-fork a live suspended process inside `chronolog/proc-tree`. */
-export async function forkProc(app, /** @type {ForkProcOptions} */ {
+export async function forkProc(app, {
   topic = 'procs',
   domain = 'os',
   pid,
@@ -440,7 +473,7 @@ export async function forkProc(app, /** @type {ForkProcOptions} */ {
   capabilities,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-} = {}) {
+} = /** @type {ProcCallOptions & { pid: string, childPid: string, capabilities?: ProcCapabilities, attest?: Attest }} */ ({})) {
   await submitProcAction(app, {
     topic,
     domain,
@@ -448,23 +481,25 @@ export async function forkProc(app, /** @type {ForkProcOptions} */ {
     operationId,
     input: { command: 'fork', arguments: { pid, childPid, ...(capabilities ? { capabilities } : {}) } },
   })
-  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid: childPid } }))
+  return readback(app, topic, childPid, operationId)
 }
 
 /**
- * @typedef {object} StepProcOptions
- * @property {string} [topic]
- * @property {string} [domain]
- * @property {any} [drive]
- * @property {any} [pid]
- * @property {any} [proc]
- * @property {any} [quantumFuel]
- * @property {any} [deadlineMs]
- * @property {any} [operationId]
- * @property {boolean | 'deferred'} [attest] `'deferred'` queues the intent first (the default); `true` signs the claim with it
+ * @typedef {object} ProcStepOptions
+ * @property {string} pid
+ * @property {Pick<ProcRecord, 'pendingContinuation'> | null} [proc] the record to step from, when the caller just read it
+ * @property {number | null} [quantumFuel]
+ * @property {number | null} [deadlineMs]
+ * @property {string | null} [drive]
+ * @property {Attest} [attest] `'deferred'` queues the intent first (the default); `true` signs the claim with it
  */
-/** Step one fenced continuation quantum for `pid`. */
-export async function stepProc(app, /** @type {StepProcOptions} */ {
+/** @typedef {ProcCallOptions & ProcStepOptions} StepProcOptions */
+/**
+ * Step one fenced continuation quantum for `pid`.
+ * @param {OsApp} app
+ * @param {StepProcOptions} options
+ */
+export async function stepProc(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -474,8 +509,8 @@ export async function stepProc(app, /** @type {StepProcOptions} */ {
   deadlineMs = null,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = 'deferred',
-} = {}) {
-  const cur = proc ?? await app.query(topic, { query: 'get', arguments: { pid } })
+} = /** @type {StepProcOptions} */ ({})) {
+  const cur = proc ?? /** @type {ProcRecord | null} */ (await app.query(topic, { query: 'get', arguments: { pid } }))
   if (!cur) throw new Error(`PROC_NOT_FOUND:${pid}`)
   const fence = cur.pendingContinuation
     ? {
@@ -500,8 +535,9 @@ export async function stepProc(app, /** @type {StepProcOptions} */ {
       },
     },
   })
-  if (res?.preview?.states?.[topic]?.procs?.[pid]) return res.preview.states[topic].procs[pid]
-  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
+  const previewed = previewedProc(res, topic, pid)
+  if (previewed) return previewed
+  return readback(app, topic, pid, operationId)
 }
 
 /**
@@ -510,15 +546,20 @@ export async function stepProc(app, /** @type {StepProcOptions} */ {
  * - `status === 'waiting'` AND (`inbox.length > 0` OR `nextDeadlineMs <= nowMs`)
  *
  * Sleeping daemons with empty inboxes and future (or null) deadlines consume ZERO CPU.
+ * @param {Pick<OsApp, 'query'>} app
+ * @param {{ topic?: string, nowMs?: number }} [options]
  */
 export async function listDueProcs(app, { topic = 'procs', nowMs = Date.now() } = {}) {
   return (await inspectSchedule(app, topic, nowMs)).due
 }
 
+/** @typedef {{ pid: string, reason: 'ready' | 'yielded' | 'running' | 'inbox' | 'deadline', proc: ProcRecord }} DueProc */
+/** @param {Pick<OsApp, 'query'>} app @param {string} topic @param {number} nowMs @returns {Promise<{ due: DueProc[], deadline: number }>} */
 async function inspectSchedule(app, topic, nowMs) {
-  const state = await app.query(topic, { query: 'list', arguments: {} })
+  const state = /** @type {ProcTreeState | null} */ (await app.query(topic, { query: 'list', arguments: {} }))
   let deadline = Infinity
   const procs = state && typeof state.procs === 'object' && state.procs !== null ? Object.values(state.procs) : []
+  /** @type {DueProc[]} */
   const due = []
   for (const p of procs) {
     if (!p || p.status === 'exited' || p.status === 'killed') continue
@@ -530,7 +571,7 @@ async function inspectSchedule(app, topic, nowMs) {
       if (p.httpRequest) continue
       if (Array.isArray(p.inbox) && p.inbox.length > 0) {
         due.push({ pid: p.pid, reason: 'inbox', proc: p })
-      } else if (Number.isSafeInteger(p.nextDeadlineMs)) {
+      } else if (p.nextDeadlineMs !== null && Number.isSafeInteger(p.nextDeadlineMs)) {
         if (p.nextDeadlineMs <= nowMs) due.push({ pid: p.pid, reason: 'deadline', proc: p })
         else deadline = Math.min(deadline, p.nextDeadlineMs)
       }
@@ -539,18 +580,26 @@ async function inspectSchedule(app, topic, nowMs) {
   return { due, deadline }
 }
 
-async function runQuantum(app, /** @type {{ topic?: string, domain?: string, drive?: any, nowMs?: number, attest?: boolean | 'deferred', maxSteps?: number, beforePublish?: any, [key: string]: any }} */ {
-  topic = 'procs',
-  domain = 'os',
-  drive = null,
-  nowMs = Date.now(),
-  attest = 'deferred',
+/** @typedef {OsApp & Required<Pick<OsApp, 'caughtUp'>>} DriverApp */
+/** @typedef {{ pid: string, reason: DueProc['reason'], status: ProcRecord['status'] | null, step: number | null }} SteppedItem */
+/**
+ * @param {DriverApp} app
+ * @param {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest, maxSteps?: number,
+ *   beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} options
+ */
+async function runQuantum(app, {
+  topic,
+  domain,
+  drive,
+  nowMs,
+  attest,
   maxSteps = 16,
   beforePublish = null,
   afterPublish = null,
-} = {}) {
+} = /** @type {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} */ ({})) {
   await app.caughtUp()
   const { due, deadline } = await inspectSchedule(app, topic, nowMs)
+  /** @type {SteppedItem[]} */
   const stepped = []
   let nextDeadline = deadline
   let needsFollowUp = due.length > maxSteps
@@ -568,7 +617,7 @@ async function runQuantum(app, /** @type {{ topic?: string, domain?: string, dri
       } else if (after.status === 'waiting' && !after.httpRequest) {
         if (Array.isArray(after.inbox) && after.inbox.length > 0) {
           needsFollowUp = true
-        } else if (Number.isSafeInteger(after.nextDeadlineMs)) {
+        } else if (after.nextDeadlineMs !== null && Number.isSafeInteger(after.nextDeadlineMs)) {
           if (after.nextDeadlineMs <= nowMs) needsFollowUp = true
           else nextDeadline = Math.min(nextDeadline, after.nextDeadlineMs)
         }
@@ -594,13 +643,36 @@ async function runQuantum(app, /** @type {{ topic?: string, domain?: string, dri
   return { stepped, idle: stepped.length === 0, deadline: nextDeadline, needsFollowUp }
 }
 
+/** @typedef {{ pid: string, topic: string, prefix?: string }} ProcWatch wake `pid` when `topic` (a drive: what is under `prefix`) changes */
+/**
+ * @typedef {object} ProcTreeDriverOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {string | null} [drive]
+ * @property {readonly ProcWatch[]} [watches]
+ * @property {Attest} [attest]
+ * @property {() => number} [now]
+ * @property {((stepped: SteppedItem[]) => void) | null} [onStep]
+ * @property {((error: unknown) => void) | null} [onError]
+ */
+/** @typedef {{ stepped: SteppedItem[], idle: boolean, error?: unknown }} DriverTick */
+/**
+ * @typedef {object} ProcTreeDriver
+ * @property {() => Promise<DriverTick>} tick
+ * @property {() => void} start
+ * @property {() => void} stop
+ * @property {() => { ticks: number, totalSteps: number, active: boolean }} stats
+ */
 /**
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
  * The driver wakes on `app.onChange` and on the earliest process deadline; it has no periodic
  * timer. Remote writes reach it through the session's own sync, which materializes them.
+ * @param {DriverApp} app
+ * @param {ProcTreeDriverOptions} [options]
+ * @returns {ProcTreeDriver}
  */
-export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: string, drive?: any, watches?: any[], attest?: boolean | 'deferred', now?: () => number, onStep?: any, onError?: any, [key: string]: any }} */ {
+export function createProcTreeDriver(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -610,7 +682,9 @@ export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: 
   onStep = null,
   onError = null,
 } = {}) {
-  let timer = null
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer
+  /** @type {(() => void) | null | undefined} */
   let unsubscribe = null
   let active = false
   let running = false
@@ -618,22 +692,25 @@ export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: 
   let ticks = 0
   let totalSteps = 0
   const watchedTopics = new Set([topic])
+  /** @type {Set<string> | null} */
   let dirtyWatchTopics = null // null => scan all watches (initial / direct tick() / unknown event)
   for (const w of watches) { if (w?.topic) watchedTopics.add(w.topic) }
 
+  /** @param {Set<string> | null} topicsFilter */
   async function processWatches(topicsFilter) {
     await app.caughtUp()
     // Watches wake on this device's provisional state. The wake is a normal write fenced by the
     // cursor it read, so a reorder that changes the observation is a refused wake and a rescan.
-    const read = (target, input) => app.query(target, input)
-    const procs = (await read(topic, { query: 'list', arguments: {} }))?.procs ?? {}
+    const read = (/** @type {string} */ target, /** @type {unknown} */ input) => app.query(target, input)
+    const procs = /** @type {ProcTreeState | null} */ (await read(topic, { query: 'list', arguments: {} }))?.procs ?? {}
     for (const w of watches) {
       if (!w?.pid || !w?.topic) continue
       if (topicsFilter !== null && !topicsFilter.has(w.topic)) continue
       const proc = Object.hasOwn(procs, w.pid) ? procs[w.pid] : null
       if (!proc?.incarnation || proc.status === 'exited' || proc.status === 'killed') continue
       const args = { pid: w.pid, subject: w.topic, prefix: w.prefix ?? '/', incarnation: proc.incarnation }
-      const readCursor = await read(topic, { query: 'watchCursor', arguments: args })
+      const readCursor = /** @type {import('./proc-tree-topic.mjs').WatchCursor | null} */ (
+        await read(topic, { query: 'watchCursor', arguments: args }))
       const cursor = readCursor?.incarnation === proc.incarnation ? readCursor : null
       const observed = w.prefix && w.topic === (drive ?? 'vfs')
         ? await read(w.topic, { query: 'readdir', arguments: { path: w.prefix } })
@@ -653,13 +730,14 @@ export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: 
 
   }
 
+  /** @param {number} delay */
   function schedule(delay) {
     clearTimeout(timer)
-    timer = null
+    timer = undefined
     if (!active || !Number.isFinite(delay)) return
     // Node otherwise wraps a long sleep around to a 1 ms timeout.
     timer = setTimeout(() => {
-      timer = null
+      timer = undefined
       void tick().catch(err => { if (!onError) console.error(err) })
     }, Math.min(0x7fffffff, Math.max(0, delay)))
     timer.unref?.()
@@ -667,6 +745,7 @@ export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: 
 
   let publishingAttestations = false
 
+  /** @param {{ changedTopics?: readonly string[] }} [event] */
   function changed(event) {
     if (!active || publishingAttestations || (event?.changedTopics && !event.changedTopics.some(t => watchedTopics.has(t)))) return
     if (event?.changedTopics) {
@@ -680,6 +759,7 @@ export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: 
     else schedule(0)
   }
 
+  /** @returns {Promise<DriverTick>} */
   async function tick() {
     if (running) return { stepped: [], idle: true }
     running = true
@@ -687,7 +767,7 @@ export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: 
     const topicsFilter = unsubscribe ? dirtyWatchTopics : null
     dirtyWatchTopics = unsubscribe ? new Set() : null
     clearTimeout(timer)
-    timer = null
+    timer = undefined
     let next = Infinity
     try {
       ticks++
@@ -721,7 +801,7 @@ export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: 
   function stop() {
     active = false
     clearTimeout(timer)
-    timer = null
+    timer = undefined
     unsubscribe?.()
     unsubscribe = null
   }

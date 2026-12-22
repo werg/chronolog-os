@@ -35,9 +35,9 @@ export async function runGate(args, timeout = 1_200_000, /** @type {{ preparedMe
   let cleanupTimer, reaped = false
   const stop = () => {
     try {
-      if (grouped) process.kill(-child.pid, 'SIGKILL')
+      if (grouped && child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
       else child.kill('SIGKILL')
-    } catch (error) { if (error.code !== 'ESRCH') throw error }
+    } catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error }
   }
   const timer = setTimeout(() => { expired = true; stop() }, timeout)
   // The offline compiler can stall during Node worker teardown after it has

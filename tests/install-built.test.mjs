@@ -175,7 +175,7 @@ test('a private environment cannot export its build into a public package DAG', 
     domains: [{ domain: 'os', privacy: { content: { group: 'team' } } }], domainOfTopic: () => 'os',
     queryFinal: () => assert.fail('private input read'),
   } }
-  await assert.rejects(installOsPackageFromVfs(app, {
+  await assert.rejects(installOsPackageFromVfs(/** @type {any} a partial fake */ (app), {
     pkgName: 'test', path: '/mnt/test.wasm', sha256: '0'.repeat(64),
   }), /OS_BUILD_PRIVATE/)
 })

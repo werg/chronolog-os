@@ -20,9 +20,10 @@ import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@c
 import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
-import { sideModuleInfo } from '../packages/nix-autoport/python/wheel.mjs'
+import { sideModuleInfo } from './python-recipe.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { runPromptJob } from './dlopen-helpers.mjs'
+import { present } from './present.mjs'
 
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
   'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
@@ -104,7 +105,7 @@ test('cc compiles and links C in the OS; the program installs as a command, runs
   } })
   assert.equal(lib.exitCode, 0, lib.stderr)
   assert.match(lib.stdout, /T add\b[\s\S]*T mul\b/u, 'nm lists the archive members\' symbols')
-  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'calc', path: '/mnt/calc', sha256: lib.stdout.trim().split('\n').at(-1).split(/\s+/u)[0] })
+  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'calc', path: '/mnt/calc', sha256: present(lib.stdout.trim().split('\n').at(-1)).split(/\s+/u)[0] })
   assert.equal((await sh('calc')).stdout, '42\n')
 })
 

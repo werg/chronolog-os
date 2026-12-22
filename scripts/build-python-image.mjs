@@ -174,7 +174,7 @@ export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS
       try {
         made.set(id, wasiProcV3Build(bytes, { maxMemoryBytes, lowering }))
       } catch (error) {
-        throw new Error(`PYTHON_IMAGE_MODULE_REJECTED:${source}:${error.message}`, { cause: error })
+        throw new Error(`PYTHON_IMAGE_MODULE_REJECTED:${source}:${/** @type {Error} */ (error).message}`, { cause: error })
       }
     }
     return { source, lowering, sourceSha256, maxMemoryBytes, build: made.get(id) }
@@ -208,6 +208,13 @@ export function pythonBuilds(modules) {
   return { maxMemoryBytes, builder: WASI_PROC_V3_BUILDER, programs: sorted(programs), files }
 }
 
+/** @typedef {import('../packages/wasm-os/src/preinstalled.mjs').PythonImageIndex} PythonImageIndex */
+/**
+ * `python.json` as this script writes it: the interpreter's source is always recorded, and builds list their files.
+ * @typedef {PythonImageIndex & { python: { source: { wasmSha256: string } & Record<string, unknown> },
+ *   builds?: { builder: string, files: Record<string, string> } }} BuiltPythonIndex
+ */
+/** @returns {Promise<{ index: BuiltPythonIndex, files: Map<string, Uint8Array> }>} */
 export async function buildPythonImage(/** @type {{ from?: any, libraryNames?: any, wheelhouse?: any, builds?: boolean }} */ { from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null, builds = false } = {}) {
   const slot = imageSlot(from)
   wheelhouse ??= existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
@@ -236,7 +243,7 @@ export async function buildPythonImage(/** @type {{ from?: any, libraryNames?: a
     ...(made ? { builds: { dir: BUILDS_DIR, maxMemoryBytes: made.maxMemoryBytes, builder: made.builder, programs: made.programs,
       files: listed(BUILDS_DIR, made.files) } } : {}),
   }
-  return { index, files }
+  return { index: /** @type {BuiltPythonIndex} */ (index), files }
 }
 
 async function main() {

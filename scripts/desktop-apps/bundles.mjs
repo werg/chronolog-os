@@ -35,6 +35,7 @@ const names = (app, listing) => ({
 })
 
 /** The command that rebuilds `ids`, as a person in the Tendriller checkout would type it. */
+/** @param {string[]} ids @param {{ chronologOs?: string | null, tendriller?: string }} [options] */
 export const rebuildCommand = (ids, { chronologOs = '../chronolog-os', tendriller = '../tendriller' } = {}) =>
   `${chronologOs ? `cd ${chronologOs} && ` : ''}npm run desktop-apps:build -- ${ids.join(' ')} --tendriller ${tendriller}`
 
@@ -58,12 +59,12 @@ export async function checkBundles(/** @type {{ tendriller: string, repo?: strin
       add(app, String(app.bundle.match), 'missing', `${app.id} needs ${app.bundle.count} bundle(s) in ${dirs[app.dir]}, found ${bundles.length}`)
     let current
     try { current = await currentRecord(app, { repo, tendriller, compiles }) } catch (error) {
-      add(app, bundles[0] ?? app.id, 'cannot-compute', `cannot hash its inputs: ${error.message}`)
+      add(app, bundles[0] ?? app.id, 'cannot-compute', `cannot hash its inputs: ${/** @type {Error} */ (error).message}`)
       continue
     }
     for (const file of bundles) {
       let bundle
-      try { bundle = await readJson(join(dirs[app.dir], file)) } catch (error) { add(app, file, 'unreadable', error.message); continue }
+      try { bundle = await readJson(join(dirs[app.dir], file)) } catch (error) { add(app, file, 'unreadable', /** @type {Error} */ (error).message); continue }
       if (!bundle.source) add(app, file, 'no-source', 'records no source (not built by the build command)')
       else if (!recordIsConsistent(bundle.source)) add(app, file, 'inconsistent', 'its recorded source does not match its own hash (edited by hand?)')
       else {
@@ -183,6 +184,7 @@ export async function buildDesktopApps(/** @type {{ tendriller: string, ids?: st
   const pins = await Promise.all(needs.filter(need => need.emscripten).map(need => need.emscripten()))
   for (const pin of new Set(pins)) log(`emscripten ${(await activate({ pin })).version}`)
 
+  /** @type {{ id: string, error: Error }[]} */
   const failed = []
   const built = []
   const failedStages = new Set()
@@ -219,8 +221,8 @@ export async function buildDesktopApps(/** @type {{ tendriller: string, ids?: st
       built.push({ id: app.id, bundles, source: after.sha256 })
       log(`  ${app.id}: ${bundles.length} bundle(s) in ${relative(process.cwd(), dirs[app.dir])}, source ${after.sha256.slice(0, 12)}`)
     } catch (error) {
-      failed.push({ id: app.id, error })
-      log(`  ${app.id} FAILED: ${error.message}`)
+      failed.push({ id: app.id, error: /** @type {Error} */ (error) })
+      log(`  ${app.id} FAILED: ${/** @type {Error} */ (error).message}`)
     }
   }
 

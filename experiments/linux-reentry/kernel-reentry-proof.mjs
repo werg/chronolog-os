@@ -75,6 +75,7 @@ export async function proveSignedReentry(configuration, anchor, expectedRef, ret
       assert.equal(chain.frontier.ref, inputs.predecessor)
       const step = await chain.advance({ target: inputs.sequence, maxTransitions: 1 })
       const answer = table.known({ fn, inputs, context: null })
+      assert.ok(answer, 'the advanced step has no known answer')
       if (step.sequence === 1) assert.equal(step.stateRef, expectedRef)
       assert.equal(answer.basis, 'executed')
       assert.equal(answer.continuationStepRef, step.ref)

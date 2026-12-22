@@ -20,7 +20,8 @@ const automaticFormat = 'chronolog-native-automatic-machine-probe/v1'
 const adapterSha256 = hash(readFileSync(new URL(import.meta.url)))
 const admissionSha256 = hash(readFileSync(new URL('./kernel-auto-state.mjs', import.meta.url)))
 
-export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: any, execution?: any }} */ { programs, boot, execution }, snapshotText, expectedSnapshotSha256) {
+/** @param {{ programs?: any, boot?: any, execution?: any }} config @param {string} [snapshotText] @param {string} [expectedSnapshotSha256] */
+export function createAutomaticUserMachine({ programs, boot, execution }, snapshotText, expectedSnapshotSha256) {
   const format = execution ? 'chronolog-native-scheduled-machine-probe/v1' : automaticFormat
   const workPolicy = execution ? clone(execution.policy) : null
   const preemptExport = execution?.preemptExport ?? null
@@ -260,9 +261,9 @@ export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: a
         const index = host.frontiers.next++
         frontier = { index, targetUserFuel: userWorkFrontiers[index], userFuel: host.frontiers.userFuel }
         // All targets crossed by the same paid poll observe the same state.
-        ;(transition.frontiers ??= []).push(frontier)
+        ;(/** @type {{ frontiers?: unknown[] }} */ (transition).frontiers ??= []).push(frontier)
       }
-      const shouldYield = frontier !== null || (meter ? meter.shouldYield() : fuel.value <= transition.threshold)
+      const shouldYield = frontier !== null || (meter ? meter.shouldYield() : fuel.value <= /** @type {{ threshold: bigint }} a poll runs inside a transition */ (transition).threshold)
       if (shouldYield) {
         const ownerIds = tasks.filter(other => other.status !== 'halted' && word(other.taskAddress + 16) === 0).map(other => other.id)
         beginUnwind(task, { kind: 'automatic', module: name, active: [...task.active], ownerIds,
@@ -440,7 +441,9 @@ export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: a
     assert.ok(task.kernel && task.active.length > 0, 'The audited initializer cannot block')
     const pending = { kind: 'atomic', token: ++host.waitSerial, width, address, expected, timeoutNs,
       deadlineNs: timeoutNs < 0n ? null : clockNow() + timeoutNs }
-    trace({ kind: 'wait-entered', taskId: task.id, ...pending, active: [...task.active] })
+    // The record's serialized kind is the pending wait's (`atomic`), which admission reads; the
+    // first field only fixes the key order.
+    trace({ ...{ kind: 'wait-entered' }, taskId: task.id, ...pending, active: [...task.active] })
     beginUnwind(task, pending)
     return 0
   }

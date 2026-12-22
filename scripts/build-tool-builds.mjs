@@ -37,7 +37,7 @@ export async function buildToolBuilds(/** @type {{ dir?: any, sources?: any, bui
       if (Object.hasOwn(programs, key)) continue
       let built
       try { built = build(bytes, { maxMemoryBytes, lowering }) }
-      catch (cause) { throw new Error(`TOOL_BUILD_FAILED:${name}:${lowering}: ${cause?.message ?? cause}`, { cause }) }
+      catch (cause) { throw new Error(`TOOL_BUILD_FAILED:${name}:${lowering}: ${/** @type {{ message?: string } | null | undefined} */ (cause)?.message ?? cause}`, { cause }) }
       // The root a device reads the build by, as `putBlobDag` stores it anywhere
       const { hash: root } = await putBlobDag(new ContentAddressedStore({ store: new MemoryBytesStore() }), built, 'public')
       writeFileSync(join(out, `${key}.wasm`), built)
@@ -50,6 +50,7 @@ export async function buildToolBuilds(/** @type {{ dir?: any, sources?: any, bui
   }
   const sorted = Object.fromEntries(Object.keys(programs).sort().map(key => [key, programs[key]]))
   const index = toolBuildsIndex({ format: TOOL_BUILDS_FORMAT, dir: TOOL_BUILDS_DIR, programs: sorted })
+  if (!index) throw new Error('TOOL_BUILDS_INDEX_INVALID')
   writeFileSync(join(dir, 'tool-builds.json'), JSON.stringify(index, null, 1) + '\n')
   return index
 }

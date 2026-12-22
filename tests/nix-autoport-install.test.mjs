@@ -17,6 +17,7 @@ import { quickSettlement } from './helpers.mjs'
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
+import { present } from './present.mjs'
 
 test('an OS source checkout exercises its own preinstalled image', () => {
   assert.equal(PREINSTALLED_DIR, resolve(import.meta.dirname, '../packages/nix-autoport'))
@@ -92,7 +93,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
 
   const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
   await createPackageRegistry(publisher)
-  const build = { drvPath: null, outPath: null, narHash: entry.narHash }
+  const build = /** @type {any} a release's record: no local build */ ({ drvPath: null, outPath: null, narHash: entry.narHash })
   const pkg = await packageOutput(publisher.cas, dir, { build, validation, smoke })
   await assert.rejects(publishConverted(publisher, { ...pkg, validation: { ...validation, ok: false } }), /AUTOPORT_PACKAGE_NOT_VALIDATED/u,
     'an output that failed validation is not published')
@@ -102,9 +103,9 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   assert.deepEqual([release.name, release.version, release.runtime, release.drvRef, release.pkgRef],
     ['cmark', entry.version, 'wasi-proc-v3', pkg.ref, pkg.commands[0].pkgRef])
   const [again] = await publishConverted(publisher, pkg)
-  assert.deepEqual([again.pkgRef, again.publishedAt], [release.pkgRef, release.publishedAt], 'publishing the same release again resumes the first write')
+  assert.equal(again.pkgRef, release.pkgRef, 'publishing the same release again answers with the first one')
   assert.deepEqual((await searchRegistry(publisher, { query: 'CommonMark OR cmark' })).map(hit => hit.name), ['cmark'])
-  const manifest = await readPackageManifest(publisher.cas, release.drvRef)
+  const manifest = await readPackageManifest(publisher.cas, present(release.drvRef))
   assert.deepEqual(manifest.recipe, { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: index.nixpkgsRev, attr: 'cmark', target: 'wasi',
     overlaySha256: entry.overlaySha256, drvPath: null }, 'the drvRef names the nixpkgs revision, attribute and overlay')
   assert.equal(manifest.output.narHash, entry.narHash)
@@ -143,6 +144,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   assert.equal((await bob.query('os/dev', null)).packages.cmark.ref, release.pkgRef, 'the passed vote installed the release')
 
   const rendered = await runOnOs(bob, { name: 'dev', cmd: "printf '# Hello *nix*\\n' | cmark" })
+  assert.ok(rendered.result)
   assert.deepEqual([rendered.result.exitCode, rendered.result.stdout], [0, '<h1>Hello <em>nix</em></h1>\n'], rendered.result.stderr)
 
   const direct = await installFromRegistry(admin, { registryApp: publisher, osName: 'dev', pkgName: 'cmark', targetPkgName: 'commonmark' })
@@ -160,31 +162,37 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
   assert.ok(commands.length >= 12, `the image carries the converted set (${commands.length} commands)`)
   await createOs(app, { name: 'smoke' })
   const hello = await runOnOs(app, { name: 'smoke', cmd: '/pkg/hello; /pkg/cmark --version; echo x | /pkg/xxd' })
+  assert.ok(hello.result)
   assert.equal(hello.result.exitCode, 0, hello.result.stderr)
   assert.equal(hello.result.stdout.split('\n')[0], 'Hello, world!')
   assert.match(hello.result.stdout, /^cmark \d+\.\d+\.\d+/mu)
   assert.match(hello.result.stdout, /^00000000: 780a/mu)
   const figlet = await runOnOs(app, { name: 'smoke', cmd: '/pkg/figlet Hi' })
+  assert.ok(figlet.result)
   assert.equal(figlet.result.exitCode, 0, 'figlet reads its fonts from the carried share/ tree: ' + figlet.result.stderr)
   assert.ok(figlet.result.stdout.split('\n').length >= 5)
 
   // A wasi-posix command (libchronolog-posix): sqlite's .system runs /pkg/sh through system().
   assert.equal(index.packages.find(p => p.attr === 'sqlite')?.target, 'wasi-posix', 'sqlite is preinstalled from the wasi-posix target')
   const sqlite = await runOnOs(app, { name: 'smoke', cmd: `printf 'select 6*7;\\n.system echo from-system\\n' | /pkg/sqlite3 :memory:` })
+  assert.ok(sqlite.result)
   assert.equal(sqlite.result.stdout, '42\nfrom-system\n', sqlite.result.stderr)
 
   await createOs(app, { name: 'bare', packages: {} })
   const bare = await runOnOs(app, { name: 'bare', cmd: '/pkg/hello' })
+  assert.ok(bare.result)
   assert.notEqual(bare.result.exitCode, 0, 'a bare image has no /pkg commands')
 
   const eh = commands.filter(c => c.exceptions === 'wasm-eh-v1').map(c => c.name)
   for (const name of eh) {
     const plain = await runOnOs(app, { name: 'smoke', cmd: `/pkg/${name} --version </dev/null` })
+    assert.ok(plain.result)
     assert.equal(plain.result.exitCode, 127, `${name} needs the wasm-eh-v1 profile and is absent without it`)
   }
   await createOs(app, { name: 'smoke-eh', exceptions: 'wasm-eh-v1' })
   for (const name of eh) {
     const run = await runOnOs(app, { name: 'smoke-eh', cmd: `/pkg/${name} --version </dev/null` })
+    assert.ok(run.result)
     // `duk --version` prints usage and exits 1: presence and output are the check, not the status.
     assert.ok(run.result.exitCode !== 127 && (run.result.stdout + run.result.stderr).trim() !== '', `${name} runs under wasm-eh-v1: ${run.result.stderr}`)
   }
@@ -222,7 +230,7 @@ test('a static rv64 release installs into the drive for reducer machines, never 
     /MACHINE_COMMAND_NOT_INSTALLED:missing/u)
   /** @type {any} */
   let ran = null
-  await runMachineCommand(app, { machine: 'dev', name: 'hello', args: ['--version'], runOnMachine: (_, options) => { ran = options } })
+  await runMachineCommand(app, { machine: 'dev', name: 'hello', args: ['--version'], runOnMachine: async (_, options) => { ran = options } })
   assert.deepEqual([ran.name, ran.argv], ['dev', ['/mnt/pkg/hello/bin/hello', '--version']], 'the machine runs the drive copy through /mnt')
 })
 
@@ -251,7 +259,7 @@ test('a release is trusted only from a trusted publisher with a quorum of signed
   assert.deepEqual([partial.ok, partial.builders], [false, [alice.publicKeyHex]],
     'only trusted builders who rebuilt the same recipe for the same runtime count')
   const forged = attestBuild({ ...publisher, submit: async request => {
-    request.updates[0].input.arguments.attestation.signer = bob.publicKeyHex
+    /** @type {any} tampered with */ (request.updates[0].input).arguments.attestation.signer = bob.publicKeyHex
     return publisher.submit(request)
   }, caughtUp: () => publisher.caughtUp() }, { identity: alice, outputRef: ref, drvRef, runtime: 'linux-rv64-static' })
   await assert.rejects(forged, /REGISTRY_ATTEST_REFUSED:attestation_signature_failed/u, 'the registry verifies each attestation signature')

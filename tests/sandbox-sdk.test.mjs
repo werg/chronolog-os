@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import test from 'node:test'
+import binaryen from 'binaryen'
 import { pack } from 'tar-stream'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { ENV_PRESETS, lockEnv, applyEnv } from '../packages/wasm-os/src/env.mjs'
@@ -13,8 +14,10 @@ import { createOs, createSandbox, openSandbox as openSandboxFromOs } from '../pa
 import { bindOsTopic, openSandbox as openSandboxFromBrowser } from '../packages/wasm-os/src/os-browser.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { normalizeDrivePath, openSandbox } from '../packages/wasm-os/src/sandbox.mjs'
 import { createOsTestSession } from './helpers.mjs'
+import { present } from './present.mjs'
 
 async function makeNpmTarball(files) {
   const tar = pack()
@@ -73,7 +76,7 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
   assert.equal(await sb.fs.read('/proj/dup.txt'), 'bar\nbar\n')
 
   // Optimistic version check rejects concurrent modification during edit
-  const stBefore = await sb.fs.stat('/proj/app.js')
+  const stBefore = present(await sb.fs.stat('/proj/app.js'))
   await sb.fs.write('/proj/app.js', 'const value = 100\nconsole.log(value)\n')
   await assert.rejects(
     () => sb.fs.write('/proj/app.js', 'stale', { expectedVersion: stBefore.version }),
@@ -112,7 +115,7 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
   await sb.sql('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)', [], { write: true })
   await sb.sql('INSERT INTO items (id, name) VALUES (1, ?)', ['chronolog'], { write: true })
   const rows = await sb.sql('SELECT name FROM items WHERE id = 1')
-  assert.deepEqual(rows.rows, [['chronolog']])
+  assert.deepEqual(/** @type {{ rows: unknown[][] }} */ (rows).rows, [['chronolog']])
 })
 
 test('sandbox.try runs speculative O(1) forks with exact diff, auto-discard on error, and atomic publish', async () => {
@@ -141,7 +144,7 @@ test('sandbox.try runs speculative O(1) forks with exact diff, auto-discard on e
       throw new Error('BOOM')
     })
   } catch (err) {
-    threw = err.message === 'BOOM'
+    threw = /** @type {Error} */ (err).message === 'BOOM'
   }
   assert.equal(threw, true)
   assert.equal(await sb.fs.exists('/work/never.txt'), false)
@@ -168,16 +171,16 @@ test('sandbox.agentTools exposes ready-to-use coding agent tools including fork-
   const tools = new Map(sb.agentTools().map(t => [t.name, t]))
   assert.ok(tools.has('sandbox_inspect') && tools.has('sandbox_exec') && tools.has('sandbox_edit_file') && tools.has('sandbox_fork_and_test'))
 
-  await tools.get('sandbox_write_file').execute({ path: '/mnt/hello.txt', content: 'hello world\n' })
-  await tools.get('sandbox_edit_file').execute({ path: '/mnt/hello.txt', oldText: 'world', newText: 'chronolog' })
-  const read = await tools.get('sandbox_read_file').execute({ path: '/mnt/hello.txt' })
+  await present(tools.get('sandbox_write_file')).execute({ path: '/mnt/hello.txt', content: 'hello world\n' })
+  await present(tools.get('sandbox_edit_file')).execute({ path: '/mnt/hello.txt', oldText: 'world', newText: 'chronolog' })
+  const read = /** @type {{ content: string }} */ (await present(tools.get('sandbox_read_file')).execute({ path: '/mnt/hello.txt' }))
   assert.equal(read.content, 'hello chronolog\n')
 
-  const dry = await tools.get('sandbox_fork_and_test').execute({ cmd: 'echo spec > /mnt/hello.txt', publishOnPass: false })
+  const dry = /** @type {{ published: boolean }} */ (await present(tools.get('sandbox_fork_and_test')).execute({ cmd: 'echo spec > /mnt/hello.txt', publishOnPass: false }))
   assert.equal(dry.published, false)
   assert.equal(await sb.fs.read('/hello.txt'), 'hello chronolog\n')
 
-  const live = await tools.get('sandbox_fork_and_test').execute({ cmd: 'echo live > /mnt/hello.txt', publishOnPass: true })
+  const live = /** @type {{ published: boolean }} */ (await present(tools.get('sandbox_fork_and_test')).execute({ cmd: 'echo live > /mnt/hello.txt', publishOnPass: true }))
   assert.equal(live.published, true)
   assert.equal(await sb.fs.read('/hello.txt'), 'live\n')
 })
@@ -306,8 +309,9 @@ test('createSandbox integrates with the default OS and sandbox.kernel supports m
   // Peer B attaches to the exact same shared kernel PID and continues Peer A's computation
   const peerBKernel = sb.kernel({ pid: peerAKernel.pid, transport: sharedTransport, window: 'room-1' })
   const r2 = await peerBKernel.run('x = x + 2\nx')
+  assert.ok(r2.reply)
   assert.equal(r2.decision, 'run')
-  assert.equal(r2.reply.outputs[0].data['text/plain'], '42')
+  assert.equal(present(r2.reply.outputs[0].data)['text/plain'], '42')
 
   // Lazy observer reads outputs from the shared kernel without executing anything
   const observer = sb.kernel({ pid: peerAKernel.pid, transport: sharedTransport })
@@ -317,8 +321,9 @@ test('createSandbox integrates with the default OS and sandbox.kernel supports m
   // Peer B forks the kernel O(1) into an independent branch without affecting Peer A's live kernel
   const branch = await peerBKernel.fork()
   const rBranch = await branch.run('x = x + 100\nx')
-  assert.equal(rBranch.reply.outputs[0].data['text/plain'], '142')
-  assert.equal((await peerAKernel.state()).step, r2.kernel.step)
+  assert.ok(rBranch.reply)
+  assert.equal(present(rBranch.reply.outputs[0].data)['text/plain'], '142')
+  assert.equal(present((await peerAKernel.state())).step, r2.kernel.step)
   assert.equal(await branch.end(), true)
 })
 
@@ -347,7 +352,7 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
   ].join('\n')
   const applied = await sb.fs.applyPatch(patch)
   assert.equal(applied.files.length, 1)
-  assert.match(await sb.fs.read('/src/math.js'), /return a \+ b \+ 1/)
+  assert.match(present(await sb.fs.read('/src/math.js')), /return a \+ b \+ 1/)
 
   // Nearest rejection: stale/mismatched context refuses cleanly with SANDBOX_PATCH_FAILED
   await assert.rejects(
@@ -364,11 +369,11 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
   const saved = await prop.saveProposal()
   await prop.discard()
   assert.ok(saved.path.startsWith('/shared/proposals/proposal-'))
-  const record = JSON.parse(await sb.fs.read(saved.path))
+  const record = JSON.parse(present(await sb.fs.read(saved.path)))
   assert.equal(record.format, 'chronolog-proposal/v1')
   assert.equal(record.title, 'Switch add to multiply')
   assert.match(record.patch, /\+  return a \* b/)
-  assert.match(await sb.fs.read('/src/math.js'), /return a \+ b \+ 1/, 'proposal leaves live file untouched')
+  assert.match(present(await sb.fs.read('/src/math.js')), /return a \+ b \+ 1/, 'proposal leaves live file untouched')
 
   // agentTools() exposes sandbox_apply_patch, sandbox_symbols, and sandbox_propose
   const toolNames = new Set(sb.agentTools().map(t => t.name))
@@ -383,25 +388,25 @@ test('headless agents can distinguish failed reads from absence and inspect back
     status: { syncError: 'link lost', lastPrefetchError: 'bad block', contentPublishError: 'upload refused' },
     async query() { throw failure },
   })
-  const sb = await openSandbox(app)
+  const sb = await openSandbox(/** @type {any} a partial fake */ (app))
   const tools = new Map(sb.agentTools().map(t => [t.name, t]))
-  for (const read of [() => sb.fs.exists('/a'), () => sb.fs.list(), () => sb.leases.list(),
-    () => tools.get('sandbox_inspect').execute(), () => sb.templates().warmDefaults()]) {
+  for (const read of /** @type {(() => Promise<unknown>)[]} */ ([() => sb.fs.exists('/a'), () => sb.fs.list(), () => sb.leases.list(),
+    () => present(tools.get('sandbox_inspect')).execute(), () => sb.templates().warmDefaults()])) {
     await assert.rejects(read, error => error === failure)
   }
   let resolve
   const reported = new Promise(done => { resolve = done })
-  const runner = await sb.kernel({ pid: 'kernel-a', transport: { async get() { throw failure } } })
+  const runner = await sb.kernel({ pid: 'kernel-a', transport: /** @type {any} a partial fake */ ({ async get() { throw failure } }) })
     .coprocess({ onError: resolve })
   runner.start()
   assert.equal(await reported, failure)
   runner.stop()
-  const diagnostics = await tools.get('sandbox_diagnostics').execute()
+  const diagnostics = /** @type {ReturnType<typeof sb.diagnostics>} */ (await present(tools.get('sandbox_diagnostics')).execute())
   assert.equal(diagnostics.syncError, 'link lost')
   assert.equal(diagnostics.contentPublishError, 'upload refused')
   assert.equal(diagnostics.lastPrefetchError, 'bad block')
-  assert.equal(diagnostics.recentErrors.at(-1).code, 'OFFLINE')
-  assert.equal(diagnostics.recentErrors.at(-1).pid, 'kernel-a')
+  assert.equal(present(diagnostics.recentErrors.at(-1)).code, 'OFFLINE')
+  assert.equal(present(diagnostics.recentErrors.at(-1)).pid, 'kernel-a')
   app.status = {}
   app.query = async () => null
   assert.equal(sb.diagnostics().syncError, null)
@@ -410,16 +415,16 @@ test('headless agents can distinguish failed reads from absence and inspect back
 
 test('warmDefaults resolves jobs once and reports each unavailable template', async () => {
   const queries = []
-  const sb = await openSandbox({ async query(topic, input) { queries.push(input); return [] } })
+  const sb = await openSandbox(/** @type {any} a partial fake */ ({ async query(topic, input) { queries.push(input); return [] } }))
   const results = await sb.templates().warmDefaults({ programs: ['python3', 'js'] })
   assert.deepEqual(queries, [{ query: 'jobs', includeDescriptors: true }])
-  assert.deepEqual(results.map(r => [r.program, r.ok, r.code]), [
+  assert.deepEqual(results.map(r => [r.program, r.ok, /** @type {{ code?: string }} */ (r).code]), [
     ['python3', false, 'SANDBOX_NO_KERNEL_PROGRAM'], ['js', false, 'SANDBOX_NO_KERNEL_PROGRAM'],
   ])
 })
 
 test('agent writes expose the actual atomic refusal and retain their retry id', async () => {
-  const sb = await openSandbox({
+  const sb = await openSandbox(/** @type {any} a partial fake */ ({
     async submit() {
       return { accepted: false, outcomes: [
         { outcome: 'rejected', reason: 'ATOMIC_FACT_ROLLED_BACK' },
@@ -427,7 +432,7 @@ test('agent writes expose the actual atomic refusal and retain their retry id', 
       ] }
     },
     async query() { return null },
-  })
+  }))
   await assert.rejects(sb.fs.write('/work/a', 'a', { mkdirp: true, operationId: 'retry-1' }),
     (/** @type {any} */ error) => error.reason === 'vfs:path_locked' && error.operationId === 'retry-1')
 })
@@ -437,7 +442,7 @@ test('uncertain sandbox writes expose the same retry id at every stage', async (
     const ids = []
     let fail = true
     const fault = at => { if (fail && at === phase) throw Error('lost response') }
-    const sb = await openSandbox({
+    const sb = await openSandbox(/** @type {any} a partial fake */ ({
       sync() {},
       async submit(/** @type {{ operationId?: any }} */ { operationId }) {
         ids.push(operationId)
@@ -445,7 +450,7 @@ test('uncertain sandbox writes expose the same retry id at every stage', async (
         return { async materialized() { fault('materialized'); return { outcome: 'accepted' } } }
       },
       async caughtUp() { fault('caughtUp') },
-    }, { caughtUp: false })
+    }), { caughtUp: false })
     const error = await sb.fs.write('/file', 'body').catch(e => e)
     assert.equal(error.operationId, ids[0], 'a lost response retains the submitted operation id')
     assert.equal(error.phase, phase)
@@ -462,27 +467,102 @@ test('agent diagnostics keep timing opt-in, bounded and free of request bodies',
     async submit() { throw Object.assign(Error('offline'), { code: 'OFFLINE' }) },
     operations: { async get(id) { return id === 'known' ? { inspect: () => ({ operationId: id, stored: true }) } : null } },
   }
-  assert.equal((await openSandbox(app)).diagnostics().latency, undefined)
-  const sb = await openSandbox(app, { latency: true })
+  assert.equal((await openSandbox(/** @type {any} a partial fake */ (app))).diagnostics().latency, undefined)
+  const sb = await openSandbox(/** @type {any} a partial fake */ (app), { latency: true })
   const tools = new Map(sb.agentTools().map(tool => [tool.name, tool]))
-  await assert.rejects(tools.get('sandbox_write_file').execute({ path: '/private', content: 'sensitive', operationId: 'retry' }), /offline/)
+  await assert.rejects(/** @type {Promise<unknown>} */ (present(tools.get('sandbox_write_file')).execute({ path: '/private', content: 'sensitive', operationId: 'retry' })), /offline/)
   const report = sb.diagnostics()
-  assert.equal(report.recentErrors.at(-1).operationId, 'retry')
-  assert.equal(report.recentErrors.at(-1).phase, 'submit')
+  assert.ok(report.latency)
+  assert.equal(present(report.recentErrors.at(-1)).operationId, 'retry')
+  assert.equal(present(report.recentErrors.at(-1)).phase, 'submit')
   assert.equal(report.latency['fs.write'].failures, 1)
   assert.ok(report.latency['fs.write'].totalMs >= 0)
   assert.equal(JSON.stringify(report.latency).includes('sensitive'), false)
   report.latency['fs.write'].calls = 77
-  assert.equal(sb.diagnostics().latency['fs.write'].calls, 1)
-  assert.deepEqual(await tools.get('sandbox_operation').execute({ operationId: 'known' }), { operationId: 'known', stored: true })
+  assert.equal(present(sb.diagnostics().latency)['fs.write'].calls, 1)
+  assert.deepEqual(await present(tools.get('sandbox_operation')).execute({ operationId: 'known' }), { operationId: 'known', stored: true })
   assert.equal(await sb.operation('missing'), null)
 })
 
 test('one transport disconnect keeps concurrent operation IDs separate', async () => {
   const failure = Object.assign(Error('disconnected'), { code: 'OFFLINE' })
-  const sb = await openSandbox({ sync() {}, async submit() { throw failure } })
+  const sb = await openSandbox(/** @type {any} a partial fake */ ({ sync() {}, async submit() { throw failure } }))
   const failures = await Promise.all(['one', 'two'].map(operationId =>
     sb.fs.write('/file', 'body', { operationId }).catch(error => error)))
   assert.deepEqual(failures.map(error => [error.operationId, error.phase, error.code]),
     [['one', 'submit', 'OFFLINE'], ['two', 'submit', 'OFFLINE']])
+})
+
+test('exec reports the paths a run wrote and the fuel it used; a simulated or refused run wrote nothing', async () => {
+  const { app } = await createOsTestSession()
+  await createOs(app, { name: 'dev', packages: {} })
+  const sb = await openSandbox(app, { name: 'dev' })
+
+  const written = await sb.exec('echo hi > /mnt/a.txt')
+  assert.deepEqual(written.wrote, ['/a.txt'])
+  const inFork = await (await sb.fork()).exec('echo hi > /mnt/b.txt')
+  assert.deepEqual(inFork.wrote, ['/b.txt'], 'a fork reports its writes too')
+  const simulated = await sb.exec('echo z > /mnt/z.txt', { ephemeral: 'always' })
+  assert.deepEqual(simulated.wrote, [], 'nothing was stored')
+  assert.equal(await sb.fs.exists('/z.txt'), false)
+
+  const spent = await sb.exec('seq 1 3000 | wc -l')
+  assert.ok(spent.usage)
+  assert.ok(spent.telemetry.fuelUsed)
+  assert.ok(spent.telemetry.fuelUsed > 0)
+  assert.equal(spent.telemetry.fuelUsed, spent.usage.wasmOps)
+  assert.equal('bytesWritten' in spent.telemetry, false, 'no run record counts bytes')
+  // maxFuel bounds the same count: a run given less than it used is refused
+  const maxFuel = Math.floor(spent.telemetry.fuelUsed / 2)
+  const refused = await sb.exec('seq 1 3000 | wc -l', { maxFuel })
+  assert.equal(refused.code, 'os:wasi:fuel_exhausted')
+  assert.equal(refused.telemetry.fuelLimit, maxFuel)
+  assert.equal(refused.wrote, null)
+})
+
+test('kernel state says when another owner\'s device must release the HTTP request a cell waits for', async () => {
+  const { app } = await createOsTestSession()
+  await createOs(app, { name: 'dev', packages: {} })
+  const sb = await openSandbox(app, { name: 'dev' })
+  const waiting = ownerKey => sb.kernel({ pid: 'kernel-a', transport: {
+    async get() { return { pid: 'kernel-a', status: 'waiting', waitReason: 'http:1', ownerKey, step: 1 } },
+    async apply() { return {} },
+  } })
+  assert.equal(present((await waiting('f'.repeat(64)).state())).waitingForOtherOwner, true)
+  assert.equal(present((await waiting(app.publicKeyHex).state())).waitingForOtherOwner, false, 'this device releases its own')
+})
+
+// Reads its standard input until it ends.
+function stdinGuest() {
+  const module = binaryen.parseText(`(module
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (func (export "_start")
+      (loop $next
+        (i32.store (i32.const 16) (i32.const 64))
+        (i32.store (i32.const 20) (i32.const 64))
+        (drop (call $read (i32.const 0) (i32.const 16) (i32.const 1) (i32.const 24)))
+        (br_if $next (i32.load (i32.const 24))))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  return bytes
+}
+
+test('a forked sandbox warms a process template and forks from it, and the parent has neither', async () => {
+  const { app } = await createOsTestSession()
+  await createOs(app, { name: 'dev', packages: {} })
+  const { programs } = await bindProcTree(app, { programs: [{ name: 'repl', wasmBytes: stdinGuest(), maxMemoryBytes: 65536 }], maxMemoryBytes: 65536 })
+  const fork = await (await openSandbox(app, { name: 'dev' })).fork()
+  const templates = fork.templates()
+  const overrides = { descriptorRef: programs.repl.descriptorRef }
+  const warm = await templates.warm('repl', overrides)
+  assert.equal(warm.reused, false)
+  const child = await templates.forkOrSpawn('repl', { ...overrides, childPid: 'repl-1', policy: 'always' })
+  assert.ok(child.proc)
+  assert.equal(child.forkedFromTemplate, true)
+  assert.equal(child.proc.status, 'waiting')
+  for (const pid of [warm.pid, 'repl-1']) assert.equal(await app.query('procs', { query: 'get', arguments: { pid } }), null)
+  // A refused write on a fork says why, as on a session.
+  await assert.rejects(templates.forkOrSpawn('repl', { ...overrides, childPid: 'repl-1', policy: 'always' }), { code: 'template:refused' })
+  await fork.discard()
 })

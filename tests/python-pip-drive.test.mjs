@@ -14,6 +14,7 @@
 // resident processes (DX24w), which IPython and pip need.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { present } from './present.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { decodeTreeNode, parseCasRef } from '@chronolog/records'
@@ -96,10 +97,12 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   // Nearest refusal: before the install, numpy is nowhere on the path.
   const notebook = kernel(g.app, 'nb-1')
   const before = await notebook.execute({ cell: 'c0', source: 'import numpy' })
+  assert.ok(before.reply)
   assert.equal(before.reply.status, 'error', text(before.reply))
   assert.match(text(before.reply), /ModuleNotFoundError[^\n]*numpy/u)
 
   const pip = await notebook.execute({ named: before.kernel, cell: 'c1', source: '%pip install numpy' })
+  assert.ok(pip.reply)
   assert.equal(pip.reply.status, 'ok', text(pip.reply))
   assert.match(text(pip.reply), /Successfully installed [^\n]*\bnumpy-2\.5\.4\b/u)
   assert.match(text(pip.reply), /Successfully installed [^\n]*\bscipy[-_]openblas32-0\.3\.33\b/u)
@@ -108,6 +111,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.match(text(pip.reply), /Linking scipy_openblas32-0\.3\.33-[^ ]+\.whl from the image \(\d+ files\)/u)
   const source = 'import numpy, sys\nprint(numpy.__file__, "scipy_openblas32._openblas" in sys.modules)\nfloat(numpy.ones(64) @ numpy.arange(64.0))'
   const imported = await notebook.execute({ named: pip.kernel, cell: 'c2', source })
+  assert.ok(imported.reply)
   assert.equal(imported.reply.status, 'ok', text(imported.reply))
   assert.equal(text(imported.reply), `${SITE}/numpy/__init__.py True\n2016.0`)
 
@@ -118,7 +122,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.ok((await names(g.app, `${site}/scipy_openblas32`)).includes('_openblas.cpython-313-wasm32-wasi.so'))
   // A freshly compiled file would have its own pages instead of the wheel's blob reference.
   const cache = 'numpy/__pycache__'
-  const shipped = Object.entries(wheelFiles).filter(([path]) => /^numpy-[^/]+\.whl\/numpy\/__pycache__\/[^/]+\.pyc$/u.test(path))
+  const shipped = Object.entries(present(wheelFiles)).filter(([path]) => /^numpy-[^/]+\.whl\/numpy\/__pycache__\/[^/]+\.pyc$/u.test(path))
   assert.equal(shipped.length, 14)
   assert.deepEqual((await names(g.app, `${site}/${cache}`)).sort(), shipped.map(([path]) => path.split('/').at(-1)).sort())
   for (const [member, ref] of shipped) {
@@ -135,6 +139,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.equal((await other.query('procs', { query: 'get', arguments: { pid: imported.kernel.pid } })).stateRoot,
     (await g.proc(imported.kernel.pid)).stateRoot)
   const second = await kernel(other, 'nb-2').execute({ cell: 'c3', source })
+  assert.ok(second.reply)
   assert.equal(second.reply.status, 'ok', text(second.reply))
   assert.equal(text(second.reply), `${SITE}/numpy/__init__.py True\n2016.0`)
 
@@ -145,6 +150,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   t.after(() => reopened.close())
   await reopened.caughtUp()
   const third = await kernel(reopened, 'nb-3').execute({ cell: 'c4', source })
+  assert.ok(third.reply)
   assert.equal(third.reply.status, 'ok', text(third.reply))
   assert.equal(text(third.reply), `${SITE}/numpy/__init__.py True\n2016.0`)
   await g.app.sync()

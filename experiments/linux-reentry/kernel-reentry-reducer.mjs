@@ -17,7 +17,9 @@ const { values } = parseArgs({ options: {
   work: { type: 'string' }, binaryen: { type: 'string' }, compiler: { type: 'string' },
   chronolog: { type: 'string' }, fixture: { type: 'string' }, checkpoint: { type: 'string' },
 } })
-assert.ok(['signal', 'exec'].includes(values.fixture))
+assert.ok(values.fixture && ['signal', 'exec'].includes(values.fixture))
+assert.ok(values.work && values.binaryen && values.compiler && values.chronolog && values.checkpoint,
+  '--work, --binaryen, --compiler, --chronolog and --checkpoint are required')
 const exec = values.fixture === 'exec', name = values.fixture + '-reentry'
 const label = exec ? 'installedImage' : 'nestedSignals'
 const work = resolve(values.work), compiler = resolve(values.chronolog)

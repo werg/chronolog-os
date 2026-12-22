@@ -55,10 +55,10 @@ test('budgets made from a run pass on it and fail on the nearest regression', ()
 
   // A group that was not selected is skipped; a metric missing from a run that was selected is not
   const partial = run()
-  delete partial['riscv-loop-jit']
-  delete partial['riscv-loop-machine-exit-jit']
-  delete partial['riscv-loop-machine-jit']
-  delete partial['shell-echo'].usage
+  Reflect.deleteProperty(partial, 'riscv-loop-jit')
+  Reflect.deleteProperty(partial, 'riscv-loop-machine-exit-jit')
+  Reflect.deleteProperty(partial, 'riscv-loop-machine-jit')
+  Reflect.deleteProperty(partial['shell-echo'], 'usage')
   assert.deepEqual(checkBudgets(budgets, partial), ['shell-echo.usage.wasmOps: missing (budget {"max":49707})'])
 
   // A result with no budget is no evidence: it fails rather than passing unchecked

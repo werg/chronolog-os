@@ -54,7 +54,7 @@ export async function runRiscv({ native = true } = {}) {
   const invoke = jet.invoke
   jet.invoke = (...args) => {
     opens++
-    const outcome = invoke(...args)
+    const outcome = /** @type {any} synchronous here */ (invoke(...args))
     const close = outcome.value.close
     let closed = false
     outcome.value.close = () => {
@@ -133,7 +133,7 @@ export async function holdWasiSlots(/** @type {{ sab?: any, hold?: any, onHeld?:
   const { hash, options } = await helloSetup()
   const [wasmtime] = registerJets(new k.JetRegistry(), { programHashes: [hash] })
   let instantiate
-  void wasmtime.invoke({ runWithEngine: inst => { instantiate = inst; return Promise.resolve(null) } })
+  void wasmtime.invoke({ runWithEngine: inst => { instantiate = inst; return Promise.resolve(/** @type {any} never read: only the instantiate function is wanted */ (null)) } })
   const flag = new Int32Array(sab)
   let held = 0
   const start = (bytes, imports, engineHash) => {

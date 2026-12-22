@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { gzipSync, zstdCompressSync } from 'node:zlib'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { installClangImage, readTar, unpackClangImage } from '../scripts/fetch-clang-image.mjs'
 import { preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
 import { checkClangImage } from '../scripts/check-wasm-os-package.mjs'
@@ -96,7 +96,7 @@ test('the CLI takes a local archive with its sha256; an override without --sha25
 })
 
 test('nearest refusals: a wrong archive sha256, one file that differs, an extra or a missing file, a link; the output is left as it was', () => {
-  const refuses = (archive, code, sha = sha256(archive)) => assert.throws(() => unpackClangImage(archive, { index: INDEX, sha256: sha }), { message: code },
+  const refuses = (archive, code, /** @type {string | null} */ sha = sha256(archive)) => assert.throws(() => unpackClangImage(archive, { index: INDEX, sha256: sha }), { message: code },
     `refused as ${code}`)
   refuses(ARCHIVE, 'CLANG_IMAGE_ARCHIVE_DIGEST_MISMATCH', 'f'.repeat(64))
   refuses(ARCHIVE, 'CLANG_IMAGE_ARCHIVE_UNPINNED', null)

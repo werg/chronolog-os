@@ -61,7 +61,7 @@ if (values.help) {
   })
   console.log(`Built ${built.map(entry => entry.id).join(', ') || 'nothing'}.`)
   if (failed.length) {
-    console.error(`${failed.length} problem(s):\n` + failed.map(({ id, error }) => `  ${id}: ${error.message}`).join('\n'))
+    console.error(`${failed.length} problem(s):\n` + failed.map(({ id, error }) => `  ${id}: ${/** @type {Error} */ (error).message}`).join('\n'))
     process.exitCode = 1
   } else {
     console.log(`Review and commit in ${here(tendriller)}: git add docs/tutorial/templates/desktop docs/tutorial/templates/desktop-assets`)

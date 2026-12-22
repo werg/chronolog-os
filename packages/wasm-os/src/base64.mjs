@@ -3,7 +3,11 @@
 //! Uint8Array base64 where it has one, Node's native encoder where present (much faster than the
 //! fallback), and btoa/atob elsewhere; every path gives the same text for the same bytes.
 
-/** Standard base64 (with padding) of `bytes`, a Uint8Array. */
+/**
+ * Standard base64 (with padding) of `bytes`.
+ * @param {Uint8Array & { toBase64?(): string }} bytes
+ * @returns {string}
+ */
 export function bytesToBase64(bytes) {
   if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
   const NodeBuffer = globalThis.Buffer
@@ -13,7 +17,11 @@ export function bytesToBase64(bytes) {
   return globalThis.btoa(text)
 }
 
-/** The bytes of standard base64 `text`. */
+/**
+ * The bytes of standard base64 `text`.
+ * @param {string} text
+ * @returns {Uint8Array<ArrayBuffer>}
+ */
 export function base64ToBytes(text) {
   if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(text)
   const NodeBuffer = globalThis.Buffer

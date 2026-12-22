@@ -12,6 +12,7 @@ import { rewriteStorePaths, sortExecutables, wasmSections } from '../packages/ni
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 import { wasmEhGuest } from './wasm-eh-fixture.mjs'
 import { ownedTempDir, tempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const facts = JSON.parse(readFileSync(new URL('./nix-autoport-fixtures/check-facts.json', import.meta.url), 'utf8')).attrs
 const verdictOf = (attr, extra = {}) => classify({ attr, ...facts[attr], ...extra })
@@ -44,21 +45,21 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   assert.deepEqual(kinds(lua.targets.wasi.needs), ['exceptions'], 'setjmp/longjmp needs the wasm-eh-v1 profile')
   const withPosix = verdictOf('lua5_4', { posix: true })
   assert.deepEqual(withPosix.targets.wasi, lua.targets.wasi, 'the plain WASI target is predicted without the POSIX layer')
-  const posix = withPosix.targets['wasi-posix']
+  const posix = present(withPosix.targets['wasi-posix'])
   assert.deepEqual(kinds(posix.needs).sort(), ['exceptions', 'posix-processes', 'posix-termios'],
     'a linked POSIX layer turns terminals and processes into needs; setjmp still needs wasm-eh-v1')
   assert.deepEqual(posix.blockers, [])
   assert.equal(withPosix.verdict, 'wasi-posix')
   const { hits } = facts.lua5_4.scan
   const noSetjmp = verdictOf('lua5_4', { posix: true, scan: { ...facts.lua5_4.scan, hits: { ...hits, setjmp: { count: 0, files: [] } } } })
-  assert.deepEqual(kinds(noSetjmp.targets['wasi-posix'].needs).sort(), ['posix-processes', 'posix-termios'], 'only setjmp asks for exceptions')
+  assert.deepEqual(kinds(present(noSetjmp.targets['wasi-posix']).needs).sort(), ['posix-processes', 'posix-termios'], 'only setjmp asks for exceptions')
   assert.equal(verdictOf('nano', { posix: true }).verdict, 'rv64-static', 'threads still block with the POSIX layer')
   assert.equal(verdictOf('lua5_4').targets['wasi-posix'], undefined, 'no POSIX target without the library')
 
   assert.equal(verdictOf('figlet').verdict, 'wasi-A', 'ioctl window-size code behind #ifdef is not a terminal dependency')
   assert.equal(verdictOf('sqlite').verdict, 'rv64-static', 'the sqlite shell calls system()')
 
-  const unevaluated = classify({ attr: 'nope', wasi: { error: 'attribute missing' }, rv64: { error: 'attribute missing' } })
+  const unevaluated = classify({ attr: 'nope', wasi: /** @type {any} an unevaluated target */ ({ error: 'attribute missing' }), rv64: /** @type {any} */ ({ error: 'attribute missing' }) })
   assert.equal(unevaluated.verdict, 'no')
   assert.equal(classify({ attr: 'x', wasi: { ...facts.hello.wasi, broken: true }, rv64: { ...facts.hello.rv64, available: false }, scan: facts.hello.scan }).verdict,
     'no', 'broken and platform-excluded packages convert to nothing')
@@ -166,7 +167,7 @@ test('validation admits a Preview 1 command and either exception form under its 
   assert.equal(check({ eh: wasmEhGuest() }).binaries[0].errors[0], 'BIN_EXCEPTIONS_MISMATCH', 'the profile a module needs must be recorded')
   const script = check({ good: MODULES.good, helper: Buffer.from('#!/bin/sh\necho hi\n') })
   assert.equal(script.ok, false, 'a script in bin/ fails validation')
-  assert.deepEqual(script.binaries.find(b => b.name === 'helper').errors, ['BIN_SCRIPT'], 'a script in bin/ is reported as a script')
+  assert.deepEqual(present(script.binaries.find(b => b.name === 'helper')).errors, ['BIN_SCRIPT'], 'a script in bin/ is reported as a script')
   const tampered = outputDir({ good: MODULES.good })
   t.after(() => rmSync(tampered, { recursive: true, force: true }))
   writeFileSync(join(tampered, 'bin', 'good'), MODULES.simd)

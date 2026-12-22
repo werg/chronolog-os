@@ -6,6 +6,7 @@ import { casRef, computeCasHash, ContentAddressedStore, MemoryBytesStore, parseC
 import {
   captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot,
 } from './wizer-snapshot-fixture.mjs'
+import { present } from './present.mjs'
 
 function compile(wat) {
   const mod = binaryen.parseText(wat)
@@ -47,7 +48,7 @@ function coldRoot(memory) {
       const page = bytes.subarray(i, i + 4096)
       pages.push(page.some(Boolean) ? computeCasHash(page) : null)
     }
-    groups.push(computeCasHash(encode(pages), pages.filter(Boolean)))
+    groups.push(computeCasHash(encode(pages), /** @type {string[]} */ (pages.filter(Boolean))))
   }
   return computeCasHash(encode({ pageCount: bytes.length / 4096, groups }), groups)
 }
@@ -94,12 +95,12 @@ test('warm admission rejects corrupted leaves and mismatched code before entry',
   const options = { imports: host(output), compiledModule: compileWarmWasiModule(wasmBytes) }
   const cas = open(store)
   const corrupt = { async get(hash) {
-    const node = await cas.get(hash)
+    const node = present(await cas.get(hash))
     if (node.bytes.length === 4096) node.bytes[0] ^= 1
     return node
   } }
   await assert.rejects(runWarmWasiSnapshot(corrupt, snapshotRef, options), /WIZER_PAGE_DIGEST/, 'corrupted page must not execute')
-  const node = await cas.get(parseCasRef(snapshotRef))
+  const node = present(await cas.get(parseCasRef(snapshotRef)))
   const manifest = JSON.parse(Buffer.from(node.bytes).toString())
   assert.equal(manifest.format, 'chronolog-wizer-snapshot/v1')
   const forged = casRef(await cas.put(encode({ ...manifest, wasmHash: '0'.repeat(64) }), node.links))

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export async function automaticUserConfiguration(prepared, work, execution, {
-  bootTaskAddress = 403520, guestSliceFuel = 64, panicOnWarn = false,
+  bootTaskAddress = /** @type {number | null} null: the guest reports it */ (403520), guestSliceFuel = 64, panicOnWarn = false,
 } = {}) {
   const original = new WebAssembly.Module(prepared.sourceKernel)
   const custom = name => {

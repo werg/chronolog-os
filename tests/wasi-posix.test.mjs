@@ -16,6 +16,7 @@ import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../p
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const artifacts = new URL('../packages/wasi-posix/artifacts/', import.meta.url)
 const sums = Object.fromEntries(readFileSync(new URL('SHA256SUMS', artifacts), 'utf8').trim().split('\n')
@@ -78,7 +79,7 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   const run = await batch()
   for (const [name, stdout] of Object.entries(expected)) {
     const output = await run(name)
-    if (stdout instanceof RegExp) assert.match(output.stdout, stdout, name)
+    if (stdout instanceof RegExp) assert.match(present(output.stdout, `${name} has no stdout`), stdout, name)
     else assert.equal(output.stdout, stdout, name)
     assert.equal(output.exitCode, name === 'signals' ? 128 + 15 : 0, `${name} exit status`)
   }
@@ -139,22 +140,22 @@ async function terminalLog(t) {
   return { app, descriptors, open }
 }
 
-const halt = quantumFuel => ({ mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel })
-const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
+const halt = (/** @type {number} */ quantumFuel) => /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcHalt} */ ({ mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel })
+const permissions = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcPermissions} */ ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' })
 
 /** Run the tty-test session; every step continues until the process waits for input or exits. */
 async function ttySession(app, descriptorRef, pid, quantumFuel) {
-  let proc = await spawnProc(app, { pid, descriptorRef, tty: { cols: 80, rows: 24 }, halt: halt(quantumFuel), permissions })
+  let proc = present(await spawnProc(app, { pid, descriptorRef, tty: { cols: 80, rows: 24 }, halt: halt(quantumFuel), permissions }))
   const settle = async () => {
-    while (proc.status === 'yielded') proc = await stepProc(app, { pid, proc })
+    while (proc.status === 'yielded') proc = present(await stepProc(app, { pid, proc }))
     return proc
   }
-  const seen = [{ status: (await settle()).status, wait: proc.waitReason, tty: proc.tty }]
+  const seen = [{ status: present((await settle())).status, wait: proc.waitReason, tty: proc.tty }]
   for (const [kind, data] of [['stdin', 'ab\x7fc\r'], ['stdin', '\x03'], ['stdin', 'x'], ['resize'], ['stdin', '\x03'],
     ['stdin', 'q'], ['stdin', 'bye\r']]) {
-    if (kind === 'resize') proc = await resizeProc(app, { pid, cols: 100, rows: 30, step: true })
-    else proc = await deliverToProc(app, { pid, kind, data, step: true })
-    seen.push({ status: (await settle()).status, wait: proc.waitReason, tty: proc.tty })
+    if (kind === 'resize') proc = present(await resizeProc(app, { pid, cols: 100, rows: 30, step: true }))
+    else proc = present(await deliverToProc(app, { pid, kind, data, step: true }))
+    seen.push({ status: present((await settle())).status, wait: proc.waitReason, tty: proc.tty })
   }
   return { proc, seen }
 }
@@ -169,6 +170,7 @@ const ttyTranscript = [
 test('termios modes change what the terminal delivers; size, SIGWINCH and SIGINT reach the program', { timeout: 300_000 }, async t => {
   const { app, descriptors, open } = await terminalLog(t)
   const retained = await ttySession(app, descriptors.tty, 'tty-retained', 50_000_000)
+  assert.ok(retained.proc)
   assert.equal(retained.proc.status, 'exited')
   assert.equal(retained.proc.exitCode, 0)
   assert.equal(retained.proc.stdout, ttyTranscript)
@@ -178,6 +180,7 @@ test('termios modes change what the terminal delivers; size, SIGWINCH and SIGINT
   ])
   // Restored: quanta so small that every few thousand instructions resume from a checkpoint.
   const restored = await ttySession(app, descriptors.tty, 'tty-restored', Math.max(1000, Math.floor(Number(retained.proc.fuelUsed) / 40)))
+  assert.ok(restored.proc)
   assert.equal(restored.proc.stdout, retained.proc.stdout)
   assert.equal(restored.proc.exitCode, retained.proc.exitCode)
   assert.equal(restored.proc.fuelUsed, retained.proc.fuelUsed, 'same work across checkpoint restores')
@@ -193,9 +196,9 @@ test('termios modes change what the terminal delivers; size, SIGWINCH and SIGINT
 
 test('SIGTERM from proc-tree ends a program waiting in cooked mode with status 143', { timeout: 300_000 }, async t => {
   const { app, descriptors } = await terminalLog(t)
-  let proc = await spawnProc(app, { pid: 'term', descriptorRef: descriptors.tty, tty: { cols: 80, rows: 24 }, halt: halt(50_000_000), permissions })
+  let proc = present(await spawnProc(app, { pid: 'term', descriptorRef: descriptors.tty, tty: { cols: 80, rows: 24 }, halt: halt(50_000_000), permissions }))
   assert.equal(proc.waitReason, 'stdin')
-  proc = await signalProc(app, { pid: 'term', signal: 'SIGTERM', step: true })
+  proc = present(await signalProc(app, { pid: 'term', signal: 'SIGTERM', step: true }))
   assert.equal(proc.status, 'exited')
   assert.equal(proc.exitCode, 143)
 })
@@ -203,19 +206,19 @@ test('SIGTERM from proc-tree ends a program waiting in cooked mode with status 1
 test('an ncurses program renders, decodes keys and redraws on resize in the proc-tree terminal', { timeout: 300_000 }, async t => {
   const { app, descriptors } = await terminalLog(t)
   const pid = 'curses'
-  let proc = await spawnProc(app, { pid, descriptorRef: descriptors.curses, tty: { cols: 80, rows: 24, raw: true }, halt: halt(50_000_000), permissions })
+  let proc = present(await spawnProc(app, { pid, descriptorRef: descriptors.curses, tty: { cols: 80, rows: 24, raw: true }, halt: halt(50_000_000), permissions }))
   assert.equal(proc.waitReason, 'stdin')
   assert.match(proc.stdout, /\x1b\[\?1049h/u, 'alternate screen')
   assert.match(proc.stdout, /chronolog curses/u)
   assert.match(proc.stdout, /size 80x24/u)
-  proc = await deliverToProc(app, { pid, kind: 'stdin', data: 'a', step: true })
+  proc = present(await deliverToProc(app, { pid, kind: 'stdin', data: 'a', step: true }))
   assert.equal(proc.stdoutDelta, '\x1b[4;3Hkey a (1)\x1b[23;10H')
-  proc = await deliverToProc(app, { pid, kind: 'stdin', data: '\x1bOA', step: true })
+  proc = present(await deliverToProc(app, { pid, kind: 'stdin', data: '\x1bOA', step: true }))
   assert.equal(proc.stdoutDelta, '\x1b[4;7HKEY_UP (2)\x1b[23;10H')
-  proc = await resizeProc(app, { pid, cols: 60, rows: 12, step: true })
+  proc = present(await resizeProc(app, { pid, cols: 60, rows: 12, step: true }))
   assert.match(proc.stdoutDelta, /size 60x12/u)
   assert.match(proc.stdoutDelta, /KEY_RESIZE \(3\)/u)
-  proc = await deliverToProc(app, { pid, kind: 'stdin', data: 'q', step: true })
+  proc = present(await deliverToProc(app, { pid, kind: 'stdin', data: 'q', step: true }))
   assert.equal(proc.status, 'exited')
   assert.match(proc.stdoutDelta, /\x1b\[\?1049l/u, 'leaves the alternate screen')
   assert.match(proc.stdoutDelta, /curses done after 3 keys\n$/u, "endwin restores the raw mode it was spawned in")

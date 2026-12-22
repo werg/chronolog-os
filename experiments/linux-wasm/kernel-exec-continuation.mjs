@@ -286,7 +286,7 @@ try {
   await publishObservation(output, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')
 } catch (error) {
-  process.stderr.write(String(error?.stack ?? error) + '\n')
+  process.stderr.write(String(/** @type {Partial<Error> | undefined} */ (error)?.stack ?? error) + '\n')
   if (machine) {
     try { process.stderr.write(stringifyUserProbe(machine.summary().traceTail, 2) + '\n') } catch { /* Keep original error. */ }
   }

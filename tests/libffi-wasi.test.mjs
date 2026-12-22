@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } from '@chronolog/peer-session/kernel'
 import { ownedTempDir } from './temp-dir.mjs'
+import { present } from './present.mjs'
 
 const root = new URL('..', import.meta.url).pathname
 const fixtures = new URL('./fixtures/ffi-test/', import.meta.url)
@@ -89,7 +90,7 @@ test('the thunk table is sorted by signature, one thunk each, with the signature
   const generated = spawnSync('python3', ['-I', join(source, 'gen-dispatch.py')], { encoding: 'utf8', maxBuffer: 16 << 20 })
   assert.equal(generated.status, 0, generated.stderr)
   const keys = [...generated.stdout.matchAll(/^ {2}\{0x([0-9a-f]+)ull, t_\1\},$/gmu)].map(m => BigInt('0x' + m[1]))
-  assert.equal(keys.length, Number(/ffi_wasm_thunk_count = (\d+);/u.exec(generated.stdout)[1]))
+  assert.equal(keys.length, Number(present(/ffi_wasm_thunk_count = (\d+);/u.exec(generated.stdout))[1]))
   for (let i = 1; i < keys.length; i++) assert.ok(keys[i - 1] < keys[i], `sorted at ${i}`)
   // ffi_wasm.h's layout: the result in bits 0-2, the count in 3-7, each parameter's type minus one from bit 8.
   const key = (result, params) => params.reduce((k, t, i) => k | (BigInt(t - 1) << BigInt(8 + 2 * i)), BigInt(result) | (BigInt(params.length) << 3n))

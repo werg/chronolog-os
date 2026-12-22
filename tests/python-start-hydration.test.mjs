@@ -18,6 +18,7 @@ import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { applyEnv, importLibraryTreeToCas, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { createOsTestSession } from './helpers.mjs'
 import { PYTHON_IMAGE_INDEX, pythonImageMissing, pythonJobMissing } from './job-helpers.mjs'
+import { present } from './present.mjs'
 
 // Every tree a device loads, by root, while `hydrated` is on: hydrated whole, or read node by node from its
 // root. Each vendored package, and each of its entry points, may carry its own copy of the store class: the
@@ -85,11 +86,14 @@ const ofPython = touched => touched.filter(load => load.packages.includes('pytho
 
 test('a Python job starts on the image\'s python3 and the library its lock names, and touches no other package', gate, async t => {
   const { app, names } = await imageOs(t)
-  const config = app.session.authority.latest().registers.bindings.get('os/dev').config
-  await bindProcTree(app, { descriptors: jobDescriptors(config) })
+  const config = present(present(app.session.authority).latest().registers.bindings.get('os/dev')).config
+  await bindProcTree(app, { descriptors: jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (config)) })
   // A library the environment mounts, at /pkg/demo/lib, named by its lock
   const demo = await importLibraryTreeToCas(app.cas, { name: 'demo', files: { 'demo.py': 'ANSWER = 42\n' } })
   const lock = await lockEnv({ format: 'chronolog-env/v1', packages: { demo: demo.ref } }, { cas: app.cas })
+  assert.ok(lock.policy)
+  assert.ok(lock.policy)
+  assert.ok(lock.policy.env)
   assert.equal(lock.policy.env.CHRONOLOG_PYTHON_LIBDIRS, '/pkg/demo/lib')
   await applyEnv(app, { lock })
 
@@ -105,7 +109,7 @@ test('a Python job starts on the image\'s python3 and the library its lock names
       const updates = [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid: 'py', fence } } }]
       const operationId = 'wake.' + createHash('sha256').update(JSON.stringify(['py', fence, p.stateRoot ?? null])).digest('hex')
       const done = await (await app.submit({ operationId, attest: true, updates })).materialized()
-      assert.equal(done.outcome, 'accepted', done.rejectionCode)
+      assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
       await app.sync()
       p = await proc('py')
     }

@@ -6,6 +6,7 @@ import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '
 import { putNativeCheckpoint, readNativeCheckpoint, readNativeCheckpointWithStats,
   NATIVE_CHECKPOINT_PAGE_BYTES } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
 import { nativeSnapshotFixture } from './native-snapshot-fixture.mjs'
+import { present } from './present.mjs'
 
 const PAGE = NATIVE_CHECKPOINT_PAGE_BYTES
 const encoder = new TextEncoder(), decoder = new TextDecoder()
@@ -72,7 +73,7 @@ test('larger positive images reuse identical pages while retaining every ordered
   assert.equal(new Set(guest.pages.slice(1)).size, 1, 'equal zero pages share content without losing their offsets')
   const layout = await metadata(cas, root.layoutRef)
   assert.ok(layout.bytes % PAGE > 0)
-  const tail = await cas.get(parseCasRef(layout.pages.at(-1)), 'public')
+  const tail = present(await cas.get(parseCasRef(layout.pages.at(-1)), 'public'))
   assert.equal(tail.bytes.length, layout.bytes % PAGE)
   const reachable = await cas.reachable([parseCasRef(saved.ref)])
   for (const reference of [root.layoutRef, ...root.regions.map(region => region.ref), ...guest.pages, ...layout.pages]) {
@@ -197,7 +198,7 @@ test('strict root, descriptor, path and aggregate bounds are checked before imag
   const pretty = casRef(await cas.put(encoder.encode(JSON.stringify(root, null, 2)), manifestLinks(root).map(parseCasRef), 'public'))
   await assert.rejects(readNativeCheckpoint(cas, pretty, env.admission), /canonical-metadata/u)
   const privateCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const original = await cas.get(parseCasRef(saved.ref), 'public')
+  const original = present(await cas.get(parseCasRef(saved.ref), 'public'))
   await privateCas.put(original.bytes, original.links, 'private')
   await assert.rejects(readNativeCheckpoint(privateCas, saved.ref, env.admission), CasMissingNodeError)
 })
@@ -214,14 +215,13 @@ test('admission precedes persistence and receiving policy is captured before asy
   await assert.rejects(putNativeCheckpoint(counted, stringifyUserProbe(malformed), env.admission), /task-depth/u)
   assert.equal(writes, 0)
   const saved = await putNativeCheckpoint(cas, env.snapshot, env.admission)
-  /** @type {(value?: any) => void} */
-  let release
-  const barrier = new Promise(resolve => { release = resolve })
+  /** @type {PromiseWithResolvers<unknown>} */
+  const { promise: barrier, resolve: release } = Promise.withResolvers()
   const delayed = { get: async (/** @type {Parameters<typeof cas.get>} */ ...args) => { await barrier; return cas.get(...args) } }
   const options = { ...env.admission, limits: { maximumMetadataBytes: 16 * 1024 * 1024 } }
   const pending = readNativeCheckpoint(delayed, saved.ref, options)
   options.binding = '0'.repeat(64); options.limits.maximumMetadataBytes = 1
-  release()
+  release(undefined)
   assert.equal(await pending, env.snapshot)
 })
 

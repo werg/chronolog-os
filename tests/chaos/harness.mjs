@@ -15,6 +15,7 @@
 
 import { LOG_SERVICE_METHODS, LogApplicationSession } from '@chronolog/peer-session'
 import { rangeBytes } from '../../packages/wasm-os/src/bytes.mjs'
+import { present } from '../present.mjs'
 
 export function mulberry32(seed) {
   let a = seed >>> 0
@@ -170,10 +171,10 @@ export class ChaosPeer {
 
   /** Kill -9: fence the running session off its store and network, then reopen from the bytes. */
   async crashAndRestart() {
-    this.fence.dead = true
+    present(this.fence).dead = true
     this.link.fenced = true
     this.crashes++
-    const dead = this.app
+    const dead = present(this.app)
     this.app = null
     void dead.close().catch(() => {})
     await this.open()
@@ -181,7 +182,7 @@ export class ChaosPeer {
 
   setOffline(offline) {
     this.offline = offline
-    this.app.setOnline(!offline)
+    present(this.app).setOnline(!offline)
   }
 
   setPartitioned(partitioned) {
@@ -190,7 +191,7 @@ export class ChaosPeer {
 
   async trySync() {
     try {
-      await this.app.sync()
+      await present(this.app).sync()
       return true
     } catch (err) {
       if (!isChaos(err)) throw err

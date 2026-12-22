@@ -43,6 +43,7 @@ import {
   publishRegistryPackage,
 } from '../packages/wasm-os/src/registry.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 function wasmFromWat(wat) {
   const m = binaryen.parseText(wat)
@@ -183,13 +184,13 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     })
     assert.equal(sqlInit.result?.exitCode, 0, sqlInit.result?.stderr)
 
-    const booted = await spawnProc(app, {
+    const booted = present(await spawnProc(app, {
       topic: 'procs',
       domain: 'os',
       pid: 'daemon',
       lifecycle: 'resident',
       halt: { mode: 'quantum', fuelPolicy: 'lifetime', maxFuel: 100_000, quantumFuel: 10_000 },
-    })
+    }))
     assert.equal(booted.status, 'waiting')
     assert.equal(booted.stdout, 'boot\n')
 
@@ -275,19 +276,19 @@ test('Unlock 2: sleep-at-zero-cost resident WASI+Asyncify daemon driven by creat
     const daemonWasm = wasmFromWat(RESIDENT_DAEMON_WAT)
     await bindProcTree(app, { topic: 'procs', domain: 'os', wasmBytes: daemonWasm, maxMemoryBytes: 256 * 1024, maxFuel: 100_000 })
 
-    const d1 = await spawnProc(app, {
+    const d1 = present(await spawnProc(app, {
       topic: 'procs',
       domain: 'os',
       pid: 'agent-1',
       lifecycle: 'resident',
       halt: { mode: 'quantum', fuelPolicy: 'lifetime', maxFuel: 100_000, quantumFuel: 10_000 },
       attest: true,
-    })
+    }))
     assert.equal(d1.status, 'waiting')
     assert.equal(d1.stdout, 'boot\n')
 
     // O(1) CoW fork a second sleeping daemon
-    const d2 = await forkProc(app, { topic: 'procs', domain: 'os', pid: 'agent-1', childPid: 'agent-2' })
+    const d2 = present(await forkProc(app, { topic: 'procs', domain: 'os', pid: 'agent-1', childPid: 'agent-2' }))
     assert.equal(d2.checkpointRoot, d1.checkpointRoot)
     assert.equal(d2.ramRoot, d1.ramRoot)
 
@@ -323,7 +324,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI+Asyncify daemon driven by creat
     assert.ok(exited.stdout.includes('SIGUSR1'))
 
     // Hard-kill sleeping fork agent-2 via SIGKILL without running any Wasm!
-    const killed = await signalProc(app, { topic: 'procs', domain: 'os', pid: 'agent-2', signal: 'SIGKILL' })
+    const killed = present(await signalProc(app, { topic: 'procs', domain: 'os', pid: 'agent-2', signal: 'SIGKILL' }))
     assert.equal(killed.status, 'killed')
     assert.equal(driver.stats().totalSteps, 2)
   } finally {

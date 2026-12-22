@@ -14,6 +14,7 @@ import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.m
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 const tools = new URL('../packages/wasm-os-tools/artifacts/', import.meta.url)
 
@@ -99,18 +100,18 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
   await installOsPackage(app, { name, pkgName: 'wcc', ref })
   const run = async (cmd, stdin) => (await runOnOs(app, { name, cmd, stdin })).result
 
-  assert.equal((await run('base64 -d > proc.c', Buffer.from(program).toString('base64'))).exitCode, 0)
-  const built = await run('wcc proc.c -o proc.wasm')
+  assert.equal(present((await run('base64 -d > proc.c', Buffer.from(program).toString('base64')))).exitCode, 0)
+  const built = present(await run('wcc proc.c -o proc.wasm'))
   assert.equal(built.exitCode, 0, built.stderr)
   // A wcc output over the inline write budget is stored by reference: read it from its blob.
-  const file = await readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', { path: '/proc.wasm', length: 1 << 20 })
-  const bytes = Buffer.from(file.base64, 'base64')
+  const file = present(await readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', { path: '/proc.wasm', length: 1 << 20 }))
+  const bytes = Buffer.from(present(file.base64), 'base64')
   assert.equal(bytes.byteLength, file.size, 'the compiled program reads back whole')
-  const wasiExt = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter(i => i.module === 'wasi_ext').map(i => i.name).sort()
+  const wasiExt = WebAssembly.Module.imports(new WebAssembly.Module(new Uint8Array(bytes))).filter(i => i.module === 'wasi_ext').map(i => i.name).sort()
   assert.deepEqual(wasiExt, ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
   await installOsPackageFromVfs(app, { name, pkgName: 'proc', path: '/mnt/proc.wasm', sha256: createHash('sha256').update(bytes).digest('hex') })
 
-  const result = await run('proc')
+  const result = present(await run('proc'))
   assert.equal(result.stdout, [
     'pipe: through a pipe', 'popen: one', 'popen: two', 'pclose: 0', '3', 'pclose w: 0', 'system: exited=1 status=7',
     'spawn rc=0 child=1: child-out', 'waitpid: 1 status=3', 'wait again: -1 ECHILD=1', 'missing: ENOENT=1',
@@ -120,10 +121,10 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
 
   // The nearest rejected case: a program that leaves SIGPIPE at its default dies of it.
   const pipeDeath = '#include <unistd.h>\nint main(void) { int fds[2]; pipe(fds); close(fds[0]); write(fds[1], "x", 1); return 0; }\n'
-  assert.equal((await run('base64 -d > sigpipe.c', Buffer.from(pipeDeath).toString('base64'))).exitCode, 0)
-  assert.equal((await run('wcc sigpipe.c -o sigpipe.wasm')).exitCode, 0)
+  assert.equal(present((await run('base64 -d > sigpipe.c', Buffer.from(pipeDeath).toString('base64')))).exitCode, 0)
+  assert.equal(present((await run('wcc sigpipe.c -o sigpipe.wasm'))).exitCode, 0)
   const died = await app.query('vfs', { query: 'readRange', arguments: { path: '/sigpipe.wasm', length: 1 << 20 } })
   const diedBytes = Buffer.from(died.base64, 'base64')
   await installOsPackageFromVfs(app, { name, pkgName: 'sigpipe', path: '/mnt/sigpipe.wasm', sha256: createHash('sha256').update(diedBytes).digest('hex') })
-  assert.equal((await run('sigpipe')).exitCode, 141)
+  assert.equal(present((await run('sigpipe'))).exitCode, 141)
 })

@@ -12,6 +12,7 @@ import { bindProcTree, createProcTreeDriver, deliverToProc, readInteractiveAppPr
 import { createHash } from 'node:crypto'
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { openGuestWrites, promptly, quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -91,6 +92,7 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
   // Inline attestation: the claim rides in the command's own fact
   const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once', attest: true })
+  assert.ok(result.result)
   assert.equal(result.modified, true)
   assert.equal(result.result.exitCode, 0, result.result.stderr)
   assert.equal(executions(), 2, 'a mutating command is submitted at once and runs once')
@@ -117,6 +119,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   await app.sync()
   // Hold every claim-upload path (putContent and claim-bearing submitEntries), while letting the
   // deferred command intent itself sequence first.
+  /** @type {PromiseWithResolvers<void>} */
   const release = Promise.withResolvers()
   const uploads = ['putContent', 'submitEntries'].map(method => [method, host[method]])
   for (const [method, upload] of uploads) {
@@ -172,7 +175,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   await app.sync()
   const guest = await openPeer(t, fixture)
   const sandbox = new QuickJsSandbox()
-  const binding = /** @type {any} */ (app.session.authority.latest().registers.bindings.get(topic)) // its config is a JSON value
+  const binding = /** @type {any} */ (present(app.session.authority).latest().registers.bindings.get(topic)) // its config is a JSON value
   const cas = /** @type {any} */ (app.cas) // each vendored package declares its own copy of the store class
   const before = await app.query(topic, null)
   const driveBefore = await app.query('vfs', null)
@@ -232,7 +235,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
   const { app } = fixture
   const os = await createOs(app, { packages: {}, name: 'dev', anonymousNames: 'allow', drivePolicy: { maxFileBytes: 16 } })
-  const policy = /** @type {any} */ (app.session.authority.latest().registers.bindings.get('vfs')) // its config is a JSON value
+  const policy = /** @type {any} */ (present(app.session.authority).latest().registers.bindings.get('vfs')) // its config is a JSON value
   assert.equal(policy.builtins['chronolog:blob'], 'blob@2')
   await assert.rejects(bindOsVfs(app, { accountsTopic: os.topic }), /OS_VFS_ALREADY_BOUND/)
   for (const reserved of ['guest', 'mail', 'www-data']) {
@@ -273,6 +276,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
     env: { CHRONOLOG_PACKAGES: '{"evil":"cas:sha256-' + '0'.repeat(64) + '"}' },
     cmd: 'echo "PKGS=$CHRONOLOG_PACKAGES"',
   })
+  assert.ok(prePkg.result)
   assert.equal(prePkg.result.exitCode, 0, prePkg.result.stderr)
   assert.equal(prePkg.result.stdout.trim(), 'PKGS=', 'caller must not inject CHRONOLOG_PACKAGES')
 
@@ -283,7 +287,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
     packages: { jq: 'starter:jq' },
     policy: { maxFuel: 200_000_000, writes: ['db', 'source', 'procs', 'wm', 'mail', 'sudo'], env: { PROJECT: 'trusted-dev' } },
   }, { cas: app.cas })
-  const applied = await applyEnv(app, { name: 'dev', lock })
+  const applied = await applyEnv(app, { osName: 'dev', lock })
   assert.equal(applied.changed, true)
   // applyEnv automatically bound declared missing topics (`db`, `source`)!
   assert.ok(await app.query('db', null) !== null, 'declared db topic was bound by applyEnv')
@@ -303,6 +307,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
     },
     cmd: 'printf "%s|%s|%s|%s|%s|%s\n" "$USER" "$UID" "$HOME" "$PATH" "$PROJECT" "$SAFE_CALLER_VAR"; echo "$CHRONOLOG_PACKAGES"',
   })
+  assert.ok(res.result)
   assert.equal(res.result.exitCode, 0, res.result.stderr)
   const [line1, line2] = res.result.stdout.trim().split('\n')
   assert.equal(line1, 'alice|1001|/mnt/home/alice|/pkg|trusted-dev|preserved', 'reserved and policy env must not be spoofed')
@@ -330,6 +335,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
   assert.ok(multi.result.stdout.includes('/pkg/jq'))
   assert.ok(multi.result.stdout.includes('alice:x:1001:1000:alice:/mnt/home/alice:/bin/sh'))
   const mailbox = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
+  assert.ok(mailbox.result)
   assert.equal(JSON.parse(mailbox.result.stdout)[0].body, 'hello world')
   assert.ok(multi.result.stdout.includes('sudo: only you are present, so your own vote approves `install rg`'))
 })
@@ -353,6 +359,7 @@ test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a
   await driver.tick()
   const cmd = `chronolog proc send daemon-1 '{"type":"step"}'`
   const undeclared = await runOnOs(app, { name: 'dev', cmd, ephemeral: 'always' })
+  assert.ok(undeclared.result)
   assert.equal(undeclared.result.exitCode, 1)
   assert.match(undeclared.result.stderr, /declare procs/)
   assert.deepEqual((await get()).inbox, [])
@@ -372,7 +379,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   ] })
   for (const [pid, rule] of [['writer', 'writers'], ['private', 'owner'], ['open', 'anyone']]) {
     await spawnProc(app, { pid, descriptorRef: bound.programs.canvas.descriptorRef,
-      permissions: { compute: 'writers', deliver: rule, signal: rule },
+      permissions: { compute: 'writers', deliver: /** @type {import('../packages/wasm-os/src/shapes.mjs').PermissionRule} */ (rule), signal: /** @type {import('../packages/wasm-os/src/shapes.mjs').PermissionRule} */ (rule) },
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
   }
   const get = pid => app.query('procs', { query: 'get', arguments: { pid } })
@@ -391,7 +398,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
     'proc:nothing_to_apply', 'raw VFS can never produce staged proc commands')
   await app.sync()
   // Former opt-in options must not re-enable the old relay for an existing caller.
-  await createProcTreeDriver(app, { attest: true, busDir: '/var/run/bus', allowBusSignals: true }).tick()
+  await createProcTreeDriver(app, /** @type {any} removed options */ ({ attest: true, busDir: '/var/run/bus', allowBusSignals: true })).tick()
   assert.equal((await get('open')).lastSignal, null, 'raw VFS signal never reaches a process')
 
   await assert.rejects(signalProc(guest, { pid: 'private', signal: 'SIGKILL' }), /proc:signal_denied/)
@@ -412,7 +419,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   assert.equal((await run(member, 'chronolog proc signal writer SIGKILL')).result?.exitCode, 0)
   await app.sync()
   assert.equal((await get('writer')).status, 'killed')
-  assert.equal((await signalProc(app, { pid: 'private', signal: 'SIGKILL' })).status, 'killed')
+  assert.equal(present((await signalProc(app, { pid: 'private', signal: 'SIGKILL' }))).status, 'killed')
 })
 
 test('only an administrator boots a shared tpl-* template, from its own start, and only it carries the template mark', async t => {
@@ -492,9 +499,9 @@ test('anonymous participants get friendly anon word-list names by default and ca
   const fixture = await openSession(t, { topics: ['os/guarded', 'os/demo', 'vfs', 'mail', 'sudo/guarded'] })
   const { app, creator } = fixture
   await createOs(app, { packages: {}, name: 'guarded' })
-  const drive = app.session.authority.latest().registers.bindings.get('vfs')
+  const drive = present(present(app.session.authority).latest().registers.bindings.get('vfs'))
   await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
-  assert.equal(app.session.authority.latest().registers.bindings.get('vfs').programHash, drive.programHash, 'shared drive binding is unchanged')
+  assert.equal(present(present(app.session.authority).latest().registers.bindings.get('vfs')).programHash, drive.programHash, 'shared drive binding is unchanged')
   // This test is about spoofing, so it lets anonymous guests ask for root at all; by default they
   // cannot (sudo-consensus.test.mjs)
   await bindOsServices(app, { name: 'guarded', sudo: 'sudo/guarded', voters: 'anyone' })
@@ -537,6 +544,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   assert.equal((await submitUpdates(anonApp, [writeFile('/var/spool/sudo/approved.json', '{"status":"approved"}')])).outcome, 'accepted')
   assert.equal((await submitUpdates(anonApp, [writeFile('/var/mail/invalid', 'fake'), update('mail', 'applyFrom', { topic: 'vfs' })])).rejectionCode, 'mail:source_denied', 'mail applyFrom may only read its configured signed OS source')
   const shellRead = await runOnOs(anonApp, { name: 'guarded', cmd: 'chronolog mail read bob' })
+  assert.ok(shellRead.result)
   assert.deepEqual(JSON.parse(shellRead.result.stdout), [message], 'raw VFS mail must not appear in the signed mailbox')
   assert.equal((await anonApp.query(sudoTopic, { query: 'get', arguments: { id: request.id } })).status, 'voting')
   assert.equal((await submitUpdates(anonApp, [update('mail', 'send', { to: 'bob', body: 'fake', from: 'alice' })])).rejectionCode,

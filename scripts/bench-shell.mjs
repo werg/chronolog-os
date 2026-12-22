@@ -44,7 +44,7 @@ try {
       const millis = performance.now() - start
       assert.equal(op.result?.exitCode, 0, op.result?.stderr ?? op.code)
       assert.equal(op.result.stdout, (String(stdin.length) + '\n').repeat(48))
-      assert.ok(op.result.usage?.wasmOps > 0, 'missing Wasm metering for ' + name)
+      assert.ok((op.result.usage?.wasmOps ?? 0) > 0, 'missing Wasm metering for ' + name)
       const sample = samples[name]
       sample.usage ??= op.result.usage
       assert.deepEqual(op.result.usage, sample.usage, 'inconsistent metering for ' + name)

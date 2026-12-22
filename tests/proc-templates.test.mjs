@@ -6,9 +6,11 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import binaryen from 'binaryen'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import {
   createProcessTemplatePool,
+  ensureWarmProcessTemplate,
   DEFAULT_TEMPLATE_PROGRAMS,
   isCleanTemplateProcess,
   normalizeTemplatePermissions,
@@ -17,13 +19,16 @@ import {
   templatePidFor,
 } from '../packages/wasm-os/src/proc-templates.mjs'
 import { prefetchOsProcess } from '../packages/wasm-os/src/os-browser.mjs'
-import { createKernelSession, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import {
   openOrCaptureWarmSnapshot,
   putWarmSnapshotCatalog,
   readWarmSnapshotCatalog,
   verifyWarmSnapshotParity,
 } from './wizer-snapshot-fixture.mjs'
+import { createOs } from '../packages/wasm-os/src/os.mjs'
+import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
+import { createOsTestSession } from './helpers.mjs'
 
 const shaRef = seed => 'cas:sha256-' + createHash('sha256').update(seed).digest('hex')
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
@@ -140,7 +145,7 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   assert.equal(safePerms.fork, 'writers')
 
   const tx = fakeProcTransport()
-  const pool = createProcessTemplatePool({ transport: tx, maxTemplates: 2 })
+  const pool = createProcessTemplatePool({ transport: /** @type {any} a partial fake */ (tx), maxTemplates: 2 })
   const specA = { program: 'python3', descriptorRef: descA, argv: ['python3', '-i'], env: { PYTHONUTF8: '1' } }
 
   // First forkOrSpawn seeds the template once, then forks + setPermissions + resize in ONE atomic fact
@@ -149,11 +154,15 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
     tty: { cols: 120, rows: 40 },
     permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
   })
+  assert.ok(first.proc)
+  assert.ok(first.proc)
+  assert.ok(first.proc.permissions)
+  assert.ok(first.proc.tty)
   assert.equal(first.forkedFromTemplate, true)
   assert.equal(first.templatePid, templatePidFor(specA))
   assert.equal(first.proc.tty.cols, 120)
   assert.equal(first.proc.tty.rows, 40)
-  assert.equal(first.proc.resized, true)
+  assert.equal(/** @type {{ resized?: boolean }} set by the fake */ (first.proc).resized, true)
   assert.equal(first.proc.permissions.deliver, 'writers', 'forked child restores interactive deliver permissions')
   assert.equal(tx.procs.get(first.templatePid).permissions.deliver, 'admins', 'template stays write-protected')
   assert.equal(tx.ops.length, 2, '1 template spawn + 1 atomic fork+setPermissions+resize fact')
@@ -173,12 +182,18 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   assert.equal(tx.ops.length, 3, 'only 1 atomic fork fact on cache hit')
 
   const defaults = await pool.forkOrSpawn({ ...specA, tty: { cols: 109, rows: 35 } }, { childPid: 'term-default' })
+  assert.ok(defaults.proc)
+  assert.ok(defaults.proc)
+  assert.ok(defaults.proc.tty)
   assert.deepEqual(defaults.proc.permissions, {compute:'writers', deliver:'owner', signal:'owner', fork:'owner'},
     'default fork must restore cold process permissions')
   assert.equal(defaults.proc.tty.cols, 109, 'warm child must retain requested dimensions')
   assert.notEqual(templatePidFor(specA), templatePidFor({...specA, packages:{dep:descB}}), 'package changes must invalidate templates')
   assert.notEqual(templatePidFor(specA), templatePidFor({...specA, maxFuel:5000}), 'fuel changes must invalidate templates')
   const raw = await pool.forkOrSpawn(specA, {childPid:'term-raw', tty:{raw:true}, autoSeed:false})
+  assert.ok(raw.proc)
+  assert.ok(raw.proc)
+  assert.ok(raw.proc.tty)
   assert.equal(raw.forkedFromTemplate, false, 'raw input must not reuse a cooked template')
   assert.equal(raw.proc.tty.raw, true)
 
@@ -198,7 +213,7 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
       `a template started with another ${field} must not be forked`)
   }
   const squatTx = fakeProcTransport()
-  const squatPool = createProcessTemplatePool({ transport: squatTx })
+  const squatPool = createProcessTemplatePool({ transport: /** @type {any} a partial fake */ (squatTx) })
   squatTx.procs.set(seeded.pid, { ...squatted, pid: seeded.pid })
   const coldBeside = await squatPool.forkOrSpawn(specA, { childPid: 'term-squat' })
   assert.equal(coldBeside.forkedFromTemplate, false, 'an unmarked process must not be forked as a template')
@@ -226,12 +241,12 @@ test('createKernelSession with useTemplate auto-reuses write-protected templates
   const desc = shaRef('cpython-kernel-v1')
   let seq = 0
   const s1 = createKernelSession({
-    transport: tx, window: 'nb-1', descriptorRef: desc, useTemplate: 'auto', autoSeedTemplate: true,
+    transport: /** @type {any} a partial fake */ (tx), window: 'nb-1', descriptorRef: desc, useTemplate: 'auto', autoSeedTemplate: true,
     permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
     newId: () => `n${++seq}`,
   })
   const s2 = createKernelSession({
-    transport: tx, window: 'nb-2', descriptorRef: desc, useTemplate: 'auto',
+    transport: /** @type {any} a partial fake */ (tx), window: 'nb-2', descriptorRef: desc, useTemplate: 'auto',
     permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
     newId: () => `n${++seq}`,
   })
@@ -356,14 +371,73 @@ test('templateForkUpdates supports atomic initialInput delivery and prefetchOsPr
     prefetchWasiDescriptor(target) { calls.push(['wasi', target]) },
     prefetch(refs, opts) { calls.push(['raw', refs, opts]) },
   }
-  assert.equal(prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot: checkpointRoot, priority: 'high' }).queued, 2)
+  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ (app), { descriptorRef, checkpointRoot, ramRoot: checkpointRoot, priority: 'high' }).queued, 2)
   assert.deepEqual(calls, [['wasi', { descriptorRef, checkpointRoot, priority: 'active' }]])
 
   calls.length = 0
-  assert.equal(prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot, priority: 'idle' }).queued, 3)
+  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ (app), { descriptorRef, checkpointRoot, ramRoot, priority: 'idle' }).queued, 3)
   assert.deepEqual(calls, [['wasi', { descriptorRef, checkpointRoot, ramRoot, priority: 'idle' }]])
 
   calls.length = 0
-  assert.equal(prefetchOsProcess(app, { checkpointRoot, priority: 'high' }).queued, 1)
+  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ (app), { checkpointRoot, priority: 'high' }).queued, 1)
   assert.deepEqual(calls, [['raw', [checkpointRoot], { priority: 'active' }]])
+})
+
+// Prints the kernel's ready frame, then reads its standard input until it ends.
+function readyGuest() {
+  const ready = Buffer.from(frame({ type: 'ready', implementation: 'stub', python: '0' }))
+  const module = binaryen.parseText(`(module
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 256) "${[...ready].map(byte => '\\' + byte.toString(16).padStart(2, '0')).join('')}")
+    (func (export "_start")
+      (i32.store (i32.const 0) (i32.const 256))
+      (i32.store (i32.const 4) (i32.const ${ready.length}))
+      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))
+      (loop $next
+        (i32.store (i32.const 16) (i32.const 64))
+        (i32.store (i32.const 20) (i32.const 64))
+        (drop (call $read (i32.const 0) (i32.const 16) (i32.const 1) (i32.const 24)))
+        (br_if $next (i32.load (i32.const 24))))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  return bytes
+}
+
+test('a fork finds and reuses the warm templates its parent booted, and writes to them there', async () => {
+  const { app } = await createOsTestSession()
+  const bind = options => bindProcTree(app, { programs: [{ name: 'repl', wasmBytes: readyGuest(), maxMemoryBytes: 65536 }], maxMemoryBytes: 65536, ...options })
+  const { descriptorRef } = (await bind({})).programs.repl
+  const job = { descriptor: descriptorRef, argv: ['repl', '-i'], env: { A: '1' } }
+  await createOs(app, { name: 'dev', packages: {}, jobs: { repl: job, python3: job } })
+  const kernelPid = 'tpl-python-kernel-' + descriptorRef.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)
+  await bind({ rootPid: 'tpl-repl' })
+  await bind({ rootPid: kernelPid })
+  const ensure = [
+    (on, options) => ensureWarmProcessTemplate(on, { osTopic: 'os/dev', jobName: 'repl', templatePid: 'tpl-repl', ...options }),
+    (on, options) => ensureWarmNotebookKernel(on, { osTopic: 'os/dev', ...options }),
+  ]
+  const booted = []
+  for (const warm of ensure) booted.push(await warm(app, {}))
+  assert.deepEqual(booted.map(({ reused, ready }) => ({ reused, ready })), [{ reused: false, ready: true }, { reused: false, ready: true }])
+  await app.sync()
+
+  const fork = await app.branch({ domain: 'os' })
+  const widened = { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' }
+  for (const [i, warm] of ensure.entries()) {
+    const { pid } = booted[i]
+    const get = on => on.query('proc-tree/' + pid, { query: 'get', arguments: { pid } })
+    const before = await get(app)
+    const written = fork.pending.length
+    const found = await warm(fork, { parent: app })
+    assert.deepEqual([found.pid, found.reused], [pid, true])
+    assert.equal(fork.pending.length, written, 'nothing is built again')
+    const reconciled = await warm(fork, { parent: app, permissions: widened })
+    assert.deepEqual([reconciled.pid, reconciled.reused, reconciled.permissionsUpdated], [pid, true, true])
+    assert.deepEqual(fork.pending.slice(written).map(entry => entry.submission.updates.map(update => update.command)), [['setPermissions']])
+    assert.deepEqual((await get(fork)).permissions, widened)
+    assert.deepEqual((await get(app)).permissions, before.permissions, 'the parent keeps its own')
+  }
+  await fork.close()
 })

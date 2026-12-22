@@ -39,7 +39,7 @@ export function trackedConflictMarkers(root) {
     // -I: git skips the files it sees as binary; -l: each candidate once, then read whole
     candidates = execFileSync('git', ['grep', '-I', '-l', '-E', '^(<<<<<<< |=======$|>>>>>>> )'], { cwd: root, encoding: 'utf8' })
   } catch (error) {
-    if (error.status === 1) return []
+    if (/** @type {{ status?: number }} */ (error).status === 1) return []
     throw error
   }
   return candidates.split('\n').filter(Boolean).flatMap(path => conflictMarkers(path, readFileSync(join(root, path), 'utf8')))

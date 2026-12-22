@@ -22,8 +22,10 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { computeBlobDagHash, detectHostJetAbi, getDefaultJetRegistry, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 
+/** @typedef {{ mtimeMs: number, size: number, hash: string }} HashedFile */
+/** @type {Map<string, HashedFile>} */
 const fileHashCache = new Map()
-function cachedFileSha256(path) {
+function cachedFileSha256(/** @type {string} */ path) {
   if (!existsSync(path)) return null
   const st = statSync(path)
   const hit = fileHashCache.get(path)
@@ -38,11 +40,14 @@ function cachedFileSha256(path) {
 // Hashing the starter tools takes seconds, so the roots are also kept in the private jet cache
 // (`program-roots.json`, by path, size and time). A wrong root there only makes a jet stand for
 // another program: the jet runs the module the descriptor names, never one chosen by its root.
+/** @type {Map<string, HashedFile>} */
 const programRoots = new Map()
+/** @type {Map<string, HashedFile> | null} */
 let persistedRoots = null
 function persistedRootsFile() {
   return activeCacheDir === null ? null : join(activeCacheDir, 'program-roots.json')
 }
+/** @type {string | null} */
 let persistedRootsDir = null
 function loadPersistedRoots() {
   if (persistedRoots !== null && persistedRootsDir === activeCacheDir) return persistedRoots
@@ -63,7 +68,7 @@ function savePersistedRoots() {
     renameSync(tmp, file)
   } catch {}
 }
-async function programRoot(path) {
+async function programRoot(/** @type {string} */ path) {
   if (!existsSync(path)) return null
   const { mtimeMs, size } = statSync(path)
   const hit = programRoots.get(path) ?? loadPersistedRoots().get(path)
@@ -86,7 +91,7 @@ const DEFAULT_REACTOR_WASM = resolve(import.meta.dirname, '..', '..', 'riscv-cor
 const DEFAULT_RISCV_JET_MOD = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'ts', 'riscv-jet.mjs')
 const DEFAULT_RISCV_JET_NODE = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'jet', 'target', 'release', 'chronolog_riscv_jet.node')
 
-function parseEnvJetModules(envValue) {
+function parseEnvJetModules(/** @type {string | undefined} */ envValue) {
   if (typeof envValue !== 'string' || !envValue.trim()) return []
   return envValue.split(',').map(s => s.trim()).filter(Boolean)
 }
@@ -96,7 +101,7 @@ function parseEnvJetModules(envValue) {
  * OS's descriptor names as its program and a session looks its jet up by; the package's one node,
  * stored in a throwaway store.
  */
-async function shellPackageRoot(wasmHash) {
+async function shellPackageRoot(/** @type {string} */ wasmHash) {
   const [{ ContentAddressedStore, MemoryBytesStore }, { SHELL_LIMITS }, { putWasiToolPackage }] = await Promise.all([
     import('@chronolog/peer-session/kernel'), import('./os-browser.mjs'), import('./wasi-package.mjs')])
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -129,7 +134,7 @@ export function defaultWasiJetCacheDir() {
 }
 
 /** `dir` created private, or null when it is not this user's alone (never load native code from it). */
-function privateDir(dir) {
+function privateDir(/** @type {string} */ dir) {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     // Never deserialize native code from a shared, foreign-owned or symlinked cache.
@@ -142,9 +147,11 @@ function privateDir(dir) {
 }
 
 /** The private directory the WASI engine caches compiled code in (`initWasiJetEngine`), or null. */
+/** @type {string | null} */
 let activeCacheDir = null
 
 /** Initialize the addon's one engine per process with its persistent cache in `dir`, without leaking the setting. */
+/** @param {{ persistentCacheHits(): unknown }} native the `@chronolog/wasi-jet` addon @param {string} dir */
 function initWasiJetEngine(native, dir) {
   activeCacheDir = dir
   const previous = process.env.CHRONOLOG_WASI_CACHE_DIR
@@ -157,12 +164,16 @@ function initWasiJetEngine(native, dir) {
   }
 }
 
-/** Call before the first native execution: the addon initializes one engine per process. */
-export async function createDefaultJetRegistry(/** @type {{ cacheDir?: any, enabled?: any }} */ { cacheDir, enabled } = {}) {
+/**
+ * Call before the first native execution: the addon initializes one engine per process.
+ * `wasiJetDir`: where the addon is built (a checkout's `packages/wasi-jet`), for an installed
+ * package, which has none beside it. The programs registered are always this package's own.
+ */
+export async function createDefaultJetRegistry(/** @type {{ cacheDir?: string, enabled?: boolean, wasiJetDir?: string }} */ { cacheDir, enabled, wasiJetDir } = {}) {
   if (enabled === false || process.env.CHRONOLOG_WASI_JET === '0' || !detectHostJetAbi()?.startsWith('napi-')) return null
   try {
     const require = createRequire(import.meta.url)
-    const entry = hasLocalWasiJet() ? WASI_JET_MODULE : require.resolve('@chronolog/wasi-jet')
+    const entry = wasiJetDir !== undefined ? resolve(wasiJetDir, 'index.mjs') : hasLocalWasiJet() ? WASI_JET_MODULE : require.resolve('@chronolog/wasi-jet')
     const native = require(join(dirname(entry), WASI_JET_BINARY))
     const dir = privateDir(resolve(cacheDir ?? defaultWasiJetCacheDir()))
     if (dir === null) return null
@@ -177,6 +188,7 @@ export async function createDefaultJetRegistry(/** @type {{ cacheDir?: any, enab
   }
 }
 
+/** @type {Promise<import('@chronolog/peer-session/kernel').JetRegistry | null> | null} */
 let defaultJets = null
 /**
  * Install the local native jets as the process-wide default registry, once (see the module doc):
@@ -197,7 +209,7 @@ export function ensureDefaultJets() {
 }
 
 /** Register the WASI jet for the starter tools (`STARTER_PACKAGES`) in `registry`. */
-async function registerToolJets(registry) {
+async function registerToolJets(/** @type {import('@chronolog/peer-session/kernel').JetRegistry} */ registry) {
   if (!detectHostJetAbi()?.startsWith('napi-') || !hasLocalWasiJet() || process.env.CHRONOLOG_WASI_JET === '0') return []
   const programHashes = await wasiProgramRoots(false, true)
   if (programHashes.length === 0) return []
@@ -207,16 +219,17 @@ async function registerToolJets(registry) {
 
 /**
  * @typedef {object} CreateAutoJetRegistryOptions
- * @property {any} [cacheDir]
- * @property {any} [emulatorHash]
- * @property {any} [wasiProgramHashes]
+ * @property {string} [cacheDir]
+ * @property {string | null} [emulatorHash]
+ * @property {string[]} [wasiProgramHashes]
  * @property {boolean} [autoWasiShell]
- * @property {any} [autoWasiTools]
+ * @property {boolean} [autoWasiTools]
  * @property {number} [auditSampleRate]
- * @property {any} [onDivergence]
- * @property {any} [extraModules]
+ * @property {import('@chronolog/peer-session/kernel').JetRegistryOptions['onDivergence']} [onDivergence]
+ * @property {string[] | null} [extraModules]
  * @property {boolean} [setDefault]
  */
+/** @typedef {{ jetId: string, version: string, abi: import('@chronolog/peer-session/kernel').JetAbi | null, programHash: string | null }} LoadedJet */
 /**
  * Create a `JetRegistry` pre-populated with any conforming native jets available on this host.
  * Safe to call anywhere: if no native `.node` jet is built for this platform, returns an empty
@@ -241,7 +254,9 @@ export async function createAutoJetRegistry(/** @type {CreateAutoJetRegistryOpti
     ...(onDivergence !== undefined ? { onDivergence } : {}),
   })
   const hostAbi = detectHostJetAbi()
+  /** @type {LoadedJet[]} */
   const loaded = []
+  /** @type {{ source: string, error: string }[]} */
   const errors = []
 
   // 1. Auto-discover RV64GC Cranelift N-API jet if running on a native Node ABI
@@ -319,6 +334,6 @@ export async function createAutoJetRegistry(/** @type {CreateAutoJetRegistryOpti
  * Zero-config one-liner: discover all available local native jets and register them as the
  * process-wide default `JetRegistry` for all subsequent `LogApplicationSession.open(...)` calls.
  */
-export async function enableAutoJets(options = {}) {
+export async function enableAutoJets(/** @type {CreateAutoJetRegistryOptions} */ options = {}) {
   return createAutoJetRegistry({ ...options, setDefault: true })
 }

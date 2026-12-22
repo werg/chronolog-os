@@ -172,6 +172,7 @@ try {
     const host = restored ? clone(restored.host) : initialHost()
     const memory = new WebAssembly.Memory({ initial: initialPages, maximum: maximumPages, shared: true })
     /** @type {{ exports: Record<string, any> }} */
+    /** @type {{ exports: Record<string, any> } | undefined} */
     let instance
     let entry = restored?.entry
     let suspended = false
@@ -273,6 +274,7 @@ try {
       instance = new WebAssembly.Instance(code, hostImports)
     }
     instantiate()
+    const live = () => { assert.ok(instance); return instance }
     if (restored) {
       const bytes = Buffer.from(restored.memory, 'base64')
       assert.ok(bytes.length >= memory.buffer.byteLength && bytes.length <= maxImageBytes && bytes.length % page === 0)
@@ -280,21 +282,21 @@ try {
       new Uint8Array(memory.buffer).set(bytes)
       const stack = Buffer.from(restored.stack, 'base64')
       assert.equal(stack.length, stackPages * page)
-      new Uint8Array(instance.exports.chronolog_wait_control_stack.buffer).set(stack)
+      new Uint8Array(live().exports.chronolog_wait_control_stack.buffer).set(stack)
       assert.deepEqual(restored.globals.map(([name]) => name), savedGlobals)
-      for (const [name, value] of restored.globals) instance.exports[name].value = value
+      for (const [name, value] of restored.globals) live().exports[name].value = value
     } else {
-      instance.exports.boot()
+      live().exports.boot()
       assert.equal(host.workers.length, 1)
       assert.equal(host.workers[0].name, 'boot')
       entry = { ...host.workers[0] }
-      host.bootstrapGlobals = originalGlobals.map(({ internal, exported }) => [internal, instance.exports[exported].value])
+      host.bootstrapGlobals = originalGlobals.map(({ internal, exported }) => [internal, live().exports[exported].value])
       // The upstream worker entry uses its own kernel instance on shared memory.
       instantiate()
     }
     const observation = () => ({
       memoryHash: hash(new Uint8Array(memory.buffer)), memoryBytes: memory.buffer.byteLength,
-      globals: originalGlobals.map(({ internal, exported }) => [internal, instance.exports[exported].value]),
+      globals: originalGlobals.map(({ internal, exported }) => [internal, live().exports[exported].value]),
       host: clone(host), entry,
     })
     return {
@@ -309,9 +311,9 @@ try {
             host.clockAdvanceNs += wake.nowNs - clockNow()
           }
           completion = clone(wake)
-          instance.exports.asyncify_start_rewind(0)
+          live().exports.asyncify_start_rewind(0)
         } else assert.equal(wake, undefined, 'A fresh task cannot consume a wake')
-        try { instance.exports.__indirect_function_table.get(entry.fn >>> 0)(entry.arg) }
+        try { live().exports.__indirect_function_table.get(entry.fn >>> 0)(entry.arg) }
         catch (error) {
           if (error !== WAIT_BOUNDARY) { lastObservation = observation(); throw error }
         }
@@ -320,11 +322,11 @@ try {
         lastObservation = observed
         if (code === lowered) return { observation: observed }
         assert.ok(suspended, 'The initial kernel task did not suspend at an atomic wait')
-        instance.exports.asyncify_stop_unwind()
+        live().exports.asyncify_stop_unwind()
         const snapshotText = stringify({
           format: 'chronolog-linux-wait-continuation-probe/v1', programHash: transformedHash,
-          memory: encodeMemory(memory), stack: encodeMemory(instance.exports.chronolog_wait_control_stack),
-          globals: savedGlobals.map(name => [name, instance.exports[name].value]), host, entry,
+          memory: encodeMemory(memory), stack: encodeMemory(live().exports.chronolog_wait_control_stack),
+          globals: savedGlobals.map(name => [name, live().exports[name].value]), host, entry,
         })
         return { observation: observed, snapshot: snapshotText, snapshotHash: hash(snapshotText) }
       },

@@ -273,9 +273,10 @@ try {
 
   process.stderr.write('Replaying after arming under an independent host schedule\n')
   const schedule = [8_192, 16_384, 4_096]
-  let checkpoint = await readFile(seed.path, 'utf8')
-  assert.throws(() => createAutomaticUserMachine(config, checkpoint, '0'.repeat(64)), /SNAPSHOT_DIGEST/)
-  machine = createAutomaticUserMachine(config, checkpoint, seed.digest)
+  assert.ok(seed, 'the reference run never armed')
+  let checkpoint = /** @type {string | null} */ (await readFile(seed.path, 'utf8'))
+  assert.throws(() => createAutomaticUserMachine(config, /** @type {string} */ (checkpoint), '0'.repeat(64)), /SNAPSHOT_DIGEST/)
+  machine = createAutomaticUserMachine(config, /** @type {string} */ (checkpoint), seed.digest)
   let transitions = 0, reached = 1
   const replay = []
   while (reached < reference.length && transitions < 1024) {
@@ -293,7 +294,7 @@ try {
   process.stderr.write('Giving the same armed fixture additional user work without logical interrupts\n')
   const disabled = { ...config, execution: { ...execution, signalCallbacks: undefined, preemptExport: null,
     userWorkFrontiers: [execution.userWorkFrontiers[0], 410_000] } }
-  assert.throws(() => createAutomaticUserMachine(disabled, checkpoint), /SNAPSHOT_BINDING/)
+  assert.throws(() => createAutomaticUserMachine(disabled, /** @type {string} */ (checkpoint)), /SNAPSHOT_BINDING/)
   checkpoint = null
   collect()
   machine = createAutomaticUserMachine(disabled)
@@ -342,7 +343,7 @@ try {
   await publishObservation(output, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')
 } catch (error) {
-  process.stderr.write(String(error?.stack ?? error) + '\n')
+  process.stderr.write(String(/** @type {Partial<Error> | undefined} */ (error)?.stack ?? error) + '\n')
   if (machine) {
     try { process.stderr.write(stringifyUserProbe(machine.summary().traceTail, 2) + '\n') } catch { /* Keep original error. */ }
   }

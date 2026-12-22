@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { replayableProcess, interaction, observe, reconcileInteractions, reconcileHistory } from '../packages/wasm-os/src/interaction.mjs'
+import { present } from './present.mjs'
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const initial = { n: 1, hidden: 0 }
@@ -26,6 +27,7 @@ test('disposable order probes distinguish full state, projections and future beh
   assert.equal(match.cost, 4)
   assert.equal((await reconcileInteractions({...input, right:task('B','double')})).exact, false)
   const hidden = await reconcileInteractions({...input, right:task('B','hide'), successors:['inc','show']})
+  assert.ok(hidden.mismatch)
   assert.equal(hidden.exact, false, 'visual agreement cannot authorize a different state')
   assert.deepEqual(hidden.equal, ['visual'])
   assert.equal(hidden.mismatch.index, 1)
@@ -37,7 +39,7 @@ test('speculative inputs require the same build and basis, rest, no effects and 
   for (const patch of [{ build:'b' }, { basis:digest(8) }, { scope:'room2' }, { id:left.id }])
     await assert.rejects(reconcileInteractions({...input, right:{...right,...patch}}), /incompatible/)
   for (const patch of [{rest:false},{effects:undefined},{effects:['mail']},{fuel:Infinity}])
-    await assert.rejects(reconcileInteractions({...input, step:(...args)=>({...step(...args),...patch})}), /impure|rest|fuel/, 'effects and unfinished steps must stop speculation')
+    await assert.rejects(reconcileInteractions({...input, step:(state, command)=>({...step(state, command),...patch})}), /impure|rest|fuel/, 'effects and unfinished steps must stop speculation')
   await assert.rejects(reconcileInteractions({...input, maxFuel:3}), /fuel/, 'aggregate fuel must be bounded')
   const controller = new AbortController()
   let observed = 0
@@ -62,10 +64,10 @@ test('history admission checks every predecessor, intermediate result and total 
     if (++count === 6) state.n++
     return step(state,command)
   }}), /reproduce/, 'adjacent swaps must agree on their shared result')
-  const conflict = await reconcileHistory({...opts,history:[...history,{...entry(3,'hide',3),digest:digest({n:3,hidden:3})},null],
+  const conflict = await reconcileHistory({...opts,history:[...history,{...entry(3,'hide',3),digest:digest({n:3,hidden:3})},/** @type {ReturnType<typeof entry>} deliberately no entry */ (/** @type {unknown} */ (null))],
     probes:()=>['inc','show'],load:e=>e.state})
   assert.equal(conflict.exact,false)
-  assert.deepEqual(conflict.swaps.at(-1).witness,['inc','show'])
+  assert.deepEqual(present(conflict.swaps.at(-1)).witness,['inc','show'])
 })
 
 test('replay processes restore isolated copies, validate traces and dispose interrupted probes',async()=>{

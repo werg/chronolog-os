@@ -2,10 +2,19 @@
 // Browser-safe: the `chronolog-pkg/v1` form of one WASI command.
 import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/peer-session/kernel'
 
+/** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
+/** @typedef {import('@chronolog/peer-session/kernel').ChronologPackageNode['tool']} PackageTool */
+/** @typedef {NonNullable<PackageTool>} ToolMeta */
+/** @typedef {import('./shapes.mjs').ProgramLimits} ProgramLimits */
+/** @typedef {'none' | 'static' | 'main' | 'side'} Lowering */
+/** @typedef {{ root: string, tool?: string, sourceHash?: string, maxMemoryBytes?: number, lowering?: Lowering, bytes?: number }} ToolBuild one prebuilt program; hosts read `root` alone */
+/** @typedef {{ format: string, dir: string, programs: Record<string, ToolBuild> }} ToolBuildsIndex `tool-builds.json` */
+
+/** @type {Map<string, { key: string, builtBytes: Uint8Array }>} */
 const prebuildMemo = new Map()
 
-async function sha256Hex(bytes) {
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+async function sha256Hex(/** @type {Uint8Array} */ bytes) {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', /** @type {Uint8Array<ArrayBuffer>} */ (bytes)) // never a SharedArrayBuffer view
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
 }
 
@@ -16,14 +25,19 @@ async function sha256Hex(bytes) {
  * fuel-metering latency in browsers and workers. Throws `WASI_PREBUILD_FAILED:<lowering>:<sha256>`
  * when a lowering cannot be built; returns `null` only for no bytes, bytes under `minBytes` or no
  * lowerings.
+ * @param {ContentAddressedStore} cas
+ * @param {Uint8Array | null | undefined} wasmBytes
+ * @param {{ maxMemoryBytes?: number, lowerings?: readonly Lowering[], minBytes?: number }} [options]
+ * @returns {Promise<Record<string, string> | null>}
  */
-export async function prebuildWasiToolBuilds(cas, wasmBytes, /** @type {{ maxMemoryBytes?: number, lowerings?: ('none' | 'static' | 'main' | 'side')[], minBytes?: number }} */ {
+export async function prebuildWasiToolBuilds(cas, wasmBytes, {
   maxMemoryBytes = 64 * 1024 * 1024,
   lowerings = ['none'],
   minBytes = 0,
 } = {}) {
   if (!(wasmBytes instanceof Uint8Array) || wasmBytes.byteLength < minBytes) return null
   const sourceHash = await sha256Hex(wasmBytes)
+  /** @type {Record<string, string>} */
   const out = {}
   for (const lowering of lowerings) {
     const memoKey = `${sourceHash}:${maxMemoryBytes}:${lowering}`
@@ -34,10 +48,10 @@ export async function prebuildWasiToolBuilds(cas, wasmBytes, /** @type {{ maxMem
       // it surfaces now instead of leaving the package's pins to depend on where it was built.
       try { builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering }) }
       catch (cause) {
-        throw new Error(`WASI_PREBUILD_FAILED:${lowering}:${sourceHash}: ${cause?.message ?? cause}`, { cause })
+        throw new Error(`WASI_PREBUILD_FAILED:${lowering}:${sourceHash}: ${/** @type {{ message?: string } | null} */ (cause)?.message ?? cause}`, { cause })
       }
       entry = { key: wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering }), builtBytes }
-      if (prebuildMemo.size >= 128) prebuildMemo.delete(prebuildMemo.keys().next().value)
+      if (prebuildMemo.size >= 128) prebuildMemo.delete(/** @type {string} */ (prebuildMemo.keys().next().value))
       prebuildMemo.set(memoKey, entry)
     }
     const { hash } = await putBlobDag(cas, entry.builtBytes, 'public')
@@ -51,7 +65,9 @@ export const TOOL_BUILDS_FORMAT = 'chronolog-os-tool-builds/v1'
 const HEX64 = /^[0-9a-f]{64}$/u
 
 /** `index` checked as a tool-builds index (TOOL_BUILDS_INDEX_INVALID otherwise), or null for none. */
-export function toolBuildsIndex(index) {
+/** @param {unknown} value @returns {ToolBuildsIndex | null} */
+export function toolBuildsIndex(value) {
+  const index = /** @type {ToolBuildsIndex | null | undefined} */ (value) // every field is checked below
   if (index === null || index === undefined) return null
   if (index?.format !== TOOL_BUILDS_FORMAT || !/^[a-z0-9-]+$/u.test(index.dir ?? '') || typeof index.programs !== 'object' ||
       index.programs === null || Array.isArray(index.programs) ||
@@ -68,10 +84,16 @@ export function toolBuildsIndex(index) {
  * one (from the host or peers, which hold the image's builds); a key the index lacks, or a build
  * no one serves, is built on the device as before. A key names the source's SHA-256, its memory
  * and its lowering, so an index made for other bytes or limits pins nothing.
+ * @param {unknown} value
+ * @param {Uint8Array} wasmBytes
+ * @param {{ maxMemoryBytes: number, lowerings: readonly Lowering[] }} options
+ * @returns {Promise<Record<string, string> | null>}
  */
-export async function pinnedWasiToolBuilds(index, wasmBytes, /** @type {{ maxMemoryBytes?: any, lowerings?: any }} */ { maxMemoryBytes, lowerings }) {
-  if (toolBuildsIndex(index) === null) return null
+export async function pinnedWasiToolBuilds(value, wasmBytes, { maxMemoryBytes, lowerings }) {
+  const index = toolBuildsIndex(value)
+  if (index === null) return null
   const sourceHash = await sha256Hex(wasmBytes)
+  /** @type {Record<string, string>} */
   const out = {}
   for (const lowering of lowerings) {
     const key = wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering })
@@ -88,12 +110,14 @@ const MAX_MEMORY = 4 * 1024 * 1024 * 1024
  * memory a whole number of 64 KiB pages up to 4 GiB, fuel a positive safe integer, at least one of
  * the two and nothing else. Every run of the package's commands gets them, at any spawn depth,
  * within the descriptor's caps (Chronolog's docs/WASI_PROCESSES.md, "Program limits").
+ * @param {unknown} limits
+ * @returns {ProgramLimits}
  */
 export function toolLimits(limits) {
-  const { maxMemoryBytes, maxFuel, ...rest } = limits ?? {}
+  const { maxMemoryBytes, maxFuel, ...rest } = /** @type {ProgramLimits} */ (limits ?? {})
   const memoryOk = maxMemoryBytes === undefined ||
-    (Number.isSafeInteger(maxMemoryBytes) && maxMemoryBytes >= PAGE && maxMemoryBytes <= MAX_MEMORY && maxMemoryBytes % PAGE === 0)
-  const fuelOk = maxFuel === undefined || (Number.isSafeInteger(maxFuel) && maxFuel > 0)
+    (Number.isSafeInteger(maxMemoryBytes) && /** @type {number} */ (maxMemoryBytes) >= PAGE && /** @type {number} */ (maxMemoryBytes) <= MAX_MEMORY && /** @type {number} */ (maxMemoryBytes) % PAGE === 0)
+  const fuelOk = maxFuel === undefined || (Number.isSafeInteger(maxFuel) && /** @type {number} */ (maxFuel) > 0)
   if (!limits || typeof limits !== 'object' || Array.isArray(limits) || Object.keys(rest).length > 0 || !memoryOk || !fuelOk ||
       (maxMemoryBytes === undefined && maxFuel === undefined)) {
     throw new Error('WASI_TOOL_LIMITS_INVALID')
@@ -102,19 +126,20 @@ export function toolLimits(limits) {
 }
 
 /** The `module.name` of every import of a Wasm module, read from its import section alone. */
-export function wasmImportNames(bytes) {
-  const leb = at => {
+export function wasmImportNames(/** @type {Uint8Array} */ bytes) {
+  const leb = (/** @type {{ i: number }} */ at) => {
     let value = 0, shift = 0, byte
     do { byte = bytes[at.i++]; value += (byte & 0x7f) * 2 ** shift; shift += 7 } while (byte & 0x80)
     return value
   }
-  const text = part => new TextDecoder().decode(part)
+  const text = (/** @type {Uint8Array} */ part) => new TextDecoder().decode(part)
   const at = { i: 8 }
   while (at.i < bytes.length) {
     const id = bytes[at.i++]
     const size = leb(at)
     const end = at.i + size
     if (id === 2) {
+      /** @type {string[]} */
       const names = []
       for (let n = leb(at); n > 0; n--) {
         const moduleLength = leb(at)
@@ -139,27 +164,27 @@ export function wasmImportNames(bytes) {
 
 /**
  * @typedef {object} PutWasiToolPackageOptions
- * @property {any} [name]
+ * @property {string} name
  * @property {string} [version]
- * @property {any} [wasmBytes]
- * @property {any} [wasmRef]
- * @property {any} [binName]
- * @property {any} [libFiles]
- * @property {any} [libRoot]
- * @property {any} [env]
- * @property {any} [description]
- * @property {any} [schema]
- * @property {any} [limits]
- * @property {any} [builds]
+ * @property {Uint8Array | null} [wasmBytes]
+ * @property {string | null} [wasmRef]
+ * @property {string | null} [binName]
+ * @property {Record<string, string | Uint8Array> | null} [libFiles]
+ * @property {string | null} [libRoot]
+ * @property {Readonly<Record<string, string>> | null} [env]
+ * @property {string | null} [description]
+ * @property {import('./shapes.mjs').JsonObject | null} [schema]
+ * @property {ProgramLimits | null} [limits]
+ * @property {Record<string, string> | null} [builds]
  * @property {boolean} [prebuild]
- * @property {any} [prebuildLowerings]
+ * @property {readonly Lowering[] | null} [prebuildLowerings]
  */
 /**
  * Package a `wasm32-wasip1` tool binary (and optional read-only library tree `libFiles` / `libRoot`)
  * as a canonical `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) DAG in `cas`, with `limits`
  * (`toolLimits`) for every run of it, if given.
  */
-export async function putWasiToolPackage(cas, /** @type {PutWasiToolPackageOptions} */ {
+export async function putWasiToolPackage(/** @type {ContentAddressedStore} */ cas, /** @type {PutWasiToolPackageOptions} */ {
   name,
   version = '1.0.0',
   wasmBytes = null,
@@ -174,7 +199,7 @@ export async function putWasiToolPackage(cas, /** @type {PutWasiToolPackageOptio
   builds = null,
   prebuild = false,
   prebuildLowerings = null,
-} = {}) {
+} = /** @type {PutWasiToolPackageOptions} */ ({})) {
   const entryPath = `bin/${binName ?? name}.wasm`
   let binRef = wasmRef
   if (binRef === null) {

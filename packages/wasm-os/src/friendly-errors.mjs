@@ -33,6 +33,10 @@ const RETRY = 'Try again. If it keeps happening, reload the page.'
 const RELOAD = 'Reload the page to get the current version.'
 const BUG = 'This is a bug in the OS or the app, not something you did. Reload the page; if it keeps happening, report the code below.'
 
+/** @typedef {typeof FAILURE_KINDS extends readonly (infer K)[] ? K : never} FailureKind */
+/** @typedef {Readonly<{ kind: FailureKind, title: string, next: string }>} FailureEntry How one code reads. */
+
+/** @param {FailureKind} kind @param {string} title @param {string} next @returns {FailureEntry} */
 const t = (kind, title, next) => Object.freeze({ kind, title, next })
 const KEY_WAIT = t('pending', 'Waiting for access to older content from another member…', 'It continues by itself once a member who has it is online.')
 const time = t('limit-time', TIME_LIMIT.title, TIME_LIMIT.next)
@@ -40,19 +44,19 @@ const memory = t('limit-memory', MEMORY_LIMIT.title, MEMORY_LIMIT.next)
 const stack = t('limit-memory', 'This program went too deep (too much recursion) and was stopped.', 'Check for a function that calls itself without end, or use a loop.')
 const output = t('limit-size', 'This command printed more than the terminal keeps.', 'Send the output to a file (command > out.txt) and open that.')
 const input = t('limit-size', 'The input is too large for this command.', 'Use a smaller file, or split it.')
-const denied = (title, next = ASK_OWNER) => t('denied', title, next)
-const missing = (title, next) => t('not-found', title, next)
-const invalid = (title, next = 'Check the command and try again.') => t('invalid', title, next)
-const conflict = (title, next = 'Look at the current state and try again.') => t('conflict', title, next)
-const unavailable = (title, next = RETRY) => t('unavailable', title, next)
-const network = (title, next = RETRY) => t('network', title, next)
-const internal = title => t('internal', title, BUG)
+const denied = (/** @type {string} */ title, next = ASK_OWNER) => t('denied', title, next)
+const missing = (/** @type {string} */ title, /** @type {string} */ next) => t('not-found', title, next)
+const invalid = (/** @type {string} */ title, next = 'Check the command and try again.') => t('invalid', title, next)
+const conflict = (/** @type {string} */ title, next = 'Look at the current state and try again.') => t('conflict', title, next)
+const unavailable = (/** @type {string} */ title, next = RETRY) => t('unavailable', title, next)
+const network = (/** @type {string} */ title, next = RETRY) => t('network', title, next)
+const internal = (/** @type {string} */ title) => t('internal', title, BUG)
 
 /** Codes a person can meet, each with plain words and a next step. */
 // The in-OS pip builds a C extension from its source when the image has cc (DX19, c4f3190).
 const BUILD_HERE = 'Use a built-in wheel (pip list), or run pip install <name> in a terminal: pip builds a C extension from its source when the image has the C compiler.'
 
-export const ERROR_MESSAGES = Object.freeze({
+export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEntry>} */ ({
   // Limits (Chronolog's metering, the WASI runner, the process tree, the notebook kernel)
   'wasi:fuel_exhausted': time,
   'vm:fuel_exhausted': time,
@@ -379,13 +383,13 @@ export const ERROR_MESSAGES = Object.freeze({
   // `key-missing` interruption): a wait, never an error.
   CONTENT_KEY_MISSING: KEY_WAIT,
   CONTENT_READER_REQUIRED: KEY_WAIT,
-})
+}))
 
 /**
  * Families: codes that only builders, publishers or the OS's own setup meet. Each family still
  * says what happened in plain words; the code stays in the details line.
  */
-export const ERROR_FAMILIES = Object.freeze([
+export const ERROR_FAMILIES = Object.freeze(/** @type {[prefix: string, entry: FailureEntry][]} */ ([
   ['os:wasi:', null], // the topic's prefix on a WASI runner code: read the code after it
   ['wasi:', internal('A program stopped unexpectedly.')],
   ['vm:', internal('A step of this page failed to run.')],
@@ -433,11 +437,12 @@ export const ERROR_FAMILIES = Object.freeze([
   ['RESTORE_', conflict('The restore did not finish.', 'Try again.')],
   ['SANDBOX_', invalid('The sandbox could not complete that operation.', 'Check the arguments and try again.')],
   ['UNSUPPORTED_', denied('This is not supported here.', 'Use a supported build.')],
-])
+]))
 
 // A code: `UPPER_SNAKE` (with an optional `_<digits>` tail) or `ns:snake[:snake]`.
 const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
 
+/** @param {string} code @returns {{ entry: FailureEntry, exact: boolean } | null} */
 function lookup(code) {
   if (Object.hasOwn(ERROR_MESSAGES, code)) return { entry: ERROR_MESSAGES[code], exact: true }
   if (code.startsWith('os:wasi:')) return lookup(code.slice(3))
@@ -446,26 +451,45 @@ function lookup(code) {
 }
 
 /** Whether `code` has an entry of its own (not only a family). */
-export const hasOwnMessage = code => lookup(code)?.exact === true
+export const hasOwnMessage = (/** @type {string} */ code) => lookup(code)?.exact === true
 
 /** The codes in a failure string, in order: `OS_EXEC_REFUSED:proc:compute_denied` -> both. */
+/** @param {unknown} text @returns {string[]} */
 export function failureCodes(text) {
   return [...String(text ?? '').matchAll(CODE_RE)].map(m => m[0])
 }
 
+/**
+ * What `explainFailure` reads of an outcome, a refusal, a run result, a fold interruption or an
+ * Error; a code string is read as it is.
+ * @typedef {object} FailureLike
+ * @property {string} [code]
+ * @property {string} [rejectionCode]
+ * @property {string} [rejection]
+ * @property {string} [reason]
+ * @property {string} [error]
+ * @property {string} [message]
+ * @property {number} [status]
+ * @property {number} [exitCode]
+ * @property {string} [stderr]
+ */
+/** @param {unknown} failure */
 function reasonText(failure) {
   if (failure == null) return ''
   if (typeof failure === 'string') return failure
   if (typeof failure !== 'object') return String(failure)
   // A fold interruption (`interruptedFolds`): its reason is structured, not a code
-  if (failure.reason === 'key-missing') return (typeof failure.message === 'string' ? failure.message + ' ' : '') + 'CONTENT_KEY_MISSING'
+  const { reason, message } = /** @type {FailureLike} */ (failure)
+  if (reason === 'key-missing') return (typeof message === 'string' ? message + ' ' : '') + 'CONTENT_KEY_MISSING'
   // An operation outcome, a refusal (`{ code }`), a run result (`{ reason }`) or an Error with a
   // code. An Error's message is read only for codes: its text never reaches the title. A module
   // refusal's recorded `rejection` (wasi:module_too_complex:...) says more than its class's code.
-  for (const key of ['rejectionCode', 'rejection', 'code', 'reason', 'error']) {
-    if (typeof failure[key] === 'string' && failureCodes(failure[key]).length) return failure[key]
+  const fields = /** @type {FailureLike} */ (failure)
+  for (const key of /** @type {const} */ (['rejectionCode', 'rejection', 'code', 'reason', 'error'])) {
+    const value = fields[key]
+    if (typeof value === 'string' && failureCodes(value).length) return value
   }
-  if (typeof failure.message === 'string') return failure.message
+  if (typeof fields.message === 'string') return fields.message
   return ''
 }
 
@@ -475,12 +499,26 @@ function reasonText(failure) {
  * (an outer `OS_EXEC_REFUSED:` says where, the inner `proc:compute_denied` says why); otherwise the
  * first code with a family. `details` is the code text to show small, or null.
  * Returns null when there is nothing to explain (no code, no limit, no known shell line).
+ * @typedef {object} FailureExplanation
+ * @property {string} code
+ * @property {string[]} codes
+ * @property {FailureKind} kind
+ * @property {string} title
+ * @property {string} next
+ * @property {string | null} details
+ * @property {string | null} [command] The command a limit stopped, when its stderr line names it.
+ *
+ * @param {unknown} failure
+ * @param {{ stderr?: string, status?: number }} [options]
+ * @returns {FailureExplanation | null}
  */
-export function explainFailure(failure, /** @type {{ stderr?: any, status?: any }} */ { stderr, status } = {}) {
-  const limit = explainLimit({ status: status ?? failure?.status ?? failure?.exitCode, stderr: stderr ?? failure?.stderr })
+export function explainFailure(failure, { stderr, status } = {}) {
+  const fields = /** @type {FailureLike | null | undefined} */ (failure)
+  const limit = explainLimit({ status: status ?? fields?.status ?? fields?.exitCode, stderr: stderr ?? fields?.stderr })
   if (limit) return limit
   const text = reasonText(failure)
   const codes = failureCodes(text)
+  /** @type {{ code: string, entry: FailureEntry, exact: boolean } | null} */
   let best = null
   for (const code of codes) {
     const found = lookup(code)
@@ -495,8 +533,10 @@ export function explainFailure(failure, /** @type {{ stderr?: any, status?: any 
 /**
  * A run's limit, from its exit status or its stderr line: SIGXCPU (status 152 and
  * `sh: <cmd>: CPU time limit exceeded`) or an out-of-memory line. Null otherwise.
+ * @param {{ status?: number, stderr?: string }} [result]
+ * @returns {FailureExplanation | null}
  */
-export function explainLimit(/** @type {{ status?: any, stderr?: any }} */ { status, stderr } = {}) {
+export function explainLimit({ status, stderr } = {}) {
   const line = String(stderr ?? '')
   const cpu = /(?:^|\n)sh: ([^\n:]+): CPU time limit exceeded/u.exec(line)
   if (cpu || status === CPU_LIMIT_STATUS) {
@@ -512,7 +552,7 @@ export function explainLimit(/** @type {{ status?: any, stderr?: any }} */ { sta
 // --- "command not found": real suggestions only --------------------------------------------
 
 /** pip's name normalization (PEP 503). */
-export const normalizeDist = name => String(name).toLowerCase().replace(/[-_.]+/gu, '-')
+export const normalizeDist = (/** @type {string} */ name) => String(name).toLowerCase().replace(/[-_.]+/gu, '-')
 
 // Import names that differ from their distribution's. Used only when that distribution is in the
 // wheelhouse the caller passes, so a suggestion always names something installable.
@@ -522,17 +562,19 @@ const IMPORT_TO_DIST = Object.freeze({
 })
 
 /** The distribution names in a wheelhouse index (`wheelhouse.json`'s `wheels[].file`), normalized. */
+/** @param {{ wheels?: (string | { name?: string, file?: string })[] } | null} [index] */
 export function wheelhouseNames(index) {
   const names = new Set()
   for (const wheel of index?.wheels ?? []) {
     const file = typeof wheel === 'string' ? wheel : wheel?.file
-    const name = typeof wheel?.name === 'string' ? wheel.name : /^([^-]+)-/u.exec(String(file ?? ''))?.[1]
+    const name = typeof wheel !== 'string' && typeof wheel?.name === 'string' ? wheel.name : /^([^-]+)-/u.exec(String(file ?? ''))?.[1]
     if (name) names.add(normalizeDist(name))
   }
   return [...names].sort()
 }
 
 // Edit distance where swapping two neighbours counts once (pyhton -> python). Names are short.
+/** @param {string} a @param {string} b */
 function distance(a, b) {
   const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)))
   for (let i = 1; i <= a.length; i++) {
@@ -545,6 +587,7 @@ function distance(a, b) {
 }
 
 /** The command a `sh: <cmd>: command not found` line names, or null. */
+/** @param {unknown} stderr */
 export function missingCommand(stderr) {
   return /(?:^|\n)sh: ([^\n:]+): command not found/u.exec(String(stderr ?? ''))?.[1] ?? null
 }
@@ -604,9 +647,16 @@ export const COMMON_COMMAND_HINTS = Object.freeze({
   info: MAN_HINT,
 })
 
+/**
+ * @typedef {{ kind: 'hint' | 'typo' | 'pkg' | 'pip', text: string, run?: string }} Suggestion
+ * @typedef {Readonly<{ packageManager?: boolean, requires?: string[], text?: string, run?: string, fallbackText?: string }>} CommandHint
+ * @param {string} command
+ * @param {Set<string>} installed
+ * @returns {Suggestion | null}
+ */
 function resolveCommandHint(command, installed) {
   if (!Object.hasOwn(COMMON_COMMAND_HINTS, command)) return null
-  const spec = COMMON_COMMAND_HINTS[command]
+  const spec = /** @type {Record<string, CommandHint>} */ (COMMON_COMMAND_HINTS)[command]
   if (spec.packageManager) {
     const tools = []
     if (installed.has('npm')) tools.push('npm install <pkg>')
@@ -620,7 +670,7 @@ function resolveCommandHint(command, installed) {
   }
   const hasRequired = !spec.requires || spec.requires.every(name => installed.has(name))
   if (hasRequired) {
-    return { kind: 'hint', text: spec.text, ...(spec.run ? { run: spec.run } : {}) }
+    return { kind: 'hint', text: /** @type {string} */ (spec.text), ...(spec.run ? { run: spec.run } : {}) }
   }
   if (spec.fallbackText) return { kind: 'hint', text: spec.fallbackText }
   return null
@@ -633,18 +683,21 @@ function resolveCommandHint(command, installed) {
  * name, and an install command when the caller's registry (`installable`, name -> install
  * command) has it. `canInstall: false` says who can install instead. Returns
  * `{ command, title, suggestions: [{ kind, text, run? }], fallback }`, or null for any other line.
+ * @param {string} stderr
+ * @param {{ commands?: Iterable<string>, wheels?: string[], installable?: Record<string, string>, canInstall?: boolean }} [options]
  */
-export function explainMissingCommand(stderr, /** @type {{ commands?: any[], wheels?: any[], installable?: Record<string, any>, canInstall?: boolean }} */ { commands = [], wheels = [], installable = {}, canInstall = true } = {}) {
+export function explainMissingCommand(stderr, { commands = [], wheels = [], installable = {}, canInstall = true } = {}) {
   const command = missingCommand(stderr)
   if (!command) return null
   const installed = new Set(commands)
+  /** @type {Suggestion[]} */
   const suggestions = []
   const hint = resolveCommandHint(command, installed)
   if (hint) suggestions.push(hint)
   const max = command.length <= 3 ? 1 : 2
   const close = [...installed].filter(name => name !== command)
     .filter(name => Math.abs(name.length - command.length) <= max)
-    .map(name => [name, distance(command, name)])
+    .map(name => /** @type {const} */ ([name, distance(command, name)]))
     .filter(([, d]) => d <= max)
     .sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .slice(0, 3)
@@ -665,13 +718,15 @@ export function explainMissingCommand(stderr, /** @type {{ commands?: any[], whe
 /**
  * Suggestions for a Python `ModuleNotFoundError: No module named 'x'`: `pip install <dist>` (or
  * `%pip install` in a notebook) when the wheelhouse has it. Null when nothing installable matches.
+ * @param {string} text
+ * @param {{ wheels?: string[], notebook?: boolean }} [options]
  */
-export function explainMissingModule(text, /** @type {{ wheels?: any[], notebook?: boolean }} */ { wheels = [], notebook = false } = {}) {
+export function explainMissingModule(text, { wheels = [], notebook = false } = {}) {
   const module = /ModuleNotFoundError: No module named '([^'.]+)/u.exec(String(text ?? ''))?.[1]
   if (!module) return null
   const have = new Set(wheels.map(normalizeDist))
-  const dist = [Object.hasOwn(IMPORT_TO_DIST, module) ? IMPORT_TO_DIST[module] : null, normalizeDist(module)]
-    .find(name => name && have.has(name))
+  const dist = [Object.hasOwn(IMPORT_TO_DIST, module) ? /** @type {Record<string, string>} */ (IMPORT_TO_DIST)[module] : null, normalizeDist(module)]
+    .find(name => name !== null && have.has(name))
   if (!dist) return null
   const run = `${notebook ? '%' : ''}pip install ${dist}`
   return { module, dist, title: `${module} is not installed yet.`, suggestions: [{ kind: 'pip', text: `Install it: ${run}`, run }] }
@@ -688,9 +743,11 @@ export const HTTP_EGRESS_PRESETS = Object.freeze({
 /**
  * Machine-readable self-healing recovery hint for coding agents based on a failure/code/stderr.
  * Always returns `{ code, retryable, action, suggestedFix, ... }` or `null` when unknown.
+ * @param {unknown} failure
+ * @param {{ stderr?: string, code?: string | null, missingCommand?: { suggestions?: Suggestion[] } | null }} [options]
  */
-export function suggestRecovery(failure, /** @type {{ stderr?: string, code?: any, missingCommand?: any }} */ { stderr = '', code = null, missingCommand: missing = null } = {}) {
-  const errCode = String(code ?? failure?.code ?? '')
+export function suggestRecovery(failure, { stderr = '', code = null, missingCommand: missing = null } = {}) {
+  const errCode = String(code ?? /** @type {FailureLike | null | undefined} */ (failure)?.code ?? '')
   const text = String(stderr ?? '')
   if (missing && Array.isArray(missing.suggestions) && missing.suggestions.length > 0) {
     return {
@@ -748,7 +805,8 @@ export function suggestRecovery(failure, /** @type {{ stderr?: string, code?: an
       suggestedFix: 'Use the closestMatch line numbers and snippet to correct oldText',
     }
   }
-  return failure?.code
-    ? { code: failure.code, retryable: false, action: 'inspect_error', suggestedFix: failure.next ?? failure.body ?? failure.title }
+  const fields = /** @type {(FailureLike & { next?: string, body?: string, title?: string }) | null | undefined} */ (failure)
+  return fields?.code
+    ? { code: fields.code, retryable: false, action: 'inspect_error', suggestedFix: fields.next ?? fields.body ?? fields.title }
     : null
 }

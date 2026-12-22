@@ -4,17 +4,62 @@ import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.mjs'
 import { bindOsTopic, osTopic } from './os-browser.mjs'
 
+/** @import { Cas, CasRef, CasSource, OsApp, OsPackage, ProcRecord, VfsEntry } from './shapes.mjs' */
+/** @import { EnvLock, LockedPackage } from './env.mjs' */
+/** @typedef {Pick<Cas, 'get' | 'putManyVerified'> & Partial<Pick<Cas, 'getSyncView'>>} DagStore */
+/** @typedef {{ topic: string, command: string, input: Record<string, unknown> }} EnvUpdate */
+/**
+ * A resident program an environment starts, by its pid.
+ * @typedef {object} EnvDaemon
+ * @property {CasRef} descriptorRef
+ * @property {import('./shapes.mjs').ProcCapabilities} [capabilities]
+ * @property {Partial<import('./shapes.mjs').ProcPermissions>} [permissions]
+ * @property {string[]} [argv]
+ * @property {Record<string, string>} [env]
+ */
+/** @typedef {import('./os-browser.mjs').OsBindApp} OsBindApp */
+/** @typedef {OsApp & Required<Pick<OsApp, 'cas'>>} EnvApp it binds topics only where its session can */
+/**
+ * What an environment write changes, computed against the OS's current state (`diffEnv`).
+ * @typedef {object} EnvDiff
+ * @property {string} osName
+ * @property {boolean} changed
+ * @property {Record<string, Pick<LockedPackage, 'ref' | 'description' | 'schema'>>} packages to install
+ * @property {string[]} remove
+ * @property {readonly EnvUpdate[]} updates
+ * @property {import('./operation.mjs').Operation | null} task null when nothing changes
+ */
+/** @typedef {{ packages?: Record<string, OsPackage>, policy?: EnvLock['policy'], drive: string, migration?: string | null, envRevision?: number }} OsEnvironment the OS topic's `environment` answer */
+/**
+ * @typedef {object} DiffEnvOptions
+ * @property {EnvLock} lock
+ * @property {string} [osName]
+ * @property {boolean} [prune] also remove packages the lock does not name
+ * @property {string} [operationId]
+ */
+/** @typedef {{ phase: 'topics', topics: string[] } | { phase: 'diff', osName: string } | { phase: 'transfer', count: number } |
+ *   { phase: 'submit', operationId: string, installed: number, removed: number }} EnvProgress */
+/**
+ * @typedef {DiffEnvOptions & { domain?: string, sourceCas?: CasSource | null, onProgress?: ((progress: EnvProgress) => void) | null,
+ *   ensureTopics?: boolean, signal?: AbortSignal }} ApplyEnvOptions
+ */
+/** @typedef {{ osName: string, operationId: string | null, installed: { name: string, ref: CasRef }[], removed: string[], totalPackages: number, changed: boolean }} AppliedEnv */
+
+/** @param {unknown} v @returns {v is Record<string, unknown>} */
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
-const keys = v => Object.keys(v).sort()
+const keys = (/** @type {object} */ v) => Object.keys(v).sort()
+/** @param {unknown} v @returns {string} */
 const normalize = v => JSON.stringify(v, (_, item) => object(item)
   ? Object.fromEntries(keys(item).map(k => [k, item[k]])) : item)
 
+/** @param {string} name */
 export function assertMount(name) {
   if (!/^[A-Za-z0-9._+-]{1,64}$/u.test(name) || name === '.' || name === '..' || Object.hasOwn(Object.prototype, name)) {
     throw new Error('ENV_MOUNT_INVALID:' + name)
   }
 }
 
+/** @param {EnvLock} lock as read from a file or a caller: this checks it */
 function validateLock(lock) {
   if (lock?.format !== 'chronolog-env-lock/v1' || (lock.runtime ?? 'wasm-os') !== 'wasm-os' || !object(lock.packages)) {
     throw new Error('ENV_LOCK_INVALID')
@@ -26,15 +71,16 @@ function validateLock(lock) {
   if (lock.seeds !== undefined && !object(lock.seeds)) throw new Error('ENV_SEEDS_INVALID')
   if (lock.daemons !== undefined && !object(lock.daemons)) throw new Error('ENV_DAEMONS_INVALID')
   if (lock.policy !== undefined && !object(lock.policy)) throw new Error('ENV_POLICY_INVALID')
-  if (lock.sql !== undefined && (!Array.isArray(lock.sql) || !lock.sql.length || !lock.sql.every(s => typeof s === 'string'))) {
+  if (lock.sql !== undefined && (!Array.isArray(lock.sql) || !lock.sql.length || !lock.sql.every((/** @type {unknown} */ s) => typeof s === 'string'))) {
     throw new Error('ENV_SQL_INVALID')
   }
 }
 
 // Reconcile whole mount descriptions by name. Keep policy, SQL, topic
 // bindings and grants together. A merge must never synthesize authority.
+/** @param {EnvLock} base @param {EnvLock} mine @param {EnvLock} theirs @returns {{ conflicts: string[], value: EnvLock }} */
 export function mergeLocks(base, mine, theirs) {
-  function project(lock) {
+  function project(/** @type {EnvLock} */ lock) {
     validateLock(lock)
     const { packages, ...settings } = lock
     return {
@@ -42,8 +88,8 @@ export function mergeLocks(base, mine, theirs) {
       packages: Object.fromEntries(keys(packages).map(k => [k, normalize(packages[k])])),
     }
   }
-  /** @type {{ value: any, conflicts: string[] }} the projections are JSON strings, merged field by field */
-  const { value, conflicts } = mergeFields(...[base, mine, theirs].map(project))
+  // The projections are JSON strings, merged field by field
+  const { value, conflicts } = mergeFields(project(base), project(mine), project(theirs))
   return { conflicts, value: {
     ...JSON.parse(value.settings),
     packages: Object.fromEntries(keys(value.packages).map(k => [k, JSON.parse(value.packages[k])])),
@@ -52,6 +98,7 @@ export function mergeLocks(base, mine, theirs) {
 
 // Compare the normalized grants the reducer persists, ignoring inherited
 // ceilings on fields the manifest leaves unspecified.
+/** @param {Record<string, unknown> | undefined} grants @param {unknown} requested */
 function daemonGrantsMatch(grants, requested) {
   if (requested === undefined) return true
   if (!object(requested)) return false
@@ -63,6 +110,7 @@ function daemonGrantsMatch(grants, requested) {
   })
 }
 
+/** @param {readonly string[]} sql */
 async function migrationId(sql) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(sql)))
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
@@ -70,14 +118,17 @@ async function migrationId(sql) {
 
 // Read only environment metadata, never retained command output. An old topic cannot
 // implement these semantics, so fail explicitly instead of silently doing N installs.
-export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, prune?: boolean, operationId?: any }} */ { lock, osName = 'dev', prune = false, operationId = 'env.' + crypto.randomUUID() } = {}) {
+/** @param {Pick<OsApp, 'query' | 'applicationId'>} app @param {DiffEnvOptions} options @returns {Promise<EnvDiff>} */
+export async function diffEnv(app, { lock, osName = 'dev', prune = false, operationId = 'env.' + crypto.randomUUID() } = /** @type {DiffEnvOptions} */ ({})) {
   validateLock(lock)
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(osName)) throw new Error('OS_NAME_INVALID')
   const topic = 'os/' + osName
-  const current = await app.query(topic, { query: 'environment' })
-  if (!Number.isSafeInteger(current?.envRevision)) throw new Error('ENV_TOPIC_UPGRADE_REQUIRED:' + topic)
+  const current = /** @type {OsEnvironment | null} */ (await app.query(topic, { query: 'environment' }))
+  if (current?.envRevision === undefined || !Number.isSafeInteger(current.envRevision)) throw new Error('ENV_TOPIC_UPGRADE_REQUIRED:' + topic)
   const existing = current.packages ?? {}
+  /** @type {EnvDiff['packages']} */
   const packages = {}
+  /** @type {Record<string, CasRef | null>} */
   const expected = {}
   const remove = prune ? keys(existing).filter(k => !Object.hasOwn(lock.packages, k)) : []
   for (const name of remove) expected[name] = existing[name].ref
@@ -89,6 +140,7 @@ export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, pru
     expected[name] = prev?.ref ?? null
     packages[name] = { ref, ...(description != null ? { description } : {}), ...(schema != null ? { schema } : {}) }
   }
+  /** @type {Record<string, unknown> & { seeds?: Record<string, string> }} */
   const input = { packages, remove, expected, expectedRevision: current.envRevision }
   if (lock.policy !== undefined) {
     const desired = lock.mergePolicy === true ? {
@@ -99,32 +151,35 @@ export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, pru
   }
   // Initialization data never overwrites user files. The reducer checks expectedVersion
   // in the VFS so a concurrent creation aborts the whole operation.
-  const seedPaths = keys(lock.seeds ?? {})
+  const lockSeeds = lock.seeds ?? {}
+  const seedPaths = keys(lockSeeds)
   for (const path of seedPaths) {
     if (!path.startsWith('/mnt/') || path.split('/').slice(2).some(p => !p || p === '.' || p === '..' || p.includes('\0')) ||
-        typeof lock.seeds[path] !== 'string') throw new Error('ENV_SEED_INVALID:' + path)
+        typeof lockSeeds[path] !== 'string') throw new Error('ENV_SEED_INVALID:' + path)
   }
-  const daemonPids = keys(lock.daemons ?? {})
+  const daemons = lock.daemons ?? {}
+  const daemonPids = keys(daemons)
   for (const pid of daemonPids) {
     assertMount(pid)
-    parseCasRef(lock.daemons[pid].descriptorRef)
+    parseCasRef(daemons[pid].descriptorRef)
   }
   const [seedStats, daemonProcs, sqlMigId] = await Promise.all([
-    Promise.all(seedPaths.map(path => app.query(current.drive, { query: 'stat', arguments: { path: path.slice(4) } }))),
-    Promise.all(daemonPids.map(pid => app.query('procs', { query: 'get', arguments: { pid } }))),
+    /** @type {Promise<(VfsEntry | null)[]>} */ (Promise.all(seedPaths.map(path => app.query(current.drive, { query: 'stat', arguments: { path: path.slice(4) } })))),
+    /** @type {Promise<(ProcRecord | null)[]>} */ (Promise.all(daemonPids.map(pid => app.query('procs', { query: 'get', arguments: { pid } })))),
     lock.sql ? migrationId(lock.sql) : null,
   ])
+  /** @type {Record<string, string>} */
   const seeds = {}
   for (let i = 0; i < seedPaths.length; i++) {
     const path = seedPaths[i]
     const stat = seedStats[i]
-    if (!stat) seeds[path] = lock.seeds[path]
+    if (!stat) seeds[path] = lockSeeds[path]
     else if (stat.kind !== 'file') throw new Error('ENV_SEED_NOT_FILE:' + path)
   }
   if (keys(seeds).length) input.seeds = seeds
-  /** @type {any[]} */
+  /** @type {EnvUpdate[]} */
   const updates = [{ topic, command: 'applyEnv', input }]
-  const add = (topic, command, args) => updates.push({ topic, command, input: { command, arguments: args } })
+  const add = (/** @type {string} */ topic, /** @type {string} */ command, /** @type {Record<string, unknown>} */ args) => updates.push({ topic, command, input: { command, arguments: args } })
   if (input.seeds) add(current.drive, 'applyFrom', { topic })
   if (lock.sql && current.migration !== sqlMigId) {
     input.migration = sqlMigId
@@ -132,12 +187,12 @@ export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, pru
   }
   for (let i = 0; i < daemonPids.length; i++) {
     const pid = daemonPids[i]
-    const spec = lock.daemons[pid]
+    const spec = daemons[pid]
     const proc = daemonProcs[i]
     if (proc) {
       if (proc.descriptorRef !== spec.descriptorRef || proc.lifecycle !== 'resident' ||
           !daemonGrantsMatch(proc.capabilities, spec.capabilities) ||
-          Object.entries(spec.permissions ?? {}).some(([k, v]) => normalize(proc.permissions[k]) !== normalize(v)) ||
+          Object.entries(spec.permissions ?? {}).some(([k, v]) => normalize(proc.permissions[/** @type {keyof ProcRecord['permissions']} */ (k)]) !== normalize(v)) ||
           normalize(proc.argv) !== normalize(spec.argv ?? [pid]) || normalize(proc.env) !== normalize(spec.env ?? {}) ||
           ['exited', 'killed'].includes(proc.status)) throw new Error('ENV_DAEMON_CONFLICT:' + pid)
       continue
@@ -157,18 +212,24 @@ export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, pru
     },
     writes: [...new Set(updates.map(update => update.topic))],
   }) : null
-  return { osName, changed, packages, remove, updates: /** @type {any} */ (task?.intent)?.updates ?? [], task }
+  return { osName, changed, packages, remove, updates: /** @type {{ updates: EnvUpdate[] } | undefined} */ (task?.intent)?.updates ?? [], task }
 }
 
 // Transfer shared subgraphs once. Check the closure even for an existing root, as a
 // previously interrupted transfer can leave missing descendants in a local store.
-/** Copy the DAGs under `refs` from `sourceCas` into `cas` where missing, verifying each node. */
+/**
+ * Copy the DAGs under `refs` from `sourceCas` into `cas` where missing, verifying each node.
+ * @param {DagStore} cas @param {readonly CasRef[]} refs @param {CasSource | null} [sourceCas]
+ * @returns {Promise<string[]>} the roots' hashes
+ */
 export async function copyDags(cas, refs, sourceCas) {
   const roots = [...new Set(refs.map(parseCasRef))]
   if (!roots.length) return roots
+  /** @type {unknown} */
+  const own = cas
   const queue = [...roots]
   const seen = new Set(roots)
-  const visit = node => {
+  const visit = (/** @type {import('@chronolog/peer-session/kernel').CasNode} */ node) => {
     for (const link of node.links) {
       if (!seen.has(link)) {
         seen.add(link)
@@ -180,6 +241,7 @@ export async function copyDags(cas, refs, sourceCas) {
   while (head < queue.length) {
     const slice = queue.slice(head, Math.min(queue.length, head + 64))
     head += slice.length
+    /** @type {string[]} */
     const missing = []
     if (typeof cas.getSyncView === 'function') {
       const asyncHashes = []
@@ -191,62 +253,73 @@ export async function copyDags(cas, refs, sourceCas) {
       if (asyncHashes.length) {
         const nodes = await Promise.all(asyncHashes.map(hash => cas.get(hash, 'public', { cache: false })))
         for (let i = 0; i < asyncHashes.length; i++) {
-          if (nodes[i]) visit(nodes[i])
+          const node = nodes[i]
+          if (node) visit(node)
           else missing.push(asyncHashes[i])
         }
       }
     } else {
       const nodes = await Promise.all(slice.map(hash => cas.get(hash, 'public', { cache: false })))
       for (let i = 0; i < slice.length; i++) {
-        if (nodes[i]) visit(nodes[i])
+        const node = nodes[i]
+        if (node) visit(node)
         else missing.push(slice[i])
       }
     }
     if (!missing.length) continue
-    if (!sourceCas || sourceCas === cas) throw new Error('ENV_CAS_MISSING:' + missing[0])
+    if (!sourceCas || sourceCas === own) throw new Error('ENV_CAS_MISSING:' + missing[0])
     const batch = await Promise.all(missing.map(async hash => {
       const bytes = await sourceCas.getRaw(hash, 'public')
       if (!bytes) throw new Error('ENV_CAS_MISSING:' + hash)
-      return { hash, bytes, partition: 'public' }
+      return { hash, bytes, partition: /** @type {const} */ ('public') }
     }))
     await cas.putManyVerified(batch)
     const verified = await Promise.all(missing.map(hash => cas.getSyncView?.(hash, 'public') ?? cas.get(hash, 'public')))
     for (let i = 0; i < missing.length; i++) {
-      if (!verified[i]) throw new Error('ENV_CAS_MISSING:' + missing[i])
-      visit(verified[i])
+      const node = verified[i]
+      if (!node) throw new Error('ENV_CAS_MISSING:' + missing[i])
+      visit(node)
     }
   }
   return roots
 }
 
+/** @param {DagStore} cas @param {readonly CasRef[]} refs @param {CasSource | null} [sourceCas] */
 export async function ensurePackages(cas, refs, sourceCas) {
   const roots = await copyDags(cas, refs, sourceCas)
   await Promise.all(roots.map(async root => {
-    const pkg = decodePackageNode((await cas.get(root, 'public')).bytes)
+    const pkg = decodePackageNode(/** @type {{ bytes: Uint8Array }} */ (await cas.get(root, 'public')).bytes) // copyDags just read it
     if (pkg.runtime !== 'wasi-proc-v3') throw new Error('ENV_RUNTIME_INVALID:' + root)
   }))
 }
 
-export async function applyEnv(app, options = {}) {
+/**
+ * Bring an OS to the environment `lock` names, in one write.
+ * @param {EnvApp} app
+ * @param {ApplyEnvOptions} options
+ * @returns {Promise<AppliedEnv>}
+ */
+export async function applyEnv(app, options = /** @type {ApplyEnvOptions} */ ({})) {
   options.signal?.throwIfAborted()
   const { domain = 'os', sourceCas = null, lock, onProgress = null } = options
   if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
     onProgress?.({ phase: 'topics', topics: lock.topics })
     const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
     const bindings = app.session.authority?.latest()?.registers?.bindings ?? null
+  /** @type {Record<string, string> | null} */
     let std = null
     let boundAny = false
     for (const t of lock.topics) {
       if (bindings ? bindings.has(t) : (await app.query(t, null).catch(() => null)) !== null) continue
       std ??= await seedStandardModules(app.cas)
       try {
-        if (await bindOsTopic(app, t, { accountsTopic: osTopic(options.osName ?? 'dev'), domain, imports: std, sync: false })) boundAny = true
+        if (await bindOsTopic(/** @type {OsBindApp} */ (app), t, { accountsTopic: osTopic(options.osName ?? 'dev'), domain, imports: std, sync: false })) boundAny = true
       } catch (error) {
         // A member who may not bind still converges packages; the drive must be bound, though.
-        if (t === 'vfs' || !String(error?.message).startsWith('OS_TOPIC_BIND_REFUSED:')) throw error
+        if (t === 'vfs' || !String(/** @type {Error} */ (error)?.message).startsWith('OS_TOPIC_BIND_REFUSED:')) throw error
       }
     }
-    if (boundAny) await app.caughtUp()
+    if (boundAny) await app.caughtUp?.()
   }
   onProgress?.({ phase: 'diff', osName: options.osName ?? 'dev' })
   const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
@@ -268,7 +341,7 @@ export async function applyEnv(app, options = {}) {
     if (done.outcome !== 'accepted') {
       throw new Error('ENV_APPLY_REFUSED:' + (done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'))
     }
-    if (typeof app.sync === 'function') await observeOperation(op, 'sync', () => app.sync())
+    if (typeof app.sync === 'function') await observeOperation(op, 'sync', () => app.sync?.())
   }
   return { osName, operationId: task?.id ?? null, installed, removed: remove, totalPackages: keys(lock.packages).length, changed }
 }

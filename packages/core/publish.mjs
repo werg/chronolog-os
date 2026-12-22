@@ -4,6 +4,11 @@ import { ownPublication, publishRegistryPackage } from '../wasm-os/src/registry.
 import { signCoreLock } from '../wasm-os/src/core.mjs'
 import { releaseRevoked } from '../wasm-os/src/release-trust.mjs'
 import { pythonLibraries } from './python.mjs'
+/** @import { Cas, Session } from '../wasm-os/src/shapes.mjs' */
+/** @import { SignedCoreLock } from '../wasm-os/src/core.mjs' */
+
+/** @typedef {Record<string, { version: string, ref: string }>} Releases by package name */
+/** @typedef {Pick<import('@chronolog/peer-session/mirror').CasMirrorClient, 'fetchNode' | 'pushSubgraph'>} Mirror */
 
 export const presets = {
   web: ['js', 'jq', 'rg', 'fd', 'tendril-build', 'oxc', 'ast', 'biome'],
@@ -14,12 +19,19 @@ export const presets = {
 
 // Traverse public links only. Send bounded batches, sharing a visited set
 // across packages so aliases do not retransmit large binaries or libraries.
+/**
+ * @param {Pick<Cas, 'get' | 'getRaw'>} cas
+ * @param {Mirror} mirror
+ * @param {string[]} refs
+ */
 export async function mirrorPackages(cas, mirror, refs) {
   if (typeof mirror.fetchNode !== 'function' || typeof mirror.pushSubgraph !== 'function') {
     throw new Error('CORE_MIRROR_CLIENT_REQUIRED')
   }
   const queue = new Set(refs.map(parseCasRef))
-  let batch = [], size = 0
+  /** @type {{ hash: string, bytes: Uint8Array }[]} */
+  let batch = []
+  let size = 0
   async function flush() {
     if (batch.length && !await mirror.pushSubgraph(batch[0].hash, batch)) throw new Error('CORE_MIRROR_REFUSED')
     // An accepted upload is insufficient evidence that a reader can
@@ -50,14 +62,15 @@ export async function mirrorPackages(cas, mirror, refs) {
   return queue.size
 }
 
-export async function publishCore(app, /** @type {{ releases?: any, mirror?: any, topic?: string, selected?: any }} */ { releases, mirror, topic = 'packages', selected = Object.keys(presets) }) {
-  const domain = app.session.domainOfTopic(topic)
+export async function publishCore(/** @type {Session} */ app, /** @type {{ releases: Releases, mirror?: Mirror, topic?: string, selected?: string[] }} */ { releases, mirror, topic = 'packages', selected = Object.keys(presets) }) {
+  const domain = /** @type {string} an unbound topic has none, and no public log */ (app.session.domainOfTopic(topic))
   if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('CORE_PUBLIC_LOG_REQUIRED')
   const plans = new Map()
   for (const preset of selected) {
     if (!Object.hasOwn(presets, preset)) throw new Error('CORE_PRESET_INVALID')
+    /** @type {Record<string, { name: string, version: string }>} */
     const versions = {}
-    for (const name of presets[preset]) {
+    for (const name of presets[/** @type {keyof typeof presets} checked above */ (preset)]) {
       if (!Object.hasOwn(releases, name)) throw new Error('CORE_PACKAGE_MISSING:' + name)
       versions[name] = { name, version: releases[name].version }
     }
@@ -65,7 +78,9 @@ export async function publishCore(app, /** @type {{ releases?: any, mirror?: any
     plans.set(preset, versions)
   }
   await app.sync()
+  /** @type {{ name: string, version: string, pkgRef: string, description: string }[]} */
   const pending = []
+  /** @type {(() => ReturnType<typeof ownPublication>)[]} */
   const settling = []
   for (const [name, { version, ref }] of Object.entries(releases)) {
     const raw = await app.cas.get(parseCasRef(ref), 'public')
@@ -85,9 +100,10 @@ export async function publishCore(app, /** @type {{ releases?: any, mirror?: any
   const results = await Promise.allSettled([...settling.map(own => own()), ...pending.map(item => publishRegistryPackage(app, { ...item, domain, topic }))])
   const failed = results.find(r => r.status === 'rejected')
   if (failed) throw failed.reason
+  /** @type {Record<string, SignedCoreLock>} */
   const locks = {}
-  for (const [preset, versions] of plans) locks[preset] = await signCoreLock(app, { preset, versions, topic })
-  const claims = /** @type {PromiseFulfilledResult<any>[]} */ (results).map(r => r.value).filter(Boolean) // a rejection threw above
+  for (const [preset, versions] of plans) locks[preset] = await signCoreLock(app, { preset: /** @type {keyof typeof presets} */ (preset), versions, topic })
+  const claims = /** @type {PromiseFulfilledResult<import('../wasm-os/src/registry.mjs').PendingPublication | null>[]} */ (results).map(r => r.value).filter(claim => claim != null) // a rejection threw above
   const settlement = Promise.all(claims.map(claim => claim.settlement.then(result => ({ name: claim.name, version: claim.version, ...result }))))
   return { locks, published: pending.map(p => p.name), status: claims.length ? 'pending' : 'confirmed', settlement }
 }

@@ -72,6 +72,11 @@ for (const c of cases) {
 }
 
 // Terminal programs run as proc-tree processes with a tty; keys are delivered while they wait.
+/** @template T @param {T | null} proc @returns {T} */
+const present = proc => {
+  if (proc === null) throw new Error('PROC_READBACK_MISSING')
+  return proc
+}
 const terminalCases = [
   { name: 'nano edits and saves a file', needs: 'nano', args: ['nano', '/mnt/note.txt'],
     keys: ['hello from nano', '\x0f', '\r', '\x18'], screen: /Wrote 1 line/u, exitCode: 0 },
@@ -100,18 +105,18 @@ if (terminalCases.some(c => existsSync(join(dir, c.needs + '.wasm')))) {
     await app.session.bindTopic({ domain: 'os', topic: 'procs', module: std['chronolog/proc-tree'], imports: std,
       config: { derive: { descriptors: [descriptorRef] } } })
     await app.sync()
-    const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 4_000_000_000, quantumFuel: 400_000_000 }
-    const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
-    let proc = await spawnProc(app, { pid: 'p', descriptorRef, tty: { cols: 80, rows: 24 }, halt, permissions,
-      argv: c.args, env: { TERM: 'xterm-256color', HOME: '/mnt' }, cwd: '/mnt' })
+    const halt = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcHalt} */ ({ mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 4_000_000_000, quantumFuel: 400_000_000 })
+    const permissions = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcPermissions} */ ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' })
+    let proc = present(await spawnProc(app, { pid: 'p', descriptorRef, tty: { cols: 80, rows: 24 }, halt, permissions,
+      argv: c.args, env: { TERM: 'xterm-256color', HOME: '/mnt' }, cwd: '/mnt' }))
     let screen = proc.stdoutDelta ?? ''
     const settle = async () => {
-      while (proc.status === 'yielded') { proc = await stepProc(app, { pid: 'p', proc }); screen += proc.stdoutDelta ?? '' }
+      while (proc.status === 'yielded') { proc = present(await stepProc(app, { pid: 'p', proc })); screen += proc.stdoutDelta ?? '' }
     }
     await settle()
     for (const data of c.keys) {
       if (proc.status === 'exited') break
-      proc = await deliverToProc(app, { pid: 'p', kind: 'stdin', data, step: true })
+      proc = present(await deliverToProc(app, { pid: 'p', kind: 'stdin', data, step: true }))
       screen += proc.stdoutDelta ?? ''
       await settle()
     }

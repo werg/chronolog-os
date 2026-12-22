@@ -163,6 +163,7 @@ for (const [name, { states, mutations, observe }] of Object.entries(models)) {
   assert.equal(result.status, 'success', name + ' ' + detail(result))
   assert.equal(result.distinctStates, states, name + ' reachable states changed, review the bounds')
   assert.equal(result.queuedStates, 0)
+  assert.ok(result.coverage, name + ' ran without coverage')
   const actions = result.coverage.relations.filter(r => r.kind === 'next')
   assert.ok(actions.length > 0)
   for (const action of actions) assert.ok(action.generated > 0, 'Unreachable action ' + action.label)
@@ -171,6 +172,7 @@ for (const [name, { states, mutations, observe }] of Object.entries(models)) {
     assert.equal(source.split(from).length, 2, context + ' must match exactly once')
     const mutant = await explore(source.replace(from, () => to), config)
     assert.equal(mutant.status, 'invariant-violation', context + ' ' + detail(mutant))
+    assert.ok(mutant.violation, context + ' ' + detail(mutant))
     assert.equal(mutant.violation.name, invariant, context + ' ' + detail(mutant))
     assert.ok(mutant.violation.trace.length >= 2, context + ' needs a transition witness')
   }

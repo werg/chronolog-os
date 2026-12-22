@@ -33,7 +33,7 @@ function countingSandbox(sandbox) {
 
 test('vm/<name>: one fact carries the command and its attestation; trusting and executing replicas agree', { skip: !HAS_ALPINE, timeout: 1_800_000 }, async () => {
   const { app } = await createOsTestSession()
-  const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
+  const sandbox = /** @type {any} */ (new QuickJsSandbox({ builtins: /** @type {any} each vendored package declares its own copy of the class */ (osBuiltins()) }))
   try {
     const cas = /** @type {any} */ (app.cas) // each vendored package declares its own copy of the class
     // The machine's boot: firmware, kernel and initrd, in the store
@@ -53,7 +53,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     }
     const submitter = await session(alice, { mode: 'execute' })
     const std = await seedStandardModules(cas)
-    for (const [topic, module, imports, config, initialState] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]]) {
+    for (const [topic, module, imports, config, initialState] of /** @type {any[][]} mixed bindings */ ([['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]])) {
       const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config, ...(initialState !== undefined ? { initialState } : {}) })
       assert.equal(r.ok, true, `bind ${topic}: ${/** @type {any} */ (r).code}`)
     }
@@ -304,7 +304,7 @@ test('createMachine: a second machine with a boot key this device booted starts 
   const prior = process.env.CHRONOLOG_VM_IMAGE_INDEX
   process.env.CHRONOLOG_VM_IMAGE_INDEX = '0' // this process's index only
   t.after(() => { if (prior === undefined) delete process.env.CHRONOLOG_VM_IMAGE_INDEX; else process.env.CHRONOLOG_VM_IMAGE_INDEX = prior })
-  const sandbox = /** @type {any} */ (new QuickJsSandbox({ builtins: osBuiltins() })) // each vendored package declares its own copy of the sandbox class
+  const sandbox = /** @type {any} */ (new QuickJsSandbox({ builtins: /** @type {any} */ (osBuiltins()) })) // each vendored package declares its own copy of the sandbox class
   const counter = { boots: 0, runs: 0 }
   const counted = new Proxy(sandbox, {
     get(target, key) {

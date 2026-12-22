@@ -20,5 +20,5 @@ test('a fork diff reads each drive with one tree query and sees what a full walk
   const fromWalk = await snapshotVfsEntries(walked, 'vfs')
   assert.deepEqual([...fromTree.keys()].sort(), ['/top.txt', '/work', '/work/a.txt', '/work/deep', '/work/deep/b.txt'])
   assert.deepEqual(new Map([...fromTree].sort()), new Map([...fromWalk].sort()), 'the same entries as a walk')
-  assert.equal(fromTree.get('/work/deep/b.txt').size, 10)
+  assert.equal(/** @type {{ size: number }} a file */ (fromTree.get('/work/deep/b.txt')).size, 10)
 })

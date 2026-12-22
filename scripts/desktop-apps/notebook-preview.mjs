@@ -42,6 +42,7 @@ export const plotUrl = model => model.mime === 'image/svg+xml'
 /**
  * Draw `model` on a 2D context of PREVIEW_WIDTH x PREVIEW_HEIGHT. A plot model needs `image`, the
  * decoded image (any CanvasImageSource), drawn to fit with its aspect ratio.
+ * @param {(CanvasImageSource & { width: number, height: number }) | null} [image]
  */
 export function drawPreview(context, model, image = null) {
   const W = PREVIEW_WIDTH, H = PREVIEW_HEIGHT
@@ -52,6 +53,7 @@ export function drawPreview(context, model, image = null) {
   context.fillStyle = '#777777'
   context.fillText(`[${model.count}]`, 8, 8)
   if (model.kind === 'plot') {
+    if (!image) throw new Error('PREVIEW_PLOT_NEEDS_IMAGE')
     const scale = Math.min((W - 16) / image.width, (H - 32) / image.height)
     const w = Math.max(1, Math.round(image.width * scale)), h = Math.max(1, Math.round(image.height * scale))
     context.drawImage(image, Math.round((W - w) / 2), 26 + Math.round((H - 32 - h) / 2), w, h)
