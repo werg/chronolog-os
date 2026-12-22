@@ -30,6 +30,17 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.9.0 to 0.9.1
+
+0.9.1 needs Chronolog 0.3.2.
+
+- `osTopicSource`, `accountsSource`, `servicesSource` and `stagedTopicSource` are gone from the
+  browser functions: the package carries its reducers, without comments, and Node and browsers store
+  the same bytes.
+- `HttpJournal` has `keys()`. A gateway deletes a request's row once its delivery is final, if its
+  app has `operations`. Without them it keeps every row.
+- A response the log refused as late is delivered again. Before, it was lost.
+
 ### From 0.8 to 0.9
 
 0.9 needs Chronolog 0.3. A run's record is now its write's `result`, which the topic keeps. Upgrade
