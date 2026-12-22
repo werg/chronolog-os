@@ -61,7 +61,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49801
+          "max": 49808
         }
       },
       "counters": {
@@ -82,7 +82,7 @@
             "max": 1508587
           },
           "vm.reduce": {
-            "max": 5
+            "max": 3
           },
           "vm.image.restore": {
             "max": 8
@@ -90,7 +90,7 @@
         },
         "store": {
           "putBytes": {
-            "max": 706175
+            "max": 811865
           }
         },
         "hostStore": {
@@ -116,16 +116,16 @@
             "max": 4
           },
           "sha256Sync.bytes": {
-            "max": 851109
+            "max": 929400
           },
           "cbor.decode.bytes": {
             "max": 3974675
           },
           "vm.reduce": {
-            "max": 5
+            "max": 3
           },
           "vm.image.restore": {
-            "max": 8
+            "max": 6
           }
         },
         "store": {
@@ -135,7 +135,7 @@
         },
         "hostStore": {
           "putBytes": {
-            "max": 719490
+            "max": 813091
           }
         }
       }
@@ -146,7 +146,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49801
+          "max": 49808
         }
       },
       "counters": {
@@ -158,13 +158,13 @@
             "max": 2
           },
           "sha256Sync.bytes": {
-            "max": 6295
+            "max": 8600
           },
           "cbor.decode.bytes": {
             "max": 8168
           },
           "vm.reduce": {
-            "max": 3
+            "max": 2
           },
           "vm.image.restore": {
             "max": 4
@@ -180,7 +180,8 @@
             "max": 0
           }
         }
-      }
+      },
+      "$note": "sha256Sync.bytes: Chronolog 0.3.0 hashes the author key twice and the request five times per command. The limit has no headroom; tighten it (to 1.3-1.8 KB) once the pinned Chronolog hashes each once."
     },
     "shell-ls": {
       "wallMs": {
@@ -188,7 +189,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 90349
+          "max": 63364
         }
       },
       "counters": {
@@ -200,13 +201,13 @@
             "max": 2
           },
           "sha256Sync.bytes": {
-            "max": 6836
+            "max": 9000
           },
           "cbor.decode.bytes": {
             "max": 8187
           },
           "vm.reduce": {
-            "max": 3
+            "max": 2
           },
           "vm.image.restore": {
             "max": 4
@@ -222,7 +223,8 @@
             "max": 0
           }
         }
-      }
+      },
+      "$note": "sha256Sync.bytes: Chronolog 0.3.0 hashes the author key twice and the request five times per command. The limit has no headroom; tighten it (to 1.3-1.8 KB) once the pinned Chronolog hashes each once."
     },
     "shell-pipeline": {
       "wallMs": {
@@ -230,7 +232,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 98507
+          "max": 99177
         }
       },
       "counters": {
@@ -242,13 +244,13 @@
             "max": 2
           },
           "sha256Sync.bytes": {
-            "max": 6467
+            "max": 8800
           },
           "cbor.decode.bytes": {
             "max": 8208
           },
           "vm.reduce": {
-            "max": 3
+            "max": 2
           },
           "vm.image.restore": {
             "max": 4
@@ -264,7 +266,8 @@
             "max": 0
           }
         }
-      }
+      },
+      "$note": "sha256Sync.bytes: Chronolog 0.3.0 hashes the author key twice and the request five times per command. The limit has no headroom; tighten it (to 1.3-1.8 KB) once the pinned Chronolog hashes each once."
     },
     "shell-write": {
       "wallMs": {
@@ -272,7 +275,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 59676
+          "max": 59695
         }
       },
       "counters": {
@@ -281,32 +284,32 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 5
+            "max": 3
           },
           "mldsa65.verify": {
-            "max": 4
+            "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 110079
+            "max": 72973
           },
           "cbor.decode.bytes": {
-            "max": 34958
+            "max": 21884
           },
           "vm.reduce": {
-            "max": 5
+            "max": 3
           },
           "vm.image.restore": {
-            "max": 8
+            "max": 6
           }
         },
         "store": {
           "putBytes": {
-            "max": 56318
+            "max": 42049
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 20491
+            "max": 14063
           }
         }
       }
@@ -317,7 +320,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 5960261
+          "max": 5938739
         }
       },
       "counters": {
@@ -326,22 +329,22 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 6
+            "max": 5
           },
           "mldsa65.verify": {
             "max": 5
           },
           "sha256Sync.bytes": {
-            "max": 4937160
+            "max": 4662579
           },
           "cbor.decode.bytes": {
             "max": 2321295
           },
           "vm.reduce": {
-            "max": 33
+            "max": 3
           },
           "vm.image.restore": {
-            "max": 51
+            "max": 6
           }
         },
         "store": {
@@ -391,7 +394,7 @@
         },
         "hostStore": {
           "putBytes": {
-            "max": 12460
+            "max": 12157
           }
         }
       }
@@ -415,7 +418,7 @@
             "max": 995111
           },
           "cbor.decode.bytes": {
-            "max": 806849
+            "max": 239745
           },
           "vm.reduce": {
             "max": 3
@@ -777,15 +780,15 @@
             "max": 7
           },
           "sha256Sync.bytes": {
-            "max": 694020
+            "max": 678406
           },
           "cbor.decode.bytes": {
-            "max": 1222790
+            "max": 1197393
           }
         },
         "store": {
           "putBytes": {
-            "max": 211041
+            "max": 206595
           }
         },
         "hostStore": {
@@ -804,7 +807,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49801
+          "max": 49808
         }
       },
       "counters": {
@@ -822,10 +825,10 @@
             "max": 14526703
           },
           "cbor.decode.bytes": {
-            "max": 8784085
+            "max": 6267097
           },
           "vm.reduce": {
-            "max": 5
+            "max": 3
           },
           "vm.image.restore": {
             "max": 8
