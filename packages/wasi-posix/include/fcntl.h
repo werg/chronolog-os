@@ -9,10 +9,30 @@
 #ifndef F_DUPFD_CLOEXEC
 #define F_DUPFD_CLOEXEC 1030
 #endif
-/* wasi-libc defines O_CLOEXEC as 0 (WASI has no exec). Here it is a bit of its own, which pipe2 and
- * dup3 honor. open and openat ignore it (wasi-libc keeps only the bits it knows); a caller that
- * needs the mark sets it with fcntl(F_SETFD, FD_CLOEXEC), as CPython does when O_CLOEXEC on open
- * does not take. */
+/* wasi-libc defines O_CLOEXEC as 0 (WASI has no exec). Here it is a bit of its own, which open,
+ * pipe2 and dup3 honor. */
 #undef O_CLOEXEC
 #define O_CLOEXEC 0x40000000
+/* Record locks (wasi-libc defines struct flock): the runtime has none, see fcntl in CONTRACT.md. */
+#ifndef F_GETLK
+#define F_GETLK 5
+#define F_SETLK 6
+#define F_SETLKW 7
+#define F_RDLCK 0
+#define F_WRLCK 1
+#define F_UNLCK 2
+#endif
+#ifndef O_NOCTTY
+#define O_NOCTTY 0
+#endif
+/* wasi-libc's drop the mode of a file they create (open.c). */
+#ifdef __cplusplus
+extern "C" {
+#endif
+int open(const char *, int, ...) __asm__("__chronolog_open");
+int openat(int, const char *, int, ...) __asm__("__chronolog_openat");
+int creat(const char *, mode_t) __asm__("__chronolog_creat");
+#ifdef __cplusplus
+}
+#endif
 #endif

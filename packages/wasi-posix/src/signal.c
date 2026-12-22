@@ -3,6 +3,8 @@
  * `signal`) are taken with wasi_ext.sig_next and handled when the process would wait: in a
  * terminal read or a poll. raise() and kill() of the own process handle them at once. */
 #include <errno.h>
+#include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -16,6 +18,8 @@
 static struct sigaction actions[MAX_SIGNAL + 1];
 static unsigned long long blocked, pending, interrupting;
 static int depth;
+static unsigned long handled; /* handlers run so far */
+static int suspended;          /* in sigsuspend: any handler ends the wait, SA_RESTART or not */
 
 /* How many handlers are running. sigsetjmp saves it and siglongjmp restores it, so a handler
  * that leaves by siglongjmp (back to a prompt, say) does not count as running forever. */
@@ -102,6 +106,7 @@ static int deliver(int sig) {
   forget_left_handlers(&frame);
   if (depth < TRACKED_DEPTH) entered[depth] = (uintptr_t)&frame;
   depth++;
+  handled++;
   if (flags & SA_SIGINFO) {
     siginfo_t info = {.si_signo = sig, .si_code = SI_KERNEL};
     act->sa_sigaction(sig, &info, NULL);
@@ -133,7 +138,9 @@ int __chronolog_signals_dispatch(void) {
     if (__chronolog_ext_sig_next(&sig) || sig <= 0) break;
     if (valid(sig)) pending |= BIT(sig);
   }
-  return deliver_pending();
+  unsigned long before = handled;
+  int interrupted = deliver_pending();
+  return interrupted || (suspended && handled != before);
 }
 
 int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict old) {
@@ -206,3 +213,60 @@ int killpg(pid_t pgrp, int sig) {
   return kill(pgrp == 0 ? 0 : -pgrp, sig);
 }
 void (*__sysv_signal(int sig, void (*handler)(int)))(int) { return signal(sig, handler); }
+
+/* Wait for a handler to run. A process that nothing can signal would wait forever: a batch run's
+ * lone timer elapses at once, and the call fails with EDEADLK. */
+int sigsuspend(const sigset_t *mask) {
+  unsigned long long saved = blocked;
+  unsigned long before = handled;
+  int was = suspended;
+  blocked = to_mask(mask);
+  suspended = 1;
+  __chronolog_signals_dispatch();
+  if (handled == before) poll(NULL, 0, INT_MAX);
+  suspended = was;
+  blocked = saved;
+  int ran = handled != before;
+  deliver_pending();
+  return fail(ran ? EINTR : EDEADLK);
+}
+
+int pause(void) {
+  sigset_t mask;
+  from_mask(blocked, &mask);
+  return sigsuspend(&mask);
+}
+
+int sigpause(int sig) {
+  sigset_t mask;
+  from_mask(blocked, &mask);
+  return sigdelset(&mask, sig) ? -1 : sigsuspend(&mask);
+}
+
+static int hold(int how, int sig) {
+  sigset_t set;
+  sigemptyset(&set);
+  return sigaddset(&set, sig) ? -1 : sigprocmask(how, &set, NULL);
+}
+int sighold(int sig) { return hold(SIG_BLOCK, sig); }
+int sigrelse(int sig) { return hold(SIG_UNBLOCK, sig); }
+int sigignore(int sig) { return signal(sig, SIG_IGN) == SIG_ERR ? -1 : 0; }
+
+int sigisemptyset(const sigset_t *set) {
+  for (int s = 1; s <= MAX_SIGNAL; s++) if (sigismember(set, s) == 1) return 0;
+  return 1;
+}
+int sigorset(sigset_t *out, const sigset_t *a, const sigset_t *b) {
+  for (size_t i = 0; i < sizeof out->__bits / sizeof *out->__bits; i++) out->__bits[i] = a->__bits[i] | b->__bits[i];
+  return 0;
+}
+int sigandset(sigset_t *out, const sigset_t *a, const sigset_t *b) {
+  for (size_t i = 0; i < sizeof out->__bits / sizeof *out->__bits; i++) out->__bits[i] = a->__bits[i] & b->__bits[i];
+  return 0;
+}
+
+/* A handler runs on the program's own stack; Wasm gives it no other. */
+int sigaltstack(const stack_t *restrict next, stack_t *restrict old) {
+  if (old) *old = (stack_t){.ss_flags = SS_DISABLE};
+  return !next || next->ss_flags & SS_DISABLE ? 0 : fail(ENOSYS);
+}

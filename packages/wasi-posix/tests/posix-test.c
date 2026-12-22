@@ -2,8 +2,11 @@
 /* One test program for libchronolog-posix, installed under several package names.
  * `posix-test <case>` runs a case and prints lines that tests/wasi-posix.test.mjs compares
  * exactly; as `child` it is the program the cases spawn. */
+#include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -387,6 +390,52 @@ int main(int argc, char **argv) {
     raise(SIGTERM);
     printf("not reached\n");
     return 0;
+  }
+  if (!strcmp(c, "account")) {
+    /* The one account comes from the environment; nobody else exists. */
+    struct passwd *pw = getpwuid(getuid());
+    printf("before: %s\n", pw ? pw->pw_name : "none");
+    setenv("USER", "ann", 1);
+    setenv("HOME", "/home/ann", 1);
+    pw = getpwnam("ann");
+    printf("%s uid=%u home=%s\n", pw ? pw->pw_name : "none", pw ? (unsigned)pw->pw_uid : 1, pw ? pw->pw_dir : "");
+    struct group *gr = getgrgid(getgid());
+    printf("group %s, bob %s\n", gr ? gr->gr_name : "none", getpwnam("bob") ? "exists" : "unknown");
+    printf("setuid(0)=%d setuid(5)=%d %s\n", setuid(0), setuid(5), errno == EPERM ? "EPERM" : strerror(errno));
+    return 0;
+  }
+  if (!strcmp(c, "files")) {
+    char name[] = "/tmp/partXXXXXX.txt";
+    int fd = mkstemps(name, 4);
+    check(fd >= 0 && !strcmp(name + strlen(name) - 4, ".txt") && !strstr(name, "XXXXXX"), "mkstemps");
+    printf("chown: self=%d", chown(name, getuid(), getgid()));
+    printf(" other=%d %s\n", chown(name, 7, 7), errno == EPERM ? "EPERM" : strerror(errno));
+    struct flock lock = {.l_type = F_WRLCK};
+    printf("lock: %d %s", fcntl(fd, F_SETLK, &lock), errno == ENOSYS ? "ENOSYS" : strerror(errno));
+    printf(", holder=%s\n", fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type == F_UNLCK ? "none" : "?");
+    char dir[] = "/tmp/dirXXXXXX";
+    struct stat st;
+    check(mkdtemp(dir) && !stat(dir, &st) && S_ISDIR(st.st_mode), "mkdtemp");
+    printf("mkdtemp ok\n");
+    return 0;
+  }
+  if (!strcmp(c, "suspend")) {
+    signal(SIGUSR1, on_signal);
+    sigset_t block, none;
+    sigemptyset(&none);
+    sigemptyset(&block);
+    sigaddset(&block, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &block, NULL);
+    raise(SIGUSR1);
+    printf("blocked: got=%d\n", got);
+    int rc = sigsuspend(&none);
+    printf("sigsuspend: %d %s got=%d\n", rc, errno == EINTR ? "EINTR" : strerror(errno), got);
+    rc = sigsuspend(&none);
+    printf("nothing to wait for: %d %s\n", rc, errno == EDEADLK ? "EDEADLK" : strerror(errno));
+    errno = ENOENT;
+    fflush(stdout);
+    dup2(1, 2);
+    err(4, "cannot open %s", "it");
   }
   fprintf(stderr, "unknown case %s\n", c);
   return 2;
