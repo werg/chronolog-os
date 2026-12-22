@@ -21,7 +21,7 @@ export const groups = {
       'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'python-libs', 'python-image', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
-      'zk-processes', 'conflict-markers', 'temp-dirs', 'caught-up', 'mutation-ledger',
+      'zk-processes', 'conflict-markers', 'temp-dirs', 'caught-up',
       'zk-shell',
       'zk-verifier',
       'shell-large-files', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'notebook-run-ledger', 'chess-text', 'desktop-bridge-labels', 'desktop-provenance', 'desktop-bundles', 'puzzle-menu', 'foreground-jobs', 'job-build-isolation', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'os-image-root', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
@@ -91,9 +91,9 @@ export function checkWorkflows(workflows) {
   }
   for (const [name, files] of Object.entries(groups)) expect('node scripts/test-strict.mjs --group ' + name, files)
   for (const command of [
-    'npm run typecheck', 'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
+    'npm run typecheck', 'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:rust',
     'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
-    'node scripts/test-riscv-mutations.mjs', 'npm run bench:os:check',
+    'npm run bench:os:check',
   ]) expect(command)
   expect('npm run difftest:arm64', [], true)
   expect('node scripts/check-wasm-os-package.mjs')

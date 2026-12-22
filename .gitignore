@@ -22,7 +22,6 @@ artifacts/
 /.chronolog/
 packages/wasi-jet/target/
 
-/.os-mutations-*/
 docs/data/*.rows.jsonl
 packages/wasi-posix/build/
 # The preinstalled image's files (packages/nix-autoport/artifacts/, under the artifacts/ rule above,

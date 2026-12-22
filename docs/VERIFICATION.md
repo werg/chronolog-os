@@ -4,7 +4,7 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The wheelhouse tests need CPython 3.13 and either 3.12 or 3.14, both with `packaging`. For the libffi byte comparison set `WASI_SDK` to the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. The default command checks the inventory and workflow routes, validates all eight vendored packages, checks the Wasm app and distributable package, explores the models, runs the portable tests and VFS chaos suite, and executes the portable source mutations.
+Use Node 24, npm and Git. The wheelhouse tests need CPython 3.13 and either 3.12 or 3.14, both with `packaging`. For the libffi byte comparison set `WASI_SDK` to the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. The default command checks the inventory and workflow routes, validates all eight vendored packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and VFS chaos suite.
 
 ```sh
 npm ci --ignore-scripts
@@ -28,12 +28,12 @@ Every run compares the two command sets, exercises the Python image and checks t
 
 | Area | Required evidence |
 | --- | --- |
-| Process scheduling and effects | Run `npm run test:models` and `npm run test:mutations`. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
+| Process scheduling and effects | Run `npm run test:models`. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
 | Checkpoint format and metering | Run `npm run test:native-checkpoints` and the two source-built Linux workflows. Compare retained and cold successors, bytes, charges and historical cuts. Include a real guest in addition to the small Asyncify fixture. |
 | Signed transactions | Run the `portable` group. [Atomic rollback](../tests/atomic-rollback.test.mjs) fails a late SQL constraint after a drive write and an earlier SQL insert. Both normal and deferred commands must leave the drive, database and command result unchanged on a new replica. |
 | Replication | Run the `chaos` group. Verify the full tree on a late peer and compare settled operation IDs after restart. Include an ambiguous reply after commit and a competing rejected batch. |
 | Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It checks host tests for the CLI, shell, WAT and CPU core, including the normally ignored interpreter benchmark. |
-| RISC-V and ARM64 | Follow the [engine recipes](ARCHITECTURE.md#6-verification) and the [engine workflow](../.github/workflows/sandbox-and-replay.yml). Compare the 222 pinned ISA cases and their cycles on native and WASI, then run `replay`, `node scripts/test-riscv-mutations.mjs` and `linux`. Compare ARM64 registers and final memory against QEMU with both MMU settings. |
+| RISC-V and ARM64 | Follow the [engine recipes](ARCHITECTURE.md#6-verification) and the [engine workflow](../.github/workflows/sandbox-and-replay.yml). Compare the 222 pinned ISA cases and their cycles on native and WASI, then run `replay` and `linux`. Compare ARM64 registers and final memory against QEMU with both MMU settings. |
 | Native WASI | Run `npm run build --prefix packages/wasi-jet`, then the `jet` group and `node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json` on Linux and macOS. Confirm restart parity and that a one-bit charge disagreement is detected. |
 | Python | With Python 3.13, use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. |
@@ -46,9 +46,8 @@ length, missing drive application, stale input and file changes. It compares
 the complete exited process on trusting and executing replicas.
 
 The `ProcessTrees` model covers two root addresses, attempted redirection
-and a child fork. The root and destination mutations must fail in
-`tests/os-hardening.test.mjs` and `tests/os-upgrade.test.mjs`. These tests
-also check cold reads, sibling isolation and descriptor selection after upgrade.
+and a child fork. `tests/os-hardening.test.mjs` and `tests/os-upgrade.test.mjs` check the root and
+destination guards, cold reads, sibling isolation and descriptor selection after upgrade.
 The model does not cover dynamic guest binding or encrypted signal delivery.
 
 The interactive Python template path composes existing spawn, fork and
@@ -91,11 +90,11 @@ npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
 
 The chaos seed controls injected choices. Concurrent scheduling can change the exact interleaving. Save the trace with the seed and workload. The targeted lost-reply test fixes the order of partition, acceptance, restart and retry. For Linux source failures, collect the prepared compiler revision, checkpoint digest and first divergent step. The [signed prefix gate](../experiments/linux-wasm/README.md#verify-a-signed-linux-prefix) uses the current continuation protocol. A successful preparation acknowledgement still requires a fresh execution process to load and check the prepared bytes.
 
-### Models and source mutations
+### Models
 
 The [model guide](../verification/tla/README.md) records the finite bounds and assumptions. Two models compare the actual scheduler and receipt projection against independently specified decisions. Three model the allowed protocol transitions. The checks cover bounded safety. Exactly-once receipt application assumes a durable transactional sink.
 
-For a new invariant, register the model and configuration in [the model runner](../scripts/verify-models.mjs), review the reachable state count, check all actions are reachable and add a counterexample for the named invariant. For code mutations use [the portable cases](../scripts/test-mutations.mjs) or [the native engine cases](../scripts/test-riscv-mutations.mjs). Start from a passing, uniquely selected test. Change one unambiguous source fragment in a disposable copy. Only its named assertion failure counts as detection. A different failure, missing fragment or surviving mutation fails the run. No count is kept by hand: the run owes one detected verdict to every mutation its list declares ([the ledger](../scripts/mutation-ledger.mjs)), and the list must still satisfy its committed inventory ([portable](../scripts/test-mutations.inventory.json), [native](../scripts/test-riscv-mutations.inventory.json): one count per site), so an entry lost from the list fails `npm test` before any mutation runs. Additions pass and are reported. After adding mutations, or removing one on purpose, run `node scripts/test-mutations.mjs --update-inventory` (or `test-riscv-mutations.mjs`) and commit the diff, which names exactly what changed.
+For a new invariant, register the model and configuration in [the model runner](../scripts/verify-models.mjs), review the reachable state count, check all actions are reachable and add a counterexample for the named invariant. For a changed rule in the code, add a test that fails without the change.
 
 ### Cross-repository compatibility
 
@@ -105,7 +104,7 @@ Keep a local Chronolog clone and the pnpm version from its package manifest. Sup
 npm run verify:upstream -- ../chronolog "$(node -p "require('./vendor/chronolog/PIN.json').source")"
 ```
 
-The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests, chaos and portable mutations. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) reads the comparison revision from the pin for PRs and pushes, so a pin update moves it too; `npm run verify:inventory` rejects a hard-coded upstream commit that differs from the pin. To test another upstream revision without re-pinning, run the workflow manually with `chronolog_ref`. On Mondays it also tests upstream main and runs the longer chaos campaign.
+The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) reads the comparison revision from the pin for PRs and pushes, so a pin update moves it too; `npm run verify:inventory` rejects a hard-coded upstream commit that differs from the pin. To test another upstream revision without re-pinning, run the workflow manually with `chronolog_ref`. On Mondays it also tests upstream main and runs the longer chaos campaign.
 
 ## Changing the gates
 

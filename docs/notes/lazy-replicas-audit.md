@@ -76,18 +76,6 @@ trust policy; C executes everything.
 Measured (Node 24, about 2.7 s, max RSS about 425 MB): the background fold fetched 47 nodes,
 488,577 bytes, almost all reducer module sources. Acting fetched 266 of 272 memory nodes (U2).
 
-Mutations (`scripts/test-mutations.mjs`):
-
-- The pinned trust branch made `if (false)` is caught by "a background replica instantiates no
-  guest program".
-- `kernelOutputs` keeping the first run instead of the latest (`??=`) is caught by "the notebook
-  shows each cell's latest run".
-
-Both were detected in a run of only these sites. The Tendriller scheduler guard has no mutation
-harness. Forcing `wakeableHere` to wake every process fails
-`scripts/test/provider-runtime.test.mjs` "a device wakes only the shared processes it shows or
-owns" (checked by hand).
-
 Browser: `DESKTOP_LAZY=1` in `scripts/test/browser/desktop-wm-e2e.test.mjs`
 (`desktop-lazy-scenario.mjs`). It reads `lazy.counters` from the page worker (`lazy-counters.mjs`:
 guest instantiations, content received, which checkpoint roots are held) and logs

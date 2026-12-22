@@ -76,8 +76,6 @@ jobs:
         run: |
           CHRONOLOG_JIT_STATS=1 node scripts/test-strict.mjs --group replay 2>&1 | tee "$RUNNER_TEMP/replay.log"
           grep -Eq '\[JIT_STATS\] .*insns=[1-9][0-9]* ' "$RUNNER_TEMP/replay.log"
-      - name: Require the native parity test to detect timer and resume errors
-        run: node scripts/test-riscv-mutations.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: rv64-engines

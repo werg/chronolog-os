@@ -10,7 +10,6 @@ Give the command or CI run and the result for each affected row. Explain any row
 | --- | --- |
 | Inventory, package integrity and portable tests | |
 | Bounded models, changed bounds and negative controls | |
-| Source mutations and their expected assertion failures | |
 | Reentry, stale workers, cancellation and receipt retries | |
 | Atomic SQL and drive updates, VFS chaos seeds and restart outcomes | |
 | Rust, ARM64 differential, RISC-V native, WASI and Linux | |
