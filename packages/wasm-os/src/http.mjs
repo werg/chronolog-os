@@ -22,7 +22,8 @@ export { httpRequestOrigin } from './http-policy.mjs'
 /** @import { HttpCredentialBinding, HttpMethod, HttpRequestPayload } from './http-policy.mjs' */
 /** @typedef {import('./shapes.mjs').Session} Session */
 /** @typedef {OsApp & { content: Pick<Session['content'], 'get' | 'put'> }} HttpApp */
-/** @typedef {HttpApp & Pick<Session, 'simulate' | 'onChange'>} GatewayApp */
+/** `operations`: without it a gateway cannot tell which deliveries are final, so it keeps every journal row. */
+/** @typedef {HttpApp & Pick<Session, 'simulate' | 'onChange'> & Partial<Pick<Session, 'operations'>>} GatewayApp */
 /** A fork whose requests a gateway releases. @typedef {Pick<LogBranch, 'query' | 'simulate' | 'submit' | 'subscribe'>} GatewayBranch */
 /** A request as a guest staged it (`checkHttpRequest` decides). @typedef {HttpRequestPayload | ProcHttpRequest} HttpRequest */
 /** @typedef {'once' | 'origin' | 'denied'} HttpApproval */
@@ -53,12 +54,17 @@ export { httpRequestOrigin } from './http-policy.mjs'
  * @property {string} [bodyRef] else a blob
  * @property {ContentReference} [content]
  */
-/** @typedef {{ phase: 'dispatching' | 'receipt', receipt?: HttpReceipt }} HttpJournalRow */
+/**
+ * `delivery` is the operation id of the write that delivers the receipt to the log. A row without
+ * one (a dispatch, a response only a fork took) is kept.
+ * @typedef {{ phase: 'dispatching' | 'receipt', receipt?: HttpReceipt, delivery?: string }} HttpJournalRow
+ */
 /**
  * @typedef {object} HttpJournal
  * @property {(key: string) => Promise<HttpJournalRow | null | undefined>} get
  * @property {(key: string, value: HttpJournalRow) => Promise<unknown>} set
  * @property {(key: string) => Promise<unknown>} delete
+ * @property {() => Promise<readonly string[]>} keys every row's key, of any log
  */
 export const HTTP_RECEIPT_FORMAT = 'chronolog-http-response/v2'
 /** Limits shared with the Tendriller relay: request body 1 MiB, response 8 MiB, 30 s. */
@@ -350,6 +356,7 @@ export function memoryHttpJournal() {
   const rows = new Map()
   return {
     async get(key) { return rows.get(key) ?? null }, async set(key, value) { rows.set(key, value) }, async delete(key) { rows.delete(key) },
+    async keys() { return [...rows.keys()] },
   }
 }
 
@@ -361,6 +368,12 @@ export function memoryHttpJournal() {
  */
 const withLock = (name, fn) => globalThis.navigator?.locks?.request
   ? /** @type {Promise<T>} */ (globalThis.navigator.locks.request('chronolog-http:' + name, fn)) : fn() // lib types wrap the promise twice
+
+/** Running fork gateways by journal: a fork's requests share the parent's keys, so its rows stay meanwhile. */
+/** @type {WeakMap<HttpJournal, number>} */
+const forksOf = new WeakMap()
+/** Refused deliveries of one wait before the gateway reports the refusal instead of writing another. */
+const DELIVERY_ATTEMPTS = 8
 
 /**
  * The rest are `releaseHttpRequest`'s options.
@@ -383,12 +396,18 @@ const withLock = (name, fn) => globalThis.navigator?.locks?.request
  * gets the same response again rather than a second fetch. After a reload, a GET
  * is fetched again, but an uncertain write is completed with `error: 'uncertain'`
  * instead of being sent twice. A delivery that loses its fence is dropped.
+ *
+ * A row is deleted once its delivery is final: until then the log can still refuse the delivery (as
+ * `late`, say), and the same response is delivered again as a new write. That happens in the
+ * background, and `start` picks up what an earlier gateway left behind.
  * `submitOptions` is spread into each submission (a page passes `{ attest: true }`).
  *
  * With `branch`, the gateway releases what waits on that fork: requests are read and receipts
  * written there, while `app` stays the owner's session, which signs, stores the bodies and names
  * the log. The same checks apply, `approve` included. A fork inherits the requests that waited
- * when it was made, so pass the parent gateway's `journal` to send each of those once.
+ * when it was made, so pass the parent gateway's `journal` to send each of those once. A fork has no
+ * finality: it deletes no row, and until it stops no gateway on that `journal` object does. A request
+ * whose row was deleted before the fork's gateway began is a dispatch of unknown outcome to the fork.
  */
 export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {CreateEgressGatewayOptions} */ {
   owner, approve, branch = null, procTopic = 'procs', driveTopic = 'vfs', domain = null, watchFiles = true,
@@ -409,6 +428,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
   /** @type {Promise<string[]> | null} */
   let scanning = null
   let dirty = false
+  if (branch) forksOf.set(journal, (forksOf.get(journal) ?? 0) + 1)
 
   // Act on this device's fold, like any write: the delivery is done when it folds here. A later
   // refusal (say a `late` write) leaves the process waiting, and the next scan delivers the
@@ -422,21 +442,83 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     })
   }
 
-  /** @param {string} key @param {string} method @param {(uncertain: boolean) => Promise<HttpReceipt | null>} release */
-  async function settle(key, method, release) {
+  /**
+   * The write that delivers one answer. Its operation id is stable across retries, and a new one only
+   * after the log refused the last for good (submitting that id again would answer with the refusal).
+   * `sent`: this device wrote one before. `stands`: the log holds the last one.
+   * @param {string} prefix @param {string} seed
+   */
+  async function deliveryOf(prefix, seed) {
+    let id = '', sent = false
+    for (let attempt = 0; attempt < DELIVERY_ATTEMPTS; attempt++) {
+      id = prefix + (await sha256Hex(encoder.encode(attempt ? seed + '/' + attempt : seed))).slice(0, 32)
+      const op = await app.operations?.get(id)
+      if (!op) return { id, sent, stands: false }
+      sent = true
+      // A write refused past the guest limits is written again by the session: `materialized` waits for that one.
+      if ((await op.inspect()).status !== 'refused' || (await op.materialized({ signal: controller.signal })).outcome === 'accepted') {
+        return { id, sent, stands: true }
+      }
+    }
+    return { id, sent, stands: false }
+  }
+
+  /** Delete `key`'s row once `delivery` is final. Never awaited by a delivery; ends with the gateway. */
+  async function forget(/** @type {string} */ key, /** @type {string} */ delivery) {
+    try {
+      const op = await app.operations?.get(delivery)
+      if (!op) return
+      // Rejects when the gateway stops or the session closes: the next start looks again.
+      const done = await op.finalized({ signal: controller.signal }).catch(() => null)
+      if (done?.outcome !== 'accepted') return
+      await withLock(key, async () => {
+        if (controller.signal.aborted || forksOf.get(journal)) return
+        const row = await journal.get(key)
+        if (row?.phase === 'receipt' && row.delivery === delivery) await journal.delete(key)
+      })
+    } catch (error) { if (!controller.signal.aborted) console.warn('HTTP journal cleanup failed', key, error) }
+  }
+
+  /** The rows of this log an earlier gateway delivered and did not see become final. */
+  async function forgetDelivered() {
+    try {
+      for (const key of await journal.keys()) {
+        if (controller.signal.aborted) return
+        if (!key.startsWith(app.logId + '/')) continue
+        const row = await journal.get(key)
+        if (row?.phase === 'receipt' && row.delivery) void forget(key, row.delivery)
+      }
+    } catch (error) { if (!controller.signal.aborted) console.warn('HTTP journal cleanup failed', error) }
+  }
+
+  /**
+   * The receipt for `key`, fetched at most once, and the write to deliver it with. Null when there is
+   * nothing to deliver.
+   * @param {string} key @param {string} method @param {() => ReturnType<typeof deliveryOf>} deliver
+   * @param {(uncertain: boolean) => Promise<HttpReceipt | null>} release
+   */
+  async function settle(key, method, deliver, release) {
     return withLock(key, async () => {
       let row = await journal.get(key)
+      const { id, sent, stands } = await deliver()
+      if (!row && sent) {
+        // Delivered already, and the row deleted: this view is behind, and the change that brings the
+        // delivery scans again. For a fork, or once refused, the request may have been sent.
+        if (stands && !branch) return null
+        row = { phase: 'dispatching' }
+      }
+      const delivery = branch ? {} : { delivery: id }
       if (!row?.receipt) {
         if (row?.phase === 'dispatching' && method !== 'GET') {
-          row = { phase: 'receipt', receipt: /** @type {HttpReceipt} */ (await release(true)) } // an uncertain one is always made
+          row = { phase: 'receipt', receipt: /** @type {HttpReceipt} */ (await release(true)), ...delivery } // an uncertain one is always made
         } else {
           const receipt = await release(false)
           if (!receipt) return null
-          row = { phase: 'receipt', receipt }
+          row = { phase: 'receipt', receipt, ...delivery }
         }
         await journal.set(key, row)
-      }
-      return row.receipt
+      } else if (!branch && row.delivery !== id) await journal.set(key, row = { ...row, ...delivery })
+      return { receipt: /** @type {HttpReceipt} */ (row.receipt), operationId: id }
     })
   }
 
@@ -449,17 +531,17 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     // waiting at: if a reordered history moves the wait, the journaled response is delivered
     // again at the new fence instead of being fetched twice.
     const key = [app.logId, 'proc', proc.pid, proc.incarnation, request.id, await httpRequestDigest(request)].join('/')
-    const receipt = await settle(key, request.method ?? 'GET', uncertain => uncertain
+    const settled = await settle(key, request.method ?? 'GET', () => deliveryOf('http-deliver:', key + '/' + c.stepId), uncertain => uncertain
       ? uncertainReceipt(request)
       : releaseHttpRequest(app, request, { ...options, approve, pid: proc.pid, program: programOf(proc), signal: controller.signal,
         onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
-    if (!receipt) return
+    if (!settled) return
+    const { receipt, operationId } = settled
     /** @type {LogTopicUpdate[]} */
     const updates = [{ topic: procTopic, input: { command: 'deliver', arguments: {
       pid: proc.pid, kind: 'http', requestId: request.id, data: receipt, step: true,
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
     } } }]
-    const operationId = 'http-deliver:' + (await sha256Hex(encoder.encode(key + '/' + c.stepId))).slice(0, 32)
     // Simulate and submit at one author time from the session's clock (above the newest anchor),
     // unless the simulation ran so long that the time went stale (submitAuthorTime).
     const procDomain = domain ?? app.session?.domainOfTopic?.(procTopic) ?? 'os'
@@ -477,6 +559,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
       const refused = /** @type {{ outcome?: string, reason: string }} */ (error)
       if (refused.outcome !== 'rejected' || !/^proc:(continuation_fenced|terminated|unknown_pid)$/u.test(refused.reason)) throw error
     }
+    if (!branch) void forget(key, operationId)
     onReceipt?.(receipt, { pid: proc.pid, id: request.id })
   }
 
@@ -495,12 +578,13 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     let request
     try { if (file && file.size <= 8192) request = JSON.parse(/** @type {string} */ (file.text)) } catch { /* refused below */ }
     if (!request || request.id !== id) return
-    const receipt = await settle(key, request.method ?? 'GET', uncertain => uncertain
+    const settled = await settle(key, request.method ?? 'GET', () => deliveryOf('http-file:', key), uncertain => uncertain
       ? uncertainReceipt(request)
       : releaseHttpRequest(app, request, { ...options, approve, program: 'chronolog fetch', signal: controller.signal,
         onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
-    if (!receipt) return
-    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId: 'http-file:' + (await sha256Hex(encoder.encode(key))).slice(0, 32),
+    if (!settled) return
+    const { receipt, operationId } = settled
+    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId,
       updates: [{ topic: driveTopic, command: 'writeFile', input: { command: 'writeFile', arguments: {
         path: RESPONSES + '/' + id + '.json', text: JSON.stringify(receipt), expectedVersion: 0, onConflict: 'reject',
       } } }] }
@@ -508,6 +592,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
       const refused = /** @type {{ outcome?: string, reason: string }} */ (error)
       if (refused.outcome !== 'rejected' || !/^vfs:version_conflict/u.test(refused.reason)) throw error
     }
+    if (!branch) void forget(key, operationId)
     onReceipt?.(receipt, { pid: null, id, requestEntry })
   }
 
@@ -574,7 +659,13 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
         if (!change?.changedTopics || change.changedTopics.some(t => relevant.has(t))) scheduleScan()
       })
       scheduleScan()
+      if (!branch) void forgetDelivered()
     },
-    stop() { unsubscribe?.(); unsubscribe = null; controller.abort() },
+    stop() {
+      unsubscribe?.()
+      unsubscribe = null
+      if (branch && !controller.signal.aborted) forksOf.set(journal, (forksOf.get(journal) ?? 1) - 1)
+      controller.abort()
+    },
   }
 }

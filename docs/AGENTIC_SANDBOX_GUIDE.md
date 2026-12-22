@@ -502,7 +502,10 @@ not, and the guest resumes as soon as the delivery folds there. Nothing waits
 for finality. The journal is keyed by the intent (process incarnation, request
 id and digest) and keeps the response, so a delivery the log refuses (say, a
 late write) or a wait that a reorder moved is answered again from the journal,
-never fetched twice.
+never fetched twice. In the background the gateway deletes a row once its
+delivery is final, and `start()` covers rows an earlier gateway left. This
+needs `app.operations` and the journal's `keys()`. A dispatch without a known
+outcome and rows a running fork's gateway shares stay.
 
 The journal marks a dispatch before the network call. After a restart a GET
 is asked and fetched again; an interrupted write completes with

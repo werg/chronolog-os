@@ -14,7 +14,7 @@ import {
   createEgressGateway, httpRequestDigest, memoryHttpJournal, readHttpBody, releaseHttpRequest,
   tendrillerRelay, verifyHttpResponseFile,
 } from '../packages/wasm-os/src/http.mjs'
-import { neverAnchors, promptly, quickSettlement } from './helpers.mjs'
+import { TEST_SLACK_MS, neverAnchors, promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
 const requests = {
@@ -158,6 +158,94 @@ test('a delivery completes on a log that never settles; a refused delivery is se
   await promptly(run(gateway), 'a delivery must not wait for finality')
   assert.equal(fetchFn.calls.length, 1, 'a refused delivery must not fetch again')
   const done = await get('reader')
+  assert.equal(done.status, 'exited')
+  assert.equal(JSON.parse(done.stdout).base64, 'b2s=')
+})
+
+const until = async (/** @type {() => unknown} */ ready, /** @type {string} */ witness) => {
+  for (let i = 0; i < 600; i++) {
+    if (await ready()) return
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.fail(witness)
+}
+const keysOf = async journal => (await journal.keys()).sort()
+const kept = { owner: 'alice', watchFiles: false, approve: async () => /** @type {const} */ ('origin') }
+
+test('a journal row goes once its delivery is final, never while dispatching, and a view behind the log sends nothing again', { timeout: 180000 }, async t => {
+  const { app, spawn, get } = await setup(t)
+  await spawn(app, 'reader', 'get')
+  await spawn(app, 'writer', 'post')
+  const stale = await app.query('procs', { query: 'list', arguments: {} })
+  const fetchFn = fetchStub(() => new Response('ok'))
+  const journal = memoryHttpJournal()
+  // Not this gateway's to judge: a dispatch under way, a receipt no known write delivered, another log's.
+  await journal.set(app.logId + '/proc/busy', { phase: 'dispatching' })
+  await journal.set(app.logId + '/proc/undelivered', { phase: 'receipt' })
+  await journal.set('other-log/proc/x', { phase: 'receipt', delivery: 'http-deliver:x' })
+  const others = await keysOf(journal)
+
+  // Offline, the deliveries fold here and stay provisional: the tab goes away before they are final.
+  app.setOnline(false)
+  const first = createEgressGateway(app, { ...kept, fetchFn, journal })
+  await run(first)
+  assert.equal((await get('writer')).status, 'exited')
+  assert.equal((await keysOf(journal)).length, others.length + 2, 'a provisional delivery keeps its row')
+  first.stop()
+  app.setOnline(true)
+  await app.sync()
+  await app.whenFinal('os')
+  assert.equal((await keysOf(journal)).length, others.length + 2)
+
+  // The next gateway's start covers what the first left behind.
+  const second = createEgressGateway(app, { ...kept, fetchFn, journal })
+  second.start()
+  t.after(() => second.stop())
+  await until(async () => (await keysOf(journal)).length === others.length, 'the rows of final deliveries are deleted')
+  assert.deepEqual(await keysOf(journal), others)
+
+  // And one that sees its delivery become final needs no restart.
+  await spawn(app, 'later', 'get')
+  await until(async () => (await get('later')).status === 'exited', 'the running gateway delivers')
+  await app.sync()
+  await until(async () => (await keysOf(journal)).length === others.length, 'the row goes when the delivery becomes final')
+  assert.equal(fetchFn.calls.length, 3)
+
+  // A sibling tab whose fold still shows the waits finds no row, and must not send the write again.
+  const behind = new Proxy(app, { get: (target, name) => {
+    if (name === 'query') return async () => stale
+    const value = Reflect.get(target, name, target)
+    return typeof value === 'function' ? value.bind(target) : value
+  } })
+  await run(createEgressGateway(behind, { ...kept, fetchFn, journal, onError: error => assert.fail(/** @type {Error} */ (error)) }))
+  assert.equal(fetchFn.calls.length, 3, 'a delivered request is not sent again')
+})
+
+test('a delivery the log refuses as late is delivered again from its row, without a second fetch', { timeout: 180000 }, async t => {
+  const { app, other, spawn, get } = await setup(t)
+  await spawn(app, 'writer', 'post')
+  const fetchFn = fetchStub(() => new Response('ok'))
+  const journal = memoryHttpJournal()
+  app.setOnline(false)
+  const gateway = createEgressGateway(app, { ...kept, fetchFn, journal })
+  gateway.start()
+  t.after(() => gateway.stop())
+  await until(async () => (await get('writer')).status === 'exited', 'the delivery folds here at once')
+  await gateway.idle()
+  const [key] = await keysOf(journal)
+  assert.ok(key, 'accepted here is not final: the row stays')
+  const refused = /** @type {string} */ ((await journal.get(key))?.delivery)
+  // The log's window closes over it before this device is back.
+  await new Promise(resolve => setTimeout(resolve, 2 * TEST_SLACK_MS))
+  await other.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/later', text: 'x' } })
+  await other.sync()
+  await other.whenFinal('os')
+  app.setOnline(true)
+  await app.sync()
+  await until(async () => (await present(await app.operations.get(refused)).inspect()).status === 'refused', 'the first delivery is refused')
+  await until(async () => { await app.sync(); return (await keysOf(journal)).length === 0 }, 'the second delivery becomes final')
+  assert.equal(fetchFn.calls.length, 1, 'the journaled response is delivered again')
+  const done = await get('writer')
   assert.equal(done.status, 'exited')
   assert.equal(JSON.parse(done.stdout).base64, 'b2s=')
 })
@@ -359,6 +447,20 @@ test('a fork\'s request is released into the fork, only for its owner and only w
   await run(parent)
   assert.equal((await get('reader')).stdout, done.stdout)
   assert.equal(fetchFn.calls.length, 1)
+  // The parent's delivery is final, but the fork's gateway still runs on the same rows.
+  await app.sync()
+  await app.whenFinal('os')
+  const [shared] = await journal.keys()
+  parent.start()
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.deepEqual(await journal.keys(), [shared], 'a running fork keeps the row')
+  parent.stop()
+  gateway.stop()
+  const next = createEgressGateway(app, { owner: 'alice', watchFiles: false, fetchFn, journal, approve: async () => assert.fail('asked twice') })
+  next.start()
+  t.after(() => next.stop())
+  await until(async () => (await journal.keys()).length === 0, 'the row goes once no fork uses it')
+  next.stop()
   // A denial on a fork sends nothing.
   await spawn(app, 'writer', 'post')
   const second = await app.branch({ domain: 'os' })
