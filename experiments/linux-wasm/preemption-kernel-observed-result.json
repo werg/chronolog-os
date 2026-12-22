@@ -7,7 +7,7 @@
     "patchSha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
     "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
     "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
-    "recipeSha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+    "recipeSha256": "e09c7a6c07057dc0bb44a998525ee19c096e85d5a7c95da24bca94efe7834e86",
     "patchedFiles": [
       {
         "path": "arch/wasm/include/asm/thread_info.h",

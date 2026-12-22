@@ -33,7 +33,7 @@ export function contextRecord(name, source, buildBytes, pins, layout, expected) 
   const { hostCompilerVersion, makeVersion, ...semantic } = build
   assert.equal(typeof hostCompilerVersion, 'string')
   assert.equal(typeof makeVersion, 'string')
-  assert.equal(semanticHash(semantic), 'a882a232cb4c9bf94008b30d281c761f26f22492d9629c6bf8ea5b20aef26746',
+  assert.equal(semanticHash(semantic), 'adbed7fa384924d2cb30c3ded19acded4cfeccaa0053c652d5e893b00be8a746',
     'Changed context build provenance requires a new audit')
   assert.equal(build.sourceCommit, preemption.kernel.commit)
   assert.equal(build.tree, lock.tree)

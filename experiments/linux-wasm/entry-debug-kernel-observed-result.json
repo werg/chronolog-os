@@ -7,7 +7,7 @@
     "patchSha256": "481c9070dfcc2ce96530bf3aafe43f400500ae5f159dd5aeba8b3a21e2f8b10d",
     "sourceLockSha256": "c31567fa38ce41fb692caf3e45c344bd4df933244d1b855df1aca00910e1af26",
     "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
-    "recipeSha256": "3274e215b9d313e4607897d3fc8aca08317d7643899fedf5edc58ffad1407d5a",
+    "recipeSha256": "871b11a8f3db26cbfdba643affdfafba391432e68f9cb62f09783e63c5ec83b4",
     "patchedFiles": [
       {
         "path": "arch/wasm/Kconfig",

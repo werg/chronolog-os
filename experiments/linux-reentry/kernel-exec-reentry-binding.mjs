@@ -19,8 +19,8 @@ export const execReentryPins = Object.freeze({
   replacement: '37cafc6c03e03c6ee61f532508211013e2147215344518895ea3754ab4117341',
   initcpio: 'bf04b57de254fafcfbfb0080092e13c68df168f37522f4bd508f1ab9f222b6f9',
 })
-const provenanceSha256 = "5e105cf60e5de4fb6536df91da930b2e0c83b8b4bfbfe592655c531017f8a7a9"
-const kernelBuildSemanticSha256 = "f1270f111d023647e663c03670ff7c32f5bac85ba0e8a3bebefb65f8f8095357"
+const provenanceSha256 = "91fff5f2a68da6918e8db64cb94ca02fe8848455ca21e5c8353c95d8cc8803b9"
+const kernelBuildSemanticSha256 = "2ac78b4be949b60605c49f3de8a287da6e2d6c964bb9083c913942385507433c"
 
 export async function bindExecReentryFixture(work, source) {
   const bytes = await readFile(join(work, 'exec-reentry-fixture-result.json'))

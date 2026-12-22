@@ -12,7 +12,7 @@ export function execRecord(source, buildBytes) {
     userInitializerAddress: 1100, stateAddress: 1072, auditAddress: 1147488,
     workIterations: 16384, childExitCode: 42,
     stateWords: ['parent', 'before', 'failed', 'after', 'pid', 'childStatus', 'done'],
-  }, '6ea97fd9f3d41cc22a842d1660793168513ac979f5242cfa44e7e762e84344cf')
+  }, '6049b672ea1ec3a17b2c986bc5e86a618015703f32356a0b4fc45a3380aa2bb5')
 }
 
 export function execFixtureBinding(work, source) {
