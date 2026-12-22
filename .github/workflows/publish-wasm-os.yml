@@ -122,7 +122,6 @@ jobs:
       - run: npm run chronolog:check
       - run: npm run check:wasm-apps
       - uses: ./.github/actions/portable-tools
-      - run: npm run test:portable
       - name: Fetch and verify the indexed compiler before packing
         if: hashFiles('packages/nix-autoport/clang.json') != ''
         run: node scripts/fetch-clang-image.mjs

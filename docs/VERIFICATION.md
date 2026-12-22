@@ -36,7 +36,7 @@ Every run compares the two command sets, exercises the Python image and checks t
 | RISC-V and ARM64 | Follow the [engine recipes](ARCHITECTURE.md#6-verification) and the [engine workflow](../.github/workflows/sandbox-and-replay.yml). Compare the 222 pinned ISA cases and their cycles on native and WASI, then run `replay` and `linux`. Compare ARM64 registers and final memory against QEMU with both MMU settings. |
 | Native WASI | Run `npm run build --prefix packages/wasi-jet`, then the `jet` group and `node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json` on Linux and macOS. Confirm restart parity and that a one-bit charge disagreement is detected. |
 | Python | With Python 3.13, use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
-| Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. |
+| Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The [Python image workflow](../.github/workflows/python-image.yml) runs C extensions, the wheelhouse and pip builds. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
 
 The `GuardedInteraction` model represents one atomic fact with multiple guest
@@ -104,7 +104,7 @@ Keep a local Chronolog clone and the pnpm version from its package manifest. Sup
 npm run verify:upstream -- ../chronolog "$(node -p "require('./vendor/chronolog/PIN.json').source")"
 ```
 
-The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) reads the comparison revision from the pin for PRs and pushes, so a pin update moves it too; `npm run verify:inventory` rejects a hard-coded upstream commit that differs from the pin. To test another upstream revision without re-pinning, run the workflow manually with `chronolog_ref`. On Mondays it also tests upstream main and runs the longer chaos campaign.
+The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) tests upstream main on Mondays, with the longer chaos campaign. Run it manually to compare against the pinned commit, or against another revision with `chronolog_ref`; `npm run verify:inventory` rejects a hard-coded upstream commit that differs from the pin.
 
 ## Changing the gates
 

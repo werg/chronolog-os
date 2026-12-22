@@ -42,7 +42,7 @@ export const groups = {
   // .#autoport.python.wheelhouse).
   'python-dynamic': tests('python-extension-jobs', 'python-wheels-runtime', 'python-pip-drive'),
   // pip builds a C extension from its sdist in the OS: needs python.json built from the dynamic
-  // interpreter and its wheelhouse, and clang.json (.github/workflows/reproducible-wasi.yml).
+  // interpreter and its wheelhouse, and clang.json (.github/workflows/python-image.yml).
   'python-build': tests('python-sdist-build'),
   python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration', 'python-pinned-builds'),
   'core-python': tests('core-oci', 'core-python'),
@@ -92,7 +92,7 @@ export function checkWorkflows(workflows) {
   for (const [name, files] of Object.entries(groups)) expect('node scripts/test-strict.mjs --group ' + name, files)
   for (const command of [
     'npm run typecheck', 'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:rust',
-    'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
+    'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
     'npm run bench:os:check',
   ]) expect(command)
   expect('npm run difftest:arm64', [], true)

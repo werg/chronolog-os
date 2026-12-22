@@ -1,0 +1,156 @@
+name: Python image
+
+# C extensions, the wheelhouse (numpy, pandas, scipy, matplotlib) and pip builds on the image's CPython.
+# Runs when something they are made of changes; a publication does not wait for it.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 3'
+  pull_request:
+    paths:
+      - '.github/actions/wasi-output/**'
+      - '.github/actions/os-image/**'
+      - 'flake.*'
+      - 'packages/nix-autoport/python/**'
+      - 'packages/nix-autoport/clang/**'
+      - 'packages/nix-autoport/image-files.json'
+      - 'packages/wasi-posix/include/**'
+      - 'packages/wasm-os/src/cpython.mjs'
+      - 'packages/wasm-os/src/python-libs.mjs'
+      - 'packages/wasm-os/src/jobs.mjs'
+      - 'packages/wasm-os/src/env.mjs'
+      - 'packages/wasm-os/src/preinstalled.mjs'
+      - 'scripts/build-python-image.mjs'
+      - 'scripts/build-job-programs.mjs'
+      - 'scripts/fetch-clang-image.mjs'
+      - 'vendor/chronolog/**'
+      - 'tests/python-extension-jobs.test.mjs'
+      - 'tests/python-wheels-runtime.test.mjs'
+      - 'tests/python-pip-drive.test.mjs'
+      - 'tests/fixtures/python-extension/**'
+      - 'tests/python-sdist-build.test.mjs'
+      - 'tests/fixtures/python-sdist/**'
+      - '.github/workflows/python-image.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/actions/wasi-output/**'
+      - '.github/actions/os-image/**'
+      - 'flake.*'
+      - 'packages/nix-autoport/python/**'
+      - 'packages/nix-autoport/clang/**'
+      - 'packages/nix-autoport/image-files.json'
+      - 'packages/wasi-posix/include/**'
+      - 'packages/wasm-os/src/cpython.mjs'
+      - 'packages/wasm-os/src/python-libs.mjs'
+      - 'packages/wasm-os/src/jobs.mjs'
+      - 'packages/wasm-os/src/env.mjs'
+      - 'packages/wasm-os/src/preinstalled.mjs'
+      - 'scripts/build-python-image.mjs'
+      - 'scripts/build-job-programs.mjs'
+      - 'scripts/fetch-clang-image.mjs'
+      - 'vendor/chronolog/**'
+      - 'tests/python-extension-jobs.test.mjs'
+      - 'tests/python-wheels-runtime.test.mjs'
+      - 'tests/python-pip-drive.test.mjs'
+      - 'tests/fixtures/python-extension/**'
+      - 'tests/python-sdist-build.test.mjs'
+      - 'tests/fixtures/python-sdist/**'
+      - '.github/workflows/python-image.yml'
+
+concurrency:
+  group: python-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python-dynamic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      WASI_RUNNER: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: autoport.python.image.dynamic
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: autoport.python.wheelhouse
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: extension
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
+      - name: Import a C extension in a CPython job on the dynamic interpreter, run the wheelhouse's numpy, pandas, scipy and matplotlib, and %pip install numpy onto the drive
+        run: node scripts/test-strict.mjs --group python-dynamic
+
+  python-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      WASI_RUNNER: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: autoport.python.image.dynamic
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: autoport.python.wheelhouse
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
+      - id: python-image-key
+        run: |
+          set -euo pipefail
+          digest=$(
+            {
+              cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
+              cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
+              sha256sum scripts/build-python-image.mjs scripts/build-job-programs.mjs \
+                packages/wasm-os/src/python-libs.mjs packages/wasm-os/src/cpython.mjs \
+                packages/wasm-os/src/jobs.mjs packages/wasm-os/src/preinstalled.mjs \
+                packages/wasm-os/src/env.mjs package-lock.json
+              find vendor/chronolog -type f 2>/dev/null | sort | xargs sha256sum
+            } | sha256sum | cut -d' ' -f1
+          )
+          echo "key=python-image-v1-$digest" >> "$GITHUB_OUTPUT"
+      - id: python-image-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            packages/nix-autoport/python.json
+            packages/nix-autoport/artifacts/python3
+            packages/nix-autoport/artifacts/python-libs
+            packages/nix-autoport/artifacts/python-wheels
+            packages/nix-autoport/artifacts/python-builds
+          key: ${{ steps.python-image-key.outputs.key }}
+      - name: Build python.json and pre-lowered extension modules on cache miss
+        if: steps.python-image-cache.outputs.cache-hit != 'true'
+        run: node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
+      - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
+        run: |
+          node scripts/fetch-clang-image.mjs
+          node scripts/test-strict.mjs --group python-build

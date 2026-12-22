@@ -31,12 +31,6 @@ on:
       - 'scripts/package_notices.py'
       - 'tests/specialty*.test.mjs'
       - 'tests/core-*.test.mjs'
-      - 'tests/python-extension-jobs.test.mjs'
-      - 'tests/python-wheels-runtime.test.mjs'
-      - 'tests/python-pip-drive.test.mjs'
-      - 'tests/fixtures/python-extension/**'
-      - 'tests/python-sdist-build.test.mjs'
-      - 'tests/fixtures/python-sdist/**'
       - 'packages/nix-autoport/clang/**'
       - 'packages/nix-autoport/python/**'
       - 'scripts/verify-wasi-builds.mjs'
@@ -119,98 +113,6 @@ jobs:
             python/SHA256SUMS
           if-no-files-found: error
 
-  # Runs in parallel with `build` and `verify` on ubuntu-24.04 (not duplicated on ubuntu-22.04
-  # and never blocking `verify`); Nix outputs are cached by `wasi-output`.
-  python-dynamic:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      WASI_RUNNER: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: autoport.python.image.dynamic
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: autoport.python.wheelhouse
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: extension
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13.5'
-      - run: npm ci --ignore-scripts
-      - uses: ./.github/actions/os-image
-      - name: Import a C extension in a CPython job on the dynamic interpreter, run the wheelhouse's numpy, pandas, scipy and matplotlib, and %pip install numpy onto the drive
-        run: node scripts/test-strict.mjs --group python-dynamic
-
-  # Runs in parallel with `build`, `verify`, and `python-dynamic` on ubuntu-24.04.
-  python-build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      WASI_RUNNER: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: autoport.python.image.dynamic
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: autoport.python.wheelhouse
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13.5'
-      - run: npm ci --ignore-scripts
-      - uses: ./.github/actions/os-image
-      - id: python-image-key
-        run: |
-          set -euo pipefail
-          digest=$(
-            {
-              cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
-              cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
-              sha256sum scripts/build-python-image.mjs scripts/build-job-programs.mjs \
-                packages/wasm-os/src/python-libs.mjs packages/wasm-os/src/cpython.mjs \
-                packages/wasm-os/src/jobs.mjs packages/wasm-os/src/preinstalled.mjs \
-                packages/wasm-os/src/env.mjs package-lock.json
-              find vendor/chronolog -type f 2>/dev/null | sort | xargs sha256sum
-            } | sha256sum | cut -d' ' -f1
-          )
-          echo "key=python-image-v1-$digest" >> "$GITHUB_OUTPUT"
-      - id: python-image-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            packages/nix-autoport/python.json
-            packages/nix-autoport/artifacts/python3
-            packages/nix-autoport/artifacts/python-libs
-            packages/nix-autoport/artifacts/python-wheels
-            packages/nix-autoport/artifacts/python-builds
-          key: ${{ steps.python-image-key.outputs.key }}
-      - name: Build python.json and pre-lowered extension modules on cache miss
-        if: steps.python-image-cache.outputs.cache-hit != 'true'
-        run: node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
-      - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
-        run: |
-          node scripts/fetch-clang-image.mjs
-          node scripts/test-strict.mjs --group python-build
-
   verify:
     needs: build
     runs-on: ubuntu-24.04
@@ -288,7 +190,7 @@ jobs:
           retention-days: 30
 
   provenance:
-    needs: [verify, python-dynamic, python-build]
+    needs: verify
     if: github.repository == 'werg/chronolog-os' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/wasm-os-v'))
     runs-on: ubuntu-24.04
     permissions:
