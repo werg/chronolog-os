@@ -353,7 +353,7 @@ export async function applyEnv(app, options = /** @type {ApplyEnvOptions} */ ({}
     // The environment is installed once the write folds here; a preview cannot acknowledge it.
     // A later refusal (a late write) is an ordinary rejection the next read shows, not a wait.
     if (typeof op.materialized !== 'function') throw new Error('ENV_WRITE_REQUIRED')
-    const accepted = (/** @type {{ conflictRecorded?: unknown, outcome?: string, rejectionCode?: string | null, outcomes?: readonly { reason?: string }[] }} */ done) => {
+    const accepted = (/** @type {{ conflictRecorded?: unknown, outcome?: string, rejectionCode?: string | null, outcomes?: readonly { reason?: string | null }[] }} */ done) => {
       if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + taskId)
       if (done.outcome === 'accepted') return
       const code = done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'

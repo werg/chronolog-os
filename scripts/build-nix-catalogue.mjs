@@ -88,7 +88,9 @@ async function main() {
   const tag = (/** @type {string} */ digest) => `nix-catalogue-${digest.slice(0, 12)}`
   const { catalogue, archive } = await buildNixCatalogue(cas, { packages: [...packages.values()],
     converter: { flake: 'github:' + values.repo, rev }, release: digest => `https://github.com/${values.repo}/releases/download/${tag(digest)}` })
-  writeFileSync(NIX_CATALOGUE_PATH, JSON.stringify(catalogue, null, 1) + '\n')
+  // One line for each package: small, and a change shows as the packages it changes
+  const { packages: rows, ...head } = catalogue
+  writeFileSync(NIX_CATALOGUE_PATH, JSON.stringify(head).slice(0, -1) + ',"packages":[\n' + rows.map(p => JSON.stringify(p)).join(',\n') + '\n]}\n')
   mkdirSync(values.out, { recursive: true })
   const path = join(values.out, catalogue.archive.name)
   writeFileSync(path, archive)
