@@ -34,7 +34,7 @@
 //!   (`{ cmd | argv, stdin? (base64), cwd?, env?, timeoutMs?, name? }`; nothing else), as the signer's
 //!   user. A signer without one gets one first, named after `name` (`name2`, `name3`... when taken),
 //!   unless the binding says users are claimed (`vm:no_account`). A command past its cycle budget
-//!   is rejected and changes nothing. The last `RESULTS_KEPT` results stay in the state, a shared
+//!   is rejected and changes nothing. The topic keeps the last `RESULTS_KEPT` results, a shared
 //!   transcript: who ran what, when, and what it printed; one is readable by its request's id
 //!   (`query { query: 'result', operationId }`: the fact's `commandId`).
 //!   Inside, the command reads the log as its fact sees it (`chronolog query`, `chronolog sql`:
@@ -44,9 +44,8 @@
 //!   staged topic), which the fold applies right after it, so the command and all its writes are
 //!   one atomic write with one signed part (a part the caller signs, `<t> applyFrom vm/<name>`,
 //!   takes its topic's place; `applyDrive: false` leaves the drive). A write to a topic it may not
-//!   write rejects it (`vm:undeclared_write`). `results` is a slot (`config.slots`): a run that
-//!   makes no user, keeps no session and stages nothing only appends its result, so runs on one
-//!   machine do not conflict; `driveOutput` and `staged` are written only by a command that
+//!   write rejects it (`vm:undeclared_write`). A run that makes no user, keeps no
+//!   session and stages nothing keeps the state as it was, so runs on one machine go on at once; `driveOutput` and `staged` are written only by a command that
 //!   stages something, and their `opId` names its write.
 //! - `boot { bundle, ramSize?, profile?, maxCycles? }`: make the image by booting Linux in a derivation
 //!   (`bundle`: a `cas:sha256-` page file of firmware, kernel, initrd and arguments; see the machine
@@ -76,6 +75,7 @@ import {
   claimAccount,
   FIRST_UID,
   RESULTS_KEPT,
+  runsKept,
   SYSTEM_NAMES,
   writesOf,
   guestPrincipal as resolveGuestPrincipal,
@@ -189,10 +189,7 @@ function run(state, input, tx, ctx) {
       ...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
       ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
     } } : { keep: true }),
-    append: { results: [{
-      operationId: tx.operationId, opId: tx.opId, session, principal, user: account.user, command: ran, timeMs: tx.authorTimestampMs,
-      result: out.result, cycles: out.cycles,
-    }] },
+    result: { opId: tx.opId, session, principal, user: account.user, command: ran, result: out.result, cycles: out.cycles },
     ...appliesOf(tx, [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics]),
   }
 }
@@ -242,10 +239,7 @@ function boot(state, input, tx, ctx) {
       sessions: {},
       ...(driveCommands.length > 0 ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
     },
-    append: { results: [{
-      operationId: tx.operationId, opId: tx.opId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, timeMs: tx.authorTimestampMs,
-      result: out.result, cycles: out.cycles,
-    }] },
+    result: { opId: tx.opId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, result: out.result, cycles: out.cycles },
   }
 }
 
@@ -295,9 +289,9 @@ export default {
     }
     return { ok: false, code: 'vm:unknown_command' }
   },
-  query(state, q) {
+  query(state, q, ctx) {
     if (q && q.query === 'accountCount') return { count: Object.keys(state?.accounts ?? {}).length }
-    if (q && q.query === 'result') return state?.results.find(r => r.operationId === q.operationId) ?? null
+    if (q && q.query === 'result') return runsKept(ctx).find(r => r.operationId === q.operationId) ?? null
     if (q && q.query === 'account') return state?.accounts[guestPrincipal(q.principal)] ?? null
     if (q && q.query === 'describe') {
       return {
@@ -312,6 +306,6 @@ export default {
         supportsSessions: true,
       }
     }
-    return state ?? null
+    return state ? { ...state, results: runsKept(ctx) } : null
   },
 }

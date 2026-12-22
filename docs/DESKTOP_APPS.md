@@ -11,6 +11,7 @@ Use the page URL of a [current Desktop](../README.md#try-a-desktop) and open the
 | Bundled games | Browser sandbox with an opaque origin, no external frame URL. Private history or shared checkpoints. |
 | Freedoom: 4-player co-op | A simulation worker in each player's browser, with per-seat inputs, rollback and shared replay. |
 | Terminal, Pi and other process windows | A private browser VM, or a shared Chronolog process that each browser renders. |
+| Shared Browser | Every member's own browser, in a sandbox. The site loads through one member's computer, with the `chronolog-browser` companion. |
 | Files and Process Manager | Browser views over the workspace. A private window can still read and edit shared files. |
 | Installed Wasm packages | The browser that acts runs each step. |
 
@@ -318,6 +319,29 @@ Pause, Step, Clear and the speed are shared: they act on everyone's board. The l
 Choose **Thread** to follow a discussion or **Ping** to mention someone. The ping counter takes you to replies and mentions. For several requests, choose **Talk to @cloud** or **Talk to @local** once. Each text you send in that mode addresses the selected agent and stays visible to the room. End the agent chat to return to ordinary conversation. The agent receives each request separately.
 
 Sign in on the live demo and try `@cloud Write a Python file that draws a triangle using ASCII.` Ordinary conversation stays in the room. Only the explicitly addressed message goes to the provider. Replies are public. Review code before saving under `/shared/proposals/`. Saving creates a new file without running it. Neither pairing nor Workers AI receives control of the surrounding page. The demo uses Qwen2.5 Coder 32B on Workers AI. During this trial, signed-in Free participants have three requests per UTC day. The service shares a daily limit of 24 requests across participants and pages.
+
+### Shared Browser
+
+**Shared Browser** lets everyone in the Shared VM use one website together. Each person runs their own live copy, and what someone clicks, types or draws happens in all of them. The site loads through one member's computer and reaches the others over the workspace's direct links, so it needs no other service.
+
+To share, you need the companion program and Node.js 22 or later. It is not on npm yet: clone the `chronolog-browser` repository, then run `npm install`, `npm run build` and `npm link` in it.
+
+1. Run `chronolog-browser share https://example.com`. The terminal prints an eight-digit code.
+2. Open **Apps**, then **Shared Browser**. Enter the code, choose **Record it** or **Do not record**, and then **Start sharing**. If your browser asks whether this page may connect to a program on your computer, allow it.
+3. Ask others to open **Shared Browser**. Each person opens their own window onto the same website.
+
+**Record it** keeps the page's contents and everything done on it in the log. Anyone who can read the workspace can step through it or play it later under **Recordings**. **Do not record** keeps everything between the open tabs, and nothing is left when you stop.
+
+Scrolling is private. **Just me** lets you use the page alone for a while: nothing you do is shared or submitted. **Catch up** appears if someone used something your copy does not have. **People** decides who may act and who may only watch, and **Stop sharing** ends it. After a reload, enter the same code to continue.
+
+- **Submissions.** When someone else submits something, you choose **Allow once**, **Allow here** or **Deny**.
+- **Your sign-ins.** The page starts signed out. Passwords and card fields are never sent or logged, and only you can fill them in. Where you sign in, others see what your page shows. Their own copies load more from there only if you allow it under **People**, and then someone who tampers with their copy could read anything your account can see.
+- **Public Shared VMs.** A recording keeps every address, click, typed text and what the page showed, and anyone with the link can read it. The window asks you to confirm this before it shares anything. Visitors choose **Join in** to take part.
+- **Direct links only.** Someone who cannot connect directly to the person sharing does not see the page, unless the workspace offers a TURN server.
+- **Which browser to use.** Share from Chrome or Edge. Safari blocks the connection to the companion.
+- **An older Desktop.** The window says it is not set up in this room until the Desktop is published again with the `browser` topic.
+
+The window is `shared-browser.mjs` in Tendriller's Desktop template. Beside it, `shared-browser-view.mjs` and `shared-browser-domain.mjs` are generated: run `node scripts/vendor-into.mjs <template directory>` in the `chronolog-browser` repository to refresh them.
 
 ### Pi Agent
 

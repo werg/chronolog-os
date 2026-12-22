@@ -5,6 +5,13 @@
 
 export const FIRST_UID = 1001
 export const RESULTS_KEPT = 32
+
+/**
+ * The kept runs of the queried topic, oldest first: each run's record with the ids of its write
+ * (`factId` is the signed fact, which history, moment links and evidence name). None where the
+ * query comes from a command: no write depends on results.
+ */
+export const runsKept = ctx => (ctx.results() ?? []).map(({ factId, operationId, timeMs, result }) => ({ factId, operationId, timeMs, ...result }))
 export const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
 // System accounts and groups belong to neither OS nor VM participants.
 export const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'adm', 'lp', 'sync', 'shutdown', 'halt', 'mail', 'news', 'uucp', 'operator', 'man', 'postmaster', 'cron', 'ftp', 'sshd', 'at', 'squid', 'xfs', 'games', 'cyrus', 'vpopmail', 'ntp', 'smmsp', 'guest', 'nobody', 'chronolog', 'messagebus', 'polkitd', 'www-data', 'nginx', 'postgres', 'redis', 'git'])

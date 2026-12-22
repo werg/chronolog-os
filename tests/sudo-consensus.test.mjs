@@ -52,11 +52,11 @@ function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, v
     return Object.values(state.requests).at(-1).id
   }
   // The fact a requester's tab submits: [os/dev run, vfs applyFrom, sudo execute]. `row` is the
-  // OS topic's result for that run, as the OS topic records it after a granted root run.
+  // OS topic's `root` for that run, as a granted root run leaves it.
   const execute = (account, id, /** @type {{ row?: Record<string, any>, at?: any, opId?: string, updates?: any, index?: any }} */ { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index } = {}) => {
-    const runRow = { operationId: opId, principal: account, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
-    os = { accounts, driveOutput: { opId }, results: [runRow] }
-    updates ??= [{ topic: 'os/dev', input: { command: runRow.command } }, { topic: 'vfs', input: { command: 'applyFrom' } },
+    const root = { opId, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
+    os = { accounts, driveOutput: { opId }, root }
+    updates ??= [{ topic: 'os/dev', input: { command: root.command } }, { topic: 'vfs', input: { command: 'applyFrom' } },
       { topic: 'sudo', input: { command: 'execute', arguments: { id } } }]
     return act(account, 'execute', { id }, { opId, operationId: opId, at, tx: { updates, updateIndex: index ?? updates.length - 1 } })
   }
@@ -157,8 +157,8 @@ test('only the requester executes an approved request, once, with the voted argv
   assert.equal(h.execute('ann', id, { opId: 'again' }), 'sudo:already_executed', 'one execution per request')
   assert.equal(sudoView(h.get(id), T0 + 10 * SUDO_EXECUTE_MS).status, 'approved', 'an executed request does not expire')
   assert.equal(h.act('ann', 'nonsense', {}), 'sudo:unknown_command')
-  assert.equal(isOsRunModifying({ results: [{ sudo: id }] }), true, 'a simulated root run always commits')
-  assert.equal(isOsRunModifying({ results: [{}] }), false)
+  assert.equal(isOsRunModifying({}, { sudo: id }), true, 'a simulated root run always commits')
+  assert.equal(isOsRunModifying({}, {}), false)
 })
 
 // ---- The whole path on a real log ----

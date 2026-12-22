@@ -29,11 +29,11 @@
 //! the state's: an upgrade binds the topic again (`upgradeOs` in os.mjs, the log's `bind` right),
 //! which keeps the state, so no command here changes what a run may derive.
 //!
-//! `results` is a slot (the binding's `config.slots`, `osTopicConfig`): the fold hands `reduce`
-//! the state without it and keeps the newest RESULTS_KEPT records each command appends. A run that
-//! creates no account, needs no root and stages nothing keeps the rest of the state, so runs on one
-//! OS do not conflict (Chronolog docs/PARALLEL_FOLDS.md). `driveOutput` and `staged` are written
-//! only by a command that stages something; their `opId` names its write.
+//! A run answers with its record (`result`), of which the topic keeps the newest RESULTS_KEPT
+//! (`config.results`, `osTopicConfig`): queries read them (`ctx.results`), commands never do. A run
+//! that creates no account, needs no root and stages nothing keeps the state as it was, so runs on
+//! one OS go on at once (Chronolog docs/PARALLEL_FOLDS.md). `driveOutput` and `staged` are written
+//! only by a command that stages something, and `root` by a root run; their `opId` names its write.
 //!
 //! A run's writes beyond this topic (drive files, staged topic writes) apply in the same write as
 //! derived applies: the run returns `applies`, and the fold runs each topic's `applyFrom` this
@@ -63,7 +63,7 @@ import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import {
   claimAccount,
-  RESULTS_KEPT,
+  runsKept,
   SYSTEM_NAMES,
   writesOf,
   identityKind,
@@ -422,19 +422,14 @@ function execCommand(state, input, tx, ctx) {
       nextUid,
       staged: { opId: tx.opId, topics: { [procs]: [{ command: 'spawn', arguments: spawn }] } },
     },
-    // A slot (`config.slots`): the fold keeps the newest RESULTS_KEPT
-    append: { results: [{
-      operationId: tx.operationId,
-      // `opId` is this write's id, which the drive stamps on what it wrote; `factId` is the signed
-      // fact that carried it, which history, moment links and evidence name
+    result: {
+      // This write's id, which the drive stamps on what it wrote
       opId: tx.opId,
-      factId: tx.factId,
       principal,
       user: account.user,
       command: { argv: command.argv, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
-      timeMs: tx.authorTimestampMs,
       result: { exitCode: null, stdout: '', stderr: '', cwd, user: account.user, usage: null, job: { topic: procs, pid: input.pid } },
-    }] },
+    },
   }
 }
 
@@ -538,12 +533,12 @@ function runCommand(state, input, tx, ctx) {
     ...runReads(answer.reads),
   }
   // The run changes the rest of the state only for a new account, root's packages, or what it
-  // stages for this fact (drive commands, topic writes); otherwise it only appends its result, and
-  // runs on this OS commute (`config.slots`: Chronolog docs/PARALLEL_FOLDS.md)
+  // stages for this fact (drive commands, topic writes); otherwise the state stays as it was, and
+  // runs on this OS go on at once (Chronolog docs/PARALLEL_FOLDS.md)
   // A part the caller signs (`<t> applyFrom os/<name>`) reads them whatever the run wrote
   const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
   const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
-  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics
+  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics || sudo !== null
   return {
     ok: true,
     ...(changes ? { state: {
@@ -554,22 +549,20 @@ function runCommand(state, input, tx, ctx) {
       // Written only when it stages something: `opId` tells this fact's from an earlier one's
       ...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
       ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
+      // What the sudo topic's `execute` checks, right after this run in the same fact
+      ...(sudo !== null ? { root: { opId: tx.opId, sudo, user, command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) } } } : {}),
     } } : { keep: true }),
-    append: { results: [{
-        operationId: tx.operationId,
-        // `opId` is this write's id, which the drive stamps on what it wrote; `factId` is the signed
-        // fact that carried it, which history, moment links and evidence name
-        opId: tx.opId,
-        factId: tx.factId,
-        principal,
-        user,
-        command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
-        ...(sudo !== null ? { sudo } : {}),
-        timeMs: tx.authorTimestampMs,
-        // The drive paths this run wrote (provenance: which command made a file)
-        wrote: wrotePaths(driveCommands),
-        result,
-      }] },
+    result: {
+      // This write's id, which the drive stamps on what it wrote
+      opId: tx.opId,
+      principal,
+      user,
+      command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
+      ...(sudo !== null ? { sudo } : {}),
+      // The drive paths this run wrote (provenance: which command made a file)
+      wrote: wrotePaths(driveCommands),
+      result,
+    },
     ...(applies.length > 0 ? { applies } : {}),
   }
 }
@@ -654,12 +647,12 @@ export default {
         migration: state.migration ?? null, envRevision: state.envRevision ?? 0 }
     }
     if (q && typeof q === 'object' && q.query === 'result') {
-      if (typeof q.opId === 'string') return state.results.find(r => r.opId === q.opId) ?? null
-      return state.results.find(r => r.operationId === q.operationId) ?? null
+      const kept = runsKept(ctx)
+      return (typeof q.opId === 'string' ? kept.find(r => r.opId === q.opId) : kept.find(r => r.operationId === q.operationId)) ?? null
     }
     if (q && typeof q === 'object' && q.query === 'wrote') {
       if (typeof q.path !== 'string') return []
-      return state.results.filter(r => Array.isArray(r.wrote) && r.wrote.includes(q.path)).reverse()
+      return runsKept(ctx).filter(r => Array.isArray(r.wrote) && r.wrote.includes(q.path)).reverse()
     }
     if (q && typeof q === 'object' && q.query === 'describe') {
       return {
@@ -716,7 +709,7 @@ export default {
       drive: state.drive,
       accounts: state.accounts,
       packages: state.packages,
-      results: state.results,
+      results: runsKept(ctx),
     }
   },
 }

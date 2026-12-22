@@ -147,7 +147,6 @@ export function osTopicState(/** @type {{ drive?: string, packages?: Record<stri
     accounts: {},
     nextUid: FIRST_UID,
     packages,
-    results: [],
     driveOutput: null,
     staged: null,
   }
@@ -168,8 +167,8 @@ export function osTopicConfig(descriptor, /** @type {{ owners?: any, claimedAcco
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
   return {
     derive: { descriptors: [descriptor] },
-    // Runs append their results to a slot the fold keeps (os-topic.mjs)
-    slots: { results: RESULTS_KEPT },
+    // How many runs' records the topic keeps (os-topic.mjs)
+    results: RESULTS_KEPT,
     ...(maxFuel !== DEFAULT_MAX_FUEL ? { maxFuel } : {}),
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
@@ -798,16 +797,16 @@ export async function claimOsAccount(app, /** @type {ClaimOsAccountOptions} */ {
  * Return `true` iff a simulated `os/<name>` run actually mutated VFS, staged writes, or accounts,
  * or ran as root.
  */
-/** @param {any} simState @param {any} [beforeState] */
-export function isOsRunModifying(simState, beforeState = null) {
+/** @param {any} simState @param {any} run the run's record (`outcomes[0].result`) @param {any} [beforeState] */
+export function isOsRunModifying(simState, run, beforeState = null) {
   if (!simState || typeof simState !== 'object') return false
   // What the run staged names its write (`opId`): an earlier command's stays in the state
-  const opId = simState.results?.at?.(-1)?.opId
+  const opId = run?.opId
   const own = staged => Boolean(staged) && staged.opId === opId
   if (own(simState.driveOutput) && Array.isArray(simState.driveOutput.commands) && simState.driveOutput.commands.length > 0) return true
   if (own(simState.staged) && simState.staged.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
   // A root run always commits: it consumes its sudo approval even when it changes nothing else.
-  if (typeof simState.results?.at?.(-1)?.sudo === 'string') return true
+  if (typeof run?.sudo === 'string') return true
   const beforeAccounts = typeof beforeState?.count === 'number'
     ? beforeState.count
     : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
@@ -925,8 +924,8 @@ async function runCommand(app, /** @type {RunCommandOptions} */ {
       return { operationId: id, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
     }
     const st = preview.states?.[topic] ?? await app.query(topic, null)
-    const last = st?.results?.find(r => r.operationId === id) ?? st?.results?.at(-1) ?? null
-    return { operationId: last?.operationId ?? id, result: last?.result ?? null, ephemeral: true, modified: isOsRunModifying(st) }
+    const run = preview.outcomes?.[0]?.result
+    return { operationId: id, result: run?.result ?? null, ephemeral: true, modified: isOsRunModifying(st, run) }
   }
   const simulateFirst = typeof app.simulate === 'function' && (ephemeral === 'always' ||
     (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
@@ -935,17 +934,16 @@ async function runCommand(app, /** @type {RunCommandOptions} */ {
     const before = skipAccountCount ? null : await app.query(topic, { query: 'accountCount' })
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
-    const simState = sim.states?.[topic]
+    const simState = sim.states?.[topic], ran = sim.outcomes?.[0]?.result
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, before)
+    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, ran, before)
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = refusalReason(sim) ?? 'os:refused'
         return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
       }
       if (accountName === null && before !== null) markCommittedAccount(app, topic)
-      const last = Array.isArray(simState?.results) ? simState.results[simState.results.length - 1] : null
-      return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
+      return { operationId: id, result: ran?.result ?? null, ephemeral: true, modified: false }
     }
     // It wrote after all: submitted under the simulation's id and time, so it reuses that run
   }
