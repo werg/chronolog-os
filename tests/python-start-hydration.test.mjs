@@ -19,15 +19,37 @@ import { applyEnv, importLibraryTreeToCas, lockEnv } from '../packages/wasm-os/s
 import { createOsTestSession } from './helpers.mjs'
 import { PYTHON_IMAGE_INDEX, pythonImageMissing, pythonJobMissing } from './job-helpers.mjs'
 
-// Every tree a device hydrates, by root, while `hydrated` is on
+// Every tree a device loads, by root, while `hydrated` is on: hydrated whole, or read node by node from its
+// root. Each vendored package, and each of its entry points, may carry its own copy of the store class: the
+// device's own is watched too (`watch(app.cas)`).
 let hydrated = null
-for (const Store of new Set([kernel.ContentAddressedStore, records.ContentAddressedStore])) {
-  const hydrate = Store.prototype.hydrateTree
-  Store.prototype.hydrateTree = function (root, ...rest) {
-    if (hydrated) hydrated.set(root, (hydrated.get(root) ?? 0) + 1)
-    return hydrate.call(this, root, ...rest)
+const watched = new Set()
+const loads = { hydrateTree: root => [root], ensureLoaded: hash => [hash], ensureLoadedMany: hashes => hashes }
+function watch(store) {
+  for (const [method, roots] of Object.entries(loads)) {
+    let prototype = store
+    while (prototype && !Object.hasOwn(prototype, method)) prototype = Object.getPrototypeOf(prototype)
+    assert.ok(prototype, 'the store has ' + method)
+    const load = prototype[method]
+    if (watched.has(load)) continue
+    prototype[method] = function (wanted, ...rest) {
+      if (hydrated) for (const root of roots(wanted)) hydrated.set(root, (hydrated.get(root) ?? 0) + 1)
+      return load.call(this, wanted, ...rest)
+    }
+    watched.add(prototype[method])
   }
 }
+for (const Store of [kernel.ContentAddressedStore, records.ContentAddressedStore]) watch(Store.prototype)
+
+/** The image's packages each node belongs to: a start may read a package node by node, never its root alone. */
+async function packagesByNode(cas, image) {
+  const names = new Map()
+  for (const [name, ref] of Object.entries(await kernel.readWasiImage(cas, image)))
+    for (const node of await cas.reachable([ref.slice('cas:sha256-'.length)])) names.set(node, [...(names.get(node) ?? []), name])
+  return names
+}
+/** @type {Promise<Map<string, string[]>> | null} The same image in every test here. */
+let ownership = null
 
 async function imageOs(t) {
   // A host holding the image whole, and a device that fetches what it reads from it
@@ -39,16 +61,12 @@ async function imageOs(t) {
     sharedContent: { store: shared, holdsWhole: async hash => imageNodes.has(hash) } })
   const { app } = await createOsTestSession({ host })
   t.after(() => app.close())
+  watch(app.cas)
   await createOs(app, { name: 'dev', image: root.ref })
-  const names = new Map()
-  for (const [name, ref] of Object.entries(await kernel.readWasiImage(hostCas, root.image))) {
-    const hash = ref.slice('cas:sha256-'.length)
-    names.set(hash, [...(names.get(hash) ?? []), name])
-  }
-  return { app, names }
+  return { app, names: await (ownership ??= packagesByNode(hostCas, root.image)) }
 }
 
-/** The image's packages `run` hydrated, by name (python3 under that name). */
+/** What `run` loaded of the image's packages: per load, the packages it belongs to and how often it was asked for. */
 async function packagesHydrated(names, run) {
   const seen = hydrated = new Map()
   try {
@@ -56,19 +74,14 @@ async function packagesHydrated(names, run) {
   } finally {
     hydrated = null
   }
-  const out = {}
-  for (const [root, count] of seen) {
-    const all = names.get(root)
-    const name = all?.includes('python3') ? 'python3' : all?.[0]
-    if (name) out[name] = (out[name] ?? 0) + count
-  }
-  return out
+  return [...seen].filter(([node]) => names.has(node)).map(([node, count]) => ({ packages: names.get(node), count }))
 }
 
 const gate = { timeout: 600_000, skip: pythonImageMissing || pythonJobMissing }
 /** What a start may touch besides python3: the image's own libraries, on its path by its .pth. */
 const imageLibraries = () => JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8')).libraries.map(lib => lib.name)
-const others = (touched, allowed) => Object.keys(touched).filter(name => name !== 'python3' && !allowed.includes(name))
+const others = (touched, allowed) => touched.filter(load => !load.packages.some(name => name === 'python3' || allowed.includes(name)))
+const ofPython = touched => touched.filter(load => load.packages.includes('python3'))
 
 test('a Python job starts on the image\'s python3 and the library its lock names, and touches no other package', gate, async t => {
   const { app, names } = await imageOs(t)
@@ -100,7 +113,8 @@ test('a Python job starts on the image\'s python3 and the library its lock names
   assert.equal(p.status, 'exited', JSON.stringify({ status: p.status, stderr: p.stderr }))
   assert.equal(p.stdout.replace(/\r/gu, ''), '42 /pkg/demo/lib\n', p.stderr)
   assert.deepEqual(others(touched, imageLibraries()), [], 'image packages off the path: ' + JSON.stringify(touched))
-  assert.ok(touched.python3 <= 2, 'python3 hydrated at most twice: ' + JSON.stringify(touched))
+  assert.ok(ofPython(touched).length > 0, 'the start loads python3: ' + JSON.stringify(touched))
+  assert.ok(touched.every(load => load.count <= 2), 'nothing of the image is loaded more than twice: ' + JSON.stringify(touched))
 })
 
 test('a shell run of python3 touches only the shell and what is on its path', gate, async t => {
@@ -110,5 +124,6 @@ test('a shell run of python3 touches only the shell and what is on its path', ga
     run = await runOnOs(app, { name: 'dev', cmd: 'python3 -c "import sys; print(sys.path[-1])"' })
   })
   assert.equal(run.result?.exitCode, 0, run.result?.stderr)
+  assert.ok(ofPython(touched).length > 0, 'the run loads python3: ' + JSON.stringify(touched))
   assert.deepEqual(others(touched, ['sh', ...imageLibraries()]), [], 'image packages off the path: ' + JSON.stringify(touched))
 })
