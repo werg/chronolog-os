@@ -10,7 +10,8 @@
 #include "internal.h"
 
 #define MAX_FDS 1024
-#define MAX_CHILDREN 128
+/* As many as a `posix-processes-v1` run allows; another run's posix_spawn answers EAGAIN past 128. */
+#define MAX_CHILDREN 4096
 
 static unsigned char cloexec[MAX_FDS / 8];
 static int children[MAX_CHILDREN];
