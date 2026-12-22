@@ -6,7 +6,7 @@
 // the Wasm data segments on request (chess-game.mjs embeddedNetwork).
 //
 //   node scripts/desktop-apps/chess.mjs fetch                 verify the pinned upstream files
-//   node scripts/desktop-apps/chess.mjs build [tendriller]    write docs/tutorial/templates/desktop-assets/chess.json
+//   npm run desktop-apps:build -- chess                       write docs/tutorial/templates/desktop-assets/chess.json
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -260,12 +260,6 @@ export async function writeChess(tendriller, files) {
 }
 
 if (import.meta.main) {
-  const [action = 'build', tendriller = resolve(repo, '../tendriller')] = process.argv.slice(2)
-  if (!['fetch', 'build'].includes(action)) throw Error('Use fetch, or build [tendriller checkout]')
-  const files = await fetchUpstream()
-  if (action === 'fetch') {
-    for (const [key, { path, bytes }] of Object.entries(files)) console.log(key, path, bytes.length)
-  } else {
-    console.log(JSON.stringify(await writeChess(resolve(tendriller), files), null, 1))
-  }
+  if (process.argv[2] !== 'fetch' || process.argv.length > 3) throw Error('Use fetch. Build with: npm run desktop-apps:build -- chess')
+  for (const [key, { path, bytes }] of Object.entries(await fetchUpstream())) console.log(key, path, bytes.length)
 }

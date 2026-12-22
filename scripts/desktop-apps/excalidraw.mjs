@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Build Excalidraw as one offline Desktop document:
-//   node scripts/desktop-apps/excalidraw.mjs [../tendriller]
+//   npm run desktop-apps:build -- excalidraw
 // Installs the locked inputs in artifacts/desktop, bundles React, Excalidraw,
 // its fonts and the format lens with esbuild, and writes excalidraw.json (plus
 // excalidraw-N.json parts when large) into the template's external assets directory.
@@ -232,10 +232,4 @@ export async function buildExcalidraw(tendriller, artifacts = resolve(here, '../
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const report = await buildExcalidraw(resolve(process.argv[2] || join(here, '../../../tendriller')))
-  console.log(JSON.stringify(report))
-  if (report.parts) console.log(`Set parts:${report.parts} on the excalidraw entry in gui-catalog.mjs.`)
 }
