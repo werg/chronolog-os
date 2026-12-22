@@ -8,6 +8,7 @@ import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { ownedTempDir } from '../../scripts/owned-temp-dir.mjs'
+import { assertAttr, nix, nixErrorLine } from '../wasm-os/src/nix/nix.mjs'
 
 const run = promisify(execFile)
 export const CHECK_FORMAT = 'chronolog-autoport-check/v1'
@@ -213,31 +214,6 @@ export function classify(/** @type {ClassifyOptions} */ { attr, wasi, rv64, scan
   const verdict = w.ok ? `wasi-${/** @type {'A' | 'B'} set with `ok` */ (w.tier)}` : p?.ok ? 'wasi-posix' : r.ok ? 'rv64-static' : 'no'
   return { format: CHECK_FORMAT, attr, verdict, targets: { wasi: w, ...(p ? { 'wasi-posix': p } : {}), rv64: r },
     package: wasi && !wasi.error ? { pname: wasi.pname, version: wasi.version } : rv64 && !rv64.error ? { pname: rv64.pname, version: rv64.version } : null }
-}
-
-/** First line of a Nix error worth showing. */
-export function nixErrorLine(/** @type {unknown} */ text) {
-  const lines = String(text).split('\n').map(l => l.trim())
-  return lines.find(l => /^error: (?!…)/u.test(l) && !/while (?:evaluating|calling)/u.test(l))
-    ?.replace(/^error:\s*/u, '').slice(0, 300) ?? lines.filter(Boolean).at(-1)?.slice(0, 300) ?? 'unknown error'
-}
-
-export async function nix(/** @type {string[]} */ args, /** @type {{ cwd?: string, timeoutMs?: number }} */ { cwd, timeoutMs = 600_000 } = {}) {
-  try {
-    // One derivation at a time by default: conversions share the machine with other work.
-    const jobs = args[0] === 'build' ? ['--max-jobs', process.env.AUTOPORT_MAX_JOBS ?? '1'] : []
-    const { stdout, stderr } = await run('nix', ['--extra-experimental-features', 'nix-command flakes', ...jobs, ...args],
-      { cwd, timeout: timeoutMs, maxBuffer: 1 << 28 })
-    return { ok: true, stdout, stderr }
-  } catch (e) {
-    const error = /** @type {{ stdout?: string, stderr?: string, killed?: boolean }} `execFile`'s failure */ (e)
-    return { ok: false, stdout: error.stdout ?? '', stderr: (error.stderr ?? '') + (error.killed ? '\nerror: timed out' : '') }
-  }
-}
-
-const ATTR_RE = /^[A-Za-z_][A-Za-z0-9_+.-]*$/u
-const assertAttr = (/** @type {unknown} */ attr) => {
-  if (typeof attr !== 'string' || !ATTR_RE.test(attr)) throw new Error('AUTOPORT_ATTR_INVALID')
 }
 
 /** @typedef {{ cwd?: string, timeoutMs?: number }} NixOptions */

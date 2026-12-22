@@ -10,7 +10,9 @@ import { inflateRawSync } from 'node:zlib'
 import { casRef, decodePackageNode, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { pythonPackages, putPythonLibrary, putWheelFiles } from './python-libs.mjs'
 import { assertMount } from './converge.mjs'
-export { diffEnv, applyEnv, mergeLocks } from './converge.mjs'
+import { applyEnv as applyLock } from './converge.mjs'
+import { nixSpecAttr } from './nix-catalogue.mjs'
+export { diffEnv, mergeLocks } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
@@ -57,6 +59,9 @@ import { putWasiToolPackage } from './registry.mjs'
  * @property {Record<string, string>} [dependencies]
  * @property {string | null} [compiler]
  * @property {{ path: string, ref: string, sha256: string }[]} [wasmExtensions]
+ * @property {{ nixpkgsRev: string, target: string, overlaySha256: string, narHash: string }} [nix] how a nixpkgs package was converted
+ * @property {string} [exceptions] the exceptions profile the OS must be created with to run it
+ * @property {string} [catalogue] the catalogue root that holds it (nix-catalogue.mjs)
  */
 /**
  * A `chronolog.lock.json`, as `lockEnv` writes it.
@@ -70,6 +75,7 @@ import { putWasiToolPackage } from './registry.mjs'
  * @property {Record<string, import('./converge.mjs').EnvDaemon>} [daemons]
  * @property {EnvPolicy} [policy]
  * @property {boolean} [mergePolicy]
+ * @property {string} [manifestDigest] the manifest it was made from (`envDigest`), for the CLI to tell a stale lock
  */
 
 function validZipMember(/** @type {string} */ name) {
@@ -420,11 +426,19 @@ export async function pythonLibraryDirs(cas, packages) {
  * @property {boolean} [precompile]
  * @property {OciMirrors} [ociMirrors]
  * @property {typeof fetch} [fetchFn]
- * @property {((progress: { phase: 'lock', name: string, spec: string, index: number, total: number }) => void) | null} [onProgress]
+ * @property {((progress: LockProgress) => void) | null} [onProgress]
+ * @property {readonly string[]} [hostRoots] catalogue roots the target page's host holds: their packages are locked by ref, not fetched
+ * @property {import('./nix-catalogue-node.mjs').NixCatalogueSource} [nixCatalogue] default: `loadNixCatalogue()`
+ * @property {EnvLock | null} [previous] the lock this one replaces: a PyPI release it names, still in `cas`, is not downloaded again
+ * @property {boolean} [convertNix] whether a nixpkgs package nowhere prebuilt may be converted here with Nix (default true)
  */
+/** @typedef {{ phase: 'lock', name: string, spec: string, index: number, total: number, message?: string }} LockProgress */
 /**
  * Resolve a declarative `chronolog.env.json` manifest into a deterministic `chronolog.lock.json`.
  * Supports specs:
+ * - `nixpkgs:<attr>` (or `nixpkgs#<attr>`) -> every command of that nixpkgs package, each mounted under
+ *   its own name: from the OS image on this machine, the catalogue of converted packages, or a
+ *   conversion here with Nix (nix/resolve.mjs). Its key in `packages` is a label only
  * - `starter:<name>` -> built-in `@chronolog/wasm-os` core package
  * - `<channel>:<pkgName>[@<version>]` -> signed `chronolog/registry` channel log in `channels`
  * - `cas:sha256-...` -> pinned CAS package ref directly
@@ -445,6 +459,10 @@ export async function lockEnv(manifest, {
   ociMirrors,
   fetchFn = globalThis.fetch,
   onProgress = null,
+  hostRoots = [],
+  nixCatalogue,
+  convertNix = true,
+  previous = null,
 } = /** @type {LockEnvOptions} */ ({})) {
   if (!manifest || manifest.format !== ENV_MANIFEST_FORMAT) {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
@@ -505,9 +523,18 @@ export async function lockEnv(manifest, {
   const starters = new Map()
   const sortedSpecs = Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   let specIndex = 0
+  /** @type {{ key: string, spec: string, resolved: import('./nix/resolve.mjs').ResolvedNixPackage }[]} */
+  const nixPackages = []
   for (const [mountName, spec] of sortedSpecs) {
     specIndex++
-    onProgress?.({ phase: 'lock', name: mountName, spec, index: specIndex, total: sortedSpecs.length })
+    const progress = { phase: /** @type {const} */ ('lock'), name: mountName, spec, index: specIndex, total: sortedSpecs.length }
+    onProgress?.(progress)
+    if (nixSpecAttr(spec) !== null) {
+      const { resolveNixPackage } = await import('./nix/resolve.mjs')
+      nixPackages.push({ key: mountName, spec, resolved: await resolveNixPackage(cas, spec, { catalogue: nixCatalogue, hostRoots, convert: convertNix, fetchFn,
+        log: message => onProgress?.({ ...progress, message }) }) })
+      continue
+    }
     // A Python library at /pkg/<mount>/lib: the lock names it in CHRONOLOG_PYTHON_LIBDIRS, which
     // the image's Python appends to its path (sitecustomize); no PYTHONPATH.
     if (spec.startsWith('python-lib:')) {
@@ -559,6 +586,11 @@ export async function lockEnv(manifest, {
     } else if (spec.startsWith('pypi:')) {
       const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
       if (!match) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
+      const kept = previous?.packages?.[mountName]
+      if (kept?.source === spec && !precompile && await cas.get(parseCasRef(kept.ref), 'public') !== null) {
+        lockedPackages[mountName] = kept
+        continue
+      }
       const { resolveWheel } = await import('./imports.mjs')
       const wheel = await resolveWheel(match[1], match[2], fetchFn)
       const pkg = await importPyPiWheelToCas(cas, wheel)
@@ -573,18 +605,36 @@ export async function lockEnv(manifest, {
       lockedPackages[mountName] = await (await getResolveChannel())(spec)
     }
   }
+  // A nixpkgs package mounts all its commands. What the manifest asks for itself replaces a preset's
+  // package of the same name; two packages it asks for itself may not both provide a command.
+  const asked = new Set(Object.keys(manifest.packages ?? {}))
+  /** @type {Map<string, string>} */
+  const provider = new Map(Object.keys(lockedPackages).filter(mount => asked.has(mount) || !Object.hasOwn(packages, mount)).map(mount => [mount, mount]))
+  for (const { key, spec, resolved } of nixPackages.sort((a, b) => Number(asked.has(a.key)) - Number(asked.has(b.key)))) {
+    for (const [mount, item] of Object.entries(resolved.packages)) {
+      assertMount(mount)
+      const other = provider.get(mount)
+      if (other !== undefined) {
+        if (!asked.has(key)) continue
+        throw new Error(`ENV_DUPLICATE_MOUNT:${mount}: both "${other}" and "${key}" (${spec}) provide it; remove one from packages`)
+      }
+      lockedPackages[mount] = item
+      if (asked.has(key)) provider.set(mount, key)
+    }
+  }
   // Egress is the requesting owner's per-origin decision (`http.mjs`), not an environment allowlist.
   if (manifest.egress !== undefined || manifest.policy?.egress !== undefined) throw new Error('ENV_EGRESS_REMOVED')
   const policy = { ...manifest.policy }
   if (manifest.executionBackend !== undefined) policy.env = { ...policy.env, CHRONOLOG_EXECUTION_BACKEND: execution }
   if (Object.keys(modules).length) policy.env = { ...policy.env, CHRONOLOG_JS_MODULES: JSON.stringify(modules) }
   // Every run and job of the OS gets the lock's env (os-topic commandEnv): the libraries it mounts
-  const libdirs = await pythonLibraryDirs(cas, lockedPackages)
+  // (nixpkgs packages are commands, and may not be in `cas`)
+  const libdirs = await pythonLibraryDirs(cas, Object.fromEntries(Object.entries(lockedPackages).filter(([, item]) => !item.nix)))
   if (libdirs) policy.env = { ...policy.env, CHRONOLOG_PYTHON_LIBDIRS: libdirs }
   return {
     format: ENV_LOCK_FORMAT,
     runtime: manifest.runtime ?? 'wasm-os',
-    packages: lockedPackages,
+    packages: Object.fromEntries(Object.entries(lockedPackages).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)),
     ...(Array.isArray(manifest.topics) && manifest.topics.length ? { topics: [...manifest.topics] } : {}),
     ...(manifest.seeds !== undefined ? { seeds: manifest.seeds } : {}),
     ...(manifest.sql !== undefined ? { sql: manifest.sql } : {}),
@@ -593,4 +643,25 @@ export async function lockEnv(manifest, {
     // Library paths alone must never clear an existing write or fuel ceiling.
     ...(manifest.policy === undefined && Object.keys(policy).length ? { mergePolicy: true } : {}),
   }
+}
+
+/**
+ * Bring an OS to an environment, in one write: a `manifest`, locked here first, or a `lock`. The
+ * locked packages go to `app.cas` (or `sourceCas`, when given) and from there to the log.
+ * @param {import('./converge.mjs').EnvApp} app
+ * @param {Omit<import('./converge.mjs').ApplyEnvOptions, 'lock' | 'onProgress'> & Omit<LockEnvOptions, 'cas' | 'onProgress'> &
+ *   { lock?: EnvLock, manifest?: EnvManifest, onProgress?: ((progress: LockProgress | import('./converge.mjs').EnvProgress) => void) | null }} options
+ */
+export async function applyEnv(app, { lock, manifest, channels, verifyPublishers, precompile, ociMirrors, fetchFn, nixCatalogue, convertNix, ...options }) {
+  if ((lock === undefined) === (manifest === undefined)) throw new Error('ENV_LOCK_OR_MANIFEST_REQUIRED: pass one of lock and manifest')
+  const locked = lock ?? await lockEnv(/** @type {EnvManifest} */ (manifest), { cas: app.cas, channels, verifyPublishers, precompile, ociMirrors, fetchFn,
+    nixCatalogue, convertNix, hostRoots: options.hostRoots, onProgress: options.onProgress })
+  // What the lock names from the catalogue and neither the log nor the source has (a lock made on another machine)
+  const { sourceCas } = options
+  const refs = Object.values(locked.packages).filter(item => item.catalogue !== undefined).map(item => item.ref)
+  if (!refs.length) return applyLock(app, { ...options, lock: locked })
+  const { loadNixCatalogue, nixCatalogueObjects } = await import('./nix-catalogue-node.mjs')
+  const objects = nixCatalogueObjects(nixCatalogue ?? await loadNixCatalogue({ fetchFn }), refs, { fetchFn })
+  return applyLock(app, { ...options, lock: locked, sourceCas: {
+    getRaw: async (hash, partition) => await sourceCas?.getRaw(hash, partition) ?? objects.getRaw(hash, partition) } })
 }
