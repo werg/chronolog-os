@@ -51,10 +51,10 @@ jobs:
       - run: npm run test:rust
 
   compatibility:
-    # PRs and pushes compare against the commit recorded in the shipping pin,
-    # so a pin update moves the comparison point with it. The weekly run also
-    # checks for upstream drift, and a manual run can name another revision,
-    # without updating the shipping tarballs.
+    # The weekly run checks for drift from upstream main. A manual run compares
+    # against the commit in the shipping pin or a revision it names, without
+    # updating the shipping tarballs.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:

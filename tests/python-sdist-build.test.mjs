@@ -9,7 +9,7 @@
 // another operation. A project whose C does not compile fails with Clang's diagnostic and cc's
 // hint, and installs nothing. A trusting replica reads the same processes.
 //
-// Needs (group python-build; see .github/workflows/reproducible-wasi.yml):
+// Needs (group python-build; see .github/workflows/python-image.yml):
 // - the image's Python built from the dynamic interpreter with the wheelhouse that has setuptools
 //   and wheel: node scripts/build-python-image.mjs --from <nix build .#autoport.python.image.dynamic>
 //   --wheelhouse <nix build .#autoport.python.wheelhouse> (python.json with include/python3.13);

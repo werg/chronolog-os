@@ -3,23 +3,11 @@ name: Reproduce the OS's Clang
 # Rebuild the image's C/C++ toolchain from source (.#autoport.clang.tree: Clang and LLD for
 # wasm32-wasip1, several hours and 8+ GB at the final link) and compare it with the published
 # archive that CI and the npm package use (scripts/fetch-clang-image.mjs): the same files, byte for
-# byte, as clang.json lists. Weekly, by hand, and when the toolchain's recipe changes.
+# byte, as clang.json lists. Weekly and by hand.
 on:
   schedule:
     - cron: '17 3 * * 0'
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'packages/nix-autoport/clang/**'
-      - 'packages/nix-autoport/clang.json'
-      - 'packages/nix-autoport/python/wasi-sdk.nix'
-      - 'packages/wasi-posix/include/**'
-      - 'packages/wasi-posix/src/**'
-      - 'scripts/build-clang-image.mjs'
-      - 'scripts/fetch-clang-image.mjs'
-      - 'scripts/tar.mjs'
-      - '.github/workflows/clang-image-reproduce.yml'
 
 concurrency:
   group: clang-image-reproduce-${{ github.ref }}
