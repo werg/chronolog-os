@@ -22,7 +22,7 @@ import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULT
 import { putWasiToolPackage } from './wasi-package.mjs'
 import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 
-/** @import { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.mjs' */
+/** @import { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSummary, PackageRefs, RunRecord, Session } from './shapes.mjs' */
 /** @typedef {Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.mjs').LogSession, 'bindTopic' | 'bindTopics' | 'domainOfTopic' | 'fetchContent'> & Partial<Pick<import('./shapes.mjs').LogSession, 'authority'>> }} OsBindApp a session that may bind topics */
 
 export { submitAuthorTime, base64ToBytes, READ_ONLY_COMMANDS }

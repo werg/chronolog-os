@@ -21,7 +21,7 @@ import {
 } from './proc-templates.mjs'
 import { coprocessBackupDelayMs, createProcessCoprocessor, processLiveStatus } from './proc-coprocessor.mjs'
 
-/** @import { OsApp, ProcView, ProcHttpRequest, CasRef } from './shapes.mjs' */
+/** @import { OsApp, ProcView, CasRef } from './shapes.mjs' */
 /** @import { NotebookOutput } from './notebook-outputs.mjs' */
 /** @typedef {ProcView & { sharedTemplate?: boolean }} KernelProc a kernel's process, as the tree answers it */
 /** @typedef {Record<string, KernelProc>} KernelProcs */

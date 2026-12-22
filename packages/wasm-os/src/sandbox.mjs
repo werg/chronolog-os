@@ -1323,7 +1323,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
     const spec = await trySpeculative(fn, forkOpts)
     /** @type {string[]} */
     const patches = []
-    const vfsDiff = spec.diff?.vfs ?? {}
+    const vfsDiff = /** @type {{ added?: unknown, modified?: unknown, deleted?: unknown }} */ (spec.diff?.vfs ?? {})
     const entries = [
       ...(Array.isArray(vfsDiff.added) ? vfsDiff.added.map(path => ({ path, change: 'added' })) : []),
       ...(Array.isArray(vfsDiff.modified) ? vfsDiff.modified.map(path => ({ path, change: 'modified' })) : []),
