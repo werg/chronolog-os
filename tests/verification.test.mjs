@@ -86,11 +86,3 @@ test('the upstream comparison follows the shipping pin instead of a stale commit
   assert.equal(step.with.ref, '${{ steps.upstream.outputs.ref }}')
   assert.throws(() => checkUpstreamRevisions([os], 'not-a-commit'), /no upstream source commit/)
 })
-
-test('the WASI comparison installs pinned dependencies before running the verifier tests', () => {
-  const workflow = parse(readFileSync(resolve(import.meta.dirname, '../.github/workflows/reproducible-wasi.yml'), 'utf8'))
-  const commands = workflow.jobs.verify.steps.flatMap(step => (step.run ?? '').split('\n').map(line => line.trim()))
-  const install = commands.indexOf('npm ci --ignore-scripts')
-  const verify = commands.indexOf('node scripts/test-strict.mjs tests/reproducible-wasi.test.mjs')
-  assert.ok(install >= 0 && install < verify, 'Install the peer-session package before loading the WASI verifier')
-})

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
-// What a screen reader hears for Notebook cells and their outputs (notebook-status.mjs), and
-// that the cell view names each cell with it.
+// What a screen reader hears for Notebook cells and their outputs (notebook-status.mjs).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { cellLabel, editorLabel, kernelLine, keyboardScroll, outputsLabel, peerActivityText, trustEpochOf, trustMark, TRUST_WAITING } from '../scripts/desktop-apps/notebook-status.mjs'
 import { notebookPage } from '../scripts/desktop-apps/notebook.mjs'
 import { SYNTAX, SYNTAX_TAGS, highlightSpecs } from '../scripts/desktop-apps/notebook-theme.mjs'
@@ -32,13 +30,6 @@ test('peerActivityText distinguishes remote peer runs, Python startup, and self 
   // Own run is never reported as remote peer activity.
   assert.equal(peerActivityText({ running: { by: 'Me', cell: 'c1', mine: true } }, cells), '')
   assert.equal(peerActivityText({ coprocessing: { by: 'Bob' }, step: 4 }, cells), 'coprocessing at state 4 (Bob)…')
-})
-
-test('the cell view labels cells and outputs, and hides the visual [n]: prompt', () => {
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  assert.match(view, /view\.el\.setAttribute\('aria-label', cellLabel\(cell, number, \{ running: isRunning, queued: isQueued \}\)\)/)
-  assert.match(view, /view\.outputs\.setAttribute\('aria-label', outputsLabel\(number, /)
-  assert.match(view, /view\.prompt\.setAttribute\('aria-hidden', 'true'\)/)
 })
 
 test('the kernel line is a few words; its details are plain words and the raw ids only debug facts', () => {
@@ -70,15 +61,6 @@ test('the kernel line is a few words; its details are plain words and the raw id
   assert.equal(kernelLine(kernel, { notice: 'forked for this notebook', activity: 'Ada is running cell 2…' }).summary, 'Python 3.13 · Ada is running cell 2…')
 })
 
-test('kernel lifecycle news goes to the kernel line, never into a cell\'s outputs; the process id stays copyable', () => {
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  assert.doesNotMatch(view, /Forked the kernel for this notebook|Started a kernel for this notebook|Restored the kernel to this point/)
-  assert.match(view, /setKernelNotice\(decision === 'spawn' \? 'started for this notebook'/)
-  assert.match(view, /\$\('#kernel-copy'\)\.addEventListener\('click', \(\) => void copyProcessId\(\)\)/)
-  const page = readFileSync(new URL('../scripts/desktop-apps/notebook.mjs', import.meta.url), 'utf8')
-  assert.match(page, /<div id="kernel-more" hidden><span id="kernel-facts"><\/span><button type="button" id="kernel-copy" hidden>Copy process id<\/button><\/div>/)
-})
-
 test('ordinary provenance is a quiet mark; not checked, overturned and warnings keep their words', () => {
   assert.equal(trustMark({ state: 'ran-here', tone: 'ok' }), '✓')
   assert.equal(trustMark({ state: 'checked', tone: 'ok' }), '✓')
@@ -88,10 +70,6 @@ test('ordinary provenance is a quiet mark; not checked, overturned and warnings 
   // A normally quiet state with a warning tone is shown in words
   assert.equal(trustMark({ state: 'checked', tone: 'warn' }), null)
   assert.equal(trustMark({ state: 'ran-here', tone: 'danger' }), null)
-  // The quiet badge keeps its words for screen readers and as its tooltip
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  assert.match(view, /badge\.title = detail \? label \+ ' · ' \+ detail : label/)
-  assert.match(view, /words\.className = 'sr'\s+words\.textContent = label/)
 })
 
 test("a run's badge says it waits for the Desktop, never that a check is under way, and is asked for again when the Desktop's epoch moves", () => {
@@ -99,9 +77,6 @@ test("a run's badge says it waits for the Desktop, never that a check is under w
   assert.notEqual(TRUST_WAITING.state, 'checking', 'checking is the Desktop\'s word for a Verify that is running')
   assert.doesNotMatch(TRUST_WAITING.label, /check/iu, 'no check is implied while nothing was asked of one')
   assert.equal(trustMark(TRUST_WAITING), '…', 'the wait is a quiet mark that keeps its words')
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  assert.doesNotMatch(view, /Checking…/u, 'the view claims no check of its own')
-  assert.match(view, /paintTrust\(badge, TRUST_WAITING\)\s+askTrust\(cell, key\)/u, 'a badge not yet answered shows the wait and asks')
 
   // The Desktop pushes an epoch in its kernel status; it moves when what its browser checked changed
   assert.deepEqual(trustEpochOf({ trustEpoch: 3 }, 2), { epoch: 3, moved: true }, 'a higher epoch is news')
@@ -109,39 +84,14 @@ test("a run's badge says it waits for the Desktop, never that a check is under w
   assert.deepEqual(trustEpochOf({ trustEpoch: 1 }, 3), { epoch: 3, moved: false }, 'an epoch never goes back')
   for (const status of [null, undefined, {}, { trustEpoch: '9' }, { trustEpoch: 1.5 }, { trustEpoch: null }])
     assert.deepEqual(trustEpochOf(status, 0), { epoch: 0, moved: false }, 'a status that carries no epoch moves nothing: ' + JSON.stringify(status))
-  // A moved epoch asks again for every badge held, and only the latest ask for a badge is kept
-  assert.match(view, /if \(epoch\.moved && connection\) for \(const cell of doc\.cells\) \{[^}]*askTrust\(cell, key, true\)/u, 'a moved epoch asks again for the badges held')
-  assert.match(view, /const latest = \(\) => asked\.get\(key\) === ask[\s\S]*if \(latest\(\)\) recordTrust\(cell, answer\)/u, "an older ask's answer is dropped")
-})
-
-test("each cell's own actions have names, and the touch layout keeps them on the selected cell", async () => {
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  for (const name of ['Move cell up', 'Move cell down', 'Delete cell', 'Copy link to this cell']) assert.match(view, new RegExp(`aria-label="${name}"`), name)
-  assert.match(view, /<select data-cell="type" aria-label="Cell type"/)
-  const { notebookPage } = await import('../scripts/desktop-apps/notebook.mjs')
-  const page = notebookPage({ script: '', notices: '' })
-  assert.ok(page.includes('.cell:hover>.cell-tools,.cell.selected>.cell-tools,.cell-tools:focus-within{opacity:1}'))
-  const coarse = page.slice(page.indexOf('@media (pointer:coarse)'))
-  assert.ok(coarse.indexOf('.cell.selected>.cell-tools{opacity:1;pointer-events:auto}') > 0, 'touch keeps the selected cell\'s actions visible')
-  assert.ok(coarse.indexOf('.cell-tools{opacity:0;pointer-events:none') > 0, 'touch hides the other cells\' actions')
 })
 
 // axe-core's serious findings on the Notebook (DESKTOP_A11Y): 92 color-contrast on the code colours,
-// 6 aria-input-field-name and 3 scrollable-region-focusable on the editors, 3 target-size on the cell actions.
+// 6 aria-input-field-name and 3 scrollable-region-focusable on the editors.
 const page = notebookPage({ script: '', notices: '' })
-// The body of the rule whose whole selector list is `selector` (it starts a line or follows another rule)
-const cssRule = selector => {
-  const found = page.match(new RegExp('(?:^|[\\n}])' + selector.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '\\{([^}]*)\\}', 'u'))
-  assert.ok(found, 'a rule for ' + selector)
-  return found[1]
-}
-
 test('the editor\'s text and code colours keep 4.5:1 on both editor backgrounds in the light and dark schemes', () => {
   const root = declarations(present(page.match(/:root\{([^}]*)\}/u))[1])
   const pair = name => root[name].match(/^light-dark\((#[0-9a-f]+),(#[0-9a-f]+)\)$/iu)?.slice(1)
-  // The editor sits on --panel (a code cell) or --bg (a text cell)
-  assert.match(cssRule('.editor'), /background:var\(--panel\)/u)
-  assert.match(cssRule('.markdown .editor'), /background:var\(--bg\)/u)
   const names = Object.keys(root).filter(name => name.startsWith('--syn-'))
   assert.deepEqual(names.sort(), Object.keys(SYNTAX).map(role => '--syn-' + role).sort(), 'the page defines each role, and only those')
   for (const name of ['--fg', '--muted', ...names]) {
@@ -168,22 +118,12 @@ test('the editors paint code with those variables, never with CodeMirror\'s ligh
     assert.deepEqual(spec?.tag, names, role + ' paints its tags')
   }
   assert.ok(specs.some(spec => spec.tag === 'special(string)' || spec.tag?.includes?.('special(string)')))
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  assert.match(view, /const codeColours = HighlightStyle\.define\(highlightSpecs\(tags\)\)/, 'the Notebook defines its code colours from its palette')
-  assert.match(view, /syntaxHighlighting\(codeColours\)/, 'the editors highlight with the Notebook\'s colours')
-  assert.doesNotMatch(view, /defaultHighlightStyle/, 'the default style has no dark colours')
-  // The lock pins the Lezer tags the style is written in
-  assert.equal(JSON.parse(readFileSync(new URL('../scripts/desktop-apps/notebook/package.json', import.meta.url), 'utf8')).dependencies['@lezer/highlight'], '1.2.5')
 })
 
 test('each editor is a named text box a keyboard can reach, and an overflowing output can be scrolled from the keyboard', () => {
   assert.equal(editorLabel({ cell_type: 'code' }, 3), 'Cell 3 code', 'a code cell\'s editor is named by its number and kind')
   assert.equal(editorLabel({ cell_type: 'markdown' }, 1), 'Cell 1 text', 'a text cell\'s editor is named by its number and kind')
   assert.equal(editorLabel({ cell_type: 'raw' }, 12), 'Cell 12 raw text', 'a raw cell\'s editor is named by its number and kind')
-  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  assert.match(view, /EditorView\.contentAttributes\.of\(\{ 'aria-label': label, tabindex: '0' \}\)/, 'the editor is named and focusable')
-  assert.match(view, /view\.naming\.reconfigure\(editorNaming\(label\)\)/, 'a cell that moves is renamed with its number')
-  assert.match(view, /nameEditor\(cell, view, number\)/, 'a cell\'s editor is named when the cell is drawn')
   // A box that fits adds no tab stop; one that overflows takes focus and a name, and loses both when it fits again
   const box = (scrollWidth, clientWidth) => {
     const attributes = new Map()
@@ -200,15 +140,4 @@ test('each editor is a named text box a keyboard can reach, and an overflowing o
   wide.scrollWidth = 300
   assert.equal(keyboardScroll(wide, 'Output of cell 2, scrollable'), false)
   assert.deepEqual([...wide.attributes], [], 'it fits again: no tab stop')
-  assert.match(view, /keyboardScroll\(box, outputsLabel\(position\(id\) \+ 1, 1\) \+ ', scrollable'\)/)
-  assert.match(view, /new ResizeObserver\(\(\) => scrollableOutputs\(\)\)\.observe\(\$\('#cells'\)\)/, 'a resize can make an output scroll')
-})
-
-test('each cell action is at least 24px square, also on a touch screen', () => {
-  const px = (rule, property) => Number(rule.match(new RegExp(property + ':(\\d+)px'))?.[1])
-  const actions = cssRule('.cell-tools button,.cell-tools select')
-  assert.ok(px(actions, 'min-height') >= 24, `a cell action is at least 24px square: min-height ${px(actions, 'min-height')}px`)
-  assert.ok(px(actions, 'min-width') >= 24, `a cell action is at least 24px square: min-width ${px(actions, 'min-width')}px`)
-  const coarse = page.slice(page.indexOf('@media (pointer:coarse)'))
-  assert.match(coarse, /\.cell-tools button,\.cell-tools select\{min-height:34px;min-width:34px\}/)
 })

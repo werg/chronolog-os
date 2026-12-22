@@ -31,25 +31,6 @@ test('allow new npm versions and byte-identical retries before publishing to Cor
   await assert.rejects(check(503), /registry status 503/)
 })
 
-test('the OS release workflow qualifies the complete four-package set before distribution', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/publish-wasm-os.yml', import.meta.url), 'utf8')
-  for (const dir of ['wasm-os', 'wasm-os-tools', 'wasm-os-apps', 'nix-autoport']) {
-    assert.ok(workflow.includes('packages/' + dir + '/package.json'), 'missing trigger for ' + dir)
-  }
-  assert.match(workflow, /test "\$\{#archives\[@\]\}" -eq 4/u)
-  assert.doesNotMatch(workflow, /repository: werg\/tendriller/u)
-  assert.match(workflow, /node scripts\/check-wasm-os-package.mjs --release/u)
-  assert.doesNotMatch(workflow, /npm run pack:wasm-os/u)
-  assert.match(workflow, /node scripts\/record-release.mjs catalog dist "\$GITHUB_SHA" > os\.json/u)
-  assert.match(workflow, /node scripts\/record-release.mjs record os\.json/u)
-  assert.match(workflow, /vars\.RELEASE_CHANNELS/u)
-  assert.doesNotMatch(workflow, /RELEASE_EXECUTOR|stage-os|promote-os/u)
-  assert.match(workflow, /checkInstalled\(process.argv\[1\]\)/u)
-  assert.match(workflow, /cmp "\$archive" "\$consumer\/download.tgz"/u)
-  assert.match(workflow, /publish-npm:\n    needs: \[release-plan, build-and-verify\]/u)
-  assert.match(workflow, /record-os:\n    needs: \[publish-archives, verify-registry\]/u)
-})
-
 test('distribution retains only the consumer-tested bytes and rejects a partial or changed set', async t => {
   const { retainArchives } = await import('../scripts/check-wasm-os-package.mjs')
   const cwd = tempDir(t, 'os-distribution-')

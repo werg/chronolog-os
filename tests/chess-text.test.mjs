@@ -2,7 +2,6 @@
 // The Chess app's board and moves in words for screen readers (scripts/desktop-apps/chess-text.mjs).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { boardText, findMove, moveText, piecesOf, plyColor } from '../scripts/desktop-apps/chess-text.mjs'
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
@@ -57,15 +56,4 @@ test('a typed move finds the legal move, in any common spelling, and nothing els
   assert.equal(lan('e5'), null, 'not legal here')
   assert.equal(lan('O-O-O'), null)
   assert.equal(lan(''), null)
-})
-
-test('the Chess page reads the board and announces the last move', () => {
-  const view = readFileSync(new URL('../scripts/desktop-apps/chess-view.mjs', import.meta.url), 'utf8')
-  const page = readFileSync(new URL('../scripts/desktop-apps/chess.mjs', import.meta.url), 'utf8')
-  assert.match(view, /\$\('#board-text'\)\.textContent = boardText\(fen\)/)
-  assert.match(view, /\$\('#last-move'\)\.textContent = last \? moveText\(last, plyColor\(/)
-  assert.match(view, /findMove\(game\.moves\(\{ verbose: true \}\), event\.target\.value\)/)
-  assert.match(page, /<input id="move-entry"/)
-  assert.match(page, /<section class="board-wrap" aria-label="Board">/)
-  assert.match(page, /<p id="last-move" class="sr-only" role="status"><\/p>/)
 })

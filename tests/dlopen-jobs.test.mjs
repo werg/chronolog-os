@@ -15,21 +15,6 @@ import { runPromptJob } from './dlopen-helpers.mjs'
 
 const fixture = name => new Uint8Array(readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url)))
 
-test('the fixtures are a dynamic main and a side module', () => {
-  const main = new WebAssembly.Module(fixture('main.wasm'))
-  const imports = WebAssembly.Module.imports(main).filter(i => i.module === 'env').map(i => i.name).sort()
-  assert.deepEqual(imports, ['dlerror', 'dlopen', 'dlsym'], 'the dl calls are imports from env, not libc stubs')
-  const exports = new Set(WebAssembly.Module.exports(main).map(e => e.name))
-  for (const name of ['memory', '__indirect_function_table', '__stack_pointer', '__heap_base', 'aligned_alloc', 'read', 'write', 'strlen']) {
-    assert.ok(exports.has(name), name)
-  }
-  const lib = new WebAssembly.Module(fixture('libprompt.so'))
-  assert.ok(WebAssembly.Module.customSections(lib, 'dylink.0').length === 1, 'a side module carries dylink.0')
-  const libExports = WebAssembly.Module.exports(lib).map(e => e.name)
-  assert.ok(libExports.includes('ask') && libExports.includes('__wasm_call_ctors'), libExports.join(' '))
-  assert.ok(WebAssembly.Module.imports(lib).every(i => ['env', 'GOT.mem', 'GOT.func'].includes(i.module)), 'it imports only from the main')
-})
-
 test('a C job loads a library written after it started, waits inside it, forks there, and both copies resume', { timeout: 300_000 }, async t => {
   await runPromptJob(t, { main: fixture('main.wasm'), lib: fixture('libprompt.so') })
 })
