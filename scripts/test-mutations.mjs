@@ -549,6 +549,39 @@ export const sites = [
       'random_get: (pointer, length) => { crypto.getRandomValues(u8().subarray(pointer, pointer + length)); return 0 },',
       'the input tape reproduces the state'],
   ]],
+  // axe-core's `list` finding on every puzzle (DESKTOP_A11Y): the upstream menu's `<li role="separator">`, made a hidden,
+  // class-named gap where the pages are packed. The compiled pages are untouched.
+  ['tests/puzzle-menu.test.mjs', 'the menu is a list of list items: the upstream gap is a list item with a role, the packed one is hidden from assistive technology',
+    'scripts/desktop-apps/puzzle-menu.mjs', [
+      ['markup: \'<li class="separator" aria-hidden="true"></li>\',', 'markup: \'<li class="separator"></li>\',', 'the gap is hidden from assistive technology'],
+      ['markup: \'<li class="separator" aria-hidden="true"></li>\',', 'markup: \'<li class="separator" role="separator" aria-hidden="true"></li>\',', 'the gap has no role of its own'],
+    ]],
+  ['tests/puzzle-menu.test.mjs', 'the gap is found by its class wherever it was found by its role: the menu CSS, the number keys and the dark theme',
+    'scripts/desktop-apps/puzzle-menu.mjs', [
+      ['shortcuts: \':scope > li:not(.separator)\',', 'shortcuts: \':scope > li\',', 'the number keys pick the same items'],
+      ['style: \'#gamemenu li.separator {\',', 'style: \'#gamemenu li.gap {\',', 'the gap keeps its width and loses its border'],
+    ]],
+  ['tests/puzzle-menu.test.mjs', 'the gap is found by its class wherever it was found by its role: the menu CSS, the number keys and the dark theme',
+    'scripts/desktop-apps/puzzle-theme.mjs', [
+      ['li:not(.separator) {', 'li:not([role="separator"]) {', 'the dark theme leaves the gap unpainted'],
+    ]],
+  ['tests/puzzle-menu.test.mjs', "a page or script that is not upstream's is refused, not packed unfixed",
+    'scripts/desktop-apps/puzzle-menu.mjs', [
+      ['if (first < 0 || text.indexOf(marker, first + marker.length) >= 0) {', 'if (text.indexOf(marker, first + marker.length) >= 0) {', 'a page without the gap is refused'],
+      ['if (first < 0 || text.indexOf(marker, first + marker.length) >= 0) {', 'if (first < 0) {', 'a page with two gaps is refused'],
+      ['if (first < 0 || bytes.indexOf(find, first + find.length) >= 0) {', 'if (bytes.indexOf(find, first + find.length) >= 0) {', 'a script without the number-key selector is refused'],
+      ['if (first < 0 || bytes.indexOf(find, first + find.length) >= 0) {', 'if (first < 0) {', 'a script with two number-key selectors is refused'],
+    ]],
+  ['tests/puzzle-menu.test.mjs', 'every one of the forty puzzles is packed with a valid menu list and the same number keys',
+    'scripts/desktop-apps/puzzle-pack.mjs', [
+      ['const menu = fixPuzzleMenu(html, script, slug)', 'const menu = { html, script }', 'every puzzle page is packed with only list items in its menu'],
+      ['${menu.script.toString(\'base64\')}', '${script.toString(\'base64\')}', 'number keys pick the same items'],
+    ]],
+  ['tests/puzzle-menu.test.mjs', 'the Fifteen demo is packed the same way', 'scripts/desktop-apps/embed.mjs', [
+    ["const menu = fixPuzzleMenu(await readFile(join(directory, 'play/fifteen.html'), 'utf8'), demo, 'fifteen')",
+      "const menu = { html: await readFile(join(directory, 'play/fifteen.html'), 'utf8'), script: demo }", "the demo's menu has only list items"],
+    ["menu.script.toString('base64')", "demo.toString('base64')", "the demo's number keys pick the same items"],
+  ]],
   ['tests/emport.test.mjs', 'a restored window shows its point and runs frames again only after local input', 'scripts/desktop-apps/emport/page.mjs', [
     ['      paused = true\n', '', 'a restored point is shown, not run'],
   ]],
@@ -1075,6 +1108,8 @@ export const inputs = ['scripts/desktop-apps/excalidraw-gesture.mjs', 'scripts/d
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/notebook-theme.mjs', 'scripts/desktop-apps/notebook.mjs', 'scripts/desktop-apps/notebook-view.mjs', 'scripts/desktop-apps/notebook/package.json', 'scripts/desktop-apps/chess.mjs', 'tests/contrast.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/layout.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs',
+  // The puzzle packers, their menu fix and the theme they serialize, which tests/puzzle-menu.test.mjs runs
+  'scripts/desktop-apps/puzzle-menu.mjs', 'scripts/desktop-apps/puzzle-pack.mjs', 'scripts/desktop-apps/embed.mjs', 'scripts/desktop-apps/puzzle-theme.mjs',
   // What tests import for their temporary directories, and the ledger the mutation runner is itself tested through
   'tests/temp-dir.mjs', 'scripts/owned-temp-dir.mjs', 'scripts/mutation-ledger.mjs']
 // The committed counts the list above must still satisfy (scripts/mutation-ledger.mjs):

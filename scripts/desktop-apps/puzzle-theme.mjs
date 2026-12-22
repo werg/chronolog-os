@@ -43,7 +43,7 @@ export function installPuzzleTheme() {
     [data-desktop-theme="dark"] hr { border: 0; border-top: 1px solid var(--puzzle-line); }
     [data-desktop-theme="dark"] #gamemenu li { border-color: var(--puzzle-line); }
     [data-desktop-theme="dark"] #gamemenu ul ul,
-    [data-desktop-theme="dark"] #gamemenu > ul > li:not([role="separator"]) {
+    [data-desktop-theme="dark"] #gamemenu > ul > li:not(.separator) {
       background: var(--puzzle-surface);
     }
     [data-desktop-theme="dark"] #gamemenu :disabled { color: var(--puzzle-disabled); }
