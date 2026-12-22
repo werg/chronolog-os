@@ -62,7 +62,7 @@
   "tests/interaction.test.mjs › speculative inputs require the same build and basis, rest, no effects and a live caller › packages/wasm-os/src/interaction.mjs": 4,
   "tests/interactive-apps.test.mjs › pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes, and forks › packages/wasm-os/src/proc-tree-topic.mjs": 4,
   "tests/jets-default.test.mjs › jets are the process default unless CHRONOLOG_JETS=0 › packages/wasm-os/src/jets.mjs": 1,
-  "tests/lazy-replicas.test.mjs › a replica with no window open folds notebook runs, a terminal command and a job without running or fetching them, and runs a cell only when it acts › node_modules/@chronolog/peer-session/chunks/chunk-JU4CDHQK.mjs": 1,
+  "tests/lazy-replicas.test.mjs › a replica with no window open folds notebook runs, a terminal command and a job without running or fetching them, and runs a cell only when it acts › node_modules/@chronolog/peer-session/chunks/chunk-*.mjs": 1,
   "tests/lazy-replicas.test.mjs › a replica with no window open folds notebook runs, a terminal command and a job without running or fetching them, and runs a cell only when it acts › packages/wasm-os/src/notebook-kernel.mjs": 1,
   "tests/libffi-wasi.test.mjs › built from the sources with the pinned wasi-sdk, the program passes every check and has the committed bytes › packages/nix-autoport/python/libffi/ffi.c": 4,
   "tests/machine-timeline.test.mjs › a deleted folder comes back from an earlier machine byte for byte, once, and only that folder › packages/wasm-os/src/timeline.mjs": 1,

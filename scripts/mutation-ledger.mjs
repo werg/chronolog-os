@@ -27,7 +27,9 @@ export function declaredSites(sites) {
   return sites
 }
 
-export const siteKey = ([file, name, path]) => file + ' › ' + name + ' › ' + path
+// A bundler names a chunk by its content (`chunk-JU4CDHQK.mjs`), so every pin of the package renames
+// it. The key leaves the hash out: a new pin is not a lost mutation.
+export const siteKey = ([file, name, path]) => file + ' › ' + name + ' › ' + path.replace(/\/chunks\/chunk-[A-Z0-9]{8}\.mjs$/u, '/chunks/chunk-*.mjs')
 
 /** The number of mutations declared under each site key, in key order (a key declared twice adds up). */
 export function countSites(sites) {
