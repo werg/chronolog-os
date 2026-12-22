@@ -439,11 +439,16 @@ export async function execOnOs(app, {
     }
     const op = /** @type {import('./shapes.mjs').LogOperation} */ (await app.submit({ domain, operationId, attest, updates }))
     phase = 'materialized'
-    const done = await op.materialized()
-    if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
+    const folded = async () => {
+      const done = await op.materialized()
+      if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
+    }
+    await folded()
     // caughtUp: a new device's sync returns before its checkpoint is installed
     phase = 'readback'
     await /** @type {Required<typeof app>} */ (app).caughtUp() // an application that syncs catches up
+    // The sync may have found the write late: it is written again, and stands once it folds here again
+    await folded()
     return /** @type {import('./shapes.mjs').ProcView | null} */ (await app.query(procs, { query: 'get', arguments: { pid } }))
   } catch (error) {
     const { operationError } = await import('./operation.mjs')
