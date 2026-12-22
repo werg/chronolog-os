@@ -37,9 +37,11 @@ const argv = ['chronolog', 'pkg', 'install', 'hello', `cas:sha256-${'1'.repeat(6
 // A unit harness: `os` is the OS topic state the sudo reducer reads in the same fact.
 function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, voters } = {}) {
   let state = null
-  let os = { accounts }
+  const os = { accounts }
+  /** @type {any} */
+  let ran = null
   const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
-  const ctx = () => ({ config, topic: name => name === 'os/dev' ? os : null })
+  const ctx = () => ({ config, topic: name => name === 'os/dev' ? os : null, resultOf: i => i === 0 ? ran : null })
   const act = (account, action, args, extra = {}) => {
     const tx = { author: 'k'.repeat(64), account, opId: extra.opId ?? `op-${account}-${action}`, operationId: extra.operationId ?? 'o',
       authorTimestampMs: extra.at ?? T0, updateIndex: 0, payload: { action, ...args }, ...extra.tx }
@@ -52,10 +54,10 @@ function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, v
     return Object.values(state.requests).at(-1).id
   }
   // The fact a requester's tab submits: [os/dev run, vfs applyFrom, sudo execute]. `row` is the
-  // OS topic's `root` for that run, as a granted root run leaves it.
+  // OS topic's record of that run, as a granted root run answers it.
   const execute = (account, id, /** @type {{ row?: Record<string, any>, at?: any, opId?: string, updates?: any, index?: any }} */ { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index } = {}) => {
-    const root = { opId, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
-    os = { accounts, driveOutput: { opId }, root }
+    const root = { opId, principal: account, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
+    ran = root
     updates ??= [{ topic: 'os/dev', input: { command: root.command } }, { topic: 'vfs', input: { command: 'applyFrom' } },
       { topic: 'sudo', input: { command: 'execute', arguments: { id } } }]
     return act(account, 'execute', { id }, { opId, operationId: opId, at, tx: { updates, updateIndex: index ?? updates.length - 1 } })

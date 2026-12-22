@@ -30,6 +30,18 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.8 to 0.9
+
+0.9 needs Chronolog 0.3. A run's record is now its write's `result`, which the topic keeps. Upgrade
+a page and its OS together: publish a checkpoint with the old version, republish the page, call
+`upgradeOs`, then reload open tabs.
+
+- Until `upgradeOs`, runs on the old OS answer `os:not_settled`. Runs from before it are no longer listed.
+- A tab on the old version cannot query an upgraded OS until it is reloaded.
+- A device that replays the log from its genesis refuses a sudo-approved root run made on 0.8.6 to
+  0.8.8, so what it installed is missing there. A device that starts from a checkpoint keeps it.
+
+
 Install only the companions you need. Existing `readStarterPackageBytes`,
 `installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`
 resolve the corresponding companion automatically and explain which package to
