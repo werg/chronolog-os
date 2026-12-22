@@ -75,6 +75,7 @@ const expected = {
     'VIA THE STDIN SLOT', 'pclose with stdin closed: 0', 'tmpnam: /tmp/t1\\.0 /tmp/t1\\.1 \\(L_tmpnam=20\\)', '',
   ].join('\n') + '$', 'u'),
   children: 'children: 128 spawned, then EAGAIN; reaped 128\n',
+  script: './script: an argument\nexit 6\n',
   // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
   account: 'before: none\nann uid=0 home=/home/ann\ngroup ann, bob unknown\nsetuid(0)=0 setuid(5)=-1 EPERM\n',
   files: 'chown: self=0 other=-1 EPERM\nlock: -1 ENOSYS, holder=none\nmkdtemp ok\n',
