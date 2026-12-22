@@ -98,6 +98,9 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
                 for (name, cas_ref) in &pkgs {
                     let _ = writeln!(stdout, "{name}\t{cas_ref}");
                 }
+                if pkgs.is_empty() {
+                    let _ = writeln!(stderr, "nothing was added to this OS; the programs it came with are in /pkg (ls /pkg)");
+                }
             }
             0
         }
