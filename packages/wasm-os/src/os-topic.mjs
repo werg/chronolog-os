@@ -33,7 +33,8 @@
 //! (`config.results`, `osTopicConfig`): queries read them (`ctx.results`), commands never do. A run
 //! that creates no account, needs no root and stages nothing keeps the state as it was, so runs on
 //! one OS go on at once (Chronolog docs/PARALLEL_FOLDS.md). `driveOutput` and `staged` are written
-//! only by a command that stages something, and `root` by a root run; their `opId` names its write.
+//! only by a command that stages something; their `opId` names its write. A later update of the same
+//! write reads the run's record with `ctx.resultOf` (the sudo topic's `execute`).
 //!
 //! A run's writes beyond this topic (drive files, staged topic writes) apply in the same write as
 //! derived applies: the run returns `applies`, and the fold runs each topic's `applyFrom` this
@@ -605,7 +606,7 @@ function runCommand(state, input, tx, ctx) {
   // A part the caller signs (`<t> applyFrom os/<name>`) reads them whatever the run wrote
   const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
   const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
-  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics || sudo !== null
+  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics
   return {
     ok: true,
     ...(changes ? { state: {
@@ -616,8 +617,6 @@ function runCommand(state, input, tx, ctx) {
       // Written only when it stages something: `opId` tells this fact's from an earlier one's
       ...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
       ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
-      // What the sudo topic's `execute` checks, right after this run in the same fact
-      ...(sudo !== null ? { root: { opId: tx.opId, sudo, user, command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) } } } : {}),
     } } : { keep: true }),
     result: {
       // This write's id, which the drive stamps on what it wrote

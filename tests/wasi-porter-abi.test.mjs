@@ -78,7 +78,7 @@ test('package, derivation and read-only library match the canonical CAS DAG and 
   assert.equal(drv.outputSha256, sha256(valid))
   const { drvHash, outputSha256, ...recipe } = drv
   assert.equal(drvHash, sha256(JSON.stringify(recipe)))
-  const other = JSON.parse((await wasiPackageFiles(guest(), recipe))['drv.json'])
+  const other = JSON.parse(String((await wasiPackageFiles(guest(), recipe))['drv.json']))
   assert.equal(other.drvHash, drvHash)
   assert.notEqual(other.outputSha256, outputSha256)
   const files = ['bin/tool.wasm', 'drv.json', 'lib/nested/data', 'pkg.json']

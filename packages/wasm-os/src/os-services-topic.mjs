@@ -135,10 +135,9 @@ function executeSudo(state, input, tx, ctx) {
   const osTopic = ctx.config.accountsTopic
   if (!Array.isArray(updates) || tx.updateIndex !== updates.length - 1 || tx.updateIndex < 1 ||
       updates[0]?.topic !== osTopic) return fail('sudo', 'execute_outside_run')
-  const os = /** @type {import('./shapes.mjs').OsState | null | undefined} */ (ctx.topic(osTopic))
-  const row = os?.root
-  if (os?.driveOutput?.opId !== tx.opId || row?.opId !== tx.opId || row.sudo !== request.id ||
-      row.user !== 'root') return fail('sudo', 'execute_outside_run')
+  // What that run answered: its record, as the OS's program made it
+  const row = /** @type {import('./shapes.mjs').OsState['root'] | null} */ (ctx.resultOf(0))
+  if (row?.opId !== tx.opId || row.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
   const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, tx.authorTimestampMs)
   if (code !== null) return fail('sudo', code.slice('sudo_'.length))
   const executed = { opId: tx.opId, operationId: tx.operationId, timeMs: tx.authorTimestampMs }
