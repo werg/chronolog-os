@@ -73,7 +73,8 @@ the parent's descriptor table. That makes the following exact, not approximate:
 - `waitpid` returns the child's status at once. `WNOHANG` finds no running child (but see waiting
   children below), and stop or
   continue reports never occur. `waitpid(-1)`/`wait` reap children in spawn order; a PID that is
-  not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children: past that
+  not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children (4096 under
+  `posix-processes-v1`): past that
   `posix_spawn` (and `popen`, `system`) fails with `EAGAIN` before the child runs, so no child is
   ever dropped from `wait`.
 - A pipe holds up to 4 MiB, so a child can write its whole output before the parent reads it.
