@@ -15,7 +15,16 @@ const run = (command, ...args) => execFileSync(command, args, { cwd: dir, stdio:
 
 try {
   run('git', 'init', '--quiet')
-  run('git', 'fetch', '--depth=1', '--no-tags', 'https://github.com/riscv-software-src/riscv-tests.git', revision)
+  // GitHub drops a fetch now and then: that says nothing about the interpreter
+  for (let attempt = 1; ; attempt++) {
+    try {
+      run('git', 'fetch', '--depth=1', '--no-tags', 'https://github.com/riscv-software-src/riscv-tests.git', revision)
+      break
+    } catch (error) {
+      if (attempt === 3) throw error
+      await new Promise(resolve => setTimeout(resolve, attempt * 5000))
+    }
+  }
   run('git', 'checkout', '--quiet', '--detach', revision)
   run('git', 'submodule', 'update', '--init', '--depth=1', 'env')
   const isa = join(dir, 'isa')
