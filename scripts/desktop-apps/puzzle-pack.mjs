@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { installDesktopBridge } from './bridge.mjs'
+import { fixPuzzleMenu } from './puzzle-menu.mjs'
 import { installPuzzleTheme } from './puzzle-theme.mjs'
 
 const policy = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"
@@ -62,9 +63,11 @@ export async function bundlePuzzles(directory, destination, pageDirectory = join
     if (!chapter || !html.includes(`>${escapeHtml(title)}</h1>`) || !script.includes('chronolog-puzzle-v1:')) {
       throw new Error(`Missing the ${title} puzzle engine, checkpoint adapter or instructions`)
     }
-    let page = replaceOnce(html, '<head>', head, slug)
+    // The menu bar becomes a valid list (puzzle-menu.mjs); the page and its script change together
+    const menu = fixPuzzleMenu(html, script, slug)
+    let page = replaceOnce(menu.html, '<head>', head, slug)
     page = replaceOnce(page, `src="${slug}.js"`,
-      `src="data:text/javascript;charset=utf-8;base64,${script.toString('base64')}"`, slug)
+      `src="data:text/javascript;charset=utf-8;base64,${menu.script.toString('base64')}"`, slug)
     page = replaceOnce(page, '<link rel="stylesheet" href="../puzzles.css">', styles, slug)
     page = replaceOnce(page, '<nav class="game-nav" aria-label="Collection"><a href="../index.html">← All puzzles</a></nav>',
       '<nav class="game-nav"></nav>', slug)
