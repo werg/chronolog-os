@@ -17,11 +17,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { cpus, freemem, loadavg, tmpdir, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { cpus, freemem, loadavg, totalmem } from 'node:os'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_BUDGETS = resolve(import.meta.dirname, 'bench-os-budgets.json')
@@ -627,10 +628,7 @@ const ENGINES = {
 /** One image pack cache per run, empty at its start: a pack left by earlier work would make the cold OS a warm one. */
 let imageCache = ''
 function runChild(group, args, env = {}) {
-  if (!imageCache) {
-    imageCache = mkdtempSync(join(tmpdir(), 'bench-os-images-'))
-    process.on('exit', () => rmSync(imageCache, { recursive: true, force: true }))
-  }
+  imageCache ||= ownedTempDir('bench-os-images-')
   const r = spawnSync(process.execPath, [process.argv[1], '--child', group, ...args], {
     cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20,
     env: { ...process.env, CHRONOLOG_JIT_STATS: '1', CHRONOLOG_IMAGE_CACHE: imageCache, ...env },
