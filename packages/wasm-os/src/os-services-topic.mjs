@@ -93,8 +93,8 @@ function executeSudo(state, input, tx, ctx) {
   if (!Array.isArray(updates) || tx.updateIndex !== updates.length - 1 || tx.updateIndex < 1 ||
       updates[0]?.topic !== osTopic) return fail('sudo', 'execute_outside_run')
   const os = ctx.topic(osTopic)
-  const row = os?.results?.at(-1)
-  if (os?.driveOutput?.opId !== tx.opId || row?.operationId !== tx.operationId || row.sudo !== input.id ||
+  const row = os?.root
+  if (os?.driveOutput?.opId !== tx.opId || row?.opId !== tx.opId || row.sudo !== input.id ||
       row.user !== 'root') return fail('sudo', 'execute_outside_run')
   const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, tx.authorTimestampMs)
   if (code !== null) return fail('sudo', code.slice('sudo_'.length))

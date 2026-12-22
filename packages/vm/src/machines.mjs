@@ -130,7 +130,7 @@ export function installMachineHost(cas) {
 /** The `vm/<name>` topic's state as a binding starts it: `machine` (`chronolog-machine/v1`) is the image; null until `boot` makes one. */
 export function vmTopicState(machine, { drive = 'vfs' } = {}) {
   if (machine !== null && machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
-  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {}, results: [], driveOutput: null, staged: null }
+  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {}, driveOutput: null, staged: null }
 }
 
 /**
@@ -146,8 +146,8 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'VM_ANONYMOUS_NAMES_INVALID')
   return {
     derive: { descriptors: [descriptor] },
-    // Runs append their results to a slot the fold keeps (vm-topic.mjs)
-    slots: { results: RESULTS_KEPT },
+    // How many runs' records the topic keeps (vm-topic.mjs)
+    results: RESULTS_KEPT,
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
@@ -414,14 +414,14 @@ export async function claimMachineAccount(app, /** @type {{ name?: any, user?: a
 }
 
 /**
- * Return `true` iff a simulated `vm/<name>` run mutated VFS, staged SQL/source writes, a stateful
+ * Return `true` iff a simulated `vm/<name>` run (`run`: its record, `outcomes[0].result`) mutated VFS, staged SQL/source writes, a stateful
  * VM session, or accounts.
  */
-export function isMachineRunModifying(simState, beforeState = null, { session = null } = {}) {
+export function isMachineRunModifying(simState, run, beforeState = null, { session = null } = {}) {
   if (session !== null) return true
   if (!simState || typeof simState !== 'object') return false
   // What the run staged names its write (`opId`): an earlier command's stays in the state
-  const opId = simState.results?.at?.(-1)?.opId
+  const opId = run?.opId
   const own = staged => staged?.opId === opId
   if (own(simState.driveOutput) && Array.isArray(simState.driveOutput.commands) && simState.driveOutput.commands.length > 0) return true
   if (own(simState.staged) && simState.staged.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
@@ -501,9 +501,9 @@ export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { nam
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
     // A long simulation leaves its author time stale: submit at a fresh one then (and run again)
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
-    const simState = sim.states?.[topic]
+    const simState = sim.states?.[topic], ran = sim.outcomes?.[0]?.result
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isMachineRunModifying(simState, before, { session })
+    const modified = ephemeral !== 'always' && allAccepted && isMachineRunModifying(simState, ran, before, { session })
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason
@@ -511,8 +511,7 @@ export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { nam
           ?? 'vm:refused'
         return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
       }
-      const last = Array.isArray(simState?.results) ? simState.results[simState.results.length - 1] : null
-      return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
+      return { operationId: id, result: ran?.result ?? null, ephemeral: true, modified: false }
     }
   }
 
