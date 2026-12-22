@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish the signed OS set, npm packages and any enabled Core and GHCR packages'
+        description: 'Publish the signed OS set and npm packages'
         type: boolean
         default: true
 
