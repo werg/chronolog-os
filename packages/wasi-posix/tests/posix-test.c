@@ -59,7 +59,8 @@ static int run(char *const argv[], const posix_spawn_file_actions_t *fa, int *st
 static volatile int got;
 static void on_signal(int sig) { got = sig; }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv, char **envp) {
+  if (envp != environ) return 3;
   const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
   if (!strcmp(name, "child")) return child(argc, argv);
   const char *c = argc > 1 ? argv[1] : "";

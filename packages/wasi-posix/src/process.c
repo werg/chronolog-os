@@ -40,6 +40,8 @@ int __chronolog_child_known(int pid) {
   return 0;
 }
 
+void __chronolog_child_none(void) { child_count = 0; }
+
 int __chronolog_child_take(int pid) {
   for (int i = 0; i < child_count; i++) {
     if (pid > 0 && children[i] != pid) continue;
@@ -181,6 +183,7 @@ pid_t getpgid(pid_t pid) {
 
 int __chronolog_command_path(const char *path, char *out, size_t cap) {
   static const char *const dirs[] = {"/pkg/", "/bin/", "/usr/bin/", "/usr/local/bin/", "/sbin/", "/usr/sbin/"};
+  while (path[0] == '/' && path[1] == '/') path++;
   const char *name = strchr(path, '/') ? NULL : path;
   for (size_t i = 0; !name && i < sizeof dirs / sizeof *dirs; i++) {
     size_t n = strlen(dirs[i]);

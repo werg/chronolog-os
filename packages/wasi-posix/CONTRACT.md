@@ -23,7 +23,8 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` `sys/stat.h` and `sys/ioctl.h` add declarations and include
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
 - The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec), `fstat` (pipes), and `open`,
-  `openat` and `creat` (creation modes, `O_CLOEXEC`).
+  `openat` and `creat` (creation modes, `O_CLOEXEC`). It also calls a `main` with `envp`, for which
+  wasi-libc traps.
 - New declarations: `pwd.h`, `grp.h`, `netdb.h`, `net/if.h`, `sys/socket.h`, `syslog.h`, `sys/resource.h`,
   `sched.h`, `ftw.h`, `utmpx.h`, `wordexp.h`, `libintl.h`, `mntent.h`, `err.h`'s functions and others. A
   function here does what this system can do or fails with an errno ("What is missing").
@@ -75,7 +76,8 @@ Preview 1 `poll_oneoff` and `clock_time_get` come with the read hook.
 A child runs to completion inside `posix_spawn`, on the parent's remaining fuel, with a copy of
 the parent's descriptor table. That makes the following exact, not approximate:
 
-- `waitpid` returns the child's status at once. `WNOHANG` finds no running child, and stop or
+- `waitpid` returns the child's status at once. `WNOHANG` finds no running child (but see waiting
+  children below), and stop or
   continue reports never occur. `waitpid(-1)`/`wait` reap children in spawn order; a PID that is
   not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children: past that
   `posix_spawn` (and `popen`, `system`) fails with `EAGAIN` before the child runs, so no child is
@@ -100,8 +102,17 @@ the parent's descriptor table. That makes the following exact, not approximate:
   glibc and musl. Spawn attributes that need sessions,
   process groups, schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
-- `fork` and `vfork` are not provided: a forked child would have to run concurrently with its
-  parent, and wasi-proc-v3 children run to completion inside the spawn call.
+- `fork` copies the process, and the child runs to its end before the call returns in the parent.
+  `vfork` is `fork`. The program needs Chronolog's `compileWasmFork` step after its link, and a
+  one-shot run whose descriptor has `processes: 'posix-processes-v1'`; else both fail with `ENOSYS`.
+- In such a run a child that would wait for bytes this process has yet to write to a pipe is undone,
+  and runs again from its start when this process waits for it, waits for a pipe itself, or ends.
+  `waitpid` with `WNOHANG` answers 0 until then. Waiting for a child that waits for this process is
+  `EDEADLK`. A pipe holds 64 MiB there, and its ends wait unless `O_NONBLOCK` is set.
+- A file that starts with `#!` runs its interpreter with the line's one argument, the script's path
+  and the script's arguments, as the kernel does. Another file that is not Wasm is `ENOEXEC`.
+- A child's arguments, and its environment, may take 2 MiB each. Other runs than the above refuse
+  more than 64 KiB (`EINVAL`).
 
 ## Signals
 

@@ -49,6 +49,7 @@ export function rewriteStorePaths(bytes: Uint8Array, options: {
   ownPaths: readonly string[]
   carried: ReadonlySet<string>
   prefix: string
+  commands?: boolean
 }): { bytes: Uint8Array, rewritten: string[], unresolved: string[] }
 
 export function sortExecutables(binDir: string, target: string): {
