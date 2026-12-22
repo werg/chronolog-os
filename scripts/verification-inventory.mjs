@@ -92,10 +92,11 @@ export function checkWorkflows(workflows) {
   for (const [name, files] of Object.entries(groups)) expect('node scripts/test-strict.mjs --group ' + name, files)
   for (const command of [
     'npm run typecheck', 'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:rust',
-    'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
+    'npm run chronolog:check',
     'npm run bench:os:check',
   ]) expect(command)
-  expect('npm run difftest:arm64', [], true)
+  expect('node scripts/verify-riscv-isa.mjs', ['scripts/verify-riscv-isa.mjs', 'packages/riscv-core/Cargo.toml'])
+  expect('npm run difftest:arm64', ['scripts/arm64-difftest.mjs', 'packages/riscv-core/Cargo.toml'], true)
   expect('node scripts/check-wasm-os-package.mjs')
   expect('node scripts/verify-wasi-builds.mjs first second verified', ['flake.nix', 'scripts/verify-wasi-builds.mjs'])
   expect('node experiments/linux-wasm/kernel-step-gate.mjs',

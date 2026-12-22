@@ -14,8 +14,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: os-verification-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: os-verification-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   obligations:

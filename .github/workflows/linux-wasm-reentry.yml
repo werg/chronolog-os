@@ -41,8 +41,8 @@ on:
       - '.github/workflows/linux-wasm-reentry.yml'
   workflow_dispatch:
 concurrency:
-  group: linux-reentry-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: linux-reentry-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

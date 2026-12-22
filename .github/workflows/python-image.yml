@@ -59,7 +59,7 @@ on:
       - '.github/workflows/python-image.yml'
 
 concurrency:
-  group: python-image-${{ github.ref }}
+  group: python-image-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

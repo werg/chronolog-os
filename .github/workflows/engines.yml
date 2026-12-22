@@ -1,0 +1,184 @@
+name: CPU engines
+
+# The RISC-V and ARM64 interpreters, their JIT and the native Wasm engine against each other and
+# against reference suites. Runs when one of them changes, and weekly.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 4 * * 2'
+  pull_request:
+    paths:
+      - 'packages/riscv-core/**'
+      - 'packages/wasi-jet/**'
+      - 'packages/vm/**'
+      - 'packages/linux-image/**'
+      - 'vendor/chronolog/**'
+      - 'scripts/build-riscv-addon.sh'
+      - 'scripts/verify-riscv-isa.mjs'
+      - 'scripts/arm64-difftest.mjs'
+      - 'scripts/benchmark-wasi-jet.mjs'
+      - 'tests/recurring-page-fault.test.mjs'
+      - 'tests/reactor-resume.test.mjs'
+      - 'tests/vm-drive-owners.test.mjs'
+      - 'tests/vm-log-port.test.mjs'
+      - 'tests/vm-topic-access.test.mjs'
+      - 'tests/riscv-checkpoint-parity.test.mjs'
+      - 'tests/machine-host-sandbox.test.mjs'
+      - 'tests/nix-autoport-rv64.test.mjs'
+      - 'tests/riscv-jet-parity.test.mjs'
+      - 'tests/vm-derive.test.mjs'
+      - 'tests/vm-git-source.test.mjs'
+      - 'tests/wasi-jet.test.mjs'
+      - 'tests/jet-workers.test.mjs'
+      - '.github/workflows/engines.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/riscv-core/**'
+      - 'packages/wasi-jet/**'
+      - 'packages/vm/**'
+      - 'packages/linux-image/**'
+      - 'vendor/chronolog/**'
+      - 'scripts/build-riscv-addon.sh'
+      - 'scripts/verify-riscv-isa.mjs'
+      - 'scripts/arm64-difftest.mjs'
+      - 'scripts/benchmark-wasi-jet.mjs'
+      - 'tests/recurring-page-fault.test.mjs'
+      - 'tests/reactor-resume.test.mjs'
+      - 'tests/vm-drive-owners.test.mjs'
+      - 'tests/vm-log-port.test.mjs'
+      - 'tests/vm-topic-access.test.mjs'
+      - 'tests/riscv-checkpoint-parity.test.mjs'
+      - 'tests/machine-host-sandbox.test.mjs'
+      - 'tests/nix-autoport-rv64.test.mjs'
+      - 'tests/riscv-jet-parity.test.mjs'
+      - 'tests/vm-derive.test.mjs'
+      - 'tests/vm-git-source.test.mjs'
+      - 'tests/wasi-jet.test.mjs'
+      - 'tests/jet-workers.test.mjs'
+      - '.github/workflows/engines.yml'
+
+concurrency:
+  group: engines-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  riscv-replay:
+    # A small guest exercises the real native and Wasm backends before Linux boots.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
+      - run: npm run chronolog:check
+      - name: Build the native and WASI interpreters and the Wasm reactor
+        working-directory: packages/riscv-core
+        run: |
+          rustup target add wasm32-wasip1 wasm32-unknown-unknown
+          cargo build --locked --release --no-default-features
+          cargo build --locked --release --no-default-features --target wasm32-wasip1
+          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path reactor/Cargo.toml
+          test -s reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm
+          cargo test --locked --release --no-default-features --lib -- --include-ignored
+      - name: Compare the official RV64GC physical and Sv39 suites under native and WASI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross
+          node scripts/verify-riscv-isa.mjs
+      - name: Build the matching Cranelift native addon
+        run: |
+          bash scripts/build-riscv-addon.sh
+      - name: Require compiled execution, checkpoint transfer, timer claims and cold replay
+        shell: bash
+        run: |
+          CHRONOLOG_JIT_STATS=1 node scripts/test-strict.mjs --group replay 2>&1 | tee "$RUNNER_TEMP/replay.log"
+          grep -Eq '\[JIT_STATS\] .*insns=[1-9][0-9]* ' "$RUNNER_TEMP/replay.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rv64-engines
+          path: |
+            packages/riscv-core/jet/target/release/chronolog_riscv_jet.node
+            packages/riscv-core/reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm
+          if-no-files-found: error
+          retention-days: 1
+
+  riscv-linux:
+    needs: riscv-replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
+      - uses: actions/download-artifact@v4
+        with:
+          name: rv64-engines
+          path: packages/riscv-core
+      - uses: actions/cache@v4
+        id: kernel
+        with:
+          path: |
+            artifacts/linux/Image
+            artifacts/linux/fw_jump.bin
+          key: rv64-kernel-${{ hashFiles('packages/linux-image/Dockerfile.builder', 'packages/linux-image/build-linux-artifacts.sh') }}
+      - name: Build the pinned RV64 kernel and install OpenSBI
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: |
+          npm run build:builder-image
+          mkdir -p artifacts/linux
+          docker run --rm -e SKIP_BUSYBOX=1 -v "$PWD/artifacts/linux:/out" -v "$PWD/packages/linux-image:/scripts:ro" chronolog-linux-builder bash /scripts/build-linux-artifacts.sh
+      - run: npm run build:alpine:riscv64
+      - name: Require Linux parity, replica agreement, sandbox faults and Git transactions
+        run: node scripts/test-strict.mjs --group linux
+
+  arm64-differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user binutils-aarch64-linux-gnu
+      - name: Compare ARM64 register and memory traces against QEMU with MMU off and on
+        run: npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
+
+  native-wasi-engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
+      - run: rustup target add wasm32-unknown-unknown
+      - run: npm run build:riscv-jet
+      - run: npm run build --prefix packages/wasi-jet
+      - run: node scripts/test-strict.mjs --group jet
+      - name: Compare shell, jq and Tree-sitter across portable, native and restarted engines
+        run: node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasi-jet-timings-${{ matrix.runner }}-${{ github.sha }}
+          path: timings.json
+          if-no-files-found: error
