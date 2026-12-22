@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/install-built.mjs'
+import { WASI_EXT_IMPORTS } from '../packages/wasm-os/src/wasi-ext.mjs'
 
 export const starter = ['chronolog-shell', 'chronolog-tools', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'cc', 'llvm', 'wcc', 'typst']
@@ -21,7 +21,7 @@ function inspect(dir, filename) {
     if (!WebAssembly.Module.exports(mod).some(e => e.name === '_start' && e.kind === 'function') ||
         WebAssembly.Module.imports(mod).some(i => !['wasi_snapshot_preview1', 'chronolog_proc'].includes(i.module) &&
           // the POSIX process calls the OS binds (libchronolog-posix: the shell's pipes and spawns), no other
-          !(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name)))) {
+          !(i.module === 'wasi_ext' && WASI_EXT_IMPORTS.includes(i.name)))) {
       throw new Error('Unexpected command ABI in ' + filename)
     }
   }

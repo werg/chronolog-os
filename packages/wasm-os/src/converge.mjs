@@ -3,6 +3,7 @@
 import { decodePackageNode, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.mjs'
 import { bindOsTopic, osTopic } from './os-browser.mjs'
+import { assertRuntimeProvides } from './wasi-ext.mjs'
 
 /** @import { Cas, CasRef, CasSource, OsApp, OsPackage, ProcRecord, VfsEntry } from './shapes.mjs' */
 /** @import { EnvLock, LockedPackage } from './env.mjs' */
@@ -339,6 +340,7 @@ export async function applyEnv(app, options = /** @type {ApplyEnvOptions} */ ({}
   onProgress?.({ phase: 'diff', osName: options.osName ?? 'dev' })
   const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
   const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))
+  assertRuntimeProvides(Object.fromEntries(installed.map(({ name }) => [name, lock.packages[name]])))
   await assertProfile(app, osName, installed.filter(({ name }) => lock.packages[name].exceptions !== undefined).map(({ name }) => name))
   if (changed) {
     const held = new Set(options.hostRoots)
