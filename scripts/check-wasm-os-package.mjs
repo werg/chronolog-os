@@ -10,6 +10,7 @@ import { validateWasiAbi } from './validate-wasi-abi.mjs'
 import { isImageFile } from './fetch-os-image.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 import { buildTypes } from './build-types.mjs'
+import { staleReducers } from './build-reducers.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
@@ -286,6 +287,7 @@ function checkPackages(destination) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  assert.deepEqual(staleReducers(), [], 'the reducers a page stores are not the ones in src/: run npm run build:reducers')
   checkArtifactSources()
   checkFetchedImage()
   checkToolBuilds()

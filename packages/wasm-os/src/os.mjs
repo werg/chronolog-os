@@ -118,6 +118,7 @@ import { optionalArtifactPath } from './optional-artifacts.mjs'
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export * from './proc-templates.mjs'
 import { openSandbox } from './sandbox.mjs'
+import { REDUCERS } from './reducers.generated.mjs'
 import { applyEnv, ENV_PRESETS, lockEnv } from './env.mjs'
 import { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.mjs'
 export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.mjs'
@@ -451,7 +452,6 @@ export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {
 }
 
 /** @typedef {{ imageCache?: boolean, cacheDir?: string | null }} ImageCacheOptions the prepared image kept on disk; a null `cacheDir` keeps none */
-const osSources = () => ({ osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'), accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8') })
 
 /**
  * The OS image root of the preinstalled image (`putOsImageRoot`), stored in `cas`: its packages'
@@ -485,8 +485,7 @@ export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR, imageCach
       }
     }
     const [image, jobs] = await Promise.all([preinstalledImage(cas, { exceptions, dir }), preinstalledJobs(cas, { exceptions, dir })])
-    const host = await installOsHostFromBytes(cas, { shellWasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), ...osSources(),
-      image, exceptions })
+    const host = await installOsHostFromBytes(cas, { shellWasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), image, exceptions })
     const root = { image, shell: host.shell, descriptor: host.descriptor, jobs, exceptions: exceptions ?? null }
     const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image) }
     if (cacheKey) await saveImageCasPack(cas, cacheKey, built, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
@@ -567,7 +566,7 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
   const promise = (async () => {
     const root = packages === undefined ? await osImageRoot(cas, { exceptions }) : null
     const host = await installOsHostFromBytes(cas, {
-      shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)), ...osSources(),
+      shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)),
       ...(root !== null ? { image: root.image } : { packages }),
       exceptions, maxFuel, maxMemoryBytes,
     })
@@ -620,7 +619,7 @@ export async function createOs(app, {
 } = /** @type {CreateOsOptions} */ ({})) {
   if (image !== null) {
     if (packages !== undefined || shellWasmBytes !== null) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
-    return createOsFromImage(app, { name, image, ...osSources(), domain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
+    return createOsFromImage(app, { name, image, domain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
       exceptions, maxFuel, maxMemoryBytes, sudoTopic, jobs, procs, alsoBind,
       imageDigest: osImageDigest({ image, exceptions, maxFuel, maxMemoryBytes, jobs }) })
   }
@@ -642,7 +641,8 @@ const canonical = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 
 const sha256 = (/** @type {string | Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
-// The OS sources that turn an image into packages, descriptors and a reducer.
+// The OS sources that turn an image into packages, descriptors and a reducer (a reducer's as stored,
+// so a comment in it changes no digest).
 const IMAGE_SOURCES = Object.freeze(['os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'preinstalled.mjs',
   'clang-image.mjs', 'jobs.mjs', 'wasi-package.mjs'])
 /** @type {string | undefined} */
@@ -688,7 +688,7 @@ export function osImageDigest({ packages, shellWasmBytes = null, image = null, e
   return sha256(canonical({
     format: 'chronolog-os-image/v1',
     chronolog: chronologVersion(),
-    sources: Object.fromEntries(IMAGE_SOURCES.map(file => [file, sha256(readFileSync(resolve(import.meta.dirname, file)))])),
+    sources: Object.fromEntries(IMAGE_SOURCES.map(file => [file, sha256(REDUCERS[/** @type {keyof typeof REDUCERS} */ (file)] ?? readFileSync(resolve(import.meta.dirname, file)))])),
     shell: image !== null ? null : sha256(shellWasmBytes ?? readFileSync(SHELL_WASM_PATH)),
     ...(image !== null ? { root: image } : {}),
     image: packages === undefined && image === null ? imageIndexes() : null,
@@ -745,7 +745,7 @@ export async function upgradeOs(app, {
   // Only a different image is stored and bound: the current one costs no more than its digest.
   if (boundConfig?.image !== image) {
     const host = root !== null
-      ? await installOsHostFromImage(app.cas, { image: root, fetchNode: fetchNodeAlone(app), ...osSources(), exceptions, maxFuel, maxMemoryBytes })
+      ? await installOsHostFromImage(app.cas, { image: root, fetchNode: fetchNodeAlone(app), exceptions, maxFuel, maxMemoryBytes })
       : await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
     const allJobs = /** @type {JobMap} */ (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)))
     const fresh = { ...osTopicConfig(host.descriptor, { jobs: allJobs, maxFuel }), ...(host.osImage !== undefined ? { osImage: host.osImage } : {}) }
@@ -815,32 +815,20 @@ export function jobDescriptors(config) {
     .filter(ref => typeof ref === 'string'))].sort()
 }
 
-/** @typedef {Partial<Omit<import('./os-browser.mjs').OsServicesFromBytesOptions, 'servicesSource' | 'accountsSource' | 'stagedTopicSource'>> & { name?: string }} OsServicesOptions `name`: the OS whose accounts sign */
-/** `upgradeOsServicesFromBytes` with the installed reducer sources: bring bound mail and sudo to them and to these rules. @param {OsBindApp} app @param {OsServicesOptions} [options] */
+/** @typedef {Partial<import('./os-browser.mjs').OsServicesFromBytesOptions> & { name?: string }} OsServicesOptions `name`: the OS whose accounts sign */
+/** `upgradeOsServicesFromBytes` for the OS `name`: bring bound mail and sudo to this package's reducers and to these rules. @param {OsBindApp} app @param {OsServicesOptions} [options] */
 export function upgradeOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
-  return upgradeOsServicesFromBytes(app, { ...options, accountsTopic,
-    servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
-    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
-    stagedTopicSource: readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
-  })
+  return upgradeOsServicesFromBytes(app, { ...options, accountsTopic })
 }
 
-/** Bind the signed mail ledger and sudo vote using the installed reducer sources. @param {OsBindApp} app @param {OsServicesOptions & { domain?: string }} [options] */
+/** Bind the signed mail ledger and sudo vote. @param {OsBindApp} app @param {OsServicesOptions & { domain?: string }} [options] */
 export function bindOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
-  return bindOsServicesFromBytes(app, { ...options, accountsTopic,
-    servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
-    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
-    stagedTopicSource: readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
-  })
+  return bindOsServicesFromBytes(app, { ...options, accountsTopic })
 }
 
 /** Prepare mail and sudo bindings to provide through `createOs({ alsoBind })`. @param {Pick<OsBindApp, 'cas' | 'session'>} app @param {OsServicesOptions & { domain?: string, pendingAccounts?: boolean }} [options] */
 export function prepareOsServiceBindings(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
-  return prepareOsServiceBindingsFromBytes(app, { ...options, accountsTopic,
-    servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
-    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
-    stagedTopicSource: readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
-  })
+  return prepareOsServiceBindingsFromBytes(app, { ...options, accountsTopic })
 }
 
 /**

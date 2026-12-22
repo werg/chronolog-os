@@ -119,9 +119,8 @@ await runOnOs(app, { name: 'dev', cmd: 'chronolog mail send alice "Hello"', writ
 const mail = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
 ```
 
-For browser/Workers setups, `bindOsServicesFromBytes` takes `accountsTopic` plus
-`servicesSource`, `accountsSource`, and `stagedTopicSource` (the respective
-`os-services-topic.mjs`, `accounts.mjs`, and `staged-topic.mjs` source text).
+For browser/Workers setups, `bindOsServicesFromBytes` takes `accountsTopic`. The reducers
+come with the package, so a browser and Node store the same program.
 Set either service topic to `null` to omit it. The CLI accepts
 `chronolog <mail|sudo|proc> --topic <name> …` for an alternate binding.
 

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
+import { REDUCERS } from './reducers.generated.mjs'
 import {
   compileWasmContinuation,
   putPackageDag,
@@ -110,9 +111,9 @@ export async function putProcTreeProgram(cas) {
   const { ref } = await putPackageDag(cas, {
     name: 'chronolog-os/proc-tree-topic', version: '1.0.0', runtime: 'esm-quickjs',
     files: {
-      'index.mjs': readFileSync(new URL('./proc-tree-topic.mjs', import.meta.url), 'utf8'),
-      'staged-topic.mjs': readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
-      'kernel-runs.mjs': readFileSync(new URL('./kernel-runs.mjs', import.meta.url), 'utf8'),
+      'index.mjs': REDUCERS['proc-tree-topic.mjs'],
+      'staged-topic.mjs': REDUCERS['staged-topic.mjs'],
+      'kernel-runs.mjs': REDUCERS['kernel-runs.mjs'],
     },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'],
   }, 'public')
