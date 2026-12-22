@@ -260,7 +260,7 @@ int main(int argc, char **argv, char **envp) {
     printf("spawn outside /pkg: %s\n", rc == ENOENT ? "ENOENT" : strerror(rc));
     /* A path with a slash is a program file, relative to the child's directory: this one is text. */
     int text = open("/tmp/script", O_CREAT | O_WRONLY | O_TRUNC, 0644);
-    check(text >= 0 && write(text, "#!/bin/sh\n", 10) == 10 && close(text) == 0, "script");
+    check(text >= 0 && write(text, "echo text\n", 10) == 10 && close(text) == 0, "script");
     rc = posix_spawn(&pid, "./script", NULL, NULL, argv0, environ);
     printf("spawn text file: %s\n", rc == ENOEXEC ? "ENOEXEC" : strerror(rc));
     posix_spawn_file_actions_t root;
@@ -390,6 +390,18 @@ int main(int argc, char **argv, char **envp) {
     fflush(stdout);
     raise(SIGTERM);
     printf("not reached\n");
+    return 0;
+  }
+  if (!strcmp(c, "script")) {
+    /* A file that starts with #! runs its interpreter with its path and arguments. */
+    static const char text[] = "#! /bin/sh\necho \"$0: $1\"\nexit 6\n";
+    int fd = open("/tmp/script", O_CREAT | O_WRONLY | O_TRUNC, 0755), status = 0;
+    check(fd >= 0 && write(fd, text, sizeof text - 1) == sizeof text - 1 && close(fd) == 0, "script");
+    pid_t pid;
+    char *args[] = {"ignored", "an argument", NULL};
+    int rc = posix_spawn(&pid, "./script", NULL, NULL, args, environ);
+    check(rc == 0 && waitpid(pid, &status, 0) == pid, "spawn a script");
+    printf("exit %d\n", WEXITSTATUS(status));
     return 0;
   }
   if (!strcmp(c, "account")) {
