@@ -91,7 +91,7 @@ test('a comment in a reentry or context script changes no identity; configuratio
         `${kernelName}-kernel-result.json`, build, kernel), source)
     }
     // Past the provenance composite, at the stand-in program bytes.
-    await assert.rejects(run('same'), error => error.expected === (name === 'signal'
+    await assert.rejects(run('same'), (/** @type {any} */ error) => error.expected === (name === 'signal'
       ? '834131716f33eddb5223e2b4f5b403499d44059f8164aa6da000469e92de519d'
       : '349d54f749fd4aea43eb0fd34ed0788eeee848f6797432a8e232661b6475d246'))
     for (const [label, change] of Object.entries(changes)) {
@@ -107,7 +107,7 @@ test('a comment in a reentry or context script changes no identity; configuratio
       return () => record({ kernel: Buffer.alloc(1) }, Buffer.from(JSON.stringify(build)))
     }
     // Past the context kernel composite, at the stand-in kernel bytes.
-    assert.throws(run(), error => error.actual === context.kernel.size && error.expected === 1)
+    assert.throws(run(), (/** @type {any} */ error) => error.actual === context.kernel.size && error.expected === 1)
     for (const change of Object.values(changes)) assert.throws(run(change), /Changed context build provenance requires a new audit/u)
   }
 })
