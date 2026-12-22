@@ -109,6 +109,15 @@ test('the inventory is written from the list, sorted and one site per line; a mi
   }
 })
 
+test('a chunk renamed by a new pin keeps its site key; another file or a dropped mutation does not', () => {
+  const site = (path, mutations = [['a', 'b', 'why']]) => ['tests/x.test.mjs', 'x', path, mutations]
+  const dir = 'node_modules/@chronolog/peer-session/chunks/'
+  const inventory = countSites([site(dir + 'chunk-JU4CDHQK.mjs')])
+  assert.deepEqual(checkInventory([site(dir + 'chunk-ABCD2345.mjs')], inventory), [])
+  assert.throws(() => checkInventory([site('node_modules/@chronolog/peer-session/index.mjs')], inventory), /lost entries its inventory records/)
+  assert.throws(() => checkInventory([], inventory), /lost entries|declare/)
+})
+
 test('the committed inventories are satisfied by the lists the runners declare, so an entry lost from a list fails here, not an hour into a run', async () => {
   for (const [module, inventory] of [['test-mutations.mjs', 'scripts/test-mutations.inventory.json'], ['test-riscv-mutations.mjs', 'scripts/test-riscv-mutations.inventory.json']]) {
     const { sites: declared, inventory: file } = await import('../scripts/' + module)
