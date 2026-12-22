@@ -39,3 +39,23 @@ jobs:
           echo "CLANG_TREE=$tree" >> "$GITHUB_ENV"
       - name: The build matches the published toolchain and clang.json, file for file
         run: node scripts/build-clang-image.mjs --from "$CLANG_TREE" --check
+      # The archive to publish and pin (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.mjs),
+      # with its clang.json, when the sources have moved on from the published one
+      - name: Pack the rebuilt toolchain
+        if: failure() && env.CLANG_TREE != ''
+        run: |
+          node scripts/build-clang-image.mjs --from "$CLANG_TREE"
+          git diff --stat -- packages/nix-autoport/clang.json
+          git diff --unified=0 -- packages/nix-autoport/clang.json | grep '^[-+] ' || true
+          mkdir "$RUNNER_TEMP/clang-image"
+          cp packages/nix-autoport/clang.json "$RUNNER_TEMP/clang-image/"
+          tar --format=posix --pax-option=delete=atime,delete=ctime --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            -C packages/nix-autoport/artifacts -cf - clang | zstd -12 -T1 > "$RUNNER_TEMP/clang-image/clang-image.tar.zst"
+          sha256sum "$RUNNER_TEMP/clang-image/clang-image.tar.zst"
+      - uses: actions/upload-artifact@v4
+        if: failure() && env.CLANG_TREE != ''
+        with:
+          name: clang-image
+          path: ${{ runner.temp }}/clang-image
+          if-no-files-found: error
+          retention-days: 30
