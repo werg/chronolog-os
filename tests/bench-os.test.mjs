@@ -5,7 +5,8 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { HOT_LOOPS, checkBudgets, hotLoopProgram, makeBudgets, parseJitStats } from '../scripts/bench-os.mjs'
+import { computeCasHash, decodeKernelCbor, encodeKernelCbor, perfCounters, resetPerfCounters } from '@chronolog/peer-session'
+import { HOT_LOOPS, checkBudgets, hotLoopProgram, makeBudgets, parseJitStats, perfReport } from '../scripts/bench-os.mjs'
 
 const run = () => ({
   'shell-echo': {
@@ -161,4 +162,25 @@ test('the shell-only cold start retains its pre-image time ceiling', () => {
   assert.ok(shell.counters.store.putBytes.max < scenarios['create-os-cold'].counters.store.putBytes.max)
   const over = { 'create-os-shell': { wallMs: 5425 } }
   assert.ok(checkBudgets({ scenarios }, over).some(reason => reason.startsWith('create-os-shell.wallMs:')))
+})
+
+test('a counter nothing counted is a measured 0, under the name Chronolog counts it by', () => {
+  resetPerfCounters()
+  const none = perfReport(perfCounters())
+  assert.equal(none['cbor.decode.bytes'], 0)
+  assert.equal(none['sha256Sync.bytes'], 0)
+  const budgets = { scenarios: { prepare: { counters: { perf: { 'cbor.decode.bytes': { max: 100 } } } } } }
+  assert.deepEqual(checkBudgets(budgets, { prepare: { counters: { perf: none } } }), [])
+
+  computeCasHash(new Uint8Array(200))
+  const encoded = encodeKernelCbor('counted')
+  decodeKernelCbor(encoded)
+  const counted = perfReport(perfCounters())
+  assert.ok(counted['sha256Sync.bytes'] > 200)
+  assert.equal(counted['cbor.decode.bytes'], encoded.length)
+  assert.deepEqual(checkBudgets(budgets, { prepare: { counters: { perf: { ...counted, 'cbor.decode.bytes': 101 } } } }),
+    ['prepare.counters.perf.cbor.decode.bytes: 101 > max 100'])
+  // A 0 makes no budget: the same scenario does the work from a cold cache
+  const made = makeBudgets({ prepare: { counters: { finalityWaits: 0, store: {}, hostStore: {}, perf: none } } })
+  assert.deepEqual(made.prepare.counters?.perf, {})
 })
