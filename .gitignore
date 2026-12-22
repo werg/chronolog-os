@@ -37,3 +37,5 @@ clang-image-*.tar.zst
 
 # TypeScript incremental state (npm run typecheck)
 /.cache/
+# Declarations generated from the source (scripts/build-types.mjs)
+/packages/wasm-os/types/

@@ -29,45 +29,154 @@
     "access": "public"
   },
   "exports": {
-    ".": "./src/os.mjs",
-    "./browser": "./src/os-browser.mjs",
-    "./read-only-commands": "./src/read-only-commands.mjs",
-    "./sandbox": "./src/sandbox.mjs",
-    "./notebook": "./src/notebook.mjs",
-    "./procs": "./src/procs.mjs",
-    "./verify": "./src/verify.mjs",
-    "./env": "./src/env.mjs",
-    "./accounts": "./src/accounts.mjs",
-    "./packages": "./src/packages.mjs",
-    "./jets": "./src/jets.mjs",
-    "./fork": "./src/fork.mjs",
-    "./timeline": "./src/timeline.mjs",
-    "./proc-tree": "./src/proc-tree.mjs",
-    "./proc-templates": "./src/proc-templates.mjs",
-    "./proc-coprocessor": "./src/proc-coprocessor.mjs",
-    "./proc-interactions": "./src/proc-interactions.mjs",
-    "./registry": "./src/registry.mjs",
-    "./preinstalled": "./src/preinstalled.mjs",
-    "./build-claims": "./src/build-claims.mjs",
-    "./release-trust": "./src/release-trust.mjs",
-    "./install-built": "./src/install-built.mjs",
-    "./operation": "./src/operation.mjs",
-    "./interaction": "./src/interaction.mjs",
-    "./control-surface": "./src/control-surface.mjs",
-    "./persistent-surface": "./src/persistent-surface.mjs",
-    "./converge": "./src/converge.mjs",
-    "./preview": "./src/preview.mjs",
-    "./http": "./src/http.mjs",
-    "./notebook-kernel": "./src/notebook-kernel.mjs",
-    "./notebook-outputs": "./src/notebook-outputs.mjs",
-    "./zk-verifier": "./src/zk-verifier.mjs",
-    "./jobs": "./src/jobs.mjs",
-    "./effect-jobs": "./src/effect-jobs.mjs",
-    "./provenance": "./src/provenance.mjs",
-    "./friendly-errors": "./src/friendly-errors.mjs"
+    ".": {
+      "types": "./types/os.d.mts",
+      "default": "./src/os.mjs"
+    },
+    "./browser": {
+      "types": "./types/os-browser.d.mts",
+      "default": "./src/os-browser.mjs"
+    },
+    "./read-only-commands": {
+      "types": "./types/read-only-commands.d.mts",
+      "default": "./src/read-only-commands.mjs"
+    },
+    "./sandbox": {
+      "types": "./types/sandbox.d.mts",
+      "default": "./src/sandbox.mjs"
+    },
+    "./notebook": {
+      "types": "./types/notebook.d.mts",
+      "default": "./src/notebook.mjs"
+    },
+    "./procs": {
+      "types": "./types/procs.d.mts",
+      "default": "./src/procs.mjs"
+    },
+    "./verify": {
+      "types": "./types/verify.d.mts",
+      "default": "./src/verify.mjs"
+    },
+    "./env": {
+      "types": "./types/env.d.mts",
+      "default": "./src/env.mjs"
+    },
+    "./accounts": {
+      "types": "./types/accounts.d.mts",
+      "default": "./src/accounts.mjs"
+    },
+    "./packages": {
+      "types": "./types/packages.d.mts",
+      "default": "./src/packages.mjs"
+    },
+    "./jets": {
+      "types": "./types/jets.d.mts",
+      "default": "./src/jets.mjs"
+    },
+    "./fork": {
+      "types": "./types/fork.d.mts",
+      "default": "./src/fork.mjs"
+    },
+    "./timeline": {
+      "types": "./types/timeline.d.mts",
+      "default": "./src/timeline.mjs"
+    },
+    "./proc-tree": {
+      "types": "./types/proc-tree.d.mts",
+      "default": "./src/proc-tree.mjs"
+    },
+    "./proc-templates": {
+      "types": "./types/proc-templates.d.mts",
+      "default": "./src/proc-templates.mjs"
+    },
+    "./proc-coprocessor": {
+      "types": "./types/proc-coprocessor.d.mts",
+      "default": "./src/proc-coprocessor.mjs"
+    },
+    "./proc-interactions": {
+      "types": "./types/proc-interactions.d.mts",
+      "default": "./src/proc-interactions.mjs"
+    },
+    "./registry": {
+      "types": "./types/registry.d.mts",
+      "default": "./src/registry.mjs"
+    },
+    "./preinstalled": {
+      "types": "./types/preinstalled.d.mts",
+      "default": "./src/preinstalled.mjs"
+    },
+    "./build-claims": {
+      "types": "./types/build-claims.d.mts",
+      "default": "./src/build-claims.mjs"
+    },
+    "./release-trust": {
+      "types": "./types/release-trust.d.mts",
+      "default": "./src/release-trust.mjs"
+    },
+    "./install-built": {
+      "types": "./types/install-built.d.mts",
+      "default": "./src/install-built.mjs"
+    },
+    "./operation": {
+      "types": "./types/operation.d.mts",
+      "default": "./src/operation.mjs"
+    },
+    "./interaction": {
+      "types": "./types/interaction.d.mts",
+      "default": "./src/interaction.mjs"
+    },
+    "./control-surface": {
+      "types": "./types/control-surface.d.mts",
+      "default": "./src/control-surface.mjs"
+    },
+    "./persistent-surface": {
+      "types": "./types/persistent-surface.d.mts",
+      "default": "./src/persistent-surface.mjs"
+    },
+    "./converge": {
+      "types": "./types/converge.d.mts",
+      "default": "./src/converge.mjs"
+    },
+    "./preview": {
+      "types": "./types/preview.d.mts",
+      "default": "./src/preview.mjs"
+    },
+    "./http": {
+      "types": "./types/http.d.mts",
+      "default": "./src/http.mjs"
+    },
+    "./notebook-kernel": {
+      "types": "./types/notebook-kernel.d.mts",
+      "default": "./src/notebook-kernel.mjs"
+    },
+    "./notebook-outputs": {
+      "types": "./types/notebook-outputs.d.mts",
+      "default": "./src/notebook-outputs.mjs"
+    },
+    "./zk-verifier": {
+      "types": "./types/zk-verifier.d.mts",
+      "default": "./src/zk-verifier.mjs"
+    },
+    "./jobs": {
+      "types": "./types/jobs.d.mts",
+      "default": "./src/jobs.mjs"
+    },
+    "./effect-jobs": {
+      "types": "./types/effect-jobs.d.mts",
+      "default": "./src/effect-jobs.mjs"
+    },
+    "./provenance": {
+      "types": "./types/provenance.d.mts",
+      "default": "./src/provenance.mjs"
+    },
+    "./friendly-errors": {
+      "types": "./types/friendly-errors.d.mts",
+      "default": "./src/friendly-errors.mjs"
+    }
   },
   "files": [
     "src/",
+    "types/",
     "!src/__pycache__/**",
     "!src/**/*.pyc",
     "artifacts/chronolog-shell.wasm"

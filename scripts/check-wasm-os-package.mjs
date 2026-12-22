@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { validateWasiAbi } from './validate-wasi-abi.mjs'
 import { isImageFile } from './fetch-os-image.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
+import { buildTypes } from './build-types.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
@@ -207,7 +208,24 @@ export function checkInstalled(cwd) {
   `)
 }
 
+/**
+ * A strict TypeScript consumer must resolve every export's declarations and find them sound: a type
+ * they name but the package does not ship (or its peer does not export) is an error here.
+ */
+export function checkDeclarations(cwd) {
+  const { exports } = JSON.parse(readFileSync(join(cwd, 'node_modules/@chronolog/wasm-os/package.json'), 'utf8'))
+  writeFileSync(join(cwd, 'consumer.mts'), Object.keys(exports)
+    .map((key, i) => `import * as m${i} from '@chronolog/wasm-os${key.slice(1)}'\nvoid m${i}\n`).join(''))
+  writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { target: 'ES2024', module: 'NodeNext', lib: ['ESNext', 'DOM', 'DOM.Iterable', 'DOM.AsyncIterable'], strict: true, noEmit: true,
+      typeRoots: [join(root, 'node_modules/@types')], types: ['node'] },
+    files: ['consumer.mts'],
+  }))
+  execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', cwd], { cwd, stdio: 'inherit' })
+}
+
 function checkPackages(destination) {
+  buildTypes()
   const pin = JSON.parse(readFileSync(join(root, 'vendor/chronolog/PIN.json'), 'utf8'))
   const peer = resolve(root, 'vendor/chronolog', pin.packages['@chronolog/peer-session'].file)
   const cwd = ownedTempDir('wasm-os-consumer-')
@@ -224,7 +242,7 @@ function checkPackages(destination) {
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
         files.map(file => `artifacts/${file}`).sort(), pack.name)
       assert.ok(!pack.files.some(f => /specialty|\.node$|(?<!\/wcc)\.lib\.zip$/u.test(f.path)))
-      if (pack.name === '@chronolog/wasm-os') assert.ok(pack.unpackedSize < 2.5 * 1024 * 1024, 'core tarball must stay below 2.5 MiB unpacked')
+      if (pack.name === '@chronolog/wasm-os') assert.ok(pack.unpackedSize < 3 * 1024 * 1024, 'core tarball must stay below 3 MiB unpacked')
       for (const file of files) if (file.endsWith('.wasm')) {
         const bytes = execFileSync('tar', ['-xOzf', join(cwd, pack.filename), `package/artifacts/${file}`], { maxBuffer: 32 * 1024 * 1024 })
         assertCleanWasm(bytes, file)
@@ -259,6 +277,7 @@ function checkPackages(destination) {
     `)
     install([...companions, image])
     checkInstalled(cwd)
+    checkDeclarations(cwd)
     if (destination) retainArchives(cwd, [...packs, image], destination)
     for (const pack of [...packs, image]) console.log('Packed consumer passed', pack.name, pack.version, pack.size, 'bytes (', pack.unpackedSize, 'unpacked )')
   } finally {

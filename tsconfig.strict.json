@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "tsBuildInfoFile": ".cache/typecheck/strict.tsbuildinfo"
+  },
+  "include": ["packages/*/src", "packages/wasi-jet/*.mjs", "types/*.d.ts"]
+}

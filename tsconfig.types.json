@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "incremental": false,
+    "tsBuildInfoFile": null,
+    "rootDir": "packages/wasm-os/src",
+    "outDir": "packages/wasm-os/types"
+  },
+  "include": ["packages/wasm-os/src", "types/*.d.ts"]
+}
