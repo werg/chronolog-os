@@ -18,7 +18,7 @@ export const groups = {
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
       'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence', 'native-recipe-identity',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
-      'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
+      'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'nix-catalogue', 'pypi-resolve', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'python-libs', 'python-image', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes', 'conflict-markers', 'temp-dirs', 'caught-up',

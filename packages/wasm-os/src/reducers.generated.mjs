@@ -1415,7 +1415,7 @@ runtime: 'chronolog-shell/cposix-v1',
 drive: state.drive,
 capabilities: ['vfs', 'sql', 'source', 'cas', 'git', 'spawn'],
 builtins: [
-'sh', 'git', 'chronolog', 'ls', 'cat', 'echo', 'printf', 'mkdir', 'rm', 'cp', 'mv',
+'sh', 'git', 'chronolog', 'pkg', 'ls', 'cat', 'echo', 'printf', 'mkdir', 'rm', 'cp', 'mv',
 'touch', 'head', 'tail', 'wc', 'grep', 'rg', 'awk', 'xargs', 'sort', 'uniq', 'tr',
 'cut', 'tee', 'find', 'stat', 'diff', 'sed', 'jq', 'sha256sum', 'sha1sum', 'base64',
 'test', 'uname', 'whoami', 'sudo', 'eval', 'patch', 'cmp', 'comm', 'realpath',

@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// Build the catalogue of converted nixpkgs packages (packages/wasm-os/src/nix-catalogue.mjs):
+//   node scripts/build-nix-catalogue.mjs [<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--fresh] [--out dist]
+// It holds the OS image's packages (packages/nix-autoport/artifacts/), what the current catalogue holds
+// beyond them, and the attributes named here, which it converts, validates and smoke-runs first (this
+// needs Nix). One that fails is reported and left out. --fresh starts without the current catalogue.
+// Writes packages/wasm-os/src/nix-catalogue.json and <out>/chronolog-nix-catalogue-<sha12>.bin, puts
+// the archive in this machine's cache, so the catalogue works here at once, and prints the `gh release` command that
+// publishes the archive where the index says it is. Upload it, then commit the index.
+// The same packages give the same archive and the same root.
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { privateImageCacheDir } from '../packages/wasm-os/src/image-cache.mjs'
+import { buildNixCatalogue, catalogueEntry, nixpkgsMeta } from '../packages/wasm-os/src/nix/catalogue.mjs'
+import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
+import { convertOne, smokeRows } from '../packages/wasm-os/src/nix/pipeline.mjs'
+import { loadNixCatalogue, NIX_CATALOGUE_PATH, nixCatalogueCacheDir, provideNixPackages } from '../packages/wasm-os/src/nix-catalogue-node.mjs'
+import { requireImageFiles } from '../packages/wasm-os/src/os.mjs'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const IMAGE = join(ROOT, 'packages/nix-autoport')
+/** What a conversion's result depends on: a change to these is a new converter revision. */
+const CONVERTER = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'packages/wasi-posix', ...['*.nix', 'postprocess.mjs', 'compat', 'compat-stubs.json', 'patches']
+  .map(path => 'packages/nix-autoport/' + path)]
+const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim()
+
+async function main() {
+  const { values, positionals: attrs } = parseArgs({ allowPositionals: true, options: {
+    target: { type: 'string' }, drop: { type: 'string', multiple: true, default: [] }, fresh: { type: 'boolean' },
+    out: { type: 'string', default: join(ROOT, 'dist') }, repo: { type: 'string', default: 'werg/chronolog-os' },
+  } })
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  /** @type {Map<string, Parameters<typeof buildNixCatalogue>[1]['packages'][number]>} */
+  const packages = new Map()
+  /** @type {Map<string, import('../packages/wasm-os/src/nix/catalogue.mjs').NixMeta>} */
+  const known = new Map()
+  /** @type {[pkg: import('../packages/wasm-os/src/nix/convert.mjs').ConvertedPackage, include: (name: string) => boolean][]} */
+  const converted = []
+
+  requireImageFiles(IMAGE)
+  const image = JSON.parse(readFileSync(join(IMAGE, 'preinstalled.json'), 'utf8'))
+  for (const entry of image.packages) {
+    const names = new Set(entry.commands.map(c => c.name))
+    converted.push([await packageOutput(cas, join(IMAGE, 'artifacts', entry.attr), { build: { drvPath: '', outPath: '', narHash: entry.narHash } }), name => names.has(name)])
+  }
+  let failed = false
+  for (const attr of attrs) {
+    const row = await convertOne(attr, { cwd: ROOT, target: values.target ?? null, log: line => console.log('# ' + line) })
+    if (row.validation?.ok) await smokeRows([row])
+    const { built, smoke } = row
+    if (!built || !smoke?.pass) {
+      failed = true
+      console.log(`left out ${attr}: ${JSON.stringify(row.build?.failure ?? (row.validation?.ok ? smoke : row.validation))}`)
+      continue
+    }
+    converted.push([await packageOutput(cas, built.outPath, { build: built }), name => smoke.commands[name]?.pass === true])
+  }
+
+  if (!values.fresh && existsSync(NIX_CATALOGUE_PATH)) {
+    const source = await loadNixCatalogue({ from: NIX_CATALOGUE_PATH })
+    const replaced = new Set([...converted.map(([pkg]) => pkg.attr), ...values.drop])
+    for (const { objects: _, ...pkg } of source.catalogue.packages) {
+      known.set(pkg.attr + '@' + pkg.nixpkgsRev, { description: pkg.description, homepage: pkg.homepage ?? null, license: pkg.license })
+      if (replaced.has(pkg.attr)) continue
+      await provideNixPackages(cas, source, pkg.commands.map(c => c.ref))
+      packages.set(pkg.attr, pkg)
+    }
+  }
+  /** @type {Map<string, string[]>} */
+  const unknown = new Map()
+  for (const [{ attr, recipe: { nixpkgsRev } }] of converted) {
+    if (!known.has(attr + '@' + nixpkgsRev)) unknown.set(nixpkgsRev, [...unknown.get(nixpkgsRev) ?? [], attr])
+  }
+  for (const [rev, missing] of unknown) {
+    for (const [attr, meta] of Object.entries(await nixpkgsMeta(rev, missing))) known.set(attr + '@' + rev, meta)
+  }
+  for (const [pkg, include] of converted) {
+    const meta = known.get(pkg.attr + '@' + pkg.recipe.nixpkgsRev)
+    if (!meta) throw new Error('NIXPKGS_META_MISSING:' + pkg.attr)
+    packages.set(pkg.attr, catalogueEntry(pkg, meta, include))
+  }
+
+  const rev = git('log', '-1', '--format=%H', '--', ...CONVERTER)
+  const tag = (/** @type {string} */ digest) => `nix-catalogue-${digest.slice(0, 12)}`
+  const { catalogue, archive } = await buildNixCatalogue(cas, { packages: [...packages.values()],
+    converter: { flake: 'github:' + values.repo, rev }, release: digest => `https://github.com/${values.repo}/releases/download/${tag(digest)}` })
+  writeFileSync(NIX_CATALOGUE_PATH, JSON.stringify(catalogue, null, 1) + '\n')
+  mkdirSync(values.out, { recursive: true })
+  const path = join(values.out, catalogue.archive.name)
+  writeFileSync(path, archive)
+  const cache = privateImageCacheDir(nixCatalogueCacheDir())
+  if (cache) writeFileSync(join(cache, catalogue.archive.name), archive, { mode: 0o600 })
+  const commands = catalogue.packages.reduce((n, p) => n + p.commands.length, 0)
+  console.log(`nix catalogue: ${catalogue.packages.length} packages, ${commands} commands -> ${path} (${(archive.length / 2 ** 20).toFixed(1)} MiB, root ${catalogue.root})`)
+  console.log(`wrote ${NIX_CATALOGUE_PATH}`)
+  if (git('status', '--porcelain', '--', ...CONVERTER)) console.log('note: the converter has uncommitted changes; build the catalogue again once they are committed')
+  if (!git('branch', '-r', '--contains', rev)) console.log(`note: push ${rev} before the release: the index names it as the converter`)
+  console.log('publish it with:')
+  console.log(`  gh release create ${tag(catalogue.archive.sha256)} --repo ${values.repo} --title "Nix catalogue ${catalogue.archive.sha256.slice(0, 12)}" ` +
+    `--notes "Converted nixpkgs packages for Chronolog OS (sha256 ${catalogue.archive.sha256})" ${path}`)
+  if (failed) process.exitCode = 1
+}
+
+if (process.argv[1] === import.meta.filename) await main()

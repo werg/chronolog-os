@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
-import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
+import { decodePackageNode, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.mjs'
 import { bindOsTopic, osTopic } from './os-browser.mjs'
 
@@ -41,7 +41,9 @@ import { bindOsTopic, osTopic } from './os-browser.mjs'
  *   { phase: 'submit', operationId: string, installed: number, removed: number }} EnvProgress */
 /**
  * @typedef {DiffEnvOptions & { domain?: string, sourceCas?: CasSource | null, onProgress?: ((progress: EnvProgress) => void) | null,
- *   ensureTopics?: boolean, signal?: AbortSignal }} ApplyEnvOptions
+ *   ensureTopics?: boolean, signal?: AbortSignal, hostRoots?: readonly CasRef[] }} ApplyEnvOptions
+ *   `hostRoots`: content roots the log's host holds whole (its shared nixpkgs catalogue, nix-catalogue.mjs). A locked
+ *   package under one of them (`catalogue`) is named by ref alone: not read, copied or uploaded here.
  */
 /** @typedef {{ osName: string, operationId: string | null, installed: { name: string, ref: CasRef }[], removed: string[], totalPackages: number, changed: boolean }} AppliedEnv */
 
@@ -82,7 +84,7 @@ function validateLock(lock) {
 export function mergeLocks(base, mine, theirs) {
   function project(/** @type {EnvLock} */ lock) {
     validateLock(lock)
-    const { packages, ...settings } = lock
+    const { packages, manifestDigest: _, ...settings } = lock
     return {
       settings: normalize(settings),
       packages: Object.fromEntries(keys(packages).map(k => [k, normalize(packages[k])])),
@@ -293,6 +295,19 @@ export async function ensurePackages(cas, refs, sourceCas) {
   }))
 }
 
+// A program that uses Wasm exceptions traps in an OS whose descriptor lacks the profile, so refuse it
+// here, where the message can say so. An OS this device cannot read is left to the run.
+/** @param {EnvApp} app @param {string} osName @param {string[]} names the packages that need it */
+async function assertProfile(app, osName, names) {
+  if (!names.length) return
+  const config = /** @type {import('./shapes.mjs').OsConfig | null | undefined} */ (app.session?.authority?.latest()?.registers?.bindings?.get('os/' + osName)?.config)
+  const ref = config?.derive?.descriptors?.[0]
+  if (typeof ref !== 'string') return
+  const descriptor = await readWasiProcV3Descriptor(app.cas, ref, 'public').catch(() => null)
+  if (descriptor === null || descriptor.exceptions !== undefined) return
+  throw new Error(`ENV_EXCEPTIONS_REQUIRED:${names.join(',')}: needs an OS created with exceptions: 'wasm-eh-v1'; os/${osName} was not (upgradeOs can change it)`)
+}
+
 /**
  * Bring an OS to the environment `lock` names, in one write.
  * @param {EnvApp} app
@@ -324,8 +339,10 @@ export async function applyEnv(app, options = /** @type {ApplyEnvOptions} */ ({}
   onProgress?.({ phase: 'diff', osName: options.osName ?? 'dev' })
   const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
   const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))
+  await assertProfile(app, osName, installed.filter(({ name }) => lock.packages[name].exceptions !== undefined).map(({ name }) => name))
   if (changed) {
-    const refs = [...new Set(installed.map(item => item.ref))]
+    const held = new Set(options.hostRoots)
+    const refs = [...new Set(installed.map(item => item.ref).filter((_, i) => !held.has(lock.packages[installed[i].name].catalogue ?? '')))]
     onProgress?.({ phase: 'transfer', count: refs.length })
     await ensurePackages(app.cas, refs, sourceCas)
     options.signal?.throwIfAborted()
@@ -336,12 +353,19 @@ export async function applyEnv(app, options = /** @type {ApplyEnvOptions} */ ({}
     // The environment is installed once the write folds here; a preview cannot acknowledge it.
     // A later refusal (a late write) is an ordinary rejection the next read shows, not a wait.
     if (typeof op.materialized !== 'function') throw new Error('ENV_WRITE_REQUIRED')
-    const done = await observeOperation(op)
-    if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + taskId)
-    if (done.outcome !== 'accepted') {
-      throw new Error('ENV_APPLY_REFUSED:' + (done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'))
+    const accepted = (/** @type {{ conflictRecorded?: unknown, outcome?: string, rejectionCode?: string | null, outcomes?: readonly { reason?: string }[] }} */ done) => {
+      if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + taskId)
+      if (done.outcome === 'accepted') return
+      const code = done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'
+      throw new Error('ENV_APPLY_REFUSED:' + code + (code === 'CONTENT_UNAVAILABLE' && held.size
+        ? `: the log's host does not hold the packages of ${[...held].join(', ')}; apply without hostRoots, which sends them` : ''))
     }
-    if (typeof app.sync === 'function') await observeOperation(op, 'sync', () => app.sync?.())
+    accepted(await observeOperation(op))
+    if (typeof app.sync === 'function') {
+      await observeOperation(op, 'sync', () => app.sync?.())
+      // The host has answered by now: it refuses a write that names content it does not hold
+      accepted(await observeOperation(op))
+    }
   }
   return { osName, operationId: task?.id ?? null, installed, removed: remove, totalPackages: keys(lock.packages).length, changed }
 }

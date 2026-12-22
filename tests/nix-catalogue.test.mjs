@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: MIT
+// The catalogue of converted nixpkgs packages: in an environment (`nixpkgs:<attr>`), from a host that
+// holds it, from a release over HTTP, and in the OS terminal (`pkg`).
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join, resolve } from 'node:path'
+import test from 'node:test'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
+import { runCli } from '../packages/wasm-os/src/cli.mjs'
+import { applyEnv as applyLock } from '../packages/wasm-os/src/converge.mjs'
+import { applyEnv, ENV_MANIFEST_FORMAT, lockEnv } from '../packages/wasm-os/src/env.mjs'
+import { buildNixCatalogue, catalogueEntry } from '../packages/wasm-os/src/nix/catalogue.mjs'
+import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
+import { resolveNixPackage } from '../packages/wasm-os/src/nix/resolve.mjs'
+import { lockNixCatalogue, putNixCatalogueMount, readNixCatalogueRoot, searchNixPackages } from '../packages/wasm-os/src/nix-catalogue.mjs'
+import { loadNixCatalogue, provideNixPackages, storeNixCatalogue } from '../packages/wasm-os/src/nix-catalogue-node.mjs'
+import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { submitOperation } from '../packages/wasm-os/src/operation.mjs'
+import { runApproved } from '../packages/wasm-os/src/root-run.mjs'
+import { quickSettlement } from './helpers.mjs'
+import { tempDir } from './temp-dir.mjs'
+
+/** @import { TestContext } from 'node:test' */
+
+const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
+const REV = 'a'.repeat(40)
+const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
+
+/** A catalogue of real conversions (the image's files), renamed so that the image does not have them itself. */
+async function smallCatalogue(cas, attrs = ['figlet', 'dos2unix', 'gawk']) {
+  const packages = []
+  for (const attr of attrs) {
+    const { narHash } = index.packages.find(p => p.attr === attr)
+    const pkg = await packageOutput(cas, resolve(PREINSTALLED_DIR, 'artifacts', attr), { build: { drvPath: '', outPath: '', narHash } })
+    packages.push({ ...catalogueEntry(pkg, { description: `The ${attr} of the test`, homepage: null, license: ['MIT'] }), attr: 'test-' + attr })
+  }
+  return buildNixCatalogue(cas, { packages, converter: { flake: 'github:werg/chronolog-os', rev: REV }, release: () => 'https://example.invalid' })
+}
+
+/** The catalogue as files beside each other: `{ catalogue, dir }`, what `loadNixCatalogue` gives for a local index. */
+async function catalogueFiles(t, attrs) {
+  const { catalogue, archive } = await smallCatalogue(store(), attrs)
+  const dir = tempDir(t, 'nix-catalogue-')
+  writeFileSync(join(dir, 'nix-catalogue.json'), JSON.stringify(catalogue))
+  writeFileSync(join(dir, catalogue.archive.name), archive)
+  return { source: await loadNixCatalogue({ from: join(dir, 'nix-catalogue.json') }), archive, dir }
+}
+
+/** @param {TestContext} t @param {string[]} names the first is the administrator */
+async function openRoom(t, names, sharedContent = /** @type {import('@chronolog/peer-session').SharedContentSource | undefined} */ (undefined)) {
+  const topics = ['vfs', 'os/dev', 'sudo']
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: 'os', isDefaultDomain: true, topics }] })
+  const apps = []
+  for (const [i] of names.entries()) {
+    const identity = i === 0 ? creator : createLogIdentity()
+    if (i > 0) await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: identity.publicKeyHex, role: 'writer' })
+    const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false,
+      derive: { policy: { mode: 'execute' } } })
+    t.after(() => app.close())
+    await app.sync()
+    apps.push(app)
+  }
+  return apps
+}
+
+test('the same packages give the same catalogue, and its root names every one of them', async t => {
+  const one = await smallCatalogue(store()), two = await smallCatalogue(store(), ['gawk', 'figlet', 'dos2unix'])
+  assert.deepEqual(two, one)
+  const cas = store()
+  const { source } = await catalogueFiles(t)
+  const { root, catalogue } = await storeNixCatalogue(cas, { source, cacheDir: null })
+  assert.equal(root, one.catalogue.root)
+  const reached = await cas.reachable([parseCasRef(root)])
+  for (const { ref } of catalogue.packages.flatMap(p => p.commands)) assert.ok(reached.has(parseCasRef(ref)))
+  assert.deepEqual((await readNixCatalogueRoot(cas, root)).packages.map(p => p.attr), ['test-dos2unix', 'test-figlet', 'test-gawk'])
+  assert.deepEqual(searchNixPackages(catalogue, 'awk').map(p => p.attr), ['test-gawk'], 'found by a command name')
+  assert.deepEqual(searchNixPackages(catalogue, 'of the figlet').map(p => p.attr), ['test-figlet'], 'every word must match')
+})
+
+test('a package is fetched alone, once, over a range or a whole reply, and refused when its bytes differ', async t => {
+  const { source: { catalogue }, archive } = await catalogueFiles(t)
+  /** @type {(string | undefined)[]} */
+  const asked = []
+  let ranges = true
+  let served = archive
+  const server = createServer((request, response) => {
+    asked.push(request.headers.range)
+    const range = ranges ? /^bytes=(\d+)-(\d+)$/u.exec(request.headers.range ?? '') : null
+    response.statusCode = range ? 206 : 200
+    response.end(range ? served.subarray(Number(range[1]), Number(range[2]) + 1) : served)
+  })
+  await new Promise(done => server.listen(0, '127.0.0.1', () => done(undefined)))
+  t.after(() => server.close())
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
+  const source = { dir: null, catalogue: { ...catalogue, archive: { ...catalogue.archive, url: `http://127.0.0.1:${port}/archive` } } }
+  const refs = source.catalogue.packages[1].commands.map(c => c.ref)
+  const cacheDir = join(tempDir(t, 'nix-catalogue-cache-'), 'cache')
+
+  const first = store()
+  await provideNixPackages(first, source, refs, { cacheDir })
+  const { offset, bytes } = /** @type {{ offset: number, bytes: number }} */ (catalogue.packages[1].objects)
+  assert.deepEqual(asked, [`bytes=${offset}-${offset + bytes - 1}`])
+  await provideNixPackages(first, source, refs, { cacheDir })
+  await provideNixPackages(store(), source, refs, { cacheDir })
+  assert.equal(asked.length, 1, 'what the store or the cache has is not fetched again')
+
+  ranges = false
+  await provideNixPackages(store(), source, refs, { cacheDir: null })
+  served = archive.map(byte => byte ^ 1)
+  await assert.rejects(provideNixPackages(store(), source, refs, { cacheDir: null }), /NIX_CATALOGUE_DIGEST_MISMATCH/u)
+  server.closeAllConnections()
+  server.close()
+  await assert.rejects(provideNixPackages(store(), source, refs, { cacheDir: null }), /NIX_CATALOGUE_UNAVAILABLE:test-figlet/u)
+})
+
+test('nixpkgs:<attr> in a manifest mounts every command of the package, and clashes are named', async t => {
+  const cas = store()
+  const { source: nixCatalogue } = await catalogueFiles(t)
+  const lock = (/** @type {Record<string, string>} */ packages, presets = undefined) =>
+    lockEnv({ format: ENV_MANIFEST_FORMAT, packages, presets }, { cas, nixCatalogue, convertNix: false })
+  const { packages } = await lock({ letters: 'nixpkgs#test-figlet' })
+  assert.deepEqual(Object.keys(packages), ['chkfont', 'figlet'])
+  assert.equal(packages.figlet.nix?.nixpkgsRev, index.nixpkgsRev)
+  assert.ok(await cas.get(parseCasRef(packages.figlet.ref), 'public'))
+  await assert.rejects(lock({ a: 'nixpkgs:test-figlet', figlet: 'starter:jq' }), /ENV_DUPLICATE_MOUNT:figlet.*"figlet".*"a"/u)
+  await assert.rejects(lock({ figlet: 'nixpkgs:chkfont' }), /NIX_PACKAGE_UNAVAILABLE:chkfont.*command of nixpkgs:test-figlet/u)
+
+  // The image's own conversion, the shipped catalogue's and the environment's are one package
+  const own = await lockEnv({ format: ENV_MANIFEST_FORMAT, presets: ['minimal'], packages: { x: 'nixpkgs:jq' } }, { cas, convertNix: false })
+  const shipped = (await loadNixCatalogue()).catalogue.packages.find(p => p.attr === 'jq')
+  assert.deepEqual([own.packages.jq.source, own.packages.jq.ref], ['nixpkgs:jq', shipped?.commands[0].ref], "the manifest's own jq replaces the preset's")
+})
+
+test('a host that holds the catalogue gets refs alone; any other host gets the packages', { timeout: 120_000 }, async t => {
+  const { source: nixCatalogue } = await catalogueFiles(t)
+  const { root } = nixCatalogue.catalogue
+  const manifest = { format: ENV_MANIFEST_FORMAT, packages: { figlet: 'nixpkgs:test-figlet' } }
+  const figlet = parseCasRef(nixCatalogue.catalogue.packages[1].commands[1].ref)
+  const shared = new MemoryBytesStore()
+  const { holdsWhole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source: nixCatalogue, cacheDir: null })
+  const letters = async (/** @type {any} an app session */ app) => {
+    const run = await runOnOs(app, { name: 'dev', cmd: 'figlet Hi' })
+    assert.equal(run.result?.exitCode, 0, run.result?.stderr)
+    return run.result?.stdout ?? ''
+  }
+
+  const [there] = await openRoom(t, ['ann'], { store: shared, holdsWhole })
+  await createOs(there, { name: 'dev', packages: {} })
+  const named = await applyLock(there, { lock: lockNixCatalogue(nixCatalogue.catalogue, ['test-figlet']), hostRoots: [root] })
+  assert.deepEqual(named.installed.map(i => i.name), ['chkfont', 'figlet'])
+  assert.equal(await there.cas.get(figlet, 'public'), null, 'nothing was read or copied here')
+  assert.equal((await applyEnv(there, { manifest, nixCatalogue, hostRoots: [root] })).changed, false, 'the manifest locks to the same refs')
+  const drawn = await letters(there) // (the program comes from the host as it runs)
+  assert.ok(drawn.split('\n').length > 4)
+
+  const [app] = await openRoom(t, ['ann'])
+  await createOs(app, { name: 'dev', packages: {} })
+  await assert.rejects(applyEnv(app, { manifest, nixCatalogue, hostRoots: [root] }), /ENV_APPLY_REFUSED:CONTENT_UNAVAILABLE: the log's host does not hold/u)
+  assert.deepEqual((await app.query('os/dev', null)).packages, {})
+  assert.deepEqual((await applyEnv(app, { manifest, nixCatalogue })).installed.map(i => i.name), ['chkfont', 'figlet'])
+  assert.equal(await letters(app), drawn)
+
+  await assert.rejects(applyEnv(app, { nixCatalogue, manifest: { format: ENV_MANIFEST_FORMAT, packages: { awk: 'nixpkgs:test-gawk' } } }),
+    /ENV_EXCEPTIONS_REQUIRED:awk,gawk/u, 'a program with exceptions needs an OS made for them')
+  await assert.rejects(applyEnv(app, /** @type {any} neither */ ({})), /ENV_LOCK_OR_MANIFEST_REQUIRED/u)
+})
+
+test('`pkg add` in the terminal asks the room, and the approved run installs exactly the refs it asked for', { timeout: 120_000 }, async t => {
+  const { source } = await catalogueFiles(t)
+  const [ann, bob] = await openRoom(t, ['ann', 'bob'])
+  const catalogue = await putNixCatalogueMount(ann.cas, source.catalogue)
+  await createOs(ann, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue } })
+  await bindOsServices(ann, { name: 'dev', mail: null })
+  await claimOsAccount(ann, { name: 'dev', accountName: 'ann' })
+  await bob.sync()
+  await claimOsAccount(bob, { name: 'dev', accountName: 'bob' })
+
+  const sh = async (/** @type {string} */ cmd) => {
+    const run = await runOnOs(bob, { name: 'dev', cmd, writes: ['sudo'], env: { CHRONOLOG_PRESENT: '2' } })
+    assert.ok(run.result, run.code)
+    return run.result
+  }
+  assert.match((await sh('pkg search dos')).stdout, /^test-dos2unix /u)
+  assert.match((await sh('pkg add dos2unix')).stderr, /command of test-dos2unix: pkg add test-dos2unix/u)
+  assert.match((await sh('pkg add test-gawk')).stderr, /uses Wasm exceptions/u)
+  const asked = await sh('pkg add test-figlet')
+  assert.equal(asked.exitCode, 0, asked.stderr)
+  assert.equal((await bob.query('os/dev', null)).packages.figlet, undefined, 'asking installs nothing')
+
+  const [{ id, argv }] = await bob.query('sudo', { query: 'recent', arguments: {} })
+  const refs = Object.fromEntries(source.catalogue.packages[1].commands.map(c => [c.name, c.ref]))
+  assert.deepEqual(argv, ['chronolog', 'pkg', 'install', `chkfont=${refs.chkfont}`, `figlet=${refs.figlet}`], 'the room votes on the refs')
+  const provide = (/** @type {string[]} */ wanted) => provideNixPackages(bob.cas, source, wanted)
+  assert.deepEqual(await runApproved(bob, { id, provide }), { outcome: 'waiting', code: 'voting' })
+  await ann.sync()
+  assert.equal((await (await submitOperation(ann, { operationId: 'vote', updates: [{ topic: 'sudo', command: 'vote', input: { command: 'vote', arguments: { id, approve: true } } }] })).materialized()).outcome, 'accepted')
+  await ann.sync() // (this room syncs by hand: the vote goes out)
+  assert.equal((await runApproved(ann, { id, operationId: 'other' })).outcome, 'rejected', 'the vote is for the one who asked')
+  assert.deepEqual(await runApproved(bob, { id, provide }), { outcome: 'accepted', code: null })
+  const { packages } = await bob.query('os/dev', null)
+  assert.deepEqual([packages.figlet.ref, packages.chkfont.ref, packages.figlet.description], [refs.figlet, refs.chkfont, 'The figlet of the test'])
+  await ann.sync()
+  assert.deepEqual((await ann.query('os/dev', null)).packages, packages, 'a device that ran it itself has the same state')
+  assert.equal((await sh('figlet Hi')).exitCode, 0)
+  assert.match((await sh('pkg add test-figlet')).stdout, /already installed/u)
+  assert.equal((await sh('pkg remove test-figlet')).exitCode, 0)
+  assert.deepEqual((await bob.query('sudo', { query: 'recent', arguments: {} }))[0].argv.slice(0, 3), ['chronolog', 'pkg', 'remove'])
+})
+
+test('chronolog env add, remove and apply keep the manifest and the lock', { timeout: 120_000 }, async t => {
+  const { dir } = await catalogueFiles(t)
+  const before = process.env.CHRONOLOG_NIX_CATALOGUE
+  process.env.CHRONOLOG_NIX_CATALOGUE = join(dir, 'nix-catalogue.json')
+  t.after(() => { if (before === undefined) delete process.env.CHRONOLOG_NIX_CATALOGUE; else process.env.CHRONOLOG_NIX_CATALOGUE = before })
+  const work = tempDir(t, 'nix-env-')
+  mkdirSync(join(work, 'store'))
+  const files = ['--manifest', join(work, 'env.json'), '--lock', join(work, 'lock.json'), '--store', join(work, 'store/packages.sqlite')]
+  const env = (/** @type {string[]} */ ...args) => /** @type {Promise<any>} what the command prints */ (runCli(['env', ...args, ...files]))
+  const file = (/** @type {string} */ name) => JSON.parse(readFileSync(join(work, name), 'utf8'))
+
+  await assert.rejects(env('lock'), /ENV_MANIFEST_MISSING.*env add/u)
+  assert.deepEqual((await env('search', 'dos')).map(p => p.spec), ['nixpkgs:test-dos2unix'])
+  await env('add', 'test-figlet', 'starter:jq')
+  assert.deepEqual(file('env.json').packages, { jq: 'starter:jq', 'test-figlet': 'nixpkgs:test-figlet' })
+  assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'])
+  await assert.rejects(env('add', 'npm:NOT A NAME'), /NPM_INVALID_NAME/u)
+  assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'], 'a failed add changes nothing')
+  await assert.rejects(env('apply'), /ENV_SESSION_REQUIRED.*--session host\.mjs/u)
+
+  const [app] = await openRoom(t, ['ann'])
+  await createOs(app, { name: 'dev', packages: {} })
+  const apply = () => /** @type {Promise<any>} */ (runCli(['env', 'apply', '--prune', ...files], { openSession: () => ({ app }) }))
+  assert.deepEqual((await apply()).installed.map(i => i.name), ['chkfont', 'figlet', 'jq'])
+  assert.equal((await apply()).changed, false)
+  // An edited manifest is locked again by apply itself
+  writeFileSync(join(work, 'env.json'), JSON.stringify({ ...file('env.json'), packages: { d: 'nixpkgs:test-dos2unix' } }))
+  const next = await apply()
+  assert.ok(next.installed.some(i => i.name === 'dos2unix'))
+  assert.deepEqual(next.removed, ['chkfont', 'figlet', 'jq'])
+  assert.deepEqual((await env('remove', 'nixpkgs:test-dos2unix')).removed, { d: 'nixpkgs:test-dos2unix' })
+  await assert.rejects(env('remove', 'figlet'), /ENV_PACKAGE_NOT_LISTED:figlet/u)
+})
+
+test('a package found nowhere is one error that says what to do', async t => {
+  const { source: catalogue } = await catalogueFiles(t, ['figlet'])
+  await assert.rejects(resolveNixPackage(store(), 'nixpkgs:no-such', { catalogue, convert: false }), /NIX_PACKAGE_UNAVAILABLE:no-such.*chronolog env search/u)
+  await assert.rejects(resolveNixPackage(store(), 'nixpkgs:$(id)', { catalogue }), /AUTOPORT_ATTR_INVALID/u)
+})
