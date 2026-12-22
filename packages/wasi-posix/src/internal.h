@@ -29,6 +29,8 @@ int32_t __chronolog_ext_tty_get(int32_t fd, struct chronolog_tty *tty) CHRONOLOG
 int32_t __chronolog_ext_tty_set(int32_t fd, int32_t action, const struct chronolog_tty *tty) CHRONOLOG_EXT(tty_set);
 int32_t __chronolog_ext_sig_next(int32_t *signo) CHRONOLOG_EXT(sig_next);
 int32_t __chronolog_ext_proc_ids(int32_t ids[2]) CHRONOLOG_EXT(proc_ids);
+int32_t __chronolog_ext_path_chmod(int32_t dir, const char *path, size_t len, int32_t mode) CHRONOLOG_EXT(path_chmod);
+int32_t __chronolog_ext_fd_chmod(int32_t fd, int32_t mode) CHRONOLOG_EXT(fd_chmod);
 int32_t __chronolog_ext_fork(void *control, int32_t *pid) CHRONOLOG_EXT(fork);
 
 /* Children the process has spawned and not yet reaped (process.c). */

@@ -35,6 +35,56 @@ int execvp(const char *, char *const []);
 int execlp(const char *, const char *, ...);
 int execvpe(const char *, char *const [], char *const []);
 char *getlogin(void);
+int getlogin_r(char *, size_t);
+pid_t setsid(void);
+pid_t getsid(pid_t);
+int setpgid(pid_t, pid_t);
+pid_t setpgrp(void);
+pid_t gettid(void);
+int daemon(int, int);
+uid_t getuid(void);
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
+int getresuid(uid_t *, uid_t *, uid_t *);
+int getresgid(gid_t *, gid_t *, gid_t *);
+int setuid(uid_t);
+int seteuid(uid_t);
+int setgid(gid_t);
+int setegid(gid_t);
+int setreuid(uid_t, uid_t);
+int setregid(gid_t, gid_t);
+int setresuid(uid_t, uid_t, uid_t);
+int setresgid(gid_t, gid_t, gid_t);
+int getgroups(int, gid_t []);
+int setgroups(size_t, const gid_t *);
+int issetugid(void);
+int chown(const char *, uid_t, gid_t);
+int fchown(int, uid_t, gid_t);
+int lchown(const char *, uid_t, gid_t);
+int fchownat(int, const char *, uid_t, gid_t, int);
+int chroot(const char *);
+int getdtablesize(void);
+int nice(int);
+void sync(void);
+int syncfs(int);
+int pause(void);
+unsigned alarm(unsigned);
+#ifndef F_ULOCK
+#define F_ULOCK 0
+#define F_LOCK 1
+#define F_TLOCK 2
+#define F_TEST 3
+#endif
+int lockf(int, int, off_t);
+char *getpass(const char *);
+char *getusershell(void);
+void setusershell(void);
+void endusershell(void);
+int sethostname(const char *, size_t);
+char *get_current_dir_name(void);
+int euidaccess(const char *, int);
+int eaccess(const char *, int);
 #ifdef __cplusplus
 }
 #endif

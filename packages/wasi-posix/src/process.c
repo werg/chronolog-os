@@ -109,11 +109,13 @@ int dup3(int from, int to, int flags) {
   return to;
 }
 
-/* wasi-libc's fcntl plus F_DUPFD, F_DUPFD_CLOEXEC and a tracked close-on-exec bit. */
+/* wasi-libc's fcntl plus F_DUPFD, F_DUPFD_CLOEXEC, record locks and a tracked close-on-exec bit. */
 int fcntl(int fd, int cmd, ...) {
   va_list ap;
   va_start(ap, cmd);
-  int arg = cmd == F_GETFD || cmd == F_GETFL ? 0 : va_arg(ap, int);
+  int locking = cmd == F_GETLK || cmd == F_SETLK || cmd == F_SETLKW;
+  struct flock *lock = locking ? va_arg(ap, struct flock *) : NULL;
+  int arg = cmd == F_GETFD || cmd == F_GETFL || locking ? 0 : va_arg(ap, int);
   va_end(ap);
   switch (cmd) {
   case F_DUPFD:
@@ -151,6 +153,15 @@ int fcntl(int fd, int cmd, ...) {
     if (rc) return fail(rc);
     return 0;
   }
+  /* The runtime has no record locks: nobody holds one, and none can be taken. */
+  case F_GETLK:
+    if (!is_open(fd)) return fail(EBADF);
+    lock->l_type = F_UNLCK;
+    return 0;
+  case F_SETLK:
+  case F_SETLKW:
+    if (!is_open(fd)) return fail(EBADF);
+    return lock->l_type == F_UNLCK ? 0 : fail(ENOSYS);
   default:
     return fail(EINVAL);
   }
@@ -173,6 +184,7 @@ pid_t getpgid(pid_t pid) {
 
 int __chronolog_command_path(const char *path, char *out, size_t cap) {
   static const char *const dirs[] = {"/pkg/", "/bin/", "/usr/bin/", "/usr/local/bin/", "/sbin/", "/usr/sbin/"};
+  while (path[0] == '/' && path[1] == '/') path++;
   const char *name = strchr(path, '/') ? NULL : path;
   for (size_t i = 0; !name && i < sizeof dirs / sizeof *dirs; i++) {
     size_t n = strlen(dirs[i]);

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 export const OUTPUT_FORMAT = 'chronolog-autoport-output/v1'
@@ -32,9 +33,31 @@ function leb(bytes, pos) {
   return [result, pos]
 }
 
-/** Section ids, custom section names and, from the `name` section, the function names. */
+/** The names of an import section's entries, `module.field`. */
+function importNames(bytes, pos) {
+  const names = []
+  const text = () => { let n; [n, pos] = leb(bytes, pos); pos += n; return new TextDecoder().decode(bytes.subarray(pos - n, pos)) }
+  const skip = () => { [, pos] = leb(bytes, pos) }
+  const limits = () => { const flags = bytes[pos++]; skip(); if (flags & 1) skip() }
+  let count
+  ;[count, pos] = leb(bytes, pos)
+  for (let i = 0; i < count; i++) {
+    names.push(`${text()}.${text()}`)
+    const kind = bytes[pos++]
+    if (kind === 0) skip()
+    else if (kind === 1) { pos++; limits() }
+    else if (kind === 2) limits()
+    else if (kind === 3) pos += 2
+    else { pos++; skip() }
+  }
+  return names
+}
+
+/** Section ids, custom section names, the imports and, from the `name` section, the function names. */
 export function wasmSections(bytes) {
   const sections = []
+  /** @type {string[]} */
+  let imports = []
   const functionNames = []
   let pos = 8
   while (pos < bytes.length) {
@@ -65,10 +88,13 @@ export function wasmSections(bytes) {
           p += subSize
         }
       }
-    } else sections.push({ id })
+    } else {
+      sections.push({ id })
+      if (id === 2) imports = importNames(bytes, pos)
+    }
     pos = end
   }
-  return { sections, functionNames, usesExceptions: sections.some(s => s.id === 13) }
+  return { sections, imports, functionNames, usesExceptions: sections.some(s => s.id === 13) }
 }
 
 /** Static means no PT_INTERP and no DT_NEEDED. Returns `{ machine, static, reason? }`. */
@@ -98,10 +124,12 @@ export function elfInfo(bytes) {
 
 /**
  * Replace each `<own store path>/share/<dir>` the package carries with `<prefix>` padded by extra
- * slashes to the same length, so string literals keep their size. Returns the new bytes, the
- * rewrites, and store paths that remain referenced.
+ * slashes to the same length, so string literals keep their size. With `commands`, a program in a
+ * store path's `bin/` (the shell m4 was configured with) becomes `/bin/<name>` the same way, which
+ * libchronolog-posix finds among the installed commands; bash becomes `sh`, the shell the OS has.
+ * Returns the new bytes, the rewrites, and store paths that remain referenced.
  */
-export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: any, prefix?: any }} */ { ownPaths, carried, prefix }) {
+export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: any, prefix?: any, commands?: boolean }} */ { ownPaths, carried, prefix, commands = false }) {
   const out = Buffer.from(bytes)
   const text = out.toString('latin1')
   const rewritten = new Set()
@@ -110,6 +138,13 @@ export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: 
   for (const match of text.matchAll(re)) {
     const path = match[0]
     const own = ownPaths.includes(path) ? path : null
+    const command = commands && /^\/bin\/([A-Za-z0-9_.+-]+)\0/u.exec(text.slice(match.index + path.length, match.index + path.length + 256))?.[1]
+    if (command) {
+      const target = command === 'bash' ? '/bin/sh' : `/bin/${command}`
+      out.write(target.padStart(path.length + 5 + command.length, '/'), match.index, 'latin1')
+      rewritten.add(`${path}/bin/${command}`)
+      continue
+    }
     const dir = /^\/share\/([^/\0]+)/u.exec(text.slice(match.index + path.length, match.index + path.length + 256))?.[1]
     if (own && dir && carried.has(dir) && prefix.length <= own.length) {
       out.write(prefix + '/'.repeat(own.length - prefix.length), match.index, 'latin1')
@@ -147,11 +182,22 @@ function primaryName(names, /** @type {{ pname?: any, attr?: any }} */ { pname, 
   return [pname, attr, last].find(n => names.includes(n)) ?? [...names].sort()[0]
 }
 
-export function main(argv) {
+/**
+ * A program that calls `fork` needs its call stack in memory, where the runtime can copy it:
+ * Chronolog's `compileWasmFork` adds that (and lowers exceptions, which it cannot stop inside).
+ */
+async function forkBuild(bytes, modules) {
+  const chronolog = join(modules, 'node_modules/@chronolog/materializer')
+  const { compileWasmFork } = await import(pathToFileURL(join(chronolog, 'dist/index.mjs')).href)
+  if (typeof compileWasmFork !== 'function') throw new Error('the pinned Chronolog has no wasi_ext.fork')
+  return { bytes: await compileWasmFork(bytes), chronolog: JSON.parse(readFileSync(join(chronolog, 'package.json'), 'utf8')).version }
+}
+
+export async function main(argv) {
   const { values } = parseArgs({ args: argv, options: {
     target: { type: 'string' }, variant: { type: 'string' }, attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' },
     bin: { type: 'string' }, output: { type: 'string', multiple: true, default: [] }, stubs: { type: 'string' },
-    strip: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, out: { type: 'string' },
+    strip: { type: 'string' }, modules: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, out: { type: 'string' },
   } })
   const { target, attr, pname, version, bin, out } = values
   const stubs = JSON.parse(readFileSync(values.stubs, 'utf8'))
@@ -193,9 +239,8 @@ export function main(argv) {
     if (target === 'wasi') {
       const { functionNames, usesExceptions } = wasmSections(bytes)
       entry.exceptions = usesExceptions ? 'wasm-eh-v1' : null
-      // With libchronolog-posix linked (wasi-posix), its signal functions replace compat's stubs.
-      const real = values.variant === 'wasi-posix' ? /^(?:sig[a-z]*|pthread_sigmask)$/u : /^$/u
-      entry.compatStubs = Object.keys(stubs).filter(s => functionNames.includes(s) && !real.test(s)).sort()
+      // wasi-posix links libchronolog-posix in place of compat; its CONTRACT.md says what each call does.
+      entry.compatStubs = values.variant === 'wasi-posix' ? [] : Object.keys(stubs).filter(s => functionNames.includes(s)).sort()
       const featureFlags = ['--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
         '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
         ...(usesExceptions ? ['--enable-exception-handling', '--enable-reference-types'] : [])]
@@ -212,6 +257,17 @@ export function main(argv) {
       }
       final = new Uint8Array(readFileSync(tmp))
       execFileSync('rm', ['-f', tmp])
+      if (wasmSections(final).imports.includes('wasi_ext.fork')) {
+        try {
+          const built = await forkBuild(final, values.modules)
+          final = built.bytes
+          entry.forkBuild = `chronolog ${built.chronolog}`
+        } catch (error) {
+          dropped.push({ name, reason: 'fork is not available', detail: /** @type {Error} */ (error).message.slice(0, 400) })
+          continue
+        }
+        entry.exceptions = null
+      }
     } else {
       const info = elfInfo(bytes)
       if (info.machine !== 243) { dropped.push({ name, reason: `ELF machine ${info.machine}, not RISC-V (243)` }); continue }
@@ -221,7 +277,7 @@ export function main(argv) {
       final = new Uint8Array(readFileSync(tmp))
       execFileSync('rm', ['-f', tmp])
     }
-    const fixed = rewriteStorePaths(final, { ownPaths, carried, prefix })
+    const fixed = rewriteStorePaths(final, { ownPaths, carried, prefix, commands: values.variant === 'wasi-posix' })
     for (const r of fixed.rewritten) rewrites.add(r)
     for (const u of fixed.unresolved) unresolvedRefs.add(u)
     entry.file = `bin/${name}`
@@ -249,4 +305,4 @@ export function main(argv) {
   writeFileSync(join(out, 'autoport.json'), JSON.stringify(manifest, null, 2) + '\n')
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) main(process.argv.slice(2))
+if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) await main(process.argv.slice(2))
