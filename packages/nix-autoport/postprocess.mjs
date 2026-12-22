@@ -124,10 +124,12 @@ export function elfInfo(bytes) {
 
 /**
  * Replace each `<own store path>/share/<dir>` the package carries with `<prefix>` padded by extra
- * slashes to the same length, so string literals keep their size. Returns the new bytes, the
- * rewrites, and store paths that remain referenced.
+ * slashes to the same length, so string literals keep their size. With `commands`, a program in a
+ * store path's `bin/` (the shell m4 was configured with) becomes `/bin/<name>` the same way, which
+ * libchronolog-posix finds among the installed commands; bash becomes `sh`, the shell the OS has.
+ * Returns the new bytes, the rewrites, and store paths that remain referenced.
  */
-export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: any, prefix?: any }} */ { ownPaths, carried, prefix }) {
+export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: any, prefix?: any, commands?: boolean }} */ { ownPaths, carried, prefix, commands = false }) {
   const out = Buffer.from(bytes)
   const text = out.toString('latin1')
   const rewritten = new Set()
@@ -136,6 +138,13 @@ export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: 
   for (const match of text.matchAll(re)) {
     const path = match[0]
     const own = ownPaths.includes(path) ? path : null
+    const command = commands && /^\/bin\/([A-Za-z0-9_.+-]+)\0/u.exec(text.slice(match.index + path.length, match.index + path.length + 256))?.[1]
+    if (command) {
+      const target = command === 'bash' ? '/bin/sh' : `/bin/${command}`
+      out.write(target.padStart(path.length + 5 + command.length, '/'), match.index, 'latin1')
+      rewritten.add(`${path}/bin/${command}`)
+      continue
+    }
     const dir = /^\/share\/([^/\0]+)/u.exec(text.slice(match.index + path.length, match.index + path.length + 256))?.[1]
     if (own && dir && carried.has(dir) && prefix.length <= own.length) {
       out.write(prefix + '/'.repeat(own.length - prefix.length), match.index, 'latin1')
@@ -268,7 +277,7 @@ export async function main(argv) {
       final = new Uint8Array(readFileSync(tmp))
       execFileSync('rm', ['-f', tmp])
     }
-    const fixed = rewriteStorePaths(final, { ownPaths, carried, prefix })
+    const fixed = rewriteStorePaths(final, { ownPaths, carried, prefix, commands: values.variant === 'wasi-posix' })
     for (const r of fixed.rewritten) rewrites.add(r)
     for (const u of fixed.unresolved) unresolvedRefs.add(u)
     entry.file = `bin/${name}`
