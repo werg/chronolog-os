@@ -8,9 +8,12 @@ import { readDriveFile } from './drive-read.mjs'
 import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
-/** POSIX process, terminal and filesystem imports granted to libchronolog-posix guests. */
+/**
+ * POSIX process, terminal and filesystem imports granted to libchronolog-posix guests
+ * (packages/wasi-posix/CONTRACT.md): what an install, the converter and the build checks accept.
+ */
 export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
-  ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
+  ['dup2', 'fd_chmod', 'fd_stat', 'fork', 'path_chmod', 'path_stat', 'pipe', 'posix_spawn', 'proc_ids', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
 
 /** @typedef {import('./shapes.mjs').Session} Session */
 /**

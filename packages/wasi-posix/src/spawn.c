@@ -113,6 +113,9 @@ static int resolve(const char *base, const char *path, char *out, size_t cap, ch
   return 0;
 }
 
+/* What the host passes a child (posix-processes-v1). A run without it refuses past 64 KiB: EINVAL. */
+#define SPAWN_BYTES (2 * 1024 * 1024)
+
 struct buffer { char *data; size_t len, cap; };
 
 static int append(struct buffer *b, const char *s, size_t n) {
@@ -251,7 +254,7 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
     int n = snprintf(p->pwd, sizeof p->pwd, "PWD=%s", dir);
     if ((rc = append(&env, p->pwd, (size_t)n + 1))) goto done;
   }
-  if (args.len > 65536 || env.len > 65536) { rc = E2BIG; goto done; }
+  if (args.len > SPAWN_BYTES || env.len > SPAWN_BYTES) { rc = E2BIG; goto done; }
   actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_ENV, (int32_t)env.data, (int32_t)env.len};
   actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CHDIR, (int32_t)dir, (int32_t)strlen(dir)};
   int32_t child = 0;
@@ -268,11 +271,45 @@ done:
   return rc;
 }
 
+/* The first line of the file at `path` when it starts with `#!`, without trailing blanks. */
+static int script_line(const char *path, char *line, size_t cap) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 0;
+  ssize_t n = read(fd, line, cap - 1);
+  close(fd);
+  if (n < 2 || line[0] != '#' || line[1] != '!') return 0;
+  line[n] = '\0';
+  size_t end = strcspn(line, "\n");
+  if (end == cap - 1) return 0; /* longer than the buffer: the interpreter may be cut short */
+  while (end > 2 && (line[end - 1] == ' ' || line[end - 1] == '\t' || line[end - 1] == '\r')) end--;
+  line[end] = '\0';
+  return 1;
+}
+
 static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
                  const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
   struct paths *p = malloc(sizeof *p);
   if (!p) return ENOMEM;
   int rc = spawn_in(p, pid, command, fa, attr, argv, envp);
+  /* As the kernel does for `#!`: the interpreter runs, with its one argument, the script's path and
+   * the script's own arguments. An interpreter that is a script itself is ENOEXEC. */
+  char line[256];
+  if (rc == ENOEXEC && script_line(p->path, line, sizeof line)) {
+    char *interpreter = line + 2 + strspn(line + 2, " \t"), *option = interpreter + strcspn(interpreter, " \t");
+    if (*option) { *option++ = '\0'; option += strspn(option, " \t"); }
+    int count = 0;
+    while (argv[count]) count++;
+    char **run = malloc((size_t)(count + 4) * sizeof *run);
+    if (!run) { free(p); return ENOMEM; }
+    int n = 0;
+    run[n++] = interpreter;
+    if (*option) run[n++] = option;
+    run[n++] = (char *)command;
+    for (int i = 1; i < count; i++) run[n++] = argv[i];
+    run[n] = NULL;
+    if (*interpreter) rc = spawn_in(p, pid, interpreter, fa, attr, run, envp);
+    free(run);
+  }
   free(p);
   return rc;
 }
