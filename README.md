@@ -5,11 +5,13 @@
 <h1 align="center">Chronolog OS</h1>
 
 <p align="center">
-  <strong>A UNIX-like computer in your browser that you can rewind, fork and share.</strong>
+  <strong>A peer-to-peer UNIX sandbox for agents and the apps you build. Rewind it, fork it, share it.</strong>
 </p>
 
 <p align="center">
-  <a href="https://chronolog-os.tendriller.site/"><strong>Open the live demo</strong></a>
+  <a href="https://chronolog-os.tendriller.site/"><strong>Try the demo desktop</strong></a>
+  &nbsp;&bull;&nbsp;
+  <a href="docs/AGENTIC_SANDBOX_GUIDE.md">Sandbox guide</a>
   &nbsp;&bull;&nbsp;
   <a href="docs/DESKTOP_APPS.md">Desktop apps</a>
   &nbsp;&bull;&nbsp;
@@ -22,18 +24,26 @@
 
 ---
 
-Chronolog OS is a UNIX-like operating system that runs on WebAssembly in a browser or in Node. It has a shell, files, processes, terminal programs, Python and a C compiler.
+Chronolog OS gives an agent, or an app you build, its own UNIX-like computer: a shell, files, processes, Python, SQLite, Git and a C compiler. It runs on WebAssembly in a browser or in Node, so there is no cloud VM to rent or keep alive.
 
-Every program runs as a **process reducer**: a deterministic function that takes the current state and the next input from a shared [Chronolog](https://github.com/werg/chronolog) log and returns the next state. The log is the computer's history. So you can:
+Every program runs as a **process reducer**: a deterministic function that takes the current state and the next input from a shared [Chronolog](https://github.com/werg/chronolog) log and returns the next state. The log is the computer's history, and it replicates peer to peer like any other shared data structure. So you and your agents can:
 
 - **Rewind** any window to an earlier moment.
-- **Fork** a running program, even while it waits for input, and keep both futures.
+- **Fork** a running program, even while it waits for input, and keep both futures. An agent can try something in the copy and leave the original alone.
 - **Share** a live computer peer to peer between browsers and coding agents. Each browser runs the programs itself; no server runs them for you.
 - **Check** the history. Another browser can replay a recorded step and compare the result.
 
+## Use it
+
+- **Put the sandbox in your app.** Install [`@chronolog/wasm-os`](packages/wasm-os/README.md) and follow the [sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md) to create a computer on a Chronolog log and run commands in it.
+- **Have an agent build a shared page.** Every [Tendriller](https://tendriller.dev/) page comes with a Chronolog OS sandbox. Start with [Build your first Tendriller application](https://github.com/werg/tendriller/blob/main/docs/BUILD_AN_APP.md).
+- **Connect an agent to a running computer.** See [Use a Desktop from your terminal](docs/TERMINAL.md).
+
 ## Try a Desktop
 
-Open the **[Chronolog OS demo](https://chronolog-os.tendriller.site/)**. No account is needed: anyone with the link can use it. On the Desktop you can:
+The Desktop is a demo of the sandbox. It adds windows, games and a notebook so that people can see for themselves what the system underneath can do. Everything in it runs on the same shell, files and processes an agent would use.
+
+Open the **[demo desktop](https://chronolog-os.tendriller.site/)**. No account is needed: anyone with the link can use it. There you can:
 
 - Play **Freedoom**, a Doom clone, in real-time co-op with up to 4 players. Every browser runs the game. Verify the match, rewind it, or take over from an earlier moment.
 - Use a shared **terminal** (shell, `nano`, Python) and a **notebook** whose kernel is a CPython process.
@@ -91,9 +101,9 @@ r.result // { exitCode, stdout, stderr, user }
 
 Thanks to the [Unkernel project](https://github.com/pithings/unkernel), which showed how far a real Linux kernel compiled to WebAssembly can take a browser computer. Unkernel focuses on running Linux efficiently inside Wasm. Chronolog OS asks a complementary question: how can two people share the history of a running program and disagree about what happens next?
 
-## Build your own
+## Build on each layer
 
-- **Pages and apps:** [Tendriller](https://tendriller.dev/) ([source](https://github.com/werg/tendriller)) turns a Chronolog log into a shareable web page, and every Tendriller page includes a Chronolog OS sandbox by default. Start with [Build your first Tendriller application](https://github.com/werg/tendriller/blob/main/docs/BUILD_AN_APP.md).
+- **Pages and apps:** [Tendriller](https://tendriller.dev/) ([source](https://github.com/werg/tendriller)) turns a Chronolog log into a shareable web page with a sandbox in it.
 - **The runtime:** [Chronolog](https://github.com/werg/chronolog) ([docs](https://www.gabrielpickard.com/chronolog/)) provides the log, reducers and derivations that Chronolog OS runs on.
 - **Portable Wasm apps:** [install an app into a running Desktop](docs/PORTABLE_APPS.md).
 - **Commands and packages:** [content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md) cover the Nix port catalog, nixpkgs conversion, and compiling C (`/pkg/wcc`) or WebAssembly text (`/pkg/wasm-tools`) inside a Desktop and installing the result as an app.
