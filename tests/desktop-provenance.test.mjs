@@ -213,8 +213,8 @@ test('the registry names every input of every app: each one hashes against the r
     excalidraw: ['bridge.mjs', 'excalidraw.mjs', 'excalidraw-view.mjs', 'excalidraw/package-lock.json', 'excalidraw/OFL-1.1.txt'],
     notebook: ['bridge.mjs', 'notebook.mjs', 'notebook-view.mjs', 'notebook/package-lock.json', 'packages/wasm-os/src/notebook-outputs.mjs'],
     // the bundle is packed from the compiled puzzles: their build is an input of Fifteen and of the forty
-    fifteen: ['bridge.mjs', 'embed.mjs', 'puzzle-theme.mjs', 'puzzles.mjs', 'puzzle-frontend.mjs', 'puzzle-checkpoint.mjs'],
-    puzzles: ['bridge.mjs', 'puzzle-pack.mjs', 'puzzle-theme.mjs', 'puzzles.mjs', 'puzzle-frontend.mjs'],
+    fifteen: ['bridge.mjs', 'embed.mjs', 'puzzle-menu.mjs', 'puzzle-theme.mjs', 'puzzles.mjs', 'puzzle-frontend.mjs', 'puzzle-checkpoint.mjs'],
+    puzzles: ['bridge.mjs', 'puzzle-pack.mjs', 'puzzle-menu.mjs', 'puzzle-theme.mjs', 'puzzles.mjs', 'puzzle-frontend.mjs'],
     nethack: ['bridge.mjs', 'embed-nethack.mjs', 'nethack.mjs', 'nethack-checkpoint.mjs', 'nethack-portable.mjs'],
     life: ['life-engine-build.mjs', 'life-engine.wat', 'life-engine-runtime.mjs'],
     freedoom: ['doom-data.mjs'],

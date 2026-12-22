@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
+import { fixPuzzleMenu } from './puzzle-menu.mjs'
 import { installPuzzleTheme } from './puzzle-theme.mjs'
 import { installDesktopBridge } from './bridge.mjs'
 
@@ -20,10 +21,11 @@ export async function embed(directory, destination) {
     script.subarray(start + argument.length)])
   const notices = await readFile(join(directory, 'licenses.txt'), 'utf8')
   const escape = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-  const html = await readFile(join(directory, 'play/fifteen.html'), 'utf8')
-  const page = html
+  // The menu bar becomes a valid list (puzzle-menu.mjs); the page and its script change together
+  const menu = fixPuzzleMenu(await readFile(join(directory, 'play/fifteen.html'), 'utf8'), demo, 'fifteen')
+  const page = menu.html
     .replace('<head>', () => `<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"><script>(${installDesktopBridge})();(${installPuzzleTheme})()</script>`)
-    .replace('src="fifteen.js"', () => 'src="data:text/javascript;charset=utf-8;base64,' + demo.toString('base64') + '"')
+    .replace('src="fifteen.js"', () => 'src="data:text/javascript;charset=utf-8;base64,' + menu.script.toString('base64') + '"')
     .replace('<link rel="stylesheet" href="../puzzles.css">', `<style>
       html,body{margin:0;background:#f7f3e8;color:#152f26;font:14px/1.45 system-ui,sans-serif}
       body{padding:10px 12px 20px;text-align:center}h1,hr,.game-nav{display:none}
