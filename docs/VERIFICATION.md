@@ -114,7 +114,7 @@ Register each new JS test file once in [the test inventory](../scripts/verificat
 
 Tests, scripts, benches and fixtures make temporary directories only with `ownedTempDir(prefix)` ([scripts/owned-temp-dir.mjs](../scripts/owned-temp-dir.mjs)) or, in a test, `tempDir(t, prefix)` ([tests/temp-dir.mjs](../tests/temp-dir.mjs)). Each is named for its process (`<prefix><pid>-XXXXXX`) and removed however the process ends (exit, an uncaught error, SIGINT, SIGTERM, SIGHUP). The next owner of the prefix sweeps what a process killed outright left. `{ keep: true }` keeps a directory for inspection outside any run. `npm run verify:inventory` fails on a raw `mkdtemp` under the temporary directory ([the check](../scripts/check-temp-dirs.mjs)). `npm test` and the `test:*` and `bench:*` scripts run under [scripts/private-tmp.mjs](../scripts/private-tmp.mjs), which gives the run its own `TMPDIR` (`chronolog-os-run-<pid>-XXXXXX`). Whatever a killed test or tool leaves there goes with the run. Node's compile cache stays in the system's temporary directory (`OUTER_TMPDIR`), and build caches stay in the checkout.
 
-Report the commit, guest or compiler revision, group totals, failing seeds and pending checks in the [PR template](../.github/pull_request_template.md). Source-built Linux and reproducible packaging require their own evidence even after the default tests pass.
+Report failing seeds with the commit and the guest or compiler revision. Source-built Linux and reproducible packaging require their own evidence even after the default tests pass.
 
 ## Performance budgets for interactive operations
 
