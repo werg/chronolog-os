@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 export const OUTPUT_FORMAT = 'chronolog-autoport-output/v1'
@@ -32,9 +33,31 @@ function leb(bytes, pos) {
   return [result, pos]
 }
 
-/** Section ids, custom section names and, from the `name` section, the function names. */
+/** The names of an import section's entries, `module.field`. */
+function importNames(bytes, pos) {
+  const names = []
+  const text = () => { let n; [n, pos] = leb(bytes, pos); pos += n; return new TextDecoder().decode(bytes.subarray(pos - n, pos)) }
+  const skip = () => { [, pos] = leb(bytes, pos) }
+  const limits = () => { const flags = bytes[pos++]; skip(); if (flags & 1) skip() }
+  let count
+  ;[count, pos] = leb(bytes, pos)
+  for (let i = 0; i < count; i++) {
+    names.push(`${text()}.${text()}`)
+    const kind = bytes[pos++]
+    if (kind === 0) skip()
+    else if (kind === 1) { pos++; limits() }
+    else if (kind === 2) limits()
+    else if (kind === 3) pos += 2
+    else { pos++; skip() }
+  }
+  return names
+}
+
+/** Section ids, custom section names, the imports and, from the `name` section, the function names. */
 export function wasmSections(bytes) {
   const sections = []
+  /** @type {string[]} */
+  let imports = []
   const functionNames = []
   let pos = 8
   while (pos < bytes.length) {
@@ -65,10 +88,13 @@ export function wasmSections(bytes) {
           p += subSize
         }
       }
-    } else sections.push({ id })
+    } else {
+      sections.push({ id })
+      if (id === 2) imports = importNames(bytes, pos)
+    }
     pos = end
   }
-  return { sections, functionNames, usesExceptions: sections.some(s => s.id === 13) }
+  return { sections, imports, functionNames, usesExceptions: sections.some(s => s.id === 13) }
 }
 
 /** Static means no PT_INTERP and no DT_NEEDED. Returns `{ machine, static, reason? }`. */
@@ -147,11 +173,22 @@ function primaryName(names, /** @type {{ pname?: any, attr?: any }} */ { pname, 
   return [pname, attr, last].find(n => names.includes(n)) ?? [...names].sort()[0]
 }
 
-export function main(argv) {
+/**
+ * A program that calls `fork` needs its call stack in memory, where the runtime can copy it:
+ * Chronolog's `compileWasmFork` adds that (and lowers exceptions, which it cannot stop inside).
+ */
+async function forkBuild(bytes, modules) {
+  const chronolog = join(modules, 'node_modules/@chronolog/materializer')
+  const { compileWasmFork } = await import(pathToFileURL(join(chronolog, 'dist/index.mjs')).href)
+  if (typeof compileWasmFork !== 'function') throw new Error('the pinned Chronolog has no wasi_ext.fork')
+  return { bytes: await compileWasmFork(bytes), chronolog: JSON.parse(readFileSync(join(chronolog, 'package.json'), 'utf8')).version }
+}
+
+export async function main(argv) {
   const { values } = parseArgs({ args: argv, options: {
     target: { type: 'string' }, variant: { type: 'string' }, attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' },
     bin: { type: 'string' }, output: { type: 'string', multiple: true, default: [] }, stubs: { type: 'string' },
-    strip: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, out: { type: 'string' },
+    strip: { type: 'string' }, modules: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, out: { type: 'string' },
   } })
   const { target, attr, pname, version, bin, out } = values
   const stubs = JSON.parse(readFileSync(values.stubs, 'utf8'))
@@ -193,9 +230,8 @@ export function main(argv) {
     if (target === 'wasi') {
       const { functionNames, usesExceptions } = wasmSections(bytes)
       entry.exceptions = usesExceptions ? 'wasm-eh-v1' : null
-      // With libchronolog-posix linked (wasi-posix), its signal functions replace compat's stubs.
-      const real = values.variant === 'wasi-posix' ? /^(?:sig[a-z]*|pthread_sigmask)$/u : /^$/u
-      entry.compatStubs = Object.keys(stubs).filter(s => functionNames.includes(s) && !real.test(s)).sort()
+      // wasi-posix links libchronolog-posix in place of compat; its CONTRACT.md says what each call does.
+      entry.compatStubs = values.variant === 'wasi-posix' ? [] : Object.keys(stubs).filter(s => functionNames.includes(s)).sort()
       const featureFlags = ['--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
         '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
         ...(usesExceptions ? ['--enable-exception-handling', '--enable-reference-types'] : [])]
@@ -212,6 +248,17 @@ export function main(argv) {
       }
       final = new Uint8Array(readFileSync(tmp))
       execFileSync('rm', ['-f', tmp])
+      if (wasmSections(final).imports.includes('wasi_ext.fork')) {
+        try {
+          const built = await forkBuild(final, values.modules)
+          final = built.bytes
+          entry.forkBuild = `chronolog ${built.chronolog}`
+        } catch (error) {
+          dropped.push({ name, reason: 'fork is not available', detail: /** @type {Error} */ (error).message.slice(0, 400) })
+          continue
+        }
+        entry.exceptions = null
+      }
     } else {
       const info = elfInfo(bytes)
       if (info.machine !== 243) { dropped.push({ name, reason: `ELF machine ${info.machine}, not RISC-V (243)` }); continue }
@@ -249,4 +296,4 @@ export function main(argv) {
   writeFileSync(join(out, 'autoport.json'), JSON.stringify(manifest, null, 2) + '\n')
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) main(process.argv.slice(2))
+if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) await main(process.argv.slice(2))
