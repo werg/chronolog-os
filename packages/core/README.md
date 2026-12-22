@@ -137,28 +137,3 @@ in the OS staging view. The archive jobs receive no release signing key.
   set, update the host archives and lockfile, verify the release inventory
   and deploy the tested host. Existing pages retain their bound images.
   See [image updates](../../docs/AGENTIC_SANDBOX_GUIDE.md#update-an-existing-image).
-
-### Optional destinations after promotion
-
-- Enable `CHRONOLOG_OCI_ENABLED=true` for the `chronolog-oci` environment.
-  The job uploads Wasm and any corresponding library archive under
-  `ghcr.io/werg/chronolog-pkg/<command>` and checks the remote layer
-  digests. The CPython image is the OS image's interpreter, its library and license.
-  The ten extra Python packages are separate Core mounts.
-- Enable `CHRONOLOG_CORE_ENABLED=true` for the `chronolog-core` environment
-  on a protected self-hosted Linux runner labeled `chronolog-core`.
-  Provision `/etc/chronolog/core-session.mjs` there. Its `openSession()`
-  returns `{ core: { app, logId, publisher, topic, mirror }, close }`.
-  Use an existing registry with a public packages topic, an authorized
-  publishing session and a mirror client able to push batches and fetch nodes.
-  The publisher reads back each node before it writes registry facts.
-  Keep signing material on the runner. The job checks the destination and
-  publisher before assembling packages. The optional
-  `CHRONOLOG_CORE_PRESETS` variable defaults to `web,python,systems`.
-
-These optional destinations run independently after OS promotion. Before advertising a release, check
-each job, verify the attestations and fetch the signed locks from the
-`signed-core-locks-<commit>` artifact. Retain them with the release beyond
-the workflow retention period. Test installing a preset from an empty
-CAS using a read-only mirror client. On a partial failure retry unchanged
-artifacts, preserving the original publisher and version.
