@@ -1,7 +1,8 @@
 //! Browser- & Workers-safe Chronolog-native Wasm OS helpers (ZERO `node:*` imports!).
 //!
 //! Use this entry point from browser pages, Web Workers, or Cloudflare Workers where
-//! `chronolog-shell.wasm` and `os-topic.mjs` source text are loaded via `fetch()` or bundled assets.
+//! `chronolog-shell.wasm` is loaded via `fetch()` or a bundled asset. The reducers are this package's own
+//! (`reducers.generated.mjs`), the same bytes here and on Node, loaded when an OS is made.
 
 import { observeOperation, submitOperation, operationError, refusalReason } from './operation.mjs'
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
@@ -217,8 +218,6 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
  * @typedef {object} InstallOsHostFromBytesOptions
  * @property {Uint8Array | null} [shellWasmBytes]
  * @property {CasRef | null} [shell]
- * @property {string} osTopicSource `os-topic.mjs`
- * @property {string | null} [accountsSource] `accounts.mjs`
  * @property {PackageRefs | null} [packages] mounted under `/pkg`, over the image's
  * @property {CasRef | null} [image]
  * @property {string} [exceptions]
@@ -240,27 +239,21 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
  * @param {InstallOsHostFromBytesOptions} options
  * @returns {Promise<InstalledOsHost>}
  */
-export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell = null, osTopicSource, accountsSource = null,
+export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell = null,
   packages = null, image = null, exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
   if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
     throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
   }
-  if (typeof accountsSource !== 'string' && typeof osTopicSource === 'string' && osTopicSource.includes('./accounts.mjs')) {
-    throw new Error('OS_ACCOUNTS_SOURCE_REQUIRED')
-  }
-  /** @type {Record<string, string>} */
-  const files = typeof accountsSource === 'string'
-    ? { 'index.mjs': osTopicSource, 'accounts.mjs': accountsSource }
-    : { 'index.mjs': osTopicSource }
   if ((shell === null) === (shellWasmBytes === null)) throw new Error('OS_SHELL_REQUIRED')
+  const { REDUCERS } = await import('./reducers.generated.mjs')
   const [{ hash: shellHash }, topicPkg, imports] = await Promise.all([
     shell === null ? putBlobOnce(cas, /** @type {Uint8Array} */ (shellWasmBytes)) : { hash: null },
     putPackageDag(cas, {
       name: 'chronolog-os/os-topic',
       version: '1.0.0',
       runtime: 'esm-quickjs',
-      files,
+      files: { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'] },
       exports: { '.': 'index.mjs' },
       builtins: ['chronolog:derive', 'chronolog:crypto'],
     }, 'public'),
@@ -443,16 +436,13 @@ export async function bindOsServicesFromBytes(app, options = /** @type {OsServic
 }
 
 /**
- * The mail ledger and the sudo vote, and the sources they are built from.
+ * The mail ledger and the sudo vote.
  * @typedef {object} OsServicesFromBytesOptions
  * @property {string} accountsTopic
  * @property {string | null} [mail] its topic; null for no mail
  * @property {string | null} [sudo] its topic; null for no sudo
  * @property {number} [minQuorum]
  * @property {string} [voters]
- * @property {string} servicesSource `os-services-topic.mjs`
- * @property {string} accountsSource
- * @property {string} stagedTopicSource
  */
 /** @typedef {OsServicesFromBytesOptions & { domain?: string, pendingAccounts?: boolean }} PrepareOsServiceBindingsFromBytesOptions */
 /**
@@ -464,7 +454,6 @@ export async function bindOsServicesFromBytes(app, options = /** @type {OsServic
  */
 export async function prepareOsServiceBindingsFromBytes(app, {
   accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
-  servicesSource, accountsSource, stagedTopicSource,
 } = /** @type {PrepareOsServiceBindingsFromBytesOptions} */ ({})) {
   checkSudoRules({ minQuorum, voters })
   const topics = /** @type {[string, string][]} */ ([['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null))
@@ -474,13 +463,13 @@ export async function prepareOsServiceBindingsFromBytes(app, {
         topic === accountsTopic || app.session.domainOfTopic(topic) !== domain || app.session.authority?.latest().registers.bindings.has(topic))) {
     throw new Error('OS_SERVICE_TOPICS_INVALID')
   }
-  const { module, imports } = await putOsServices(app, { servicesSource, accountsSource, stagedTopicSource })
+  const { module, imports } = await putOsServices(app)
   return topics.map(([exportName, topic]) =>
     ({ domain, topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) }))
 }
 
 /**
- * Bring a log's bound mail ledger and sudo vote to these sources and rules, keeping their state, so
+ * Bring a log's bound mail ledger and sudo vote to this package's reducers and these rules, keeping their state, so
  * a log bound before a fix gets it. A topic is bound again (needs `bind`) only when its module,
  * imports or config differ; a topic that is not bound is left alone. Returns the topics bound
  * again, and submits nothing when none differ.
@@ -488,11 +477,11 @@ export async function prepareOsServiceBindingsFromBytes(app, {
  * @param {OsServicesFromBytesOptions} options
  */
 export async function upgradeOsServicesFromBytes(app, {
-  accountsTopic, mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', servicesSource, accountsSource, stagedTopicSource,
+  accountsTopic, mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in',
 } = /** @type {OsServicesFromBytesOptions} */ ({})) {
   checkSudoRules({ minQuorum, voters })
   const bindings = app.session.authority?.latest().registers.bindings
-  const { module, imports } = await putOsServices(app, { servicesSource, accountsSource, stagedTopicSource })
+  const { module, imports } = await putOsServices(app)
   /** @type {string[]} */
   const upgraded = []
   for (const [exportName, topic] of /** @type {[string, string | null][]} */ ([['mail', mail], ['sudo', sudo]])) {
@@ -522,12 +511,13 @@ const osServiceConfig = (/** @type {string} */ exportName, /** @type {{ accounts
 const canonicalJson = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v)
 
-/** @param {Pick<OsBindApp, 'cas'>} app @param {Pick<OsServicesFromBytesOptions, 'servicesSource' | 'accountsSource' | 'stagedTopicSource'>} sources */
-async function putOsServices(app, { servicesSource, accountsSource, stagedTopicSource }) {
+/** @param {Pick<OsBindApp, 'cas'>} app */
+async function putOsServices(app) {
+  const { REDUCERS } = await import('./reducers.generated.mjs')
   const imports = await seedStandardModules(app.cas)
   const { ref: module } = await putPackageDag(app.cas, {
     name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
-    files: { 'index.mjs': servicesSource, 'accounts.mjs': accountsSource, 'staged-topic.mjs': stagedTopicSource },
+    files: { 'index.mjs': REDUCERS['os-services-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'], 'staged-topic.mjs': REDUCERS['staged-topic.mjs'] },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
   }, 'public')
   return { module, imports }
@@ -594,15 +584,12 @@ export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, 
  * @property {string | null} [sudoTopic]
  */
 /**
- * @typedef {CreateOsSettings & { shellWasmBytes: Uint8Array, osTopicSource: string, accountsSource?: string | null,
- *   packages?: PackageRefs | null }} CreateOsFromBytesOptions
+ * @typedef {CreateOsSettings & { shellWasmBytes: Uint8Array, packages?: PackageRefs | null }} CreateOsFromBytesOptions
  */
-/** Browser-safe `createOs` using pre-fetched `chronolog-shell.wasm` bytes and `os-topic.mjs` source. @param {OsBindApp} app @param {CreateOsFromBytesOptions} options */
+/** Browser-safe `createOs` using pre-fetched `chronolog-shell.wasm` bytes. @param {OsBindApp} app @param {CreateOsFromBytesOptions} options */
 export async function createOsFromBytes(app, {
   name,
   shellWasmBytes,
-  osTopicSource,
-  accountsSource = null,
   domain = 'os',
   drive = 'vfs',
   owners = null,
@@ -616,14 +603,14 @@ export async function createOsFromBytes(app, {
 } = /** @type {CreateOsFromBytesOptions} */ ({})) {
   const topic = osTopic(name)
   const host = await installOsHostFromBytes(app.cas, {
-    shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes,
+    shellWasmBytes, packages, exceptions, maxFuel, maxMemoryBytes,
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
     config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
 }
 
 /**
- * @typedef {CreateOsSettings & { image: CasRef, osTopicSource: string, accountsSource?: string | null,
+ * @typedef {CreateOsSettings & { image: CasRef,
  *   jobs?: Record<string, CasRef | JobSpec | null>, procs?: string, imageDigest?: string | null, alsoBind?: AlsoBind | null }} CreateOsFromImageOptions
  *   a null in `jobs` drops the image's job
  */
@@ -641,8 +628,6 @@ export async function createOsFromBytes(app, {
 export async function createOsFromImage(app, {
   name,
   image,
-  osTopicSource,
-  accountsSource = null,
   domain = 'os',
   drive = 'vfs',
   owners = null,
@@ -658,8 +643,7 @@ export async function createOsFromImage(app, {
   alsoBind = null,
 } = /** @type {CreateOsFromImageOptions} */ ({})) {
   const topic = osTopic(name)
-  const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), osTopicSource, accountsSource,
-    exceptions, maxFuel, maxMemoryBytes })
+  const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), exceptions, maxFuel, maxMemoryBytes })
   const allJobs = /** @type {JobMap} */ (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, alsoBind,
@@ -671,7 +655,7 @@ export const fetchNodeAlone = (/** @type {{ session: Pick<OsBindApp['session'], 
 
 /** @typedef {(hash: string) => Promise<unknown>} FetchNode brings one node into the store */
 /**
- * @typedef {Pick<InstallOsHostFromBytesOptions, 'osTopicSource' | 'accountsSource' | 'exceptions' | 'maxFuel' | 'maxMemoryBytes'> &
+ * @typedef {Pick<InstallOsHostFromBytesOptions, 'exceptions' | 'maxFuel' | 'maxMemoryBytes'> &
  *   { image: CasRef, fetchNode?: FetchNode | null }} InstallOsHostFromImageOptions
  */
 /**
@@ -681,12 +665,10 @@ export const fetchNodeAlone = (/** @type {{ session: Pick<OsBindApp['session'], 
  * @param {InstallOsHostFromImageOptions} options
  * @returns {Promise<InstalledOsHost & { jobs: JobMap, osImage: CasRef }>}
  */
-export async function installOsHostFromImage(cas, { image, fetchNode = null, osTopicSource, accountsSource = null, exceptions,
-  maxFuel, maxMemoryBytes }) {
+export async function installOsHostFromImage(cas, { image, fetchNode = null, exceptions, maxFuel, maxMemoryBytes }) {
   const root = await readOsImageRoot(cas, image, { fetchNode })
   if (exceptions !== undefined && exceptions !== root.exceptions) throw new Error('OS_IMAGE_EXCEPTIONS_MISMATCH')
-  const host = await installOsHostFromBytes(cas, { shell: root.shell, image: root.image, osTopicSource, accountsSource,
-    exceptions: root.exceptions ?? undefined, maxFuel, maxMemoryBytes })
+  const host = await installOsHostFromBytes(cas, { shell: root.shell, image: root.image, exceptions: root.exceptions ?? undefined, maxFuel, maxMemoryBytes })
   return { ...host, jobs: root.jobs, osImage: image }
 }
 
