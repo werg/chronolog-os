@@ -8,7 +8,7 @@
 // Every subsequent launch O(1) copy-on-write forks that template in one atomic fact
 // (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
 
-import { observeOperation, queryOptionalTopic, refusalReason, writeAndWatch } from './operation.mjs'
+import { observeOperation, queryOptionalTopic, writeAndWatch } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 export const TEMPLATE_PREFIX = 'tpl-'
@@ -44,7 +44,7 @@ export const TEMPLATE_PERMISSIONS = Object.freeze({
 
 const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-([0-9a-f]{64})$/u
-/** @import { CasRef, CommandUpdate, JobMap, JobSpec, LogSession, OsApp, OsConfig, PackageRefs, PermissionRule, ProcPermissions, ProcRecord, ProcTreeState, ProcView, TopicReader, Tty } from './shapes.mjs' */
+/** @import { CasRef, CommandUpdate, JobMap, JobSpec, LogSession, OsApp, OsConfig, PackageRefs, ProcPermissions, ProcRecord, ProcTreeState, ProcView, TopicReader, Tty } from './shapes.mjs' */
 /** @typedef {(proc: ProcView) => boolean} ReadyCheck whether a waiting program finished starting */
 /** @typedef {{ argv?: readonly string[], env?: Readonly<Record<string, string>>, cwd?: string }} LaunchProfile */
 /** @typedef {boolean | 'auto' | 'always' | 'never'} TemplatePolicy */
