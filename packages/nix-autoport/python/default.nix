@@ -6,6 +6,8 @@
 #   python.cpython          CPython 3.13 from nixpkgs' source, no extension modules (cpython.nix)
 #   python.libffi           libffi's call API for wasm32-wasip1, for _ctypes (libffi.nix);
 #   python.libffiTests      its checks, tests/fixtures/ffi-test
+#   python.sqlite3          `_sqlite3` as a side module of the dynamic interpreter (sqlite3.nix),
+#                           which image.dynamic holds in lib-dynload
 #   python.ext.<attr>       `python-extension`: python313Packages.<attr> built by its own backend into
 #                           extension objects and a pure-Python tree (ext.nix, collect.mjs)
 #   python.image.<name>     `python-image`: the interpreter linked with a set of extensions, and its
@@ -39,6 +41,7 @@ let
     build meson-python cython setuptools setuptools-scm wheel packaging pyproject-metadata
     pybind11 cppy versioneer numpy
   ]);
+  sqlite3 = import ./sqlite3.nix { inherit native tools cpython; };
   mkExt = import ./ext.nix { inherit native cpython tools buildPython; };
   choices = import ./python-overrides.nix { inherit native tools buildPython; ext = exts; };
   extFor = attr: deps: mkExt { inherit attr deps; choices = choices.${attr} or { }; };
@@ -111,9 +114,10 @@ let
         ${lib.optionalString (entry != null) "--entry ${entry}"} \
         ${lib.concatMapStringsSep " " (f: "--ldflag ${lib.escapeShellArg f}") ldflags} \
         ${lib.optionalString optimize "--optimize"} ${lib.optionalString dynamic "--dynamic"} --provenance ${provenance}
+      ${lib.optionalString dynamic "install -Dm444 -t $out/lib/python3.13/lib-dynload ${sqlite3}/lib/python3.13/lib-dynload/*.so"}
     '';
 in {
-  inherit sdk cpython buildPython mkImage wheelhouse;
+  inherit sdk cpython buildPython mkImage wheelhouse sqlite3;
   inherit (tools) toolchain sideToolchain zlib posix;
   openblas = openblas.library;
   libffi = libffi.library;

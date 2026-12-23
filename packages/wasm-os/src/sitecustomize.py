@@ -4,6 +4,11 @@ tools expect, and pip's network. Kept small, since every Python process runs it.
 import os
 import sys
 
+# Started by name, as the shell starts `python3`, getpath finds no file of that name: say where the
+# interpreter is, so that `subprocess` can start it again.
+if not sys.executable.endswith('python3.wasm') and sys.prefix == '/pkg/python3':
+    sys.executable = sys._base_executable = '/pkg/python3/bin/python3.wasm'
+
 # WASI has no users. Tools such as pip's platformdirs import getuid at module level; answer
 # with the account's uid, which the OS puts in UID (65534, nobody, without one).
 if not hasattr(os, 'getuid'):
@@ -34,38 +39,20 @@ def _mounted_libraries():
 
 _mounted_libraries()
 
-class _PipHook:
-    """When pip loads, chronolog_pip configures and adapts it (HTTP through /dev/chronolog)."""
+class _Hook:
+    """What chronolog_adapt changes as it loads."""
     names = frozenset(('pip', 'pip._internal.cli.index_command', 'pip._internal.commands.install',
                        'pip._internal.index.collector', 'pip._internal.index.package_finder',
                        'pip._internal.models.search_scope', 'pip._internal.network.session',
-                       'pip._internal.operations.install.wheel'))
+                       'pip._internal.operations.install.wheel', 'asyncio.base_events', 'asyncio.selector_events', 'asyncio.unix_events',
+                       'subprocess', 'shutil'))
 
     @classmethod
     def find_spec(cls, name, path=None, target=None):
         if name not in cls.names:
             return None
-        from importlib.machinery import PathFinder
-        spec = PathFinder.find_spec(name, path)
-        if spec is not None and spec.loader is not None:
-            spec.loader = _Patched(spec.loader, name)
-        return spec
+        import chronolog_adapt
+        return chronolog_adapt.find_spec(name, path, target)
 
 
-class _Patched:
-    def __init__(self, loader, name):
-        self._loader, self._name = loader, name
-
-    def __getattr__(self, attr):
-        return getattr(self._loader, attr)
-
-    def create_module(self, spec):
-        return self._loader.create_module(spec)
-
-    def exec_module(self, module):
-        self._loader.exec_module(module)
-        import chronolog_pip
-        chronolog_pip.patch(self._name, module)
-
-
-sys.meta_path.insert(0, _PipHook)
+sys.meta_path.insert(0, _Hook)
