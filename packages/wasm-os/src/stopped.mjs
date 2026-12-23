@@ -74,7 +74,9 @@ function asked({ topic = '', command = '', input }) {
   return plain([command, typeof path === 'string' ? path : `on ${topic}`].join(' '))
 }
 
-const minute = (/** @type {number} */ ms) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+/** @typedef {(ms: number) => string} When says a time in a sentence: `on 2026-12-23 04:41 UTC`, or `today at 5:41` for somebody there */
+/** @type {When} */
+const exactly = ms => `on ${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 const sentence = (/** @type {readonly string[]} */ names) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`
 
 /** @param {OsApp} app @param {Interruption} stop @returns {StoppedCommand} */
@@ -95,18 +97,34 @@ function describe(app, { domain, factId, message }) {
   // A keyring stands for an account's devices and takes nothing back itself
   const by = (app.members?.() ?? []).filter(m => m.keyringScope === undefined && mayTakeBack(app, m.principalHex))
     .map(({ principalHex }) => ({ principalHex, name: nameOf(app, principalHex) }))
-  const command = what === null ? 'a command' : `the command “${what}”`
-  const from = [author && (author.you ? 'you sent' : `${author.name} sent`), atMs !== null && `${author ? 'on' : 'sent on'} ${minute(atMs)}`].filter(Boolean).join(' ')
   const names = [...new Set(by.map(person => person.name))]
   const who = allowed ? 'You can take this one command back, which frees the page for everyone and cannot be undone.'
     : names.length ? `${sentence(names.length > NAMES ? [...names.slice(0, NAMES), 'another moderator'] : names)} can take this one command back, which frees the page for everyone.`
       : 'Someone who may moderate this page can take this one command back, which frees the page for everyone.'
-  return {
-    ...base,
-    title: `This page stopped at ${command}${from ? `, which ${author ? '' : 'was '}${from}` : ''}: this device cannot finish it. Changes after it wait.`,
+  return withTime({
+    ...base, title: '',
     next: `It is tried again with every sync, and an update of the page may fix it. ${who}`,
     factId, what, topics: [...new Set(commands.flatMap(part => part.topic ?? []))], author, atMs,
-    takeBack: { allowed, by, confirm: `Take back ${command}${from ? `, which ${author ? '' : 'was '}${from}` : ''}? It is dropped for everyone, as if it had never been sent, and this cannot be undone. The changes that wait behind it then go on.` },
+    takeBack: { allowed, by, confirm: '' },
+  }, exactly)
+}
+
+/**
+ * The stop in words that say its time as `when` does: a person reads their own clock, and without
+ * this it is an exact time with its zone.
+ * @param {StoppedCommand} stop
+ * @param {When} when
+ * @returns {StoppedCommand}
+ */
+export function withTime(stop, when) {
+  const { factId, what, author, atMs, takeBack } = stop
+  if (factId === null) return stop
+  const sent = [author && (author.you ? 'you sent' : `${author.name} sent`), atMs !== null && `${author ? '' : 'sent '}${when(atMs)}`].filter(Boolean).join(' ')
+  const command = `${what === null ? 'a command' : `the command “${what}”`}${sent ? `, which ${author ? '' : 'was '}${sent}` : ''}`
+  return {
+    ...stop,
+    title: `This page stopped at ${command}: this device cannot finish it. Changes after it wait.`,
+    takeBack: { ...takeBack, confirm: `Take back ${command}? It is dropped for everyone, as if it had never been sent, and this cannot be undone. The changes that wait behind it then go on.` },
   }
 }
 
