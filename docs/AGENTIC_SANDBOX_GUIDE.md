@@ -100,8 +100,10 @@ Python and npm packages for one project install with `pip` and `npm`.
 
 `pkg add nix`, or `chronolog env add nix`, adds a `nix` command that evaluates
 Nix expressions, flakes on the drive and nixpkgs, and runs the catalogue's
-packages: `nix eval nixpkgs#hello.drvPath`, `nix run nixpkgs#figlet -- hi`. It
-builds nothing. See [Nix in the sandbox](NIX_DERIVATION_ARCHITECTURE.md#nix-in-the-sandbox).
+packages: `nix eval nixpkgs#hello.drvPath`, `nix run nixpkgs#figlet -- hi`. With it,
+`pkg build ed` builds a package from its recipe inside the OS; so does
+`pkg build` with a source directory or the address of a tarball. See
+[Building a package](NIX_DERIVATION_ARCHITECTURE.md#building-a-package) and [Nix in the sandbox](NIX_DERIVATION_ARCHITECTURE.md#nix-in-the-sandbox).
 
 ## Choose a test image
 
@@ -391,13 +393,28 @@ fuel to start. For just the standard library use `"python3": "image:python3"`
 alone under `packages`.
 
 The optional `--precompile` needs CPython 3.13 on the build host. An OS
-gives a run up to 100 billion fuel and 1 GiB of memory by default. Each
+gives a member's run up to 1,000 billion fuel by default, a visitor's 100
+billion, and either 1 GiB of memory. Who a run belongs to is in its
+signature, so every device applies the same limit. A number set for the OS
+(`createOs`, or `maxFuel` in its policy) applies to everybody instead, and a
+command may ask for less. Each
 program runs within its package's own limits (`tool.limits`): the image's
-CPython 32 billion fuel and 512 MiB, the C compiler 20 billion and
-256 MiB, and the shell and the other image commands 64 MiB. An operator can
-lower the OS's caps when creating a dedicated OS with
+CPython 32 billion fuel and 512 MiB, the C compiler 200 billion and
+256 MiB, the shell and the other image commands 64 MiB, and those of them that
+start no other program 100 billion. An operator can
+set the OS's caps when creating a dedicated OS with
 `createOs(app, { name: 'python', maxFuel: 18_000_000_000 })`. A manifest
-may further lower them. Review resource limits per workload.
+may further lower them. No device can stop a run it takes from the log, so
+on a page that lets others run programs the limit is what each of their
+commands may cost every device that executes it instead of accepting its
+signed result. In Node on a busy 16-core machine each billion takes
+0.2 to 2 seconds. A run that asks topics hundreds of questions repeats its
+work, up to 5 times its limit plus 100 billion in all (Chronolog's
+docs/WASI_PROCESSES.md, "What a run refuses"). By default that is up to 20
+minutes for a visitor's worst command, and 17 minutes to 3 hours for a
+member's; an honest `./configure && make` of GNU hello is 84 billion, 140
+seconds. Set a lower
+number on a page whose members you do not trust with that. Review resource limits per workload.
 
 ```sh
 node --test tests/cpython.test.mjs

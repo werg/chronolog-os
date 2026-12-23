@@ -19,7 +19,7 @@ globalThis.__osTopicStubs = {
   sha256: text => createHash('sha256').update(text).digest('hex'),
 }
 const stubbed = readFileSync(resolve(src, 'os-topic.mjs'), 'utf8')
-  .replace("import { derive } from 'chronolog:derive'", 'const { derive } = globalThis.__osTopicStubs')
+  .replace("import { derive } from 'chronolog:derive'", 'const derive = (...args) => globalThis.__osTopicStubs.derive(...args)')
   .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__osTopicStubs')
   .replace("import { get as prollyGet } from 'chronolog:prolly'", '')
   .replaceAll("from './accounts.mjs'", `from '${pathToFileURL(resolve(src, 'accounts.mjs')).href}'`)
@@ -65,4 +65,26 @@ test('job descriptors are opt-in and follow installed package overrides', () => 
   const request = { query: 'jobs', includeDescriptors: true }
   assert.deepEqual(os.query(state, request, binding), [{ name: 'python3', descriptor: override }])
   assert.deepEqual(os.query({ ...state, packages: {} }, request, binding), [{ name: 'python3', descriptor }])
+})
+
+test('a run\'s fuel goes by who signed it, unless the page or its policy names a number', () => {
+  let asked = null
+  const member = {}, signedIn = { guest: { account: 'visitor' } }, anonymous = { guest: { account: null } }
+  const fuelOf = (/** @type {object} */ who, { maxFuel = 0, config: own = 0, policy = 0 } = {}) => {
+    globalThis.__osTopicStubs.derive = request => { asked = request.inputs.maxFuel; return { output: { rejected: 'wasi:fuel_exhausted' }, reads: null } }
+    const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, intent: 'run', ...who,
+      payload: { command: { cmd: 'make' }, ...(maxFuel ? { maxFuel } : {}) }, updates: [], updateIndex: 0 }
+    os.reduce({ ...osTopicState(), ...(policy ? { policy: { maxFuel: policy } } : {}) }, tx, { ...ctx, config: osTopicConfig('cas:sha256-' + '1'.repeat(64), own ? { maxFuel: own } : {}) })
+    return asked
+  }
+  assert.equal(fuelOf(member), 1e12)
+  assert.equal(fuelOf(signedIn), 1e11)
+  assert.equal(fuelOf(anonymous), 1e11)
+  // A command may ask for less, and nobody for more than their run may have
+  assert.equal(fuelOf(member, { maxFuel: 5e9 }), 5e9)
+  assert.equal(fuelOf(anonymous, { maxFuel: 5e11 }), 1e11)
+  // The page's number holds for everybody, and its policy's over that
+  assert.equal(fuelOf(anonymous, { config: 4e11, maxFuel: 5e11 }), 4e11)
+  assert.equal(fuelOf(member, { config: 4e11 }), 4e11)
+  assert.equal(fuelOf(member, { config: 4e11, policy: 2e11 }), 2e11)
 })

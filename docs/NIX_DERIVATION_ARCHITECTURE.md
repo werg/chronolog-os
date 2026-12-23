@@ -62,7 +62,7 @@ cargo fetch                         # vendors all [dependencies] from /shared/Ca
 
 ## Nix in the sandbox
 
-`pkg add nix` in the terminal, or `chronolog env add nix`, gives an OS a `nix` command. It evaluates expressions, flakes on the drive and nixpkgs, as a metered run like any other, and gives the same derivations as Nix. It downloads and builds nothing itself. The packages [converted in advance](#the-catalogue) it runs and installs.
+`pkg add nix` in the terminal, or `chronolog env add nix`, gives an OS a `nix` command. It evaluates expressions, flakes on the drive and nixpkgs, as a metered run like any other, and gives the same derivations as Nix. It downloads and builds nothing itself; [`pkg build`](#building-a-package) does. The packages [converted in advance](#the-catalogue) it runs and installs.
 
 ```sh
 nix eval --expr '1 + 2'
@@ -86,7 +86,7 @@ nix profile install nixpkgs#par                            # the same as pkg add
 
 **Answers are kept** in `/mnt/.chronolog/nix/eval`, for everyone on the drive. An entry is named by the evaluator, the source trees, the system and the arguments, and lists what the evaluation asked the drive, with a digest of each answer. It is used only while all of those digests still match. It is as trustworthy as any other file there: someone who can write the drive can write an entry. `--no-eval-cache` evaluates again.
 
-**Limits.** The program has 1 GiB of memory and 100 billion fuel, as much as an OS gives a run by default. Measured in Node on a new device, which also fetches the program and the parts of nixpkgs it reads. The machine was busy (load 35 on 16 cores), so the times are high:
+**Limits.** The program has 1 GiB of memory and the fuel of its run: by default 1,000 billion for a member and 100 billion for a visitor, enough for firefox. Measured in Node on a new device, which also fetches the program and the parts of nixpkgs it reads. The machine was busy (load 35 on 16 cores), so the times are high:
 
 | | Fuel | Memory | Fetched | Time |
 | --- | --- | --- | --- | --- |
@@ -114,9 +114,35 @@ It does not import from a derivation (that would need a build in the middle of e
 
 A derivation with a fixed output (`outputHash`) is a download; the builder may fetch it any way it likes and check the hash. The derivations are those of the chosen system, `x86_64-linux` unless `--system` says otherwise, so their builders are Linux programs. A builder in the sandbox can only run those it has converted ones for.
 
+### Building a package
+
+`pkg build` turns a recipe into installed commands with the programs of the OS alone. It needs the package `nix`.
+
+```sh
+pkg build ed                                     # an attribute of nixpkgs
+pkg build ./my-program                           # a directory with a default.nix, or one that configure and make build
+pkg build https://example.org/a-1.0.tar.gz       # such a source as a tarball; #sha256=<hex> says which bytes are meant
+```
+
+The terminal files a request in `/mnt/.chronolog/builds`. The page it was typed in builds the package, if it runs [`servePackageBuilds`](../packages/wasm-os/src/pkg-build.mjs) as it runs the gateway of `chronolog fetch`, writes `result.json` and `log.txt` beside the request, and files the `sudo` request that installs the commands. From code, `buildPackage(app, source, { approve })` builds and installs, and `createPackageBuilder` keeps what builds have in common between them.
+
+- **Where it runs.** In a private fork of the OS on the device that asked. Nobody else runs the build; the log gets the finished package. The build runs in a worker, so the page stays usable, and closing the page stops it. A phone refuses at once, since a build may take 2 GB of memory; any other device tries.
+- **What runs.** The derivations of [the plan](#the-plan) as Nix writes them, nixpkgs' `stdenv` included, by the guest program `pkg-build` (`packages/wasm-os/crates/chronolog-pkg-build`). Each has its environment, structured attributes and checks (`doCheck`, `doInstallCheck`).
+- **Downloads.** The person is asked about each origin, as for `chronolog fetch`. A fixed output comes from `cache.nixos.org` by its store path when that has it, else from the addresses its derivation tries. Either way it must have the hash the recipe names, so nobody need trust the origin. A download is at most 8 MiB.
+- **What is installed.** The WebAssembly programs in `bin` and the data in `share`, without documentation. Each program is first started with `--version`, and one that does not run ends the build. Scripts are left out; `result.json` names them.
+- **A build is also a claim.** `chronolog-build/nix/v1` names it by its derivation, the OS image and the installed packages that took the place of a tool. The device claims its result when it attests, and a result that trusted signers claimed alike is taken without building.
+
+Three things differ from a build by Nix on Linux:
+
+- The tools a build starts with (bash, coreutils, the compiler, make and so on) are not built. Their store paths are directories of links to the OS's own commands, so a package comes out as WebAssembly, and its bytes are not those Nix would make.
+- `NIX_BUILD_CORES` is 1.
+- `noAuditTmpdir` is set. That check looks in ELF files for the build directory by way of named pipes, and the sandbox has neither.
+
+A recipe that needs a tool the OS lacks is refused before anything runs, with the name of the tool and what needs it. Perl (and so Autoconf and Automake), pkg-config, CMake, Rust and Go are such tools.
+
 ## Packages from nixpkgs
 
-Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command, target `wasi`), for `wasm32-wasip1` linked against the POSIX layer in `packages/wasi-posix` (target `wasi-posix`), or as a static `riscv64-linux-musl` executable for a reducer machine (target `rv64`). There is no hand-written recipe per package. Conversion runs builders, so it needs Nix on a developer machine or in CI. A page [evaluates Nix](#nix-in-the-sandbox) but does not build; it installs packages converted in advance, from the [catalogue](#the-catalogue) or a registry log.
+Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command, target `wasi`), for `wasm32-wasip1` linked against the POSIX layer in `packages/wasi-posix` (target `wasi-posix`), or as a static `riscv64-linux-musl` executable for a reducer machine (target `rv64`). There is no hand-written recipe per package. Conversion runs builders, so it needs Nix on a developer machine or in CI. A page [builds some packages itself](#building-a-package) and installs those converted in advance, from the [catalogue](#the-catalogue) or a registry log.
 
 To use a package, see [Set up the environment](AGENTIC_SANDBOX_GUIDE.md#set-up-the-environment). The commands below are for converting.
 

@@ -1,0 +1,9 @@
+# The sandbox's compiler, in the place of nixpkgs' compiler wrapper: what a build finds in its environment.
+[[ -z ${strictDeps-} ]] || (( "$hostOffset" < 0 )) || return 0
+chronologCcVars() {
+  [ ! -d "$1/include" ] || export NIX_CFLAGS_COMPILE+=" -isystem $1/include"
+  [ ! -d "$1/lib" ] || export NIX_LDFLAGS+=" -L$1/lib"
+}
+addEnvHooks "$targetOffset" chronologCcVars
+export CC=cc CXX=c++ LD=ld AR=ar NM=nm RANLIB=ranlib STRIP=strip OBJCOPY=objcopy OBJDUMP=objdump READELF=readelf SIZE=size
+export CONFIG_SITE="${BASH_SOURCE[0]%/*}/config.site"

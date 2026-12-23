@@ -5,6 +5,7 @@
 //! Run speculative commands, inspect the exact diff against the parent computer, then either
 //! `publish()` atomically or `discard()` with zero side effects.
 
+import { ContentAddressedStore, MemoryBytesStore, readBlobDag } from '@chronolog/peer-session/kernel'
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToUtf8, runOnOs } from './os-browser.mjs'
 import { queryOptionalTopic } from './operation.mjs'
@@ -18,6 +19,29 @@ import { diffMachines } from './timeline.mjs'
  * @typedef {{ kind: 'dir', mode: number } | { kind: string, size: number, contentRef: string | null, version: number }} VfsInfo
  */
 /** @typedef {Partial<Omit<VfsEntry, 'kind'>> & { kind?: string, contentRef?: string | null, name?: string }} ListedEntry an entry as `tree`, `readdir` or `stat` gives it */
+
+/**
+ * Reads what is stored on a branch: also the files and the output of its own runs, which stay in the
+ * branch's store until it is published.
+ * @param {Pick<Awaited<ReturnType<Session['branch']>>, 'exportCas'>} branch
+ * @returns {Pick<Session['content'], 'get'>}
+ */
+const branchContent = branch => ({
+  async get(target) {
+    const hash = (typeof target === 'string' ? target : 'hash' in target ? target.hash : target.id).replace(/^cas:sha256-/u, '')
+    let nodes
+    try {
+      nodes = await branch.exportCas?.([hash], { maxNodes: 65_536, maxBytes: 256 * 1024 * 1024, allowPrivate: true })
+    } catch (error) {
+      if (/** @type {Error} */ (error).message.startsWith('BRANCH_EXPORT_MISSING')) return null
+      throw error
+    }
+    if (!nodes?.[0]) return null
+    const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+    await cas.putManyVerified(nodes)
+    return readBlobDag(cas, hash, nodes[0].partition)
+  },
+})
 
 /** @returns {VfsInfo} */
 const vfsInfo = (/** @type {ListedEntry} */ st) => st.kind === 'dir'
@@ -117,7 +141,8 @@ export async function forkComputer(app, {
     throw Object.assign(new Error('This version of Chronolog cannot fork the machine at an earlier moment.'), { code: 'TIME_TRAVEL_UNAVAILABLE' })
   }
   // A fork of the past never follows the present: it starts where that moment was
-  const branch = await app.branch(at === null ? { domain, shared, follow } : { domain, shared, follow: false, at })
+  const opened = await app.branch(at === null ? { domain, shared, follow } : { domain, shared, follow: false, at })
+  const branch = Object.assign(opened, { content: opened.exportCas ? branchContent(opened) : app.content })
   return {
     branch,
     domain,
@@ -142,7 +167,7 @@ export async function forkComputer(app, {
 
     /** Read a UTF-8 file from the forked computer's VFS. */
     async readFile(/** @type {string} */ path) {
-      const res = await readDriveRange(app, (topic, input) => branch.query(topic, input), drive, { path, encoding: 'utf8' })
+      const res = await readDriveRange(branch, (topic, input) => branch.query(topic, input), drive, { path, encoding: 'utf8' })
       if (res === null || res === undefined) return null
       if (typeof res === 'string') return res
       if (typeof res.text === 'string') return res.text

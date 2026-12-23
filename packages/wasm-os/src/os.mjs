@@ -215,7 +215,7 @@ function installedClangIndex(dir) {
 const inflateWheelMember = (/** @type {Uint8Array} */ raw, /** @type {number} */ size) => inflateRawSync(raw, { maxOutputLength: Math.max(1, size) })
 
 const DEFAULT_CODING_STARTERS = Object.freeze([
-  'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools',
+  'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools', 'pkg-build',
 ])
 
 /** @param {Uint8Array} zipBytes */

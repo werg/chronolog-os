@@ -5,7 +5,7 @@
  "wasiSdk": "34.0",
  "dir": "clang",
  "limits": {
-  "maxFuel": 20000000000,
+  "maxFuel": 200000000000,
   "maxMemoryBytes": 268435456
  },
  "files": {
