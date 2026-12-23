@@ -37,6 +37,10 @@ enum Remote {
 
 impl Remote {
     fn open(io: &Io, base: &str, url: &str) -> Result<Remote, Fail> {
+        // An unset variable in quotes names nothing, not the folder or a topic
+        if url.is_empty() {
+            return Err(Fail::fatal("The empty string is not a valid path"));
+        }
         if let Some(path) = local_path(base, url) {
             return Ok(Remote::Local(Box::new(Repo::open(&path, io.ctx.clone())?)));
         }

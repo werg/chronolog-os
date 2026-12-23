@@ -741,7 +741,7 @@ bisect found first bad commit
 fn a_local_clone_pushes_and_pulls() {
     let script = r##"git init -q -b main; printf 'a\n' > a; git add a; git commit -qm one
 cd .. && git clone -q w cl && cd cl && git log --format=%s -1 && git remote && git branch -a && git status && printf 'x\n' > n && git add n && git commit -qm n && git status && git status -sb && git push -q origin HEAD:refs/heads/from-clone; echo $?
-cd ../w; git log --format=%s -1 from-clone; printf 'b\n' > b; git add b; git commit -qm two; cd ../cl; git push -q origin main 2>/dev/null; echo "rejected=$?"; git pull -q --no-rebase; git log --format='%p' -1 | wc -w; git log --format='%s' HEAD^2; ls; git push -q origin main 2>/dev/null; echo $?
+cd ../w; git log --format=%s -1 from-clone; printf 'b\n' > b; git add b; git commit -qm two; cd ../cl; git push -q origin main 2>/dev/null; echo "rejected=$?"; git pull -q --no-rebase; git clone -q "" none 2>/dev/null; echo $?; git add "" 2>/dev/null; echo $?; ls; git log --format='%p' -1 | wc -w; git log --format='%s' HEAD^2; ls; git push -q origin main 2>/dev/null; echo $?
 "##;
     let ran = session("a_local_clone_pushes_and_pulls", script);
     assert_eq!(ran.out, r##"one
@@ -762,6 +762,11 @@ nothing to commit, working tree clean
 0
 n
 rejected=1
+128
+128
+a
+b
+n
 2
 two
 one

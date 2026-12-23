@@ -503,7 +503,7 @@ fn show_log(io: &mut Io, repo: &Repo, o: &Opts, mut w: Walk) -> Res {
         let mut tail = Vec::new();
         if format.any() { format.write(changes, &mut tail); }
         if !tail.is_empty() {
-            let blank = pretty.name != "oneline" && !text.is_empty() && !(format.patch && format.stat && false);
+            let blank = pretty.name != "oneline" && !text.is_empty();
             if !text.is_empty() { text.push('\n'); }
             if blank { text.push('\n'); }
             text.push_str(String::from_utf8_lossy(&tail).trim_end_matches('\n'));
@@ -522,7 +522,7 @@ fn show_log(io: &mut Io, repo: &Repo, o: &Opts, mut w: Walk) -> Res {
         match &mut graph {
             None => {
                 io.out.extend_from_slice(text.as_bytes());
-                if !separator && !(text.is_empty() && pretty.name == "tformat" && format.any()) { io.out.push(b'\n'); }
+                if !separator && (!text.is_empty() || pretty.name != "tformat" || !format.any()) { io.out.push(b'\n'); }
             }
             Some(g) => {
                 let mut lines = text.split('\n');
@@ -1117,7 +1117,7 @@ pub fn grep(io: &mut Io, args: &[String]) -> Res {
         revs.push((args.remove(0), sha));
     }
     let words: Vec<String> = args.into_iter().chain(o.paths.clone()).collect();
-    let paths = if words.is_empty() { repo.paths(&[repo.ctx.cwd.clone()])? } else { repo.paths(&words)? };
+    let paths = if words.is_empty() { repo.paths(std::slice::from_ref(&repo.ctx.cwd))? } else { repo.paths(&words)? };
     let mut found = false;
     let search = |io: &mut Io, label: &str, data: &[u8], found: &mut bool| {
         let binary = diff::is_binary(data);
