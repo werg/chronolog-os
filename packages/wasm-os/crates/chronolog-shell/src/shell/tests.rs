@@ -457,3 +457,82 @@ fn sh_refuses_what_it_cannot_run() {
         assert_eq!(run_both(command, "echo from stdin"), (code, String::new(), says.into()), "{command}");
     }
 }
+
+/// Each script's output is what bash and dash print.
+fn table(cases: &[(&str, &str)]) {
+    for (script, expected) in cases {
+        let (_, out, err) = run_both(script, "");
+        assert_eq!(out, *expected, "{script}\n{err}");
+    }
+}
+
+#[test]
+fn unquoted_expansions_are_split_and_quoted_ones_are_not() {
+    table(&[
+        ("x='a  b'; printf '<%s>' $x \"$x\"", "<a><b><a  b>"),
+        ("printf '<%s>' $none \"$none\" ''", "<><>"),
+        ("e=; set -- $e $none; echo $#", "0\n"),
+        ("for i in $(printf 'one\\ntwo three\\n'); do echo \"[$i]\"; done", "[one]\n[two]\n[three]\n"),
+        ("set -- 'a b' ''; for i in \"$@\"; do printf '<%s>' \"$i\"; done; for i in $@; do printf '[%s]' \"$i\"; done", "<a b><>[a][b]"),
+        ("set -- 1 2 3; printf '<%s>' \"a$@b\" \"$*\"; IFS=,; printf '<%s>' \"$*\"", "<a1><2><3b><1 2 3><1,2,3>"),
+        ("set --; set -- \"$@\"; echo $#; set -- \"x$@\"; echo $#", "0\n1\n"),
+        ("IFS=:; x='a::b: c'; printf '<%s>' $x", "<a><><b>< c>"),
+        ("IFS=' :'; x=' a : b '; printf '<%s>' $x", "<a><b>"),
+        ("x='a b'; y=$x; case $x in 'a b') echo \"$y\";; esac", "a b\n"),
+        ("f=/a/b.tar.gz; echo ${f##*/} ${f%.*} ${f%%.*} ${#f} ${none:-x y} \"${none:-x  y}\"", "b.tar.gz /a/b.tar /a/b 11 x y x  y\n"),
+        ("p='*.'; f=a.b; echo ${f#$p} ${f#\"$p\"}", "b a.b\n"),
+    ]);
+    // What expansion refuses ends the script
+    assert_eq!(run_both("set -u; echo \"${x:-d}\"; echo $x; echo no", "").1, "d\n");
+    let (code, out, err) = run_both("echo ${x:?is gone}; echo no", "");
+    assert!(code != 0 && out.is_empty() && err.contains("x: is gone"), "{code} {out} {err}");
+    let (code, out, err) = run_both("echo $((1 / 0)); echo no", "");
+    assert!(code != 0 && out.is_empty() && err.contains("division by 0"), "{code} {out} {err}");
+}
+
+#[test]
+fn break_and_continue_leave_as_many_loops_as_they_say() {
+    table(&[
+        ("for i in 1 2 3 4; do [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done", "1\n3\n"),
+        ("for i in 1 2; do for j in a b; do [ $j = b ] && continue 2; echo $i$j; done; echo no; done", "1a\n2a\n"),
+        ("for i in 1 2; do while :; do until false; do break 3; done; echo no; done; echo no; done; echo out", "out\n"),
+        ("i=0; until [ $i -ge 3 ]; do i=$((i+1)); done; echo $i", "3\n"),
+        ("i=0; while [ $i -lt 10500 ]; do i=$((i+1)); done; echo $i", "10500\n"),
+        // More levels than there are leaves them all; a loop of a function's caller is not its own
+        ("for i in 1 2; do break 9; done; echo $i", "1\n"),
+        ("f() { break; echo after; }; for i in 1 2; do f; done", "after\nafter\n"),
+        ("for i in 1 2; do (break); echo $i; done", "1\n2\n"),
+    ]);
+    let (code, out, err) = run_both("for i in 1 2; do break 0; done; echo no", "");
+    assert!(code != 0 && out.is_empty() && err.contains("break"), "{code} {out} {err}");
+}
+
+#[test]
+fn a_script_runs_when_it_is_executable() {
+    let dir = TempDir::new("scripts");
+    let plain = dir.file("plain", "echo \"$0 $#\"; exit 4\n", 0o644);
+    let bash = dir.file("bash", "#!/usr/bin/env bash\nfor a; do echo \"<$a>\"; done\n", 0o755);
+    let strict = dir.file("strict", "#!/bin/sh -e\nfalse\necho no\n", 0o755);
+    let lost = dir.file("lost", "#!/no/such/program\n", 0o755);
+    let (code, out, err) = run_both(&format!("{plain} a"), "");
+    assert_eq!((code, out.as_str()), (126, ""), "{err}");
+    assert!(err.contains("Permission denied"), "{err}");
+    assert_eq!(run_both(&format!("chmod +x {plain}; {plain} a 'b c'"), ""), (4, format!("{plain} 2\n"), String::new()));
+    assert_eq!(run_both(&format!("{bash} 'a b' c"), "").1, "<a b>\n<c>\n");
+    assert_eq!(run_both(&strict, "").0, 1);
+    assert_eq!(run_both(&lost, "").0, 127);
+    assert_eq!(run_both(&format!("chmod 600 {bash}; {bash}"), "").0, 126);
+}
+
+#[test]
+fn chmod_takes_numbers_and_letters() {
+    let dir = TempDir::new("modes");
+    let file = dir.file("f", "x", 0o644);
+    for (mode, shown) in [("+x", "755"), ("u=rw,go=", "600"), ("g+w,o+r", "624"), ("a-w", "404"), ("u+X", "404"), ("750", "750"), ("o=g", "755"), ("go-rwx", "700")] {
+        assert_eq!(run_both(&format!("chmod {mode} {file}; stat -c %a {file}"), "").1, format!("{shown}\n"), "{mode}");
+    }
+    for bad in ["zz", "888", "+q", "u"] {
+        assert_eq!(run_both(&format!("chmod {bad} {file}"), "").0, 1, "{bad}");
+    }
+    assert_eq!(run(&format!("stat -c %a {file}; ls -l {file} | cut -c1-10"), "", 0), "700\n-rwx------\n");
+}
