@@ -8,12 +8,15 @@ use std::io::{Read, Write};
 /// The words bash reads as its grammar.
 const KEYWORDS: &str = "if then else elif fi case esac for select while until do done in function time { } ! [[ ]] coproc";
 /// The commands that are part of bash, which PATH does not choose.
-const BUILTINS: &str = ". : [ alias break builtin cd command continue declare dirs echo eval exec exit export false getopts \
-    hash jobs kill let local mapfile popd printf pushd pwd read readarray readonly return set shift shopt source test trap \
-    true type typeset umask unalias unset wait";
+const BUILTINS: [&str; 45] = [
+    ".", ":", "[", "alias", "break", "builtin", "cd", "command", "continue", "declare", "dirs", "echo", "eval",
+    "exec", "exit", "export", "false", "getopts", "hash", "jobs", "kill", "let", "local", "mapfile", "popd", "printf",
+    "pushd", "pwd", "read", "readarray", "readonly", "return", "set", "shift", "shopt", "source", "test", "trap",
+    "true", "type", "typeset", "umask", "unalias", "unset", "wait",
+];
 
 pub(super) fn is_builtin(name: &str) -> bool {
-    BUILTINS.split_whitespace().any(|b| b == name)
+    BUILTINS.contains(&name)
 }
 
 impl Shell {
