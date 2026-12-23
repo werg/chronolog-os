@@ -6,7 +6,8 @@ import { createProcTreeDriver } from '../packages/wasm-os/src/proc-tree.mjs'
 import { present } from './present.mjs'
 
 // The driver over a fake app, which has only what the case reads.
-const driveFake = /** @type {(app: any, options?: Parameters<typeof createProcTreeDriver>[1]) => ReturnType<typeof createProcTreeDriver>} */ (createProcTreeDriver)
+const driveFake = (/** @type {any} */ app, /** @type {Parameters<typeof createProcTreeDriver>[1]} */ options = undefined) => createProcTreeDriver(
+  { simulate: async (/** @type {{ updates: unknown[] }} */ { updates }) => ({ outcomes: updates.map(() => ({ outcome: 'accepted' })), states: {} }), ...app }, options)
 
 function clock(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })

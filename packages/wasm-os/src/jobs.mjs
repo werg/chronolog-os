@@ -431,14 +431,18 @@ export async function execOnOs(app, {
   ]
   let phase = 'submit'
   try {
+    // A job can write files and end within its start
+    const { timedProcessWrites } = await import('./process-writes.mjs')
+    const { submission, refused, sent } = await timedProcessWrites(app, domain, { operationId, updates })
+    if (refused !== null) throw new Error(`OS_EXEC_REFUSED:${refused}`)
     if (typeof app.sync !== 'function') {
-      const preview = /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (await app.submit({ operationId, updates }))
+      const preview = /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (await app.submit(submission))
       if (!preview.accepted) throw new Error(`OS_EXEC_REFUSED:${preview.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'refused'}`)
       return /** @type {import('./shapes.mjs').ProcTreeState | undefined} */ (preview.states?.[procs])?.procs?.[pid] ??
         /** @type {import('./shapes.mjs').ProcView | null} */ (await app.query(procs, { query: 'get', arguments: { pid } }))
     }
     const { observeOperation, submitOperation } = await import('./operation.mjs')
-    const op = await submitOperation(app, { domain, operationId, attest, updates })
+    const op = sent ?? await submitOperation(app, { ...submission, domain, attest })
     phase = 'materialized'
     const folded = async () => {
       const done = await observeOperation(op)
