@@ -12,7 +12,7 @@ import { putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.
 /** @import { ProgramLimits } from './wasi-package.mjs' */
 /** @typedef {(path: string) => Uint8Array | Promise<Uint8Array>} ImageReader the bytes of a path below the artifacts directory */
 /** @typedef {((deflated: Uint8Array, size: number) => Uint8Array | ArrayBuffer) | null} InflateRaw */
-/** @typedef {{ name: string, aliasOf?: string, exceptions?: string | null, limits?: ProgramLimits }} PreinstalledCommand */
+/** @typedef {{ name: string, aliasOf?: string, limits?: ProgramLimits }} PreinstalledCommand */
 /** @typedef {{ attr: string, pname: string, version: string, data?: string[], commands: PreinstalledCommand[] }} PreinstalledPackage */
 /** @typedef {{ format: string, packages: PreinstalledPackage[] }} PreinstalledIndex `preinstalled.json` */
 /** @typedef {{ dir: string, files: Record<string, string>, source?: { kind?: string } & Record<string, unknown> }} ImageSlot files: path below `dir` -> sha256 */
@@ -21,7 +21,7 @@ import { putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.
  * `python.json`, the index of the image's Python.
  * @typedef {object} PythonImageIndex
  * @property {string} format
- * @property {ImageSlot & { version: string, limits?: ProgramLimits, exceptions?: string, linking?: string, source?: { kind?: string } }} python
+ * @property {ImageSlot & { version: string, limits?: ProgramLimits, linking?: string, source?: { kind?: string } }} python
  * @property {(ImageSlot & { name: string, version: string })[]} libraries
  * @property {ImageSlot} [wheelhouse]
  * @property {PythonBuilds} [builds]
@@ -139,16 +139,14 @@ export async function putConvertedPackage(cas, pkg, read, include = () => true) 
 
 /**
  * Store the indexed commands in `cas` and return `{ command: pkgRef }`. `readFile(path)` returns the
- * bytes of `<attr>/<path>` below the artifacts directory. Commands needing the `wasm-eh-v1`
- * exception profile are included only for an OS created with it. The first package in the index to
- * claim a command name keeps it.
+ * bytes of `<attr>/<path>` below the artifacts directory. The first package in the index to claim a
+ * command name keeps it.
  * @param {ContentAddressedStore} cas
- * @param {{ index: PreinstalledIndex, readFile: ImageReader, exceptions?: string }} options
+ * @param {{ index: PreinstalledIndex, readFile: ImageReader }} options
  * @returns {Promise<Record<string, string>>}
  */
-export async function imagePackages(cas, { index, readFile, exceptions } = /** @type {{ index: PreinstalledIndex, readFile: ImageReader }} */ ({})) {
+export async function imagePackages(cas, { index, readFile } = /** @type {{ index: PreinstalledIndex, readFile: ImageReader }} */ ({})) {
   if (index?.format !== PREINSTALLED_FORMAT || !Array.isArray(index.packages)) throw new Error('PREINSTALLED_INDEX_INVALID')
-  const eh = exceptions === 'wasm-eh-v1'
   return withCasBatch(cas, async store => {
     /** @type {Record<string, string>} */
     const map = {}
@@ -158,8 +156,7 @@ export async function imagePackages(cas, { index, readFile, exceptions } = /** @
         if (!(bytes instanceof Uint8Array)) throw new Error(`PREINSTALLED_FILE_MISSING:${pkg.attr}/${path}`)
         return bytes
       }
-      const stored = await putConvertedPackage(store, pkg, read,
-        command => !Object.hasOwn(map, command.name) && (command.exceptions !== 'wasm-eh-v1' || eh))
+      const stored = await putConvertedPackage(store, pkg, read, command => !Object.hasOwn(map, command.name))
       Object.assign(map, stored.commands)
     }
     return map
@@ -181,14 +178,12 @@ export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
  * Store the image's Python in `cas` and return `{ mount: pkgRef }`: the interpreter under each of
  * PYTHON_COMMANDS, each library under its name, and the wheelhouse, if any, as `wheels` with its
  * wheels unpacked as `wheel-files` (see `wheelFilesTree`). `readFile(path)` reads below the artifacts
- * directory. A dynamic interpreter (`linking: 'dynamic'`) runs in every OS: Chronolog lowers the
- * exception handling of a dynamic main program, and of its side modules, itself. A statically linked
- * one that needs the `wasm-eh-v1` profile is left out of an OS without it.
+ * directory.
  * @param {ContentAddressedStore} cas
- * @param {{ index: PythonImageIndex, readFile: ImageReader, exceptions?: string, inflateRaw?: InflateRaw }} options
+ * @param {{ index: PythonImageIndex, readFile: ImageReader, inflateRaw?: InflateRaw }} options
  * @returns {Promise<Record<string, string>>}
  */
-export async function pythonImagePackages(cas, { index, readFile, exceptions, inflateRaw = null } = /** @type {{ index: PythonImageIndex, readFile: ImageReader }} */ ({})) {
+export async function pythonImagePackages(cas, { index, readFile, inflateRaw = null } = /** @type {{ index: PythonImageIndex, readFile: ImageReader }} */ ({})) {
   if (index?.format !== PYTHON_IMAGE_FORMAT || typeof index.python?.files !== 'object' || !Array.isArray(index.libraries)) {
     throw new Error('PYTHON_IMAGE_INDEX_INVALID')
   }
@@ -228,7 +223,6 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions, in
       const unpacked = await wheelFilesTree(store, wheels, { inflateRaw })
       if (unpacked !== null) map[WHEEL_FILES] = unpacked
     }
-    if (index.python.exceptions === 'wasm-eh-v1' && index.python.linking !== 'dynamic' && exceptions !== 'wasm-eh-v1') return map
     const ref = await pythonInterpreterPackage(store, { index, readFile })
     for (const name of PYTHON_COMMANDS) map[name] = ref
     return map

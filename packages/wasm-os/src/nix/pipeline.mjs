@@ -77,7 +77,7 @@ export async function pool(items, jobs, fn) {
   return results
 }
 
-const PREDICTED_TARGETS = /** @type {Partial<Record<string, string>>} */ ({ 'wasi-A': 'wasi', 'wasi-B': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' })
+const PREDICTED_TARGETS = /** @type {Partial<Record<string, string>>} */ ({ 'wasi-A': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' })
 
 /**
  * Build and validate one attribute. Without a target or a prediction, plain `wasi` is tried first and
@@ -142,7 +142,7 @@ export async function smokeRows(/** @type {Row[]} */ rows) {
       // a validated row has a target and was built
       if (formatOf(/** @type {string} */ (row.target)) !== 'wasm' || !row.validation?.ok) continue
       row.pkg = await packageOutput(app.cas, /** @type {Built} */ (row.built).outPath, { build: row.built, validation: row.validation })
-      for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef, exceptions: c.exceptions, row })
+      for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef, row })
     }
     const results = await smokeWasi(app, packages)
     for (const row of rows) {

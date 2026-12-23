@@ -134,7 +134,7 @@ test('a converted package runs through nix, with its arguments, streams and exit
   assert.equal((await run('nix run nixpkgs#figlet -- hi')).stdout, stdout)
   assert.equal((await run("printf 'b\\na\\n' | nix shell nixpkgs#gnused nixpkgs#figlet --command sed s/a/c/")).stdout, 'b\nc\n')
   assert.equal((await run("nix shell nixpkgs#figlet -c sh -c 'exit 3'", { exit: 3 })).stderr, '')
-  assert.match((await run('nix shell nixpkgs#gawk -c awk 1', { exit: 1 })).stderr, /awk of gawk uses Wasm exceptions/u)
+  assert.equal((await run("echo 'a b' | nix shell nixpkgs#gawk -c awk '{ print $2 }'")).stdout, 'b\n')
   assert.match((await run('nix run nixpkgs#hello -- --version')).stdout, /^hello \(GNU Hello\) 2\.12\.3/u)
 })
 

@@ -20,7 +20,7 @@ function filesUnder(dir, prefix = '', out = {}) {
   return out
 }
 
-/** Store an image output directory in `cas`; returns `{ ref, libRoot, manifest, exceptions, wasmBytes }`. */
+/** Store an image output directory in `cas`; returns `{ ref, libRoot, manifest, wasmBytes }`. */
 export async function putPythonImage(cas, dir, { name = 'python3' } = {}) {
   const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8'))
   if (manifest.format !== 'chronolog-python-image/v1') throw new Error('PYTHON_IMAGE_FORMAT')
@@ -39,5 +39,5 @@ export async function putPythonImage(cas, dir, { name = 'python3' } = {}) {
       env: { ...PYTHON_ENV },
     },
   }, 'public')
-  return { ref: pkg.ref, libRoot: tree.ref, manifest, exceptions: manifest.exceptions, wasmBytes: wasm.length }
+  return { ref: pkg.ref, libRoot: tree.ref, manifest, wasmBytes: wasm.length }
 }

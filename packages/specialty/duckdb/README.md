@@ -1,7 +1,7 @@
 # DuckDB analytics adapter
 
 The command builds reproducibly as a single-threaded `wasm32-wasip1` command
-using Chronolog's `wasm-eh-v1` exception-handling profile and `wasi-sdk-34.0`
+using Wasm exception handling and `wasi-sdk-34.0`
 (see [ENGINE.md](ENGINE.md)). The official npm `@duckdb/duckdb-wasm` MVP module
 is unused because it requires Emscripten host imports (`env.__cxa_throw`).
 
@@ -43,7 +43,7 @@ Expected SHA-256 is `64bae1456eebe4adbebb426f2b0504a62d2021c4e4b26fa7d529b8a5e34
 ## Qualify a guest engine
 
 Build the complete `duckdb.wasm` reproducibly via Nix and run the guest
-qualification suite under `wasi-proc-v3` (`exceptions: 'wasm-eh-v1'`):
+qualification suite under `wasi-proc-v3`:
 
 ```sh
 OUT=$(nix build --cores 2 --max-jobs 1 --no-link --print-out-paths .#duckdb)

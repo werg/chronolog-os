@@ -22,7 +22,7 @@ const SOURCES = ['ffi.h', 'ffi_wasm.h', 'ffi.c', 'gen-dispatch.py', 'ffi-test.c'
 async function openOs(t) {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
-  const image = (await osImageRoot(cas, { exceptions: 'wasm-eh-v1' })).ref
+  const image = (await osImageRoot(cas)).ref
   const held = await cas.reachable([image.slice('cas:sha256-'.length)])
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
     sharedContent: { store, holdsWhole: async hash => held.has(hash) } })
@@ -36,7 +36,7 @@ async function openOs(t) {
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  await createOs(app, { name: 'dev', image, exceptions: 'wasm-eh-v1' })
+  await createOs(app, { name: 'dev', image })
   return async (cmd, stdin) => {
     const run = await runOnOs(app, { name: 'dev', cmd, ...(stdin !== undefined && { stdin }) })
     assert.ok(run.result, run.code)

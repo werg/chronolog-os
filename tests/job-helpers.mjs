@@ -43,8 +43,7 @@ export function pythonJobProgram() {
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
  * tree admits their descriptors. `os` is the rest of createOs's options: by default a bare image
- * (`packages: {}`); `{}` binds the preinstalled image with its job builds, and `{ exceptions:
- * 'wasm-eh-v1' }` that image's exceptions profile.
+ * (`packages: {}`); `{}` binds the preinstalled image with its job builds.
  */
 export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any }} */ { os: osOptions = { packages: {} }, factFuel } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })

@@ -62,7 +62,6 @@ import { putWasiToolPackage } from './registry.mjs'
  * @property {string | null} [compiler]
  * @property {{ path: string, ref: string, sha256: string }[]} [wasmExtensions]
  * @property {{ nixpkgsRev: string, target: string, overlaySha256?: string, narHash?: string }} [nix] how a nixpkgs package was converted
- * @property {string} [exceptions] the exceptions profile the OS must be created with to run it
  * @property {string[]} [imports] what its program needs of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
  * @property {string} [catalogue] the catalogue root that holds it (nix-catalogue.mjs)
  * @property {readonly string[]} [requiredBy] the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)

@@ -36,7 +36,6 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering and
     shell: `cas:sha256-${hB}`,
     descriptor: `cas:sha256-${hRoot}`,
     jobs: {},
-    exceptions: null,
     builds: [hBuild],
   }
   const key = '1'.repeat(64)
@@ -75,12 +74,12 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering and
   writeFileSync(join(srcCopy, 'accounts.mjs'), 'export const b = 1\n')
   writeFileSync(join(srcCopy, 'os-browser.mjs'), 'export const c = 1\n')
   const kSrc1 = computeImageCacheKey({
-    dir: PREINSTALLED_DIR, exceptions: undefined, shellWasmPath: SHELL_WASM_PATH,
+    dir: PREINSTALLED_DIR, shellWasmPath: SHELL_WASM_PATH,
     osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs'),
   })
   writeFileSync(join(srcCopy, 'os-browser.mjs'), 'export const c = 2\n')
   const kSrc2 = computeImageCacheKey({
-    dir: PREINSTALLED_DIR, exceptions: undefined, shellWasmPath: SHELL_WASM_PATH,
+    dir: PREINSTALLED_DIR, shellWasmPath: SHELL_WASM_PATH,
     osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs'),
   })
   assert.notEqual(kSrc1, kSrc2, 'os-browser.mjs changes must invalidate the image cache key')
@@ -118,7 +117,7 @@ test('saving a pack reads each node of the image once, with its links, and no se
       return typeof value === 'function' ? value.bind(target) : value
     },
   })
-  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${left}`, jobs: {}, exceptions: null, builds: [] }
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${left}`, jobs: {}, builds: [] }
   assert.equal(await saveImageCasPack(counted, '3'.repeat(64), root, { cacheDir: join(base, 'cache') }), true)
   assert.equal(walks, 0, 'the save walks the image by the links it reads, not in a second pass')
   assert.deepEqual([...reads.keys()].sort(), [rootHash, left, right, shared].sort())
@@ -156,7 +155,7 @@ test('the cache keeps the most recently used packs within its budget; a hit or a
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const leaf = await cas.put(new TextEncoder().encode('leaf'), [], 'public')
   const rootHash = await cas.put(new TextEncoder().encode('root'), [leaf], 'public')
-  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, exceptions: null, builds: [] }
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, builds: [] }
   const real = join(dir, `${'e'.repeat(64)}.cimg`)
   assert.equal(await saveImageCasPack(cas, 'e'.repeat(64), root, { cacheDir: dir }), true)
   utimesSync(real, at(60), at(60))

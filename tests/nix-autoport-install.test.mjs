@@ -13,7 +13,6 @@ import { matchRelease, publishConverted, readPackageManifest } from '../packages
 import { ATTESTATION_FORMAT, attestationMessage, verifyRelease } from '../packages/wasm-os/src/release-trust.mjs'
 import { openScratchLog, smokeWasi } from '../packages/wasm-os/src/nix/smoke.mjs'
 import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, requireImageFiles, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { SHELL_COMMANDS } from '../packages/wasm-os/src/os-browser.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
@@ -160,21 +159,6 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
   assert.ok(bare.result)
   assert.notEqual(bare.result.exitCode, 0, 'a bare image has no /pkg commands')
 
-  const eh = commands.filter(c => c.exceptions === 'wasm-eh-v1').map(c => c.name)
-  for (const name of eh) {
-    const plain = await runOnOs(app, { name: 'smoke', cmd: `/pkg/${name} --version </dev/null` })
-    assert.ok(plain.result)
-    // Of a name the shell has too, its own command answers
-    if (SHELL_COMMANDS.includes(name)) assert.doesNotMatch(plain.result.stdout, /GNU/u, `${name} is the shell's own without the wasm-eh-v1 profile`)
-    else assert.equal(plain.result.exitCode, 127, `${name} needs the wasm-eh-v1 profile and is absent without it`)
-  }
-  await createOs(app, { name: 'smoke-eh', exceptions: 'wasm-eh-v1' })
-  for (const name of eh) {
-    const run = await runOnOs(app, { name: 'smoke-eh', cmd: `/pkg/${name} --version </dev/null` })
-    assert.ok(run.result)
-    // `duk --version` prints usage and exits 1: presence and output are the check, not the status.
-    assert.ok(run.result.exitCode !== 127 && (run.result.stdout + run.result.stderr).trim() !== '', `${name} runs under wasm-eh-v1: ${run.result.stderr}`)
-  }
 })
 
 test('a static rv64 release installs into the drive for reducer machines, never into the OS image', { timeout: 120_000 }, async t => {

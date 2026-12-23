@@ -85,8 +85,6 @@ export {
 } from './proc-coprocessor.mjs'
 export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.mjs'
 
-export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
-
 /**
  * How long a write may take to reach the signers, and so how far it may be backdated: two
  * minutes, generous for flaky networks and short offline spells. A write arriving later is
@@ -237,7 +235,6 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
  * @property {CasRef | null} [shell]
  * @property {PackageRefs | null} [packages] mounted under `/pkg`, over the image's
  * @property {CasRef | null} [image]
- * @property {string} [exceptions]
  * @property {number} [maxFuel]
  * @property {number} [maxMemoryBytes]
  */
@@ -257,11 +254,8 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
  * @returns {Promise<InstalledOsHost>}
  */
 export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell = null,
-  packages = null, image = null, exceptions, maxFuel = MEMBER_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
+  packages = null, image = null, maxFuel = MEMBER_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
-  if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
-    throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
-  }
   if ((shell === null) === (shellWasmBytes === null)) throw new Error('OS_SHELL_REQUIRED')
   const { REDUCERS } = await import('./reducers.generated.mjs')
   const [{ hash: shellHash }, topicPkg, imports] = await Promise.all([
@@ -285,7 +279,6 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
     // The shell is also /pkg/sh, the shell that system(), popen() and exec run.
     packages: { ...packages, sh: shell },
     ...(image !== null ? { image } : {}),
-    ...(exceptions !== undefined ? { exceptions: WASI_PROC_V3_EXCEPTIONS_V1 } : {}), // the one it may be
     // fork, waiting children, file modes and times: what `configure` and `make` need
     processes: WASI_PROC_V3_PROCESSES_V1,
     queriesLog: true,
@@ -302,7 +295,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
 // reads this node alone: no package, job build or shell byte.
 export const OS_IMAGE_ROOT_FORMAT = 'chronolog-os-image-root/v1'
 const CAS_REF = /^cas:sha256-([0-9a-f]{64})$/u
-/** @typedef {{ format: string, image: CasRef, shell: CasRef, descriptor: CasRef, jobs: JobMap, exceptions: string | null }} OsImageRoot */
+/** @typedef {{ format: string, image: CasRef, shell: CasRef, descriptor: CasRef, jobs: JobMap }} OsImageRoot */
 const sortedJson = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 const jobRefs = (/** @type {JobMap} */ jobs) => Object.values(jobs).map(job => typeof job === 'string' ? job : job?.descriptor)
@@ -313,17 +306,17 @@ function validOsImageRoot(input) {
   const ref = (/** @type {unknown} */ v) => typeof v === 'string' && CAS_REF.test(v)
   if (!value || typeof value !== 'object' || value.format !== OS_IMAGE_ROOT_FORMAT || !ref(value.image) || !ref(value.shell) ||
       !ref(value.descriptor) || !value.jobs || typeof value.jobs !== 'object' || Array.isArray(value.jobs) ||
-      !jobRefs(value.jobs).every(ref) || (value.exceptions !== null && value.exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) ||
-      Object.keys(value).some(k => !['format', 'image', 'shell', 'descriptor', 'jobs', 'exceptions'].includes(k))) {
+      !jobRefs(value.jobs).every(ref) ||
+      Object.keys(value).some(k => !['format', 'image', 'shell', 'descriptor', 'jobs'].includes(k))) {
     throw new Error('OS_IMAGE_ROOT_INVALID')
   }
   return value
 }
 const rootLinks = (/** @type {OsImageRoot} */ root) => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => /** @type {RegExpExecArray} */ (CAS_REF.exec(r))[1]))].sort()
 
-/** Store an OS image root (`OS_IMAGE_ROOT_FORMAT`); returns its ref. @param {Cas} cas @param {Omit<OsImageRoot, 'format' | 'jobs' | 'exceptions'> & { jobs?: JobMap, exceptions?: string | null }} root @returns {Promise<CasRef>} */
-export async function putOsImageRoot(cas, { image, shell, descriptor, jobs = {}, exceptions = null }) {
-  const root = validOsImageRoot({ format: OS_IMAGE_ROOT_FORMAT, image, shell, descriptor, jobs, exceptions: exceptions ?? null })
+/** Store an OS image root (`OS_IMAGE_ROOT_FORMAT`); returns its ref. @param {Cas} cas @param {Omit<OsImageRoot, 'format' | 'jobs'> & { jobs?: JobMap }} root @returns {Promise<CasRef>} */
+export async function putOsImageRoot(cas, { image, shell, descriptor, jobs = {} }) {
+  const root = validOsImageRoot({ format: OS_IMAGE_ROOT_FORMAT, image, shell, descriptor, jobs })
   return casRef(await cas.put(TEXT_ENCODER.encode(sortedJson(root)), rootLinks(root), 'public'))
 }
 
@@ -597,7 +590,6 @@ export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, 
  * @property {boolean} [claimedAccounts]
  * @property {string} [anonymousNames] `generated` or `allow`
  * @property {OsVfsPolicyOptions} [drivePolicy]
- * @property {string} [exceptions]
  * @property {number} [maxFuel]
  * @property {number} [maxMemoryBytes]
  * @property {string | null} [sudoTopic]
@@ -616,13 +608,12 @@ export async function createOsFromBytes(app, {
   anonymousNames = 'generated',
   drivePolicy,
   packages = null,
-  exceptions,
   maxFuel, maxMemoryBytes,
   sudoTopic = null,
 } = /** @type {CreateOsFromBytesOptions} */ ({})) {
   const topic = osTopic(name)
   const host = await installOsHostFromBytes(app.cas, {
-    shellWasmBytes, packages, exceptions, maxFuel, maxMemoryBytes,
+    shellWasmBytes, packages, maxFuel, maxMemoryBytes,
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
     config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
@@ -653,7 +644,6 @@ export async function createOsFromImage(app, {
   claimedAccounts = false,
   anonymousNames = 'generated',
   drivePolicy,
-  exceptions,
   maxFuel, maxMemoryBytes,
   sudoTopic = null,
   jobs = {},
@@ -662,7 +652,7 @@ export async function createOsFromImage(app, {
   alsoBind = null,
 } = /** @type {CreateOsFromImageOptions} */ ({})) {
   const topic = osTopic(name)
-  const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), exceptions, maxFuel, maxMemoryBytes })
+  const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
   const allJobs = /** @type {JobMap} */ (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, alsoBind,
@@ -674,20 +664,19 @@ export const fetchNodeAlone = (/** @type {{ session: Pick<OsBindApp['session'], 
 
 /** @typedef {(hash: string) => Promise<unknown>} FetchNode brings one node into the store */
 /**
- * @typedef {Pick<InstallOsHostFromBytesOptions, 'exceptions' | 'maxFuel' | 'maxMemoryBytes'> &
+ * @typedef {Pick<InstallOsHostFromBytesOptions, 'maxFuel' | 'maxMemoryBytes'> &
  *   { image: CasRef, fetchNode?: FetchNode | null }} InstallOsHostFromImageOptions
  */
 /**
- * `installOsHostFromBytes` from an OS image root: the root's shell, image and exceptions profile,
+ * `installOsHostFromBytes` from an OS image root: the root's shell and image,
  * and its job builds (`jobs`). With the root's limits the descriptor is the root's own.
  * @param {Cas} cas
  * @param {InstallOsHostFromImageOptions} options
  * @returns {Promise<InstalledOsHost & { jobs: JobMap, osImage: CasRef }>}
  */
-export async function installOsHostFromImage(cas, { image, fetchNode = null, exceptions, maxFuel, maxMemoryBytes }) {
+export async function installOsHostFromImage(cas, { image, fetchNode = null, maxFuel, maxMemoryBytes }) {
   const root = await readOsImageRoot(cas, image, { fetchNode })
-  if (exceptions !== undefined && exceptions !== root.exceptions) throw new Error('OS_IMAGE_EXCEPTIONS_MISMATCH')
-  const host = await installOsHostFromBytes(cas, { shell: root.shell, image: root.image, exceptions: root.exceptions ?? undefined, maxFuel, maxMemoryBytes })
+  const host = await installOsHostFromBytes(cas, { shell: root.shell, image: root.image, maxFuel, maxMemoryBytes })
   return { ...host, jobs: root.jobs, osImage: image }
 }
 

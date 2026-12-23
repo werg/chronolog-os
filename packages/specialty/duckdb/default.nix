@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Reproducible single-threaded DuckDB 1.4.4 WASI command using standardized
-# WebAssembly Exception Handling (`wasm-eh-v1`) via pinned wasi-sdk-34.0.
+# WebAssembly Exception Handling via pinned wasi-sdk-34.0.
 { pkgs }:
 let
   system = pkgs.stdenv.buildPlatform.system;

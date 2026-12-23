@@ -85,13 +85,12 @@ function packages() {
     const pip = committed.libraries.find(lib => lib.name === 'pip')
     assert.ok(pip, 'the image index lists pip')
     const slot = imageSlot(imageDir)
-    assert.equal(slot.exceptions, 'wasm-eh-v1')
     slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(['pip'])
     const house = readWheelhouse(wheelhouseDir)
     const listed = files => Object.fromEntries(Object.keys(files).map(path => [path, '']))
     const index = {
       format: PYTHON_IMAGE_FORMAT,
-      python: { dir: 'python3', version: slot.version, exceptions: slot.exceptions, source: slot.source, files: listed(slot.files) },
+      python: { dir: 'python3', version: slot.version, source: slot.source, files: listed(slot.files) },
       libraries: [pip],
       wheelhouse: { dir: 'python-wheels', source: house.source, files: listed(house.files) },
     }
@@ -100,7 +99,7 @@ function packages() {
       if (path.startsWith('python-wheels/')) return new Uint8Array(house.files[path.slice('python-wheels/'.length)])
       return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
     }
-    const map = await pythonImagePackages(cas, { index, readFile, exceptions: 'wasm-eh-v1' })
+    const map = await pythonImagePackages(cas, { index, readFile })
     assert.ok(map.python3 && map.pip && map.wheels, Object.keys(map).join(','))
     map.sci = (await putPackageDag(cas, {
       name: 'sci', version: '1', runtime: 'wasi-proc-v3',
@@ -119,7 +118,7 @@ async function python(source, env = {}, { maxFuel = PYTHON_FUEL } = {}) {
     cas, partition: 'public', context: {},
     inputs: { args: [PYTHON_EXECUTABLE, '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice', ...env } },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: map.python3, packages: map,
-      exceptions: 'wasm-eh-v1', maxMemoryBytes: 512 * 1024 * 1024, maxFuel },
+      maxMemoryBytes: 512 * 1024 * 1024, maxFuel },
   })
   const out = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output ?? result)
   assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')

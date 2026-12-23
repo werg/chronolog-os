@@ -123,20 +123,18 @@ function hashFileIfExists(hash, label, path) {
 /**
  * @typedef {object} ComputeImageCacheKeyOptions
  * @property {string} dir
- * @property {string} [exceptions]
  * @property {string} shellWasmPath
  * @property {string} osTopicPath
  * @property {string} accountsPath
  */
 /**
- * Deterministic cache key covering every input to `osImageRoot(cas, { exceptions, dir })`:
+ * Deterministic cache key covering every input to `osImageRoot(cas, { dir })`:
  * the image manifests (`preinstalled.json`, `python.json`, `tool-builds.json`, `jobs.json`, `clang.json`), job file
- * stats, `chronolog-shell.wasm`, `os-topic.mjs`, `accounts.mjs`, and the exceptions profile.
+ * stats, `chronolog-shell.wasm`, `os-topic.mjs` and `accounts.mjs`.
  */
-export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ { dir, exceptions, shellWasmPath, osTopicPath, accountsPath }) {
+export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ { dir, shellWasmPath, osTopicPath, accountsPath }) {
   const hash = createHash('sha256')
   hash.update(IMAGE_CAS_PACK_FORMAT + '\0')
-  hash.update(exceptions === 'wasm-eh-v1' ? 'wasm-eh-v1\0' : 'base\0')
   hashFileIfExists(hash, 'preinstalled', resolve(dir, 'preinstalled.json'))
   hashFileIfExists(hash, 'python', resolve(dir, 'python.json'))
   hashFileIfExists(hash, 'toolBuilds', resolve(dir, 'tool-builds.json'))

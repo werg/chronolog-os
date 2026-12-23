@@ -23,8 +23,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import {
-  executeWasiProcV3, putWasiProcessProof, runWasiProcessForProof, verifyWasiProcessProof, wasiProcessProofBundle,
-  WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE, SEQUENCE_VERIFIER_SHA256, WASI_PROCESS_ZK_COMMAND_SHA256,
+  executeWasiProcV3, putWasiProcessProof, runWasiProcessForProof, wasiProcessProofModule, verifyWasiProcessProof, wasiProcessProofBundle,
+  WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE, RECEIPT_VERIFIER_SHA256, WASI_PROCESS_ZK_COMMAND_SHA256,
 } from '@chronolog/materializer'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
@@ -36,14 +36,14 @@ export const ZK_PROOF_FORMAT = 'chronolog-wasi-process-proof/v2'
 export const ZK_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'zk.wasm')
 // The verifier ships with the pinned Chronolog release (its provenance manifest lists the digest
 // the materializer pins), so it always matches the materializer that checks it.
-export const ZK_VERIFIER_WASM_PATH = fileURLToPath(import.meta.resolve('@chronolog/peer-session/sequence-verifier.wasm'))
+export const ZK_VERIFIER_WASM_PATH = fileURLToPath(import.meta.resolve('@chronolog/peer-session/receipt-verifier.wasm'))
 /**
  * The pinned `zk` command and verifier, built by Chronolog's `tools/build-wasi-process-proof.mjs`
  * (they embed the reference image id) and pinned by the vendored Chronolog release. Verification
  * never runs other bytes.
  */
 export const ZK_WASM_SHA256 = WASI_PROCESS_ZK_COMMAND_SHA256
-export const ZK_VERIFIER_SHA256 = SEQUENCE_VERIFIER_SHA256
+export const ZK_VERIFIER_SHA256 = RECEIPT_VERIFIER_SHA256
 /** The default `wasi-proc-v3` budget: `zk verify` fits it through `chronolog_proc.zk_verify`. */
 export const ZK_VERIFY_FUEL = 500_000_000
 const ZK_VERIFY_MEMORY = 64 * 1024 * 1024
@@ -145,7 +145,8 @@ export async function proveProcess(/** @type {ProveProcessOptions} */ {
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes }
   const inputs = { args, env, cwd, stdinBase64: Buffer.from(stdin).toString('base64'), timeMs, intentId }
   const recorded = await runWasiProcessForProof({ cas, descriptor, inputs, context: {}, partition: 'public', ...(salt ? { salt } : {}) })
-  await writeFile(join(dir, 'module.wasm'), wasmBytes)
+  // What the proof is about: of a program that throws or catches, the plain module the runtime runs in its place
+  await writeFile(join(dir, 'module.wasm'), wasiProcessProofModule(wasmBytes).bytes)
   await writeFile(join(dir, 'request.json'), JSON.stringify(recorded.input))
   const exec = (/** @type {string[]} */ argv) => run('nice', ['-n', '15', binary, ...argv], { maxBuffer: 64 * 1024 * 1024, env: { RISC0_PROVER: 'ipc', ...process.env } })
   const extra = []
@@ -186,7 +187,8 @@ async function loadBundle(/** @type {string | object} */ bundle) {
  * Verify a bundle with Chronolog's pinned verifier: that the pinned proof guest made this run. The
  * runtime can answer otherwise in known cases (docs/ZK_PROCESSES.md, "What verified means"). A jet proof is accepted only for a
  * `trustedJetImage` the caller vouches for (it rebuilt the jet or trusts the build record). With
- * `expect`, also binds the statement to a module and the disclosed output to a stdout.
+ * `expect`, also binds the statement to a module (the blob root of Chronolog's `wasiProcessProofModule`
+ * of the program) and the disclosed output to a stdout.
  * @param {string | object} bundle
  * @param {{ trustedJetImage?: string, expect?: { module?: string, stdout?: string } }} [options]
  * @returns {Promise<Pick<Awaited<ReturnType<typeof verifyWasiProcessProof>>, 'statement' | 'output' | 'reads'>>}

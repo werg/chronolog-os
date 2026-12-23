@@ -28,7 +28,7 @@ const results = []
 const { app } = await openScratchLog(['vfs', 'os/dev', 'procs'])
 try {
   const opening = performance.now()
-  await createOs(app, { name: 'dev', exceptions: 'wasm-eh-v1' })
+  await createOs(app, { name: 'dev' })
   console.log(`The OS is made in ${Math.round(performance.now() - opening)} ms`)
   for (const { name, needs, steps } of chosen) {
     const absent = needs.filter(missing)

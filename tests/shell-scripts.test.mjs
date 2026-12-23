@@ -248,7 +248,7 @@ test('bash, dash and sh are the installed package of that name by every spelling
 
 test('a builtin leaves what it does not support to the installed program, and says what is missing without one', async t => {
   const command = (/** @type {string} */ name) => ({ name, ref: 'cas:sha256-' + '0'.repeat(64) })
-  const list = { format: 'chronolog-nix-catalogue/v1', root: null, exceptions: null, packages: [
+  const list = { format: 'chronolog-nix-catalogue/v1', root: null, packages: [
     { attr: 'busybox', version: '1', description: 'Many', commands: ['diff', 'cmp', 'sort', 'ls', 'awk'].map(command) },
     { attr: 'diffutils', version: '3', description: 'Compares files', commands: ['cmp', 'diff', 'diff3', 'sdiff'].map(command) },
   ] }

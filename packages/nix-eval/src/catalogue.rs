@@ -63,24 +63,19 @@ impl Converted {
 /// The catalogue, or `None` in an OS without one.
 pub fn read() -> Option<Vec<Converted>> {
     let list: Value = serde_json::from_slice(&std::fs::read(LIST).ok()?).ok()?;
-    let profile = list["exceptions"].as_str();
     let field = |v: &Value, key: &str| v[key].as_str().map(str::to_owned);
     // One without a derivation is not a package of nixpkgs (this nix is one).
     let packages = list["packages"].as_array()?.iter().filter(|p| p["drvPath"].is_string());
     packages
         .map(|p| {
             let commands = p["commands"].as_array()?;
-            let exceptions = || {
-                let other = commands.iter().any(|c| c["exceptions"].is_string() && c["exceptions"].as_str() != profile);
-                other.then(|| "it needs an OS made with WebAssembly exceptions".to_owned())
-            };
             Some(Converted {
                 attr: field(p, "attr")?,
                 version: field(p, "version")?,
                 nixpkgs_rev: field(p, "nixpkgsRev")?,
                 drv_path: field(p, "drvPath")?,
                 program: field(p, "program")?,
-                refused: field(p, "unavailable").map(|why| format!("it {why}")).or_else(exceptions),
+                refused: field(p, "unavailable").map(|why| format!("it {why}")),
                 commands: commands
                     .iter()
                     .map(|c| Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true }))

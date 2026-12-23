@@ -56,7 +56,7 @@ from a guest or a project manifest.
 | web | QuickJS, jq, rg, fd, tendril-build with oxc and ast aliases, Biome |
 | python | The OS image's CPython (`cpython`, mounted as python3), 21 pinned libraries including IPython, Ruff, tree-sitter, jq, ast |
 | systems | Clang driver, LLVM and SDK, wasm-tools, tree-sitter, jq, ast |
-| data | DuckDB 1.4.4 (`.#duckdb`, `wasm-eh-v1`), SQLite, Typst, resvg, Graphviz dot, jq |
+| data | DuckDB 1.4.4 (`.#duckdb`), SQLite, Typst, resvg, Graphviz dot, jq |
 
 The `cpython` release is the package of the image's `/pkg/python3` under
 Core's name (`packages/core/python.mjs`): the same interpreter, library

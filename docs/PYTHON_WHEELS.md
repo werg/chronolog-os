@@ -43,7 +43,7 @@ The interpreter is built from CPython's source release, pinned by hash in `cpyth
 
 `import sqlite3` loads `_sqlite3`, a side module (`python/sqlite3.nix`: CPython's `Modules/_sqlite` and the SQLite amalgamation) that the dynamic image holds in `lib/python3.13/lib-dynload`. To change it alone, `nix build .#autoport.python.sqlite3` and `node scripts/build-python-image.mjs --drivers --sqlite3 <output>`.
 
-The interpreter has an exception tag section. Chronolog lowers the exception handling of a dynamic main program and of every side module it loads, so the interpreter runs in every OS, with or without the `wasm-eh-v1` profile. A statically linked interpreter with exception handling would be mounted only in an OS with that profile. The terminal's `python`, `ipython` and `pip` jobs use a job program built from the same interpreter (`scripts/build-job-programs.mjs`). A job builds the side modules it loads in the same way.
+The interpreter has an exception tag section. Chronolog lowers the exception handling of a dynamic main program and of every side module it loads, as it does for every program. The terminal's `python`, `ipython` and `pip` jobs use a job program built from the same interpreter (`scripts/build-job-programs.mjs`). A job builds the side modules it loads in the same way.
 
 ## ctypes
 

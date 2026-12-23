@@ -1,8 +1,8 @@
 # Building the DuckDB engine for WASI
 
 DuckDB 1.4.4 builds reproducibly to a single-threaded `wasm32-wasip1` command
-using Chronolog's opt-in `wasm-eh-v1` standardized WebAssembly exception
-handling profile (`try_table`, `throw`, `throw_ref`, `exnref`, internal tags)
+using standardized WebAssembly exception handling (`try_table`, `throw`,
+`throw_ref`, `exnref`, internal tags), which Chronolog lowers before it runs it,
 and pinned `wasi-sdk-34.0`.
 
 ## Reproducible Nix build
@@ -45,9 +45,9 @@ It compiles all 343 translation units from `duckdb/manifest.json` (252 base, 23
 `node packages/specialty/duckdb/build.mjs --qualify <duckdb.wasm>` verifies:
 - Strict WASI Preview 1 function-only imports, `_start` export, and no exported
   exception tags.
-- Metering acceptance by `instrumentWasmModule(..., { allowWasiImports: true, allowExceptions: true, memoryMaxBytes: 256 MiB })`.
-- End-to-end execution inside `chronolog-shell.wasm` under `wasi-proc-v3` with
-  `exceptions: 'wasm-eh-v1'` across CSV, JSON, NDJSON, and Parquet fixtures,
+- Metering acceptance by `instrumentWasmModule(lowerWasmExceptions(bytes), { allowWasiImports: true, memoryMaxBytes: 256 MiB })`.
+- End-to-end execution inside `chronolog-shell.wasm` under `wasi-proc-v3`
+  across CSV, JSON, NDJSON, and Parquet fixtures,
   NULL vs empty-string quoting, error handling, and output/path limits.
 - Audited Wasmtime 42 Cranelift parity (`@chronolog/wasi-jet` with
   `auditSampleRate: 1`) confirms bit-identical output and fuel accounting

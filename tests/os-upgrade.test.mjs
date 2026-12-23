@@ -115,12 +115,12 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
 
 test('the image digest reads the indexes, not the image, so an owner device checks it on every open', t => {
   const started = performance.now()
-  const image = osImageDigest({ exceptions: 'wasm-eh-v1' })
+  const image = osImageDigest()
   const elapsed = performance.now() - started
   t.diagnostic(`osImageDigest of the preinstalled image: ${elapsed.toFixed(1)} ms`)
   assert.match(image, /^[0-9a-f]{64}$/u)
-  assert.equal(osImageDigest({ exceptions: 'wasm-eh-v1' }), image, 'the same options give the same digest')
-  assert.notEqual(osImageDigest({}), image, 'the exceptions profile is part of the image')
+  assert.equal(osImageDigest(), image, 'the same options give the same digest')
+  assert.notEqual(osImageDigest({ maxFuel: 1 }), image, 'the limits are part of the image')
   assert.ok(elapsed < 1000, `the digest took ${elapsed} ms`)
 })
 

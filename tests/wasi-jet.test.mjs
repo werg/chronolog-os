@@ -147,7 +147,7 @@ test('a session opened after the Node host API loads runs the shell on the nativ
   assert.equal(statSync(join(dir, 'chronolog-os', 'wasi-jet')).mode & 0o777, 0o700, 'compiled code is cached in a private directory')
 })
 
-test('Cranelift executes wasm-eh-v1 try_table/throw with exact fuel and depth parity against canonical', {
+test('Cranelift executes a program with try_table/throw with exact fuel and depth parity against canonical', {
   skip: !existsSync(native) && 'Run npm run build --prefix packages/wasi-jet first',
 }, async () => {
   const { wasmEhGuest } = await import('./wasm-eh-fixture.mjs')
@@ -158,7 +158,7 @@ test('Cranelift executes wasm-eh-v1 try_table/throw with exact fuel and depth pa
   /** @type {RunOptions['descriptor']} */
   const descriptor = {
     format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
-    exceptions: 'wasm-eh-v1', maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
+    maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
   }
   /** @type {RunOptions} */
   const options = { cas, descriptor, inputs: { args: ['eh'] }, context: {}, partition: 'public' }

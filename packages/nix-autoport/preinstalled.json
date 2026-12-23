@@ -16,7 +16,6 @@
       "commands": [
         {
           "name": "hello",
-          "exceptions": null,
           "sha256": "563c201513a1845af2f16ff81c331297b4fed9e836a2d1cdabda694e660e685a",
           "bytes": 55417
         }
@@ -34,7 +33,6 @@
       "commands": [
         {
           "name": "tree",
-          "exceptions": null,
           "sha256": "f57ceae62f6957461ba541826fc3cc172a90c525fd6b6efe4df5b577fa785297",
           "bytes": 116015
         }
@@ -52,7 +50,6 @@
       "commands": [
         {
           "name": "cmark",
-          "exceptions": null,
           "sha256": "34657f561563e9009b50f3f22d5361c337d4eceaf28bac4ddbe38611e46a08b2",
           "bytes": 169908
         }
@@ -70,7 +67,6 @@
       "commands": [
         {
           "name": "md2html",
-          "exceptions": null,
           "sha256": "85994f3ecaa8dc923f3acf7fd0dbf625cc0551590fc173313d59c25b36bb0846",
           "bytes": 158416
         }
@@ -88,7 +84,6 @@
       "commands": [
         {
           "name": "scdoc",
-          "exceptions": null,
           "sha256": "b16fa5cae619f3aa1231b418a30b91cc60527bbe66b315c09400f8e588e1659f",
           "bytes": 54537
         }
@@ -106,27 +101,23 @@
       "commands": [
         {
           "name": "bzip2",
-          "exceptions": null,
           "sha256": "a2dfdd328158b18e4661e5a96e4a89173fa2aed404feafa3d00d32278e2440a8",
           "bytes": 124472
         },
         {
           "name": "bunzip2",
-          "exceptions": null,
           "sha256": "a2dfdd328158b18e4661e5a96e4a89173fa2aed404feafa3d00d32278e2440a8",
           "bytes": 124472,
           "aliasOf": "bzip2"
         },
         {
           "name": "bzcat",
-          "exceptions": null,
           "sha256": "a2dfdd328158b18e4661e5a96e4a89173fa2aed404feafa3d00d32278e2440a8",
           "bytes": 124472,
           "aliasOf": "bzip2"
         },
         {
           "name": "bzip2recover",
-          "exceptions": null,
           "sha256": "42e541c21cafdd0796e73da95e2bba74958c6d535101892ee9fdd64fc0451035",
           "bytes": 42784
         }
@@ -144,7 +135,6 @@
       "commands": [
         {
           "name": "lz4",
-          "exceptions": null,
           "sha256": "ddbe5962adbba6079d7ab546944ae1ca16db19d7766c8b0e5ded8ab8bc0e1054",
           "bytes": 191595
         }
@@ -162,7 +152,6 @@
       "commands": [
         {
           "name": "brotli",
-          "exceptions": null,
           "sha256": "6f8c3bdcb995071bd39c81817c1436891cea541c9ec6a5abb965392dabac60ee",
           "bytes": 798853,
           "limits": {
@@ -183,7 +172,6 @@
       "commands": [
         {
           "name": "zstd",
-          "exceptions": null,
           "sha256": "22c451935366fd7b5465cc058a63d668626b40b9ec2c66471075885456ba60df",
           "bytes": 640633,
           "limits": {
@@ -204,20 +192,17 @@
       "commands": [
         {
           "name": "gzip",
-          "exceptions": null,
           "sha256": "88a6da6313a9cac3a213a2de7ea745f39bb798a35c0845f4df123905fa68bebd",
           "bytes": 118125
         },
         {
           "name": "gunzip",
-          "exceptions": null,
           "sha256": "88a6da6313a9cac3a213a2de7ea745f39bb798a35c0845f4df123905fa68bebd",
           "bytes": 118125,
           "aliasOf": "gzip"
         },
         {
           "name": "zcat",
-          "exceptions": null,
           "sha256": "88a6da6313a9cac3a213a2de7ea745f39bb798a35c0845f4df123905fa68bebd",
           "bytes": 118125,
           "aliasOf": "gzip"
@@ -236,7 +221,6 @@
       "commands": [
         {
           "name": "lzop",
-          "exceptions": null,
           "sha256": "36c893d2afd011ebff55cff54b0f009896fcfb41a9794e4289133999d0ccbad8",
           "bytes": 108885
         }
@@ -254,13 +238,11 @@
       "commands": [
         {
           "name": "compress",
-          "exceptions": null,
           "sha256": "e51ed44fa358f131f4979f1202484a5dd866127ce1ed0b52d6ecd22cc04fc68e",
           "bytes": 47885
         },
         {
           "name": "uncompress-ncompress",
-          "exceptions": null,
           "sha256": "e51ed44fa358f131f4979f1202484a5dd866127ce1ed0b52d6ecd22cc04fc68e",
           "bytes": 47885
         }
@@ -278,7 +260,6 @@
       "commands": [
         {
           "name": "cabextract",
-          "exceptions": null,
           "sha256": "805b858e9927e793ce4024fce02179cdfeb492a5f770e58cdde655a695dd96ac",
           "bytes": 255699
         }
@@ -296,26 +277,22 @@
       "commands": [
         {
           "name": "dos2unix",
-          "exceptions": null,
           "sha256": "8744b5fbfe22b24c05857e32620e27cf95b80c475e742ad35fa4f7cdbc852e0d",
           "bytes": 78257
         },
         {
           "name": "mac2unix",
-          "exceptions": null,
           "sha256": "8744b5fbfe22b24c05857e32620e27cf95b80c475e742ad35fa4f7cdbc852e0d",
           "bytes": 78257,
           "aliasOf": "dos2unix"
         },
         {
           "name": "unix2dos",
-          "exceptions": null,
           "sha256": "357b6e0456c5367e69bb3e51d1e89066845aa186c60f94b9b022697a221197c5",
           "bytes": 78088
         },
         {
           "name": "unix2mac",
-          "exceptions": null,
           "sha256": "357b6e0456c5367e69bb3e51d1e89066845aa186c60f94b9b022697a221197c5",
           "bytes": 78088,
           "aliasOf": "unix2dos"
@@ -334,7 +311,6 @@
       "commands": [
         {
           "name": "which",
-          "exceptions": null,
           "sha256": "cddd7053e92b38b6d56f9ee042b8ee706c78cef88815cf191522288bcadbb56a",
           "bytes": 47404
         }
@@ -352,7 +328,6 @@
       "commands": [
         {
           "name": "xxd",
-          "exceptions": null,
           "sha256": "84eb3861b8a486d1fa845b0c5c95e0e39c292a128dcf578c35e8ad5ac91d728c",
           "bytes": 61311
         }
@@ -1024,13 +999,11 @@
       "commands": [
         {
           "name": "figlet",
-          "exceptions": null,
           "sha256": "2697b8fc3c34c36b8772a202805908a114ff8e982fec1e7c67216d6d6dc27005",
           "bytes": 88921
         },
         {
           "name": "chkfont",
-          "exceptions": null,
           "sha256": "8f2a000b5ce84d1193eda3bbf32599d67859fb7ecdd95eed60b96a80d9991a9d",
           "bytes": 61684
         }
@@ -1048,7 +1021,6 @@
       "commands": [
         {
           "name": "getopt",
-          "exceptions": null,
           "sha256": "5461b2781430746735b756a482d2b84d10be1b5b534534a27d18b14c767c05c9",
           "bytes": 42984
         }
@@ -1066,7 +1038,6 @@
       "commands": [
         {
           "name": "duk",
-          "exceptions": "wasm-eh-v1",
           "sha256": "4d93fb9ec043b0f15e57db0c46af14003e4759feaa0fec5c8ab47fc474cadf0f",
           "bytes": 341523
         }
@@ -1084,7 +1055,6 @@
       "commands": [
         {
           "name": "jq",
-          "exceptions": null,
           "sha256": "bbdf489ef80c4e99b918fb1a61ad1394c8e6dd5af8b3b09882e31ed52e85e181",
           "bytes": 970726
         }
@@ -1102,7 +1072,6 @@
       "commands": [
         {
           "name": "mawk",
-          "exceptions": "wasm-eh-v1",
           "sha256": "e0335c4c553d8def6436a0a95915a3eb67c7fcaca288ef9de4ed2913f67073e4",
           "bytes": 218543
         }
@@ -1120,13 +1089,11 @@
       "commands": [
         {
           "name": "byacc",
-          "exceptions": null,
           "sha256": "7c1d89d99c9ebe49a5b165cfee5d49b166234e1ff797403f1a3a4d74b5a1c074",
           "bytes": 169729
         },
         {
           "name": "yacc",
-          "exceptions": null,
           "sha256": "7c1d89d99c9ebe49a5b165cfee5d49b166234e1ff797403f1a3a4d74b5a1c074",
           "bytes": 169729,
           "aliasOf": "byacc"
@@ -1161,7 +1128,6 @@
       "commands": [
         {
           "name": "re2c",
-          "exceptions": "wasm-eh-v1",
           "sha256": "802e28bb0784dd5f18e53a44ef33220c7c5208ec9156c7fd665b5066cb2cb691",
           "bytes": 1052509
         }
@@ -1179,13 +1145,11 @@
       "commands": [
         {
           "name": "flac",
-          "exceptions": null,
           "sha256": "c434412e1ed1efd69c5ba4c620df2f6b75adc92e07a11a9f448a146ed6102216",
           "bytes": 414541
         },
         {
           "name": "metaflac",
-          "exceptions": null,
           "sha256": "040a0547ca2332a1aa636e800de1186c8a80001c159859592f6dfb9497bbd8f4",
           "bytes": 248837
         }
@@ -1203,7 +1167,6 @@
       "commands": [
         {
           "name": "optipng",
-          "exceptions": "wasm-eh-v1",
           "sha256": "53ab21af12d178288c42b1108405ac0d661e5f7ab942bb3ac7627f1e1ed7affb",
           "bytes": 289441
         }
@@ -1221,7 +1184,6 @@
       "commands": [
         {
           "name": "pngcrush",
-          "exceptions": "wasm-eh-v1",
           "sha256": "43faa03765803158da9ffe87c7e588632c9fbefe8b5357226db26c179d72e8d0",
           "bytes": 1200997
         }
@@ -1239,7 +1201,6 @@
       "commands": [
         {
           "name": "xxhsum",
-          "exceptions": null,
           "sha256": "ceae12592353dccd4fc03807b12b6c59aa93ea9d782c49f82561f6690d6db9b0",
           "bytes": 116337
         }
@@ -1257,7 +1218,6 @@
       "commands": [
         {
           "name": "cksfv",
-          "exceptions": null,
           "sha256": "0514601b0bf6183263c00e3c08c5a7bd43b938cd5268db4da9ebf3b18ad282e2",
           "bytes": 51734
         }
@@ -1275,83 +1235,71 @@
       "commands": [
         {
           "name": "basez",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154
         },
         {
           "name": "base16",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base32",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base32hex",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base32plain",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base64",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base64mime",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base64pem",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base64plain",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "base64url",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "hex",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
         },
         {
           "name": "unhex",
-          "exceptions": null,
           "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
           "bytes": 57154,
           "aliasOf": "basez"
@@ -1400,13 +1348,11 @@
       "commands": [
         {
           "name": "gawk",
-          "exceptions": "wasm-eh-v1",
           "sha256": "e593ceb4f7b32d1ee68d12290ae9bf8adf3cb6e596109745b618c09666c19771",
           "bytes": 780008
         },
         {
           "name": "awk",
-          "exceptions": "wasm-eh-v1",
           "sha256": "e593ceb4f7b32d1ee68d12290ae9bf8adf3cb6e596109745b618c09666c19771",
           "bytes": 780008,
           "aliasOf": "gawk"
@@ -1425,7 +1371,6 @@
       "commands": [
         {
           "name": "sed",
-          "exceptions": null,
           "sha256": "7baca347ab5f01637c3f3b4a1ec4bafd4d631e91cb8054c0faf2171f38c81cc7",
           "bytes": 219336
         }
@@ -1443,25 +1388,21 @@
       "commands": [
         {
           "name": "cmp",
-          "exceptions": null,
           "sha256": "f1e37765213e95fff3aae13ca8dd550415d7b6d51492d60afb0bfc70cbbd2a3f",
           "bytes": 70646
         },
         {
           "name": "diff",
-          "exceptions": "wasm-eh-v1",
           "sha256": "1b930cafc9ed6217ba9c6b2a7d889ca2ce97602dc4760c959b686211758021a1",
           "bytes": 238259
         },
         {
           "name": "diff3",
-          "exceptions": null,
           "sha256": "c983691ddf16c59737f5d7288ba2d2a58a4c9885ab4646d3a22dc546e947c854",
           "bytes": 78525
         },
         {
           "name": "sdiff",
-          "exceptions": null,
           "sha256": "d9ec7a7d7b5731e402fea44fa025778aac3b923d9930e1e6cc36d72fab3fa0d1",
           "bytes": 79751
         }
@@ -1479,7 +1420,6 @@
       "commands": [
         {
           "name": "ed",
-          "exceptions": "wasm-eh-v1",
           "sha256": "46cb938d7ebad955c3c7f02c3a46d49a67eb2a06f2ef652d6ccf44e0ad7cd379",
           "bytes": 140298
         }
@@ -1497,7 +1437,6 @@
       "commands": [
         {
           "name": "less",
-          "exceptions": "wasm-eh-v1",
           "sha256": "6c23c79ab15e3174ad1e056aae6cb5efdf8f9b5a3fa2ce02f203ad13ec499b0b",
           "bytes": 608597
         }
@@ -1515,13 +1454,11 @@
       "commands": [
         {
           "name": "bc",
-          "exceptions": "wasm-eh-v1",
           "sha256": "ca874cf454329a80b8078c64aabd7671d882e83221c91cd2e9ceb96ea19a3fa7",
           "bytes": 349604
         },
         {
           "name": "dc",
-          "exceptions": "wasm-eh-v1",
           "sha256": "fa038275cb56c53c9ea77aa87b4c5894565634073928c97e7e85e5769ccac645",
           "bytes": 318700
         }
@@ -1539,7 +1476,6 @@
       "commands": [
         {
           "name": "xz",
-          "exceptions": null,
           "sha256": "6e2cc694276314a7e7a07930ba7c21276b5da32a9b1bccd09ce10a9b7584b758",
           "bytes": 227868,
           "limits": {
@@ -1548,7 +1484,6 @@
         },
         {
           "name": "lzcat",
-          "exceptions": null,
           "sha256": "6e2cc694276314a7e7a07930ba7c21276b5da32a9b1bccd09ce10a9b7584b758",
           "bytes": 227868,
           "aliasOf": "xz",
@@ -1558,7 +1493,6 @@
         },
         {
           "name": "lzma",
-          "exceptions": null,
           "sha256": "6e2cc694276314a7e7a07930ba7c21276b5da32a9b1bccd09ce10a9b7584b758",
           "bytes": 227868,
           "aliasOf": "xz",
@@ -1568,7 +1502,6 @@
         },
         {
           "name": "lzmadec",
-          "exceptions": null,
           "sha256": "477c6cbe017b062332ee5d13b5f1379ee13c465389ff56ca32db916689983c40",
           "bytes": 67577,
           "limits": {
@@ -1577,7 +1510,6 @@
         },
         {
           "name": "lzmainfo",
-          "exceptions": null,
           "sha256": "5665d02c745eb7881a2b72f6b345e3dab94ba27a1a5f3dcb64cafcbdd69df8f6",
           "bytes": 56666,
           "limits": {
@@ -1586,7 +1518,6 @@
         },
         {
           "name": "unlzma",
-          "exceptions": null,
           "sha256": "6e2cc694276314a7e7a07930ba7c21276b5da32a9b1bccd09ce10a9b7584b758",
           "bytes": 227868,
           "aliasOf": "xz",
@@ -1596,7 +1527,6 @@
         },
         {
           "name": "unxz",
-          "exceptions": null,
           "sha256": "6e2cc694276314a7e7a07930ba7c21276b5da32a9b1bccd09ce10a9b7584b758",
           "bytes": 227868,
           "aliasOf": "xz",
@@ -1606,7 +1536,6 @@
         },
         {
           "name": "xzcat",
-          "exceptions": null,
           "sha256": "6e2cc694276314a7e7a07930ba7c21276b5da32a9b1bccd09ce10a9b7584b758",
           "bytes": 227868,
           "aliasOf": "xz",
@@ -1616,7 +1545,6 @@
         },
         {
           "name": "xzdec",
-          "exceptions": null,
           "sha256": "2e8210c81dc0ca7cb67c3862794cdf8ee362ba1863ebe79324410cd39226ca26",
           "bytes": 103474,
           "limits": {
@@ -1637,13 +1565,11 @@
       "commands": [
         {
           "name": "lua",
-          "exceptions": "wasm-eh-v1",
           "sha256": "828befa2031326a558df26df0e2f1b08c279aa6e3d501dfe5e12cdf86ec809a0",
           "bytes": 292866
         },
         {
           "name": "luac",
-          "exceptions": "wasm-eh-v1",
           "sha256": "50d91c8352c269c5e040e77e1e06a373b5f4513d4f8ec158934ab8725291a99b",
           "bytes": 190973
         }
@@ -1661,7 +1587,6 @@
       "commands": [
         {
           "name": "sqlite3",
-          "exceptions": null,
           "sha256": "b18a70a1fe2361f925bae087fe8097c964572512dd23ab8da7e0ca716dac4eb9",
           "bytes": 1971015
         }
@@ -1725,13 +1650,11 @@
       "commands": [
         {
           "name": "nano",
-          "exceptions": null,
           "sha256": "34df9e8d4d7c04dc748a24f058ba84653a09cff62302cebd87ebb4ee536d0bc1",
           "bytes": 713010
         },
         {
           "name": "rnano",
-          "exceptions": null,
           "sha256": "34df9e8d4d7c04dc748a24f058ba84653a09cff62302cebd87ebb4ee536d0bc1",
           "bytes": 713010,
           "aliasOf": "nano"
@@ -1750,7 +1673,6 @@
       "commands": [
         {
           "name": "m4",
-          "exceptions": null,
           "sha256": "989820c10548967d18f7a8a272b48eb009dfd1b4092ad1673025b94a0565cea4",
           "bytes": 434302
         }
@@ -1768,7 +1690,6 @@
       "commands": [
         {
           "name": "make",
-          "exceptions": null,
           "sha256": "99b44aa70f04ee4033f7cbbc4b5891cab72de15657e9290aeeb6c1158363679c",
           "bytes": 246898
         }
@@ -1786,7 +1707,6 @@
       "commands": [
         {
           "name": "grep",
-          "exceptions": null,
           "sha256": "0f0e5b1ee2a1c4fc8457e3bac69e535926546f27f679c9552b40c1749d69d6ff",
           "bytes": 562198
         }
@@ -1804,7 +1724,6 @@
       "commands": [
         {
           "name": "patch",
-          "exceptions": null,
           "sha256": "e8180be9992830116a4678ed3a37da6a4d6d3dd82dc2729c84ca094bc677a5a1",
           "bytes": 170590
         }
@@ -1822,25 +1741,21 @@
       "commands": [
         {
           "name": "zip",
-          "exceptions": null,
           "sha256": "35edec9ba73984db216c6d7bf4b60c5a859b4b386afa0978399bf28a2bed2272",
           "bytes": 252670
         },
         {
           "name": "zipcloak",
-          "exceptions": null,
           "sha256": "4255f88a9ce63bbe0a6c87ca8d8bc72d013c19a08d3980922994e884f9ed1ad4",
           "bytes": 115649
         },
         {
           "name": "zipnote",
-          "exceptions": null,
           "sha256": "546dcbde29a91ffb88d11df113ea2627ef739bc49688ef43e13f7d9906ac064f",
           "bytes": 103108
         },
         {
           "name": "zipsplit",
-          "exceptions": null,
           "sha256": "f41a883ea1a017e065d1d3e8d7dc23bc9ab12363f58e707ae339bb4a5bd51b42",
           "bytes": 105567
         }
@@ -1858,13 +1773,11 @@
       "commands": [
         {
           "name": "unzip",
-          "exceptions": null,
           "sha256": "41d0c66b34655d033d7808943960b3fc9dec6dcfb9f32d3c8021785ea5fc11ec",
           "bytes": 205266
         },
         {
           "name": "funzip",
-          "exceptions": null,
           "sha256": "94c8bc9f459d11820254c08314490c6656b7e33f521d28307721a0c789d9bcf1",
           "bytes": 52817
         }
@@ -1912,7 +1825,6 @@
       "commands": [
         {
           "name": "bison",
-          "exceptions": null,
           "sha256": "1060153d8bc9910faa2de1b9804a5ba999a90e7cb5cba214619d129823b66217",
           "bytes": 656308
         }
@@ -1930,13 +1842,11 @@
       "commands": [
         {
           "name": "gifsicle",
-          "exceptions": null,
           "sha256": "b948142a72625896f68d3e4eb35e48754b35678c15ff89e4a7976d4ea244ded6",
           "bytes": 266100
         },
         {
           "name": "gifdiff",
-          "exceptions": null,
           "sha256": "bd3c7855fae86b84fed2339f596e7154da82479a1c10b6af669bdc0de3cfd5c9",
           "bytes": 90512
         }
@@ -1954,25 +1864,21 @@
       "commands": [
         {
           "name": "mpg123",
-          "exceptions": null,
           "sha256": "99883221b0c3c3f27f3acb217186e4b5372d0e07781b9c57a2c12d9c86d81309",
           "bytes": 463215
         },
         {
           "name": "mpg123-id3dump",
-          "exceptions": null,
           "sha256": "df4e9430cead6879085e0b0e8e601cdf287eb8280f8c909d6c21a33daff02279",
           "bytes": 278020
         },
         {
           "name": "mpg123-strip",
-          "exceptions": null,
           "sha256": "fc64f41294028d125af9ad1050b93d4cfada629e1d020e5cafb8caabf1120842",
           "bytes": 266810
         },
         {
           "name": "out123",
-          "exceptions": null,
           "sha256": "0a5ecb90486b31bd5190940310ee3fe40c9192c24004d0ff52d6e4ac5cf6ad62",
           "bytes": 218529
         }
@@ -1990,13 +1896,11 @@
       "commands": [
         {
           "name": "lua",
-          "exceptions": "wasm-eh-v1",
           "sha256": "1f314d17df02def11423111058e7c60f13db05ad5af95b52e16b8824901bb44a",
           "bytes": 225905
         },
         {
           "name": "luac",
-          "exceptions": "wasm-eh-v1",
           "sha256": "0a182bd43062010f9fa0d48a19493b3f20dbfbc9eaff8f766d97dc82483351b8",
           "bytes": 139075
         }
@@ -2014,13 +1918,11 @@
       "commands": [
         {
           "name": "lua",
-          "exceptions": "wasm-eh-v1",
           "sha256": "4de5f9fb286405ea62958ac1e936192e1ba89a31caab8a2d46e737009be9b409",
           "bytes": 234421
         },
         {
           "name": "luac",
-          "exceptions": "wasm-eh-v1",
           "sha256": "9089d3e41dba4336634c546068b86eee6d89d131512c3cf25336b0b01e27ab76",
           "bytes": 141786
         }
@@ -2038,13 +1940,11 @@
       "commands": [
         {
           "name": "lua",
-          "exceptions": "wasm-eh-v1",
           "sha256": "c849a6a7910d2f1732249da6b2389fd5776a6c536ec5c8eb2dfea94ecd30b955",
           "bytes": 253828
         },
         {
           "name": "luac",
-          "exceptions": "wasm-eh-v1",
           "sha256": "e00a2322b0792fd2af31fb2b711443029ff073c8c0739145dcb0fa80578522a0",
           "bytes": 154595
         }

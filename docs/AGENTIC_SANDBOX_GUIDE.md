@@ -76,8 +76,6 @@ A nixpkgs package comes from the OS image if it is there, otherwise from the
 catalogue of packages converted in advance. If it is in neither and Nix is
 installed, the command converts it on this machine, which takes a minute or
 more and does not work for every package. Otherwise the error says what to do.
-Programs marked with an exceptions profile run only in an OS created with
-`exceptions: 'wasm-eh-v1'`.
 
 Code can skip the files: `applyEnv(app, { manifest })` from
 `@chronolog/wasm-os/env` locks the manifest itself, and `createSandbox` takes

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Exception-handling terminal programs from the shell's terminal. An OS with the wasm-eh-v1
-// profile mounts the image's programs built with Wasm exceptions, and their job builds require
-// their own commands (f207fe8, scripts/build-job-programs.mjs terminalCommands), so the terminal
-// offers `less`, `ed`, `awk` and `gawk` as foreground jobs there and nowhere else. `less` pages,
-// searches, quits back to the prompt and forks at its prompt; `ed` appends, writes and quits, and
-// the file is on the drive; `awk` is a stage of a shell pipeline. In the default profile `less`
-// is no job: the terminal hands the line to the shell, which has no such command, and an exec of
-// it is refused. Replicas that execute or trust the steps end with the same processes and file.
+// Exception-handling terminal programs from the shell's terminal: `less`, `ed`, `awk` and `gawk`
+// are built with Wasm exceptions and run as foreground jobs. `less` pages, searches, quits back to
+// the prompt and forks at its prompt; `ed` appends, writes and quits, and the file is on the drive;
+// `awk` is a stage of a shell pipeline. Replicas that execute or trust the steps end with the same
+// processes and file.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { foregroundArgv, runOnOs } from '../packages/wasm-os/src/os.mjs'
@@ -37,10 +34,10 @@ function terminal(g) {
 
 const PAGES = Array.from({ length: 200 }, (_, i) => `line ${i + 1}${i + 1 === 150 ? ' needle' : ''}`).join('\n') + '\n'
 
-test('in an OS with wasm-eh-v1, the terminal runs less (pages, searches, forks at its prompt, quits), ed (writes a file) and awk in a pipeline', { timeout: 600_000 }, async t => {
-  const g = await openJobOs(t, async () => ({}), { os: { exceptions: 'wasm-eh-v1' } })
+test('the terminal runs less (pages, searches, forks at its prompt, quits), ed (writes a file) and awk in a pipeline', { timeout: 600_000 }, async t => {
+  const g = await openJobOs(t, async () => ({}), { os: {} })
   const term = terminal(g)
-  for (const name of EH_JOBS) assert.ok((await term.jobs()).includes(name), `${name} is a job in the wasm-eh-v1 OS`)
+  for (const name of EH_JOBS) assert.ok((await term.jobs()).includes(name), `${name} is a job`)
   await g.writeFile('/pages.txt', PAGES)
 
   // less pages: the first screen is the file's first 23 lines and its prompt.
@@ -124,20 +121,4 @@ test('in an OS with wasm-eh-v1, the terminal runs less (pages, searches, forks a
       await replica.close()
     }
   }
-})
-
-test('in an OS without wasm-eh-v1, less is no job: the shell has no such command, and an exec of it is refused', { timeout: 600_000 }, async t => {
-  const g = await openJobOs(t, async () => ({}), { os: {} })
-  const term = terminal(g)
-  const jobs = await term.jobs()
-  assert.ok(jobs.includes('nano'), 'the image\'s other terminal programs are jobs')
-  for (const name of EH_JOBS) assert.equal(jobs.includes(name), false, `${name} is no job without wasm-eh-v1`)
-  await g.writeFile('/pages.txt', PAGES)
-  const { job, run } = await term.line('less pages.txt', 'less-1')
-  assert.equal(job, undefined, 'the terminal starts no job')
-  assert.equal(present(run).exitCode, 127, present(run).stdout)
-  assert.match(present(run).stderr, /less: .*not found/u)
-  await assert.rejects(g.exec(['less', 'pages.txt'], 'less-2'), /OS_EXEC_REFUSED:os:not_a_terminal_program/u)
-  assert.equal(await g.proc('less-1'), null)
-  assert.equal(await g.proc('less-2'), null)
 })

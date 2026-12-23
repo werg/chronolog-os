@@ -185,8 +185,9 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
   assert.deepEqual((await applyEnv(app, { manifest, nixCatalogue })).installed.map(i => i.name), ['chkfont', 'figlet'])
   assert.equal(await letters(app), drawn)
 
-  await assert.rejects(applyEnv(app, { nixCatalogue, manifest: { format: ENV_MANIFEST_FORMAT, packages: { awk: 'nixpkgs:test-gawk' } } }),
-    /ENV_EXCEPTIONS_REQUIRED:awk,gawk/u, 'a program with exceptions needs an OS made for them')
+  // A program with exceptions installs and runs like any other
+  await applyEnv(app, { nixCatalogue, manifest: { format: ENV_MANIFEST_FORMAT, packages: { awk: 'nixpkgs:test-gawk' } } })
+  assert.equal((await runOnOs(app, { name: 'dev', cmd: "echo 'a b' | /pkg/gawk '{ print $2 }'" })).result?.stdout, 'b\n')
 })
 
 test('`pkg add` in the terminal asks the room, and the approved run installs exactly the refs it asked for', { timeout: 120_000 }, async t => {
@@ -208,7 +209,6 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   assert.match((await sh('pkg add dos2unix')).stderr, /command of test-dos2unix: pkg add test-dos2unix/u)
   const missing = await sh('re2go scanner.re')
   assert.deepEqual([missing.exitCode, missing.stderr], [127, 'sh: re2go: command not found\nre2go: use re2c --lang go\n'])
-  assert.match((await sh('pkg add test-gawk')).stderr, /uses Wasm exceptions/u)
   const asked = await sh('pkg add test-figlet')
   assert.equal(asked.exitCode, 0, asked.stderr)
   assert.equal((await bob.query('os/dev', null)).packages.figlet, undefined, 'asking installs nothing')
