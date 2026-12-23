@@ -4,10 +4,11 @@
 //
 //   node scripts/build-nix-eval.mjs [--wasm FILE]   FILE instead of building .#nix-eval
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { NIX_ARTIFACTS } from '../packages/nix-eval/index.mjs'
 import { packSourceTree } from '../packages/nix-eval/source-tree.mjs'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 // The files these need are stored together: a run that needs others starts again for each data file
@@ -54,16 +55,12 @@ copyFileSync(given >= 0 ? resolve(process.argv[given + 1]) : join(nix('build', '
 const { locked } = JSON.parse(readFileSync(join(root, 'flake.lock'), 'utf8')).nodes.nixpkgs
 const { narHash, rev, lastModified } = locked
 const source = nix('eval', '--raw', '--expr', `(builtins.fetchTree { type = "github"; owner = "${locked.owner}"; repo = "${locked.repo}"; rev = "${rev}"; narHash = "${narHash}"; }).outPath`)
-const work = mkdtempSync(join(NIX_ARTIFACTS, 'work-'))
-try {
-  const info = { name: 'source', rev, lastModified }
-  writeTree(join(work, 'cold'), packSourceTree(source, info).files)
-  const packed = packSourceTree(source, { ...info, hot: filesRead(wasm, join(work, 'cold'), work) })
-  if (packed.narHash !== narHash) throw new Error(`NIX_SOURCE_HASH_MISMATCH: packed ${packed.narHash}, flake.lock has ${narHash}`)
-  const out = join(NIX_ARTIFACTS, 'nixpkgs')
-  rmSync(out, { recursive: true, force: true })
-  writeTree(out, packed.files)
-  console.log(`nixpkgs ${rev}: ${Object.keys(packed.files).length} files, ${Object.values(packed.files).reduce((sum, bytes) => sum + bytes.length, 0)} bytes`)
-} finally {
-  rmSync(work, { recursive: true, force: true })
-}
+const work = ownedTempDir('build-nix-eval-')
+const info = { name: 'source', rev, lastModified }
+writeTree(join(work, 'cold'), packSourceTree(source, info).files)
+const packed = packSourceTree(source, { ...info, hot: filesRead(wasm, join(work, 'cold'), work) })
+if (packed.narHash !== narHash) throw new Error(`NIX_SOURCE_HASH_MISMATCH: packed ${packed.narHash}, flake.lock has ${narHash}`)
+const out = join(NIX_ARTIFACTS, 'nixpkgs')
+rmSync(out, { recursive: true, force: true })
+writeTree(out, packed.files)
+console.log(`nixpkgs ${rev}: ${Object.keys(packed.files).length} files, ${Object.values(packed.files).reduce((sum, bytes) => sum + bytes.length, 0)} bytes`)
