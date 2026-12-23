@@ -309,7 +309,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
   assert.ok(res.result)
   assert.equal(res.result.exitCode, 0, res.result.stderr)
   const [line1, line2] = res.result.stdout.trim().split('\n')
-  assert.equal(line1, 'alice|1001|/mnt/home/alice|/pkg|trusted-dev|preserved', 'reserved and policy env must not be spoofed')
+  assert.equal(line1, 'alice|1001|/mnt/home/alice|/pkg:/bin|trusted-dev|preserved', 'reserved and policy env must not be spoofed')
   assert.ok(!line2.includes('"evil"'), 'caller must not inject CHRONOLOG_PACKAGES')
   assert.ok(line2.includes('"jq"'), 'installed jq package preserved')
 })

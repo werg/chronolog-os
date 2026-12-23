@@ -16,6 +16,14 @@ export const REDUCERS = Object.freeze({
 
 
 
+
+
+
+
+export const MEMBER_MAX_FUEL = 1_000_000_000_000
+export const GUEST_MAX_FUEL = 100_000_000_000
+
+export const OS_PATH = '/pkg:/bin'
 export const FIRST_UID = 1001
 export const RESULTS_KEPT = 32
 
@@ -771,9 +779,12 @@ claimAccount,
 runsKept,
 SYSTEM_NAMES,
 writesOf,
+GUEST_MAX_FUEL,
 identityKind,
 isAdmin,
 mayWrite,
+MEMBER_MAX_FUEL,
+OS_PATH,
 resolveAccountForRun,
 signerPrincipal as resolveSignerPrincipal,
 sudoExecution,
@@ -811,8 +822,6 @@ export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
-
-const DEFAULT_MAX_FUEL = 100_000_000_000
 
 
 
@@ -987,7 +996,7 @@ return {
 }
 
 
-function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
+function validPolicy(policy, limit = MEMBER_MAX_FUEL) {
 if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'env'].includes(k))) return false
 const { maxFuel, writes, env } = policy
 if (maxFuel !== undefined && (typeof maxFuel !== 'number' || !Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
@@ -1113,7 +1122,7 @@ const env = pure
 ...sanitizeCallerEnv(command.env),
 ...state.policy?.env,
 PWD: cwd,
-PATH: '/pkg',
+PATH: OS_PATH,
 ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
 }
 : {
@@ -1126,7 +1135,7 @@ PATH: '/pkg',
 CHRONOLOG_PRINCIPAL: principal,
 CHRONOLOG_IDENTITY: identityKind(tx),
 PWD: cwd,
-PATH: '/pkg',
+PATH: OS_PATH,
 ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
 }
 delete env.CHRONOLOG_ACCOUNTS
@@ -1142,8 +1151,12 @@ return pkgRefs
 }
 
 
-function fuelCeiling(state, ctx) {
-return state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
+
+
+
+
+function fuelCeiling(state, ctx, tx) {
+return state.policy?.maxFuel ?? ctx.config?.maxFuel ?? (identityKind(tx) === 'member' ? MEMBER_MAX_FUEL : GUEST_MAX_FUEL)
 }
 
 
@@ -1230,7 +1243,7 @@ const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account,
 
 
 
-const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx)
+const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx, tx)
 const spawn = {
 pid: input.pid, descriptorRef: job.descriptor, lifecycle: 'resident', entry: '_start', wasi: true,
 argv, env, cwd, tty: { cols: tty.cols, rows: tty.rows },
@@ -1294,7 +1307,7 @@ const pureMode = input.pure === true
 const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
 const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
 const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
-const ceiling = fuelCeiling(state, ctx)
+const ceiling = fuelCeiling(state, ctx, tx)
 const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
 const drive = ctx.topic(state.drive)

@@ -247,7 +247,7 @@ async function perform(/** @type {PerformOptions} */ { url, method, request, bod
  * resolves to `'once'`, `'origin'` (remembered for that origin) or `'denied'`.
  * Always resolves to a receipt: a refusal or failed fetch is an error receipt
  * that ends the guest's wait instead of leaving it pending.
- * @param {HttpApp} app
+ * @param {Pick<HttpApp, 'content' | 'publicKeyHex' | 'logId'>} app
  * @param {HttpRequest} request
  * @returns {Promise<HttpReceipt | null>} the receipt (its `error` set when it refused or failed); null for
  *   an invalid request with no origin to name

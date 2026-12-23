@@ -22,6 +22,7 @@ mod ignore;
 mod jq;
 mod patch;
 mod pkg;
+mod pkg_build;
 /// `rg` itself, the same as in `rg.wasm`.
 #[path = "../../chronolog-search/src/search.rs"]
 mod search;
@@ -45,7 +46,7 @@ fn main() {
         .unwrap_or_else(|| "/mnt".to_string());
     env_map.entry("PWD".to_string()).or_insert_with(|| cwd.clone());
     env_map.entry("HOME".to_string()).or_insert_with(|| "/mnt".to_string());
-    env_map.entry("PATH".to_string()).or_insert_with(|| "/pkg".to_string());
+    env_map.entry("PATH".to_string()).or_insert_with(|| "/pkg:/bin".to_string());
 
     let stdin = input::Input::own();
     let mut stdout_buf = Vec::new();

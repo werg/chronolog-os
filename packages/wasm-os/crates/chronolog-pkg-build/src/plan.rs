@@ -1,0 +1,323 @@
+//! What of a plan is to be done. The sandbox has programs of its own for the tools a build starts
+//! with (shell, coreutils, compiler, …): a derivation of one of them is not built, its output is a
+//! directory of links to those. Everything else the wanted derivation needs is realised as written.
+
+use crate::aterm::{name_of, Derivation};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const FORMAT: &str = "chronolog-nix-plan/v1";
+
+pub struct Plan {
+    pub roots: Vec<String>,
+    pub derivations: BTreeMap<String, Derivation>,
+    pub sources: Map<String, Value>,
+}
+
+impl Plan {
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let Value::Object(mut plan) = serde_json::from_slice(bytes).map_err(|e| format!("the plan is no JSON: {e}"))? else {
+            return Err("the plan is no JSON object".into());
+        };
+        if plan.get("format").and_then(Value::as_str) != Some(FORMAT) {
+            return Err(format!("the plan is not a {FORMAT}"));
+        }
+        let roots = plan["roots"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        let mut derivations = BTreeMap::new();
+        for (path, text) in plan["derivations"].as_object().into_iter().flatten() {
+            derivations.insert(path.clone(), Derivation::parse(text.as_str().unwrap_or_default())?);
+        }
+        let Some(Value::Object(sources)) = plan.remove("sources") else { return Err("the plan has no sources".into()) };
+        Ok(Self { roots, derivations, sources })
+    }
+
+    /// The derivation it is for.
+    pub fn root(&self) -> Result<&String, String> {
+        match &self.roots[..] {
+            [root] => Ok(root),
+            _ => Err("the plan is not for one package".into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tool {
+    /// The compiler with its binary tools.
+    Compiler,
+    /// What fetches, from the files already downloaded.
+    Curl,
+    /// These commands of the OS.
+    Commands(&'static [&'static str]),
+}
+
+const COREUTILS: &[&str] = &[
+    "[", "arch", "b2sum", "base32", "base64", "basename", "basenc", "cat", "chgrp", "chmod", "chown", "chroot", "cksum", "comm", "cp",
+    "csplit", "cut", "date", "dd", "df", "dir", "dircolors", "dirname", "du", "echo", "env", "expand", "expr", "factor", "false", "fmt",
+    "fold", "groups", "head", "hostid", "id", "install", "join", "kill", "link", "ln", "logname", "ls", "md5sum", "mkdir", "mkfifo", "mknod",
+    "mktemp", "mv", "nice", "nl", "nohup", "nproc", "numfmt", "od", "paste", "pathchk", "pinky", "pr", "printenv", "printf", "ptx", "pwd",
+    "readlink", "realpath", "rm", "rmdir", "seq", "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "shred", "shuf", "sleep",
+    "sort", "split", "stat", "stty", "sum", "sync", "tac", "tail", "tee", "test", "timeout", "touch", "tr", "true", "truncate", "tsort",
+    "tty", "uname", "unexpand", "uniq", "unlink", "uptime", "users", "vdir", "wc", "who", "whoami", "yes",
+];
+pub const BINARY_TOOLS: &[&str] = &["ld", "ar", "nm", "ranlib", "strip", "objcopy", "objdump", "size", "readelf"];
+
+/// By the name of the derivation, without its version.
+const TOOLS: &[(&str, Tool)] = &[
+    ("bash", Tool::Commands(&["bash", "sh"])),
+    ("bash-interactive", Tool::Commands(&["bash", "sh"])),
+    ("binutils", Tool::Commands(BINARY_TOOLS)),
+    ("binutils-wrapper", Tool::Commands(BINARY_TOOLS)),
+    ("bzip2", Tool::Commands(&["bzip2", "bunzip2", "bzcat"])),
+    ("clang-wrapper", Tool::Compiler),
+    ("coreutils", Tool::Commands(COREUTILS)),
+    ("coreutils-full", Tool::Commands(COREUTILS)),
+    ("curl", Tool::Curl),
+    ("diffutils", Tool::Commands(&["cmp", "diff", "diff3", "sdiff"])),
+    ("ed", Tool::Commands(&["ed"])),
+    ("file", Tool::Commands(&["file"])),
+    ("findutils", Tool::Commands(&["find", "xargs"])),
+    ("gawk", Tool::Commands(&["gawk", "awk"])),
+    ("gcc-wrapper", Tool::Compiler),
+    ("gnugrep", Tool::Commands(&["grep", "egrep", "fgrep"])),
+    ("gnumake", Tool::Commands(&["make"])),
+    ("gnum4", Tool::Commands(&["m4"])),
+    ("gnupatch", Tool::Commands(&["patch"])),
+    ("gnused", Tool::Commands(&["sed"])),
+    ("gnutar", Tool::Commands(&["tar"])),
+    ("gzip", Tool::Commands(&["gzip", "gunzip", "zcat"])),
+    ("patch", Tool::Commands(&["patch"])),
+    // It edits ELF files, and nothing built here is one
+    ("patchelf", Tool::Commands(&[])),
+    ("python3", Tool::Commands(&["python3", "python"])),
+    ("python3-minimal", Tool::Commands(&["python3", "python"])),
+    ("xz", Tool::Commands(&["xz", "unxz", "xzcat", "lzma", "unlzma"])),
+    ("zstd", Tool::Commands(&["zstd", "unzstd", "zstdcat"])),
+];
+
+/// What cannot be built here, and is asked for by name so that it is said before anything runs.
+const ABSENT: &[(&str, &str)] = &[
+    ("cargo", "Rust programs need rustc"), ("clang", "a compiler"), ("cmake", "it builds with CMake"), ("gcc", "a compiler"), ("ghc", "Haskell"),
+    ("glibc", "the C library here is wasi-libc"), ("go", "Go programs need the Go compiler"), ("linux-headers", "there is no Linux kernel"),
+    ("llvm", "a compiler"), ("musl", "the C library here is wasi-libc"), ("ninja", "it builds with Ninja"), ("nodejs", "it needs Node"),
+    ("openjdk", "it needs Java"), ("perl", "its build scripts need Perl"), ("rustc", "Rust programs need rustc"),
+];
+
+/// `gnused` of `bootstrap-stage1-gnused-static-4.10`: without the bootstrap stage, the variant and the version.
+fn plain_name(name: &str) -> &str {
+    let mut name = name;
+    if let Some(rest) = name.strip_prefix("bootstrap-") {
+        // The compiler of a stage; a stage's standard environment is a derivation to run
+        name = rest.strip_prefix("stage").and_then(|r| r.split_once('-')).map_or(rest, |(_, r)| r);
+        name = name.strip_prefix("xgcc-").unwrap_or(name);
+    }
+    let version = name.match_indices('-').find(|(i, _)| name[i + 1..].starts_with(|c: char| c.is_ascii_digit())).map_or(name.len(), |(i, _)| i);
+    let name = &name[..version];
+    ["-static", "-musl", "-mes"].iter().find_map(|v| name.strip_suffix(v)).unwrap_or(name)
+}
+
+pub fn tool_of(drv_path: &str) -> Option<Tool> {
+    let name = name_of(drv_path);
+    if [".gz", ".xz", ".bz2", ".zst", ".patch"].iter().any(|ending| name.ends_with(ending)) {
+        return None; // its source
+    }
+    let plain = plain_name(name);
+    TOOLS.iter().find(|(tool, _)| *tool == plain).map(|(_, tool)| *tool)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step {
+    /// Its outputs are at hand from an earlier build.
+    Kept,
+    /// A file known by its hash, whose archive in nixpkgs' cache was downloaded.
+    Archive,
+    /// The same, before anybody looked for it there.
+    Ask,
+    Tool(Tool),
+    /// `builtin:fetchurl`, which Nix does itself.
+    Fetch,
+    Run,
+}
+
+/// What there is of a derivation's outputs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Have {
+    Outputs,
+    Archive,
+    /// Not even a word on whether the cache has it.
+    Nothing,
+    /// The cache does not have it.
+    NoArchive,
+}
+
+pub struct Task {
+    pub path: String,
+    pub step: Step,
+    /// The derivations whose outputs it uses.
+    pub needs: Vec<String>,
+}
+
+/// Attributes that say what a finished output may refer to. A name that only they hold is not needed to build.
+const CHECKS: &[&str] = &["allowedReferences", "allowedRequisites", "disallowedReferences", "disallowedRequisites", "outputChecks"];
+
+fn used_by(drv: &Derivation) -> Result<String, String> {
+    let mut text = drv.builder.clone();
+    for arg in &drv.args {
+        text.push('\n');
+        text.push_str(arg);
+    }
+    for (key, value) in &drv.env {
+        if key == "__json" {
+            let mut attrs: Map<String, Value> = serde_json::from_str(value).map_err(|e| format!("structured attributes are no JSON: {e}"))?;
+            attrs.retain(|key, _| !CHECKS.contains(&key.as_str()));
+            text.push_str(&Value::Object(attrs).to_string());
+        } else if !CHECKS.contains(&key.as_str()) {
+            text.push('\n');
+            text.push_str(value);
+        }
+    }
+    Ok(text)
+}
+
+/// What to do for the plan's roots, each after what it needs. `have` says what is at hand
+/// of a derivation. What a recipe fetches is known by its hash, so nixpkgs' cache can give it, whoever
+/// that is; its derivation runs only when the cache has none.
+pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have) -> Result<Vec<Task>, String> {
+    let mut order = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut users: BTreeMap<String, String> = BTreeMap::new();
+    // With what it needs once that is in the order
+    let mut stack: Vec<(String, Option<Vec<String>>)> = plan.roots.iter().rev().map(|root| (root.clone(), None)).collect();
+    while let Some((path, needs)) = stack.pop() {
+        if let Some(needs) = needs {
+            order.push(Task { path, step: Step::Run, needs });
+            continue;
+        }
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let drv = plan.derivations.get(&path).ok_or_else(|| format!("the plan lacks {path}"))?;
+        // What is asked for by its own name is built, also a tool
+        let tool = tool_of(&path).filter(|_| !plan.roots.contains(&path));
+        let step = match (tool, have(drv)) {
+            (_, Have::Outputs) => Some(Step::Kept),
+            (Some(tool), _) => Some(Step::Tool(tool)),
+            (None, Have::Archive) if drv.is_fixed() => Some(Step::Archive),
+            (None, Have::Nothing) if drv.is_fixed() => Some(Step::Ask),
+            _ if drv.builder == "builtin:fetchurl" => Some(Step::Fetch),
+            _ => None,
+        };
+        if let Some(step) = step {
+            order.push(Task { path, step, needs: Vec::new() });
+            continue;
+        }
+        if let Some((name, why)) = ABSENT.iter().find(|(name, _)| *name == plain_name(name_of(&path))) {
+            // Through what: the package itself comes first
+            let mut chain = Vec::new();
+            let mut at = &path;
+            while let Some(user) = users.get(at) {
+                chain.insert(0, name_of(user));
+                at = user;
+            }
+            let through = if chain.len() > 1 { format!(", by way of {}", chain[1..].join(", ")) } else { String::new() };
+            return Err(format!("this build needs {name}{through}, and the sandbox has none ({why})"));
+        }
+        let used = used_by(drv)?;
+        let mut needs = Vec::new();
+        for (input, _) in &drv.input_drvs {
+            let made = plan.derivations.get(input).ok_or_else(|| format!("the plan lacks {input}"))?;
+            if made.outputs.iter().any(|o| !o.path.is_empty() && used.contains(&o.path)) {
+                needs.push(input.clone());
+                users.entry(input.clone()).or_insert_with(|| path.clone());
+            }
+        }
+        stack.push((path, Some(needs.clone())));
+        stack.extend(needs.into_iter().rev().map(|input| (input, None)));
+    }
+    Ok(order)
+}
+
+/// The derivations that fetch, and all they need: they run first, so that everything there is to download is known at once.
+pub fn fetching(plan: &Plan, tasks: &[Task]) -> BTreeSet<String> {
+    let mut wanted = BTreeSet::new();
+    for task in tasks.iter().rev() {
+        if matches!(task.step, Step::Fetch | Step::Ask) || plan.derivations[&task.path].is_fixed() || wanted.contains(&task.path) {
+            wanted.insert(task.path.clone());
+            wanted.extend(task.needs.iter().cloned());
+        }
+    }
+    wanted
+}
+
+/// The input sources the tasks read, with those that a text among them names.
+pub fn sources(plan: &Plan, tasks: &[Task]) -> BTreeSet<String> {
+    let mut pending: Vec<&str> = tasks.iter().filter(|t| t.step == Step::Run)
+        .flat_map(|t| plan.derivations[&t.path].input_srcs.iter().map(String::as_str)).collect();
+    let mut out = BTreeSet::new();
+    while let Some(path) = pending.pop() {
+        if out.insert(path.to_owned()) {
+            if let Some(text) = plan.sources.get(path).and_then(|s| s["text"].as_str()) {
+                pending.extend(plan.sources.keys().map(String::as_str).filter(|other| text.contains(other)));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const HASH: &str = "00000000000000000000000000000000";
+
+    fn plan(drvs: &[(&str, &[&str], &str)]) -> Plan {
+        let path = |name: &str| format!("/nix/store/{HASH}-{name}");
+        let derivations: Map<String, Value> = drvs.iter().map(|(name, inputs, extra)| {
+            let fixed = name.ends_with(".gz");
+            let inputs_text: Vec<String> = inputs.iter().map(|i| format!(r#"("{}.drv",["out"])"#, path(i))).collect();
+            (format!("{}.drv", path(name)), json!(format!(
+                r#"Derive([("out","{}","{}","{}")],[{}],[],"x86_64-linux","/bin/sh",[],[("allowedRequisites","{}"),("needs","{extra}")])"#,
+                path(name), if fixed { "sha256" } else { "" }, if fixed { "aa" } else { "" }, inputs_text.join(","), path("glibc-2.44"),
+            )))
+        }).collect();
+        let root = format!("{}.drv", path(drvs[0].0));
+        Plan::parse(json!({ "format": FORMAT, "roots": [root], "derivations": derivations, "sources": {}, "packages": {} }).to_string().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn links_tools_fetches_sources_and_leaves_out_what_only_a_check_names() {
+        let at = |name: &str| format!("/nix/store/{HASH}-{name}");
+        let p = plan(&[
+            ("x-1.0", &["bash-5.3", "x.tar.gz", "glibc-2.44"], &format!("{} {}", at("bash-5.3"), at("x.tar.gz"))),
+            ("bash-5.3", &["glibc-2.44"], &at("glibc-2.44")), ("x.tar.gz", &[], ""), ("glibc-2.44", &[], ""),
+        ]);
+        let named = |have: Have| -> Vec<(String, Step)> {
+            let tasks = tasks(&p, &|drv| if drv.is_fixed() { have } else { Have::Nothing }).unwrap();
+            tasks.iter().map(|t| (name_of(&t.path).to_owned(), t.step)).collect()
+        };
+        let bash = ("bash-5.3".to_owned(), Step::Tool(tool_of(&format!("{}.drv", at("bash-5.3"))).unwrap()));
+        for (have, step) in [(Have::Nothing, Step::Ask), (Have::Archive, Step::Archive), (Have::NoArchive, Step::Run), (Have::Outputs, Step::Kept)] {
+            assert_eq!(named(have), [bash.clone(), ("x.tar.gz".into(), step), ("x-1.0".into(), Step::Run)]);
+        }
+        let all = tasks(&p, &|_| Have::Nothing).unwrap();
+        assert_eq!(fetching(&p, &all).iter().map(|path| name_of(path)).collect::<Vec<_>>(), ["x.tar.gz"]);
+    }
+
+    #[test]
+    fn says_what_is_missing_before_anything_runs() {
+        let p = plan(&[("x-1.0", &["glibc-2.44"], &format!("/nix/store/{HASH}-glibc-2.44")), ("glibc-2.44", &[], "")]);
+        assert!(tasks(&p, &|_| Have::Nothing).err().unwrap().contains("needs glibc, and"));
+        let p = plan(&[("x-1.0", &["y-2.0"], &format!("/nix/store/{HASH}-y-2.0")), ("y-2.0", &["perl-5.42"], &format!("/nix/store/{HASH}-perl-5.42")), ("perl-5.42", &[], "")]);
+        assert!(tasks(&p, &|_| Have::Nothing).err().unwrap().contains("needs perl, by way of y-2.0, and"));
+    }
+
+    #[test]
+    fn knows_a_tool_by_its_name_and_not_its_source() {
+        for name in ["gnused-4.10", "gnused-static-4.10", "bootstrap-stage1-gcc-wrapper-16.2.0", "bootstrap-stage-xgcc-gcc-wrapper-16.2.0", "bootstrap-coreutils-musl-9.11"] {
+            assert!(tool_of(&format!("/nix/store/{HASH}-{name}.drv")).is_some(), "{name}");
+        }
+        for name in ["sed-4.10.tar.xz", "bootstrap-stage1-stdenv-linux", "coreutils-9.11.tar.gz", "gnu-config-2024-01-01"] {
+            assert!(tool_of(&format!("/nix/store/{HASH}-{name}.drv")).is_none(), "{name}");
+        }
+    }
+}
