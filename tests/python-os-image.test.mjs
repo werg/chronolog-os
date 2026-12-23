@@ -74,7 +74,7 @@ test('an interpreter image fills the slot as it is, with the Chronolog modules a
     'the index names the CPython source build the image came from')
   assert.equal(index.python.version, '3.13.18', 'the version is the CPython release built')
   assert.equal(index.python.linking, 'static')
-  assert.deepEqual(Object.keys(index.python.files), ['bin/python3.wasm', 'lib/python3.13/chronolog.py', 'lib/python3.13/chronolog_ipython.py',
+  assert.deepEqual(Object.keys(index.python.files), ['bin/python3.wasm', 'lib/python3.13/chronolog.py', 'lib/python3.13/chronolog_adapt.py', 'lib/python3.13/chronolog_ipython.py',
     'lib/python3.13/chronolog_kernel.py', 'lib/python3.13/chronolog_pip.py', 'lib/python3.13/chronolog_pytest.py', 'lib/python3.13/mmap.py', 'lib/python3.13/os.py',
     'lib/python3.13/site-packages/chronolog-image.pth', 'lib/python3.13/site-packages/numpy/__init__.py', 'lib/python3.13/sitecustomize.py'])
   assert.equal(String(files.get('python3/lib/python3.13/site-packages/chronolog-image.pth')).split('\n').filter(line => line && !line.startsWith('#')).length, 0,
@@ -323,7 +323,7 @@ test('the committed Python image matches its index, and the OS preinstalls it wi
 }, async () => {
   const index = JSON.parse(readFileSync(committed, 'utf8'))
   for (const [path, bytes] of Object.entries(PYTHON_DRIVERS)) {
-    assert.equal(index.python.files['lib/' + path], sha256(bytes), 'stale Python driver: ' + path)
+    assert.equal(index.python.files['lib/' + path], sha256(bytes), 'stale Python driver (node scripts/build-python-image.mjs --drivers): ' + path)
   }
   for (const { dir, files } of [index.python, ...index.libraries]) {
     for (const [path, digest] of Object.entries(files)) assert.equal(sha256(readFileSync(join(PREINSTALLED_DIR, 'artifacts', dir, path))), digest, `${dir}/${path}`)

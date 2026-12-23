@@ -1,11 +1,11 @@
 /*
  * `js.wasm` (`/pkg/js`): Chronolog-native QuickJS-NG (`wasm32-wasip1`) JavaScript runtime
- * with direct `chronolog_proc` bindings + lightweight Node-compat shim (`console`, `process`,
- * `Buffer`, `TextEncoder`/`TextDecoder`, `path`, `fs`, `chronolog.*`).
- *
- * Replaces 4.0 MiB Boa with ~1.0 MiB QuickJS-NG: 3-4x smaller, 5-10x faster, full ES2023+.
+ * with direct `chronolog_proc` bindings (`chronolog.*`) and Node's everyday modules, which lib/
+ * writes in JavaScript over the few calls here.
  */
 #include <errno.h>
+#include <fcntl.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,29 +93,6 @@ static char *read_stdin_all(size_t *out_len) {
     buf[len] = '\0';
     if (out_len) *out_len = len;
     return buf;
-}
-
-static JSValue js_print_stream(JSContext *ctx, int argc, JSValueConst *argv, FILE *stream) {
-    for (int i = 0; i < argc; i++) {
-        if (i > 0) fputc(' ', stream);
-        const char *str = JS_ToCString(ctx, argv[i]);
-        if (!str) return JS_EXCEPTION;
-        fputs(str, stream);
-        JS_FreeCString(ctx, str);
-    }
-    fputc('\n', stream);
-    fflush(stream);
-    return JS_UNDEFINED;
-}
-
-static JSValue js_console_log(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    (void)this_val;
-    return js_print_stream(ctx, argc, argv, stdout);
-}
-
-static JSValue js_console_err(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    (void)this_val;
-    return js_print_stream(ctx, argc, argv, stderr);
 }
 
 static JSValue js_read_file(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -353,72 +330,444 @@ static JSValue js_process_exit(JSContext *ctx, JSValueConst this_val, int argc, 
     return JS_UNDEFINED;
 }
 
-#include "node-shim.h"
+
+/* The calls the modules in lib/ build Node's modules on. A failure is the negated WASI errno. */
+#define EXT(name) __attribute__((import_module("wasi_ext"), import_name(#name)))
+extern int32_t ext_spawn(const char *path, size_t path_len, const char *argv, size_t argv_len,
+                         const void *actions, size_t count, int32_t *pid) EXT(posix_spawn);
+extern int32_t ext_waitpid(int32_t pid, int32_t *status, int32_t options) EXT(waitpid);
+
+static void *array_buffer_memory(JSRuntime *rt, void *opaque, void *ptr, size_t size) {
+    (void)opaque;
+    if (size) return js_realloc_rt(rt, ptr, size);
+    js_free_rt(rt, ptr);
+    return NULL;
+}
+
+/* The bytes of a typed array or ArrayBuffer, without copying. */
+static uint8_t *bytes_of(JSContext *ctx, JSValueConst val, size_t *len) {
+    size_t offset = 0, view = 0, total = 0;
+    JSValue buffer = JS_GetTypedArrayBuffer(ctx, val, &offset, &view, NULL);
+    if (JS_IsException(buffer)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return JS_GetArrayBuffer(ctx, len, val);
+    }
+    uint8_t *data = JS_GetArrayBuffer(ctx, &total, buffer);
+    JS_FreeValue(ctx, buffer);
+    *len = view;
+    return data ? data + offset : NULL;
+}
+
+/* read(fd | path) -> ArrayBuffer | -errno */
+static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int fd = -1, own = 0;
+    int32_t limit = 0;
+    if (JS_IsNumber(argv[0])) JS_ToInt32(ctx, &fd, argv[0]);
+    else {
+        const char *p = JS_ToCString(ctx, argv[0]);
+        if (!p) return JS_EXCEPTION;
+        fd = open(p, O_RDONLY);
+        JS_FreeCString(ctx, p);
+        if (fd < 0) return JS_NewInt32(ctx, -errno);
+        own = 1;
+    }
+    if (argc > 1) JS_ToInt32(ctx, &limit, argv[1]);
+    size_t cap = limit > 0 ? (size_t)limit : 65536, len = 0;
+    uint8_t *data = js_malloc(ctx, cap);
+    int failed = 0;
+    while (data) {
+        if (len == cap) {
+            if (limit > 0) break;
+            uint8_t *more = js_realloc(ctx, data, cap * 2);
+            if (!more) { js_free(ctx, data); data = NULL; break; }
+            data = more;
+            cap *= 2;
+        }
+        ssize_t n = read(fd, data + len, cap - len);
+        if (n < 0) { if (errno == EINTR || errno == EAGAIN) continue; failed = errno; break; }
+        if (n == 0) break;
+        len += (size_t)n;
+        if (limit > 0) break;   /* one chunk, as it arrives */
+    }
+    if (own) close(fd);
+    if (!data) return JS_EXCEPTION;
+    if (failed) { js_free(ctx, data); return JS_NewInt32(ctx, -failed); }
+    return JS_NewArrayBuffer(ctx, data, len, 0, array_buffer_memory, NULL, false);
+}
+
+/* write(fd | path, bytes | string, open flags) -> 0 | -errno */
+static JSValue js_write(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    size_t len = 0;
+    const char *text = NULL;
+    const uint8_t *data;
+    if (JS_IsString(argv[1])) data = (const uint8_t *)(text = JS_ToCStringLen(ctx, &len, argv[1]));
+    else data = bytes_of(ctx, argv[1], &len);
+    if (!data) return JS_EXCEPTION;
+    int fd = -1, own = 0, failed = 0;
+    if (JS_IsNumber(argv[0])) {
+        JS_ToInt32(ctx, &fd, argv[0]);
+        if (fd == 1) fflush(stdout);
+        if (fd == 2) fflush(stderr);
+    } else {
+        int32_t how = 0;
+        if (argc > 2) JS_ToInt32(ctx, &how, argv[2]);
+        const char *p = JS_ToCString(ctx, argv[0]);
+        if (p) {
+            fd = open(p, O_WRONLY | O_CREAT | (how & 1 ? O_APPEND : O_TRUNC) | (how & 2 ? O_EXCL : 0), 0666);
+            failed = fd < 0 ? errno : 0;
+            JS_FreeCString(ctx, p);
+            own = 1;
+        }
+    }
+    for (size_t done = 0; !failed && done < len;) {
+        ssize_t n = write(fd, data + done, len - done);
+        if (n < 0) { if (errno == EINTR || errno == EAGAIN) continue; failed = errno; break; }
+        done += (size_t)n;
+    }
+    if (own && fd >= 0) close(fd);
+    if (text) JS_FreeCString(ctx, text);
+    return JS_NewInt32(ctx, -failed);
+}
+
+/* stat(path, follow) -> [mode, size, mtimeMs, atimeMs, ctimeMs, ino, nlink] | -errno */
+static JSValue js_stat(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    const char *p = JS_ToCString(ctx, argv[0]);
+    if (!p) return JS_EXCEPTION;
+    struct stat st;
+    int rc = argc > 1 && JS_ToBool(ctx, argv[1]) ? stat(p, &st) : lstat(p, &st);
+    int failed = errno;
+    JS_FreeCString(ctx, p);
+    if (rc) return JS_NewInt32(ctx, -failed);
+    double values[] = { (double)st.st_mode, (double)st.st_size,
+        st.st_mtim.tv_sec * 1e3 + st.st_mtim.tv_nsec / 1e6, st.st_atim.tv_sec * 1e3 + st.st_atim.tv_nsec / 1e6,
+        st.st_ctim.tv_sec * 1e3 + st.st_ctim.tv_nsec / 1e6, (double)st.st_ino, (double)st.st_nlink };
+    JSValue out = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < 7; i++) JS_SetPropertyUint32(ctx, out, i, JS_NewFloat64(ctx, values[i]));
+    return out;
+}
+
+/* op(kind, path, other) -> 0 | -errno, or the link's target for readlink */
+static JSValue js_op(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int32_t kind = 0;
+    JS_ToInt32(ctx, &kind, argv[0]);
+    const char *a = JS_ToCString(ctx, argv[1]);
+    if (!a) return JS_EXCEPTION;
+    const char *b = argc > 2 && !JS_IsUndefined(argv[2]) ? JS_ToCString(ctx, argv[2]) : NULL;
+    int rc = -1;
+    char link[4096];
+    JSValue out = JS_UNDEFINED;
+    errno = EINVAL;
+    switch (kind) {
+    case 0: rc = mkdir(a, 0777); break;
+    case 1: rc = rmdir(a); break;
+    case 2: rc = unlink(a); break;
+    case 3: if (b) rc = rename(a, b); break;
+    case 4: if (b) rc = symlink(a, b); break;
+    case 5: {
+        ssize_t n = readlink(a, link, sizeof link);
+        if (n >= 0) { rc = 0; out = JS_NewStringLen(ctx, link, (size_t)n); }
+        break;
+    }
+    case 6: rc = truncate(a, b ? strtol(b, NULL, 10) : 0); break;
+    }
+    int failed = errno;
+    JS_FreeCString(ctx, a);
+    if (b) JS_FreeCString(ctx, b);
+    if (rc) return JS_NewInt32(ctx, -failed);
+    return JS_IsUndefined(out) ? JS_NewInt32(ctx, 0) : out;
+}
+
+struct action { int32_t op, a, b; };
+
+/* spawn(path, argv block, env block, cwd, [stdin path, stdout path, stderr path]) -> [status] | -errno.
+ * argv and env are NUL-terminated strings, one after another; a missing path leaves the stream as it is. */
+static JSValue js_spawn(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t plen = 0, alen = 0, elen = 0, clen = 0;
+    const char *path = JS_ToCStringLen(ctx, &plen, argv[0]);
+    const char *args = JS_ToCStringLen(ctx, &alen, argv[1]);
+    const char *env = JS_ToCStringLen(ctx, &elen, argv[2]);
+    const char *cwd = JS_ToCStringLen(ctx, &clen, argv[3]);
+    struct action actions[16];
+    int opened[3], count = 0, open_count = 0, failed = 0;
+    int32_t pid = 0, status = 0;
+    if (!path || !args || !env || !cwd) return JS_EXCEPTION;
+    fflush(stdout);
+    fflush(stderr);
+    for (int stream = 0; stream < 3 && !failed; stream++) {
+        JSValue item = JS_GetPropertyUint32(ctx, argv[4], (uint32_t)stream);
+        if (JS_IsString(item)) {
+            const char *file = JS_ToCString(ctx, item);
+            int fd = file ? open(file, stream == 0 ? O_RDONLY : O_WRONLY | O_CREAT | O_APPEND, 0600) : -1;
+            if (fd < 0) failed = errno;
+            else {
+                opened[open_count++] = fd;
+                actions[count++] = (struct action){1 /* dup2 */, fd, stream};
+                actions[count++] = (struct action){2 /* close */, fd, 0};
+            }
+            if (file) JS_FreeCString(ctx, file);
+        }
+        JS_FreeValue(ctx, item);
+    }
+    if (!failed) {
+        actions[count++] = (struct action){3 /* env */, (int32_t)env, (int32_t)elen};
+        actions[count++] = (struct action){4 /* chdir */, (int32_t)cwd, (int32_t)clen};
+        failed = ext_spawn(path, plen, args, alen, actions, (size_t)count, &pid);
+    }
+    for (int i = 0; i < open_count; i++) close(opened[i]);
+    if (!failed) failed = ext_waitpid(pid, &status, 0);
+    JS_FreeCString(ctx, path);
+    JS_FreeCString(ctx, args);
+    JS_FreeCString(ctx, env);
+    JS_FreeCString(ctx, cwd);
+    if (failed) return JS_NewInt32(ctx, -failed);
+    JSValue out = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, out, 0, JS_NewInt32(ctx, status));
+    JS_SetPropertyUint32(ctx, out, 1, JS_NewInt32(ctx, pid));
+    return out;
+}
+
+static JSValue js_sleep(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    double ms = 0;
+    JS_ToFloat64(ctx, &ms, argv[0]);
+    if (ms > 0) {
+        struct timespec t = { (time_t)(ms / 1000), (long)((ms - (double)(time_t)(ms / 1000) * 1000) * 1e6) };
+        fflush(stdout);
+        nanosleep(&t, NULL);
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_utf8_encode(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t len = 0;
+    const char *s = JS_ToCStringLen(ctx, &len, argv[0]);
+    if (!s) return JS_EXCEPTION;
+    JSValue out = JS_NewArrayBufferCopy(ctx, (const uint8_t *)s, len);
+    JS_FreeCString(ctx, s);
+    return out;
+}
+
+static JSValue js_utf8_decode(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t len = 0;
+    const uint8_t *data = bytes_of(ctx, argv[0], &len);
+    if (!data) return JS_NewString(ctx, "");
+    return JS_NewStringLen(ctx, (const char *)data, len);
+}
+
+static JSValue js_sha256_bytes(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t len = 0;
+    const uint8_t *data = bytes_of(ctx, argv[0], &len);
+    char out[65];
+    if (chronolog_sha256(data ? data : (const uint8_t *)"", (uint32_t)len, (uint8_t *)out) < 0)
+        return JS_ThrowInternalError(ctx, "sha256 failed");
+    return JS_NewStringLen(ctx, out, 64);
+}
+
+static JSValue js_promise_state(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    int state = (int)JS_PromiseState(ctx, argv[0]);
+    if (state < 0) return JS_NULL;
+    JSValue out = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, out, 0, JS_NewInt32(ctx, state));
+    if (state != JS_PROMISE_PENDING) JS_SetPropertyUint32(ctx, out, 1, JS_PromiseResult(ctx, argv[0]));
+    return out;
+}
+
+/* compile(source, filename): the value of a script, under its own name in stack traces. */
+static JSValue js_compile(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t len = 0;
+    const char *src = JS_ToCStringLen(ctx, &len, argv[0]);
+    const char *name = JS_ToCString(ctx, argv[1]);
+    JSValue out = src && name ? JS_Eval(ctx, src, len, name, JS_EVAL_TYPE_GLOBAL) : JS_EXCEPTION;
+    if (src) JS_FreeCString(ctx, src);
+    if (name) JS_FreeCString(ctx, name);
+    return out;
+}
+
+static int compiles(JSContext *ctx, const char *src, size_t len, int type) {
+    JSValue val = JS_Eval(ctx, src, len, "<detect>", type | JS_EVAL_FLAG_COMPILE_ONLY);
+    int ok = !JS_IsException(val);
+    if (!ok) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, val);
+    return ok;
+}
+
+/* isModule(source): as Node detects it, what does not parse as a script and does as a module. */
+static JSValue js_is_module(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t len = 0;
+    const char *src = JS_ToCStringLen(ctx, &len, argv[0]);
+    if (!src) return JS_EXCEPTION;
+    int yes = (strstr(src, "import") || strstr(src, "export") || strstr(src, "await"))
+        && !compiles(ctx, src, len, JS_EVAL_TYPE_GLOBAL) && compiles(ctx, src, len, JS_EVAL_TYPE_MODULE);
+    JS_FreeCString(ctx, src);
+    return JS_NewBool(ctx, yes);
+}
+
+static void set_import_meta(JSContext *ctx, JSModuleDef *module, const char *path) {
+    if (path[0] != '/') return;
+    JSValue meta = JS_GetImportMeta(ctx, module);
+    if (JS_IsException(meta)) return;
+    const char *slash = strrchr(path, '/');
+    char *url = malloc(strlen(path) + 8);
+    if (url) {
+        sprintf(url, "file://%s", path);
+        JS_DefinePropertyValueStr(ctx, meta, "url", JS_NewString(ctx, url), JS_PROP_C_W_E);
+        free(url);
+    }
+    JS_DefinePropertyValueStr(ctx, meta, "filename", JS_NewString(ctx, path), JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(ctx, meta, "dirname", JS_NewStringLen(ctx, path, slash == path ? 1 : (size_t)(slash - path)), JS_PROP_C_W_E);
+    JS_FreeValue(ctx, meta);
+}
+
+/* requireEsm(path): an ES module's namespace, for require(). One with top-level await has not finished. */
+static JSValue js_require_esm(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    const char *path = JS_ToCString(ctx, argv[0]);
+    if (!path) return JS_EXCEPTION;
+    size_t len = 0;
+    char *src = read_entire_file(path, &len);
+    if (!src) { JS_FreeCString(ctx, path); return JS_ThrowReferenceError(ctx, "cannot open module"); }
+    JSValue val = JS_Eval(ctx, src, len, path, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    free(src);
+    if (JS_IsException(val)) { JS_FreeCString(ctx, path); return val; }
+    JSModuleDef *module = JS_VALUE_GET_PTR(val);
+    set_import_meta(ctx, module, path);
+    JS_FreeCString(ctx, path);
+    if (JS_ResolveModule(ctx, val) < 0) { JS_FreeValue(ctx, val); return JS_EXCEPTION; }
+    JSValue done = JS_EvalFunction(ctx, val);
+    if (JS_IsException(done)) return done;
+    if (JS_PromiseState(ctx, done) == JS_PROMISE_REJECTED) {
+        JSValue reason = JS_PromiseResult(ctx, done);
+        JS_FreeValue(ctx, done);
+        return JS_Throw(ctx, reason);
+    }
+    JS_FreeValue(ctx, done);
+    return JS_GetModuleNamespace(ctx, module);
+}
+
+/* NODE_LIB: each module of lib/ as a script whose value is its function. The build first compiles
+ * this file with their sources (-DEMIT_BYTECODE), runs it to compile them, and embeds the bytecode. */
+#include "node-lib.h"
+
+#ifndef EMIT_BYTECODE
+static JSValue lib_function(JSContext *ctx, const char *name) {
+    for (size_t i = 0; i < sizeof NODE_LIB / sizeof *NODE_LIB; i++) {
+        if (strcmp(NODE_LIB[i].name, name)) continue;
+        JSValue compiled = JS_ReadObject(ctx, NODE_LIB[i].code, NODE_LIB[i].length, JS_READ_OBJ_BYTECODE);
+        return JS_IsException(compiled) ? compiled : JS_EvalFunction(ctx, compiled);
+    }
+    return JS_UNDEFINED;
+}
+#endif
+
+
+#ifndef EMIT_BYTECODE
+static JSValue js_lib(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    const char *name = JS_ToCString(ctx, argv[0]);
+    if (!name) return JS_EXCEPTION;
+    JSValue out = lib_function(ctx, name);
+    JS_FreeCString(ctx, name);
+    return out;
+}
+#endif
+
+/* The object lib/core.js returns: how modules are found, and the event loop's steps. */
+static JSValue runtime;
+
+static JSValue call_runtime(JSContext *ctx, const char *method, int argc, JSValueConst *argv) {
+    JSValue fn = JS_GetPropertyStr(ctx, runtime, method);
+    JSValue out = JS_Call(ctx, fn, runtime, argc, argv);
+    JS_FreeValue(ctx, fn);
+    return out;
+}
 
 static char *resolve_module(JSContext *ctx, const char *base, const char *name, void *opaque) {
-    JSValue global = JS_GetGlobalObject(ctx);
-    JSValue resolve = JS_GetPropertyStr(ctx, global, "__modulePath");
+    (void)opaque;
     JSValue args[] = {JS_NewString(ctx, base), JS_NewString(ctx, name)};
-    JSValue val = JS_Call(ctx, resolve, global, 2, args);
+    JSValue val = call_runtime(ctx, "resolve", 2, args);
     const char *path = JS_IsException(val) ? NULL : JS_ToCString(ctx, val);
     char *result = path ? js_strdup(ctx, path) : NULL;
     if (path) JS_FreeCString(ctx, path);
     JS_FreeValue(ctx, val);
     JS_FreeValue(ctx, args[0]);
     JS_FreeValue(ctx, args[1]);
-    JS_FreeValue(ctx, resolve);
-    JS_FreeValue(ctx, global);
     return result;
 }
 
 static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque) {
-    char *file = NULL;
-    const char *src = NULL;
+    (void)opaque;
+    JSValue arg = JS_NewString(ctx, name);
+    JSValue source = call_runtime(ctx, "load", 1, &arg);
+    JS_FreeValue(ctx, arg);
+    if (JS_IsException(source)) return NULL;
     size_t len = 0;
-    if (!strcmp(name, "node:fs"))
-        src = "export default fs; export const {readFileSync,writeFileSync,existsSync,readdirSync}=fs";
-    else if (!strcmp(name, "node:path") || !strcmp(name, "node:path/posix"))
-        src = "export default path; export const {normalize,join,resolve,isAbsolute,dirname,basename,extname,sep,delimiter}=path";
-    else if (!strcmp(name, "node:crypto"))
-        src = "export default crypto; export const {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual,getRandomValues}=crypto";
-    else if (!strcmp(name, "node:http") || !strcmp(name, "node:https"))
-        src = "const h=globalThis.__nodeHttp; export default h; export const {createServer,request,get}=h";
-    else if (!strcmp(name, "node:buffer"))
-        src = "export const Buffer=globalThis.Buffer; export default {Buffer}";
-    else if (!strcmp(name, "node:process"))
-        src = "export default process; export const {argv,env,cwd,exit,platform,arch}=process";
-    else if (!strcmp(name, "node:url"))
-        src = "export function fileURLToPath(u){const s=String(u);if(!s.startsWith('file:///'))throw Error('Expected file URL');return decodeURIComponent(s.slice(7))}"
-              "export function pathToFileURL(p){const href='file://'+path.resolve(p).split('/').map(encodeURIComponent).join('/');return {href,toString:()=>href}}"
-              "export default {fileURLToPath,pathToFileURL}";
-    else if (!strcmp(name, "node:assert") || !strcmp(name, "node:assert/strict"))
-        src = "const a=globalThis.__nodeAssert; export default a; export const {ok,equal,strictEqual,notEqual,notStrictEqual,deepEqual,deepStrictEqual,throws,rejects,match,fail}=a";
-    else if (!strcmp(name, "node:test"))
-        src = "const t=globalThis.__nodeTest; export default t; export const {test,it,describe}=t";
-    else if (!strcmp(name, "node:os"))
-        src = "export const platform=()=>'wasi', arch=()=>'wasm32', tmpdir=()=>'/tmp', homedir=()=>process.env.HOME||'/mnt', EOL='\\n'; export default {platform,arch,tmpdir,homedir,EOL}";
-    if (src) len = strlen(src);
-    else if (name[0] == '/') src = file = read_entire_file(name, &len);
-    if (!src) {
-        JS_ThrowReferenceError(ctx, "module not found: %s", name);
-        return NULL;
-    }
+    const char *src = JS_ToCStringLen(ctx, &len, source);
+    JS_FreeValue(ctx, source);
+    if (!src) return NULL;
     JSValue val = JS_Eval(ctx, src, len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-    free(file);
+    JS_FreeCString(ctx, src);
     if (JS_IsException(val)) return NULL;
     JSModuleDef *module = JS_VALUE_GET_PTR(val);
+    set_import_meta(ctx, module, name);
     JS_FreeValue(ctx, val);
     return module;
 }
 
+static void dump_error(JSContext *ctx) {
+    JSValue exc = JS_GetException(ctx);
+    const char *str = JS_ToCString(ctx, exc);
+    if (str) {
+        fprintf(stderr, "js: %s\n", str);
+        JS_FreeCString(ctx, str);
+    }
+    JS_FreeValue(ctx, exc);
+}
+
+/* runModule(source, name) -> the promise of an ES module main program's evaluation. */
+static JSValue js_run_module(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    (void)argc;
+    size_t len = 0;
+    const char *src = JS_ToCStringLen(ctx, &len, argv[0]);
+    const char *name = JS_ToCString(ctx, argv[1]);
+    JSValue out = JS_EXCEPTION;
+    if (src && name) {
+        JSValue val = JS_Eval(ctx, src, len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (!JS_IsException(val)) {
+            set_import_meta(ctx, JS_VALUE_GET_PTR(val), name);
+            if (JS_ResolveModule(ctx, val) < 0) JS_FreeValue(ctx, val);
+            else out = JS_EvalFunction(ctx, val);
+        }
+    }
+    if (src) JS_FreeCString(ctx, src);
+    if (name) JS_FreeCString(ctx, name);
+    return out;
+}
+
+#ifndef EMIT_BYTECODE
 static void install_globals(JSContext *ctx, int script_argc, char **script_argv) {
     JSValue global = JS_GetGlobalObject(ctx);
-
-    JSValue console_obj = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, console_obj, "log", JS_NewCFunction(ctx, js_console_log, "log", 1));
-    JS_SetPropertyStr(ctx, console_obj, "error", JS_NewCFunction(ctx, js_console_err, "error", 1));
-    JS_SetPropertyStr(ctx, console_obj, "warn", JS_NewCFunction(ctx, js_console_err, "warn", 1));
-    JS_SetPropertyStr(ctx, global, "console", console_obj);
 
     JSValue chrono = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, chrono, "readFile", JS_NewCFunction(ctx, js_read_file, "readFile", 1));
@@ -452,24 +801,70 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
         }
     }
     JS_SetPropertyStr(ctx, proc, "env", env_obj);
-    JS_SetPropertyStr(ctx, proc, "exit", JS_NewCFunction(ctx, js_process_exit, "exit", 1));
     JS_SetPropertyStr(ctx, global, "process", proc);
 
-    JS_FreeValue(ctx, global);
+    JSValue host = JS_NewObject(ctx);
+    static const struct { const char *name; JSCFunction *fn; int length; } natives[] = {
+        {"read", js_read, 2}, {"write", js_write, 3}, {"stat", js_stat, 2}, {"op", js_op, 3}, {"readdir", js_readdir, 1},
+        {"spawn", js_spawn, 5}, {"sleep", js_sleep, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
+        {"sha256", js_sha256_bytes, 1}, {"promise", js_promise_state, 1}, {"lib", js_lib, 1},
+        {"compile", js_compile, 2}, {"isModule", js_is_module, 1}, {"requireEsm", js_require_esm, 1}, {"runModule", js_run_module, 2}, {"exit", js_process_exit, 1},
+    };
+    for (size_t i = 0; i < sizeof natives / sizeof *natives; i++)
+        JS_SetPropertyStr(ctx, host, natives[i].name, JS_NewCFunction(ctx, natives[i].fn, natives[i].name, natives[i].length));
 
-    JSValue shim = JS_Eval(ctx, NODE_SHIM_JS, strlen(NODE_SHIM_JS), "<node-shim>", JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(shim)) { fputs("js: shim initialization failed\n", stderr); exit(1); }
-    JS_FreeValue(ctx, shim);
+    JSValue core = lib_function(ctx, "core");
+    runtime = JS_IsFunction(ctx, core) ? JS_Call(ctx, core, global, 1, (JSValueConst *)&host) : JS_EXCEPTION;
+    if (JS_IsException(runtime)) { dump_error(ctx); fputs("js: shim initialization failed\n", stderr); exit(1); }
+    JS_FreeValue(ctx, core);
+    JS_FreeValue(ctx, host);
+    JS_FreeValue(ctx, global);
 }
 
-static void dump_error(JSContext *ctx) {
+static void rejected(JSContext *ctx, JSValueConst promise, JSValueConst reason, bool handled, void *opaque) {
+    (void)opaque;
+    JSValueConst args[] = {promise, reason, JS_NewBool(ctx, handled)};
+    JSValue out = call_runtime(ctx, "rejection", 3, args);
+    JS_FreeValue(ctx, out);
+}
+
+/* What the pending exception is goes to the program's uncaughtException handlers, or ends it. */
+static void uncaught(JSContext *ctx) {
     JSValue exc = JS_GetException(ctx);
-    const char *str = JS_ToCString(ctx, exc);
-    if (str) {
-        fprintf(stderr, "js: %s\n", str);
-        JS_FreeCString(ctx, str);
-    }
+    JSValue out = call_runtime(ctx, "uncaught", 1, &exc);
+    if (JS_IsException(out)) { JS_Throw(ctx, exc); dump_error(ctx); exit(1); }
+    JS_FreeValue(ctx, out);
     JS_FreeValue(ctx, exc);
+}
+
+static void run_jobs(JSRuntime *rt, JSContext *ctx) {
+    JSContext *job_ctx = NULL;
+    int r;
+    while ((r = JS_ExecutePendingJob(rt, &job_ctx)) != 0)
+        if (r < 0) uncaught(job_ctx ? job_ctx : ctx);
+}
+
+/* Node's order: process.nextTick's queue, then the promise jobs, until both are empty; then one timer,
+ * input or immediate callback, and the two queues again. An ES module's main program runs inside a
+ * promise job, so there the jobs come first. */
+static void event_loop(JSRuntime *rt, JSContext *ctx, bool module) {
+    if (module) run_jobs(rt, ctx);
+    for (;;) {
+        int more;
+        do {
+            JSValue ran = call_runtime(ctx, "ticks", 0, NULL);
+            if (JS_IsException(ran)) uncaught(ctx);
+            run_jobs(rt, ctx);
+            JSValue pending = call_runtime(ctx, "pending", 0, NULL);
+            more = JS_ToBool(ctx, pending) > 0;
+            JS_FreeValue(ctx, pending);
+        } while (more);
+        JSValue stepped = call_runtime(ctx, "step", 0, NULL);
+        if (JS_IsException(stepped)) { uncaught(ctx); continue; }
+        int ran = JS_ToBool(ctx, stepped);
+        JS_FreeValue(ctx, stepped);
+        if (!ran) break;
+    }
 }
 
 static ssize_t read_key(char *c) {
@@ -570,98 +965,56 @@ static const JSMallocFunctions WASI_MF = {
 };
 
 int main(int argc, char **argv) {
-    char *code = NULL;
-    size_t code_len = 0;
-    const char *filename = "<eval>";
-    int script_argc = 0;
-    char **script_argv = NULL;
-
     bool interactive = argc >= 2 && !strcmp(argv[1], "-i");
-    bool test_runner = argc >= 2 && !strcmp(argv[1], "--test");
-    if (interactive) {
-        script_argc = argc - 2;
-        script_argv = argv + 2;
-    } else if (test_runner) {
-        const char *runner_src =
-            "const files = globalThis.__discoverTests(process.argv.slice(2));\n"
-            "if (!files.length) { console.error('No test files found'); process.exit(1); }\n"
-            "for (const f of files) { await import(f); }\n";
-        code = strdup(runner_src);
-        code_len = strlen(code);
-        filename = "<node-test>.mjs";
-        script_argc = argc - 2;
-        script_argv = argv + 2;
-    } else if (argc >= 3 && (strcmp(argv[1], "-e") == 0 || strcmp(argv[1], "--eval") == 0)) {
-        code = strdup(argv[2]);
-        code_len = strlen(code);
-        script_argc = argc - 3;
-        script_argv = argv + 3;
-    } else if (argc >= 2 && argv[1][0] != '-') {
-        char *abs = resolve_path(argv[1]);
-        code = read_entire_file(abs, &code_len);
-        if (!code) {
-            fprintf(stderr, "js: %s: cannot open file\n", argv[1]);
-            free(abs);
-            return 1;
-        }
-        filename = argv[1];
-        free(abs);
-        script_argc = argc - 2;
-        script_argv = argv + 2;
-    } else {
-        code = read_stdin_all(&code_len);
-        filename = "<stdin>";
-    }
-
     JSRuntime *rt = JS_NewRuntime2(&WASI_MF, NULL);
     JS_SetMemoryLimit(rt, 48 * 1024 * 1024);
     JS_SetMaxStackSize(rt, 1024 * 1024);
     JSContext *ctx = JS_NewContext(rt);
-    install_globals(ctx, script_argc, script_argv);
-
+    install_globals(ctx, interactive ? argc - 2 : 0, interactive ? argv + 2 : NULL);
     JS_SetModuleLoaderFunc(rt, resolve_module, load_module, NULL);
-    if (interactive) {
-        int status = repl(rt, ctx);
-        JS_FreeContext(ctx);
-        JS_FreeRuntime(rt);
-        return status;
-    }
-    size_t n = strlen(filename);
-    bool module = (n >= 4 && !strcmp(filename + n - 4, ".mjs")) || JS_DetectModule(code, code_len);
-    char *abs = module ? resolve_path(filename) : NULL;
-    JSValue val = JS_Eval(ctx, code, code_len, abs ? abs : filename, module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
-    free(abs);
+    JS_SetHostPromiseRejectionTracker(rt, rejected, NULL);
     int exit_code = 0;
-    if (JS_IsException(val)) {
-        dump_error(ctx);
-        exit_code = 1;
+    if (interactive) {
+        exit_code = repl(rt, ctx);
+    } else {
+        JSValue args = JS_NewArray(ctx);
+        for (int i = 1; i < argc; i++) JS_SetPropertyUint32(ctx, args, (uint32_t)i - 1, JS_NewString(ctx, argv[i]));
+        JSValue module = call_runtime(ctx, "main", 1, &args);
+        JS_FreeValue(ctx, args);
+        if (JS_IsException(module)) uncaught(ctx);
+        event_loop(rt, ctx, JS_ToBool(ctx, module) > 0);
+        JS_FreeValue(ctx, module);
+        JSValue code = call_runtime(ctx, "finish", 0, NULL);
+        if (JS_IsException(code)) uncaught(ctx);
+        else JS_ToInt32(ctx, &exit_code, code);
+        JS_FreeValue(ctx, code);
     }
-    /* Drain microtask/Promise jobs deterministically */
-    JSContext *job_ctx = NULL;
-    for (;;) {
-        int r = JS_ExecutePendingJob(rt, &job_ctx);
-        if (r < 0) {
-            dump_error(job_ctx);
-            exit_code = 1;
-            break;
-        }
-        if (r == 0) break;
-    }
-
-    if (module && exit_code == 0) {
-        JSPromiseStateEnum state = JS_PromiseState(ctx, val);
-        if (state == JS_PROMISE_REJECTED) {
-            JS_Throw(ctx, JS_PromiseResult(ctx, val));
-            dump_error(ctx);
-            exit_code = 1;
-        } else if (state == JS_PROMISE_PENDING) {
-            fputs("js: pending top-level await\n", stderr);
-            exit_code = 1;
-        }
-    }
-    JS_FreeValue(ctx, val);
-    free(code);
-    JS_FreeContext(ctx);
-    JS_FreeRuntime(rt);
+    fflush(stdout);
+    /* The process ends here: what the program still holds is not worth walking to free. */
     return exit_code;
 }
+#else
+/* Each module's bytecode to stdout: its length (four bytes, little-endian), then the bytes. */
+int main(void) {
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx = JS_NewContext(rt);
+    for (size_t i = 0; i < sizeof NODE_LIB / sizeof *NODE_LIB; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "node:%s", NODE_LIB[i].name);
+        JSValue fn = JS_Eval(ctx, NODE_LIB[i].source, strlen(NODE_LIB[i].source), name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        size_t length = 0;
+        uint8_t *code = JS_IsException(fn) ? NULL : JS_WriteObject(ctx, &length, fn, JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_STRIP_SOURCE);   /* line numbers stay */
+        if (!code) {
+            JSValue error = JS_GetException(ctx);
+            fprintf(stderr, "%s: %s\n", name, JS_ToCString(ctx, error));
+            return 1;
+        }
+        uint32_t n = (uint32_t)length;
+        fwrite(&n, 4, 1, stdout);
+        fwrite(code, 1, length, stdout);
+        js_free(ctx, code);
+        JS_FreeValue(ctx, fn);
+    }
+    return fflush(stdout) ? 1 : 0;
+}
+#endif

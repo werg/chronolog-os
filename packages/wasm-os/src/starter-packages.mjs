@@ -13,12 +13,12 @@ export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterP
   js: Object.freeze({
     name: 'js',
     wasmPath: toolArtifact('js.wasm'),
-    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~717 KiB) with Node-compat shim and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
+    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~1.2 MiB) with Node-compat modules and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
   }),
   node: Object.freeze({
     name: 'node',
     wasmPath: toolArtifact('js.wasm'),
-    description: 'QuickJS-NG with a text-oriented subset of Node APIs and guest ESM imports',
+    description: 'QuickJS-NG with Node\'s everyday modules, CommonJS and ES modules, and node --test',
   }),
   jq: Object.freeze({
     name: 'jq',
