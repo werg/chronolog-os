@@ -30,9 +30,9 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### From 0.12.0 to the next
+### From 0.12.0 to 0.13.0
 
-The next release needs Chronolog 0.3.9. Make pages and their OS anew.
+0.13.0 needs Chronolog 0.3.9. Make pages and their OS anew.
 
 - `node` nests calls, JSON, source text and callbacks thousands deep, then throws a `RangeError` that a
   program can catch. It died at 500 nested calls before.
