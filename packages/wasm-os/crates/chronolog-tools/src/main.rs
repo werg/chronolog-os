@@ -151,7 +151,15 @@ mod tests {
         );
         assert_eq!(rc, 0);
         assert!(dir.join("node_modules/tiny/index.js").exists());
-        assert!(dir.join("node_modules/.bin/tiny.json").exists());
+        assert_eq!(fs::read_to_string(dir.join("node_modules/.bin/tiny")).unwrap(), "#!/bin/sh\nexec node \"$(dirname \"$0\")/../tiny/cli.js\" \"$@\"\n");
+        fs::write(dir.join("package.json"), r#"{"scripts":{"prebuild":"echo a","build":"tiny","postbuild":"echo b","bad":"no"}}"#).unwrap();
+        let mut ran = Vec::new();
+        let mut npm = |args: &[&str]| npm::run_npm_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &dir, |_, _, _| Err("no network".into()), |script, _| {
+            ran.push(script.to_string());
+            Ok(if script == "no" { 3 } else { 0 })
+        });
+        assert_eq!((npm(&["run", "build", "--", "--mode", "it's"]), npm(&["run", "bad"]), npm(&["run", "none"])), (0, 3, 1));
+        assert_eq!(ran, ["echo a", "tiny '--mode' 'it'\\''s'", "echo b", "no"]);
 
         let bad_sri = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode([0u8; 64]));
         assert!(npm::extract_npm_tarball(&good, &bad_sri, &dir.join("t1")).unwrap_err().contains("NPM_INTEGRITY_MISMATCH"));
