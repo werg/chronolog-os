@@ -110,6 +110,10 @@ function describe(app, { domain, factId, message }) {
   }
 }
 
+/** As `describe`, from the session `app` is served by where it is an attachment. @param {OsApp} app @param {Interruption} stop */
+const described = async (app, stop) =>
+  (await app.stoppedCommands?.())?.find(at => at.domain === stop.domain && at.factId === (stop.factId ?? null)) ?? describe(app, stop)
+
 /**
  * The commands this page stands still at, at most one for each of its domains; none while it runs,
  * or while it waits for something that comes by itself. Read it again on `app.onChange`.
@@ -163,7 +167,7 @@ export async function assertGoesOn(app, { operationId, updates }) {
   const topics = new Set(updates.map(update => update.topic))
   const stop = await lastingStop(app, app.session?.domainOfTopic?.(updates[0]?.topic))
   if (!stop) return
-  const at = describe(app, stop)
+  const at = await described(app, stop)
   if (at.topics.some(topic => topics.has(topic)) && !await app.operations?.get(operationId)) throw stoppedError(at, { sent: false, own: false })
 }
 
@@ -211,7 +215,8 @@ export function whenFolded(app, op, topic) {
         const stop = await lastingStop(app, domain)
         // What is before the stop has its outcome, and `materialized` brings it
         if (over || !stop || (await op.inspect?.())?.materialized) return
-        end(() => reject(stoppedError(describe(app, stop), { sent: true, own: stop.factId === op.id })))
+        const at = await described(app, stop)
+        end(() => reject(stoppedError(at, { sent: true, own: stop.factId === op.id })))
       } finally {
         checking = false
       }
