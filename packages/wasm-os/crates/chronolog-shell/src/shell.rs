@@ -17,6 +17,7 @@ mod cond;
 mod expand;
 mod fds;
 mod find;
+mod jobs;
 mod lookup;
 mod syntax;
 mod vars;
@@ -81,13 +82,14 @@ pub struct Shell {
     jump: Option<(usize, bool)>,
     /// Inside a block with `2>&1`: what each command writes to stderr goes to stdout as it ends.
     merged: bool,
-    /// The status of each command started with `&`, which runs to its end at once. The first is
-    /// process 2, for `$!` and `wait`.
-    background: Vec<i32>,
+    background: Vec<jobs::Job>,
+    /// The seconds the shell has slept, which nothing waited for.
+    clock: f64,
     /// `getopts`: characters read of the argument OPTIND names.
     option_at: usize,
     exit_trap: Option<String>,
-    interrupt_trap: Option<String>,
+    /// By signal number; an empty one ignores it.
+    traps: Rc<BTreeMap<i32, String>>,
     arrays: Rc<BTreeMap<String, BTreeMap<usize, String>>>,
     /// `declare -A`
     assocs: Rc<BTreeMap<String, BTreeMap<String, String>>>,
@@ -145,9 +147,10 @@ impl Shell {
             jump: None,
             merged: false,
             background: Vec::new(),
+            clock: 0.0,
             option_at: 0,
             exit_trap: None,
-            interrupt_trap: None,
+            traps: Rc::default(),
             arrays: Rc::new(BTreeMap::new()),
             assocs: Rc::default(),
             attributes: Rc::default(),
@@ -184,9 +187,10 @@ impl Shell {
             jump: None,
             merged: false,
             background: Vec::new(),
+            clock: 0.0,
             option_at: 0,
             exit_trap: None,
-            interrupt_trap: None,
+            traps: Rc::default(),
             arrays: Rc::new(BTreeMap::new()),
             assocs: Rc::default(),
             attributes: Rc::default(),
@@ -274,7 +278,7 @@ impl Shell {
                     let status = child.exec_list(&tokens[start..end], &mut 0, &[], stdin, stdout, stderr);
                     child.finish(status, stdin, stdout, stderr)
                 };
-                self.background.push(status);
+                self.started(&tokens[start..end], status, stdin, stderr);
                 *pos = end + 1;
                 self.last_status = 0;
                 continue;
@@ -1050,7 +1054,10 @@ impl Shell {
             "set" => return self.options(args, stdout, stderr),
             "read" => return self.read_line(args, stdin, stderr),
             "trap" => return self.trap(args, stdout, stderr),
-            "kill" => return self.interrupt(args, stdin, stdout, stderr),
+            "kill" => return self.kill(args, stdin, stdout, stderr),
+            "jobs" => return self.jobs(args, stdout),
+            "sleep" => return self.sleep(args, stderr),
+            "timeout" => return self.timeout(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
             "eval" => {
                 let code_str = args.join(" ");
                 return self.eval(&code_str, stdin, stdout, stderr);
@@ -1082,13 +1089,7 @@ impl Shell {
                 for expr in args { value = self.arithmetic(expr, stdin, stderr).unwrap_or(0); }
                 return i32::from(value == 0);
             }
-            "wait" => {
-                // Every one has ended: the status is the last operand's
-                return args.last().map_or(0, |pid| {
-                    let job = pid.parse::<usize>().ok().and_then(|pid| pid.checked_sub(2));
-                    job.and_then(|job| self.background.get(job)).copied().unwrap_or(127)
-                });
-            }
+            "wait" => return self.wait(args, stderr),
             "mapfile" | "readarray" => return self.mapfile(args, stdin, stderr),
             "shopt" => {
                 let on = args.first().is_some_and(|a| a == "-s");
@@ -1203,24 +1204,6 @@ impl Shell {
                 let _ = writeln!(stderr, "sh: {cmd}: command not found");
                 127
             });
-        }
-
-        if cmd == "timeout" {
-            let mut idx = 0;
-            while idx < args.len() && args[idx].starts_with('-') {
-                let flag = &args[idx];
-                idx += 1;
-                if matches!(flag.as_str(), "-s" | "--signal" | "-k" | "--kill-after") && idx < args.len() {
-                    idx += 1;
-                }
-            }
-            if idx + 1 >= args.len() {
-                let _ = writeln!(stderr, "timeout: missing operand");
-                return 125;
-            }
-            // Skip duration token (fuel budget enforces deterministic execution time limits)
-            idx += 1;
-            return self.dispatch(&args[idx], &args[idx + 1..], stdin, stdout, stderr);
         }
 
         // 3. In-process POSIX coreutils

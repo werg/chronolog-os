@@ -754,3 +754,22 @@ fn descriptors_from_3_on_stand_for_files() {
     let script = format!("cd {d}; echo kept > in; exec 3< in; echo no >&3; echo $?; exec 3<&-; read x <&3; echo $?; cat in; exec 7< missing; echo $?; exec 3> w; {{ echo z; }} >&3; echo after; cat w");
     assert_eq!(run(&script, "", 0), "1\n1\nkept\n1\nafter\nz\n");
 }
+
+#[test]
+fn jobs_that_sleep_run_until_the_shell_has_waited_past_them() {
+    assert_eq!(run("sleep 30 & kill $!; wait $!; echo $?; jobs; timeout 0.1 sleep 5; echo $?; timeout 9 sleep 5; echo $?; timeout -s KILL 1 sleep 2; echo $?", "", 0), "143\n124\n0\n137\n");
+    let script = "sleep 3 >/dev/null & sleep 1 & jobs; sleep 2; jobs; kill -0 $!; echo $?; kill -9 %1; wait %1; echo $?";
+    assert_eq!(run(script, "", 0), "[1]-  Running                    sleep 3 &\n[2]+  Running                    sleep 1 &\n[1]+  Running                    sleep 3 &\n1\n137\n");
+    assert_eq!(run("sleep 1 & p=$!; n=0; while kill -0 $p 2>/dev/null; do sleep 0.3; (( n++ )); done; echo $n; wait $p; echo $?", "", 0), "4\n0\n");
+    // Other jobs have ended at once, and kill takes them until they are waited for
+    assert_eq!(run("(exit 7) & kill $!; echo $?; wait $!; echo $?; kill $! 2>/dev/null; echo $?; kill 99 2>/dev/null; echo $?; wait 99 2>/dev/null; echo $?", "", 0), "0\n7\n1\n1\n127\n");
+    assert_eq!(run("sleep x 2>/dev/null; echo $?; timeout y sleep 1 2>/dev/null; echo $?; kill -FOO 1 2>/dev/null; echo $?", "", 0), "1\n125\n1\n");
+}
+
+#[test]
+fn the_shell_signals_itself() {
+    assert_eq!(run("sh -c 'kill -TERM $$; echo never'; echo $?; kill -0 $$; echo $?", "", 0), "143\n0\n");
+    assert_eq!(run("trap 'echo got' TERM; kill $$; echo after $?; trap -p; trap '' HUP; kill -HUP $$; echo on", "", 0), "got\nafter 0\ntrap -- 'echo got' SIGTERM\non\n");
+    assert_eq!(run("trap 'echo bye' EXIT; kill $$", "", 143), "bye\n");
+    assert_eq!(run("trap 'echo bye' EXIT; kill -9 $$", "", 137), "");
+}

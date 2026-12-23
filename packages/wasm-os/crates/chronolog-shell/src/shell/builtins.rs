@@ -1,5 +1,4 @@
-//! State scoped to one interpreter. There is no ambient POSIX signal queue
-//! in WASI. The shell can send itself INT at a deterministic command boundary.
+//! State scoped to one interpreter, and the builtins that read it.
 use super::Shell;
 use crate::coreutils;
 use std::collections::BTreeMap;
@@ -32,7 +31,7 @@ impl Shell {
         child.exit_requested = None;
         child.return_requested = None;
         child.exit_trap = None;
-        child.interrupt_trap = self.interrupt_trap.clone().filter(String::is_empty);
+        child.inherited_traps();
         child.substitution_status = None;
         child.command_string = false;
         child
@@ -63,71 +62,6 @@ impl Shell {
             self.eval(&action, stdin, stdout, stderr);
         }
         self.exit_requested.unwrap_or(status)
-    }
-
-    pub(super) fn trap(
-        &mut self,
-        args: &[String],
-        stdout: &mut Vec<u8>,
-        stderr: &mut Vec<u8>,
-    ) -> i32 {
-        if args.is_empty() || args == ["-p"] {
-            for (sig, handler) in [("EXIT", &self.exit_trap), ("INT", &self.interrupt_trap)] {
-                if let Some(body) = handler {
-                    let _ = writeln!(stdout, "trap -- '{}' {sig}", body.replace('\'', "'\\''"));
-                }
-            }
-            return 0;
-        }
-        let args = if args[0] == "--" { &args[1..] } else { args };
-        if args.len() < 2 {
-            let _ = writeln!(stderr, "trap: expected action and EXIT or INT");
-            return 2;
-        }
-        for sig in &args[1..] {
-            let action = (args[0] != "-").then(|| args[0].clone());
-            match sig.as_str() {
-                "0" | "EXIT" => self.exit_trap = action,
-                "2" | "INT" | "SIGINT" => self.interrupt_trap = action,
-                // Nothing sends these to a script here
-                "1" | "3" | "6" | "13" | "14" | "15" | "HUP" | "QUIT" | "ABRT" | "PIPE" | "ALRM" | "TERM" | "USR1" | "USR2"
-                | "SIGHUP" | "SIGQUIT" | "SIGABRT" | "SIGPIPE" | "SIGALRM" | "SIGTERM" | "SIGUSR1" | "SIGUSR2" => {}
-                _ => {
-                    let _ = writeln!(stderr, "trap: unsupported signal {sig}");
-                    return 2;
-                }
-            }
-        }
-        0
-    }
-
-    pub(super) fn interrupt(
-        &mut self,
-        args: &[String],
-        stdin: &[u8],
-        stdout: &mut Vec<u8>,
-        stderr: &mut Vec<u8>,
-    ) -> i32 {
-        let mut it = args.iter().map(String::as_str);
-        let signal = match it.next() {
-            Some("-s") => it.next(),
-            Some(flag) => flag.strip_prefix('-'),
-            None => None,
-        };
-        if !matches!(signal, Some("INT" | "SIGINT" | "2"))
-            || it.next() != Some("1")
-            || it.next().is_some()
-        {
-            let _ = writeln!(stderr, "kill: only kill -INT $$ is supported");
-            return 2;
-        }
-        let Some(action) = self.interrupt_trap.take() else {
-            self.exit_requested = Some(130);
-            return 130;
-        };
-        self.eval(&action, stdin, stdout, stderr);
-        self.interrupt_trap.get_or_insert(action);
-        self.exit_requested.unwrap_or(0)
     }
 
     /// Turn a `set -o` option on or off; false when there is no such option.
