@@ -38,9 +38,10 @@ test('a build is named by its derivation, the image and the packages that took t
   }
 })
 
-/** (module (memory (export "memory") 1) (func (export "_start"))) */
+/** (module (memory (export "memory") 1) (func (export "_start"))), as large as programs are: a custom section of 1 MiB follows */
 const PROGRAM = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1,
-  7, 0x13, 2, 6, ...Buffer.from('memory'), 2, 0, 6, ...Buffer.from('_start'), 0, 0, 0x0a, 4, 1, 2, 0, 0x0b])
+  7, 0x13, 2, 6, ...Buffer.from('memory'), 2, 0, 6, ...Buffer.from('_start'), 0, 0, 0x0a, 4, 1, 2, 0, 0x0b,
+  0, 0x80, 0x80, 0xc0, 0, 1, 0x70, ...new Uint8Array(2 ** 20 - 2).fill(7)])
 const ADDRESS = 'https://example.org/show.wasm'
 const CACHED = `https://cache.nixos.org/${'1'.repeat(32)}.narinfo`
 
@@ -87,7 +88,7 @@ async function openOs(plans) {
 }
 
 test('a package is built from its derivation in a private fork, installed, and not built again', async t => {
-  const { app, sandbox } = await openOs({ plan: planOf(INSTALLS) })
+  const { app, sandbox } = await openOs({ plan: planOf(`${INSTALLS}; seq 1 50000`) })
   /** @type {string[]} */
   const asked = []
   const builder = await createPackageBuilder(app, { approve: ({ url }) => { asked.push(url); return 'once' }, fetchFn: web })
@@ -95,7 +96,7 @@ test('a package is built from its derivation in a private fork, installed, and n
   const built = await builder.build({ plan: '/mnt/plan.json' })
   assert.equal(built.built, true)
   assert.deepEqual([built.name, built.version, Object.keys(built.commands)], ['show', '2.0', ['show']])
-  assert.match(built.log, /building\n[^]*built show-2\.0/u)
+  assert.match(built.log, /building\n1\n2\n[^]*\n50000\nbuilt show-2\.0/u)
   assert.deepEqual(asked, [CACHED, ADDRESS])
   assert.equal(await sandbox.fs.exists('/mnt/.chronolog/nix'), false, 'the build itself is on no one else\'s drive')
 
@@ -144,6 +145,23 @@ test('`pkg build` in a terminal files a request, and the page answers it beside 
   const result = JSON.parse(await sandbox.fs.read(`/mnt/.chronolog/builds/${id}/result.json`) ?? 'null')
   assert.deepEqual([result.ok, result.code], [false, 'PKG_BUILD_NEEDS_NIX'], 'an OS without nix says so')
   for (const wrong of ['', '--help x', 'http://example.org/a.tar.gz']) assert.equal((await sandbox.exec(`pkg build ${wrong}`)).exitCode, 2, wrong)
+})
+
+test('a build keeps to the OS as it was at its beginning, and the next one takes what has changed', async t => {
+  const { app, sandbox } = await openOs({ plan: planOf(`echo first; ${INSTALLS}`, '8') })
+  /** @type {string[]} */
+  const asked = []
+  const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: async url => {
+    if (!asked.length) await sandbox.fs.write('/mnt/plan.json', planOf(`echo second; ${INSTALLS}`, '9'))
+    asked.push(String(url))
+    return web(url)
+  } })
+  t.after(() => builder.close())
+  const first = await builder.build({ plan: '/mnt/plan.json' })
+  assert.match(first.log, /first\nbuilding\nbuilt show-2\.0/u)
+  const second = await builder.build({ plan: '/mnt/plan.json' })
+  assert.match(second.log, /second\nbuilding\nbuilt show-2\.0/u)
+  assert.deepEqual(asked, [CACHED, ADDRESS], 'what was downloaded serves both builds')
 })
 
 test('closing a builder stops the build that runs, and leaves nothing of it', async () => {

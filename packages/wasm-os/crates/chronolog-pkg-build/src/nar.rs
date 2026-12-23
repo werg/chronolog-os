@@ -13,42 +13,45 @@ fn hasher(algo: &str) -> Result<Box<dyn DynDigest>, String> {
     }
 }
 
-fn string(h: &mut dyn DynDigest, bytes: &[u8]) {
-    h.update(&(bytes.len() as u64).to_le_bytes());
-    h.update(bytes);
-    h.update(&[0; 7][..(8 - bytes.len() % 8) % 8]);
+/// Takes the bytes of an archive one after another.
+type Sink<'a> = dyn FnMut(&[u8]) -> std::io::Result<()> + 'a;
+
+fn string(to: &mut Sink, bytes: &[u8]) -> std::io::Result<()> {
+    to(&(bytes.len() as u64).to_le_bytes())?;
+    to(bytes)?;
+    to(&[0; 7][..(8 - bytes.len() % 8) % 8])
 }
 
-fn strings(h: &mut dyn DynDigest, values: &[&str]) {
-    values.iter().for_each(|value| string(h, value.as_bytes()));
+fn strings(to: &mut Sink, values: &[&str]) -> std::io::Result<()> {
+    values.iter().try_for_each(|value| string(to, value.as_bytes()))
 }
 
-fn node(h: &mut dyn DynDigest, path: &Path, executable: &dyn Fn(&Path, &[u8]) -> bool) -> Result<(), String> {
+fn node(to: &mut Sink, path: &Path, executable: &dyn Fn(&Path, &[u8]) -> bool) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());
     let kind = fs::symlink_metadata(path).map_err(fail)?.file_type();
-    strings(h, &["(", "type"]);
+    strings(to, &["(", "type"]).map_err(fail)?;
     if kind.is_symlink() {
         let target = fs::read_link(path).map_err(fail)?;
-        strings(h, &["symlink", "target", &target.to_string_lossy()]);
+        strings(to, &["symlink", "target", &target.to_string_lossy()]).map_err(fail)?;
     } else if kind.is_dir() {
-        strings(h, &["directory"]);
+        strings(to, &["directory"]).map_err(fail)?;
         let mut names = fs::read_dir(path).map_err(fail)?.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<Result<Vec<_>, _>>().map_err(fail)?;
         names.sort();
         for name in names {
-            strings(h, &["entry", "(", "name", &name, "node"]);
-            node(h, &path.join(&name), executable)?;
-            strings(h, &[")"]);
+            strings(to, &["entry", "(", "name", &name, "node"]).map_err(fail)?;
+            node(to, &path.join(&name), executable)?;
+            strings(to, &[")"]).map_err(fail)?;
         }
     } else {
         let bytes = fs::read(path).map_err(fail)?;
-        strings(h, &["regular"]);
+        strings(to, &["regular"]).map_err(fail)?;
         if executable(path, &bytes) {
-            strings(h, &["executable", ""]);
+            strings(to, &["executable", ""]).map_err(fail)?;
         }
-        strings(h, &["contents"]);
-        string(h, &bytes);
+        strings(to, &["contents"]).map_err(fail)?;
+        string(to, &bytes).map_err(fail)?;
     }
-    strings(h, &[")"]);
+    strings(to, &[")"]).map_err(fail)?;
     Ok(())
 }
 
@@ -61,12 +64,17 @@ pub fn text_hash(text: &str) -> String {
     hex(&Sha256::digest(text))
 }
 
+/// The Nix archive of what is at `path`.
+pub fn pack(path: &Path, to: &mut Sink, executable: &dyn Fn(&Path, &[u8]) -> bool) -> Result<(), String> {
+    strings(to, &["nix-archive-1"]).map_err(|e| e.to_string())?;
+    node(to, path, executable)
+}
+
 /// The hash of what is at `path`, in hexadecimal: of a file's bytes, or with `archive` of its Nix archive.
 pub fn hash(path: &Path, algo: &str, archive: bool, executable: &dyn Fn(&Path, &[u8]) -> bool) -> Result<String, String> {
     let mut h = hasher(algo)?;
     if archive {
-        strings(&mut *h, &["nix-archive-1"]);
-        node(&mut *h, path, executable)?;
+        pack(path, &mut |bytes| { h.update(bytes); Ok(()) }, executable)?;
     } else {
         h.update(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     }
@@ -79,7 +87,8 @@ pub fn from_sri(sri: &str) -> Result<(String, String), String> {
     Ok((algo.to_owned(), hex(&chronolog_proc_sdk::b64_decode(digits)?)))
 }
 
-/// Makes at `to` what a Nix archive holds.
+/// Makes at `to` what a Nix archive holds. Every file is as old as every other, as in Nix's store: no
+/// rule of a makefile then takes one of them for out of date.
 pub fn unpack(archive: &[u8], to: &Path) -> Result<(), String> {
     let mut reader = Reader(archive);
     reader.expect("nix-archive-1")?;
@@ -142,6 +151,7 @@ impl<'a> Reader<'a> {
                 if executable {
                     crate::os::make_executable(to)?;
                 }
+                crate::os::make_old(to).map_err(fail)?;
                 self.expect(")")
             }
             "directory" => {
@@ -204,11 +214,14 @@ mod tests {
         let good = archive("run");
         let made = unpack(&good, &dir.join("good"));
         let sum = hash(&dir.join("good"), "sha256", true, &|path, _| crate::os::is_executable(path));
+        let mut again = Vec::new();
+        let packed = pack(&dir.join("good"), &mut |bytes| { again.extend_from_slice(bytes); Ok(()) }, &|path, _| crate::os::is_executable(path));
         let bad: Vec<_> = [archive("../run"), archive(".."), good[..good.len() - 1].to_vec(), [&good[..], b"x"].concat()].iter().enumerate()
             .map(|(i, bytes)| unpack(bytes, &dir.join(i.to_string())).is_err()).collect();
         let outside = dir.join("run").exists();
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(made, Ok(()));
+        assert_eq!((made, packed), (Ok(()), Ok(())));
+        assert!(again == good, "the archive of what an archive holds is the same archive");
         assert_eq!(sum.unwrap(), hex(&Sha256::digest(&good)));
         assert_eq!((bad, outside), (vec![true; 4], false));
     }

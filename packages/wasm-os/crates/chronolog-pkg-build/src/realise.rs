@@ -7,6 +7,7 @@ use crate::{nar, os};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 const STORE: &str = "/nix/store";
@@ -42,7 +43,7 @@ pub enum From {
 
 pub struct Builder {
     pub plan: Plan,
-    /// Where finished outputs stay between runs, each under its name in the store, and the downloads
+    /// Where finished outputs stay between runs, each as an archive under its name in the store, and the downloads
     /// (`downloads/`, see main.rs).
     pub kept: PathBuf,
 }
@@ -64,8 +65,8 @@ fn make_dir(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(told(path))
 }
 
-/// Copies a tree with its links, and with what of it is executable. Every file is as old as every
-/// other, as in Nix's store: no rule of a makefile then takes one of them for out of date.
+/// Copies a tree with its links, and with what of it is executable. Its files are all of one age
+/// (`nar::unpack`).
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     let kind = fs::symlink_metadata(from).map_err(told(from))?.file_type();
     if kind.is_symlink() {
@@ -84,8 +85,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
     if os::is_executable(from) {
         os::make_executable(to)?;
     }
-    let second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
-    fs::File::options().write(true).open(to).and_then(|file| file.set_modified(second)).map_err(told(to))
+    os::make_old(to).map_err(told(to))
 }
 
 fn exists(path: &Path) -> bool {
@@ -156,8 +156,9 @@ fn environment(drv: &Derivation, dir: &str) -> Result<(BTreeMap<String, String>,
 }
 
 impl Builder {
+    /// The archive of an output: one file, since each file kept is a write the log carries out.
     fn kept_at(&self, store_path: &str) -> PathBuf {
-        self.kept.join(store_path.rsplit('/').next().unwrap_or(store_path))
+        self.kept.join(format!("{}.nar", store_path.rsplit('/').next().unwrap_or(store_path)))
     }
 
     fn downloads(&self) -> PathBuf {
@@ -219,7 +220,8 @@ impl Builder {
         match task.step {
             Step::Kept => {
                 for output in &drv.outputs {
-                    copy(&self.kept_at(&output.path), Path::new(&output.path))?;
+                    let kept = self.kept_at(&output.path);
+                    nar::unpack(&fs::read(&kept).map_err(told(&kept))?, Path::new(&output.path)).map_err(|e| format!("the kept {name} is damaged: {e}"))?;
                 }
                 return Ok(None);
             }
@@ -293,7 +295,10 @@ impl Builder {
                     return Err(format!("{name} is not what its recipe names: {algo} {found} instead of {}", output.hash));
                 }
             }
-            copy(path, &self.kept_at(&output.path))?;
+            let kept = self.kept_at(&output.path);
+            let mut file = BufWriter::new(File::create(&kept).map_err(told(&kept))?);
+            nar::pack(path, &mut |bytes| file.write_all(bytes), &|path, _| os::is_executable(path))?;
+            file.flush().map_err(told(&kept))?;
         }
         println!("{} {name}", if drv.is_fixed() { "fetched" } else { "built" });
         Ok(None)
@@ -418,11 +423,17 @@ fn make_executable(path: &Path, programs: fn(&[u8]) -> bool) -> Result<(), Strin
     Ok(())
 }
 
+/// The program of the OS that a tool of a recipe is. The OS's own `sh` is a smaller shell than the one
+/// a recipe's bash has under that name.
+fn program_of(name: &'static str) -> &'static str {
+    if name == "sh" { "bash" } else { name }
+}
+
 /// The commands of the OS that the tools among `tasks` are.
 pub fn commands(tasks: &[Task]) -> BTreeSet<&'static str> {
     let own = ["sh"]; // of the builder itself, and of its stand-ins
     own.into_iter().chain(tasks.iter().flat_map(|task| match task.step {
-        Step::Tool(Tool::Commands(names)) => names.to_vec(),
+        Step::Tool(Tool::Commands(names)) => names.iter().map(|name| program_of(name)).collect(),
         Step::Tool(Tool::Compiler) => COMPILERS.iter().map(|(_, program)| *program).chain(BINARY_TOOLS.iter().copied()).collect(),
         Step::Tool(Tool::Curl) => vec!["cat", "sha256sum"],
         _ => Vec::new(),
@@ -432,7 +443,7 @@ pub fn commands(tasks: &[Task]) -> BTreeSet<&'static str> {
 fn put_tool(path: &Path, tool: Tool, curl: &str) -> Result<(), String> {
     let bin = path.join("bin");
     make_dir(&bin)?;
-    let link = |name: &str| os::symlink(&format!("/bin/{name}"), &bin.join(name));
+    let link = |name: &'static str| os::symlink(&format!("/bin/{}", program_of(name)), &bin.join(name));
     match tool {
         Tool::Commands(names) => names.iter().try_for_each(|name| link(name)),
         Tool::Curl => write_program(&bin.join("curl"), curl),
@@ -452,6 +463,16 @@ fn put_tool(path: &Path, tool: Tool, curl: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recipes_sh_is_bash_and_its_other_tools_have_their_own_names() {
+        let dir = std::env::temp_dir().join(format!("pkg-build-tools-{}", std::process::id()));
+        let made = put_tool(&dir, Tool::Commands(&["bash", "sh", "sed"]), "");
+        let targets = ["bash", "sh", "sed"].map(|name| fs::read_link(dir.join("bin").join(name)).ok());
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(made, Ok(()));
+        assert_eq!(targets, ["/bin/bash", "/bin/bash", "/bin/sed"].map(|to| Some(PathBuf::from(to))));
+    }
 
     #[test]
     fn writes_attributes_as_nix_does() {
