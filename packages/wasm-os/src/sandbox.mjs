@@ -1991,7 +1991,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
     useTemplate = 'auto',
     autoSeedTemplate = false,
   } = {}) {
-    const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, attest, simulate, drive })
+    const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, attest, simulate })
     const transport = timings ? {
       get: timed('kernel.read', base.get.bind(base)),
       apply: timed('kernel.apply', /** @type {KernelTransport['apply']} */ ((...args) => base.apply(...args))),

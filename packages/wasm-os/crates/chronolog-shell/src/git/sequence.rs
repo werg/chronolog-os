@@ -45,7 +45,7 @@ pub fn merge_trees(repo: &Repo, base: &Tree, ours: &Tree, theirs: &Tree, labels:
     follow_renames(repo, &t0, &mut base, &mut ours)?;
     follow_renames(repo, &o0, &mut base, &mut theirs)?;
     let mut merged = Merged { files: Tree::new(), conflicts: BTreeMap::new(), notes: Vec::new() };
-    let paths: BTreeSet<&String> = base.keys().chain(ours.keys()).chain(theirs.keys()).collect();
+    let paths: BTreeSet<&String> = super::set_of(base.keys().chain(ours.keys()).chain(theirs.keys()));
     for path in paths {
         let (b, o, t) = (base.get(path), ours.get(path), theirs.get(path));
         let taken = if same(o, t) || same(t, b) {
@@ -86,7 +86,7 @@ pub fn merge_trees(repo: &Repo, base: &Tree, ours: &Tree, theirs: &Tree, labels:
 fn check_out(repo: &mut Repo, ours: &Tree, merged: &Merged, verb: &str) -> Res {
     let staged: Vec<&String> = ours.keys().chain(repo.meta.index.keys()).filter(|p| !same(ours.get(*p), repo.meta.index.get(*p))).collect();
     if !staged.is_empty() {
-        let list: String = staged.iter().collect::<BTreeSet<_>>().iter().map(|f| format!("\t{f}\n")).collect();
+        let list: String = super::set_of(staged.iter()).iter().map(|f| format!("\t{f}\n")).collect();
         return Err(Fail::new(1, format!("error: Your local changes to the following files would be overwritten by {verb}:\n{list}Please commit your changes or stash them before you {verb}.\nAborting")));
     }
     let mut dirty = Vec::new();
@@ -111,7 +111,7 @@ fn check_out(repo: &mut Repo, ours: &Tree, merged: &Merged, verb: &str) -> Res {
 /// Give up what a stopped command did: the index and the files it touched are those of `to`, and
 /// other local changes stay.
 pub fn reset_to(repo: &mut Repo, to: &Tree) -> Res {
-    let mut paths: BTreeSet<String> = repo.meta.unmerged.keys().cloned().collect();
+    let mut paths: BTreeSet<String> = super::set_of(repo.meta.unmerged.keys().cloned());
     paths.extend(to.keys().chain(repo.meta.index.keys()).filter(|p| !same(to.get(*p), repo.meta.index.get(*p))).cloned());
     for path in paths {
         repo.meta.unmerged.remove(&path);
@@ -677,7 +677,7 @@ fn stash_apply(io: &mut Io, repo: &mut Repo, args: &[String], pop: bool) -> Res 
         return Err(Fail::new(1, "error: could not write index: you have unmerged files"));
     }
     let merged = merge_trees(repo, &base, &ours, &theirs, ("Updated upstream", "Stashed changes"))?;
-    let paths: BTreeSet<&String> = ours.keys().chain(merged.files.keys()).filter(|p| !same(ours.get(*p), merged.files.get(*p))).chain(merged.conflicts.keys()).collect();
+    let paths: BTreeSet<&String> = super::set_of(ours.keys().chain(merged.files.keys()).filter(|p| !same(ours.get(*p), merged.files.get(*p))).chain(merged.conflicts.keys()));
     let mut dirty = Vec::new();
     for &path in &paths {
         let clean = match (repo.work_file(path)?, ours.get(path)) {

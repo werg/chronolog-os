@@ -1,8 +1,8 @@
 //! Chronolog-native Rust Git client running directly over `chronolog_proc` host imports
 //! (`source_query`, `source_push`, `cas_get`, `cas_put`, `sha1`) and `/mnt` or `/tmp` VFS.
 //!
-//! Wire-compatible with `chronolog/source` (`chronolog-source/v2`) and `git-remote-chronolog`
-//! (`chronolog-source-tree/v1`), with ZERO `.git/objects` loose-file churn, ZERO zlib
+//! Wire-compatible with `chronolog/source` (`chronolog-source/v3`) and `git-remote-chronolog`
+//! (`chronolog-source-tree/v2`), with ZERO `.git/objects` loose-file churn, ZERO zlib
 //! compression overhead, and ZERO subprocesses!
 //!
 //! What a command prints follows real Git's output where its input is a pipe. An option that is
@@ -85,6 +85,24 @@ macro_rules! note {
     ($io:expr, $($t:tt)*) => {{ let _ = writeln!($io.err, $($t)*); }};
 }
 pub(crate) use {note, out};
+
+// `collect()` into a set and `sort()` each bring their own copy of the standard library's merge
+// sort for every type, some kilobytes of wasm apiece. These share the set's insert and one sort.
+pub(crate) fn set_of<T: Ord>(items: impl Iterator<Item = T>) -> std::collections::BTreeSet<T> {
+    let mut set = std::collections::BTreeSet::new();
+    for item in items { set.insert(item); }
+    set
+}
+
+pub(crate) fn map_of<K: Ord, V>(items: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+    let mut map = BTreeMap::new();
+    for (key, value) in items { map.insert(key, value); }
+    map
+}
+
+pub(crate) fn sort_names(names: &mut [String]) {
+    names.sort_unstable();
+}
 
 /// A command's options as given.
 pub struct Opts {
@@ -192,7 +210,7 @@ pub fn parse(command: &str, spec: &'static str, args: &[String]) -> Result<Opts,
     Ok(opts)
 }
 
-const COMMANDS: &str = "add|am|apply|bisect|blame|branch|cat-file|check-ignore|checkout|cherry-pick|clean|clone|commit|config|describe|diff|fetch|format-patch|grep|init|log|ls-files|ls-remote|merge|merge-base|mv|pull|push|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|tag";
+const COMMANDS: &str = "add|am|apply|bisect|blame|branch|cat-file|check-ignore|checkout|cherry-pick|clean|clone|commit|config|describe|diff|fetch|format-patch|grep|init|log|ls-files|ls-remote|ls-tree|merge|merge-base|mv|pull|push|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|symbolic-ref|tag";
 
 /// Runs a command of the shell for `git bisect run`.
 pub type Exec<'a> = dyn FnMut(&[String], &mut Vec<u8>, &mut Vec<u8>) -> i32 + 'a;
@@ -294,6 +312,8 @@ fn dispatch(io: &mut Io, args: &[String], exec: Option<&mut Exec>) -> Res {
         "blame" => history::blame(io, rest),
         "grep" => history::grep(io, rest),
         "cat-file" => history::cat_file(io, rest),
+        "ls-tree" => history::ls_tree(io, rest),
+        "symbolic-ref" => history::symbolic_ref(io, rest),
         "bisect" => history::bisect(io, rest, exec),
         "merge" => sequence::merge(io, rest),
         "rebase" => sequence::rebase(io, rest),

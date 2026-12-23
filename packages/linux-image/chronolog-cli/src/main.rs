@@ -10,6 +10,8 @@
 //! The interactive SQL shell (`chronolog sql` on a terminal) is a small bash script with readline,
 //! `chronolog-sql-shell`, that calls this binary per statement.
 
+#[path = "../../../wasm-os/crates/chronolog-proc-sdk/src/content_list.rs"]
+mod content_list;
 mod git_remote;
 mod nscd;
 

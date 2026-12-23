@@ -359,9 +359,9 @@ pub fn add(io: &mut Io, args: &[String]) -> Res {
         return Ok(());
     }
     let paths = repo.paths(&words)?;
-    let tracked: BTreeSet<String> = repo.meta.index.keys().chain(repo.meta.unmerged.keys()).cloned().collect();
+    let tracked: BTreeSet<String> = super::set_of(repo.meta.index.keys().chain(repo.meta.unmerged.keys()).cloned());
     let (untracked, ignored) = repo.untracked(false);
-    let mut chosen: BTreeSet<String> = tracked.iter().filter(|p| paths.matches(p)).cloned().collect();
+    let mut chosen: BTreeSet<String> = super::set_of(tracked.iter().filter(|p| paths.matches(p)).cloned());
     if !o.has("update") {
         chosen.extend(untracked.iter().filter(|p| paths.matches(p)).cloned());
     }
@@ -1117,7 +1117,7 @@ pub fn switch(io: &mut Io, args: &[String]) -> Res {
 /// Bring the named paths back from `source`: into the index, the working tree or both.
 fn restore_paths(repo: &mut Repo, words: &[String], source: &Tree, to_index: bool, to_work: bool) -> Res {
     let paths = repo.paths(words)?;
-    let candidates: BTreeSet<String> = source.keys().chain(repo.meta.index.keys()).chain(repo.meta.unmerged.keys()).cloned().collect();
+    let candidates: BTreeSet<String> = super::set_of(source.keys().chain(repo.meta.index.keys()).chain(repo.meta.unmerged.keys()).cloned());
     if let Some(bad) = paths.unmatched(candidates.iter()) {
         return Err(Fail::new(1, format!("error: pathspec '{}' did not match any file(s) known to git", repo.shown(bad))));
     }
@@ -1198,7 +1198,7 @@ pub fn reset(io: &mut Io, args: &[String]) -> Res {
             return Err(Fail::fatal(format!("Cannot do {mode} reset with paths.")));
         }
         let paths = repo.paths(&words)?;
-        let chosen: BTreeSet<String> = tree.keys().chain(repo.meta.index.keys()).chain(repo.meta.unmerged.keys()).filter(|p| paths.matches(p)).cloned().collect();
+        let chosen: BTreeSet<String> = super::set_of(tree.keys().chain(repo.meta.index.keys()).chain(repo.meta.unmerged.keys()).filter(|p| paths.matches(p)).cloned());
         for rel in chosen {
             match tree.get(&rel) {
                 Some(e) => { repo.meta.index.insert(rel.clone(), e.clone()); }
@@ -1329,7 +1329,7 @@ pub fn clean(io: &mut Io, args: &[String]) -> Res {
     let paths = if words.is_empty() { repo.paths(std::slice::from_ref(&io.ctx.cwd))? } else { repo.paths(&words)? };
     let (untracked, ignored) = repo.untracked(true);
     let mut chosen: Vec<String> = if o.has("X") { ignored } else if o.has("x") { untracked.into_iter().chain(ignored).collect() } else { untracked };
-    chosen.sort();
+    super::sort_names(&mut chosen);
     for rel in chosen {
         let dir = rel.ends_with('/');
         if (dir && !o.has("d")) || !paths.matches(rel.trim_end_matches('/')) { continue; }
@@ -1359,12 +1359,12 @@ pub fn ls_files(io: &mut Io, args: &[String]) -> Res {
         let list = match (o.has("ignored"), o.has("exclude-standard")) {
             (true, true) => ignored,
             (false, true) => untracked,
-            _ => untracked.into_iter().chain(ignored).collect::<BTreeSet<_>>().into_iter().collect(),
+            _ => super::set_of(untracked.into_iter().chain(ignored)).into_iter().collect(),
         };
         for p in list.iter().filter(|p| paths.matches(p.trim_end_matches('/'))) { print(shown(p)); }
     }
     let wants_tracked = o.has("cached") || o.has("stage") || !(o.has("others") || o.has("modified") || o.has("deleted") || o.has("unmerged"));
-    let all: BTreeSet<&String> = repo.meta.index.keys().chain(repo.meta.unmerged.keys()).collect();
+    let all: BTreeSet<&String> = super::set_of(repo.meta.index.keys().chain(repo.meta.unmerged.keys()));
     for &p in all.iter().filter(|p| paths.matches(p)) {
         if let Some(stages) = repo.meta.unmerged.get(p) {
             if o.has("stage") || o.has("unmerged") {

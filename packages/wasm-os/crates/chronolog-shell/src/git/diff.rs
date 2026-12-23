@@ -307,7 +307,7 @@ pub fn work_side(repo: &Repo, path: &str) -> Result<Option<Side>, Fail> {
 }
 
 pub fn between(repo: &Repo, old: &Tree, new: &Tree, keep: &dyn Fn(&str) -> bool) -> Result<Vec<Change>, Fail> {
-    let paths: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    let paths: BTreeSet<&String> = super::set_of(old.keys().chain(new.keys()));
     let mut out = Vec::new();
     for path in paths {
         let (a, b) = (old.get(path), new.get(path));
@@ -321,7 +321,7 @@ pub fn between(repo: &Repo, old: &Tree, new: &Tree, keep: &dyn Fn(&str) -> bool)
 
 /// What the working tree changes against `base`, for the files that the index tracks.
 pub fn against_work(repo: &Repo, base: &Tree, keep: &dyn Fn(&str) -> bool) -> Result<Vec<Change>, Fail> {
-    let paths: BTreeSet<&String> = base.keys().chain(repo.meta.index.keys()).collect();
+    let paths: BTreeSet<&String> = super::set_of(base.keys().chain(repo.meta.index.keys()));
     let mut out = Vec::new();
     for path in paths {
         if !keep(path) { continue; }
@@ -379,7 +379,7 @@ pub fn renames(changes: &mut Vec<Change>) {
         let change = &mut changes[a];
         (change.status, change.score, change.old, change.old_path) = ('R', score, old, old_path);
     }
-    let gone: BTreeSet<usize> = merged.values().map(|&(d, _)| d).collect();
+    let gone: BTreeSet<usize> = super::set_of(merged.values().map(|&(d, _)| d));
     let mut i = 0;
     changes.retain(|_| { i += 1; !gone.contains(&(i - 1)) });
 }
