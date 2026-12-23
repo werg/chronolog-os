@@ -105,6 +105,18 @@
       "types": "./types/preinstalled.d.mts",
       "default": "./src/preinstalled.mjs"
     },
+    "./nix-catalogue": {
+      "types": "./types/nix-catalogue.d.mts",
+      "default": "./src/nix-catalogue.mjs"
+    },
+    "./nix-catalogue-node": {
+      "types": "./types/nix-catalogue-node.d.mts",
+      "default": "./src/nix-catalogue-node.mjs"
+    },
+    "./root-run": {
+      "types": "./types/root-run.d.mts",
+      "default": "./src/root-run.mjs"
+    },
     "./build-claims": {
       "types": "./types/build-claims.d.mts",
       "default": "./src/build-claims.mjs"

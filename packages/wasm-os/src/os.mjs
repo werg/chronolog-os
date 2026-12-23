@@ -119,7 +119,8 @@ export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export * from './proc-templates.mjs'
 import { openSandbox } from './sandbox.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
-import { applyEnv, ENV_PRESETS, lockEnv } from './env.mjs'
+import { applyEnv, ENV_PRESETS } from './env.mjs'
+import { checkNixCatalogue, NIX_CATALOGUE_MOUNT, putNixCatalogueMount } from './nix-catalogue.mjs'
 import { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.mjs'
 export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.mjs'
 
@@ -337,6 +338,8 @@ async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}
   return out
 }
 
+const shippedNixCatalogue = () => checkNixCatalogue(JSON.parse(readFileSync(resolve(import.meta.dirname, 'nix-catalogue.json'), 'utf8')))
+
 /** @param {Cas} cas @param {ImageProfile & { includeCodingTools?: boolean }} [options] @returns {Promise<PackageRefs>} */
 export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
@@ -365,7 +368,9 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, 
       pythonPromise,
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
     ])
-    return { ...codingPkgs, ...clangPkgs, ...pythonPkgs, ...commands }
+    const image = { ...codingPkgs, ...clangPkgs, ...pythonPkgs, ...commands }
+    // What the terminal's `pkg search` and `pkg add` read: the list alone, never the packages
+    return includeCodingTools ? { [NIX_CATALOGUE_MOUNT]: await putNixCatalogueMount(cas, shippedNixCatalogue(), { image, exceptions }), ...image } : image
   })
 }
 
@@ -644,7 +649,7 @@ const sha256 = (/** @type {string | Uint8Array} */ bytes) => createHash('sha256'
 // The OS sources that turn an image into packages, descriptors and a reducer (a reducer's as stored,
 // so a comment in it changes no digest).
 const IMAGE_SOURCES = Object.freeze(['os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'preinstalled.mjs',
-  'clang-image.mjs', 'jobs.mjs', 'wasi-package.mjs'])
+  'clang-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs'])
 /** @type {string | undefined} */
 let kernelVersion
 const chronologVersion = () => kernelVersion ??= JSON.parse(readFileSync(resolve(dirname(fileURLToPath(
@@ -671,6 +676,7 @@ function imageIndexes() {
     preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), jobs,
     toolBuilds: read('tool-builds.json'),
     builds: buildManifests,
+    nixCatalogue: shippedNixCatalogue().root,
   }
 }
 
@@ -903,7 +909,7 @@ export async function describeOs(app, { name }) {
  * does not read itself go to `createOs`.
  * @param {OsBindApp & OsApp} app
  * @param {Omit<CreateOsOptions, 'name'> & { name?: string, preset?: string | import('./env.mjs').EnvManifest | null,
- *   envOptions?: Partial<import('./env.mjs').LockEnvOptions & import('./converge.mjs').ApplyEnvOptions>, latency?: boolean, caughtUp?: boolean }} [options]
+ *   envOptions?: Omit<Partial<Parameters<typeof applyEnv>[1]>, 'lock' | 'manifest'>, latency?: boolean, caughtUp?: boolean }} [options]
  */
 export async function createSandbox(app, {
   name = 'dev',
@@ -927,8 +933,7 @@ export async function createSandbox(app, {
     if (!manifest) {
       throw Object.assign(new Error(`Unknown sandbox preset: ${String(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })
     }
-    const lock = await lockEnv(manifest, { cas: app.cas, ...envOptions })
-    await applyEnv(app, { lock, osName: name, ...envOptions })
+    await applyEnv(app, { manifest, osName: name, ...envOptions })
   }
   return openSandbox(app, { name, domain, drive, caughtUp, latency })
 }
