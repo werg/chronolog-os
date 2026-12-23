@@ -98,7 +98,7 @@ impl Package {
     }
 }
 
-const USAGE: &str = "usage: pkg [list] | pkg search [word...] | pkg info <name> | pkg add <package...> | pkg remove <package...>   (--json for list and search)";
+const USAGE: &str = "usage: pkg [list] | pkg search [word...] | pkg info <name> | pkg add <package...> | pkg remove <package...> | pkg build <package | directory | address>   (--json for list and search)";
 
 pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let json_mode = args.iter().any(|a| a == "--json" || a == "-j");
@@ -160,6 +160,7 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
             let Some(known) = catalogue() else { return no_catalogue(sub, stderr) };
             add(rest, cwd, env, &pkgs, &known, list, stdout, stderr)
         }
+        "build" => crate::pkg_build::request(rest, cwd, stdout, stderr),
         "install" => install(rest, env, catalogue().as_deref(), stdout, stderr),
         "remove" | "rm" => remove(rest, cwd, env, &pkgs, catalogue().as_deref(), stdout, stderr),
         "help" | "--help" | "-h" => {

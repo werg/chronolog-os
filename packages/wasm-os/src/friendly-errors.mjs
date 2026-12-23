@@ -40,6 +40,8 @@ const BUG = 'This is a bug in the OS or the app, not something you did. Reload t
 const t = (kind, title, next) => Object.freeze({ kind, title, next })
 const KEY_WAIT = t('pending', 'Waiting for access to older content from another member…', 'It continues by itself once a member who has it is online.')
 const time = t('limit-time', TIME_LIMIT.title, TIME_LIMIT.next)
+// The whole run's limit, not one program's: the OS's, which its owner sets.
+const runTime = t('limit-time', 'This command reached the time limit of this page.', 'Split the work into steps. The owner of the page can raise the limit for everyone: policy.maxFuel in chronolog.env.json.')
 const memory = t('limit-memory', MEMORY_LIMIT.title, MEMORY_LIMIT.next)
 const stack = t('limit-memory', 'This program went too deep (too much recursion) and was stopped.', 'Check for a function that calls itself without end, or use a loop.')
 const output = t('limit-size', 'This command printed more than the terminal keeps.', 'Send the output to a file (command > out.txt) and open that.')
@@ -58,7 +60,7 @@ const BUILD_HERE = 'Use a built-in wheel (pip list), or run pip install <name> i
 
 export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEntry>} */ ({
   // Limits (Chronolog's metering, the WASI runner, the process tree, the notebook kernel)
-  'wasi:fuel_exhausted': time,
+  'wasi:fuel_exhausted': runTime,
   'vm:fuel_exhausted': time,
   'vm:limit': time,
   FUEL_EXHAUSTED: time,
@@ -85,6 +87,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'proc:inbox_full': t('limit-size', 'This program has too much input waiting.', 'Wait for it to catch up, or press Ctrl-C to stop it.'),
   'chronolog:too_many_writes': t('limit-size', 'This command tried to change too many things at once.', 'Split the work into smaller steps.'),
   // writeTree's file list (a blob the OS's pip link writes) did not parse: a bug, not the visitor's input.
+  'chronolog:no_space': t('limit-size', 'This command keeps more at one time than a page allows.', 'Write less in one command, or remove what it no longer needs.'),
   'vfs:invalid_tree': internal('The files could not be written because their list was not valid.'),
   'vfs:file_too_large': t('limit-size', 'This file is larger than the drive allows.', 'Use a smaller file, or split it.'),
   'http:too_large': t('limit-size', 'The download is larger than a program may fetch (8 MB).', 'Fetch a smaller file.'),
@@ -313,6 +316,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'vfs:invalid_input': invalid('That file operation is not valid.'),
   'vfs:invalid_mode': invalid('That file mode is not valid.'),
   'vfs:invalid_offset': invalid('That file position is not valid.'),
+  'vfs:invalid_time': invalid('That file time is not valid.'),
   'vfs:invalid_size': invalid('That file size is not valid.'),
   'vfs:rejected': denied('The drive refused this change.'),
   'sql:invalid_statement': invalid('That SQL statement is not valid.', 'Check its syntax.'),
@@ -402,6 +406,15 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   // `key-missing` interruption): a wait, never an error.
   CONTENT_KEY_MISSING: KEY_WAIT,
   CONTENT_READER_REQUIRED: KEY_WAIT,
+  // Building a package from its recipe (pkg build)
+  PKG_BUILD_DOWNLOAD: network('A file this package is built from could not be downloaded.', 'Allow the address when the page asks, or try again later.'),
+  PKG_BUILD_EVALUATION: invalid('The recipe of this package could not be read.', 'Check the name with nix eval, or the default.nix of your directory.'),
+  PKG_BUILD_FAILED: invalid('The package was not built.', 'Look at the end of its log.'),
+  PKG_BUILD_IMPOSSIBLE: unavailable('Building this package takes a tool that this OS does not have.', 'Look for a finished one with pkg search.'),
+  PKG_BUILD_PHONE: t('limit-memory', 'A phone has too little memory to build a package.', 'Build it on a computer. The package is here too once it is installed.'),
+  PKG_BUILD_NEEDS_NIX: missing('Building a package takes the package nix.', 'Run pkg add nix first.'),
+  PKG_BUILD_SOURCE_INVALID: invalid('That is no package, directory or address to build from.', 'Give a name of nixpkgs, a directory on /mnt or an https address of a tarball.'),
+  PKG_BUILD_STOPPED: unavailable('The build was stopped.', 'Start it again if you still want the package.'),
 }))
 
 /**

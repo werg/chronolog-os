@@ -8,6 +8,7 @@ members = [
     "crates/chronolog-search",
     "crates/chronolog-interactive",
     "crates/chronolog-tools",
+    "crates/chronolog-pkg-build",
 ]
 resolver = "2"
 

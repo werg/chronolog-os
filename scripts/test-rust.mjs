@@ -15,6 +15,7 @@ const targets = [
   ['wasm-os/crates/chronolog-shell', 'wasm-os', ['-p', 'chronolog-shell']],
   ['wasm-os/crates/chronolog-wat', 'wasm-os', ['-p', 'chronolog-wat']],
   ['wasm-os/crates/chronolog-tools', 'wasm-os', ['-p', 'chronolog-tools']],
+  ['wasm-os/crates/chronolog-pkg-build', 'wasm-os', ['-p', 'chronolog-pkg-build', '--bin', 'pkg-build']],
   ['wasm-os/crates/chronolog-build', 'wasm-os', ['-p', 'chronolog-build', '--bin', 'tendril-build']],
 ]
 const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', '*.rs'], { cwd: root, encoding: 'utf8' })

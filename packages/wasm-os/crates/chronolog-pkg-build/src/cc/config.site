@@ -1,0 +1,2 @@
+# What configure scripts ask config.guess for, which does not know this system
+test -n "$build_alias" || build_alias=wasm32-unknown-wasi

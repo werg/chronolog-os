@@ -1,0 +1,68 @@
+//! `pkg-build --plan FILE --describe`: which derivation the plan is for and the commands of this OS its
+//! build uses, or why it cannot be built here.
+//!
+//! `pkg-build --plan FILE --keep DIR`: builds a package from its derivation, as `nix build --plan`
+//! writes it, with the programs of this OS. `pkg build` runs it (src/pkg-build.mjs).
+//!
+//! Exit status 0: DIR/package holds the package, and DIR the outputs. 75: DIR/wanted.json names files to
+//! download to DIR/downloads first: `store`, an output that nixpkgs' cache may have (`<store hash>.nar.zst`,
+//! `.nar.xz` or `.nar`, or an empty `<store hash>.absent`), or `urls`, addresses that each have the file
+//! (`<SHA-256 of the address>`). 1: it was not built, and the output says why.
+
+mod aterm;
+mod nar;
+mod os;
+mod package;
+mod plan;
+mod realise;
+
+use realise::{Builder, Done, From};
+use serde_json::json;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: pkg-build --plan <file of nix build --plan> (--describe | --keep <directory>)";
+const EX_TEMPFAIL: u8 = 75;
+
+fn run() -> Result<ExitCode, String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (file, keep) = match args[..] {
+        ["--plan", file, "--describe"] => (file, None),
+        ["--plan", file, "--keep", keep] if keep.starts_with('/') => (file, Some(keep)),
+        _ => return Err(USAGE.into()),
+    };
+    let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    let plan = plan::Plan::parse(&bytes)?;
+    let Some(keep) = keep else {
+        let tasks = plan::tasks(&plan, &|_| plan::Have::Nothing)?;
+        println!("{}", json!({ "derivation": plan.root()?, "uses": realise::commands(&tasks) }));
+        return Ok(ExitCode::SUCCESS);
+    };
+    let kept = PathBuf::from(keep);
+    let builder = Builder { plan, kept: kept.clone() };
+    match builder.run()? {
+        Done::Built(drv) => {
+            let made = package::make(drv, &kept.join("package"))?;
+            package::start_each(drv, &made, &|program, flag| os::run(program, &[flag.into()], &Default::default(), "/", None))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Done::Wanted(files) => {
+            let files: Vec<_> = files.into_iter().map(|wanted| match wanted.from {
+                From::Cache(path) => json!({ "name": wanted.name, "store": path }),
+                From::Addresses(urls) => json!({ "name": wanted.name, "urls": urls }),
+            }).collect();
+            println!("to download first: {}", files.iter().filter_map(|f| f["name"].as_str()).collect::<Vec<_>>().join(", "));
+            let list = kept.join("wanted.json");
+            std::fs::write(&list, json!(files).to_string()).map_err(|e| format!("{}: {e}", list.display()))?;
+            Ok(ExitCode::from(EX_TEMPFAIL))
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    run().unwrap_or_else(|message| {
+        eprintln!("pkg-build: {message}");
+        ExitCode::FAILURE
+    })
+}

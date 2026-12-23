@@ -21,6 +21,7 @@ mod ignore;
 mod jq;
 mod patch;
 mod pkg;
+mod pkg_build;
 /// `rg` itself, the same as in `rg.wasm`.
 #[path = "../../chronolog-search/src/search.rs"]
 mod search;

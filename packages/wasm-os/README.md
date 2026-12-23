@@ -229,6 +229,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/nix-catalogue` | Browser-safe: search the catalogue of converted nixpkgs packages and lock some for a log whose host holds it (`lockNixCatalogue`) |
 | `@chronolog/wasm-os/nix-catalogue-node` | Load the catalogue, fetch single packages, or store it whole on a host (`storeNixCatalogue`) |
 | `@chronolog/wasm-os/root-run` | Browser-safe: perform the root run a passed `sudo` vote allows (`runApproved`) |
+| `@chronolog/wasm-os/pkg-build` | Browser-safe: build a package from its Nix recipe in the OS and install it (`buildPackage`), or serve the terminal's `pkg build` (`servePackageBuilds`) |
 | `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
 | `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
