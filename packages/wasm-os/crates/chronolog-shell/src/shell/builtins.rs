@@ -300,7 +300,7 @@ impl Shell {
                 let runs = fs::metadata(&path).is_ok_and(|m| m.is_file()) && crate::access::access(&path).is_ok_and(|bits| bits & crate::access::EXECUTE != 0);
                 runs.then(|| (name.clone(), path))
             } else {
-                match coreutils::locate(name, &self.env) {
+                match self.find_program(name) {
                     Some(at) if at.starts_with('/') => Some((at.clone(), at)),
                     Some(_) => Some((name.clone(), "a shell builtin".into())),
                     None => None,
