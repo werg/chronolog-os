@@ -86,16 +86,18 @@ nix profile install nixpkgs#par                            # the same as pkg add
 
 **Answers are kept** in `/mnt/.chronolog/nix/eval`, for everyone on the drive. An entry is named by the evaluator, the source trees, the system and the arguments, and lists what the evaluation asked the drive, with a digest of each answer. It is used only while all of those digests still match. It is as trustworthy as any other file there: someone who can write the drive can write an entry. `--no-eval-cache` evaluates again.
 
-**Limits.** The program has 1 GiB of memory and 100 billion fuel, as much as an OS gives a run by default. Measured in Node on a busy 16-core machine, in a new OS:
+**Limits.** The program has 1 GiB of memory and 100 billion fuel, as much as an OS gives a run by default. Measured in Node on a new device, which also fetches the program and the parts of nixpkgs it reads. The machine was busy (load 35 on 16 cores), so the times are high:
 
-| | Fuel | Memory | Time |
-| --- | --- | --- | --- |
-| `nixpkgs#hello` | 4.8 billion | 114 MiB | 3.8 s |
-| the same, kept | | | 0.1 s |
-| `nixpkgs#git` | 10.7 billion | 173 MiB | 4 to 7 s |
-| `nixpkgs#octave` (not among the usual packages) | 34.8 billion | 499 MiB | 26 s |
-| `nixpkgs#firefox` | 60.3 billion | 574 MiB | 45 s |
-| this repository's `autoport.wasi-posix.hello` | 38.4 billion | 438 MiB | 34 s |
+| | Fuel | Memory | Fetched | Time |
+| --- | --- | --- | --- | --- |
+| `nixpkgs#hello` | 4.8 billion | 115 MiB | 14 MiB | 7 s |
+| the same, kept | | | 0.02 MiB | 0.1 s |
+| `nixpkgs#octave` (not among the usual packages) | 35.8 billion | 507 MiB | 24 MiB | 54 s |
+| `nixpkgs#kicad` (the same) | 42.8 billion | 506 MiB | 36 MiB | 94 s |
+
+`nixpkgs#git` takes 10.7 billion fuel and 173 MiB, `nixpkgs#firefox` 60.3 billion and 574 MiB, and this repository's `autoport.wasi-posix.hello` 38.4 billion and 438 MiB.
+
+In Chromium on the same machine, with idle prefetch off, `nixpkgs#hello` took 18 s on a new page and fetched 14 MiB; the tab went from 205 to at most 549 MiB. The next visitor got the kept answer in 8 s, most of it for fetching and compiling the program (3 MiB), and in 1 s with the program loaded.
 
 It does not import from a derivation (that would need a build in the middle of evaluation), fetch anything during evaluation, or lock a flake. A flake whose nixpkgs is not locked gets this OS's, with a warning; one locked to a revision that is not mounted is refused.
 
