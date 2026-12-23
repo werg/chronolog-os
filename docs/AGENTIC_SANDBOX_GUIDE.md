@@ -726,6 +726,18 @@ HTTP waits belong to the owner's egress gateway. Remote writes wake it
 through the session's own sync, which materializes them. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
+A program that runs can write files. They are saved with the operation that ran
+it, whoever submits that and however: the process tree names the drive, and the
+fold runs its `applyFrom` right after the step. A drive that refuses a file
+refuses the step. Nobody signs that `applyFrom`: an operation that
+names it as well is refused (`proc:applies_itself`).
+
+The files are written with the rights of whoever signs the step, not of whoever
+started the program. Where only somebody stays who may not write there, the
+program stays at the step that writes: nothing is lost or half done, each of
+their attempts is refused with the drive's reason, and it goes on when somebody
+who may write takes the step.
+
 Opt-in `watches: [{ pid, topic, prefix }]` establish a baseline from this
 device's current, provisional state for a process incarnation. A later
 observation with a different digest advances the

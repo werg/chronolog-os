@@ -773,20 +773,17 @@ export async function osWriteCapability(app, topic, domain = 'os', writes = null
   return topics.filter(t => (policy !== null ? policy.has(t) : STANDARD_WRITES.test(t)) && mayWrite(t)).sort()
 }
 
-/** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
+/** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists. */
 /**
  * @param {OsApp} app
- * @param {{ name: string, accountName?: string, operationId?: string, domain?: string, drive?: string }} options
+ * @param {{ name: string, accountName?: string, operationId?: string, domain?: string }} options
  * @returns {Promise<OsSummary>}
  */
-export async function claimOsAccount(app, { name, accountName, operationId, domain = 'os', drive = 'vfs' } = /** @type {{ name: string, accountName?: string, operationId?: string, domain?: string, drive?: string }} */ ({})) {
+export async function claimOsAccount(app, { name, accountName, operationId, domain = 'os' } = /** @type {{ name: string, accountName?: string, operationId?: string, domain?: string }} */ ({})) {
   const topic = osTopic(name)
   const op = await submitOperation(app, {
     domain, operationId,
-    updates: [
-      { topic, command: 'account', input: { name: accountName } },
-      { topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
-    ],
+    updates: [{ topic, command: 'account', input: { name: accountName } }],
   })
   const settled = await observeOperation(op)
   await observeOperation(op, 'caughtUp', () => app.caughtUp?.())

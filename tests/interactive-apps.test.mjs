@@ -191,11 +191,9 @@ async function openGuests(t, programs) {
   return {
     proc,
     reopen,
-    /** @param {string} command @param {Record<string, unknown>} args @param {string | null} [drive] */
-    async command(command, args, drive = null) {
-      const updates = [{ topic: 'procs', input: { command, arguments: args } }]
-      if (drive) updates.push({ topic: drive, input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
-      const op = await app.submit({ updates })
+    /** @param {string} command @param {Record<string, unknown>} args */
+    async command(command, args) {
+      const op = await app.submit({ updates: [{ topic: 'procs', input: { command, arguments: args } }] })
       await app.sync()
       return op.materialized()
     },
@@ -203,8 +201,8 @@ async function openGuests(t, programs) {
       pid, descriptorRef: descriptors[name].descriptorRef, argv, tty, stdin,
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
     }).then(settle),
-    send: (pid, kind, data, drive) => deliverToProc(app, { pid, kind, data, drive, step: true }).then(settle),
-    signal: (pid, signal, drive) => signalProc(app, { pid, signal, drive, step: true }).then(settle),
+    send: (pid, kind, data) => deliverToProc(app, { pid, kind, data, step: true }).then(settle),
+    signal: (pid, signal) => signalProc(app, { pid, signal, step: true }).then(settle),
     resize: (pid, cols, rows) => resizeProc(app, { pid, cols, rows }).then(settle),
     file: path => readFile(app, path),
     reopenFile: path => reopen(replica => readFile(replica, path)),
@@ -227,7 +225,7 @@ const plain = text => text.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, '')
 test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and forks', { timeout: 120_000 }, async t => {
   const g = await openGuests(t, [['pi', readInteractiveAppProgram('pi')]])
   await g.spawn('pi', 'pi', ['pi', '/mnt/shared'], tty)
-  const keys = (pid, data, drive) => g.send(pid, 'stdin', data, drive)
+  const keys = (pid, data) => g.send(pid, 'stdin', data)
   // Left arrow, backspace and a multi-byte character edit the line before Enter.
   const edited = await keys('pi', '/model caf\x1b[D\x7fXé\r')
   assert.match(plain(edited.stdoutDelta), /Switched model to cXéf/u)
@@ -237,7 +235,7 @@ test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and
   assert.match(plain((await g.resize('pi', 108, 36)).stdoutDelta), /108x36/u)
   await g.fork('pi', 'pi-child')
   assert.equal((await keys('pi-child', '\x11')).status, 'exited')
-  const saved = await keys('pi', 'remember café\r', 'vfs')
+  const saved = await keys('pi', 'remember café\r')
   assert.equal(saved.status, 'waiting', 'a prompt must flush the session to /mnt while pi stays suspended')
   assert.equal(saved.frame?.format, 'chronolog-virtual-http/v1')
   const session = (await g.file('/shared/.pi/session.jsonl')).text
@@ -268,14 +266,14 @@ for (const { name, setup, query, mutate, original, changed, recovery, error, exi
     const started = await g.spawn(name, name, sqlite ? [name, '-i', '/mnt/repl.sqlite'] : [name, '-i'], tty)
     assert.equal(started.waitReason, 'stdin')
     assert.match(started.stdout, prompt)
-    const send = (text, pid = name, drive) => g.send(pid, 'stdin', text, drive)
+    const send = (text, pid = name) => g.send(pid, 'stdin', text)
     await send(setup)
     assert.match((await send(query)).stdoutDelta, original)
     if (sqlite) {
       assert.match((await send('.tables\n')).stdoutDelta, /valueset/u)
       assert.match((await send('.schema\n')).stdoutDelta, /CREATE TABLE valueset/u)
       assert.match((await send('.mode json\n' + query)).stdoutDelta, /\[\{"x \+ 1":42\}\]/u)
-      await send('.mode list\n.save /mnt/repl-copy.sqlite\n', name, 'vfs')
+      await send('.mode list\n.save /mnt/repl-copy.sqlite\n', name)
       assert.match((await g.file('/repl-copy.sqlite')).text, /^SQLite format 3/u)
     }
     const failed = await send(recovery)
@@ -288,7 +286,7 @@ for (const { name, setup, query, mutate, original, changed, recovery, error, exi
     await send(mutate, 'repl-fork')
     assert.match((await send(query, 'repl-fork')).stdoutDelta, changed)
     assert.match((await send(query)).stdoutDelta, original)
-    assert.equal((await g.send(name, 'stdin', exit, sqlite ? 'vfs' : undefined)).exitCode, 0)
+    assert.equal((await g.send(name, 'stdin', exit)).exitCode, 0)
     if (sqlite) {
       for (const path of ['/repl.sqlite', '/repl-copy.sqlite']) {
         assert.match((await g.file(path)).text, /^SQLite format 3/u)
@@ -366,7 +364,7 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
     'proc:virtual_http_receipt_required', 'a raw message cannot bypass the receipt boundary')
   assert.equal((await g.command('completeVirtualHttp', { ...otherClaim, response: toolResp })).rejectionCode,
     'proc:virtual_http_claimed', 'only the winning claim can complete')
-  assert.equal((await g.command('completeVirtualHttp', { ...firstClaim, response: toolResp }, 'vfs')).outcome, 'accepted')
+  assert.equal((await g.command('completeVirtualHttp', { ...firstClaim, response: toolResp })).outcome, 'accepted')
   const afterTool = await g.proc('pi')
   assert.equal((await g.file('/shared/hello.txt')).text, 'Hello from pi.rs!\n')
   assert.equal(afterTool.frame?.format, 'chronolog-virtual-http/v1')
@@ -389,7 +387,7 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
     'proc:virtual_http_fenced', 'a stale response cannot complete a later request')
   const nextClaim = claim(afterTool)
   assert.equal((await g.command('claimVirtualHttp', nextClaim)).outcome, 'accepted')
-  assert.equal((await g.command('completeVirtualHttp', { ...nextClaim, response: finalResp }, 'vfs')).outcome, 'accepted')
+  assert.equal((await g.command('completeVirtualHttp', { ...nextClaim, response: finalResp })).outcome, 'accepted')
   const done = await g.proc('pi')
   assert.equal(done.frame?.request, null)
   assert.match(plain(done.stdoutDelta), /Created \/mnt\/shared\/hello\.txt\./u)

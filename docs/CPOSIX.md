@@ -15,7 +15,7 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 | `fork()` + `exec()` + pipe FDs | `chronolog_proc.spawn({ package \| program, args, env, cwd, stdin })` | Process trees compose in memory without copying address spaces |
 | 9P/vsock JSON control files | Direct `chronolog_proc` Wasm host imports | Zero kernel/9P/CLI marshaling overhead |
 | `chmod()` | `chmod` in the shell stages the mode, and the OS topic applies it to the drive after the run's files | WASI has no call for it; `test -x`, `ls -l` and `./script.sh` follow the mode in the same run and in later ones |
-| `.git/objects` loose zlib files | Direct CAS `chronolog-source-tree/v1` via `cas_put` / `source_push` | 18× faster Git commit/push/clone, zero inode churn |
+| `.git/objects` loose zlib files | Direct CAS `chronolog-source-tree/v2` via `cas_put` / `source_push` | 18× faster Git commit/push/clone, zero inode churn |
 | `sock_*` / ambient network | `ENOSYS` | Network I/O lives in Chronolog outbox/effects, never inside reducers |
 | `sleep(n)` | Logical no-op (single-shot) or `nextDeadlineMs` yield (resumable `proc/<id>`) | Never stalls synchronous folds |
 

@@ -58,7 +58,6 @@ test('the machine lists each accepted change as a moment with a plain label, old
 test('a moment says what a shell command, an input, a window step and a multi-file write did', () => {
   assert.deepEqual(describeMoment({ parts: [
     { topic: 'os/desktop', command: 'run', input: { command: { cmd: 'rm -rf ~/project', cwd: '/home/ada' } } },
-    { topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'os/desktop' } } },
     { topic: 'os/journals', command: 'record', input: { command: 'record', arguments: { stream: 'sh-1' } } },
   ] }), { label: 'Ran rm -rf ~/project', kind: 'shell', paths: [] })
   assert.deepEqual(describeMoment({ parts: [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'sh-7', data: 'ls\n' } } }] }),

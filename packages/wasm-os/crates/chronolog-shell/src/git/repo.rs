@@ -4,7 +4,7 @@ use super::host;
 use super::{Fail, Res};
 use crate::access;
 use crate::ignore;
-use chronolog_proc_sdk as sdk;
+use chronolog_proc_sdk::{self as sdk, content_list};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,8 +14,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SOURCE_TREE_FORMAT: &str = "chronolog-source-tree/v1";
-pub const SOURCE_TREE_MEDIA_TYPE: &str = "application/vnd.chronolog.source-tree+json";
+pub const SOURCE_TREE_FORMAT: &str = "chronolog-source-tree/v2";
 const REPO_META_FILE: &str = ".git/chronolog.json";
 /// Reflog entries kept.
 const REFLOG_LIMIT: usize = 500;
@@ -46,7 +45,6 @@ pub struct Commit {
     pub raw_b64: String,
     pub tree_sha: String,
     pub tree_ref: Value,
-    pub tree_hash: String,
     pub files: u64,
     pub bytes: u64,
     pub parents: Vec<String>,
@@ -146,7 +144,7 @@ fn entry_of(val: &Value) -> Entry {
 fn strings(v: &Value, key: &str) -> BTreeMap<String, String> {
     v.get(key)
         .and_then(Value::as_object)
-        .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
+        .map(|o| super::map_of(o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))))
         .unwrap_or_default()
 }
 
@@ -187,7 +185,6 @@ pub fn commit_of(sha: &str, val: &Value) -> Commit {
         raw_b64,
         tree_sha: text("treeSha"),
         tree_ref: val.get("treeRef").cloned().unwrap_or(Value::Null),
-        tree_hash: text("treeHash"),
         files: number("files"),
         bytes: number("bytes"),
         parents,
@@ -237,8 +234,6 @@ impl RepoMeta {
             put(&mut out, &c.raw_b64)?;
             out.extend_from_slice(br#","sha":"#);
             put(&mut out, &c.sha)?;
-            out.extend_from_slice(br#","treeHash":"#);
-            put(&mut out, &c.tree_hash)?;
             out.extend_from_slice(br#","treeRef":"#);
             put(&mut out, &c.tree_ref)?;
             out.extend_from_slice(br#","treeSha":"#);
@@ -288,16 +283,16 @@ impl RepoMeta {
 
     fn from_json(v: &Value) -> Self {
         let index = v.get("index").and_then(Value::as_object)
-            .map(|o| o.iter().map(|(p, e)| (p.clone(), entry_of(e))).collect())
+            .map(|o| super::map_of(o.iter().map(|(p, e)| (p.clone(), entry_of(e)))))
             .unwrap_or_default();
         let unmerged = v.get("unmerged").and_then(Value::as_object)
-            .map(|o| o.iter().map(|(p, stages)| {
+            .map(|o| super::map_of(o.iter().map(|(p, stages)| {
                 let stage = |i: usize| stages.get(i).filter(|s| !s.is_null()).map(entry_of);
                 (p.clone(), [stage(0), stage(1), stage(2)])
-            }).collect())
+            })))
             .unwrap_or_default();
         let commits = v.get("commits").and_then(Value::as_object)
-            .map(|o| o.iter().map(|(sha, c)| (sha.clone(), commit_of(sha, c))).collect())
+            .map(|o| super::map_of(o.iter().map(|(sha, c)| (sha.clone(), commit_of(sha, c)))))
             .unwrap_or_default();
         Self {
             head_ref: v.get("headRef").and_then(Value::as_str).unwrap_or("refs/heads/main").to_string(),
@@ -589,10 +584,24 @@ impl Repo {
         Ok(bytes)
     }
 
+    /// The text of the folder `tree_ref`. What its list does not link is not admitted, so it cannot be read.
+    fn read_tree_text(&self, tree_ref: &Value) -> Result<Vec<u8>, Fail> {
+        let bad = || "source:bad_tree_list".to_string();
+        let list = content_list::parse(&self.read_cas(list_root(tree_ref)?)?).ok_or_else(bad)?;
+        let mut groups = list.groups;
+        while let Some(hash) = groups.pop() {
+            // A repository of an earlier run has its files in `.git/cas`, where no node has to admit them
+            if let Ok(bytes) = host::cas_read(&hash) {
+                groups.extend(content_list::parse(&bytes).ok_or_else(bad)?.groups);
+            }
+        }
+        let (_, text) = list.text.ok_or_else(bad)?;
+        Ok(self.read_cas(&text)?)
+    }
+
     /// The entries of one folder's tree object: name, mode, id and where it is kept.
     pub fn tree_level(&self, expected_sha: &str, tree_ref: &Value) -> Result<Vec<(String, String, String, Value)>, Fail> {
-        let cas_hash = tree_ref.get("hash").and_then(Value::as_str).ok_or("source:treeRef_missing_hash")?;
-        let raw_json = self.read_cas(cas_hash)?;
+        let raw_json = self.read_tree_text(tree_ref)?;
         let mut parsed: Value = serde_json::from_slice(&raw_json).map_err(|e| format!("source:bad_tree_json:{e}"))?;
         if parsed.get("format").and_then(Value::as_str) != Some(SOURCE_TREE_FORMAT) {
             return Err("source:unexpected_tree_format".into());
@@ -821,20 +830,13 @@ impl Repo {
         }
         body.push_str(&format!("author {author}\ncommitter {committer}\n\n{message}"));
         let sha = git_object_sha("commit", body.as_bytes());
-        let tree_ref = json!({
-            "profile": "chronolog-blob-v2",
-            "visibility": "public",
-            "hash": built.cas_hash,
-            "bytes": built.json_bytes,
-            "mediaType": SOURCE_TREE_MEDIA_TYPE,
-        });
+        let tree_ref = json!(content_list::cas_ref(&built.list));
         let committed_at = signature(&committer).at.max(0) as u64;
         self.meta.commits.insert(sha.clone(), Commit {
             sha: sha.clone(),
             raw_b64: sdk::b64_encode(body.as_bytes()),
             tree_sha: built.git_sha,
             tree_ref,
-            tree_hash: built.cas_hash,
             files: built.files,
             bytes: built.total_bytes,
             parents,
@@ -890,16 +892,10 @@ impl Repo {
         }
         for (name, sub) in &dir.dirs {
             let built = self.build_dir(sub)?;
-            links.push(built.cas_hash.clone());
+            links.push(built.list.clone());
             files += built.files;
             total_bytes += built.total_bytes;
-            entries.push((name.clone(), "40000".to_string(), built.git_sha, json!({
-                "profile": "chronolog-blob-v2",
-                "visibility": "public",
-                "hash": built.cas_hash,
-                "bytes": built.json_bytes,
-                "mediaType": SOURCE_TREE_MEDIA_TYPE,
-            })));
+            entries.push((name.clone(), "40000".to_string(), built.git_sha, json!(content_list::cas_ref(&built.list))));
         }
         // Git sorts a folder as if its name ended in a slash
         entries.sort_by(|a, b| {
@@ -909,25 +905,36 @@ impl Repo {
         let git_sha = tree_object_sha(entries.iter().map(|(n, m, s, _)| (n.as_str(), m.as_str(), s.as_str())))?;
         let json_entries: Vec<Value> = entries.iter().map(|(n, m, s, r)| json!([n, m, s, r])).collect();
         let doc_bytes = json!({ "format": SOURCE_TREE_FORMAT, "entries": json_entries }).to_string().into_bytes();
-        links.sort();
-        links.dedup();
-        let cas_hash = host::cas_write(&doc_bytes, &links)?;
-        self.cache_cas(&cas_hash, &doc_bytes);
-        Ok(BuiltTree { git_sha, cas_hash, json_bytes: doc_bytes.len(), files, total_bytes })
+        let text = host::cas_write(&doc_bytes, &[])?;
+        self.cache_cas(&text, &doc_bytes);
+        let mut root = Vec::new();
+        let list = content_list::store(&json!(content_list::cas_ref(&text)).to_string(), &text, &links, &mut |bytes, links| {
+            root = bytes.to_vec();
+            host::cas_write(bytes, links)
+        })?;
+        self.cache_cas(&list, &root);
+        Ok(BuiltTree { git_sha, list, files, total_bytes })
     }
 
     /// Bring a commit's tree back into the content store before it is pushed.
     pub fn re_admit_tree(&self, expected_sha: &str, tree_ref: &Value) -> Res {
-        let cas_hash = tree_ref.get("hash").and_then(Value::as_str).ok_or("source:treeRef_missing_hash")?;
-        if host::cas_read(cas_hash).is_ok() {
+        let node = list_root(tree_ref)?;
+        if host::cas_read(node).is_ok() {
             return Ok(());
         }
+        let missing = |hash: &str| format!("git push: missing local tree object {hash}");
+        let (text_ref, text_hash) = fs::read(self.cas_cache_path(node)).ok()
+            .and_then(|bytes| content_list::parse(&bytes)?.text).ok_or_else(|| missing(node))?;
+        let raw_json = fs::read(self.cas_cache_path(&text_hash)).map_err(|_| missing(&text_hash))?;
         let mut links = Vec::new();
         for (name, mode, sha, child) in self.tree_level(expected_sha, tree_ref)? {
-            let child_hash = child.get("hash").and_then(Value::as_str).ok_or("source:child_missing_hash")?.to_string();
             if mode == "40000" {
                 self.re_admit_tree(&sha, &child)?;
-            } else if host::cas_read(&child_hash).is_err() {
+                links.push(list_root(&child)?.to_string());
+                continue;
+            }
+            let child_hash = child.get("hash").and_then(Value::as_str).ok_or("source:child_missing_hash")?.to_string();
+            if host::cas_read(&child_hash).is_err() {
                 let blob = fs::read(self.cas_cache_path(&child_hash))
                     .map_err(|_| format!("git push: missing local blob {child_hash}"))?;
                 if git_object_sha("blob", &blob) != sha {
@@ -939,10 +946,7 @@ impl Repo {
             }
             links.push(child_hash);
         }
-        links.sort();
-        links.dedup();
-        let raw_json = self.read_cas(cas_hash)?;
-        if host::cas_write(&raw_json, &links)? != cas_hash {
+        if host::cas_write(&raw_json, &[])? != text_hash || content_list::store(&text_ref, &text_hash, &links, &mut host::cas_write)? != node {
             return Err("git push: tree CAS hash mismatch".into());
         }
         Ok(())
@@ -1017,8 +1021,8 @@ impl Repo {
         let (mut untracked, mut ignored) = (Vec::new(), Vec::new());
         let mut rules = self.excludes();
         self.scan("", &mut rules, &tracked_dirs, collapse, &mut untracked, &mut ignored);
-        untracked.sort();
-        ignored.sort();
+        super::sort_names(&mut untracked);
+        super::sort_names(&mut ignored);
         (untracked, ignored)
     }
 
@@ -1087,7 +1091,7 @@ impl Repo {
 
     /// Make the index and working tree `to`, throwing local changes away (`reset --hard`).
     pub fn force_tree(&mut self, to: &Tree) -> Res {
-        let paths: BTreeSet<String> = self.meta.index.keys().chain(self.meta.unmerged.keys()).chain(to.keys()).cloned().collect();
+        let paths: BTreeSet<String> = super::set_of(self.meta.index.keys().chain(self.meta.unmerged.keys()).chain(to.keys()).cloned());
         let unmerged = std::mem::take(&mut self.meta.unmerged);
         for rel in paths {
             if !to.contains_key(&rel) && unmerged.contains_key(&rel) {
@@ -1101,7 +1105,7 @@ impl Repo {
     /// Go from the tree `from` to the tree `to`, keeping the local changes of files that are the
     /// same in both, and refusing where a change would be lost.
     pub fn switch_tree(&mut self, from: &Tree, to: &Tree, verb: &str) -> Res {
-        let paths: BTreeSet<&String> = from.keys().chain(to.keys()).filter(|p| !same(from.get(*p), to.get(*p))).collect();
+        let paths: BTreeSet<&String> = super::set_of(from.keys().chain(to.keys()).filter(|p| !same(from.get(*p), to.get(*p))));
         let (mut dirty, mut untracked) = (Vec::new(), Vec::new());
         for &rel in &paths {
             match self.meta.index.get(rel) {
@@ -1144,10 +1148,15 @@ struct DirNode {
 
 pub struct BuiltTree {
     pub git_sha: String,
-    pub cas_hash: String,
-    pub json_bytes: usize,
+    /// The root node of the folder's content list.
+    pub list: String,
     pub files: u64,
     pub total_bytes: u64,
+}
+
+/// The root node of the folder `tree_ref`, a content list.
+fn list_root(tree_ref: &Value) -> Result<&str, String> {
+    content_list::hash_of(tree_ref).ok_or_else(|| "source:tree_not_a_list".to_string())
 }
 
 pub fn git_object_sha(kind: &str, body: &[u8]) -> String {

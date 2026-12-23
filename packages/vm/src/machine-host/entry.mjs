@@ -57,7 +57,7 @@ const casPort = {
     const raw = casGet(hash)
     if (typeof raw !== 'string') return null
     const parsed = JSON.parse(raw)
-    return typeof parsed?.bytesHex === 'string' ? hexToBytes(parsed.bytesHex) : null
+    return typeof parsed?.bytesHex === 'string' ? { bytes: hexToBytes(parsed.bytesHex), links: parsed.links } : null
   },
   /**
    * @param {Uint8Array} bytes

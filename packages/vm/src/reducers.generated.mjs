@@ -570,7 +570,7 @@ get(hash) {
 const raw = casGet(hash)
 if (typeof raw !== 'string') return null
 const parsed = JSON.parse(raw)
-return typeof parsed?.bytesHex === 'string' ? hexToBytes(parsed.bytesHex) : null
+return typeof parsed?.bytesHex === 'string' ? { bytes: hexToBytes(parsed.bytesHex), links: parsed.links } : null
 },
 
 
@@ -1019,9 +1019,9 @@ if (path === '/chronolog/source/blob') {
 if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
 const hash = typeof req.hash === 'string' ? req.hash : ''
 if (!HEX64_RE.test(hash)) return refusal('source:invalid_hash', 'hash must be 64 lowercase hex characters')
-const bytes = this.cas.get(hash)
-if (bytes === null) return refusal('source:blob_not_found', \`blob \${hash} not found\`)
-return reply({ ok: true, bytesB64: base64Encode(bytes) })
+const node = this.cas.get(hash)
+if (node === null) return refusal('source:blob_not_found', \`blob \${hash} not found\`)
+return reply({ ok: true, bytesB64: base64Encode(node.bytes), links: node.links })
 }
 if (path === '/chronolog/source/put-blob') {
 if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
@@ -2830,7 +2830,6 @@ throw new SqlError('sql:invalid', \`unknown format \${format} (\${ROW_FORMATS.jo
 
 
 
-
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import {
@@ -2845,6 +2844,7 @@ isAdmin,
 mayWrite,
 resolveAccountForRun,
 signerPrincipal as resolveSignerPrincipal,
+signsApply,
 } from './accounts.mjs'
 
 
@@ -2997,9 +2997,10 @@ const driveCommands = Array.isArray(out.commands) ? out.commands : []
 const stagedTopics = Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort()
 
 
-const signed = signedApplies(tx)
-const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
-const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
+const applies = [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
+
+const stagesDrive = driveCommands.length > 0
+const stagesTopics = Object.keys(staged).length > 0
 const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid)) ||
 stagesDrive || stagesTopics
 return {
@@ -3012,28 +3013,8 @@ sessions,
 ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
 } } : { keep: true }),
 result: { opId: tx.opId, session, principal, user: account.user, command: ran, result: out.result, cycles: out.cycles },
-...appliesOf(tx, [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics]),
+...(applies.length > 0 ? { applies } : {}),
 }
-}
-
-
-function signedApplies(tx) {
-const self = tx.updates?.[tx.updateIndex]?.topic
-return new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
-.filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === self).map(u => u.topic))
-}
-
-
-
-
-
-
-
-function appliesOf(tx, topics) {
-const self = tx.updates?.[tx.updateIndex]?.topic
-const signed = signedApplies(tx)
-const applies = topics.filter(t => t !== self && !signed.has(t))
-return applies.length > 0 ? { applies } : {}
 }
 
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/
@@ -3071,6 +3052,7 @@ sessions: {},
 ...(driveCommands.length > 0 ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
 },
 result: { opId: tx.opId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, result: out.result, cycles: out.cycles },
+...(driveCommands.length > 0 ? { applies: [state.drive] } : {}),
 }
 }
 
@@ -3098,6 +3080,7 @@ const input = tx.payload && typeof tx.payload === 'object' ? tx.payload : {}
 const action = typeof tx.intent === 'string' ? tx.intent : input.action
 if (!mayWrite(tx, ctx)) return { ok: false, code: 'vm:not_owner' }
 if (state?.format !== VM_TOPIC_FORMAT) return { ok: false, code: 'vm:not_initialized' }
+if (signsApply(tx)) return { ok: false, code: 'vm:applies_itself' }
 if (action === 'run') return run(state, input, tx, ctx)
 if (action === 'boot') {
 if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }

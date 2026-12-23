@@ -130,7 +130,7 @@ fn touched(patch: &str) -> Vec<String> {
         .filter_map(|l| l.strip_prefix("diff --git a/")?.split_once(" b/"))
         .flat_map(|(a, b)| [a.to_string(), b.to_string()])
         .collect();
-    paths.sort();
+    super::sort_names(&mut paths);
     paths.dedup();
     paths
 }

@@ -827,6 +827,62 @@ g@x.test
 "##, "{}", ran.err);
 }
 
+/// ls-tree from the top and from a folder, symbolic-ref read and set, and what each refuses.
+#[test]
+fn ls_tree_and_symbolic_ref_read_and_move_head() {
+    let script = r##"git init -q -b main . && printf 'hello\n' > README.md && mkdir lib && printf 'export const a = 1;\n' > lib/a.js && git add -A && git commit -qm first
+printf 'hello\nworld\n' > README.md; git commit -qam 'say world'
+git symbolic-ref HEAD; git symbolic-ref --short HEAD; git ls-tree HEAD; git ls-tree -r HEAD; git ls-tree -r --name-only HEAD; git ls-tree -r -t HEAD; git ls-tree -d HEAD; git ls-tree HEAD lib; git ls-tree HEAD lib/; git ls-tree HEAD README.md lib/a.js; git ls-tree HEAD:lib; git ls-tree nothing; echo $?
+cd lib; git ls-tree HEAD; git ls-tree --name-only HEAD a.js; git ls-tree --full-tree --name-only HEAD; git ls-tree --full-name --name-only HEAD; cd ..
+git tag -a t -m t; git ls-tree --name-only t
+git symbolic-ref HEAD refs/heads/other; git symbolic-ref HEAD; git branch; git symbolic-ref HEAD refs/heads/main; git checkout -q --detach; git symbolic-ref HEAD; echo $?; git symbolic-ref -q HEAD; echo $?; git symbolic-ref HEAD bad 2>/dev/null; echo $?; git symbolic-ref refs/heads/main; echo $?
+"##;
+    let ran = session("ls_tree_and_symbolic_ref_read_and_move_head", script);
+    assert_eq!(ran.out, r##"refs/heads/main
+main
+100644 blob 94954abda49de8615a048f8d2e64b5de848e27a1	README.md
+040000 tree 05b796a4cc2c3552611de029dba988542482421d	lib
+100644 blob 94954abda49de8615a048f8d2e64b5de848e27a1	README.md
+100644 blob cc798ff50da9473effe8bdb31c8c120fe42b61e3	lib/a.js
+README.md
+lib/a.js
+100644 blob 94954abda49de8615a048f8d2e64b5de848e27a1	README.md
+040000 tree 05b796a4cc2c3552611de029dba988542482421d	lib
+100644 blob cc798ff50da9473effe8bdb31c8c120fe42b61e3	lib/a.js
+040000 tree 05b796a4cc2c3552611de029dba988542482421d	lib
+040000 tree 05b796a4cc2c3552611de029dba988542482421d	lib
+100644 blob cc798ff50da9473effe8bdb31c8c120fe42b61e3	lib/a.js
+100644 blob 94954abda49de8615a048f8d2e64b5de848e27a1	README.md
+100644 blob cc798ff50da9473effe8bdb31c8c120fe42b61e3	lib/a.js
+100644 blob cc798ff50da9473effe8bdb31c8c120fe42b61e3	a.js
+128
+100644 blob cc798ff50da9473effe8bdb31c8c120fe42b61e3	a.js
+a.js
+README.md
+lib
+lib/a.js
+README.md
+lib
+refs/heads/other
+  main
+128
+1
+128
+128
+"##, "{}", ran.err);
+}
+
+/// chronolog-source/v3 names a folder by the content list's root alone.
+#[test]
+fn a_commit_names_its_tree_by_a_content_list_and_carries_no_tree_hash() {
+    let ran = session("treeref", "git init -q -b main; mkdir d; printf 'a\n' > d/a; git add d; git commit -qm one
+grep -o '\"treeRef\":\"cas:sha256-' .git/chronolog.json; grep -c treeHash .git/chronolog.json; git ls-tree -r --name-only HEAD");
+    assert_eq!(ran.out, "\"treeRef\":\"cas:sha256-
+0
+d/a
+", "{}", ran.err);
+}
+
 /// Build scripts ask for the version before anything else, repository or not.
 #[test]
 fn the_version_is_told_outside_a_repository_and_another_word_is_refused() {

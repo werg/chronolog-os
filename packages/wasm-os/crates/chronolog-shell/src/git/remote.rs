@@ -54,12 +54,12 @@ impl Remote {
     fn refs(&self) -> Result<(BTreeMap<String, String>, String), Fail> {
         match self {
             Remote::Local(repo) => {
-                let refs = repo.meta.branches.iter().filter(|(n, _)| !n.starts_with("refs/remotes/")).map(|(n, s)| (n.clone(), s.clone())).collect();
+                let refs = super::map_of(repo.meta.branches.iter().filter(|(n, _)| !n.starts_with("refs/remotes/")).map(|(n, s)| (n.clone(), s.clone())));
                 Ok((refs, repo.branch().unwrap_or_else(|| "main".into())))
             }
             Remote::Topic(topic) => {
                 let value = sdk::query_source(topic, &json!({ "kind": "refs" }))?;
-                let refs = value["refs"].as_array().map(|a| a.iter().filter_map(|r| Some((r["name"].as_str()?.to_string(), r["sha"].as_str()?.to_string()))).collect()).unwrap_or_default();
+                let refs = value["refs"].as_array().map(|a| super::map_of(a.iter().filter_map(|r| Some((r["name"].as_str()?.to_string(), r["sha"].as_str()?.to_string()))))).unwrap_or_default();
                 Ok((refs, value["defaultBranch"].as_str().unwrap_or("main").to_string()))
             }
         }
@@ -304,7 +304,7 @@ fn push_topic(repo: &Repo, topic: &str, ref_name: &str, tip: &str, expected_old:
     for sha in chain.iter().filter(|s| !present.contains(*s)) {
         let c = repo.commit(sha)?;
         repo.re_admit_tree(&c.tree_sha, &c.tree_ref)?;
-        commits.push(json!({ "sha": c.sha, "raw": c.raw_b64, "treeRef": c.tree_ref, "treeHash": c.tree_hash, "files": c.files, "bytes": c.bytes }));
+        commits.push(json!({ "sha": c.sha, "raw": c.raw_b64, "treeRef": c.tree_ref, "files": c.files, "bytes": c.bytes }));
     }
     let mut request = json!({ "commits": commits, "ref": ref_name, "newSha": tip, "force": force });
     if let Some(old) = expected_old {

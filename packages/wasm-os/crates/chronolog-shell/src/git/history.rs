@@ -688,6 +688,83 @@ pub fn show(io: &mut Io, args: &[String]) -> Res {
     Ok(())
 }
 
+pub fn ls_tree(io: &mut Io, args: &[String]) -> Res {
+    let o = parse("ls-tree", "r d t name-only name-status full-name full-tree", args)?;
+    let repo = io.ctx.repo()?;
+    let words = o.all();
+    let Some((spec, paths)) = words.split_first() else { return Err(Fail::usage("usage: git ls-tree [<options>] <tree-ish> [<path>...]")) };
+    let (sha, tree_ref) = match object(&repo, spec)? {
+        Object::Tree(sha, tree_ref) => (sha, tree_ref),
+        Object::Commit(sha) => (repo.commit(&sha)?.tree_sha.clone(), repo.commit(&sha)?.tree_ref.clone()),
+        Object::Tag(id) => {
+            let commit = repo.commit(&repo.peel(&id))?;
+            (commit.tree_sha.clone(), commit.tree_ref.clone())
+        }
+        Object::Blob(_) => return Err(Fail::fatal("not a tree object")),
+    };
+    // From a folder below the top, git lists that folder
+    let prefix = if o.has("full-tree") { String::new() } else { repo.prefix() };
+    let mut wanted = Vec::new();
+    for path in paths {
+        let rel = if o.has("full-tree") { path.to_string() } else { repo.rel(path)? };
+        let slash = if path.ends_with('/') && !rel.is_empty() && !rel.ends_with('/') { "/" } else { "" };
+        wanted.push(format!("{rel}{slash}"));
+    }
+    if wanted.is_empty() { wanted.push(prefix.clone()); }
+    let strip = if o.has("full-name") { "" } else { prefix.as_str() };
+    list_tree(&repo, &o, &sha, &tree_ref, "", &wanted, strip, io.out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_tree(repo: &Repo, o: &Opts, sha: &str, tree_ref: &Value, folder: &str, wanted: &[String], strip: &str, out: &mut Vec<u8>) -> Res {
+    for (name, mode, child, child_ref) in repo.tree_level(sha, tree_ref)? {
+        let path = format!("{folder}{name}");
+        let below = format!("{path}/");
+        let is_folder = mode == "40000";
+        let matched = wanted.iter().any(|w| w.is_empty() || *w == path || (w.ends_with('/') && path.starts_with(w.as_str())) || path.starts_with(&format!("{w}/")));
+        // A path that goes on below this folder, `lib/` as much as `lib/a.js`
+        let through = is_folder && !matched && wanted.iter().any(|w| w.starts_with(&below));
+        let enter = through || is_folder && matched && o.has("r");
+        let show = !through && matched && if is_folder { !o.has("r") || o.has("t") || o.has("d") } else { !o.has("d") };
+        if show {
+            let shown = diff::quote(path.strip_prefix(strip).unwrap_or(&path));
+            if o.has("name-only") || o.has("name-status") {
+                let _ = writeln!(out, "{shown}");
+            } else {
+                let _ = writeln!(out, "{mode:0>6} {} {child}\t{shown}", if is_folder { "tree" } else { "blob" });
+            }
+        }
+        if enter { list_tree(repo, o, &child, &child_ref, &below, wanted, strip, out)?; }
+    }
+    Ok(())
+}
+
+pub fn symbolic_ref(io: &mut Io, args: &[String]) -> Res {
+    let o = parse("symbolic-ref", "q|quiet short", args)?;
+    let mut repo = io.ctx.repo()?;
+    let words = o.all();
+    match words.as_slice() {
+        [name] => {
+            if name != "HEAD" || repo.meta.detached.is_some() {
+                return Err(if o.has("quiet") { Fail::silent(1) } else { Fail::fatal(format!("ref {name} is not a symbolic ref")) });
+            }
+            let full = repo.meta.head_ref.clone();
+            let shown = if o.has("short") { full.trim_start_matches("refs/heads/") } else { &full };
+            out!(io, "{shown}");
+            Ok(())
+        }
+        [name, target] if name == "HEAD" => {
+            if !target.starts_with("refs/heads/") {
+                return Err(Fail::fatal("Refusing to point HEAD outside of refs/heads/"));
+            }
+            repo.meta.head_ref = target.clone();
+            repo.meta.detached = None;
+            Ok(repo.save()?)
+        }
+        _ => Err(Fail::usage("usage: git symbolic-ref [-q] [--short] HEAD [refs/heads/<branch>]")),
+    }
+}
+
 pub fn cat_file(io: &mut Io, args: &[String]) -> Res {
     let o = parse("cat-file", "p t s e", args)?;
     let repo = io.ctx.repo()?;
@@ -1146,7 +1223,7 @@ pub fn grep(io: &mut Io, args: &[String]) -> Res {
         if o.has("quiet") {} else if listed { out!(io, "{label}"); } else if o.has("count") { out!(io, "{label}:{hits}"); }
     };
     if revs.is_empty() {
-        let mut files: BTreeSet<String> = repo.meta.index.keys().filter(|p| paths.matches(p)).cloned().collect();
+        let mut files: BTreeSet<String> = super::set_of(repo.meta.index.keys().filter(|p| paths.matches(p)).cloned());
         if o.has("untracked") {
             files.extend(repo.untracked(false).0.into_iter().filter(|p| paths.matches(p)));
         }

@@ -204,6 +204,7 @@
  * @property {CasRef | null} checkpointRoot
  * @property {CasRef | null} ramRoot
  * @property {ProcStep[]} stepHistory
+ * @property {number} [savedStep] its last step that wrote files
  * @property {PendingContinuation | null} pendingContinuation what the next step must name (its fence)
  * @property {ProcInboxItem[]} inbox
  * @property {string} stdout all it printed, or the end of it: then `stdoutBytes` is the whole length (run-output.mjs `followOutput`)
