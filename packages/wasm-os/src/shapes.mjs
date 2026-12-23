@@ -48,7 +48,7 @@
  *   Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isReader' |
  *     'members' | 'operations' | 'status' |
  *     'onChange' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
- *   { session?: OsLog, content?: Pick<Session['content'], 'get'>, simulate?: Session['simulate'] | LogBranch['simulate'],
+ *   { session?: OsLog, content?: Pick<Session['content'], 'get'> & Partial<Pick<Session['content'], 'visibilityFor'>>, simulate?: Session['simulate'] | LogBranch['simulate'],
  *     scopeOperationId?(operationId: string): string, stoppedCommands?(): Promise<readonly import('./stopped.mjs').StoppedCommand[]> }} OsApp
  *   `scopeOperationId`: how an attachment's store names a local id. `stoppedCommands`: asks the session
  *   an attachment is served from, which holds the command the page stopped at, to describe it
@@ -210,6 +210,10 @@
  * @property {string} stdoutDelta what the write `deltaOp` added
  * @property {string} [deltaOp]
  * @property {string} stderr
+ * @property {number} [stdoutBytes] these, only where a text was too long for a step's output and is just the end of it: the whole length
+ * @property {number} [stderrBytes]
+ * @property {number} [stdoutDeltaBytes]
+ * @property {CasRef} [stdoutDeltaRef] with `stdoutDeltaBytes`: the blob of what the step printed (at most its last 4 MiB)
  * @property {ProcFrame | null} frame
  * @property {unknown} resultValue
  * @property {number | null} exitCode

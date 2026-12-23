@@ -84,7 +84,7 @@ test('every code the OS can surface has plain words and a next step', () => {
 test('codes a visitor meets have an entry of their own', () => {
   const reachable = [...localCodes(), ...upstreamCodes()].filter(code =>
     /^(?:os|wasi|proc|vfs|http|kernel|chronolog):/u.test(code) || /^(?:OS_EXEC_|HTTP_|PYPI_|REGISTRY_PACKAGE_|PROC_NOT|WASM_MODULE|FUEL_|STACK_)/u.test(code))
-  const family = reachable.filter(code => !hasOwnMessage(code) && !/^proc:invalid_(?:capabilities|checkpoint_selector|initial_\w+|packages)$|^proc:program_ref_required$|^vfs:(?:invalid_(?:policy|ref|strategy)|page_size_mismatch|unknown_action)$|^HTTP_(?:BODY_REF_INVALID|INVALID|OWNER_REQUIRED|PROJECTION_INVALID)$|^wasi:(?:invalid_\w+|unknown_entry|trap)$|^chronolog:invalid_answer$|^os:wasi$/u.test(code))
+  const family = reachable.filter(code => !hasOwnMessage(code) && !/^proc:invalid_(?:capabilities|checkpoint_selector|initial_\w+|packages)$|^proc:program_ref_required$|^vfs:(?:invalid_(?:policy|ref|strategy)|page_size_mismatch|unknown_action)$|^HTTP_(?:BODY_REF_INVALID|INVALID|OWNER_REQUIRED|PROJECTION_INVALID)$|^wasi:(?:invalid_\w+|unknown_entry|trap)$|^chronolog:invalid_answer$|^(?:os|proc):wasi$/u.test(code))
   assert.deepEqual(family, [])
 })
 
@@ -248,4 +248,13 @@ test('moderation refusals read as who may do what, not as a window conflict', ()
   assert.deepEqual(said('wm:pinned_window'), ['conflict', 'The window could not be changed.'])
   // And a sudo-shaped word inside prose is not a code
   assert.equal(explainFailure('pseudo:voter_not_allowed'), null)
+})
+
+test('a refused process step says which limit it was, also through the notebook kernel', () => {
+  for (const [code, limit] of [['proc:wasi:output_too_large', 'wasi:output_too_large'], ['proc:wasi:trapped', 'wasi:trapped']]) {
+    assert.equal(present(explainFailure(code)).title, present(explainFailure(limit)).title)
+    assert.equal(present(explainFailure({ code: 'kernel:refused', reason: code })).title, present(explainFailure(limit)).title)
+  }
+  assert.equal(present(explainFailure({ code: 'kernel:refused' })).code, 'kernel:refused')
+  assert.equal(present(explainFailure('proc:wasi:something_new')).title, 'A program stopped unexpectedly.')
 })
