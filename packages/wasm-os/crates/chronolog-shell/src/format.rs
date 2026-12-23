@@ -102,6 +102,45 @@ fn general(value: f64, precision: usize, upper: bool) -> String {
     short(&format!("{value:.*}", (precision as i32 - 1 - power).max(0) as usize))
 }
 
+/// `%q`: the word as bash writes it, so that the shell reads it back.
+fn shell_word(text: &str) -> String {
+    if text.is_empty() { return "''".into(); }
+    let mut out = String::new();
+    if text.chars().any(char::is_control) {
+        out.push_str("$'");
+        for c in text.chars() {
+            match c {
+                '\n' => out.push_str("\\n"),
+                '\t' => out.push_str("\\t"),
+                '\r' => out.push_str("\\r"),
+                '\x07' => out.push_str("\\a"),
+                '\x08' => out.push_str("\\b"),
+                '\x0b' => out.push_str("\\v"),
+                '\x0c' => out.push_str("\\f"),
+                '\x1b' => out.push_str("\\E"),
+                '\\' | '\'' => out.extend(['\\', c]),
+                c if c.is_control() => {
+                    let mut bytes = [0; 4];
+                    for b in c.encode_utf8(&mut bytes).bytes() { out.push_str(&format!("\\{b:03o}")); }
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('\'');
+        return out;
+    }
+    let mut before = None;
+    for c in text.chars() {
+        let special = " '\"\\|&;()<>!{}*[]?^$`,".contains(c)
+            || c == '#' && before.is_none()
+            || c == '~' && matches!(before, None | Some('=' | ':'));
+        if special { out.push('\\'); }
+        out.push(c);
+        before = Some(c);
+    }
+    out
+}
+
 pub fn printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let args = &args[usize::from(args.first().is_some_and(|a| a == "--"))..];
     let Some((format, args)) = args.split_first() else {
@@ -205,7 +244,7 @@ pub fn printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i3
                             text
                         }
                         'c' => arg.chars().take(1).collect::<String>().into(),
-                        'q' => crate::shell::quoted(arg).into_owned().into(),
+                        'q' => shell_word(arg).into_bytes(),
                         _ => arg.as_bytes().to_vec(),
                     };
                     let kept = precision.unwrap_or(text.len()).min(text.len());

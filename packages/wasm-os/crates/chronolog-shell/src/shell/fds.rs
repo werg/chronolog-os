@@ -107,7 +107,9 @@ impl Shell {
         if reads {
             fs::File::open(&path)?;
         } else {
+            let new = self.makes(&path);
             fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&path)?;
+            if new { self.made(&path, false); }
         }
         Rc::make_mut(&mut self.descriptors).insert(fd, Rc::new(OpenFile { path, writes: !reads, at: Cell::new(0) }));
         Ok(())

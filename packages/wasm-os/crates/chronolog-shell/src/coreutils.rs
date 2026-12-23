@@ -1648,7 +1648,7 @@ pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
         patch sha256sum sha1sum base64 sleep basename dirname seq rev sed jq date tar gzip gunzip zcat zstd unzstd zstdcat \
         which chronolog pkg sudo git chmod ln file dd timeout sh bash dash ash cd export unset set exit eval return local source . \
         shift read trap kill : break continue getopts command type let wait mapfile readarray shopt exec umask hash readonly \
-        declare typeset";
+        declare typeset alias unalias pushd popd dirs jobs";
     let packages: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())

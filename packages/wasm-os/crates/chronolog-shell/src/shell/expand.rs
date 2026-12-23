@@ -139,7 +139,7 @@ impl Shell {
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         for field in fields.finish() {
             if field.magic && !self.noglob {
-                let paths = pathnames(&self.cwd, &field.pattern);
+                let paths = pathnames(&self.cwd, &field.pattern, self.globstar);
                 if !paths.is_empty() || self.nullglob {
                     out.extend(paths);
                     continue;
@@ -343,6 +343,16 @@ impl Shell {
     /// `name` with an optional `[subscript]` after it, as a parameter.
     fn read(&mut self, name: &str, subscript: Option<&str>, stdin: &[u8], stderr: &mut Vec<u8>) -> Value {
         let one = |s: String| Value::One(Some(s));
+        if name == "PIPESTATUS" {
+            let items = self.pipe_status.iter().map(i32::to_string).collect::<Vec<_>>();
+            return match subscript {
+                Some(star @ ("@" | "*")) => Value::List { items, star: star == "*" },
+                _ => {
+                    let index = subscript.map_or(Some(0), |s| self.arithmetic(s, stdin, stderr));
+                    Value::One(index.and_then(|i| usize::try_from(i).ok()).and_then(|i| items.get(i).cloned()))
+                }
+            };
+        }
         if let Some(subscript) = subscript {
             if matches!(subscript, "@" | "*") {
                 let items = match (self.arrays.get(name), self.assocs.get(name)) {
@@ -698,8 +708,26 @@ fn sequence(inner: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// Every directory below `base`, each ending in `/`; with `files`, every path, as it stands.
+fn below(cwd: &str, base: &str, files: bool, found: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(coreutils::resolve_path(cwd, if base.is_empty() { "." } else { base })) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') { continue; }
+        // A link is not followed, so that none leads back up
+        let directory = entry.file_type().is_ok_and(|t| t.is_dir());
+        let path = format!("{base}{name}");
+        if files { found.push(path.clone()); }
+        if directory {
+            let path = path + "/";
+            if !files { found.push(path.clone()); }
+            below(cwd, &path, files, found);
+        }
+    }
+}
+
 /// The paths that match `pattern`, sorted; a name that begins with a dot only when the pattern's does.
-fn pathnames(cwd: &str, pattern: &str) -> Vec<String> {
+fn pathnames(cwd: &str, pattern: &str, globstar: bool) -> Vec<String> {
     let mut found = vec![if pattern.starts_with('/') { "/".to_string() } else { String::new() }];
     let parts: Vec<&str> = pattern.split('/').filter(|p| !p.is_empty()).collect();
     for (at, part) in parts.iter().enumerate() {
@@ -707,6 +735,13 @@ fn pathnames(cwd: &str, pattern: &str) -> Vec<String> {
         let glob = coreutils::Glob::new(part);
         let mut next = Vec::new();
         for base in &found {
+            // `**` is any number of directories, and at the end also what they hold
+            if globstar && *part == "**" {
+                let files = last && !pattern.ends_with('/');
+                if !last { next.push(base.clone()); } else if !base.is_empty() { next.push(base.clone()); }
+                below(cwd, base, files, &mut next);
+                continue;
+            }
             let mut take = |name: &str| {
                 let path = format!("{base}{name}");
                 let Ok(meta) = fs::metadata(coreutils::resolve_path(cwd, &path)) else { return };
@@ -730,5 +765,6 @@ fn pathnames(cwd: &str, pattern: &str) -> Vec<String> {
     }
     found.retain(|p| !p.is_empty());
     found.sort();
+    found.dedup();
     found
 }
