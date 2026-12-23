@@ -24,7 +24,7 @@ export const groups = {
       'zk-processes', 'conflict-markers', 'temp-dirs', 'caught-up',
       'zk-shell',
       'zk-verifier',
-      'shell-large-files', 'shell-scripts', 'stopped-page', 'process-output', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-long-reply', 'step-refusals', 'notebook-polish', 'notebook-a11y', 'notebook-run-ledger', 'chess-text', 'desktop-bridge-labels', 'desktop-provenance', 'desktop-bundles', 'puzzle-menu', 'foreground-jobs', 'job-build-isolation', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'os-image-root', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
+      'shell-large-files', 'shell-scripts', 'stopped-page', 'process-output', 'process-writes', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-long-reply', 'step-refusals', 'notebook-polish', 'notebook-a11y', 'notebook-run-ledger', 'chess-text', 'desktop-bridge-labels', 'desktop-provenance', 'desktop-bundles', 'puzzle-menu', 'foreground-jobs', 'job-build-isolation', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'os-image-root', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
       'dlopen-jobs', 'exception-jobs', 'eh-terminal-programs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'pip-wheel-links', 'build-compile-budget', 'python-wheelhouse', 'libffi-wasi', 'build-claims', 'clang-image-fetch', 'os-image-fetch', 'image-commands', 'tool-builds', 'posix-cloexec', 'operation-plan', 'proc-interactions', 'sandbox-sdk', 'image-cache', 'reducer-modules', 'proc-templates', 'default-coding-tools', 'agent-dx', 'effect-jobs',
     ),
   ],
