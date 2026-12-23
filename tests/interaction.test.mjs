@@ -89,6 +89,7 @@ test('replay processes restore isolated copies, validate traces and dispose inte
   assert.deepEqual(initial,{n:1,hidden:0})
   assert.deepEqual((await runtime().experiment({...options,swap:false,capture:true})).forward.state,{n:2,hidden:2})
   await assert.rejects(runtime().experiment({...options,expected:[digest(5)]}),/observation changed/,'recorded observations must match')
+  await assert.rejects(runtime().experiment({...options,checkpoint:{build:'x',state:initial}}),/incompatible/,'foreign checkpoints must fail')
   await assert.rejects(runtime({effects:['write']}).experiment(options),/unsafe/,'trials require isolation')
   await assert.rejects(runtime({},5).experiment(options),/budget/,'one budget covers both replay branches')
   controller=new AbortController()
