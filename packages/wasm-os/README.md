@@ -30,14 +30,38 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### From 0.9.1 to 0.10.0
+### wasm-os 0.10.1 and wasm-os-tools 0.7.1
 
-0.10.0 needs Chronolog 0.3.6.
+`npm install` and `npx` work again. In `@chronolog/wasm-os-tools` 0.6.2 and 0.7.0 every `npm
+install` failed with `chronolog:invalid_request` and fetched nothing, so `npx` had nothing to run:
+`npm` sent an `Accept` header, which an OS HTTP request cannot carry. Version ranges with parts left
+out or combined (`^2.1`, `~1`, `1.x`, `>=1 <3`, `1 - 2`, `a || b`) now find their version,
+prereleases count as they do in npm, and `latest` wins when the range takes it. A range that leaves
+`latest` out needs the package's listing. If that is larger than the 8 MiB an OS response holds
+(`typescript@^5`, `next@^15`), the versions come from npm's download counts at
+`https://api.npmjs.org`, which name every version fetched in the last week. That is a second address
+for the owner to approve; it is in `HTTP_EGRESS_PRESETS.npm` and `dev-registries`. Without it `npm`
+ends with `NPM_LISTING_TOO_LARGE`, and one version named in full (`typescript@5.9.3`) installs.
+Update the package and create the OS image again. As before, the OS's `node` loads ES modules only,
+so `npx` runs tools written as ES modules and not CommonJS ones.
 
+### From 0.10.0 to 0.11.0
+
+0.11.0 needs Chronolog 0.3.7. Make pages and their OS anew.
+
+- What a program writes is saved by the topic that ran it, in the same write. An app no longer signs
+  that part: a write that carries it as well is refused (`os:applies_itself`, `proc:applies_itself`,
+  `vm:applies_itself`).
 - A text of any length can be pasted into a program. `deliverToProc` sends a long `stdin` in several
   writes, each once the program has room, and `createTypedInput`
   (`@chronolog/wasm-os/typed-input`) does the same for a terminal. `signal` (an `AbortSignal`) stops
   it, and the error names the text that was not delivered (`unsent`).
+- Process proofs are off until Chronolog pins a new proof guest: `zk verify` refuses every receipt.
+
+### From 0.9.1 to 0.10.0
+
+0.10.0 needs Chronolog 0.3.6.
+
 - A step of a process that its program makes fail (`proc:wasi:…`: it crashed, its output is too
   large) is submitted once. The process tree driver, the coprocessor and the HTTP gateway report it
   and go on only when the process changes. Another refused step waits, from one second to five
