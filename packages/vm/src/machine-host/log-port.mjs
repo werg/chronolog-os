@@ -52,7 +52,7 @@ const refusal = (/** @type {string} */ code, /** @type {string} */ error) => rep
 /** @typedef {{ value: unknown, error?: undefined } | { value?: undefined, error: string }} Asked */
 /** @typedef {{ topic: string, query: unknown, answer: string }} LogRead a query a run made, and the digest of what it answered */
 /** @typedef {Record<string, StagedCommand[]>} TopicWrites topic -> the commands staged for it */
-/** @typedef {{ get(hash: string): Uint8Array | null, put(bytes: Uint8Array, links?: readonly string[]): string }} CasPort */
+/** @typedef {{ get(hash: string): { bytes: Uint8Array, links: readonly string[] } | null, put(bytes: Uint8Array, links?: readonly string[]): string }} CasPort */
 
 /**
  * A query's outcome as recorded and compared: its value, or the error it threw.
@@ -146,9 +146,9 @@ export class LogPort {
       if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
       const hash = typeof req.hash === 'string' ? req.hash : ''
       if (!HEX64_RE.test(hash)) return refusal('source:invalid_hash', 'hash must be 64 lowercase hex characters')
-      const bytes = this.cas.get(hash)
-      if (bytes === null) return refusal('source:blob_not_found', `blob ${hash} not found`)
-      return reply({ ok: true, bytesB64: base64Encode(bytes) })
+      const node = this.cas.get(hash)
+      if (node === null) return refusal('source:blob_not_found', `blob ${hash} not found`)
+      return reply({ ok: true, bytesB64: base64Encode(node.bytes), links: node.links })
     }
     if (path === '/chronolog/source/put-blob') {
       if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
