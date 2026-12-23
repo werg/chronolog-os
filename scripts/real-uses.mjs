@@ -8,7 +8,7 @@
 // One line for each use. A FAIL makes the exit status 1; a use whose commands are not all here is a
 // SKIP, which checks nothing: name the outputs that have them too.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
@@ -17,6 +17,7 @@ import { commandsOf, provenCommands, scriptFor } from '../packages/nix-autoport/
 import { loadNixCatalogue, provideNixPackages } from '../packages/wasm-os/src/nix-catalogue-node.mjs'
 import { present } from '../tests/present.mjs'
 import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 /** @import { CasRef } from '../packages/wasm-os/src/shapes.mjs' */
 
@@ -39,7 +40,7 @@ async function native(attrs) {
   /** @type {Map<string, string>} */
   const built = new Map()
   const programs = (/** @type {string} */ attr) => built.get(attr) ?? (built.set(attr, nativeBin(catalogue.packages[0].nixpkgsRev, attr)), present(built.get(attr)))
-  const dir = mkdtempSync(join(process.env.TMPDIR ?? '/tmp', 'real-uses-'))
+  const dir = ownedTempDir('real-uses-')
   try {
     for (const attr of attrs) {
       for (const [i, use] of (REAL_USES[attr] ?? []).entries()) {
