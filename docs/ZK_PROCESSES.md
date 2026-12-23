@@ -1,5 +1,12 @@
 # Zero-knowledge process proofs
 
+> **Process proofs are off.** The pinned proof guest follows the rules of an earlier runtime, so
+> Chronolog takes no process proof until a new guest is pinned. `chronolog zk verify` fails with
+> `WASI_PROCESS_PROOFS_OFF`, and `zk verify` in the shell says `zk: receipt does not verify` of every
+> receipt, on every replica. `zk verify --portable` still checks a receipt against the earlier guest.
+> `chronolog zk prove` still makes proofs, but nothing takes them. The rest of this page describes
+> the proofs themselves.
+
 A process proof shows that Chronolog's pinned proof guest, a copy of the runtime, ran a command and
 got this output, without anyone re-running it. The copy differs from the runtime in a few known
 cases: see [What verified means](#what-verified-means). Chronolog's zk computation system (RISC Zero zkVM 3.1, `proofs/wasi` in
@@ -95,12 +102,10 @@ Replicas do not take process proofs instead of running a command. Chronolog's `D
 session hands it proofs before a guest image without them is pinned. The current state is in
 Chronolog's `docs/WASI_PROCESS_PROOFS.md`, "Adoption" and "Known false proofs".
 
-The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. A replica answers it
-when its session holds the pinned verifier: open the session with
-`derive: { policy, ...zkDeriveOptions() }` (`zk.mjs`), which passes the verifier bytes as
-Chronolog's `modules.derive.processProofs`. Every replica with the verifier folds the same
-verdict; a replica without it stops its fold at that command with a host fault and never folds
-a different one (`tests/zk-shell.test.mjs`). Install the command with
+The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. While process proofs are
+off, every replica folds the same refusal, with the pinned verifier or without it
+(`tests/zk-shell.test.mjs`). `derive: { policy, ...zkDeriveOptions() }` (`zk.mjs`) gives a session
+the verifier as Chronolog's `modules.derive.processProofs`. Install the command with
 `installStarterPackages(app, { name, packages: ['zk'] })`. A bundle (about 300 KB) can reach
 the drive any way a file can, for instance as one vfs `writeFile { casRef }` of its blob; shell
 commands read files stored by reference like any other.
@@ -137,7 +142,6 @@ process.
 
 ## Verification
 
-`tests/zk-processes.test.mjs` verifies Chronolog's committed reference proof of a drive and
-pipeline run and jet proof of a drive run, on the host and inside a process on the default
-budget, refuses changed outputs, read sets, journals and receipts, refuses a jet proof without
-a trusted image or with the wrong one, and checks the in-OS and host error paths.
+`tests/zk-processes.test.mjs` checks that Chronolog's committed proofs, sound ones on the reference
+guest and on jets, are refused on the host and inside a process, that a changed output, read set or
+journal and an untrusted jet image are refused for that reason, and the in-OS and host error paths.

@@ -2,7 +2,8 @@
 // Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
 // Chronolog's prover: `pipeline` on the reference image (drive read, pipe, /pkg child, waitpid,
 // drive write), `notes` on a jet (drive read and write), and `filter --count` on a jet by
-// `chronolog zk prove --jet` here from fixtures/zk/filter-count.stdin.txt; these tests only verify.
+// `chronolog zk prove --jet` here from fixtures/zk/filter-count.stdin.txt. Chronolog takes no process
+// proof until a new guest is pinned, so a sound one is refused too, on the host and in a process.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -53,50 +54,28 @@ test('zk is a starter package and refuses to prove inside the sandbox with a cle
   assert.match(output.stderr, /chronolog zk prove/u)
 })
 
-test('a reference proof of a drive and pipeline run verifies and stands in for re-running it', async () => {
+test('a sound proof is refused: process proofs are off', async () => {
   assert.equal(reference.certificate.format, ZK_PROOF_FORMAT)
-  const { statement, output, reads } = await verifyProcessProof(reference, { expect: { stdout: 'ALPHA\nBETA GAMMA\nchild status 0\n' } })
-  assert.equal(statement.io, 'posix/v1')
-  assert.equal(statement.outcome, 'exit')
-  assert.deepEqual(/** @type {{ commands: { arguments: { path: string } }[] }} */ (output).commands.map(c => c.arguments.path), ['/notes/log.txt'])
-  assert.ok(Object.keys(present(reads).entries).includes('/notes/a.txt'))
-  await assert.rejects(verifyProcessProof(reference, { expect: { stdout: 'other' } }), /ZK_PROOF_OUTPUT_MISMATCH/u)
+  await assert.rejects(verifyProcessProof(reference), /ZK_PROOF_INVALID: WASI_PROCESS_PROOFS_OFF/u)
+  // So is one on a jet the caller trusts, and one made here
+  assert.equal(jet.certificate.proof.image, JET_IMAGE)
+  await assert.rejects(verifyProcessProof(jet, { trustedJetImage: JET_IMAGE }), /ZK_PROOF_INVALID: WASI_PROCESS_PROOFS_OFF/u)
+  assert.deepEqual(filter.certificate.executables.map(e => e.module), [FILTER_REF])
+  await assert.rejects(verifyProcessProof(filter, { trustedJetImage: filter.certificate.proof.image }), /ZK_PROOF_INVALID: WASI_PROCESS_PROOFS_OFF/u)
 })
 
-test('a changed output, journal or receipt is refused', async () => {
-  const { outputRef, readsRef, proof: { journalRef, receiptRef } } = reference.certificate
+test('a bundle with a changed output, read set or journal is refused for that', async () => {
+  const { outputRef, readsRef, proof: { journalRef } } = reference.certificate
   // Re-keyed blobs: the certificate still names the old references.
   await assert.rejects(verifyProcessProof(withBlob(reference, outputRef, b => Buffer.from(b.toString().replace('ALPHA', 'OMEGA')))), /ZK_PROOF_BLOB_MISMATCH/u)
   await assert.rejects(verifyProcessProof(withBlob(reference, readsRef, b => Buffer.from(b.toString().replace('a.txt', 'b.txt')))), /ZK_PROOF_BLOB_MISMATCH/u)
   await assert.rejects(verifyProcessProof(withBlob(reference, journalRef, b => Buffer.from(b.toString().replace('"exitCode":0', '"exitCode":1')))), /ZK_PROOF_BLOB_MISMATCH/u)
-  // A consistent bundle around a changed receipt: the verifier itself refuses it.
-  const receipt = Buffer.from(reference.blobs[receiptRef], 'base64')
-  receipt[receipt.length - 9] ^= 1
-  const ref = casRef((await putBlobDag(newCas(), new Uint8Array(receipt), 'public')).hash)
-  const blobs = { ...reference.blobs, [ref]: receipt.toString('base64') }
-  delete blobs[receiptRef]
-  const flipped = { certificate: { ...reference.certificate, proof: { ...reference.certificate.proof, receiptRef: ref } }, blobs }
-  await assert.rejects(verifyProcessProof(flipped), /ZK_PROOF_INVALID: WASI_PROCESS_PROOF_INVALID/u)
 })
 
-test('a jet proof verifies only for a trusted jet image', async () => {
+test('a jet proof without its image trusted is refused for that', async () => {
   assert.equal(jet.certificate.proof.engine, 'jet')
-  assert.equal(jet.certificate.proof.image, JET_IMAGE)
   await assert.rejects(verifyProcessProof(jet), /WASI_PROCESS_JET_UNTRUSTED/u)
   await assert.rejects(verifyProcessProof(jet, { trustedJetImage: '00'.repeat(32) }), /WASI_PROCESS_JET_UNTRUSTED/u)
-  const { statement, output } = await verifyProcessProof(jet, { trustedJetImage: JET_IMAGE })
-  assert.equal(statement.outcome, 'exit')
-  assert.equal(/** @type {{ stdout: string }} */ (output).stdout, 'ALPHA\nBETA GAMMA\nnotes: 017 bytes\n')
-})
-
-test('a proof made by chronolog zk prove binds the starter package and its output', async () => {
-  const { statement, output } = await verifyProcessProof(filter, {
-    trustedJetImage: filter.certificate.proof.image, expect: { module: FILTER_REF, stdout: '{"bytes":36,"lines":3,"words":6}\n' },
-  })
-  assert.equal(statement.fuel.used, 6756)
-  assert.equal(/** @type {{ exitCode: number }} */ (output).exitCode, 0)
-  assert.deepEqual(filter.certificate.executables.map(e => e.module), [FILTER_REF])
-  await assert.rejects(verifyProcessProof(filter, { trustedJetImage: filter.certificate.proof.image, expect: { module: jet.certificate.executables[0].module } }), /ZK_PROOF_MODULE_MISMATCH/u)
 })
 
 test('the filter proof was made from the committed stdin, so it can be proved again', async () => {
@@ -119,20 +98,17 @@ test('the filter proof was made from the committed stdin, so it can be proved ag
   assert.notEqual(JSON.parse(other.journal).input, JSON.parse(journal).input)
 })
 
-test('the zk command verifies inside a process within the default fuel through chronolog_proc.zk_verify', async () => {
+test('the zk command says of a sound receipt that it does not verify', async () => {
   assert.equal(ZK_VERIFY_FUEL, 500_000_000)
-  const { statement } = await verifyProcessProofInProcess(reference)
-  assert.equal(statement.format, 'chronolog-wasi-process-run/v2')
-  const jetRun = await verifyProcessProofInProcess(jet, { trustedJetImage: JET_IMAGE })
-  assert.equal(jetRun.statement.module, jet.certificate.executables[0].module)
+  await assert.rejects(verifyProcessProofInProcess(reference), /ZK_PROOF_INVALID: zk: receipt does not verify/u)
+  await assert.rejects(verifyProcessProofInProcess(jet, { trustedJetImage: JET_IMAGE }), /ZK_PROOF_INVALID: zk: receipt does not verify/u)
   await assert.rejects(verifyProcessProofInProcess(jet), /--jet-image/u)
   // About 70 M: it also fits a fifth of the default budget.
-  await verifyProcessProofInProcess(reference, { maxFuel: 100_000_000 })
+  await assert.rejects(verifyProcessProofInProcess(reference, { maxFuel: 100_000_000 }), /zk: receipt does not verify/u)
 })
 
-test('chronolog zk verify checks a bundle file', async () => {
-  const statement = await runCli(['zk', 'verify', new URL('fixtures/zk/pipeline.reference.bundle.json', import.meta.url).pathname])
-  assert.equal(/** @type {{ outcome: string }} */ (statement).outcome, 'exit')
+test('chronolog zk verify says that process proofs are off', async () => {
+  await assert.rejects(runCli(['zk', 'verify', new URL('fixtures/zk/pipeline.reference.bundle.json', import.meta.url).pathname]), /WASI_PROCESS_PROOFS_OFF/u)
   await assert.rejects(runCli(['zk', 'verify', new URL('fixtures/zk/notes.jet.bundle.json', import.meta.url).pathname]), /JET_UNTRUSTED/u)
 })
 
