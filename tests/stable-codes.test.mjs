@@ -3,7 +3,7 @@
 // an unexpected exception in a quantum into `wasi:<its message, lowercased>`; V8, SpiderMonkey and
 // JavaScriptCore word a stack overflow or a link error differently, so the os/<name> reducer keeps
 // a runner code only when it is one lowercase word (os-topic.mjs `runnerCode`). The reducer runs
-// here as plain JS with its two builtins stubbed: `derive` answers what each engine would.
+// here as plain JS with its builtins stubbed: `derive` answers what each engine would.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -23,6 +23,7 @@ globalThis.__osTopicStubs = {
 const stubbed = readFileSync(resolve(src, 'os-topic.mjs'), 'utf8')
   .replace("import { derive } from 'chronolog:derive'", 'const derive = (...args) => globalThis.__osTopicStubs.derive(...args)')
   .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__osTopicStubs')
+  .replace("import { get as prollyGet } from 'chronolog:prolly'", '')
   .replaceAll("from './accounts.mjs'", `from '${pathToFileURL(resolve(src, 'accounts.mjs')).href}'`)
 const { default: os } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
 

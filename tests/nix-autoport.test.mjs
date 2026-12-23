@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { classify, scanSourceTree } from '../packages/nix-autoport/check.mjs'
 import { buildFailure, failedDrvPath, symbolCategory, validateOutput } from '../packages/wasm-os/src/nix/convert.mjs'
+import { judgeRun } from '../packages/wasm-os/src/nix/smoke.mjs'
 import { rewriteStorePaths, sortExecutables, wasmSections } from '../packages/nix-autoport/postprocess.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 import { wasmEhGuest } from './wasm-eh-fixture.mjs'
@@ -181,6 +182,12 @@ test('validation admits a Preview 1 command and either exception form under its 
   assert.deepEqual(check({ hello: staticElf({ machine: 62 }) }, { target: 'rv64' }).binaries[0].errors, ['ELF_MACHINE:62'], 'an x86-64 ELF is refused')
   assert.match(check({ hello: staticElf({ interp: true }) }, { target: 'rv64' }).binaries[0].errors.join(), /^ELF_NOT_STATIC:/u,
     'a dynamically linked ELF is refused')
+})
+
+test('a program that refuses --version itself has started; one that was killed or says nothing has not', () => {
+  const run = (/** @type {number} */ exitCode, stderr = 'usage: lha [-]{axelvupdmct}') => judgeRun({ exitCode, stdout: '', stderr }).pass
+  assert.deepEqual([run(0, ''), run(2), run(255)], [true, true, true])
+  assert.deepEqual([run(255, ''), run(127), run(137)], [false, false, false])
 })
 
 test('conversion drops scripts from bin/ and rewrites carried store paths at equal length', t => {

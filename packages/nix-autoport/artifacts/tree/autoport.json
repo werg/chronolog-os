@@ -5,22 +5,22 @@
   "pname": "tree",
   "version": "2.3.2",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "tree",
   "binaries": [
     {
       "name": "tree",
       "kind": "wasm",
-      "sourceSha256": "3d8f11ea6b53d29484e761313275fcbb77bc41196c910d60e573c0ed21bd0130",
-      "sourceBytes": 147569,
+      "sourceSha256": "5de801b3d1649dafd532a14b2c683386ebd46a6b2924201b501fb6eccf6eaea5",
+      "sourceBytes": 154016,
       "exceptions": null,
       "compatStubs": [
         "getgrgid",
         "getpwuid"
       ],
       "file": "bin/tree",
-      "sha256": "5618e3ae968f5d6c68363ca651734bd0ed3f8380ce091eebad4b0675e4ac21d1",
-      "bytes": 110438
+      "sha256": "f57ceae62f6957461ba541826fc3cc172a90c525fd6b6efe4df5b577fa785297",
+      "bytes": 116015
     }
   ],
   "dropped": [],

@@ -5,14 +5,14 @@
   "pname": "which",
   "version": "2.25",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "which",
   "binaries": [
     {
       "name": "which",
       "kind": "wasm",
-      "sourceSha256": "af4b7dc9ae383ac17de18a59986057c71515908cd1fc550209c94b86caf61021",
-      "sourceBytes": 52808,
+      "sourceSha256": "8a82448320ce3be1dfa4d7aaed5ebd1d0ae9c676f3b1f9253c4b712c4bfa8ea0",
+      "sourceBytes": 59451,
       "exceptions": null,
       "compatStubs": [
         "endpwent",
@@ -24,8 +24,8 @@
         "getuid"
       ],
       "file": "bin/which",
-      "sha256": "82ca2e755baeaf1c6c6ce93e0cfe39c38c9f66a4d106b03e821f2e4ec552589f",
-      "bytes": 41793
+      "sha256": "cddd7053e92b38b6d56f9ee042b8ee706c78cef88815cf191522288bcadbb56a",
+      "bytes": 47404
     }
   ],
   "dropped": [],

@@ -5,33 +5,33 @@
   "pname": "figlet",
   "version": "2.2.5",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "figlet",
   "binaries": [
     {
-      "name": "chkfont",
-      "kind": "wasm",
-      "sourceSha256": "5cbe2361a198fb94a737e04d36a858e9cce22a2e2c25769a946b2f2e6aa1beb8",
-      "sourceBytes": 60513,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/chkfont",
-      "sha256": "554bddbd0eaae7c7078c05b250604767c7a350ae44da882b09ea8549e15cc132",
-      "bytes": 48675
-    },
-    {
       "name": "figlet",
       "kind": "wasm",
-      "sourceSha256": "1f1f7542ee1c2449c2d86c41e76214f4414c7426ac94df8f3e49749ab5ce4e39",
-      "sourceBytes": 94992,
+      "sourceSha256": "e8a0d7a7a2a8d205849a9d75faf3263e4830a43ff356bb1c8589a4d8c481465c",
+      "sourceBytes": 108791,
       "exceptions": null,
       "compatStubs": [
         "mkstemp",
         "tmpfile"
       ],
       "file": "bin/figlet",
-      "sha256": "0275e2216254c9833325e117e3b8dc889569964013560006e8bc51485d43e29a",
-      "bytes": 76892
+      "sha256": "2697b8fc3c34c36b8772a202805908a114ff8e982fec1e7c67216d6d6dc27005",
+      "bytes": 88921
+    },
+    {
+      "name": "chkfont",
+      "kind": "wasm",
+      "sourceSha256": "7b4fd8a3db88c9c9c3d079edd0c551b833b239c1685389d72eb00bf17c9af481",
+      "sourceBytes": 75802,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/chkfont",
+      "sha256": "8f2a000b5ce84d1193eda3bbf32599d67859fb7ecdd95eed60b96a80d9991a9d",
+      "bytes": 61684
     }
   ],
   "dropped": [
@@ -57,7 +57,7 @@
   },
   "storePaths": {
     "rewritten": [
-      "/nix/store/r16snksw21yk3rk8xfpp7z7f37rgz5ha-figlet-static-wasm32-unknown-wasip1-2.2.5/share/figlet"
+      "/nix/store/99c2bp2idhrd7q6xz27x5my8nljd2nji-figlet-static-wasm32-unknown-wasip1-2.2.5/share/figlet"
     ],
     "unresolved": []
   }

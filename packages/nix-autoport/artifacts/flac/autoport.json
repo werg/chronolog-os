@@ -5,34 +5,36 @@
   "pname": "flac",
   "version": "1.5.0",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "flac",
   "binaries": [
     {
       "name": "flac",
       "kind": "wasm",
-      "sourceSha256": "b49df9eaef6789e71762a8e88abe156440a18e5c95c75673794ec42e85eeb4ce",
-      "sourceBytes": 480025,
+      "sourceSha256": "3e6831275e3b28a790389353520e55b931a8a4d16e668c44171bea69bf859875",
+      "sourceBytes": 494416,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown"
       ],
       "file": "bin/flac",
-      "sha256": "a4c3e820647b1506bcf1ebf9d8aa569985f260d685bb7a04adfdd23dc5370f8a",
-      "bytes": 401805
+      "sha256": "c434412e1ed1efd69c5ba4c620df2f6b75adc92e07a11a9f448a146ed6102216",
+      "bytes": 414541
     },
     {
       "name": "metaflac",
       "kind": "wasm",
-      "sourceSha256": "76404069856dba5fd16f144419dadf575f2852bbef78a45d61005880ed1b3fa1",
-      "sourceBytes": 285722,
+      "sourceSha256": "276f5b1d58a28e3f92b4c61afbe7ab2110d269b3506af4b72b0488c38fa5556a",
+      "sourceBytes": 299462,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown"
       ],
       "file": "bin/metaflac",
-      "sha256": "b8f3179cd9bd23455e99d13a165316624dae6ca4a4380e15d64cdb5375c8be54",
-      "bytes": 236774
+      "sha256": "040a0547ca2332a1aa636e800de1186c8a80001c159859592f6dfb9497bbd8f4",
+      "bytes": 248837
     }
   ],
   "dropped": [],

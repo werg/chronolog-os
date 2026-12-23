@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
-import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
+import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, readWasiImage, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
@@ -46,7 +46,11 @@ import {
   osTopicState,
   osVfsPolicy,
   prepareOsServiceBindingsFromBytes,
+  readRunOutput,
   runOnOs,
+  stoppedCommands,
+  takeBackCommand,
+  whenFolded,
   upgradeOsServicesFromBytes,
   bindInstalledOs,
   OS_SETTLEMENT_WINDOW_MS,
@@ -81,7 +85,11 @@ export {
   osTopicState,
   osVfsPolicy,
   prepareOsServiceBindingsFromBytes,
+  readRunOutput,
   runOnOs,
+  stoppedCommands,
+  takeBackCommand,
+  whenFolded,
   upgradeOsServicesFromBytes,
 }
 
@@ -713,7 +721,7 @@ export function osImageDigest({ packages, shellWasmBytes = null, image = null, e
  * `bind` right (publisher or administrator): anyone else's upgrade is refused by the authority.
  *
  * Runs already settled keep their results; runs after the fact use the new binding. The process
- * tree's binding is extended with the new job descriptors and keeps the old ones, so a process
+ * tree is bound to this build's program and to the new job descriptors, and keeps the old ones, so a process
  * started before the upgrade keeps running on the descriptor it was spawned with, and a new spawn
  * uses the new job builds. Returns `{ upgraded: false }` when the binding already matches, and
  * submits nothing then.
@@ -767,14 +775,22 @@ export async function upgradeOs(app, {
   const procs = config.procs ?? 'procs'
   const procTarget = procs === PROCESS_TREE_PREFIX ? procs.slice(0, -1) : procs
   const tree = bindings()?.get(procTarget)
-  // Only the OS's process-tree reducer (any version: a tree keeps the module it was bound with)
-  // gets job builds; an unrelated program bound at that address is left as it is.
+  // Only the OS's process-tree reducer (any version) gets job builds and this build's program; an
+  // unrelated program bound at that address is left as it is. The tree keeps its state: a running
+  // process goes on from its checkpoint, its next step under the new program,
+  // also in the trees of a `proc-tree/` family. A tree bound at its own address (`bindJobTree`) stays.
   if (tree && await isProcTreeBinding(app, tree)) {
     const treeConfig = /** @type {{ derive?: { descriptors?: readonly CasRef[] } } | null | undefined} */ (tree.config)
     const granted = Array.isArray(treeConfig?.derive?.descriptors) ? treeConfig.derive.descriptors : []
     const missing = jobDescriptors(config).filter(ref => !granted.includes(ref))
-    if (missing.length > 0) {
-      await rebind(procTarget, tree, { module: tree.module, imports: tree.imports,
+    const [{ putProcTreeProgram }, { supersededStandardModule }] = await Promise.all([import('./proc-tree.mjs'), import('@chronolog/peer-session/log-service')])
+    const [std, module] = await Promise.all([seedStandardModules(app.cas), putProcTreeProgram(app.cas)])
+    const ref = tree.imports?.[PROC_TREE_PROGRAM]
+    // A program this build does not know is a newer build's: a device with an older one leaves it.
+    const newer = ref !== undefined && ref !== std[PROC_TREE_PROGRAM] && !supersededStandardModule(PROC_TREE_PROGRAM, ref)
+    const moves = !newer && (tree.module !== module || ref !== std[PROC_TREE_PROGRAM])
+    if (missing.length > 0 || moves) {
+      await rebind(procTarget, tree, { ...(moves ? { module, imports: { ...tree.imports, ...std } } : { module: tree.module, imports: tree.imports }),
         config: { ...treeConfig, derive: { ...treeConfig?.derive, descriptors: [...granted, ...missing] } } })
       upgraded = true
     }
@@ -784,6 +800,7 @@ export async function upgradeOs(app, {
 }
 
 const PROC_TREE_PACKAGE = 'chronolog-os/proc-tree-topic'
+const PROC_TREE_PROGRAM = 'chronolog/proc-tree'
 
 /** Whether `binding`'s module is the OS's process-tree reducer package (`putProcTreeProgram`), of any version. @param {OsBindApp} app @param {Pick<TopicBinding, 'module'> | undefined} binding */
 async function isProcTreeBinding(app, binding) {

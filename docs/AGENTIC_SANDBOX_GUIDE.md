@@ -98,6 +98,11 @@ Installing changes the OS for everyone, so `pkg add` and `pkg remove` file a
 what `needs a newer page version`, and `pkg add` refuses it before anyone votes.
 Python and npm packages for one project install with `pip` and `npm`.
 
+`pkg add nix`, or `chronolog env add nix`, adds a `nix` command that evaluates
+Nix expressions, flakes on the drive and nixpkgs, and runs the catalogue's
+packages: `nix eval nixpkgs#hello.drvPath`, `nix run nixpkgs#figlet -- hi`. It
+builds nothing. See [Nix in the sandbox](NIX_DERIVATION_ARCHITECTURE.md#nix-in-the-sandbox).
+
 ## Choose a test image
 
 For a new test that installs its own commands, pass `packages: {}` to
@@ -400,11 +405,12 @@ may further lower them. No device can stop a run it takes from the log, so
 on a page that lets others run programs the limit is what each of their
 commands may cost every device that executes it instead of accepting its
 signed result. In Node on a busy 16-core machine each billion takes
-0.2 to 2 seconds, and a run that asks topics late repeats its work, up to 5
-times its limit plus 16 billion in all (Chronolog's docs/WASI_PROCESSES.md,
-"Repeated work"). By default that is up to 17 minutes for a visitor's worst
-command, and 17 minutes to 3 hours for a member's; an honest
-`./configure && make` of GNU hello is 84 billion, 140 seconds. Set a lower
+0.2 to 2 seconds. A run that asks topics hundreds of questions repeats its
+work, up to 5 times its limit plus 100 billion in all (Chronolog's
+docs/WASI_PROCESSES.md, "What a run refuses"). By default that is up to 20
+minutes for a visitor's worst command, and 17 minutes to 3 hours for a
+member's; an honest `./configure && make` of GNU hello is 84 billion, 140
+seconds. Set a lower
 number on a page whose members you do not trust with that. Review resource limits per workload.
 
 ```sh
@@ -493,6 +499,26 @@ A null result means the session has no record yet. A missing reply or readback
 failure can follow a successful write. Reuse the same ID and intent on retry.
 For direct Chronolog submissions, supply an ID before calling `submit` so it
 survives a lost reply. The tools never automatically replay an uncertain write.
+
+A page can stop at a command that a device cannot finish. Commands that only read still answer.
+A command that would have to wait fails with `FOLD_STOPPED`: `error.stopped` says which command it is,
+who sent it and when, and `error.sent` whether your change is stored and goes on later. The stops are
+in `sb.diagnostics().stopped`, `stoppedCommands(app)` and `chronolog os stopped --session ./host.mjs`.
+An update may finish the command. Until then a member who holds `moderate` can take that one command
+back with `sb.takeBack(factId, { confirmed: true })` (the tool `sandbox_take_back_command`),
+`takeBackCommand(app, factId, { confirmed: true })` or
+`chronolog os take-back <fact id> --session ./host.mjs --yes`. It is dropped for everyone and cannot be
+undone, so ask the person first. Code that waits for its own `app.submit` uses `whenFolded(app, op, topic)`.
+`OS_RUN_FAULT` means that this device tried a command first and could not finish it: nothing was recorded.
+
+Output that is not text reads as "64 bytes of binary output" with its size and reference in
+`result.binary`. Send it to a file to keep it. `readRunOutput(app, result)` reads the same for a result
+taken from the OS topic.
+
+A process that goes on printing keeps all its output in its record until that is too long. From then on
+`stdout` and `stderr` hold only the end of it, and `stdoutBytes` and `stderrBytes` the whole length.
+Follow it with `followOutput(seen, proc)` from `@chronolog/wasm-os/run-output`: it answers what is new
+since the record you read before, and says where output is missing. Do not compare the texts yourself.
 
 Pass `latency: true` when creating a sandbox to include `latency` in diagnostics.
 Each operation label has `calls`, `failures`, `totalMs` and `maxMs`. Times include

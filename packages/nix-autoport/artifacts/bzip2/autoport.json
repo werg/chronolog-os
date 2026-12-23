@@ -5,40 +5,41 @@
   "pname": "bzip2",
   "version": "1.0.8",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "bzip2",
   "binaries": [
     {
-      "name": "bunzip2",
+      "name": "bzip2",
       "kind": "wasm",
-      "sourceSha256": "c9450684ae493427b5ee4bdba68953d8b58a5eddb29c62aa15333adde42095c4",
-      "sourceBytes": 135716,
+      "sourceSha256": "ae9beef550ff6219d82b31a31f692ddf3758ce7a1d657e9e4d0cbe0cb929612b",
+      "sourceBytes": 145653,
       "exceptions": null,
       "compatStubs": [
+        "fchmod",
         "fchown"
       ],
-      "file": "bin/bunzip2",
-      "sha256": "abe251832e0d49f0af59fdca0c42b1ee68aa7bfaeeb294ed0876f2a0ada74aaf",
-      "bytes": 115884
+      "file": "bin/bzip2",
+      "sha256": "a2dfdd328158b18e4661e5a96e4a89173fa2aed404feafa3d00d32278e2440a8",
+      "bytes": 124472
+    },
+    {
+      "name": "bunzip2",
+      "aliasOf": "bzip2"
     },
     {
       "name": "bzcat",
-      "aliasOf": "bunzip2"
-    },
-    {
-      "name": "bzip2",
-      "aliasOf": "bunzip2"
+      "aliasOf": "bzip2"
     },
     {
       "name": "bzip2recover",
       "kind": "wasm",
-      "sourceSha256": "a7838a6f2fa8d7d26d7b73f93b198640237d185ce1486cc6d61a99579a3006d0",
-      "sourceBytes": 41712,
+      "sourceSha256": "cd98f8e9ef07cbe15c465e78b3b43976e3a76693d57b1037c7540ea953ced843",
+      "sourceBytes": 52593,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/bzip2recover",
-      "sha256": "99dd9faf628ac95b2dfba7f1a47062c223ad054fefd7435eefd79b9b43ebe879",
-      "bytes": 33735
+      "sha256": "42e541c21cafdd0796e73da95e2bba74958c6d535101892ee9fdd64fc0451035",
+      "bytes": 42784
     }
   ],
   "dropped": [

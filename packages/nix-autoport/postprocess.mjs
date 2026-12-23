@@ -199,7 +199,7 @@ export async function main(argv) {
   const { values } = parseArgs({ args: argv, options: {
     target: { type: 'string' }, variant: { type: 'string' }, attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' },
     bin: { type: 'string' }, output: { type: 'string', multiple: true, default: [] }, stubs: { type: 'string' },
-    strip: { type: 'string' }, modules: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, out: { type: 'string' },
+    strip: { type: 'string' }, modules: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, memory: { type: 'string' }, out: { type: 'string' },
   } })
   const { target, attr, pname, version, bin, out } = values
   const stubs = JSON.parse(readFileSync(values.stubs, 'utf8'))
@@ -244,7 +244,7 @@ export async function main(argv) {
       const { functionNames, usesExceptions } = wasmSections(bytes)
       entry.exceptions = usesExceptions ? 'wasm-eh-v1' : null
       // wasi-posix links libchronolog-posix in place of compat; its CONTRACT.md says what each call does.
-      entry.compatStubs = values.variant === 'wasi-posix' ? [] : Object.keys(stubs).filter(s => functionNames.includes(s)).sort()
+      entry.compatStubs = values.variant === 'wasi-posix' ? [] : Object.keys(stubs).filter(s => functionNames.includes(s) || functionNames.includes('__wrap_' + s)).sort()
       const featureFlags = ['--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
         '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
         ...(usesExceptions ? ['--enable-exception-handling', '--enable-reference-types'] : [])]
@@ -295,6 +295,7 @@ export async function main(argv) {
     console.error(`AUTOPORT_NO_EXECUTABLES ${JSON.stringify(dropped)}`)
     process.exit(1)
   }
+  if (values.memory) for (const b of binaries) b.limits = { maxMemoryBytes: Number(values.memory) * 1024 * 1024 }
   const manifest = {
     format: OUTPUT_FORMAT,
     target: values.variant ?? target, attr, pname, version,

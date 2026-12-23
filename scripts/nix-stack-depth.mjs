@@ -25,7 +25,8 @@ imports.wasi_snapshot_preview1.clock_res_get = (/** @type {number} */ id, /** @t
   return 0
 }
 const program = wasiProcV3Build(new Uint8Array(readFileSync(file)), { maxMemoryBytes: 4 * 1024 ** 3, lowering: 'none' })
-const instance = await WebAssembly.instantiate(await WebAssembly.compile(new Uint8Array(program)), /** @type {WebAssembly.Imports} */ (/** @type {unknown} */ (imports)))
+const instance = await WebAssembly.instantiate(await WebAssembly.compile(new Uint8Array(program)),
+  /** @type {WebAssembly.Imports} */ (/** @type {unknown} */ ({ ...imports, wasi_ext: { posix_spawn: () => 52, waitpid: () => 52 } })))
 depth = /** @type {{ value: number }} */ (instance.exports.__chronolog_depth)
 const fuel = /** @type {{ value: bigint }} */ (instance.exports.__chronolog_fuel)
 fuel.value = 1n << 60n

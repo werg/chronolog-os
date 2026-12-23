@@ -8,6 +8,7 @@ import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 /** @typedef {NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>} DeriveOptions */
 /** A derivation policy: `{ mode: 'execute' }`, or trust/claims-only with `trustedSigners` and `threshold`. */
 /** @typedef {NonNullable<DeriveOptions['policy']>} DerivePolicy */
+/** An open log. @typedef {Awaited<ReturnType<typeof LogApplicationSession.open>>} OsApp */
 
 /**
  * What a `wasi-proc-v3` run records as its `output` (`executeWasiProcV3(...).output`, which the
@@ -27,7 +28,7 @@ const TEST_TOPICS = ['vfs', 'db', 'os/dev']
  * only capability is `decide`, on the page, where replicas judge a claim (it gives no write there,
  * so a visitor stays a guest; grants replace `derivation_deciders`).
  */
-export async function openGuestWrites(app, { who = 'anyone', domain = 'os', decide = false } = {}) {
+export async function openGuestWrites(/** @type {OsApp} */ app, { who = 'anyone', domain = 'os', decide = false } = {}) {
   const roles = new Set(app.roles().map(r => r.name))
   if (!roles.has('guest')) await app.defineRole('guest', { label: 'Guest writer', caps: ['write'] })
   await app.grant({ subject: '@' + who, role: 'guest', target: 'domain:' + domain })
@@ -44,7 +45,7 @@ export const TEST_SLACK_MS = 2_500
  * waits for `finalized()` or reads final state does not wait Chronolog's default 10 minutes.
  * Production OS logs use osSettlement (the host's notary, or OWNER_SETTLEMENT without one) and a two-minute window.
  */
-export const quickSettlement = host => notaryPolicy(host.info().anchorKeyHex, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
+export const quickSettlement = (/** @type {Pick<LogService, 'info'>} */ host) => notaryPolicy(host.info().anchorKeyHex, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
 
 /**
  * A settlement whose only signer is a key nobody holds: no write ever becomes final. A log on it
@@ -52,13 +53,18 @@ export const quickSettlement = host => notaryPolicy(host.info().anchorKeyHex, { 
  */
 export const neverAnchors = () => notaryPolicy(createLogIdentity().publicKeyHex, { slackMs: 120_000, intervalMs: 10_000 })
 
-/** `promise`, or a failed `witness` assertion if it is still pending after `ms`: a wait for finality never ends. */
+/**
+ * `promise`, or a failed `witness` assertion if it is still pending after `ms`: a wait for finality never ends.
+ * @template T
+ * @param {T | PromiseLike<T>} promise @param {string} witness
+ * @returns {Promise<T>}
+ */
 export async function promptly(promise, witness, ms = 60_000) {
-  let timer
+  let timer = /** @type {ReturnType<typeof setTimeout> | undefined} */ (undefined)
   try {
-    return await Promise.race([promise, new Promise((_, reject) => {
+    return await Promise.race([promise, /** @type {Promise<never>} */ (new Promise((_, reject) => {
       timer = setTimeout(() => { try { assert.fail(witness) } catch (error) { reject(error) } }, ms)
-    })])
+    }))])
   } finally {
     clearTimeout(timer)
   }

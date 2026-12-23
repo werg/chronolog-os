@@ -5,23 +5,24 @@
   "pname": "dos2unix",
   "version": "7.5.5",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "dos2unix",
   "binaries": [
     {
       "name": "dos2unix",
       "kind": "wasm",
-      "sourceSha256": "580edf319d1141b739e113c59e9288064ead57c701da310bff822539d2999883",
-      "sourceBytes": 89623,
+      "sourceSha256": "21a60d0045011ed883ff3d8991593ace89e8ba9e7a36462e50816de035ac44d5",
+      "sourceBytes": 99041,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown",
         "mkstemp",
         "umask"
       ],
       "file": "bin/dos2unix",
-      "sha256": "098859a5f16321edc5637b454656668e87b340eb9db08220c073e14d1b2740ad",
-      "bytes": 68608
+      "sha256": "8744b5fbfe22b24c05857e32620e27cf95b80c475e742ad35fa4f7cdbc852e0d",
+      "bytes": 78257
     },
     {
       "name": "mac2unix",
@@ -30,17 +31,18 @@
     {
       "name": "unix2dos",
       "kind": "wasm",
-      "sourceSha256": "ad747a85989770efccb56926297ceb35a47fec30312b728b6018df3f5771086c",
-      "sourceBytes": 89388,
+      "sourceSha256": "0e67f60c7c1135c9c7aab0f375662baff381114f57dc8501cbc0d5f3a825f41d",
+      "sourceBytes": 98806,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown",
         "mkstemp",
         "umask"
       ],
       "file": "bin/unix2dos",
-      "sha256": "37d732dc57524a70deb218d17f00f6a31a6e37309cbba797e8bfdcfbe7da53de",
-      "bytes": 68438
+      "sha256": "357b6e0456c5367e69bb3e51d1e89066845aa186c60f94b9b022697a221197c5",
+      "bytes": 78088
     },
     {
       "name": "unix2mac",

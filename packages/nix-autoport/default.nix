@@ -24,15 +24,19 @@ let
     if extraCompat != null then extraCompat
     else if builtins.pathExists file then
       let drv = import file { pkgs = native; };
-      in { include = "${drv}/include"; lib = "${drv}/lib"; libs = [ "chronolog-posix" ]; }
+      in { include = "${drv}/include"; lib = "${drv}/lib"; libs = [ (if hasFork then "chronolog-posix" else "chronolog-posix-basic") ]; }
     else null;
+  # fork and file modes (posix-processes-v1) come with Chronolog 0.3.8. For an older one, programs link
+  # the library that says ENOSYS for them, and configure is told that there is no fork.
+  chronologVersion = (builtins.fromJSON (builtins.readFile ../../vendor/chronolog/PIN.json)).packages."@chronolog/materializer".version;
+  hasFork = lib.versionAtLeast chronologVersion "0.3.8";
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
-  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./chronolog.nix ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
-    ++ lib.filesystem.listFilesRecursive ./compat ++ [ ./posix-overrides.nix ];
+  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./chronolog.nix ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
+    ++ lib.filesystem.listFilesRecursive ./compat ++ lib.filesystem.listFilesRecursive ./patches ++ [ ./posix-overrides.nix ];
   overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
-    + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}\n");
+    + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}:${toString (posixHook.libs or [ ])}\n");
 
   # Exceptions in the standard encoding (exnref), for C++ and for setjmp/longjmp.
   ehCflags = [ "-fwasm-exceptions" "-mllvm" "-wasm-use-legacy-eh=false" ];
@@ -59,6 +63,7 @@ let
     # printf and scanf of long double trap without wasi-libc's separate archive (5 KiB).
     ++ [ "-lc-printscan-long-double" "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
     ++ lib.optional (!posix) "-lwasi-emulated-getpid" ++ [ "-lwasi-emulated-mman" "-lsetjmp" "-lunwind" ]
+    ++ [ "--wrap=__wasi_proc_exit" "--wrap=__wasilibc_nocwd_openat_nomode" ]
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
     ++ [ "-z" "stack-size=8388608" ];
@@ -79,8 +84,10 @@ let
   # wrong guess adds a replacement that costs size, and in findutils' case broke fchdir.
   posixConfigureCache = {
     bash_cv_signal_vintage = "posix";
+    ac_cv_func_mkfifo = "no";   # it is there and says ENOSYS; make's jobserver then uses a pipe
     gl_cv_func_posix_spawnp_secure_exec = "yes";
-  } // builtins.fromJSON (builtins.readFile ./configure-answers.json);
+  } // builtins.fromJSON (builtins.readFile ./configure-answers.json)
+    // lib.optionalAttrs (!hasFork) (lib.genAttrs [ "ac_cv_func_fork" "ac_cv_func_vfork" "ac_cv_func_fork_works" "ac_cv_func_vfork_works" ] (_: "no"));
   # Exported from the compiler's setup hook so structured-attrs builds see them too.
   configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n")
     (configureCache // lib.optionalAttrs posix posixConfigureCache));
@@ -157,23 +164,36 @@ let
             sed -i 's/-fno-exceptions//' $out/nix-support/cc-cflags
             echo -L${libcxx}/lib >> $out/nix-support/cc-ldflags
             echo ${lib.escapeShellArgs (wasiCflags posix)} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
-            echo ${lib.escapeShellArgs (wasiLdflags posix)} ${lib.optionalString (!posix) "-L${compatLib}/lib -lchronolog-wasi-compat"} >> $out/nix-support/cc-ldflags
+            echo ${lib.escapeShellArgs (wasiLdflags posix)} ${lib.optionalString (!posix) "-L${compatLib}/lib -u chronolog_compat_start --wrap=chmod --wrap=fchmod -lchronolog-wasi-compat"} >> $out/nix-support/cc-ldflags
             printf %s ${lib.escapeShellArg (configureExports posix)} >> $out/nix-support/setup-hook
+            cat ${./configure-hook.sh} >> $out/nix-support/setup-hook
           '';
         });
       in buildPackages.addAttrsToDerivation { doCheck = false; doInstallCheck = false; }
            (baseStdenv.override { inherit cc; allowedRequisites = null; });
-    # The build platform's meson differs from the cached one only in the pkg-config its own tests use,
-    # and would be built and tested here.
-    overlays = [ (final: prev: {
-      meson = if prev.stdenv.hostPlatform.isLinux && prev.stdenv.targetPlatform.isWasm then native.meson else prev.meson;
-    }) ];
-    crossOverlays = [ (prune keep) (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix);
+    # Tools of the build platform that differ from the cached ones only in something they take from the
+    # target, such as elfutils' demangler or the pkg-config of meson's own tests: they, and what uses
+    # them, would be built and tested here.
+    overlays = [ (final: prev: lib.optionalAttrs (prev.stdenv.hostPlatform.isLinux && prev.stdenv.targetPlatform.isWasm)
+      { inherit (native) meson elfutils doxygen graphviz; }) ];
+    crossOverlays = [ (prune keep) (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix { inherit hasFork; bin = if hasFork then "/bin" else "/pkg"; });
   };
 
   # Build-option choices (never source patches) for libraries many commands need. Each turns off a
   # feature that needs processes, NLS or man pages that cross builds omit.
   wasiChoices = posix: final: prev: {
+    # gzip built this way takes its mode from its name; nixpkgs installs shell scripts for these.
+    gzip = prev.gzip.overrideAttrs (o: {
+      env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DGNU_STANDARD=0" ]; };
+      postInstall = (o.postInstall or "") + "\nfor name in gunzip uncompress zcat; do ln -sf gzip $out/bin/$name; done\n";
+    });
+    # bzip2recover prints with %Lu, which only glibc knows; musl's printf fails and it stops.
+    bzip2 = prev.bzip2.overrideAttrs (o: { postPatch = (o.postPatch or "") + "\nsubstituteInPlace bzip2recover.c --replace-fail '%Lu' '%llu'\n"; });
+    # zstd starts a pool of threads for its input and output otherwise, and ends when it cannot.
+    zstd = prev.zstd.overrideAttrs (o: { cmakeFlags = (o.cmakeFlags or [ ]) ++ [ "-DZSTD_MULTITHREAD_SUPPORT=OFF" ]; });
+    # Otherwise ten more copies of re2c, each with another default for --lang.
+    re2c = prev.re2c.overrideAttrs (o: { configureFlags = (o.configureFlags or [ ]) ++ map (l: "--disable-${l}")
+      [ "dlang" "golang" "haskell" "java" "js" "ocaml" "python" "rust" "swift" "vlang" "zig" ]; });
     pcre2 = prev.pcre2.overrideAttrs (o: { configureFlags = (o.configureFlags or []) ++ [ "--disable-pcre2grep-callout" ]; });
     # enable_nls = "no" turns NLS off everywhere, and compat/include/libintl.h provides no-op
     # gettext macros; replacing guest gettext avoids cross-building GNU gettext-1.0 for WASI.
@@ -348,6 +368,13 @@ let
       then rustWasiDrv attr
       else lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
 
+  # The memory in MiB that a command needs, where 64 (every OS command's) is too little for ordinary use.
+  commandMemory = {
+    xz = 768;       # compressing takes 94 at the default level and 674 at -9
+    zstd = 768;     # 110 for 20 MB at -19
+    brotli = 768;   # 97 for 6 MB at its default level
+  };
+
   convert = target: attr: let
     drv = rawFor target attr;
     outs = map (o: drv.${o}) (drv.outputs or [ "out" ]);
@@ -355,18 +382,24 @@ let
     tools = if target == "rv64" then [ shared.rv64.stdenv.cc.bintools.bintools ] else [ native.binaryen ];
     format = if target == "rv64" then "rv64" else "wasi";
     strip = lib.optionalString (target == "rv64") "${shared.rv64.stdenv.cc.targetPrefix}strip";
-  in native.runCommand "chronolog-autoport-${target}-${lib.replaceStrings ["."] ["-"] attr}" {
-    nativeBuildInputs = [ native.nodejs_24 ] ++ tools;
+    name = "chronolog-autoport-${target}-${lib.replaceStrings ["."] ["-"] attr}";
+    # Without the overlay's hash, so that a change to the overlay optimises only the programs it changes.
+    optimized = native.runCommand "${name}-optimized" { nativeBuildInputs = [ native.nodejs_24 ] ++ tools; } ''
+      node ${./postprocess.mjs} --target ${format} --variant ${target} --attr ${lib.escapeShellArg attr} \
+        --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
+        --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
+        --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
+        --stubs ${./compat-stubs.json} --modules ${chronologModules} ${lib.optionalString (strip != "") "--strip ${strip}"} \
+        --nixpkgs-rev ${nixpkgsRev} --overlay @overlaySha256@ \
+        ${lib.optionalString (commandMemory ? ${attr}) "--memory ${toString commandMemory.${attr}}"} --out "$out"
+    '';
+  in native.runCommand name {
     passthru = { raw = drv; inherit target attr; pname = drv.pname or (lib.getName drv);
       version = drv.version or (lib.getVersion drv); };
     meta = builtins.removeAttrs (drv.meta or {}) [ "outputsToInstall" ];
   } ''
-    node ${./postprocess.mjs} --target ${format} --variant ${target} --attr ${lib.escapeShellArg attr} \
-      --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
-      --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
-      --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
-      --stubs ${./compat-stubs.json} --modules ${chronologModules} ${lib.optionalString (strip != "") "--strip ${strip}"} \
-      --nixpkgs-rev ${nixpkgsRev} --overlay ${overlaySha256} --out "$out"
+    cp -r --no-preserve=mode,ownership ${optimized} "$out"
+    substituteInPlace "$out/autoport.json" --replace-fail @overlaySha256@ ${overlaySha256}
   '';
 
   lazy = target: builtins.mapAttrs (name: _: convert target name) shared.${target};

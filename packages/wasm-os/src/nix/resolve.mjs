@@ -3,7 +3,7 @@
 // machine, else from the catalogue, else converted here with Nix, else an error that says what to do.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { findNixPackage, nixCatalogueEntries, nixSpecAttr, searchNixPackages } from '../nix-catalogue.mjs'
+import { absentFromCatalogue, findNixPackage, nixCatalogueEntries, nixSpecAttr, searchNixPackages } from '../nix-catalogue.mjs'
 import { loadNixCatalogue, provideNixPackages } from '../nix-catalogue-node.mjs'
 import { putConvertedPackage } from '../preinstalled.mjs'
 import { assertAttr, converterFlake, nixInstalled } from './nix.mjs'
@@ -83,6 +83,8 @@ async function convertHere(cas, attr, catalogue, log) {
 function hint(catalogue, attr) {
   const command = catalogue.packages.find(p => p.commands.some(c => c.name === attr))
   if (command) return ` ${attr} is a command of nixpkgs:${command.attr}.`
+  const absent = absentFromCatalogue(catalogue, attr)
+  if (absent) return ` ${attr}: ${absent}.`
   const near = searchNixPackages(catalogue, attr).slice(0, 3).map(p => 'nixpkgs:' + p.attr)
   return near.length ? ` Did you mean ${near.join(', ')}?` : ''
 }
@@ -116,7 +118,8 @@ export async function resolveNixPackage(cas, spec, { catalogue: given, hostRoots
       unavailable = error
     }
   }
-  if (convert && await nixInstalled()) {
+  // (`nix` is this OS's own: converting nixpkgs' Nix would give another program)
+  if (convert && !(listed && !listed.drvPath) && await nixInstalled()) {
     if (unavailable) log(unavailable.message)
     return convertHere(cas, attr, catalogue, log)
   }

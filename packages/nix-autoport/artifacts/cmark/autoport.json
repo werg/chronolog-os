@@ -5,19 +5,19 @@
   "pname": "cmark",
   "version": "0.31.2",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "cmark",
   "binaries": [
     {
       "name": "cmark",
       "kind": "wasm",
-      "sourceSha256": "94db855c3bfe4273de10a8d6353c9905cfb364d7a43edaeb012c0f3f95b9c9c4",
-      "sourceBytes": 193052,
+      "sourceSha256": "1eb611fc8c19b68811dcdccbd9ff7b3e11120e57c53b8cfe15a1db65418a038f",
+      "sourceBytes": 201495,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/cmark",
-      "sha256": "c6a466a21c8ce5f178487ae7e2f177e224cedd4bef5ef9cfb2add6217c70434d",
-      "bytes": 163082
+      "sha256": "34657f561563e9009b50f3f22d5361c337d4eceaf28bac4ddbe38611e46a08b2",
+      "bytes": 169908
     }
   ],
   "dropped": [],

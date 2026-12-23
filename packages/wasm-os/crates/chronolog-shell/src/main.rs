@@ -12,10 +12,22 @@ mod awk;
 mod chronolog_cli;
 mod compare;
 mod coreutils;
+mod format;
 mod git;
+mod glob;
+/// The search programs' walk, so that the built-in `rg` leaves out what they do.
+#[path = "../../chronolog-search/src/ignore.rs"]
+mod ignore;
+mod jq;
 mod patch;
 mod pkg;
+/// `rg` itself, the same as in `rg.wasm`.
+#[path = "../../chronolog-search/src/search.rs"]
+mod search;
+mod sed;
 mod shell;
+mod support;
+mod text;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -45,8 +57,11 @@ fn main() {
         let script = String::from_utf8_lossy(&stdin_bytes).into_owned();
         sh.run_script(&script, &[], &mut stdout_buf, &mut stderr_buf)
     } else {
-        let prog = args[0].rsplit('/').next().unwrap_or(&args[0]);
-        if matches!(prog, "sh" | "bash" | "chronolog-shell") {
+        // A program of a directory (`/mnt/build.sh`) keeps its path; `/bin/ls` is the shell's own
+        let own = args[0].rsplit_once('/').is_none_or(|(dir, _)| matches!(dir, "" | "/bin" | "/usr/bin"));
+        let prog = if own { args[0].rsplit('/').next().unwrap_or(&args[0]) } else { args[0].as_str() };
+        // Whoever started this program as `sh` wants this one; `bash` may be a package
+        if matches!(args[0].as_str(), "sh" | "chronolog-shell") || sh.is_own_shell(prog) {
             sh.arg0 = prog.into();
             sh.invoke(&args[1..], &stdin_bytes, &mut stdout_buf, &mut stderr_buf)
         } else {
@@ -55,6 +70,7 @@ fn main() {
         }
     };
 
+    access::settle();
     let _ = fs::write("/tmp/.chronolog_cwd", sh.cwd.as_bytes());
     let _ = io::stdout().write_all(&stdout_buf);
     let _ = io::stderr().write_all(&stderr_buf);

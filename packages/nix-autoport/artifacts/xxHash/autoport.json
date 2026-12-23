@@ -5,19 +5,19 @@
   "pname": "xxhash",
   "version": "0.8.3",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "xxhsum",
   "binaries": [
     {
       "name": "xxhsum",
       "kind": "wasm",
-      "sourceSha256": "cef749ef4ff0f0ab6e6c2d28dce391a9f24b8e1002fffe4a59fcaa05b8016c29",
-      "sourceBytes": 128186,
+      "sourceSha256": "7e7d88ad0f0506c910fe962aff02211e7d2f79627efd79be36fa49e91f9000e3",
+      "sourceBytes": 135823,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/xxhsum",
-      "sha256": "4b26ac3ac7fb2d7aa30de801a4ecc07e2d013d416ef62630aa2f410bf0313697",
-      "bytes": 110052
+      "sha256": "ceae12592353dccd4fc03807b12b6c59aa93ea9d782c49f82561f6690d6db9b0",
+      "bytes": 116337
     }
   ],
   "dropped": [],

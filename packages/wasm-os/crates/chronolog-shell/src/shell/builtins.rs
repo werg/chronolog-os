@@ -19,6 +19,9 @@ fn flag_name(letter: char) -> Option<&'static str> {
         'e' => "errexit",
         'u' => "nounset",
         'x' => "xtrace",
+        'f' => "noglob",
+        'a' => "allexport",
+        'E' => "errtrace",
         _ => return None,
     })
 }
@@ -85,6 +88,9 @@ impl Shell {
             match sig.as_str() {
                 "0" | "EXIT" => self.exit_trap = action,
                 "2" | "INT" | "SIGINT" => self.interrupt_trap = action,
+                // Nothing sends these to a script here
+                "1" | "3" | "6" | "13" | "14" | "15" | "HUP" | "QUIT" | "ABRT" | "PIPE" | "ALRM" | "TERM" | "USR1" | "USR2"
+                | "SIGHUP" | "SIGQUIT" | "SIGABRT" | "SIGPIPE" | "SIGALRM" | "SIGTERM" | "SIGUSR1" | "SIGUSR2" => {}
                 _ => {
                     let _ = writeln!(stderr, "trap: unsupported signal {sig}");
                     return 2;
@@ -129,6 +135,9 @@ impl Shell {
             "errexit" => self.errexit = enabled,
             "nounset" => self.nounset = enabled,
             "pipefail" => self.pipefail = enabled,
+            "noglob" => self.noglob = enabled,
+            // Every variable is exported, and there is no ERR trap to inherit
+            "allexport" | "errtrace" => {}
             "xtrace" => self.xtrace = enabled,
             _ => return false,
         }
@@ -213,7 +222,16 @@ impl Shell {
         }
     }
 
-    pub(super) fn options(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+    /// `$-`
+    pub(super) fn flags(&self) -> String {
+        [('e', self.errexit), ('f', self.noglob), ('u', self.nounset), ('x', self.xtrace)].iter().filter(|(_, on)| *on).map(|(c, _)| c).collect()
+    }
+
+    pub(super) fn options(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        if args.is_empty() {
+            for (k, v) in self.env.iter() { let _ = writeln!(stdout, "{k}={}", super::quoted(v)); }
+            return 0;
+        }
         let mut opts = args.iter().map(String::as_str);
         while let Some(opt) = opts.next() {
             if opt == "--" {
@@ -228,6 +246,11 @@ impl Shell {
                     .collect();
                 break;
             }
+            // `set -` is as old as `set --`
+            if opt == "-" {
+                self.pos_args = opts.map(str::to_owned).collect();
+                break;
+            }
             for ch in opt[1..].chars() {
                 let name = if ch == 'o' { opts.next().unwrap_or("") } else { flag_name(ch).unwrap_or(opt) };
                 if !self.set_option(name, enabled) {
@@ -239,57 +262,216 @@ impl Shell {
         0
     }
 
-    pub(super) fn read_line(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
-        let raw = args.first().is_some_and(|s| s == "-r");
-        let names = &args[usize::from(raw)..];
-        let names = if names.first().is_some_and(|s| s == "--") {
-            &names[1..]
-        } else {
-            names
+    pub(super) fn jump_out(&mut self, goes_on: bool, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        let name = if goes_on { "continue" } else { "break" };
+        let levels = match args.first().map(|a| a.parse::<usize>()) {
+            None => 1,
+            Some(Ok(n)) if n > 0 => n,
+            Some(_) => {
+                self.fail(2, &format!("{name}: {}: expected a number of loops", args[0]), stderr);
+                return 2;
+            }
         };
-        if names.iter().any(|name| !identifier(name)) {
+        if self.loops > 0 { self.jump = Some((levels.min(self.loops), goes_on)); }
+        0
+    }
+
+    /// `command [-v|-V] name [args...]`: run or describe a command, past functions of its name.
+    pub(super) fn command(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let describe = args.first().filter(|a| matches!(a.as_str(), "-v" | "-V")).map(|a| a == "-V");
+        let names = &args[usize::from(describe.is_some())..];
+        let Some(long) = describe else {
+            let names = &names[usize::from(names.first().is_some_and(|a| a == "-p" || a == "--"))..];
+            let Some(name) = names.first() else { return 0 };
+            let function = Rc::make_mut(&mut self.functions).remove(name);
+            let rc = self.dispatch(name, &names[1..], stdin, stdout, stderr);
+            if let Some(body) = function { Rc::make_mut(&mut self.functions).entry(name.clone()).or_insert(body); }
+            return rc;
+        };
+        let mut rc = 0;
+        for name in names {
+            let found = if self.functions.contains_key(name) {
+                Some((name.clone(), "a function".to_string()))
+            } else if name.contains('/') {
+                let path = coreutils::resolve_path(&self.cwd, name);
+                let runs = fs::metadata(&path).is_ok_and(|m| m.is_file()) && crate::access::access(&path).is_ok_and(|bits| bits & crate::access::EXECUTE != 0);
+                runs.then(|| (name.clone(), path))
+            } else {
+                match coreutils::locate(name, &self.env) {
+                    Some(at) if at.starts_with('/') => Some((at.clone(), at)),
+                    Some(_) => Some((name.clone(), "a shell builtin".into())),
+                    None => None,
+                }
+            };
+            match found {
+                Some((_, what)) if long => { let _ = writeln!(stdout, "{name} is {what}"); }
+                Some((short, _)) => { let _ = writeln!(stdout, "{short}"); }
+                None => {
+                    if long { let _ = writeln!(stderr, "sh: {name}: not found"); }
+                    rc = 1;
+                }
+            }
+        }
+        rc
+    }
+
+    /// `getopts optstring name [args...]`, with OPTIND and OPTARG.
+    pub(super) fn getopts(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        let [spec, name, rest @ ..] = args else {
+            let _ = writeln!(stderr, "getopts: usage: getopts optstring name [arg ...]");
+            return 2;
+        };
+        let argv = if rest.is_empty() { self.pos_args.clone() } else { rest.to_vec() };
+        let mut index: usize = self.env.get("OPTIND").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(1);
+        let silent = spec.starts_with(':');
+        let word = argv.get(index - 1).map(String::as_str).unwrap_or("");
+        let (mut option, mut value, mut rc) = ("?".to_string(), None, 0);
+        if self.option_at == 0 && (word.len() < 2 || !word.starts_with('-') || word == "--") {
+            if word == "--" { index += 1; }
+            rc = 1;
+        } else {
+            let at = self.option_at.max(1);
+            let letter = word[at..].chars().next().unwrap_or('?');
+            let after = at + letter.len_utf8();
+            let known = letter != ':' && spec.trim_start_matches(':').contains(letter);
+            let takes = known && spec.contains(&format!("{letter}:"));
+            self.option_at = if after < word.len() && !takes { after } else { 0 };
+            if self.option_at == 0 { index += 1; }
+            if !known {
+                if silent { value = Some(letter.to_string()); } else { let _ = writeln!(stderr, "sh: illegal option -- {letter}"); }
+            } else {
+                option = letter.to_string();
+                if takes {
+                    value = if after < word.len() { Some(word[after..].to_string()) } else {
+                        index += 1;
+                        argv.get(index - 2).cloned()
+                    };
+                    if value.is_none() {
+                        index -= 1;
+                        option = if silent { ":".into() } else { "?".into() };
+                        if silent { value = Some(letter.to_string()); } else { let _ = writeln!(stderr, "sh: option requires an argument -- {letter}"); }
+                    }
+                }
+            }
+        }
+        self.assign(name, option);
+        self.assign("OPTIND", index.to_string());
+        match value {
+            Some(value) => self.assign("OPTARG", value),
+            None => { Rc::make_mut(&mut self.env).remove("OPTARG"); }
+        }
+        rc
+    }
+
+    /// `mapfile [-t] name`: the lines of its input as an array.
+    pub(super) fn mapfile(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
+        let strip = args.first().is_some_and(|a| a == "-t");
+        let name = args.get(usize::from(strip)).map_or("MAPFILE", String::as_str);
+        if !identifier(name) || args.len() > 1 + usize::from(strip) {
+            let _ = writeln!(stderr, "mapfile: usage: mapfile [-t] [array]");
+            return 2;
+        }
+        let text = String::from_utf8_lossy(stdin.get(self.input_offset..).unwrap_or_default());
+        let lines = text.split_inclusive('\n').map(|l| if strip { l.strip_suffix('\n').unwrap_or(l) } else { l }.to_string());
+        let array = lines.enumerate().collect();
+        self.input_offset = stdin.len();
+        Rc::make_mut(&mut self.env).remove(name);
+        Rc::make_mut(&mut self.arrays).insert(name.into(), array);
+        0
+    }
+
+    /// `read [-r] [-p prompt] [-d delimiter] [-a array] [name...]`
+    pub(super) fn read_line(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
+        let (mut raw, mut delimiter, mut array) = (false, b'\n', None);
+        let mut i = 0;
+        while let Some(arg) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
+            i += 1;
+            if arg == "--" { break; }
+            for (at, flag) in arg[1..].char_indices() {
+                if matches!(flag, 'r' | 's') {
+                    raw |= flag == 'r';
+                    continue;
+                }
+                let mut value = arg[at + 2..].to_string();
+                if value.is_empty() {
+                    value = args.get(i).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                match flag {
+                    // No terminal shows the prompt
+                    'p' => {}
+                    'd' => delimiter = value.bytes().next().unwrap_or(0),
+                    'a' => array = Some(value),
+                    _ => {
+                        let _ = writeln!(stderr, "read: -{flag}: invalid option");
+                        return 2;
+                    }
+                }
+                break;
+            }
+        }
+        let names = args.get(i..).unwrap_or_default();
+        if names.iter().chain(&array).any(|name| !identifier(name)) {
             let _ = writeln!(stderr, "read: expected [-r] [name ...]");
             return 2;
         }
-        let mut bytes = Vec::new();
+        // Characters a backslash quoted separate nothing
+        let mut text: Vec<(u8, bool)> = Vec::new();
         let mut ended = false;
         while let Some(&b) = stdin.get(self.input_offset) {
             self.input_offset += 1;
-            if b == b'\n' {
+            if b == delimiter {
                 ended = true;
                 break;
             }
             if !raw && b == b'\\' {
                 if let Some(&next) = stdin.get(self.input_offset) {
                     self.input_offset += 1;
-                    if next != b'\n' {
-                        bytes.push(next);
-                    }
+                    if next != b'\n' { text.push((next, true)); }
                 }
             } else {
-                bytes.push(b);
+                text.push((b, false));
             }
         }
-        let text = String::from_utf8_lossy(&bytes);
-        if names.is_empty() {
-            Rc::make_mut(&mut self.env).insert("REPLY".into(), text.into_owned());
-        } else {
-            let ifs = self
-                .env
-                .get("IFS")
-                .cloned()
-                .unwrap_or_else(|| " \t\n".into());
-            let trim = |c: char| c.is_ascii_whitespace() && ifs.contains(c);
-            let mut rest = text.trim_matches(trim);
-            let env_mut = Rc::make_mut(&mut self.env);
-            for (index, name) in names.iter().enumerate() {
-                let mut field = rest;
-                if index + 1 < names.len() {
-                    (field, rest) = rest.split_once(|c| ifs.contains(c)).unwrap_or((rest, ""));
-                    rest = rest.trim_start_matches(trim);
-                }
-                env_mut.insert(name.clone(), field.to_string());
-            }
+        let string = |part: &[(u8, bool)]| String::from_utf8_lossy(&part.iter().map(|(b, _)| *b).collect::<Vec<_>>()).into_owned();
+        if names.is_empty() && array.is_none() {
+            self.assign("REPLY", string(&text));
+            return i32::from(!ended);
+        }
+        let ifs = self.env.get("IFS").cloned().unwrap_or_else(|| " \t\n".into());
+        let separates = |(b, quoted): (u8, bool)| !quoted && ifs.as_bytes().contains(&b);
+        let blank = |c: (u8, bool)| separates(c) && c.0.is_ascii_whitespace();
+        let trimmed = |mut part: &[(u8, bool)]| {
+            while part.first().is_some_and(|&c| blank(c)) { part = &part[1..]; }
+            part.to_vec()
+        };
+        let mut rest = trimmed(&text);
+        while rest.last().is_some_and(|&c| blank(c)) { rest.pop(); }
+        // One field from the front of `rest`
+        let field = |rest: &mut Vec<(u8, bool)>| {
+            let end = rest.iter().position(|&c| separates(c)).unwrap_or(rest.len());
+            let text = string(&rest[..end]);
+            let mut after = trimmed(&rest[end..]);
+            // Blanks around another separator belong to it
+            if after.first().is_some_and(|&c| separates(c)) { after = trimmed(&after[1..]); }
+            *rest = after;
+            text
+        };
+        if let Some(array) = array {
+            let mut items = BTreeMap::new();
+            while !rest.is_empty() { items.insert(items.len(), field(&mut rest)); }
+            Rc::make_mut(&mut self.env).remove(&array);
+            Rc::make_mut(&mut self.arrays).insert(array, items);
+            return i32::from(!ended);
+        }
+        for (index, name) in names.iter().enumerate() {
+            let value = if index + 1 < names.len() { field(&mut rest) } else {
+                // The last name takes what is left, but not one separator that ends it
+                let mut one = rest.clone();
+                let only = field(&mut one);
+                if one.is_empty() { only } else { string(&rest) }
+            };
+            self.assign(name, value);
         }
         i32::from(!ended)
     }
@@ -305,8 +487,8 @@ impl Shell {
             if !identifier(name) {
                 return None;
             }
-            let Ok(index) = index.parse::<usize>() else {
-                let _ = writeln!(stderr, "sh: invalid array index");
+            let Some(index) = self.arithmetic(index, stdin, stderr).and_then(|i| usize::try_from(i).ok()) else {
+                self.fail(2, "invalid array index", stderr);
                 return Some(2);
             };
             let value = self.expand_single(rhs, stdin, stderr);
@@ -343,7 +525,9 @@ impl Shell {
             match item {
                 Token::Newline => continue,
                 Token::Word(word) => {
-                    for value in self.expand_word(&word, stdin, stderr) {
+                    let mut values = Vec::new();
+                    self.expand_word_into(&word, stdin, stderr, &mut values);
+                    for value in values {
                         let Some(key) = index else {
                             return Some(2);
                         };
@@ -359,80 +543,5 @@ impl Shell {
         }
         Rc::make_mut(&mut self.arrays).insert(name.into(), array);
         Some(self.exit_requested.unwrap_or(0))
-    }
-
-    pub(super) fn parameter(&mut self, expr: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
-        let (name, default) = if let Some((n, d)) = expr.split_once(":-") {
-            (n, Some((d, true)))
-        } else if let Some((n, d)) = expr.split_once('-') {
-            (n, Some((d, false)))
-        } else {
-            (expr, None)
-        };
-        let length = name.starts_with('#') && name.len() > 1;
-        let key = if length { &name[1..] } else { name };
-        let mut bound = true;
-        let value = match key {
-            "@" | "*" => {
-                if length {
-                    return self.pos_args.len().to_string();
-                }
-                self.pos_args.join(" ")
-            }
-            "?" | "#" | "PWD" => self.lookup_var(key),
-            "$" => "1".into(),
-            "0" => self.arg0.clone(),
-            _ => {
-                let value = if let Some((var, subscript)) =
-                    key.strip_suffix(']').and_then(|s| s.split_once('['))
-                {
-                    let array = self.arrays.get(var);
-                    if matches!(subscript, "@" | "*") {
-                        if length {
-                            return array
-                                .map_or(usize::from(self.env.contains_key(var)), BTreeMap::len)
-                                .to_string();
-                        }
-                        let sep = self
-                            .env
-                            .get("IFS")
-                            .map_or(" ".into(), |s| s.chars().take(1).collect::<String>());
-                        return array.map_or_else(
-                            || self.lookup_var(var),
-                            |a| a.values().cloned().collect::<Vec<_>>().join(&sep),
-                        );
-                    }
-                    let index = subscript.parse::<usize>().ok();
-                    index.and_then(|i| {
-                        array.and_then(|a| a.get(&i)).or_else(|| {
-                            if i == 0 {
-                                self.env.get(var)
-                            } else {
-                                None
-                            }
-                        })
-                    })
-                } else if let Ok(index) = key.parse::<usize>() {
-                    index.checked_sub(1).and_then(|i| self.pos_args.get(i))
-                } else {
-                    self.env.get(key).or_else(|| self.arrays.get(key)?.get(&0))
-                };
-                bound = value.is_some();
-                value.cloned().unwrap_or_default()
-            }
-        };
-        if let Some((fallback, if_empty)) = default {
-            if !bound || (if_empty && value.is_empty()) {
-                return self.expand_single(fallback, stdin, stderr);
-            }
-        } else if !bound && self.nounset && self.exit_requested.is_none() {
-            let _ = writeln!(stderr, "sh: {key}: unbound variable");
-            self.exit_requested = Some(1);
-        }
-        if length {
-            value.chars().count().to_string()
-        } else {
-            value
-        }
     }
 }

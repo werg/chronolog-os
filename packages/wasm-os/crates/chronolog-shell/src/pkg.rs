@@ -23,6 +23,8 @@ struct Command {
     image: bool,
     /// It needs the exceptions profile, which this OS lacks.
     refused: bool,
+    /// No command, but files the package's commands read.
+    tree: bool,
 }
 
 struct Package {
@@ -46,7 +48,7 @@ fn parse_list(text: &str) -> Option<Vec<Package>> {
             unavailable: field(p, "unavailable"),
             commands: p["commands"].as_array()?.iter().map(|c| {
                 let needs = c["exceptions"].as_str();
-                Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true, refused: needs.is_some() && needs != profile })
+                Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true, refused: needs.is_some() && needs != profile, tree: c["tree"] == true })
             }).collect::<Option<_>>()?,
         })
     }).collect()
@@ -64,8 +66,13 @@ impl Package {
         self.commands.iter().all(|c| c.installed(pkgs))
     }
 
+    /// What it is run by.
+    fn names(&self) -> Vec<&str> {
+        self.commands.iter().filter(|c| !c.tree).map(|c| c.name.as_str()).collect()
+    }
+
     fn command_names(&self) -> String {
-        self.commands.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+        self.names().join(", ")
     }
 
     /// `row` with what keeps it from running here.
@@ -117,7 +124,7 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
             }
             0
         }
-        "info" => info(rest, &pkgs, catalogue(), stdout, stderr),
+        "info" => info(rest, &pkgs, catalogue(), list, stdout, stderr),
         "search" => {
             let Some(found) = catalogue() else { return no_catalogue(sub, stderr) };
             let words: Vec<String> = rest.iter().flat_map(|w| w.split_whitespace()).map(str::to_lowercase).collect();
@@ -125,7 +132,7 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
             found.sort_by(|(a, p), (b, q)| b.cmp(a).then_with(|| p.attr.cmp(&q.attr)));
             if json_mode {
                 let rows: Vec<Value> = found.iter().map(|(_, p)| p.marked(json!({ "attr": p.attr, "version": p.version, "description": p.description,
-                    "commands": p.commands.iter().map(|c| &c.name).collect::<Vec<_>>(), "installed": p.installed(&pkgs) }))).collect();
+                    "commands": p.names(), "installed": p.installed(&pkgs) }))).collect();
                 let _ = writeln!(stdout, "{}", serde_json::to_string(&rows).unwrap_or_default());
                 return 0;
             }
@@ -135,6 +142,11 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
                 let _ = writeln!(stdout, "{} {}{mark}\n  {}\n  commands: {}", p.attr, p.version, p.description, p.command_names());
             }
             if found.is_empty() {
+                let said: Vec<String> = words.iter().filter_map(|w| absent(w, list?).map(|say| format!("{w}: {say}"))).collect();
+                if !said.is_empty() {
+                    let _ = writeln!(stderr, "{}", said.join("\n"));
+                    return 1;
+                }
                 let _ = writeln!(stderr, "pkg search: nothing matches: {}", words.join(" "));
                 return 1;
             }
@@ -146,7 +158,7 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
                 return 2;
             }
             let Some(known) = catalogue() else { return no_catalogue(sub, stderr) };
-            add(rest, cwd, env, &pkgs, &known, stdout, stderr)
+            add(rest, cwd, env, &pkgs, &known, list, stdout, stderr)
         }
         "install" => install(rest, env, catalogue().as_deref(), stdout, stderr),
         "remove" | "rm" => remove(rest, cwd, env, &pkgs, catalogue().as_deref(), stdout, stderr),
@@ -161,12 +173,27 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
     }
 }
 
+/// The package in the catalogue that has the program `cmd` and runs here; the one with the fewest
+/// commands is the one made for it.
+pub(crate) fn provider(cmd: &str, list: &str) -> Option<String> {
+    let packages = parse_list(list)?;
+    let has = |p: &&Package| p.unavailable.is_none() && p.commands.iter().any(|c| c.name == cmd && !c.refused);
+    packages.iter().filter(has).min_by_key(|p| p.commands.len()).map(|p| p.attr.clone())
+}
+
+/// What the catalogue says of a command it does not have: why, and what to use instead.
+pub(crate) fn absent(name: &str, list: &str) -> Option<String> {
+    let list: Value = serde_json::from_str(list).ok()?;
+    let note = list["absent"].as_array()?.iter().find(|note| note["names"].as_array().is_some_and(|names| names.iter().any(|n| n == name)))?;
+    note["say"].as_str().map(str::to_string)
+}
+
 fn no_catalogue(sub: &str, stderr: &mut Vec<u8>) -> i32 {
     let _ = writeln!(stderr, "pkg {sub}: this OS has no package catalogue; its image is older than `pkg {sub}` or it was made without one");
     1
 }
 
-fn info(args: &[&str], pkgs: &Env, catalogue: Option<Vec<Package>>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn info(args: &[&str], pkgs: &Env, catalogue: Option<Vec<Package>>, list: Option<&str>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(name) = args.first() else {
         let _ = writeln!(stderr, "pkg info: missing package name");
         return 2;
@@ -185,7 +212,8 @@ fn info(args: &[&str], pkgs: &Env, catalogue: Option<Vec<Package>>, stdout: &mut
         let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&info).unwrap_or_default());
         return 0;
     }
-    let _ = writeln!(stderr, "pkg info: not installed, and not a package of the catalogue: {name}");
+    let why = list.and_then(|list| absent(attr, list)).map(|say| format!("; {say}")).unwrap_or_default();
+    let _ = writeln!(stderr, "pkg info: not installed, and not a package of the catalogue: {name}{why}");
     1
 }
 
@@ -194,7 +222,7 @@ fn attribute(spec: &str) -> &str {
     spec.strip_prefix("nixpkgs:").or_else(|| spec.strip_prefix("nixpkgs#")).unwrap_or(spec)
 }
 
-fn add(specs: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: &[Package], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn add(specs: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: &[Package], list: Option<&str>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut wanted: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for spec in specs {
         let attr = attribute(spec);
@@ -203,8 +231,10 @@ fn add(specs: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: &[Package], 
                 format!("Python packages install with: pip install {rest}")
             } else if let Some(rest) = spec.strip_prefix("npm:") {
                 format!("npm packages install with: npm install {rest}")
-            } else if let Some(p) = catalogue.iter().find(|p| p.commands.iter().any(|c| c.name == attr)) {
-                format!("it is a command of {}: pkg add {}", p.attr, p.attr)
+            } else if let Some((p, c)) = catalogue.iter().find_map(|p| Some((p, p.commands.iter().find(|c| c.name == attr)?))) {
+                format!("it {} {}: pkg add {}", if c.tree { "comes with" } else { "is a command of" }, p.attr, p.attr)
+            } else if let Some(say) = list.and_then(|list| absent(attr, list)) {
+                say
             } else {
                 "look for it with: pkg search <word>".to_string()
             };
@@ -394,12 +424,14 @@ mod tests {
     const REFS: [&str; 4] = ["cas:sha256-aa", "cas:sha256-bb", "cas:sha256-cc", "cas:sha256-dd"];
 
     fn list() -> String {
-        json!({ "format": "chronolog-nix-catalogue/v1", "exceptions": null, "packages": [
+        json!({ "format": "chronolog-nix-catalogue/v1", "exceptions": null,
+            "absent": [{ "names": ["re2go"], "say": "it is re2c with another output language: re2c --lang go" }], "packages": [
             { "attr": "figlet", "version": "2.2.5", "description": "Large letters out of ordinary text",
               "commands": [{ "name": "figlet", "ref": REFS[0] }, { "name": "chkfont", "ref": REFS[1] }] },
             { "attr": "gawk", "version": "5.4.1", "description": "GNU awk", "commands": [{ "name": "awk", "ref": REFS[2], "exceptions": "wasm-eh-v1" }] },
             { "attr": "zip", "version": "3.0", "description": "Archiver", "unavailable": "needs a newer page version", "commands": [{ "name": "zip", "ref": "cas:sha256-ee" }] },
             { "attr": "jq", "version": "1.8", "description": "JSON processor", "commands": [{ "name": "jq", "ref": REFS[3], "image": true }] },
+            { "attr": "nix", "version": "2", "description": "Evaluates", "commands": [{ "name": "nix", "ref": "cas:sha256-a0" }, { "name": "nixpkgs", "ref": "cas:sha256-a1", "tree": true }] },
         ] }).to_string()
     }
 
@@ -418,8 +450,12 @@ mod tests {
         let (_, out, _) = pkg("search --json", &[("CHRONOLOG_PACKAGES", r#"{"figlet":"cas:sha256-aa","chkfont":"cas:sha256-bb","jq":"cas:sha256-other"}"#)]);
         let rows: Value = serde_json::from_str(&out).unwrap();
         let installed: Vec<_> = rows.as_array().unwrap().iter().map(|r| (r["attr"].as_str().unwrap(), r["installed"].as_bool().unwrap())).collect();
-        assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false), ("zip", false)], "another jq hides the image's");
+        assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false), ("nix", false), ("zip", false)], "another jq hides the image's");
         assert_eq!(pkg("search nothing-like-it", &[]).0, 1);
+        let added = |packages| [("CHRONOLOG_PACKAGES", packages)];
+        let whole = added(r#"{"nix":"cas:sha256-a0","nixpkgs":"cas:sha256-a1"}"#);
+        assert_eq!(pkg("search nix", &whole).1, "nix 2 [installed]\n  Evaluates\n  commands: nix\n", "what it reads is no command");
+        assert_eq!(pkg("search nix", &added(r#"{"nix":"cas:sha256-a0"}"#)).1, "nix 2\n  Evaluates\n  commands: nix\n", "and without it, it is not whole");
     }
 
     #[test]
@@ -428,11 +464,20 @@ mod tests {
         assert_eq!((status, out.as_str()), (0, "jq 1.8 is already installed: jq\n"));
         let (status, _, err) = pkg("add awk", &[]);
         assert_eq!((status, err.as_str()), (1, "pkg add: no package named awk; it is a command of gawk: pkg add gawk\n"));
+        assert_eq!(pkg("add nixpkgs", &[]).2, "pkg add: no package named nixpkgs; it comes with nix: pkg add nix\n");
         assert!(pkg("add nixpkgs:gawk", &[]).2.contains("uses Wasm exceptions"));
         assert!(pkg("add pypi:rich", &[]).2.contains("pip install rich"));
         // Outside Wasm a topic write fails: that it was tried shows that the request was made.
         assert_eq!(pkg("add nixpkgs#figlet", &[]).2, "chronolog sudo: chronolog_proc:topic_write_failed:-1\n");
         assert_eq!(pkg("add figlet", &[("CHRONOLOG_OS_TOPIC", "os/dev")]).2, "chronolog pkg: chronolog_proc:topic_write_failed:-1\n");
+    }
+
+    #[test]
+    fn a_command_no_package_has_is_answered_with_what_to_use() {
+        for (command, start) in [("add re2go", "pkg add: no package named re2go; "), ("search re2go", "re2go: "), ("info re2go", "pkg info: not installed, and not a package of the catalogue: re2go; ")] {
+            assert_eq!(pkg(command, &[]), (1, String::new(), format!("{start}it is re2c with another output language: re2c --lang go\n")));
+        }
+        assert_eq!(absent("figlet", &list()), None);
     }
 
     #[test]

@@ -5,34 +5,36 @@
   "pname": "ncompress",
   "version": "5.0",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "compress",
   "binaries": [
     {
       "name": "compress",
       "kind": "wasm",
-      "sourceSha256": "d037495d533f97dbfa9f62e6613156136c3b751c31d39a24e2a995ea680a3fb0",
-      "sourceBytes": 53770,
+      "sourceSha256": "d223f4448c4c9052709d3a15d8760a9cc8a093ea4b1686ccc2626e7ea836da7a",
+      "sourceBytes": 61628,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown"
       ],
       "file": "bin/compress",
-      "sha256": "bc955d4b5e5e5acc857410a747ea98de41a8be11070ff878ab3a344c09a2d707",
-      "bytes": 41562
+      "sha256": "e51ed44fa358f131f4979f1202484a5dd866127ce1ed0b52d6ecd22cc04fc68e",
+      "bytes": 47885
     },
     {
       "name": "uncompress-ncompress",
       "kind": "wasm",
-      "sourceSha256": "6130477a2ef6d2d283c99deb5a070909e401c612c1250b00e7306c501033c3b9",
-      "sourceBytes": 72819,
+      "sourceSha256": "ddf03f725c4c39be95e4b478671e3734d60fbde1cb31fc180f3421968a238c9e",
+      "sourceBytes": 80677,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown"
       ],
       "file": "bin/uncompress-ncompress",
-      "sha256": "bc955d4b5e5e5acc857410a747ea98de41a8be11070ff878ab3a344c09a2d707",
-      "bytes": 41562
+      "sha256": "e51ed44fa358f131f4979f1202484a5dd866127ce1ed0b52d6ecd22cc04fc68e",
+      "bytes": 47885
     }
   ],
   "dropped": [],

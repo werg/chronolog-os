@@ -22,7 +22,8 @@ import { readDriveFile } from './drive-read.mjs'
 import { forkComputer, snapshotVfsEntries } from './fork.mjs'
 import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.mjs'
 import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.mjs'
-import { osTopic, runOnOs } from './os-browser.mjs'
+import { binaryOutputNote, osTopic, runOnOs } from './os-browser.mjs'
+import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.mjs'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.mjs'
 import { OS_PATH } from './accounts.mjs'
 import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
@@ -31,7 +32,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 /** @import { KernelName, KernelLiveStatus, KernelRun, KernelTransport, OnKernelProgress, CreateKernelSessionOptions } from './notebook-kernel.mjs' */
 /** @import { FailureExplanation } from './friendly-errors.mjs' */
 
-/** The parent application, or a page's attachment. @typedef {OsApp & Partial<Pick<Session, 'operations' | 'status' | 'signals'>>} SandboxApp */
+/** The parent application, or a page's attachment. @typedef {OsApp & Partial<Pick<Session, 'signals' | 'withdraw'>>} SandboxApp */
 /** @typedef {Awaited<ReturnType<typeof forkComputer>>} ComputerFork */
 /** @typedef {Awaited<ReturnType<ComputerFork['diff']>>} ComputerDiff */
 /** @typedef {Parameters<ComputerFork['publish']>[0]} PublishForkOptions */
@@ -91,6 +92,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
  * @property {RunResult['usage']} usage
  * @property {{ durationMs: number, fuelUsed: number | null, fuelLimit: number | null, ephemeral: boolean, modified: boolean }} telemetry
  * @property {boolean} truncated
+ * @property {RunResult['binary']} [binary] the streams that are not text, by reference
  * @property {string | null} logPath where the full output of a truncated run is
  * @property {boolean} ephemeral
  * @property {boolean} modified
@@ -103,7 +105,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
  * @property {SandboxError[]} [warnings]
  */
 /** @typedef {{ calls: number, failures: number, totalMs: number, maxMs: number }} LatencyStats */
-/** @typedef {{ syncError: unknown, contentPublishError: unknown, lastPrefetchError: unknown, latency?: Record<string, LatencyStats>, recentErrors: SandboxError[] }} SandboxDiagnostics */
+/** @typedef {{ syncError: unknown, contentPublishError: unknown, lastPrefetchError: unknown, stopped: ReturnType<typeof stopSummary>[], latency?: Record<string, LatencyStats>, recentErrors: SandboxError[] }} SandboxDiagnostics */
 /** @typedef {Awaited<ReturnType<NonNullable<Awaited<ReturnType<Session['operations']['get']>>>['inspect']>> | null} OperationReport */
 
 /**
@@ -296,6 +298,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
  * @property {(statement: string, params?: unknown[], options?: { write?: boolean, operationId?: string }) => Promise<unknown>} sql the query's answer, or the write
  * @property {(options?: { repoMap?: boolean, maxFiles?: number }) => Promise<SandboxInfo>} inspect
  * @property {() => SandboxDiagnostics} diagnostics
+ * @property {(factId: string, options?: { confirmed?: boolean }) => Promise<import('./stopped.mjs').TakenBack>} takeBack
  * @property {(operationId: string) => Promise<OperationReport>} operation
  * @property {(options?: { cwd?: string, checks?: SandboxCheck[] | null }) => Promise<{ ok: boolean, checks: CheckResult[] }>} verify
  * @property {(label?: string) => Promise<CheckpointInfo>} checkpoint
@@ -320,6 +323,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 const TEXT_ENCODER = new TextEncoder()
 const TEXT_DECODER = new TextDecoder()
+const ONE_PER_BYTE = new TextDecoder('latin1')
 
 function sandboxError(/** @type {string} */ code, /** @type {string} */ message, /** @type {Record<string, unknown>} */ extra = {}) {
   return Object.assign(new Error(message), { code, ...extra })
@@ -734,9 +738,15 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
       syncError: status?.syncError ?? null,
       contentPublishError: status?.contentPublishError ?? null,
       lastPrefetchError: status?.lastPrefetchError ?? null,
+      stopped: rootApp ? stoppedCommands(rootApp).map(stopSummary) : [],
       ...(timings && { latency: Object.fromEntries([...timings].map(([label, stats]) => [label, { ...stats }])) }),
       recentErrors: recentErrors.map(entry => ({ ...entry })),
     }
+  }
+
+  /** Take back the command the shared page stands still at (`diagnostics().stopped`); it cannot be undone. */
+  function takeBack(/** @type {string} */ factId, /** @type {{ confirmed?: boolean }} */ options = {}) {
+    return takeBackCommand(rootApp, factId, options)
   }
 
   async function jobDescriptors() {
@@ -844,6 +854,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
       usage,
       telemetry,
       truncated,
+      ...(result?.binary ? { binary: result.binary } : {}),
       logPath,
       ephemeral: run.ephemeral === true,
       modified: run.modified === true,
@@ -1072,10 +1083,11 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
      * Returns `{ ok, matches: [{ path, line, text }], raw, exitCode }`.
      */
     async search(pattern, { path = '/mnt', glob = null, ignoreCase = false, maxResults = 200 } = {}) {
-      const argv = ['rg', '-n']
+      // `-H`: a search of one file would leave its name out
+      const argv = ['rg', '-n', '-H']
       if (ignoreCase) argv.push('-i')
       if (glob) argv.push('-g', String(glob))
-      argv.push(String(pattern), toGuestPath(path))
+      argv.push('--', String(pattern), toGuestPath(path))
       const run = await exec(argv, { ephemeral: 'always' })
       /** @type {{ path: string | null, line: number | null, text: string }[]} */
       const matches = []
@@ -1542,11 +1554,16 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
         const marker = `__CL_ST_${globalThis.crypto.randomUUID().replace(/-/gu, '')}__`
         const wrapped = `${String(cmd)}\n__cl_rc=$?\nprintf '\\n${marker}\\n%s\\n' "$PWD"\nenv\nexit $__cl_rc`
         const r = await exec(wrapped, { ...opts, cwd: opts.cwd ?? curCwd, env: { ...curEnv, ...(opts.env ?? {}) } })
-        const idx = r.stdout.lastIndexOf(`\n${marker}\n`)
+        // Output that is not text has the marker among its bytes: one character stands for each here
+        const ref = r.binary?.stdout?.ref.slice('cas:sha256-'.length)
+        const bytes = ref === undefined ? null : await (target.content ?? rootApp.content)?.get(ref)
+        const printed = bytes ? ONE_PER_BYTE.decode(bytes) : r.stdout
+        const idx = printed.lastIndexOf(`\n${marker}\n`)
         let cleanStdout = r.stdout
         if (idx >= 0) {
-          cleanStdout = r.stdout.slice(0, idx)
-          const tail = r.stdout.slice(idx + marker.length + 2).split('\n')
+          cleanStdout = bytes ? binaryOutputNote(idx) : printed.slice(0, idx)
+          const rest = idx + marker.length + 2
+          const tail = (bytes ? TEXT_DECODER.decode(bytes.subarray(rest)) : printed.slice(rest)).split('\n')
           if (tail[0] && tail[0].startsWith('/')) curCwd = tail[0].trim()
           /** @type {Record<string, string>} */
           const nextEnv = {}
@@ -1677,9 +1694,26 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
       },
       {
         name: 'sandbox_diagnostics',
-        description: 'Read session sync, publication and prefetch errors and recent local sandbox warnings without querying the drive.',
+        description: 'Read session sync, publication and prefetch errors and recent local sandbox warnings without querying the drive. stopped lists the commands the shared page stands still at: what, who, when, and who may take them back.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: diagnostics,
+      },
+      {
+        name: 'sandbox_take_back_command',
+        description: 'Take back the one command the shared page stands still at (factId from sandbox_diagnostics stopped), so the page goes on. The command is dropped for everyone and this cannot be undone: ask the person you work for first, then pass confirmed: true. Needs the right to moderate the page.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            factId: { type: 'string', minLength: 1 },
+            confirmed: { type: 'boolean', description: 'The person agreed to drop this command for everyone' },
+          },
+          required: ['factId'],
+          additionalProperties: false,
+        },
+        execute: async (/** @type {{ factId: string, confirmed?: boolean }} */ { factId, confirmed }) => {
+          const { stopped, ...taken } = await takeBack(factId, { confirmed })
+          return { ...taken, stopped: stopped.map(stopSummary) }
+        },
       },
       {
         name: 'sandbox_inspect',
@@ -2209,6 +2243,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
     sql,
     inspect,
     diagnostics,
+    takeBack,
     operation,
     verify,
     checkpoint,

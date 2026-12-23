@@ -5,25 +5,27 @@
   "pname": "less",
   "version": "710",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "less",
   "binaries": [
     {
       "name": "less",
       "kind": "wasm",
-      "sourceSha256": "c633fb2958186fe187e0f521cf5f017ba3448130c85e158c08e7da97ff6400a1",
-      "sourceBytes": 686528,
+      "sourceSha256": "2baed8f584c127bb01849b1a74326a88289009e725b21bc7eba6e314a2df32bd",
+      "sourceBytes": 695631,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/less",
-      "sha256": "89fb2dc7970ca44cde9ddf5d493fb72ca08938177a66fcd31e862c837f8cb7d5",
-      "bytes": 601050
+      "sha256": "6c23c79ab15e3174ad1e056aae6cb5efdf8f9b5a3fa2ce02f203ad13ec499b0b",
+      "bytes": 608597
     }
   ],
   "dropped": [],
   "data": null,
   "storePaths": {
-    "rewritten": [],
+    "rewritten": [
+      "/nix/store/lc5w344qrlwxww3dci9nqamnq7vfrn84-less-static-wasm32-unknown-wasip1-710/bin/.sysless"
+    ],
     "unresolved": [
       "less-static-wasm32-unknown-wasip1-710"
     ]

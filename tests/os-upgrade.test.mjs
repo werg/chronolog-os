@@ -102,8 +102,8 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
     return [pid, { status: p?.status, stdout: p?.stdout, stateRoot: p?.stateRoot ?? null }]
   })))
   const expected = await procs(g.app)
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     assert.ok(replica.session.authority)
     t.after(() => replica.close())
@@ -144,8 +144,8 @@ test('template reuse requires the original protected boot and launch profile', {
   await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: await guest(g.app.cas, 'b:') })
   assert.equal(present((await start('new-image'))).parentPid, null, 'replacement job must cold boot')
   assert.match((await g.send('new-image', 'line\r')).stdout, /b:line/u)
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -293,4 +293,41 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
   assert.equal(bindings().get('os/dev').config.jobs.echo, newDesc)
   assert.equal(bindings().get('proc-tree').module, module)
   assert.deepEqual([...bindings().get('proc-tree').config.derive.descriptors], [oldDesc], 'an unrelated program gains no job build')
+})
+
+test('upgradeOs binds the process tree to this build\'s program, and leaves a newer build\'s', { timeout: 120_000 }, async t => {
+  const { putPackageDag, seedStandardModules, readBlobDag, parseCasRef } = await import('@chronolog/peer-session/kernel')
+  const { putProcTreeProgram } = await import('../packages/wasm-os/src/proc-tree.mjs')
+  const { REDUCERS } = await import('../packages/wasm-os/src/reducers.generated.mjs')
+  const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }))
+  const binding = () => /** @type {any} a binding's config is a JSON value */ (present(g.app.session.authority).latest().registers.bindings.get('procs'))
+  const rebind = async change => {
+    const { domain, module, imports, builtins, config } = binding()
+    const bound = await g.app.session.bindTopic({ domain, topic: 'procs', module, imports, builtins, config, ...change })
+    assert.equal(bound.ok, true, bound.ok === false ? bound.code : undefined)
+    await g.app.sync()
+  }
+  const image = { name: 'dev', packages: {}, jobs: { echo: binding().config.derive.descriptors[0] } }
+  const current = await putProcTreeProgram(g.app.cas)
+  // The same program as an earlier build stored it.
+  const files = Object.fromEntries(['proc-tree-topic.mjs', 'staged-topic.mjs', 'kernel-runs.mjs'].map(name => [name === 'proc-tree-topic.mjs' ? 'index.mjs' : name, REDUCERS[name]]))
+  const old = (await putPackageDag(g.app.cas, { name: 'chronolog-os/proc-tree-topic', version: '0.9.0', runtime: 'esm-quickjs', files,
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'] }, 'public')).ref
+  await rebind({ module: old })
+  await g.exec(['echo'], 'running')
+  const before = await g.send('running', 'one\r')
+  assert.equal((await upgradeOs(g.app, image)).upgraded, true)
+  assert.equal(binding().module, current)
+  assert.deepEqual(await g.proc('running'), before, 'a rebind changes no process')
+  assert.match(plain((await g.send('running', 'two\r')).stdout), /a:one.*a:two/su, 'a running process goes on')
+  assert.equal((await upgradeOs(g.app, image)).upgraded, false, 'and once is enough')
+
+  // A program this build does not list is a newer one's: an owner's older device leaves it.
+  const std = await seedStandardModules(g.app.cas)
+  const source = present(await readBlobDag(g.app.cas, parseCasRef(std['chronolog/proc-tree']), 'public'))
+  const newer = 'cas:sha256-' + await g.app.cas.put(new TextEncoder().encode(new TextDecoder().decode(source) + '\n// newer\n'), [], 'public')
+  await rebind({ module: old, imports: { ...binding().imports, 'chronolog/proc-tree': newer } })
+  assert.match(plain((await g.send('running', 'three\r')).stdout), /a:three/u, 'it runs here')
+  assert.equal((await upgradeOs(g.app, image)).upgraded, false)
+  assert.deepEqual([binding().module, binding().imports['chronolog/proc-tree']], [old, newer])
 })

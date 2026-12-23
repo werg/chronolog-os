@@ -5,19 +5,19 @@
   "pname": "pngcrush",
   "version": "1.8.13",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "pngcrush",
   "binaries": [
     {
       "name": "pngcrush",
       "kind": "wasm",
-      "sourceSha256": "8d4a3ca17f5e6b712c9e2e83fcdf0a505f53a9eed1fe00d236ea0885f2408d86",
-      "sourceBytes": 1241763,
+      "sourceSha256": "04b67e901451dfd30d5d861b96b4ede7f3a7de8af096be862db1ea4ac61c6c67",
+      "sourceBytes": 1258607,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/pngcrush",
-      "sha256": "0cb5b5fb42cfb7078118b17627990479c6cee104e4ab8ea89d0028e60eb8bbe0",
-      "bytes": 1186293
+      "sha256": "43faa03765803158da9ffe87c7e588632c9fbefe8b5357226db26c179d72e8d0",
+      "bytes": 1200997
     }
   ],
   "dropped": [],

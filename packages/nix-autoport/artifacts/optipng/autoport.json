@@ -5,19 +5,19 @@
   "pname": "optipng",
   "version": "7.9.1",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "optipng",
   "binaries": [
     {
       "name": "optipng",
       "kind": "wasm",
-      "sourceSha256": "3f839c777d8cc2e029e50a050c24d065223b59a40c15ad3f287880b1b8ebdb95",
-      "sourceBytes": 322765,
+      "sourceSha256": "28c2a44aebf1ab5cef4e6298051f88e05ae04175abecd925e04a3f99ea5398f9",
+      "sourceBytes": 329693,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/optipng",
-      "sha256": "4fbcc4f42854d028b6ae012680b964bd4b73b1e66ae1801d54682436989118af",
-      "bytes": 283245
+      "sha256": "53ab21af12d178288c42b1108405ac0d661e5f7ab942bb3ac7627f1e1ed7affb",
+      "bytes": 289441
     }
   ],
   "dropped": [],

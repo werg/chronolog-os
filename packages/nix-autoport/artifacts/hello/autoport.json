@@ -5,22 +5,22 @@
   "pname": "hello",
   "version": "2.12.3",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "hello",
   "binaries": [
     {
       "name": "hello",
       "kind": "wasm",
-      "sourceSha256": "80134fee48e39d2203d432b51d3e6eb4ff3ce7b2d1e6a7ff02a1622d2104cd5a",
-      "sourceBytes": 69399,
+      "sourceSha256": "3ed87c75b3852c89457ea2cac45bcf4dbd1e340640a702672c5135665a04b4bb",
+      "sourceBytes": 69925,
       "exceptions": null,
       "compatStubs": [
         "flockfile",
         "funlockfile"
       ],
       "file": "bin/hello",
-      "sha256": "e5fc428f3855076934a1e7a5bdca2124645533942732a5255a5ba4485802ea95",
-      "bytes": 55774
+      "sha256": "563c201513a1845af2f16ff81c331297b4fed9e836a2d1cdabda694e660e685a",
+      "bytes": 55417
     }
   ],
   "dropped": [],

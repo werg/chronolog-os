@@ -11,7 +11,7 @@
 
 BEGIN {
     # tailor this to suit your system
-    _pw_awklib = "/nix/store/7dy2b4xr6z7ys72n17vzbqnvvjqfy9ax-gawk-static-wasm32-unknown-wasip1-5.4.1/libexec/awk/"
+    _pw_awklib = "/nix/store/4yssb9jiihz5kc4z63fd73wj9w07lhsq-gawk-static-wasm32-unknown-wasip1-5.4.1/libexec/awk/"
 }
 
 function _pw_init(    oldfs, oldrs, olddol0, pwcat, using_fw, using_fpat)

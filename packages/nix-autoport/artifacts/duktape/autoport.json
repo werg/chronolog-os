@@ -5,19 +5,19 @@
   "pname": "duktape",
   "version": "2.7.0",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "duk",
   "binaries": [
     {
       "name": "duk",
       "kind": "wasm",
-      "sourceSha256": "d9849d361710f4b0690139736ea3af91edf3a157c6e5c293090bf9c1e671b252",
-      "sourceBytes": 399973,
+      "sourceSha256": "45085a39277def754e53aa381088dcbf6566a95505434a51fdaa3124defc5a4e",
+      "sourceBytes": 415993,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/duk",
-      "sha256": "769f6a98b9ac5f75945c43f915f9f74332a2d52497404713647fac89ad9a914c",
-      "bytes": 327638
+      "sha256": "4d93fb9ec043b0f15e57db0c46af14003e4759feaa0fec5c8ab47fc474cadf0f",
+      "bytes": 341523
     }
   ],
   "dropped": [],
