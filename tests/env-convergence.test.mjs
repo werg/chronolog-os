@@ -47,7 +47,8 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   const counted = { cas: app.cas, query: app.query.bind(app), sync: app.sync.bind(app),
     submit: request => { ++submits; return app.submit(request) } }
   const before = await diffEnv(app, { lock })
-  assert.deepEqual(before.updates.map(u => u.topic), ['os/dev', 'vfs', 'db', 'procs'])
+  assert.deepEqual(before.updates.map(u => u.topic), ['os/dev', 'db', 'procs'])
+  assert.ok(present(before.task).writes.includes('vfs'), 'the drive takes the seeds in the same write')
   const invalid = { ...lock, sql: ['CREATE TABLE broken('] }
   await assert.rejects(applyEnv(counted, { lock: invalid, sourceCas }), /ENV_APPLY_REFUSED/)
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
