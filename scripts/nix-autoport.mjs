@@ -190,7 +190,7 @@ async function preinstall(jobsCount = 1) {
     copyTree(build.outPath, join(dir, row.attr))
     packages.push({ attr: row.attr, target: row.target, pname: output.pname, version: output.version, primary: output.primary,
       narHash: build.narHash, data: Object.keys(dataFiles(build.outPath) ?? {}).sort(), commands: pkg.commands.filter(c => smoke.commands[c.name]?.pass !== false)
-        .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) })) })
+        .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}), ...(c.limits ? { limits: c.limits } : {}) })) })
   }
   const index = preinstalledIndex(dir, { bytes: total, packages, skipped })
   writeFileSync(join(AUTOPORT, 'preinstalled.json'), json(index))

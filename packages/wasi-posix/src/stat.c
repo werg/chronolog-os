@@ -51,6 +51,8 @@ static int unpack(int rc, const struct file_info *info, struct stat *st) {
   default: st->st_mode = S_IFIFO; break;
   }
   st->st_mode |= info->mode & 0777;
+  /* Two devices with the same number are the same device to cmp, which then takes any output for /dev/null. */
+  if (S_ISCHR(st->st_mode)) st->st_rdev = fs.ino;
   return 0;
 }
 
