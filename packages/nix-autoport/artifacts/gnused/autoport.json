@@ -5,24 +5,19 @@
   "pname": "gnused",
   "version": "4.10",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "sed",
   "binaries": [
     {
       "name": "sed",
       "kind": "wasm",
-      "sourceSha256": "bb27742a32372ce8c82c672075ba13db6c21d9d1ef7adee2fa778f9b579ea9bf",
-      "sourceBytes": 312916,
+      "sourceSha256": "e73cbab101643b6a2b59d65f1a98eaf4d76f81cf4f05d244e7174922d95b76c0",
+      "sourceBytes": 265031,
       "exceptions": null,
-      "compatStubs": [
-        "fchown",
-        "flockfile",
-        "funlockfile",
-        "umask"
-      ],
+      "compatStubs": [],
       "file": "bin/sed",
-      "sha256": "925d28215044e2ea74113628ed7ab9d38c1fa10eb9b93480ad96a646a978c2be",
-      "bytes": 242737
+      "sha256": "7baca347ab5f01637c3f3b4a1ec4bafd4d631e91cb8054c0faf2171f38c81cc7",
+      "bytes": 219336
     }
   ],
   "dropped": [],

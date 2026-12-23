@@ -5,22 +5,23 @@
   "pname": "lz4",
   "version": "1.10.0",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "lz4",
   "binaries": [
     {
       "name": "lz4",
       "kind": "wasm",
-      "sourceSha256": "59ee8ee1b006b35e0c36116c0c4503c2b04cae968176b01e0dc93cd4d8766f4f",
-      "sourceBytes": 222416,
+      "sourceSha256": "3b1c879a40091a27591461554be3013c9bd9018ec7105b1972dc40b5324baaca",
+      "sourceBytes": 227225,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown",
         "setpriority"
       ],
       "file": "bin/lz4",
-      "sha256": "d49bab3f4c8face92aeb28f4a95b1f20442afa961a6b50190a955cc792a2948d",
-      "bytes": 187106
+      "sha256": "ddbe5962adbba6079d7ab546944ae1ca16db19d7766c8b0e5ded8ab8bc0e1054",
+      "bytes": 191595
     }
   ],
   "dropped": [],

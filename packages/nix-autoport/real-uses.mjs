@@ -201,8 +201,8 @@ printf 'all: bad\n\t@echo not reached;\nbad: ; @echo $(patsubst %%.c,%%.o,a.c b.
     { does: 'round-trips a tree with its modes', stdout: '-rwxr-xr-x\na/\na/b/\na/b/g\na/f\na/run\none\ntwo\n',
       sh: sh`mkdir -p a/b; echo one > a/f; echo two > a/b/g; cp a/f a/run; /bin/tar --mode=a+x -cf t.tar a/run; mkdir out; /bin/tar -C out -xf t.tar; /bin/tar -C out -cf again.tar a/run; /bin/tar -tvf again.tar > list; read mode rest < list; echo $mode
 /bin/tar -cf t.tar a; /bin/tar -tf t.tar | sort; rm -r out; mkdir out; /bin/tar -C out -xf t.tar; cat out/a/f out/a/b/g` },
-    { does: 'extracts a hard link, over an earlier extraction too', stdout: 'one\none\nrc=0\none\none\n', needs: ['gzip'],
-      sh: sh`/bin/tar -xzf link.tgz; cat d/a d/b; echo two > d/b; /bin/tar -xzf link.tgz; echo rc=$?; cat d/a d/b` },
+    { does: 'extracts a hard link, over an earlier extraction too', stdout: 'one\none\nrc=0\none\none\n',
+      sh: sh`/bin/gzip -dc link.tgz > link.tar; /bin/tar -xf link.tar; cat d/a d/b; echo two > d/b; /bin/tar -xf link.tar; echo rc=$?; cat d/a d/b` },
   ],
   gzip: [
     { does: 'round-trips a file and refuses a damaged one', stdout: 'replaced\n6251e5743b6fd6a7d606130bdf7c15077ce85ebd3a0fdee284d15a46df199e38  -\nrc=0\nsame\nrc=1\n',

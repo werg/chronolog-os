@@ -5,63 +5,63 @@
   "pname": "basez",
   "version": "1.6.2",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "basez",
   "binaries": [
     {
-      "name": "base16",
+      "name": "basez",
       "kind": "wasm",
-      "sourceSha256": "37df37965b71e8a5f7ef88ca4ce8d7ad87073b6b17d86f5c2aea5ba140eb56f6",
-      "sourceBytes": 59151,
+      "sourceSha256": "ff5b32bb1634f7bf31834f958776ddad7b9ea24b23c36b17b9c11ff30dac8431",
+      "sourceBytes": 70346,
       "exceptions": null,
       "compatStubs": [],
-      "file": "bin/base16",
-      "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
-      "bytes": 47926
+      "file": "bin/basez",
+      "sha256": "cedd24f8ced90fac0b6365a9fa6bd57d45dce38dbe81163b8162b975cc2382fe",
+      "bytes": 57154
+    },
+    {
+      "name": "base16",
+      "aliasOf": "basez"
     },
     {
       "name": "base32",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "base32hex",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "base32plain",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "base64",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "base64mime",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "base64pem",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "base64plain",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "base64url",
-      "aliasOf": "base16"
-    },
-    {
-      "name": "basez",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "hex",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     },
     {
       "name": "unhex",
-      "aliasOf": "base16"
+      "aliasOf": "basez"
     }
   ],
   "dropped": [],

@@ -5,19 +5,19 @@
   "pname": "md4c",
   "version": "0.5.3",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "md2html",
   "binaries": [
     {
       "name": "md2html",
       "kind": "wasm",
-      "sourceSha256": "c01b002e0ca295a635b82deca49a341eea7367ea3adf970af5085e17937d3cbc",
-      "sourceBytes": 168466,
+      "sourceSha256": "f37adb6cecd3754b67ba9b63e628f6079ddff45145e76995cd8229db9c60b7bf",
+      "sourceBytes": 176921,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/md2html",
-      "sha256": "b486e4f3f49fb1261f1ab2550fc9130b85579f1d966cdf117bd46f557b0ff198",
-      "bytes": 151674
+      "sha256": "85994f3ecaa8dc923f3acf7fd0dbf625cc0551590fc173313d59c25b36bb0846",
+      "bytes": 158416
     }
   ],
   "dropped": [],

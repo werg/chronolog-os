@@ -5,19 +5,19 @@
   "pname": "getopt",
   "version": "1.1.6",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "getopt",
   "binaries": [
     {
       "name": "getopt",
       "kind": "wasm",
-      "sourceSha256": "f5908b62adf5b125cd52f9c5ac112eb75b20748f9292db95816aea4f8224c7fb",
-      "sourceBytes": 44524,
+      "sourceSha256": "b09eed671fb9a21198d8d8ce676b2a1e206ac400453c8a7adacd674c20d866f6",
+      "sourceBytes": 53223,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/getopt",
-      "sha256": "7014685f85d415590311818dc4d6cf6c9f88e56a87e5d5280080a4b5f8290a26",
-      "bytes": 36107
+      "sha256": "5461b2781430746735b756a482d2b84d10be1b5b534534a27d18b14c767c05c9",
+      "bytes": 42984
     }
   ],
   "dropped": [],

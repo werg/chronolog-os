@@ -5,19 +5,19 @@
   "pname": "cksfv",
   "version": "1.3.15",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "cksfv",
   "binaries": [
     {
       "name": "cksfv",
       "kind": "wasm",
-      "sourceSha256": "1e66d06ef702fd89f7509d26c4e3b64adae57d4ce2c3574c41c83d8ac0af1a56",
-      "sourceBytes": 59712,
+      "sourceSha256": "83040ab7bcb14b923229a56d621bc26317b760ae6cb704480ee89aadfc44be8b",
+      "sourceBytes": 66129,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/cksfv",
-      "sha256": "fdb59a6c256730deb7b88ba354668dfa463ffd9a506aa498606a045fe0c82d51",
-      "bytes": 46293
+      "sha256": "0514601b0bf6183263c00e3c08c5a7bd43b938cd5268db4da9ebf3b18ad282e2",
+      "bytes": 51734
     }
   ],
   "dropped": [],

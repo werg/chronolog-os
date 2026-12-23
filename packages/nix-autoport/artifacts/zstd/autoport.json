@@ -5,23 +5,28 @@
   "pname": "zstd",
   "version": "1.5.7",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "zstd",
   "binaries": [
     {
       "name": "zstd",
       "kind": "wasm",
-      "sourceSha256": "46e58ebb054ee4cf2c78d067aeb058cb30dacb90aabd9b1e3c4687d894d0bc0e",
-      "sourceBytes": 789976,
+      "sourceSha256": "86b069563b67a569e88e67360785bf24dff0485c026793b091a5ece387c34b57",
+      "sourceBytes": 771199,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown",
+        "fchmod",
         "fchown",
         "setpriority"
       ],
       "file": "bin/zstd",
-      "sha256": "c7bdc710e75d0ca963e4b39f37ac4c13bb353fd1c1eba423a72a3b59fdfb0167",
-      "bytes": 655140
+      "sha256": "22c451935366fd7b5465cc058a63d668626b40b9ec2c66471075885456ba60df",
+      "bytes": 640633,
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     }
   ],
   "dropped": [],

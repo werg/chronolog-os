@@ -45,7 +45,8 @@ export const NIX_CATALOGUE_MOUNT = 'catalogue'
  * @property {CatalogueCommand[]} commands
  * @property {{ offset: number, bytes: number, sha256: string }} [objects] its objects in the archive
  */
-/** @typedef {{ format: string, packages: CataloguePackage[] }} CatalogueList what the root node holds */
+/** Commands people ask for that no package here has. @typedef {{ names: string[], say: string }} AbsentCommand `say`: why, and what to use instead */
+/** @typedef {{ format: string, packages: CataloguePackage[], absent?: AbsentCommand[] }} CatalogueList what the root node holds */
 /**
  * `nix-catalogue.json`.
  * @typedef {CatalogueList & {
@@ -73,11 +74,15 @@ function validPackage(v) {
     (v.objects === undefined || (object(v.objects) && size(v.objects.offset) && size(v.objects.bytes) && HEX64.test(String(v.objects.sha256))))
 }
 
+/** @param {unknown} v @returns {v is AbsentCommand} */
+const validAbsent = v => object(v) && Array.isArray(v.names) && v.names.length > 0 && v.names.every(text) && text(v.say)
+
 /** @param {unknown} value @returns {CatalogueList} */
 function checkList(value) {
   if (!object(value) || value.format !== NIX_CATALOGUE_FORMAT || !Array.isArray(value.packages) || !value.packages.every(validPackage) ||
-      new Set(value.packages.map(p => p.attr)).size !== value.packages.length) throw new Error('NIX_CATALOGUE_INVALID')
-  return { format: NIX_CATALOGUE_FORMAT, packages: value.packages }
+      new Set(value.packages.map(p => p.attr)).size !== value.packages.length ||
+      !(value.absent === undefined || (Array.isArray(value.absent) && value.absent.every(validAbsent)))) throw new Error('NIX_CATALOGUE_INVALID')
+  return { format: NIX_CATALOGUE_FORMAT, packages: value.packages, ...(value.absent ? { absent: value.absent } : {}) }
 }
 
 /** A catalogue index read from outside, checked (NIX_CATALOGUE_INVALID). @param {unknown} value @returns {NixCatalogue} */
@@ -99,6 +104,11 @@ export function nixSpecAttr(spec) {
 /** @param {CatalogueList} catalogue @param {string} attr @returns {CataloguePackage | null} */
 export function findNixPackage(catalogue, attr) {
   return catalogue.packages.find(p => p.attr === attr) ?? null
+}
+
+/** Why the catalogue has no command or package `name`, and what to use instead, or null. @param {CatalogueList} catalogue @param {string} name */
+export function absentFromCatalogue(catalogue, name) {
+  return catalogue.absent?.find(note => note.names.includes(name))?.say ?? null
 }
 
 /**
@@ -170,7 +180,7 @@ export function lockNixCatalogue(catalogue, attrs) {
  * @returns {Promise<CasRef>}
  */
 export async function putNixCatalogueRoot(cas, catalogue) {
-  const list = { format: NIX_CATALOGUE_FORMAT, packages: catalogue.packages.map(({ objects: _, ...pkg }) => pkg) }
+  const list = { format: NIX_CATALOGUE_FORMAT, packages: catalogue.packages.map(({ objects: _, ...pkg }) => pkg), ...(catalogue.absent ? { absent: catalogue.absent } : {}) }
   const links = [...new Set(list.packages.flatMap(p => p.commands.map(c => parseCasRef(c.ref))))].sort()
   return casRef(await cas.put(new TextEncoder().encode(JSON.stringify(list)), links, 'public'))
 }
@@ -200,7 +210,7 @@ export function unavailable(imports) {
  * @returns {Promise<CasRef>}
  */
 export async function putNixCatalogueMount(cas, catalogue, { image = {}, exceptions } = {}) {
-  const list = { format: NIX_CATALOGUE_FORMAT, root: catalogue.root, exceptions: exceptions ?? null,
+  const list = { format: NIX_CATALOGUE_FORMAT, root: catalogue.root, exceptions: exceptions ?? null, ...(catalogue.absent ? { absent: catalogue.absent } : {}),
     packages: catalogue.packages.map(({ attr, version, description, imports, commands }) => ({ attr, version, description, ...(imports ? { imports } : {}), ...unavailable(imports),
       commands: commands.map(c => ({ name: c.name, ref: c.ref, ...(c.exceptions ? { exceptions: c.exceptions } : {}),
         ...(image[c.name] === c.ref ? { image: true } : {}) })) })) }

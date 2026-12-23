@@ -5,19 +5,19 @@
   "pname": "tinyxxd",
   "version": "1.3.17",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "xxd",
   "binaries": [
     {
       "name": "xxd",
       "kind": "wasm",
-      "sourceSha256": "3fb59711ba91920f7b9303207537c65bc6f070e006c95e86e3a03eab8a8cec20",
-      "sourceBytes": 68057,
+      "sourceSha256": "c3e1f735d3747433a0bc046aa860d7145e756548107c05f8783fef350e490308",
+      "sourceBytes": 78113,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/xxd",
-      "sha256": "b578b39dbe2088005c149936fc56a6a38af018f107c6bcb5bf92851aff994d13",
-      "bytes": 52555
+      "sha256": "84eb3861b8a486d1fa845b0c5c95e0e39c292a128dcf578c35e8ad5ac91d728c",
+      "bytes": 61311
     }
   ],
   "dropped": [],

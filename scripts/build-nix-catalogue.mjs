@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Build the catalogue of converted nixpkgs packages (packages/wasm-os/src/nix-catalogue.mjs):
-//   node scripts/build-nix-catalogue.mjs [<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--fresh] [--out dist]
+//   node scripts/build-nix-catalogue.mjs [[<target>.]<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--fresh] [--out dist]
 // It holds the OS image's packages (packages/nix-autoport/artifacts/), what the current catalogue holds
 // beyond them, and the attributes named here, which it converts, validates and smoke-runs first (this
 // needs Nix). Then it uses each package for real (packages/nix-autoport/real-uses.mjs) on the Chronolog
 // this checkout has. One that fails is reported and left out, and so is a command that no use names.
+// packages/nix-autoport/absent.json is what the catalogue says of commands it lacks: why, and what to use.
 // --fresh starts without the current catalogue.
 // Writes packages/wasm-os/src/nix-catalogue.json and <out>/chronolog-nix-catalogue-<sha12>.bin, puts
 // the archive in this machine's cache, so the catalogue works here at once, and prints the `gh release` command that
@@ -51,8 +52,9 @@ async function main() {
     converted.push([await packageOutput(cas, join(IMAGE, 'artifacts', entry.attr), { build: { drvPath: '', outPath: '', narHash: entry.narHash } }), name => names.has(name)])
   }
   let failed = false
-  for (const attr of attrs) {
-    const row = await convertOne(attr, { cwd: ROOT, target: values.target ?? null, log: line => console.log('# ' + line) })
+  for (const name of attrs) {
+    const [, target, attr] = /** @type {RegExpMatchArray} */ (name.match(/^(?:(wasi|wasi-posix)\.)?(.+)$/u))
+    const row = await convertOne(attr, { cwd: ROOT, target: target ?? values.target ?? null, log: line => console.log('# ' + line) })
     if (row.validation?.ok) await smokeRows([row])
     const { built, smoke } = row
     if (!built || !smoke?.pass) {
@@ -103,7 +105,8 @@ async function main() {
   const rev = git('log', '-1', '--format=%H', '--', ...CONVERTER)
   const tag = (/** @type {string} */ digest) => `nix-catalogue-${digest.slice(0, 12)}`
   const { catalogue, archive } = await buildNixCatalogue(cas, { packages: [...packages.values()],
-    converter: { flake: 'github:' + values.repo, rev }, release: digest => `https://github.com/${values.repo}/releases/download/${tag(digest)}` })
+    converter: { flake: 'github:' + values.repo, rev }, release: digest => `https://github.com/${values.repo}/releases/download/${tag(digest)}`,
+    absent: JSON.parse(readFileSync(join(IMAGE, 'absent.json'), 'utf8')) })
   // One line for each package: small, and a change shows as the packages it changes
   const { packages: rows, ...head } = catalogue
   writeFileSync(NIX_CATALOGUE_PATH, JSON.stringify(head).slice(0, -1) + ',"packages":[\n' + rows.map(p => JSON.stringify(p)).join(',\n') + '\n]}\n')

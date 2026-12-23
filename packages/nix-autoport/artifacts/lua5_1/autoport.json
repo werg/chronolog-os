@@ -5,33 +5,30 @@
   "pname": "lua",
   "version": "5.1.5",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "lua",
   "binaries": [
     {
       "name": "lua",
       "kind": "wasm",
-      "sourceSha256": "1fcb404ee3f730d9c093ebaadc42dba8fc953c384229a3d7140509d829c82ec5",
-      "sourceBytes": 263796,
+      "sourceSha256": "16b163b1750dec838e2f74dc5351f62972af549202f5ecdcf0ee333583513ec6",
+      "sourceBytes": 282258,
       "exceptions": "wasm-eh-v1",
-      "compatStubs": [
-        "mkstemp",
-        "tmpfile"
-      ],
+      "compatStubs": [],
       "file": "bin/lua",
-      "sha256": "e12852771a3a7f52ee43c1601d31aff30cb2f514fb7848535df98a7b65038768",
-      "bytes": 209462
+      "sha256": "1f314d17df02def11423111058e7c60f13db05ad5af95b52e16b8824901bb44a",
+      "bytes": 225905
     },
     {
       "name": "luac",
       "kind": "wasm",
-      "sourceSha256": "707ab2cfe4997d9256a957b2b805cb9cc3b78b46b8d21db18aceb2be65d7ef22",
-      "sourceBytes": 157173,
+      "sourceSha256": "07d148cb958c67aa18c5f3af75ba9ace2013c75683ed31e06c9e9ebee17d4b63",
+      "sourceBytes": 170355,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/luac",
-      "sha256": "e3f04b1e0da74b62deadfde09dec66ce4a89504d156b6c445a54e385859011ae",
-      "bytes": 127406
+      "sha256": "0a182bd43062010f9fa0d48a19493b3f20dbfbc9eaff8f766d97dc82483351b8",
+      "bytes": 139075
     }
   ],
   "dropped": [],

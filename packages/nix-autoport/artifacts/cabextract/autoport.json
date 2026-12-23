@@ -5,21 +5,22 @@
   "pname": "cabextract",
   "version": "1.11",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "cabextract",
   "binaries": [
     {
       "name": "cabextract",
       "kind": "wasm",
-      "sourceSha256": "23e57a2b94c040103e9d578ab73af60ae5837bb6ca3df59df663d374a2561f0f",
-      "sourceBytes": 280046,
+      "sourceSha256": "d77baf1d89ceab661f71de7e96673a81db099baacda7a16d69f2063eaa5bc4e5",
+      "sourceBytes": 286472,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "umask"
       ],
       "file": "bin/cabextract",
-      "sha256": "84361a0e8f3280d0a3720c8c0c62e2a1584823821ace65f7aa6ec30723189453",
-      "bytes": 250020
+      "sha256": "805b858e9927e793ce4024fce02179cdfeb492a5f770e58cdde655a695dd96ac",
+      "bytes": 255699
     }
   ],
   "dropped": [],

@@ -5,19 +5,19 @@
   "pname": "scdoc",
   "version": "1.11.5",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "scdoc",
   "binaries": [
     {
       "name": "scdoc",
       "kind": "wasm",
-      "sourceSha256": "a9bfda77da654f2b34939df689b5cd158cfbd8405072a43ed3e08808252c2cc5",
-      "sourceBytes": 61079,
+      "sourceSha256": "54f2ff6b241d92078d1fe53a6b759a307ac0cf5a7e5238cecd43618a23773e3d",
+      "sourceBytes": 70158,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/scdoc",
-      "sha256": "dd6912776b215d0dc04d95450b879e4021cde2c098d4a5d3fb3b02d0b862448e",
-      "bytes": 47293
+      "sha256": "b16fa5cae619f3aa1231b418a30b91cc60527bbe66b315c09400f8e588e1659f",
+      "bytes": 54537
     }
   ],
   "dropped": [],

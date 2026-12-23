@@ -5,32 +5,19 @@
   "pname": "nano",
   "version": "9.3",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "nano",
   "binaries": [
     {
       "name": "nano",
       "kind": "wasm",
-      "sourceSha256": "0ade726e7585b0b7011b38dc9a11d5b4a46a99d4b4c601aa3a916d5f9bbe3693",
-      "sourceBytes": 951574,
+      "sourceSha256": "9a1f1b82bb645ba0bec1f460afc280f9b6cc721828379dd78fbf2f54b42781f9",
+      "sourceBytes": 861052,
       "exceptions": null,
-      "compatStubs": [
-        "endpwent",
-        "fchown",
-        "flockfile",
-        "funlockfile",
-        "getdtablesize",
-        "geteuid",
-        "getpwent",
-        "getpwnam",
-        "getpwuid",
-        "mkstemp",
-        "tzset",
-        "umask"
-      ],
+      "compatStubs": [],
       "file": "bin/nano",
-      "sha256": "451ec70928b35c91bb1b849b7495777a97ce2c3b7902a1c525ceace3ae5f617b",
-      "bytes": 767540
+      "sha256": "34df9e8d4d7c04dc748a24f058ba84653a09cff62302cebd87ebb4ee536d0bc1",
+      "bytes": 713010
     },
     {
       "name": "rnano",

@@ -5,22 +5,19 @@
   "pname": "ed",
   "version": "1.22.6",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "ed",
   "binaries": [
     {
       "name": "ed",
       "kind": "wasm",
-      "sourceSha256": "1b483a0d35c291c77225979d0540af2e3875151c196345b24efd446d3163e6f5",
-      "sourceBytes": 168148,
+      "sourceSha256": "50383ad4e4a87d91d6765fa748178b7045377c748bb4c099741f0db83dee2f07",
+      "sourceBytes": 177877,
       "exceptions": "wasm-eh-v1",
-      "compatStubs": [
-        "mkstemp",
-        "tmpfile"
-      ],
+      "compatStubs": [],
       "file": "bin/ed",
-      "sha256": "0514d85cc72f23cb68e49002876013d34bcc93a7ac25cdbaddc85d75faba0601",
-      "bytes": 132293
+      "sha256": "46cb938d7ebad955c3c7f02c3a46d49a67eb2a06f2ef652d6ccf44e0ad7cd379",
+      "bytes": 140298
     }
   ],
   "dropped": [

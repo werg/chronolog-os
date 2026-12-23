@@ -5,19 +5,19 @@
   "pname": "sqlite",
   "version": "3.54.0",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "sqlite3",
   "binaries": [
     {
       "name": "sqlite3",
       "kind": "wasm",
-      "sourceSha256": "68ba951f442c5f092e0a44a7bcb604c080890bae2ffbbe22f796c8d45f55ee2a",
-      "sourceBytes": 2404649,
+      "sourceSha256": "9e6ee5beb963a4d8ff71e1ca1cd69546b4c44e44617bced9397d83d2124af1b0",
+      "sourceBytes": 2421671,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/sqlite3",
-      "sha256": "2cf2f41023ccdfac99883871bdf49b89ffff99748f3dcf577cf57bdcace98e9a",
-      "bytes": 1956620
+      "sha256": "b18a70a1fe2361f925bae087fe8097c964572512dd23ab8da7e0ca716dac4eb9",
+      "bytes": 1971015
     }
   ],
   "dropped": [],

@@ -5,30 +5,30 @@
   "pname": "bc",
   "version": "1.08.2",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "bc",
   "binaries": [
     {
       "name": "bc",
       "kind": "wasm",
-      "sourceSha256": "258fb39c2e5b141a626ffcd9e776a623295a693531e517fba3f511a6cf837c2f",
-      "sourceBytes": 126289,
-      "exceptions": null,
+      "sourceSha256": "ca0a2ba54a04ca4ce2efca7202b75caa52cdc89fb4021bb7fd129fc775be119b",
+      "sourceBytes": 447798,
+      "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/bc",
-      "sha256": "664e35a53babc55e87f4c1160c0ac32fbb4770a596eb7e1815f938e746869485",
-      "bytes": 103924
+      "sha256": "ca874cf454329a80b8078c64aabd7671d882e83221c91cd2e9ceb96ea19a3fa7",
+      "bytes": 349604
     },
     {
       "name": "dc",
       "kind": "wasm",
-      "sourceSha256": "abe5b7cb326e04241bb9cd59e41e1e83fc32378d047c5373fd189c018deab18b",
-      "sourceBytes": 96807,
-      "exceptions": null,
+      "sourceSha256": "c9149a11ef157981a51df9021e6181bab3a10f3a0e82b0af52310d7cc2581afd",
+      "sourceBytes": 415034,
+      "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/dc",
-      "sha256": "e1e9cbff8b73a8301dd476ec0f1a5c34f0dbe19db23dd888bfbfe32a9310fe47",
-      "bytes": 75607
+      "sha256": "fa038275cb56c53c9ea77aa87b4c5894565634073928c97e7e85e5769ccac645",
+      "bytes": 318700
     }
   ],
   "dropped": [],

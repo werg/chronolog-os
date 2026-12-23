@@ -11,7 +11,7 @@
 
 BEGIN {
     # Change to suit your system
-    _gr_awklib = "/nix/store/7dy2b4xr6z7ys72n17vzbqnvvjqfy9ax-gawk-static-wasm32-unknown-wasip1-5.4.1/libexec/awk/"
+    _gr_awklib = "/nix/store/4yssb9jiihz5kc4z63fd73wj9w07lhsq-gawk-static-wasm32-unknown-wasip1-5.4.1/libexec/awk/"
 }
 
 function _gr_init(    oldfs, oldrs, olddol0, grcat,

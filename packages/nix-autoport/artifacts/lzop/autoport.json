@@ -5,22 +5,23 @@
   "pname": "lzop",
   "version": "1.04",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "51df6c854f27fbdb62760e35e5512a272da9a2c55af77e323251e77afa26c957",
   "primary": "lzop",
   "binaries": [
     {
       "name": "lzop",
       "kind": "wasm",
-      "sourceSha256": "95ded8eb8c1d8d5f2a29b100af8ed386defe2d49f0a15c121087a743d872539f",
-      "sourceBytes": 128575,
+      "sourceSha256": "e8e3aed39d85c2ddea2437bc45cf54f985eb386a78950246722f69aa18507f0a",
+      "sourceBytes": 138005,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "chown",
         "umask"
       ],
       "file": "bin/lzop",
-      "sha256": "bd6e7b5f252cd14c0ece74c6e4217a8166183543a326a94504c34d08cce5be0b",
-      "bytes": 100470
+      "sha256": "36c893d2afd011ebff55cff54b0f009896fcfb41a9794e4289133999d0ccbad8",
+      "bytes": 108885
     }
   ],
   "dropped": [],
