@@ -5,18 +5,20 @@ const fs = load('fs')
 const process = globalThis.process
 
 const BUILTINS = {
-  assert: () => load('assert'), 'assert/strict': () => load('assert').strict, buffer: () => load('buffer'),
+  assert: () => load('assert'), 'assert/strict': () => load('assert').strict, async_hooks: () => load('async_hooks'), buffer: () => load('buffer'),
+  cluster: () => load('net').cluster, console: () => load('extras').console, constants: () => load('constants'), dgram: () => load('net').dgram, diagnostics_channel: () => load('diagnostics_channel'),
+  dns: () => load('net').dns, 'dns/promises': () => load('net').dnsPromises, http2: () => load('net').http2, inspector: () => load('net').inspector, 'inspector/promises': () => load('net').inspectorPromises,
+  net: () => load('net').net, 'path/win32': () => path.win32, punycode: () => load('punycode'), repl: () => load('net').repl, 'stream/web': () => load('webstreams'), sys: () => load('util'), tls: () => load('net').tls,
+  trace_events: () => load('net').trace_events, vm: () => load('vm'), wasi: () => load('net').wasi, worker_threads: () => load('worker_threads'), zlib: () => load('zlib'),
   child_process: () => load('child_process'), crypto: () => load('crypto'), events: () => load('events').EventEmitter,
-  fs: () => fs, 'fs/promises': () => fs.promises, http: () => load('http').http, https: () => load('http').http,
-  module: () => moduleApi, os: () => load('os'), path: () => path, 'path/posix': () => path, process: () => process,
+  fs: () => fs, 'fs/promises': () => fs.promises, http: () => load('http').http, https: () => load('http').https,
+  module: () => Module, os: () => load('os'), path: () => path, 'path/posix': () => path, process: () => process,
   perf_hooks: () => load('perf'), querystring: () => load('querystring'), readline: () => load('readline'), 'readline/promises': () => load('readline').promises,
   stream: () => load('stream'), 'stream/promises': () => load('stream').promises, 'stream/consumers': () => load('stream').consumers,
   string_decoder: () => load('string_decoder'), test: () => load('node_test'), timers: () => load('timers'),
   'timers/promises': () => load('timers').promises, tty: () => load('stdio').tty, url: () => load('url'),
-  util: () => load('util'), 'util/types': () => load('util').types, v8: () => v8,
+  util: () => load('util'), 'util/types': () => load('util').types, v8: () => load('extras').v8,
 }
-/** What programs ask of node:v8 here: no snapshot is being built, and flags change nothing. */
-const v8 = { startupSnapshot: { isBuildingSnapshot: () => false }, setFlagsFromString() {} }
 const builtinName = name => {
   const bare = name.startsWith('node:') ? name.slice(5) : name
   return Object.hasOwn(BUILTINS, bare) && (bare !== 'test' || bare !== name) ? bare : null
@@ -140,46 +142,109 @@ function kindOf(file, source) {
   return native.isModule(source ?? fs.readFileSync(file, 'utf8')) ? 'module' : 'commonjs'
 }
 
+/** A CommonJS module. Its loader is Node's, with the parts packages replace: `_extensions` (babel and
+ * ts-node put theirs there), `_resolveFilename`, `_load` and `prototype._compile`. */
+function Module(id = '', parent) {
+  Object.assign(this, { id, path: path.dirname(id), exports: {}, filename: null, loaded: false, children: [], paths: [] })
+  Object.defineProperty(this, 'parent', { configurable: true, writable: true, value: parent })
+  parent?.children?.push(this)
+}
 const cache = Object.create(null)
-let mainModule
+const REQUIRE = ['require', 'node', 'default']
+Object.assign(Module.prototype, {
+  require(name) {
+    if (typeof name !== 'string') throw Object.assign(new TypeError('The "id" argument must be of type string'), { code: 'ERR_INVALID_ARG_TYPE' })
+    return Module._load(name, this, false)
+  },
+  load(file) {
+    this.filename = file
+    this.paths = Module._nodeModulePaths(path.dirname(file))
+    const found = Object.keys(Module._extensions).filter(ext => file.endsWith(ext)).sort((x, y) => y.length - x.length)[0]
+    Module._extensions[found ?? '.js'](this, file)
+    this.loaded = true
+  },
+  _compile(source, file) {
+    const wrapped = Module.wrapper[0] + (source.startsWith('#!') ? '//' + source : source) + Module.wrapper[1]
+    native.compile(wrapped, file).call(this.exports, this.exports, makeRequire(file, this), this, file, path.dirname(file))
+  },
+  isPreloading: false,
+})
 function loadFile(file, parent) {
   if (cache[file]) return cache[file].exports
-  const source = fs.readFileSync(file, 'utf8')
-  const kind = kindOf(file, source)
-  if (kind === 'module') return native.requireEsm(file)
-  const module = { id: file, filename: file, path: path.dirname(file), loaded: false, exports: {}, parent, children: [], paths: [] }
-  mainModule ??= parent ? undefined : module
+  const module = new Module(file, parent)
+  if (!parent) { process.mainModule = module; module.id = '.' }
   cache[file] = module
-  try {
-    if (kind === 'json') module.exports = JSON.parse(source)
-    else {
-      const body = source.startsWith('#!') ? '//' + source : source
-      const run = native.compile('(function (exports, require, module, __filename, __dirname) {' + body + '\n})', file)
-      run.call(module.exports, module.exports, makeRequire(file, module), module, file, module.path)
-    }
-  } catch (error) {
-    delete cache[file]
-    throw error
-  }
-  module.loaded = true
+  try { module.load(file) } catch (error) { delete cache[file]; throw error }
   return module.exports
 }
+function builtinOf(name) {
+  const builtin = builtinName(name)
+  if (builtin) return BUILTINS[builtin]()
+  if (name.startsWith('node:')) throw Object.assign(new Error(`No such built-in module: ${name}`), { code: 'ERR_UNKNOWN_BUILTIN_MODULE' })
+  return undefined
+}
 function makeRequire(base, parent) {
-  const resolve = name => builtinName(name) ? name : resolveFile(base, name, ['require', 'node', 'default'])
-  const require = name => {
-    if (typeof name !== 'string') throw Object.assign(new TypeError('The "id" argument must be of type string'), { code: 'ERR_INVALID_ARG_TYPE' })
-    const builtin = builtinName(name)
-    if (builtin) return BUILTINS[builtin]()
-    if (name.startsWith('node:')) throw Object.assign(new Error(`No such built-in module: ${name}`), { code: 'ERR_UNKNOWN_BUILTIN_MODULE' })
-    const file = resolve(name)
-    return builtinName(file) ? BUILTINS[builtinName(file)]() : loadFile(file, parent ?? { filename: base })
-  }
-  require.resolve = resolve
+  parent ??= Object.assign(Object.create(Module.prototype), { id: base, filename: base, path: path.dirname(base), exports: {}, loaded: true, children: [], paths: Module._nodeModulePaths(path.dirname(base)) })
+  const require = name => parent.require(name)
+  require.resolve = (name, options) => Module._resolveFilename(name, parent, false, options)
+  require.resolve.paths = name => builtinName(name) ? null : /^\.{1,2}(\/|$)/.test(name) ? [parent.path] : Module._nodeModulePaths(parent.path)
   require.cache = cache
-  require.main = mainModule
+  require.main = process.mainModule
+  require.extensions = Module._extensions
   return require
 }
-const moduleApi = { createRequire: from => makeRequire(load('url').toPath(from)), builtinModules: Object.keys(BUILTINS) }
+Object.assign(Module, {
+  Module, _cache: cache, _pathCache: Object.create(null), globalPaths: [], wrapper: ['(function (exports, require, module, __filename, __dirname) { ', '\n});'],
+  wrap: source => Module.wrapper[0] + source + Module.wrapper[1],
+  _extensions: {
+    __proto__: null,
+    '.js'(module, file) {
+      const source = fs.readFileSync(file, 'utf8')
+      if (kindOf(file, source) === 'module') module.exports = native.requireEsm(file)
+      else module._compile(source, file)
+    },
+    '.json'(module, file) {
+      const text = fs.readFileSync(file, 'utf8')
+      try { module.exports = JSON.parse(text.replace(/^\ufeff/, '')) } catch (error) { error.message = file + ': ' + error.message; throw error }
+    },
+    '.node'(module, file) { process.dlopen(module, file) },
+  },
+  _resolveFilename(name, parent, _isMain, options) {
+    if (builtinName(name)) return name
+    const base = parent?.filename ?? path.join(process.cwd(), '[eval]')
+    if (options?.paths) {
+      for (const dir of options.paths) { try { return resolveFile(path.join(path.resolve(dir), '[resolve]'), name, REQUIRE) } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error } }
+      throw unknown(name, base)
+    }
+    return resolveFile(base, name, REQUIRE)
+  },
+  _load(name, parent) {
+    const builtin = builtinOf(name)
+    if (builtin !== undefined) return builtin
+    const file = Module._resolveFilename(name, parent, false)
+    return builtinOf(file) ?? loadFile(file, parent)
+  },
+  _nodeModulePaths(from) {
+    const out = []
+    for (let dir = path.resolve(from); ; dir = path.dirname(dir)) { if (path.basename(dir) !== 'node_modules') out.push(path.join(dir, 'node_modules')); if (dir === '/') return out }
+  },
+  _resolveLookupPaths: (name, parent) => builtinName(name) ? null : Module._nodeModulePaths(parent?.path ?? process.cwd()),
+  _findPath(name, paths) { for (const dir of paths ?? []) { const hit = asPath(path.resolve(dir, name)); if (hit) return hit } return false },
+  _initPaths() {}, _preloadModules() {},
+  createRequire: from => makeRequire(load('url').toPath(from)), builtinModules: Object.keys(BUILTINS), isBuiltin: name => builtinName(name) !== null,
+  runMain: (file = process.argv[1]) => loadFile(path.resolve(file)), syncBuiltinESMExports() {}, register() {}, registerHooks: () => ({ deregister() {} }),
+  findPackageJSON(name, base) {
+    if (base === undefined) { base = name; name = '.' }
+    const from = path.resolve(load('url').toPath(base))
+    let dir = path.dirname(from)
+    if (!name.startsWith('.')) { const wanted = name.split('/').slice(0, name.startsWith('@') ? 2 : 1).join('/'); return Module._nodeModulePaths(dir).map(d => path.join(d, wanted, 'package.json')).find(isFile) }
+    for (; ; dir = path.dirname(dir)) { if (isFile(path.join(dir, 'package.json'))) return path.join(dir, 'package.json'); if (dir === '/') return undefined }
+  },
+  constants: { compileCacheStatus: { FAILED: 0, ENABLED: 1, ALREADY_ENABLED: 2, DISABLED: 3 } }, enableCompileCache: () => ({ status: 3 }), flushCompileCache() {}, getCompileCacheDir: () => undefined,
+  findSourceMap: () => undefined, SourceMap: class SourceMap { constructor(payload) { this.payload = payload } findEntry() { return {} } }, getSourceMapsSupport: () => ({ enabled: false, nodeModules: false, generatedCode: false }), setSourceMapsSupport() {},
+})
+// A program's own first module, where one is an ES module
+Module.prototype.constructor = Module
 
 function resolveImport(base, name) {
   const builtin = builtinName(name)
@@ -190,7 +255,14 @@ function resolveImport(base, name) {
 }
 
 const imported = new Map()
-Object.defineProperty(globalThis, '__imported', { value: key => imported.get(key) })
+Object.defineProperty(globalThis, '__imported', { value: (key, names) => {
+  const value = imported.get(key)
+  if (!names) return value
+  // Reading each export here is not the program's use of it: one that warns when read stays quiet
+  const before = process.noDeprecation
+  process.noDeprecation = true
+  try { return Object.fromEntries(names.map(name => { try { return [name, value[name]] } catch { return [name, undefined] } })) } finally { process.noDeprecation = before }
+} })
 const RESERVED = new Set(('default await break case catch class const continue debugger delete do else enum export extends false finally for function if ' +
   'import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public arguments eval').split(' '))
 /** An ES module that hands on what `value` holds: a built-in, or a CommonJS module. */
@@ -201,7 +273,7 @@ function wrapper(key, value) {
     : []
   if (typeof value === 'function') for (const n of ['length', 'name', 'prototype', 'caller']) { const at = names.indexOf(n); if (at >= 0) names.splice(at, 1) }
   return `const m$ = __imported(${JSON.stringify(key)}); export default m$;` +
-    (names.length ? `const {${names.join(',')}} = m$; export {${names.join(',')}};` : '')
+    (names.length ? `const {${names.join(',')}} = __imported(${JSON.stringify(key)}, ${JSON.stringify(names)}); export {${names.join(',')}};` : '')
 }
 function moduleSource(name) {
   if (name.startsWith('node:')) return wrapper(name, BUILTINS[name.slice(5)]())
@@ -210,7 +282,7 @@ function moduleSource(name) {
   const kind = kindOf(name, source)
   if (kind === 'module') return source
   if (kind === 'json') return 'export default ' + JSON.stringify(JSON.parse(source))
-  return wrapper(name, makeRequire(name)(name))
+  return wrapper(name, loadFile(name, null))
 }
 
-Object.assign(exports, { makeRequire, resolveImport, moduleSource, resolveFile, loadFile, kindOf, asPath, builtinName, BUILTINS })
+Object.assign(exports, { Module, makeRequire, resolveImport, moduleSource, resolveFile, loadFile, kindOf, asPath, builtinName, BUILTINS })

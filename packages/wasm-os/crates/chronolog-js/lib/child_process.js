@@ -107,7 +107,7 @@ const execSync = (command, options = {}) => execFileSync('/pkg/sh', ['-c', comma
 
 function start(file, args, options, command) {
   const { EventEmitter } = load('events')
-  const child = new EventEmitter()
+  const child = new ChildProcess()
   const stdio = stdioOf(options, 'pipe')
   const written = []
   const stream = () => {
@@ -191,4 +191,14 @@ for (const fn of [exec, execFile]) {
     fn(...args, (error, stdout, stderr) => error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr }))
   })
 }
-Object.assign(exports, { spawnSync, execFileSync, execSync, spawn, exec, execFile })
+/** Runs a module in a node of its own. There is no channel between the two while they run. */
+function fork(file, args, options) {
+  ;[args, options] = normalize(args, options)
+  const child = spawn(options.execPath ?? 'node', [...(options.execArgv ?? []), file, ...args], { ...options, stdio: options.silent ? 'pipe' : options.stdio ?? 'inherit', env: { ...(options.env ?? process.env) } })
+  child.connected = false
+  child.send = (_message, ...rest) => { const done = rest.findLast(a => typeof a === 'function'), error = Object.assign(new Error('Channel closed: this sandbox runs a child to its end inside the spawn, so messages cannot pass'), { code: 'ERR_IPC_CHANNEL_CLOSED' }); process.nextTick(() => done ? done(error) : child.emit('error', error)); return false }
+  child.disconnect = () => {}
+  return child
+}
+class ChildProcess extends load('events').EventEmitter {}
+Object.assign(exports, { ChildProcess, fork, spawnSync, execFileSync, execSync, spawn, exec, execFile })

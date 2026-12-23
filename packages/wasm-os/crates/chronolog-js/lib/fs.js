@@ -228,11 +228,49 @@ const mkdtempSync = prefix => {
 }
 // Modes are the drive's: a change is accepted and does nothing.
 const chmodSync = file => { statSync(file) }
-const utimesSync = file => { statSync(file) }
+const seconds = time => time instanceof Date ? time.getTime() / 1000 : Number(time)
+function utimesSync(file, atime, mtime) {
+  statSync(file)
+  // A drive that keeps only its own times takes the call and leaves them
+  const rc = native.op(8, absolute(file), `${seconds(atime)} ${seconds(mtime)}`)
+  if (rc < 0 && ![28, 52, 58, 63, 76].includes(-rc)) throw failure(-rc, 'utime', toPath(file))
+}
+const byFd = (fn, name) => (fd, ...rest) => { const entry = open.get(fd); if (!entry) throw failure(8, name); return fn(entry.path, ...rest) }
+const nothing = file => { statSync(file) }
+const ofFd = fd => { if (!open.has(fd) && !(fd >= 0 && fd <= 2)) throw failure(8, 'fsync') }
+function linkSync(from, to) {
+  const rc = native.op(7, absolute(from), absolute(to))
+  // A drive without hard links gets a copy
+  if (rc < 0 && [52, 58, 63, 76].includes(-rc)) return copyFileSync(from, to, 1)
+  if (rc < 0) throw failure(-rc, 'link', toPath(from), toPath(to))
+}
+const statfsSync = (file, options) => { statSync(file); const n = options?.bigint ? BigInt : Number; return { type: n(0), bsize: n(4096), blocks: n(262144), bfree: n(131072), bavail: n(131072), files: n(0), ffree: n(0) } }
+const readvSync = (fd, buffers, position) => { let all = 0; for (const b of buffers) { const n = readSync(fd, b, 0, b.byteLength, position === undefined || position === null ? null : position + all); all += n; if (n < b.byteLength) break } return all }
+const writevSync = (fd, buffers, position) => { let all = 0; for (const b of buffers) all += writeSync(fd, b, 0, b.byteLength, position === undefined || position === null ? null : position + all); return all }
+class Dir {
+  constructor(at, options) { this.path = toPath(at); this._list = readdirSync(at, { ...options, withFileTypes: true }); this._closed = false }
+  _check() { if (this._closed) throw Object.assign(new Error('Directory handle was closed'), { code: 'ERR_DIR_CLOSED' }) }
+  readSync() { this._check(); return this._list.shift() ?? null }
+  read(done) { const entry = this.readSync(); if (typeof done === 'function') setImmediate(done, null, entry); else return Promise.resolve(entry) }
+  closeSync() { this._check(); this._closed = true }
+  close(done) { this.closeSync(); if (typeof done === 'function') setImmediate(done, null); else return Promise.resolve() }
+  async *entries() { try { for (let e; (e = this.readSync());) yield e } finally { if (!this._closed) this.closeSync() } }
+  [Symbol.asyncIterator]() { return this.entries() }
+}
+const opendirSync = (at, options) => new Dir(at, options)
+/** Nothing changes files while a program runs but the program itself: a watcher stays quiet. */
+class FSWatcher extends load('events').EventEmitter { close() { setImmediate(() => this.emit('close')) } ref() { return this } unref() { return this } start() {} stop() {} }
+const watch = (file, options, listener) => { statSync(file); const watcher = new FSWatcher(), fn = typeof options === 'function' ? options : listener; if (fn) watcher.on('change', fn); return watcher }
+const watchFile = (file, options, listener) => { const watcher = new FSWatcher(), fn = typeof options === 'function' ? options : listener; if (fn) watcher.on('change', fn); return watcher }
 
 function openSync(file, flags = 'r') {
   const at = absolute(file)
-  const text = typeof flags === 'number' ? 'r+' : flags
+  let text = flags ?? 'r'
+  if (typeof flags === 'number') {
+    const { O_CREAT, O_EXCL, O_TRUNC, O_APPEND } = constants
+    text = flags & O_APPEND ? 'a' : flags & O_TRUNC ? 'w' : flags & O_CREAT && !existsSync(file) ? 'w' : 'r+'
+    if (flags & O_EXCL && flags & O_CREAT) text = 'wx'
+  }
   if (text.startsWith('r')) statSync(file)
   else if (text.includes('x') && existsSync(file)) throw failure(20, 'open', toPath(file))
   else if (text.startsWith('w') || !existsSync(file)) writeFileSync(file, '')
@@ -250,11 +288,12 @@ function readSync(fd, buffer, offset = 0, length = buffer.byteLength - offset, p
   }
   const entry = open.get(fd)
   if (!entry) throw failure(8, 'read')
-  const all = new Uint8Array(native.read(entry.path))
-  const at = position ?? entry.position
-  const piece = all.subarray(at, at + length)
+  const at = position === null || position === undefined || position < 0 ? entry.position : Number(position)
+  const found = native.at(entry.path, at, length)
+  if (typeof found === 'number') throw failure(-found, 'read')
+  const piece = new Uint8Array(found)
   new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength).set(piece, offset)
-  if (position === null) entry.position += piece.length
+  if (position === null || position === undefined || position < 0) entry.position += piece.length
   return piece.length
 }
 function writeSync(fd, data, a, b, c) {
@@ -265,13 +304,9 @@ function writeSync(fd, data, a, b, c) {
   if (fd === 1 || fd === 2) { native.write(fd, bytes); return bytes.length }
   const entry = open.get(fd)
   if (!entry) throw failure(8, 'write')
-  const old = new Uint8Array(native.read(entry.path))
-  const at = entry.append ? old.length : position ?? entry.position
-  const next = new Uint8Array(Math.max(old.length, at + bytes.length))
-  next.set(old)
-  next.set(bytes, at)
-  const rc = native.write(entry.path, next, 0)
-  if (rc) throw failure(-rc, 'write')
+  const at = entry.append ? native.stat(entry.path, true)[1] : position ?? entry.position
+  const rc = native.at(entry.path, at, bytes)
+  if (rc < 0) throw failure(-rc, 'write')
   if (position === null) entry.position = at + bytes.length
   return bytes.length
 }
@@ -322,10 +357,14 @@ function createWriteStream(file, options) {
   return stream
 }
 
-const constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, COPYFILE_EXCL: 1 }
+const constants = { UV_FS_SYMLINK_DIR: 1, UV_FS_SYMLINK_JUNCTION: 2, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, UV_DIRENT_UNKNOWN: 0, UV_DIRENT_FILE: 1, UV_DIRENT_DIR: 2, UV_DIRENT_LINK: 3, UV_DIRENT_FIFO: 4, UV_DIRENT_SOCKET: 5, UV_DIRENT_CHAR: 6, UV_DIRENT_BLOCK: 7,
+  S_IFMT: 61440, S_IFREG: 32768, S_IFDIR: 16384, S_IFCHR: 8192, S_IFBLK: 24576, S_IFIFO: 4096, S_IFLNK: 40960, S_IFSOCK: 49152, O_CREAT: 64, O_EXCL: 128, UV_FS_O_FILEMAP: 0, O_NOCTTY: 256, O_TRUNC: 512, O_APPEND: 1024, O_DIRECTORY: 65536, O_NOATIME: 262144,
+  O_NOFOLLOW: 131072, O_SYNC: 1052672, O_DSYNC: 4096, O_DIRECT: 16384, O_NONBLOCK: 2048, S_IRWXU: 448, S_IRUSR: 256, S_IWUSR: 128, S_IXUSR: 64, S_IRWXG: 56, S_IRGRP: 32, S_IWGRP: 16, S_IXGRP: 8, S_IRWXO: 7, S_IROTH: 4, S_IWOTH: 2, S_IXOTH: 1,
+  F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, UV_FS_COPYFILE_EXCL: 1, COPYFILE_EXCL: 1, UV_FS_COPYFILE_FICLONE: 2, COPYFILE_FICLONE: 2, UV_FS_COPYFILE_FICLONE_FORCE: 4, COPYFILE_FICLONE_FORCE: 4 }
 const sync = { accessSync, appendFileSync, chmodSync, closeSync, copyFileSync, cpSync, existsSync, fstatSync, globSync, lstatSync, mkdirSync,
   mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync,
-  symlinkSync, truncateSync, unlinkSync, utimesSync, writeFileSync, writeSync }
+  symlinkSync, truncateSync, unlinkSync, utimesSync, writeFileSync, writeSync, linkSync, lutimesSync: file => { lstatSync(file) }, chownSync: nothing, lchownSync: file => { lstatSync(file) }, lchmodSync: file => { lstatSync(file) },
+  fchmodSync: ofFd, fchownSync: ofFd, fsyncSync: ofFd, fdatasyncSync: ofFd, futimesSync: byFd(utimesSync, 'futime'), ftruncateSync: byFd(truncateSync, 'ftruncate'), statfsSync, opendirSync, readvSync, writevSync }
 const promises = { constants }
 const callbacks = {}
 for (const [name, fn] of Object.entries(sync)) {
@@ -345,6 +384,16 @@ for (const [name, fn] of Object.entries(sync)) {
     setImmediate(() => error ? reject(error) : resolve(result))
   })
 }
+// These two also give the buffer
+for (const [name, fn] of [['read', readSync], ['write', writeSync]]) {
+  callbacks[name] = (fd, data, ...rest) => {
+    const done = rest.pop()
+    let n
+    try { n = fn(fd, data, ...rest) } catch (error) { return void setImmediate(done, error) }
+    setImmediate(done, null, n, data)
+  }
+  Object.defineProperty(callbacks[name], Symbol.for('nodejs.util.promisify.custom'), { value: async (fd, buffer, ...rest) => ({ [name === 'read' ? 'bytesRead' : 'bytesWritten']: fn(fd, buffer, ...rest), buffer }) })
+}
 callbacks.exists = (file, done) => setImmediate(done, existsSync(file))
 promises.open = async (file, flags) => {
   const fd = openSync(file, flags)
@@ -356,14 +405,30 @@ promises.open = async (file, flags) => {
     appendFile: async (data, options) => writeFileSync(fd, data, options),
     write: async (data, ...rest) => ({ bytesWritten: writeSync(fd, data, ...rest), buffer: data }),
     read: async (buffer, ...rest) => ({ bytesRead: readSync(fd, buffer, ...rest), buffer }),
-    stat: async () => fstatSync(fd),
+    stat: async () => fstatSync(fd), truncate: async length => sync.ftruncateSync(fd, length), sync: async () => {}, datasync: async () => {}, chmod: async () => {}, utimes: async (a, m) => sync.futimesSync(fd, a, m),
+    readv: async (buffers, position) => ({ bytesRead: readvSync(fd, buffers, position), buffers }), writev: async (buffers, position) => ({ bytesWritten: writevSync(fd, buffers, position), buffers }),
+    async *readLines() { yield* readFileSync(fd, 'utf8').replace(/\r?\n$/, '').split(/\r?\n/) }, createReadStream: options => exports.createReadStream(open.get(fd).path, options), createWriteStream: options => exports.createWriteStream(open.get(fd).path, options),
+    [Symbol.asyncDispose]: async () => closeSync(fd),
   }
 }
 promises.glob = (patterns, options) => {
   const found = globSync(patterns, options)
   return (async function* () { yield* found })()
 }
-Object.assign(exports, callbacks, sync, { promises, constants, createReadStream, createWriteStream, Stats, Dirent,
+// The classes of the two streams, which packages extend and test for
+function ReadStream(file, options) { return Object.setPrototypeOf(createReadStream(file, options), ReadStream.prototype) }
+function WriteStream(file, options) { return Object.setPrototypeOf(createWriteStream(file, options), WriteStream.prototype) }
+let linked = false
+const streams = Class => {
+  if (!linked) { linked = true; for (const [Own, Base] of [[ReadStream, load('stream').Readable], [WriteStream, load('stream').Writable]]) { Object.setPrototypeOf(Own.prototype, Base.prototype); Object.setPrototypeOf(Own, Base); Own.prototype.close = function (done) { if (done) this.once('close', done); this.end?.(); if (Own === ReadStream) this.destroy() } } }
+  return Class
+}
+for (const [name, Class] of [['ReadStream', ReadStream], ['WriteStream', WriteStream], ['FileReadStream', ReadStream], ['FileWriteStream', WriteStream]]) Object.defineProperty(exports, name, { configurable: true, enumerable: true, get: () => streams(Class), set(value) { Object.defineProperty(exports, name, { configurable: true, enumerable: true, writable: true, value }) } })
+promises.watch = () => ({ [Symbol.asyncIterator]() { return this }, next: () => new Promise(() => {}), return: async () => ({ done: true }) })
+callbacks.readv = (fd, buffers, position, done) => { if (typeof position === 'function') { done = position; position = null } let n; try { n = readvSync(fd, buffers, position) } catch (error) { return void setImmediate(done, error) } setImmediate(done, null, n, buffers) }
+callbacks.writev = (fd, buffers, position, done) => { if (typeof position === 'function') { done = position; position = null } let n; try { n = writevSync(fd, buffers, position) } catch (error) { return void setImmediate(done, error) } setImmediate(done, null, n, buffers) }
+Object.assign(exports, callbacks, sync, { promises, constants, createReadStream: (file, options) => { streams(); return ReadStream(file, options) }, createWriteStream: (file, options) => { streams(); return WriteStream(file, options) }, Stats, Dirent, Dir, watch, watchFile, unwatchFile() {}, F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
+  openAsBlob: async file => new (load('buffer').Blob)([readFileSync(file)]),
   chdir(dir) {
     const at = path.resolve(toPath(dir))
     if (!statSync(at).isDirectory()) throw failure(54, 'chdir', toPath(dir))

@@ -14,6 +14,12 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include "quickjs.h"
+#include "zlib.h"
+#include "hashes.h"
+
+/* The heap ends a little before the package's own limit (NODE_LIMITS in starter-packages.mjs): what is
+ * left is for the error that says so. */
+enum { HEAP_LIMIT = 232 * 1024 * 1024, HEAP_RESERVE = 8 * 1024 * 1024 };
 
 /* Direct Chronolog `chronolog_proc` Wasm host imports */
 __attribute__((import_module("chronolog_proc"), import_name("log_query")))
@@ -396,6 +402,97 @@ static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     return JS_NewArrayBuffer(ctx, data, len, 0, array_buffer_memory, NULL, false);
 }
 
+/* at(path, offset, length | bytes) -> what is there, or the bytes written | -errno */
+static JSValue js_at(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    int64_t offset = 0, want = 0;
+    JS_ToInt64(ctx, &offset, argv[1]);
+    int writing = !JS_IsNumber(argv[2]);
+    size_t len = 0;
+    uint8_t *data = NULL;
+    if (writing) data = bytes_of(ctx, argv[2], &len);
+    else { JS_ToInt64(ctx, &want, argv[2]); len = want > 0 ? (size_t)want : 0; }
+    const char *p = JS_ToCString(ctx, argv[0]);
+    if (!p) return JS_EXCEPTION;
+    int fd = open(p, writing ? O_WRONLY : O_RDONLY), failed = 0;
+    JS_FreeCString(ctx, p);
+    if (fd < 0) return JS_NewInt32(ctx, -errno);
+    struct stat st;
+    if (!writing && !fstat(fd, &st)) {
+        size_t there = st.st_size > offset ? (size_t)(st.st_size - offset) : 0;
+        if (len > there) len = there;
+    }
+    if (!writing && !(data = js_malloc(ctx, len ? len : 1))) { close(fd); return JS_EXCEPTION; }
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = writing ? pwrite(fd, data + done, len - done, offset + (off_t)done) : pread(fd, data + done, len - done, offset + (off_t)done);
+        if (n < 0) { if (errno == EINTR || errno == EAGAIN) continue; failed = errno; break; }
+        if (n == 0) break;
+        done += (size_t)n;
+    }
+    if (close(fd) && writing && !failed) failed = errno;
+    if (writing) return JS_NewInt64(ctx, failed ? -failed : (int64_t)done);
+    if (failed) { js_free(ctx, data); return JS_NewInt32(ctx, -failed); }
+    return JS_NewArrayBuffer(ctx, data, done, 0, array_buffer_memory, NULL, false);
+}
+
+/* digest(name, bytes, key), derive(name, password, salt, rounds, length), scrypt(password, salt, n, r, p, length) */
+static int hash_kind(JSContext *ctx, JSValueConst v) {
+    const char *name = JS_ToCString(ctx, v);
+    int kind = -1;
+    for (int i = 0; name && i < H_COUNT; i++) if (!strcmp(name, HASHES[i].name)) kind = i;
+    JS_FreeCString(ctx, name);
+    return kind;
+}
+static JSValue js_digest(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int kind = hash_kind(ctx, argv[0]);
+    if (kind < 0) return JS_NULL;
+    size_t len = 0, key_len = 0;
+    const uint8_t *data = bytes_of(ctx, argv[1], &len);
+    uint8_t out[64];
+    if (argc > 2 && !JS_IsUndefined(argv[2])) {
+        const uint8_t *key = bytes_of(ctx, argv[2], &key_len);
+        Hmac m;
+        hmac_start(&m, kind, key, key ? key_len : 0);
+        if (data) hash_add(&m.inner, data, len);
+        hmac_end(&m, out);
+    } else {
+        Hash h;
+        hash_start(&h, kind);
+        if (data) hash_add(&h, data, len);
+        hash_end(&h, out);
+    }
+    return JS_NewArrayBufferCopy(ctx, out, HASHES[kind].size);
+}
+static JSValue js_derive(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    int kind = hash_kind(ctx, argv[0]);
+    size_t password_len = 0, salt_len = 0;
+    const uint8_t *password = bytes_of(ctx, argv[1], &password_len), *salt = bytes_of(ctx, argv[2], &salt_len);
+    uint32_t rounds = 1, len = 0;
+    JS_ToUint32(ctx, &rounds, argv[3]);
+    JS_ToUint32(ctx, &len, argv[4]);
+    uint8_t *out = kind < 0 ? NULL : malloc(len ? len : 1);
+    if (!out) return JS_NULL;
+    pbkdf2(kind, password, password ? password_len : 0, salt, salt ? salt_len : 0, rounds, out, len);
+    JSValue result = JS_NewArrayBufferCopy(ctx, out, len);
+    free(out);
+    return result;
+}
+static JSValue js_scrypt(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    size_t password_len = 0, salt_len = 0;
+    const uint8_t *password = bytes_of(ctx, argv[0], &password_len), *salt = bytes_of(ctx, argv[1], &salt_len);
+    uint32_t o[4] = {0};
+    for (int i = 0; i < 4; i++) JS_ToUint32(ctx, &o[i], argv[i + 2]);
+    uint8_t *out = malloc(o[3] ? o[3] : 1);
+    if (!out || !scrypt(password, password ? password_len : 0, salt, salt ? salt_len : 0, o[0], o[1], o[2], out, o[3])) { free(out); return JS_ThrowOutOfMemory(ctx); }
+    JSValue result = JS_NewArrayBufferCopy(ctx, out, o[3]);
+    free(out);
+    return result;
+}
+
 /* write(fd | path, bytes | string, open flags) -> 0 | -errno */
 static JSValue js_write(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
@@ -458,7 +555,7 @@ static JSValue js_op(JSContext *ctx, JSValueConst this_val, int argc, JSValueCon
     if (!a) return JS_EXCEPTION;
     const char *b = argc > 2 && !JS_IsUndefined(argv[2]) ? JS_ToCString(ctx, argv[2]) : NULL;
     int rc = -1;
-    char link[4096];
+    char target[4096];
     JSValue out = JS_UNDEFINED;
     errno = EINVAL;
     switch (kind) {
@@ -467,9 +564,18 @@ static JSValue js_op(JSContext *ctx, JSValueConst this_val, int argc, JSValueCon
     case 2: rc = unlink(a); break;
     case 3: if (b) rc = rename(a, b); break;
     case 4: if (b) rc = symlink(a, b); break;
+    case 7: if (b) rc = link(a, b); break;
+    case 8: {
+        double at = 0, mt = 0;
+        if (!b || sscanf(b, "%lf %lf", &at, &mt) != 2) break;
+        struct timespec times[2];
+        for (int i = 0; i < 2; i++) { double s = i ? mt : at; times[i].tv_sec = (time_t)s; times[i].tv_nsec = (long)((s - (double)times[i].tv_sec) * 1e9); }
+        rc = utimensat(AT_FDCWD, a, times, 0);
+        break;
+    }
     case 5: {
-        ssize_t n = readlink(a, link, sizeof link);
-        if (n >= 0) { rc = 0; out = JS_NewStringLen(ctx, link, (size_t)n); }
+        ssize_t n = readlink(a, target, sizeof target);
+        if (n >= 0) { rc = 0; out = JS_NewStringLen(ctx, target, (size_t)n); }
         break;
     }
     case 6: rc = truncate(a, b ? strtol(b, NULL, 10) : 0); break;
@@ -600,12 +706,162 @@ static JSValue js_compile(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     return out;
 }
 
+/* context(...) -> the async context; with a value, that becomes it. */
+JSValue JS_SwapAsyncContext(JSValue next);
+static JSValue js_async_context(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    if (argc) return JS_SwapAsyncContext(JS_DupValue(ctx, argv[0]));
+    JSValue now = JS_SwapAsyncContext(JS_UNDEFINED);
+    JS_SwapAsyncContext(now);
+    return JS_DupValue(ctx, now);
+}
+
+/* realm() -> the global object of a new set of built-ins, and evalIn(realm, source, filename) in it. */
+static JSContext **realms;
+static uint32_t realm_count;
+static JSValue js_realm(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    JSContext **grown = realloc(realms, (realm_count + 1) * sizeof *realms);
+    JSContext *made = grown ? JS_NewContext(JS_GetRuntime(ctx)) : NULL;
+    if (grown) realms = grown;
+    if (!made) return JS_ThrowOutOfMemory(ctx);
+    realms[realm_count] = made;
+    JSValue out = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, out, 0, JS_NewInt32(ctx, (int)realm_count++));
+    JS_SetPropertyUint32(ctx, out, 1, JS_GetGlobalObject(made));
+    return out;
+}
+static JSValue js_eval_in(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    uint32_t at = 0;
+    JS_ToUint32(ctx, &at, argv[0]);
+    if (at >= realm_count) return JS_ThrowRangeError(ctx, "no such context");
+    size_t len = 0;
+    const char *src = JS_ToCStringLen(ctx, &len, argv[1]);
+    const char *name = JS_ToCString(ctx, argv[2]);
+    JSValue out = src && name ? JS_Eval(realms[at], src, len, name, JS_EVAL_TYPE_GLOBAL) : JS_EXCEPTION;
+    if (src) JS_FreeCString(ctx, src);
+    if (name) JS_FreeCString(ctx, name);
+    return out;
+}
+
+/* zlib: open(kind, level, windowBits, memLevel, strategy, dictionary) -> a stream's number, run(stream,
+ * bytes, flush) -> [output, status, bytes taken], reset(stream), close(stream). kind 0 packs, 1 unpacks. */
+typedef struct { z_stream z; int kind; uint8_t *dictionary; size_t dictionary_len; } Flate;
+static Flate **flates;
+static uint32_t flate_count;
+static Flate *flate_of(JSContext *ctx, JSValueConst v) {
+    uint32_t at = 0;
+    JS_ToUint32(ctx, &at, v);
+    return at < flate_count ? flates[at] : NULL;
+}
+static JSValue js_flate_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    int o[5] = {0};
+    for (int i = 0; i < 5; i++) JS_ToInt32(ctx, &o[i], argv[i]);
+    size_t len = 0;
+    const uint8_t *dictionary = JS_IsUndefined(argv[5]) ? NULL : bytes_of(ctx, argv[5], &len);
+    Flate *f = calloc(1, sizeof *f);
+    uint32_t at = 0;
+    while (at < flate_count && flates[at]) at++;
+    if (f && at == flate_count) {
+        Flate **grown = realloc(flates, (flate_count + 1) * sizeof *flates);
+        if (grown) { flates = grown; flate_count++; } else { free(f); f = NULL; }
+    }
+    if (!f) return JS_ThrowOutOfMemory(ctx);
+    flates[at] = f;
+    f->kind = o[0];
+    int rc = f->kind ? inflateInit2(&f->z, o[2]) : deflateInit2(&f->z, o[1], Z_DEFLATED, o[2], o[3], o[4]);
+    if (rc == Z_OK && dictionary && len) {
+        if (!f->kind) rc = deflateSetDictionary(&f->z, dictionary, len);
+        else if (o[2] < 0) rc = inflateSetDictionary(&f->z, dictionary, len);
+        else if ((f->dictionary = malloc(len))) { memcpy(f->dictionary, dictionary, len); f->dictionary_len = len; }
+    }
+    if (rc != Z_OK) { free(f); flates[at] = NULL; return JS_NewInt32(ctx, rc); }
+    return JS_NewInt32(ctx, (int)at);
+}
+static JSValue js_flate_run(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    Flate *f = flate_of(ctx, argv[0]);
+    if (!f) return JS_ThrowTypeError(ctx, "zlib binding closed");
+    size_t len = 0, size = 0, used = 0;
+    const uint8_t *in = bytes_of(ctx, argv[1], &len);
+    int flush = 0, rc = Z_OK;
+    JS_ToInt32(ctx, &flush, argv[2]);
+    f->z.next_in = (Bytef *)in;
+    f->z.avail_in = in ? len : 0;
+    uint8_t *out = NULL;
+    do {
+        if (size - used < 1024) {
+            size_t next = size ? size * 2 : len * (f->kind ? 3 : 1) / 2 + 4096;
+            uint8_t *grown = next > HEAP_LIMIT ? NULL : realloc(out, next);
+            if (!grown) { free(out); return JS_ThrowOutOfMemory(ctx); }
+            out = grown; size = next;
+        }
+        f->z.next_out = out + used;
+        f->z.avail_out = size - used;
+        rc = f->kind ? inflate(&f->z, flush) : deflate(&f->z, flush);
+        used = size - f->z.avail_out;
+        if (rc == Z_NEED_DICT && f->dictionary) {
+            rc = inflateSetDictionary(&f->z, f->dictionary, f->dictionary_len);
+            if (rc == Z_OK) continue;
+        }
+        // Z_BUF_ERROR: nothing more to do with what there is
+    } while (rc == Z_OK && (f->z.avail_in || !f->z.avail_out));
+    JSValue result = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, result, 0, JS_NewArrayBufferCopy(ctx, out, used));
+    free(out);
+    JS_SetPropertyUint32(ctx, result, 1, JS_NewInt32(ctx, rc));
+    JS_SetPropertyUint32(ctx, result, 2, JS_NewInt32(ctx, (int)(len - f->z.avail_in)));
+    JS_SetPropertyUint32(ctx, result, 3, f->z.msg ? JS_NewString(ctx, f->z.msg) : JS_NULL);
+    return result;
+}
+static JSValue js_flate_reset(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    Flate *f = flate_of(ctx, argv[0]);
+    if (f) { if (f->kind) inflateReset(&f->z); else deflateReset(&f->z); }
+    return JS_UNDEFINED;
+}
+static JSValue js_flate_close(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    uint32_t at = 0;
+    JS_ToUint32(ctx, &at, argv[0]);
+    Flate *f = flate_of(ctx, argv[0]);
+    if (!f) return JS_UNDEFINED;
+    if (f->kind) inflateEnd(&f->z); else deflateEnd(&f->z);
+    free(f->dictionary);
+    free(f);
+    flates[at] = NULL;
+    return JS_UNDEFINED;
+}
+static JSValue js_crc32(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    size_t len = 0;
+    uint32_t seed = 0;
+    const uint8_t *data = bytes_of(ctx, argv[0], &len);
+    JS_ToUint32(ctx, &seed, argv[1]);
+    return JS_NewUint32(ctx, data ? (uint32_t)crc32(seed, data, len) : seed);
+}
+
 static int compiles(JSContext *ctx, const char *src, size_t len, int type) {
     JSValue val = JS_Eval(ctx, src, len, "<detect>", type | JS_EVAL_FLAG_COMPILE_ONLY);
     int ok = !JS_IsException(val);
     if (!ok) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, val);
     return ok;
+}
+
+/* checkScript(source, filename): throws what is wrong with a script, without running it. */
+static JSValue js_check_script(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    size_t len = 0;
+    const char *src = JS_ToCStringLen(ctx, &len, argv[0]), *name = JS_ToCString(ctx, argv[1]);
+    JSValue out = src && name ? JS_Eval(ctx, src, len, name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY) : JS_EXCEPTION;
+    if (src) JS_FreeCString(ctx, src);
+    if (name) JS_FreeCString(ctx, name);
+    if (JS_IsException(out)) return out;
+    JS_FreeValue(ctx, out);
+    return JS_UNDEFINED;
 }
 
 /* isModule(source): as Node detects it, what does not parse as a script and does as a module. */
@@ -809,6 +1065,9 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
         {"spawn", js_spawn, 5}, {"sleep", js_sleep, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
         {"sha256", js_sha256_bytes, 1}, {"promise", js_promise_state, 1}, {"lib", js_lib, 1},
         {"compile", js_compile, 2}, {"isModule", js_is_module, 1}, {"requireEsm", js_require_esm, 1}, {"runModule", js_run_module, 2}, {"exit", js_process_exit, 1},
+        {"checkScript", js_check_script, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},
+        {"context", js_async_context, 0}, {"realm", js_realm, 0}, {"evalIn", js_eval_in, 3},
+        {"flateOpen", js_flate_open, 6}, {"flateRun", js_flate_run, 3}, {"flateReset", js_flate_reset, 1}, {"flateClose", js_flate_close, 1}, {"crc32", js_crc32, 2},
     };
     for (size_t i = 0; i < sizeof natives / sizeof *natives; i++)
         JS_SetPropertyStr(ctx, host, natives[i].name, JS_NewCFunction(ctx, natives[i].fn, natives[i].name, natives[i].length));
@@ -829,9 +1088,6 @@ static void rejected(JSContext *ctx, JSValueConst promise, JSValueConst reason, 
 }
 
 /* What the pending exception is goes to the program's uncaughtException handlers, or ends it. */
-/* The heap ends a little before the package's own limit (NODE_LIMITS in starter-packages.mjs): what is
- * left is for the error that says so. */
-enum { HEAP_LIMIT = 232 * 1024 * 1024, HEAP_RESERVE = 8 * 1024 * 1024 };
 static bool out_of_memory;
 
 static void uncaught(JSContext *ctx) {

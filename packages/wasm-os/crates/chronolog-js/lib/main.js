@@ -11,11 +11,13 @@ function later(name, get) {
   Object.defineProperty(globalThis, name, { configurable: true, get: () => { const value = get(); keep(value); return value }, set: keep })
 }
 function globals(name) {
-  const module = { id: name, exports: {}, filename: name, loaded: false, paths: [] }
+  const module = new (load('modules').Module)(name)
+  Object.assign(module, { filename: process.cwd() + '/' + name, paths: load('modules').Module._nodeModulePaths(process.cwd()) })
   Object.assign(globalThis, { module, exports: module.exports, __filename: name, __dirname: '.' })
   later('require', () => load('modules').makeRequire(process.cwd() + '/' + name, module))
   // As in Node's REPL and -e, the built-in modules are there by their names.
-  for (const builtin of ['assert', 'child_process', 'events', 'http', 'os', 'url', 'util', 'querystring', 'readline', 'fs', 'path']) {
+  for (const builtin of ['assert', 'async_hooks', 'buffer', 'child_process', 'diagnostics_channel', 'dns', 'events', 'http', 'https', 'net', 'os', 'perf_hooks', 'punycode', 'stream', 'string_decoder', 'tty', 'url', 'util', 'v8', 'vm', 'worker_threads', 'zlib',
+    'querystring', 'readline', 'fs', 'path']) {
     later(builtin, () => load('modules').BUILTINS[builtin]())
   }
 }
