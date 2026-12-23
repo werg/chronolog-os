@@ -2,12 +2,18 @@
 
 mod ignore;
 
-use ignore::{glob_to_regex, walk_root, WalkOptions};
+use ignore::{glob_to_regex, resolve_path, walk, WalkOptions};
 use regex::{Regex, RegexBuilder};
 use serde_json::json;
 use std::env;
+use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+
+fn invalid(flag: &str, value: &str) -> ! {
+    eprintln!("fd: invalid value '{value}' for '{flag}'");
+    std::process::exit(2);
+}
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -18,8 +24,7 @@ fn main() {
     let mut json_mode = false;
     let mut ignore_case: Option<bool> = None;
     let mut max_depth: Option<usize> = None;
-    let mut want_file = false;
-    let mut want_dir = false;
+    let (mut want_file, mut want_dir, mut want_link, mut want_empty) = (false, false, false, false);
     let mut extensions: Vec<String> = Vec::new();
     let mut excludes: Vec<Regex> = Vec::new();
     let mut pattern: Option<String> = None;
@@ -49,7 +54,8 @@ fn main() {
                 "-s" | "--case-sensitive" => ignore_case = Some(false),
                 "-d" | "--max-depth" if i + 1 < args.len() => {
                     i += 1;
-                    max_depth = args[i].parse::<usize>().ok();
+                    let Ok(depth) = args[i].parse::<usize>() else { invalid(a, &args[i]) };
+                    max_depth = Some(depth);
                 }
                 "-e" | "--extension" if i + 1 < args.len() => {
                     i += 1;
@@ -60,18 +66,19 @@ fn main() {
                     match args[i].as_str() {
                         "f" | "file" => want_file = true,
                         "d" | "directory" | "dir" => want_dir = true,
-                        _ => {}
+                        "l" | "symlink" => want_link = true,
+                        "e" | "empty" => want_empty = true,
+                        other => invalid(a, other),
                     }
                 }
                 "-E" | "--exclude" if i + 1 < args.len() => {
                     i += 1;
                     let pat = args[i].as_str();
-                    if let Some(re) = glob_to_regex(pat, pat.starts_with('/')) {
-                        excludes.push(re);
-                    }
+                    let Some(re) = glob_to_regex(pat, pat.starts_with('/')) else { invalid(a, pat) };
+                    excludes.push(re);
                 }
                 other => {
-                    eprintln!("fd: unknown flag {other}");
+                    eprintln!("fd: unexpected argument '{other}' found");
                     std::process::exit(2);
                 }
             }
@@ -111,14 +118,41 @@ fn main() {
         hidden,
         no_ignore,
         max_depth,
+        globs: Vec::new(),
+        types: Vec::new(),
     };
     let mut stdout = io::stdout().lock();
     let mut json_entries = Vec::new();
 
+    let cwd = env::var("PWD").unwrap_or_else(|_| "/mnt".to_string());
+    let mut searched = false;
     for root in &roots {
-        for ent in walk_root(root, &walk_opts) {
-            if (want_file || want_dir) && ((ent.is_dir && !want_dir) || (!ent.is_dir && !want_file)) {
-                continue;
+        let abs = resolve_path(&cwd, root);
+        // As fd says it of a path it cannot search; a file that is named is still listed
+        if root.is_empty() || fs::metadata(&abs).is_err() {
+            eprintln!("[fd error]: Search path \"{root}\" is not a directory.");
+            continue;
+        }
+        searched = true;
+        for ent in walk(&abs, root, &cwd, &walk_opts) {
+            // A link is of its own kind, whatever it points to
+            let link = (want_file || want_dir || want_link || want_empty)
+                && fs::symlink_metadata(&ent.abs_path).is_ok_and(|m| m.is_symlink());
+            if want_file || want_dir || want_link {
+                let wanted = if link { want_link } else if ent.is_dir { want_dir } else { want_file };
+                if !wanted {
+                    continue;
+                }
+            }
+            if want_empty {
+                let empty = if ent.is_dir {
+                    fs::read_dir(&ent.abs_path).is_ok_and(|mut entries| entries.next().is_none())
+                } else {
+                    fs::metadata(&ent.abs_path).is_ok_and(|m| m.len() == 0)
+                };
+                if link || !empty {
+                    continue;
+                }
             }
             if excludes.iter().any(|re| re.is_match(&ent.rel_path)) {
                 continue;
@@ -155,9 +189,16 @@ fn main() {
                     "type": if ent.is_dir { "dir" } else { "file" }
                 }));
             } else {
-                let _ = writeln!(stdout, "{}", ent.display_path);
+                // fd ends a folder's path with a slash
+                let slash = if ent.is_dir && fs::symlink_metadata(&ent.abs_path).is_ok_and(|m| m.is_dir()) { "/" } else { "" };
+                let _ = writeln!(stdout, "{}{slash}", ent.display_path);
             }
         }
+    }
+
+    if !searched {
+        eprintln!("[fd error]: No valid search paths given.");
+        std::process::exit(1);
     }
 
     if json_mode {

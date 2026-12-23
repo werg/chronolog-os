@@ -15,9 +15,15 @@ mod coreutils;
 mod format;
 mod git;
 mod glob;
+/// The search programs' walk, so that the built-in `rg` leaves out what they do.
+#[path = "../../chronolog-search/src/ignore.rs"]
+mod ignore;
 mod jq;
 mod patch;
 mod pkg;
+/// `rg` itself, the same as in `rg.wasm`.
+#[path = "../../chronolog-search/src/search.rs"]
+mod search;
 mod sed;
 mod shell;
 mod support;

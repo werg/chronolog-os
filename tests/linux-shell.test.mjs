@@ -49,7 +49,7 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
     ' a\npath\\item\n')
   assert.equal(await run('cat <(echo first) <(echo second); test ! -f /tmp/.chronolog-input-0'), 'first\nsecond\n')
   assert.match(await run('diff -u <(echo old) <(echo new)', '', 1), /@@ .*@@\n-old\n\+new\n/u)
-  assert.match(await run('echo new > new; diff -u - new', 'old\n', 1), /--- -\n\+\+\+ new\n/u)
+  assert.match(await run('echo new > new; diff -u - new', 'old\n', 1), /--- -\t.*\n\+\+\+ new\t.*\n/u)
   assert.equal(await run('diff -u - new', 'new\n'), '')
 
   const url = 'https://api.example.org/resource'
@@ -119,7 +119,7 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   await run('zstd -t', 'bad data', 1)
   await run('mkdir -p tree/a && echo a > tree/a/first && echo b > tree/second')
   await run('tar -czf archive.tgz tree && tar -czf copy.tgz tree && cmp archive.tgz copy.tgz')
-  assert.equal(await run('tar tf archive.tgz'), 'tree\ntree/a\ntree/a/first\ntree/second\n')
+  assert.equal(await run('tar tf archive.tgz'), 'tree/\ntree/a/\ntree/a/first\ntree/second\n')
   assert.equal(await run('tar -xOf archive.tgz tree/second'), 'b\n')
   await run('tar -xf archive.tgz -C out --strip-components=1')
   assert.equal(await run('cat out/a/first out/second'), 'a\nb\n')
