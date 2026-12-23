@@ -81,13 +81,17 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   assert.equal((await run('exec')).exitCode, 9)
 })
 
-test('modes, umask and file times are kept', async () => {
+test('modes and times are kept by a runtime that has them, and refused before the start by one that has not', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef(await cas.put(artifact('modes-test.wasm'), [], 'public'))
   const run = async (/** @type {object} */ profile) => {
     const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000, ...profile }
     const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {}, inputs: { args: ['modes-test'], cwd: '/tmp' } })
     return /** @type {import('./helpers.mjs').WasiRunOutput} */ (output)
+  }
+  if (!('WASI_PROC_V3_PROCESSES_V1' in kernel)) {
+    assert.equal((await run({})).rejected, 'wasi:module_rejected')
+    return
   }
   const output = await run({ processes: kernel.WASI_PROC_V3_PROCESSES_V1 })
   assert.equal(output.stdout, [
