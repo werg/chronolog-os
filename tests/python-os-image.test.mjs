@@ -323,7 +323,7 @@ test('the committed Python image matches its index, and the OS preinstalls it wi
 }, async () => {
   const index = JSON.parse(readFileSync(committed, 'utf8'))
   for (const [path, bytes] of Object.entries(PYTHON_DRIVERS)) {
-    assert.equal(index.python.files['lib/' + path], sha256(bytes), 'stale Python driver: ' + path)
+    assert.equal(index.python.files['lib/' + path], sha256(bytes), 'stale Python driver (node scripts/build-python-image.mjs --drivers): ' + path)
   }
   for (const { dir, files } of [index.python, ...index.libraries]) {
     for (const [path, digest] of Object.entries(files)) assert.equal(sha256(readFileSync(join(PREINSTALLED_DIR, 'artifacts', dir, path))), digest, `${dir}/${path}`)
