@@ -22,7 +22,7 @@ import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
-import { imagePythonPackages, openJobOs, osDevConfig, pythonImageMissing } from './job-helpers.mjs'
+import { imagePythonPackages, openJobOs, osDevConfig } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 // --- Fixture wheels: stored zip files with a RECORD, as a build backend writes them. ---
@@ -63,8 +63,8 @@ function wheel(name, version, tag) {
 const WASI_TAG = 'cp313-cp313-wasi_0_0_0_wasm32'
 const [tinyName, tinyWheel] = wheel('tinyhello', '1.0', 'py3-none-any')
 
-// --- The image's Python: the committed image (python.json), which ships pip. ---
-const gate = { timeout: 900_000, skip: pythonImageMissing }
+// --- The image's Python: python.json, which ships pip. ---
+const gate = { timeout: 900_000 }
 const imagePackages = cas => imagePythonPackages(cas)
 
 /** One run of the image's python3 with `packages` mounted; the drive writes are its commands. */
@@ -132,10 +132,7 @@ for name in ['binonly', 'srconly']:
 
 // --- Through the device: a stand-in PyPI behind the owner's egress gateway. ---
 const program = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
-const deviceGate = {
-  timeout: 1_800_000,
-  skip: gate.skip || (!existsSync(program + '.wasm') && 'build the job programs: node scripts/build-job-programs.mjs'),
-}
+const deviceGate = { timeout: 1_800_000 }
 const WHEEL_URL = `https://files.pythonhosted.org/packages/fixture/${tinyName}`
 const INDEX_URL = 'https://pypi.org/simple/tinyhello/'
 function pypi() {

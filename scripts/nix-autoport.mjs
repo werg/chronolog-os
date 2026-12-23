@@ -212,6 +212,7 @@ async function preinstall(jobsCount = 1) {
   const index = preinstalledIndex(dir, { bytes: total, packages, skipped })
   writeFileSync(indexPath, json(index))
   process.stdout.write(json({ packages: packages.map(p => p.attr), skipped }))
+  log('next: node scripts/build-job-programs.mjs --changed, then node scripts/pack-os-image.mjs')
 }
 
 if (resolve(process.argv[1] ?? '') === resolve(import.meta.filename)) await main(process.argv.slice(2))

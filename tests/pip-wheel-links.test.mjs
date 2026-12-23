@@ -11,10 +11,12 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { ownedTempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
 const SOURCE = readFileSync(new URL('../packages/wasm-os/src/chronolog_pip.py', import.meta.url), 'utf8')
+requireImageFiles()
 const PIP_LIB = new URL('../packages/nix-autoport/artifacts/python-libs/pip/lib', import.meta.url).pathname
 
 // A wheelhouse with one wheel and its files unpacked beside it, a stand-in chronolog module, and

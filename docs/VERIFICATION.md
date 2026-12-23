@@ -8,9 +8,14 @@ Use Node 24, npm and Git. The wheelhouse test needs CPython 3.13 with `packaging
 
 ```sh
 npm ci --ignore-scripts
-if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.mjs; fi
+node scripts/fetch-os-image.mjs
+node scripts/fetch-clang-image.mjs
 npm test
 ```
+
+The OS image's files are not in Git. `packages/nix-autoport/image-files.json` lists each one with its SHA-256 and names the archive that `fetch-os-image.mjs` downloads, checks and keeps in `~/.cache/chronolog-os/os-image`, so another worktree on the same machine fetches nothing. A test that needs the image fails with `OS_IMAGE_NOT_FETCHED` and this command when the files are not there.
+
+To change the image, build it (`scripts/nix-autoport.mjs preinstall`, `scripts/build-python-image.mjs`, `scripts/build-job-programs.mjs --changed`), then run `node scripts/pack-os-image.mjs`. It writes the archive and `image-files.json`, and prints the command that publishes the archive. The publisher uploads it before the index is pushed. A file that `preinstalled.json`, `jobs.json`, `python.json` or `tool-builds.json` names and `image-files.json` lacks is an error in the fetch, in `npm test` and in `tests/os-image-fetch.test.mjs`. A fetch never replaces files you built yourself unless you pass `--force`.
 
 When the release includes a compiler index, the package check requires every file it names. The fetch checks the archive digest and each indexed file. To verify a local build independently, use `node scripts/build-clang-image.mjs --from "$CLANG_TREE" --check` with the result of `nix build --no-link --print-out-paths .#autoport.clang.tree`.
 

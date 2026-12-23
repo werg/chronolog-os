@@ -302,7 +302,7 @@ printf 'all: bad\n\t@echo not reached;\nbad: ; @echo $(patsubst %%.c,%%.o,a.c b.
     { does: 'reformats a quoted paragraph', stdout: '> the quick brown\n> fox jumps over the\n> lazy dog and runs\na b c  d e f\ng h i j k l\n',
       sh: sh`printf '> the quick brown fox jumps\n> over the lazy dog and\n> runs\n' | /bin/par 20q; printf 'a b c d e f g h i j k l\n' | /bin/par 12j` },
   ],
-  patch: [
+  gnupatch: [
     { does: 'applies a diff, reverses it and refuses one that does not match', stdout: 'patching file f\na\nB\nc\nrc=1\npatching file f\na\nb\nc\n',
       sh: sh`printf 'a\nb\nc\n' > f; printf '%s\n' '--- f' '+++ f' '@@ -1,3 +1,3 @@' ' a' '-b' '+B' ' c' > p; /bin/patch < p; cat f; /bin/patch -N --dry-run < p > /dev/null; echo rc=$?; /bin/patch -R < p; cat f` },
   ],

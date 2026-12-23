@@ -30,6 +30,16 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### After 0.10.1
+
+- `rg` and `fd` follow symbolic links only with `-L`, search what a `!` rule takes back although it
+  is hidden, and take the options agents write (`--vimgrep`, `-p`, `-M`, `--trim`, `--stats`, `-0`,
+  `--sortr path`, `--no-ignore-vcs`, `fd -HI`, `-u`, `-a`). `rg --json` has `begin`, `end`,
+  `summary` and `absolute_offset`.
+- `ln` without `-s` says on standard error that it made a copy.
+- The shell does less work for each command.
+- Programs start the shell's commands by name, as `subprocess.run(['ls'])` does.
+
 ### wasm-os 0.10.1 and wasm-os-tools 0.7.1
 
 `npm install` and `npx` work again. In `@chronolog/wasm-os-tools` 0.6.2 and 0.7.0 every `npm
