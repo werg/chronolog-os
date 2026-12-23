@@ -7,15 +7,26 @@ import test, { after, before } from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { seedStandardModules } from '@chronolog/materializer'
 import { MemoryBytesStore } from '@chronolog/records'
-import { nixPackages } from '../packages/nix-eval/index.mjs'
-import { bindOsServices, claimOsAccount, createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { nixCataloguePackage } from '../packages/nix-eval/index.mjs'
+import { putNixCatalogueMount } from '../packages/wasm-os/src/nix-catalogue.mjs'
+import { loadNixCatalogue } from '../packages/wasm-os/src/nix-catalogue-node.mjs'
+import { ownArchive } from '../packages/wasm-os/src/nix/catalogue.mjs'
+import { bindOsServices, claimOsAccount, createOs, preinstalledPackages, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { runApproved } from '../packages/wasm-os/src/root-run.mjs'
 
 /** @type {LogApplicationSession} */
 let app
 /** @type {LogApplicationSession} */
 let peer
+/** @type {import('../packages/wasm-os/src/nix-catalogue.mjs').CataloguePackage} the catalogue's entry */
+let nix
+/** @type {{ stdout: string }} */
+let added
+/** @type {unknown} */
+let approved
+const asked = async () => /** @type {{ id: string, argv: string[] }[]} */ (await app.query('sudo', { query: 'recent', arguments: {} }))
 
 before(async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -29,10 +40,18 @@ before(async () => {
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  await createOs(app, { name: 'dev', sudoTopic: 'sudo' })
+  // The catalogue with the nix built here, whose release may not be published yet.
+  const { catalogue } = await loadNixCatalogue()
+  const { pkg, release } = await nixCataloguePackage(app.cas)
+  nix = (await ownArchive(app.cas, pkg, release)).pkg
+  const listed = { ...catalogue, packages: [...catalogue.packages.filter(p => p.attr !== 'nix'), nix] }
+  const image = await preinstalledPackages(app.cas)
+  await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { ...image, catalogue: await putNixCatalogueMount(app.cas, listed, { image }) } })
   await bindOsServices(app, { name: 'dev', mail: null })
   await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
-  for (const [pkgName, ref] of Object.entries(await nixPackages(app.cas))) await installOsPackage(app, { name: 'dev', pkgName, ref })
+  added = await run('pkg add nix')
+  const [{ id }] = await asked()
+  approved = await runApproved(app, { id })
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: member.publicKeyHex, role: 'writer' })
   peer = await open(member)
   await peer.sync()
@@ -50,6 +69,17 @@ async function run(cmd, { exit = 0, on = app } = {}) {
   assert.equal(result.exitCode, exit, `${cmd}: ${result.stderr}`)
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
+
+test('`pkg add nix` asks for the evaluator and nixpkgs, and the approved run installs both', async () => {
+  assert.match(added.stdout, /nix/u)
+  assert.deepEqual(approved, { outcome: 'accepted', code: null })
+  const [{ argv }] = await asked()
+  assert.deepEqual(argv, ['chronolog', 'pkg', 'install', ...nix.commands.toSorted((a, b) => a.name < b.name ? -1 : 1).map(c => `${c.name}=${c.ref}`)])
+  assert.match((await run('nix --version')).stdout, /2\.35\.3/u)
+  assert.match((await run('cat /pkg/nix/lib/NOTICE /pkg/nix/lib/COPYING')).stdout, /releases\/download\/nix-eval-.*GNU LESSER GENERAL PUBLIC LICENSE/su)
+  assert.match((await run('pkg add nix')).stdout, /already installed/u)
+  assert.match((await run('nixpkgs', { exit: 2 })).stderr, /the source tree nix reads, not a command/u)
+})
 
 test('an expression has its value; one with an error says where', async () => {
   assert.equal((await run("nix eval --json --expr 'builtins.map (x: x * x) [ 1 2 3 ]'")).stdout.trim(), '[1,4,9]')
@@ -116,8 +146,9 @@ END`)
 test('a converted package runs through nix, with its arguments, streams and exit status', async () => {
   const { stdout } = await run('figlet hi')
   assert.equal((await run('nix run nixpkgs#figlet -- hi')).stdout, stdout)
-  assert.equal((await run("printf 'b\\na\\n' | nix shell nixpkgs#gnused nixpkgs#gawk --command sed s/a/c/")).stdout, 'b\nc\n')
+  assert.equal((await run("printf 'b\\na\\n' | nix shell nixpkgs#gnused nixpkgs#figlet --command sed s/a/c/")).stdout, 'b\nc\n')
   assert.equal((await run("nix shell nixpkgs#figlet -c sh -c 'exit 3'", { exit: 3 })).stderr, '')
+  assert.match((await run('nix shell nixpkgs#gawk -c awk 1', { exit: 1 })).stderr, /awk of gawk uses Wasm exceptions/u)
   assert.match((await run('nix run nixpkgs#hello -- --version')).stdout, /^hello \(GNU Hello\) 2\.12\.3/u)
 })
 
@@ -131,16 +162,16 @@ test('a package is known by its derivation: another build of it is not run in it
 })
 
 test('a converted package that is not here is asked for as `pkg add` asks', async () => {
-  const asked = async () => /** @type {{ argv: string[] }[]} */ (await app.query('sudo', { query: 'recent', arguments: {} })).map(request => request.argv)
+  const before = (await asked()).length
   const { stdout, stderr } = await run('echo text | nix run nixpkgs#par -- 20', { exit: 1 })
   assert.equal(stdout, '', 'what is said about it is not taken for its output')
   assert.match(stderr, /par 1\.53\.0 is not installed yet, so nothing ran/u)
-  const [argv] = await asked()
+  const [{ argv }] = await asked()
   assert.deepEqual(argv.slice(0, 3), ['chronolog', 'pkg', 'install'])
   assert.match(argv[3], /^par=cas:sha256-/u)
   await run('nix profile install nixpkgs#par')
   await run('pkg add par')
-  assert.deepEqual(await asked(), [argv, argv, argv])
+  assert.deepEqual((await asked()).slice(0, 3).map(request => request.argv), [argv, argv, argv])
   await run('nix profile install nixpkgs#vim', { exit: 1 })
-  assert.equal((await asked()).length, 3, 'nothing is asked for what there is none of')
+  assert.equal((await asked()).length, before + 3, 'nothing is asked for what there is none of')
 })

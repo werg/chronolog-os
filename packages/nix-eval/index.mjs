@@ -63,7 +63,7 @@ async function joinLeaves(cas, leaves) {
     for (let i = 0; i < level.length; i += FANOUT) {
       const children = level.slice(i, i + FANOUT)
       const bytes = children.reduce((sum, child) => sum + child.bytes, 0)
-      const node = encodeCanonicalCbor(new Map(/** @type {[string, unknown][]} */ ([['bytes', BigInt(bytes)],
+      const node = encodeCanonicalCbor(new Map(/** @type {[string, import('@chronolog/peer-session/canonical').CborValue][]} */ ([['bytes', BigInt(bytes)],
         ['children', children.map(c => [c.hash, BigInt(c.bytes)])], ['format', 'chronolog-blob/v1']])))
       above.push({ hash: await cas.put(node, [...new Set(children.map(c => c.hash))].sort(), 'public'), bytes })
     }
@@ -81,9 +81,11 @@ async function joinLeaves(cas, leaves) {
  * @param {ContentAddressedStore} cas
  * @param {string} name
  * @param {Readonly<Record<string, Uint8Array>>} files
+ * @param {CasRef} [program] what starts when somebody types the package's name (nix.wasm says what it
+ *   is). A run that starts a package without a program does not end.
  * @returns {Promise<CasRef>}
  */
-export async function putSourceTree(cas, name, files) {
+export async function putSourceTree(cas, name, files, program) {
   const source = JSON.parse(new TextDecoder().decode(files['source.json']))
   if (source.format !== SOURCE_FORMAT) throw new Error('NIX_SOURCE_FORMAT_INVALID')
   /** @type {Record<string, CasRef>} */
@@ -106,8 +108,12 @@ export async function putSourceTree(cas, name, files) {
     }
   }
   const lib = Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith('lib/')).map(([path, bytes]) => [path.slice(4), bytes]))
+  const libRoot = (await putTreeDag(cas, lib, 'public')).ref
+  const entry = `bin/${name}.wasm`
+  if (program) fileRefs[entry] = program
   return (await putPackageDag(cas, { name, version: source.rev ?? '0', runtime: 'wasi-proc-v3', files: { 'source.json': files['source.json'] }, fileRefs,
-    tool: { libRoot: (await putTreeDag(cas, lib, 'public')).ref } }, 'public')).ref
+    ...(program ? { wasm: { entry, abi: 'wasi-proc-v3' } } : {}),
+    tool: { libRoot, ...(program ? { bin: { [name]: entry }, limits: toolLimits(NIX_LIMITS) } : {}) } }, 'public')).ref
 }
 
 /** The files below `dir`, by path. @param {string} dir @returns {Record<string, Uint8Array>} */
@@ -133,10 +139,13 @@ const sha256 = (/** @type {Uint8Array | string} */ bytes) => createHash('sha256'
  */
 export async function putNix(cas, artifacts = NIX_ARTIFACTS) {
   const wasm = new Uint8Array(readFileSync(join(artifacts, 'nix.wasm')))
-  const nixpkgs = await putSourceTree(cas, 'nixpkgs', readSourceTree(join(artifacts, 'nixpkgs')))
-  // Named by what goes into it: the packages name their release, so it cannot be by their hash.
-  const tag = `nix-eval-${sha256(sha256(wasm) + nixpkgs).slice(0, 12)}`
-  return { wasm, tag, release: RELEASES + tag, packages: { ...await putNixProgram(cas, wasm, `${RELEASES}${tag}/${NIX_SOURCE_FILE}`), nixpkgs } }
+  const program = casRef((await putBlobDag(cas, wasm, 'public')).hash)
+  const nixpkgs = await putSourceTree(cas, 'nixpkgs', readSourceTree(join(artifacts, 'nixpkgs')), program)
+  // Named by nixpkgs, whose package has the program too: the program's own packages name the release.
+  const tag = `nix-eval-${sha256(nixpkgs).slice(0, 12)}`
+  /** @type {Record<string, CasRef>} */
+  const packages = { ...await putNixProgram(cas, wasm, `${RELEASES}${tag}/${NIX_SOURCE_FILE}`), nixpkgs }
+  return { wasm, tag, release: RELEASES + tag, packages }
 }
 
 /** `putNix`'s packages: name -> ref. @param {ContentAddressedStore} cas @param {string} [artifacts] */
