@@ -64,16 +64,16 @@ export async function runApproved(app, { id, name = 'dev', domain = 'os', sudo, 
   const { drive } = /** @type {{ drive: string }} */ (await app.query(topic, { query: 'environment' }))
   const installs = requestedPackages(request.argv)
   await assertStarts(app, config?.derive?.descriptors?.[0], installs)
-  const refs = provide ? installs : []
-  if (provide && refs.length) await provide(refs)
-  const op = await submitOperation(app, { domain, operationId, content: refs.map(parseCasRef), updates: [
+  if (provide && installs.length) await provide(installs)
+  // The command names the packages inside longer strings, so the write names them again as its content:
+  // the host then refuses it (CONTENT_UNAVAILABLE) unless it holds them or this device sends them.
+  const op = await submitOperation(app, { domain, operationId, content: installs.map(parseCasRef), updates: [
     { topic, command: 'run', input: { command: { argv: request.argv, cwd: request.cwd } } },
     { topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
     { topic: votes, command: 'execute', input: { command: 'execute', arguments: { id } } },
   ] })
   let done = await observeOperation(op)
   if (installs.length && done.outcome === 'accepted' && app.sync) {
-    // The host refuses packages it does not hold (CONTENT_UNAVAILABLE): `provide` them then
     await observeOperation(op, 'sync', () => app.sync?.())
     done = await observeOperation(op)
   }
