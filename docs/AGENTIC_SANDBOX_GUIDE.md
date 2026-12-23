@@ -100,8 +100,10 @@ Python and npm packages for one project install with `pip` and `npm`.
 
 `pkg add nix`, or `chronolog env add nix`, adds a `nix` command that evaluates
 Nix expressions, flakes on the drive and nixpkgs, and runs the catalogue's
-packages: `nix eval nixpkgs#hello.drvPath`, `nix run nixpkgs#figlet -- hi`. It
-builds nothing. See [Nix in the sandbox](NIX_DERIVATION_ARCHITECTURE.md#nix-in-the-sandbox).
+packages: `nix eval nixpkgs#hello.drvPath`, `nix run nixpkgs#figlet -- hi`. With it,
+`pkg build ed` builds a package from its recipe inside the OS; so does
+`pkg build` with a source directory or the address of a tarball. See
+[Building a package](NIX_DERIVATION_ARCHITECTURE.md#building-a-package) and [Nix in the sandbox](NIX_DERIVATION_ARCHITECTURE.md#nix-in-the-sandbox).
 
 ## Choose a test image
 
@@ -397,8 +399,9 @@ signature, so every device applies the same limit. A number set for the OS
 (`createOs`, or `maxFuel` in its policy) applies to everybody instead, and a
 command may ask for less. Each
 program runs within its package's own limits (`tool.limits`): the image's
-CPython 32 billion fuel and 512 MiB, the C compiler 20 billion and
-256 MiB, and the shell and the other image commands 64 MiB. An operator can
+CPython 32 billion fuel and 512 MiB, the C compiler 200 billion and
+256 MiB, the shell and the other image commands 64 MiB, and those of them that
+start no other program 100 billion. An operator can
 set the OS's caps when creating a dedicated OS with
 `createOs(app, { name: 'python', maxFuel: 18_000_000_000 })`. A manifest
 may further lower them. No device can stop a run it takes from the log, so

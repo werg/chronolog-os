@@ -39,10 +39,16 @@ of its descriptors, so `waitpid` returns at once and a pipe holds the child's wh
 4 MiB). `popen(cmd, "r")` runs `/pkg/sh -c cmd` immediately; `popen(cmd, "w")` runs it at `pclose`
 with the written data as input. `exec*` runs the new program and exits with its status.
 
-`fork` is not available. A forked child must run concurrently with its parent, and `wasi-proc-v3`
-children run to completion inside the spawn call; Asyncify-based fork would also need the runtime
-to split one continuation into two proc-tree processes. Programs that fork and exec need a patch to
-use `posix_spawn` (most have one for platforms without fork).
+`fork` works in a command (a one-shot run) of an OS, whose descriptor has `processes:
+'posix-processes-v1'`. The child is a copy of its parent that runs until it ends or waits for bytes
+its parent has yet to write. A program that calls it has to be built with its call stack in memory
+(`compileWasmFork`). The commands of the image and those `pkg build` installs are; in what `cc` alone
+makes, `fork` fails with `ENOSYS`. `/bin` then lists the OS's commands,
+files have modes and times, `/tmp`, `/nix` and the drive take symbolic links, and `/dev/fd/<n>` opens
+a descriptor again. That is what `configure` scripts and `make` rely on; [`pkg
+build`](NIX_DERIVATION_ARCHITECTURE.md#building-a-package) builds on it. In a resident process `fork`
+fails with `ENOSYS`. Named pipes are not provided. See Chronolog's docs/WASI_PROCESSES.md, "Processes
+as POSIX programs expect".
 
 ## Terminals
 
@@ -84,7 +90,7 @@ threaded encoder, for example, reports the failed `pthread_create` as "Out of me
 
 ## What is not provided
 
-Threads, `fork`/`vfork`, `dlopen`, file-backed `mmap` (wasi-libc's `-lwasi-emulated-mman` covers
+Threads, `fork` in a resident process, `dlopen`, file-backed `mmap` (wasi-libc's `-lwasi-emulated-mman` covers
 anonymous maps; the runtime's `wasi_ext.mmap` has no libc binding yet), timers and
 `alarm`, sessions and job control, and host sockets. Programs that need a Linux kernel run in a
 Linux machine (see [VM](../packages/vm)), not through this stack.

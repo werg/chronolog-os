@@ -13,7 +13,7 @@ import {
 } from '@chronolog/peer-session/kernel'
 import * as kernel from '@chronolog/peer-session/kernel'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
-import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/install-built.mjs'
+import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/wasi-ext.mjs'
 import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'

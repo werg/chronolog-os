@@ -78,7 +78,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
  */
 
 /** Options of one command; the rest go to `runOnOs`. */
-/** @typedef {{ operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: 'auto' | 'always' | 'never', maxFuel?: number, stdin?: string, env?: Record<string, string>, writes?: readonly string[] }} SandboxExecOptions */
+/** @typedef {{ operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: 'auto' | 'always' | 'never', maxFuel?: number, stdin?: string, env?: Record<string, string>, writes?: readonly string[], signal?: AbortSignal }} SandboxExecOptions */
 /** @typedef {{ operation: string, forked: boolean, code: string | null, message: string, phase?: string, operationId?: string, reason?: string, outcome?: string, pid?: string }} SandboxError */
 /**
  * @typedef {object} SandboxExecResult
