@@ -352,6 +352,8 @@ export const KERNEL_RUNS_KEPT = 128
 
 
 
+
+
 const BINARY_IMAGES = ['image/png', 'image/jpeg', 'image/gif']
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -435,13 +437,19 @@ runs = [...runs.filter(item => item.id !== request.id), run]
 changed = true
 }
 }
-if (runs.some(run => run.reply === undefined) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
+const open = (run) => run.reply === undefined && run.replyRef === undefined
+if (runs.some(open) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
 for (const frame of lines(proc.stdoutDelta, FRAME_MARK)) {
 if (frame.type !== 'execute_reply' || !Array.isArray(frame.outputs)) continue
-const at = runs.findIndex(run => run.id === frame.id && run.reply === undefined)
+const at = runs.findIndex(run => run.id === frame.id && open(run))
 if (at < 0) continue
 runs = runs.map((run, i) => i === at ? { ...run, reply: sha256(replyText(frame.outputs)),
 count: Number.isSafeInteger(frame.execution_count) ? (frame.execution_count) : null, status: (frame.status === 'ok' ? 'ok' : 'error') } : run)
+changed = true
+}
+const ref = proc.stdoutDeltaRef
+if (ref !== undefined && proc.status === 'waiting' && (proc.waitReason === 'stdin' || proc.waitReason === 'input') && runs.some(open)) {
+runs = runs.map(run => open(run) ? { ...run, replyRef: ref } : run)
 changed = true
 }
 }

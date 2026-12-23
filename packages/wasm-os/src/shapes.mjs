@@ -48,7 +48,7 @@
  *   Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isReader' |
  *     'members' | 'operations' | 'status' |
  *     'onChange' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
- *   { session?: OsLog, content?: Pick<Session['content'], 'get'>, simulate?: Session['simulate'] | LogBranch['simulate'],
+ *   { session?: OsLog, content?: Pick<Session['content'], 'get'> & Partial<Pick<Session['content'], 'visibilityFor'>>, simulate?: Session['simulate'] | LogBranch['simulate'],
  *     scopeOperationId?(operationId: string): string, stoppedCommands?(): Promise<readonly import('./stopped.mjs').StoppedCommand[]> }} OsApp
  *   `scopeOperationId`: how an attachment's store names a local id. `stoppedCommands`: asks the session
  *   an attachment is served from, which holds the command the page stopped at, to describe it

@@ -133,6 +133,10 @@
       "types": "./types/stopped.d.mts",
       "default": "./src/stopped.mjs"
     },
+    "./step-refusals": {
+      "types": "./types/step-refusals.d.mts",
+      "default": "./src/step-refusals.mjs"
+    },
     "./run-output": {
       "types": "./types/run-output.d.mts",
       "default": "./src/run-output.mjs"
