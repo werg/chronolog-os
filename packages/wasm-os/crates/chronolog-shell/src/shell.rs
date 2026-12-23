@@ -33,6 +33,10 @@ use std::fs;
 use std::io::{Read, Write};
 use std::rc::Rc;
 
+/// The name a program file was started by, in that program's environment. Such a program may be a
+/// copy of this shell, which would otherwise take its own name for the command to run.
+pub const STARTED_AS: &str = "CHRONOLOG_STARTED_AS";
+
 #[derive(Clone, Debug)]
 pub struct ProcessIdentity {
     pub user: String,
@@ -68,6 +72,8 @@ pub struct Shell {
     pub errexit: bool,
     pub pipefail: bool,
     pub arg0: String,
+    /// The command a copy of this program was started as: found on PATH, it is this one.
+    pub stands_for: Option<String>,
     nounset: bool,
     /// The shell `-c` started, outside its subshells: without -e an unset parameter ends it with 127.
     command_string: bool,
@@ -144,6 +150,7 @@ impl Shell {
             errexit: false,
             pipefail: false,
             arg0: "sh".into(),
+            stands_for: None,
             nounset: false,
             command_string: false,
             xtrace: false,
@@ -190,6 +197,7 @@ impl Shell {
             errexit: false,
             pipefail: false,
             arg0,
+            stands_for: self.stands_for.clone(),
             nounset: false,
             command_string: false,
             xtrace: false,
@@ -976,7 +984,7 @@ impl Shell {
         let unread = self.input_offset;
         // A directory of the script's own on PATH comes before the system's commands
         if !is_function && !cmd.contains('/') && !lookup::is_builtin(cmd) {
-            if let Some((file, true)) = self.on_path(cmd) {
+            if let Some((file, true)) = self.on_path(cmd).filter(|(file, _)| self.stands_for.as_deref() != Some(cmd) && own_command(file).as_deref() != Some(cmd)) {
                 return self.run_file(&file, &file, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr);
             }
         }
@@ -1310,7 +1318,7 @@ impl Shell {
             Ok(_) => {}
         }
         if let Err(e) = fs::File::open(path).and_then(|f| f.take(512).read_to_end(&mut head)) { return refuse(126, &e.to_string()); }
-        if head.starts_with(b"\0asm") { return self.run_wasm(cmd, path, args, stdin, stdout, stderr); }
+        if head.starts_with(b"\0asm") { return self.run_program(cmd, path, args, stdin, stdout, stderr); }
         match crate::access::access(path) {
             Ok(bits) if bits & crate::access::EXECUTE == 0 => return refuse(126, "Permission denied (chmod +x makes it executable)"),
             Ok(_) => {}
@@ -1340,7 +1348,7 @@ impl Shell {
         let package = package_command(&name).is_some();
         if name.contains('/') && !package && fs::metadata(&program).is_ok() {
             // An interpreter is a program, not another script
-            return self.run_wasm(&name, &program, &argv, stdin, stdout, stderr);
+            return self.run_program(&name, &program, &argv, stdin, stdout, stderr);
         }
         if name.is_empty() || (name.contains('/') && !package) || coreutils::locate(&name, &self.env).is_none() {
             return refuse(127, &format!("{line}: bad interpreter: No such file or directory"));
@@ -1348,10 +1356,21 @@ impl Shell {
         self.dispatch(&name, &argv, stdin, stdout, stderr)
     }
 
+    /// Run the Wasm program at `path`, or this shell's own command it is a link to.
+    fn run_program(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        match own_command(path) {
+            Some(name) if self.is_own_shell(&name) => self.subshell(Vec::new(), cmd.into()).invoke(args, stdin, stdout, stderr),
+            Some(name) => self.dispatch(&name, args, stdin, stdout, stderr),
+            None => self.run_wasm(cmd, path, args, stdin, stdout, stderr),
+        }
+    }
+
     fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let argv: Vec<String> = std::iter::once(cmd.to_string()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
-        let (code, why) = match sdk::spawn_path(path, &argv, &self.spawn_env(), &self.cwd, stdin) {
+        let mut env = self.spawn_env();
+        env.insert(STARTED_AS.into(), cmd.into());
+        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, stdin) {
             Ok(res) => return finished(cmd, res, stdout, stderr),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOEXEC) || code == format!("errno:{}", sdk::ERRNO_ACCES) =>
@@ -1545,6 +1564,13 @@ fn git_goes_out(args: &[String]) -> bool {
 /// The package a path names as a command: `/pkg/jq`, but no file inside a package.
 fn package_command(path: &str) -> Option<&str> {
     path.strip_prefix("/pkg/").filter(|name| !name.is_empty() && !name.contains('/'))
+}
+
+/// The command of this shell's own that `path`, a file elsewhere, is a link to: `ls` for a link to
+/// `/bin/ls`. The file behind it is this program, which goes by the name it is started by.
+fn own_command(path: &str) -> Option<String> {
+    let real = crate::access::real_path(path).filter(|real| real != path)?;
+    system_command(&real).filter(|name| crate::support::is_shell_name(name)).map(str::to_string)
 }
 
 /// The command's name in a path of the system's own directories, which this shell stands for.

@@ -115,6 +115,12 @@ fn follow(path: &str) -> Option<(String, bool)> {
     None
 }
 
+/// `path` without links, in its directories either. None where one leads nowhere.
+pub fn real_path(path: &str) -> Option<String> {
+    path.split('/').filter(|part| !part.is_empty())
+        .try_fold(String::new(), |dir, part| Some(follow(&format!("{}/{part}", dir.trim_end_matches('/')))?.0))
+}
+
 #[cfg(target_os = "wasi")]
 mod system {
     use chronolog_proc_sdk as sdk;
