@@ -158,5 +158,7 @@ jobs:
         run: node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
         run: |
+          # The index names the committed image's files; this image was just built.
+          node scripts/pack-os-image.mjs --no-tool-builds --out "$RUNNER_TEMP/image"
           node scripts/fetch-clang-image.mjs
           node scripts/test-strict.mjs --group python-build
