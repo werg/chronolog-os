@@ -16,7 +16,7 @@ import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
 import { resolveNixPackage } from '../packages/wasm-os/src/nix/resolve.mjs'
 import { lockNixCatalogue, putNixCatalogueMount, readNixCatalogueRoot, searchNixPackages } from '../packages/wasm-os/src/nix-catalogue.mjs'
 import { loadNixCatalogue, provideNixPackages, storeNixCatalogue } from '../packages/wasm-os/src/nix-catalogue-node.mjs'
-import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, requireImageFiles, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { submitOperation } from '../packages/wasm-os/src/operation.mjs'
 import { runApproved } from '../packages/wasm-os/src/root-run.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -26,6 +26,7 @@ import { tempDir } from './temp-dir.mjs'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const REV = 'a'.repeat(40)
+requireImageFiles()
 const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
 
 /** A catalogue of real conversions (the image's files), renamed so that the image does not have them itself. */

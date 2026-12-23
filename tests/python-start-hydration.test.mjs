@@ -17,7 +17,7 @@ import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { applyEnv, importLibraryTreeToCas, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { createOsTestSession } from './helpers.mjs'
-import { PYTHON_IMAGE_INDEX, pythonImageMissing, pythonJobMissing } from './job-helpers.mjs'
+import { PYTHON_IMAGE_INDEX } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 // Every tree a device loads, by root, while `hydrated` is on: hydrated whole, or read node by node from its
@@ -78,7 +78,7 @@ async function packagesHydrated(names, run) {
   return [...seen].filter(([node]) => names.has(node)).map(([node, count]) => ({ packages: names.get(node), count }))
 }
 
-const gate = { timeout: 600_000, skip: pythonImageMissing || pythonJobMissing }
+const gate = { timeout: 600_000 }
 /** What a start may touch besides python3: the image's own libraries, on its path by its .pth. */
 const imageLibraries = () => JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8')).libraries.map(lib => lib.name)
 const others = (touched, allowed) => touched.filter(load => !load.packages.some(name => name === 'python3' || allowed.includes(name)))

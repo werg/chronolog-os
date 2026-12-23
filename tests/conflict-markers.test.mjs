@@ -15,10 +15,9 @@ test('a conflict hunk is refused in code and in Markdown, and a bare separator o
   assert.deepEqual(conflictMarkers('scripts/x.mjs', HUNK).map(m => m.line), [2, 4, 6])
 })
 
-test('a Markdown heading underlined with =======, lookalikes, vendored trees and built artifacts pass', () => {
+test('a Markdown heading underlined with =======, lookalikes and vendored trees pass', () => {
   assert.deepEqual(conflictMarkers('docs/X.md', 'Title\n=======\n\ntext\n'), [])
   assert.deepEqual(conflictMarkers('scripts/x.mjs', '========\n  <<<<<<< not a marker\n// >>>>>>> nor this\n<<<<<<<\n'), [])
-  assert.deepEqual(conflictMarkers('packages/nix-autoport/artifacts/figlet/share/figlet/doh.flf', HUNK), [])
   assert.deepEqual(conflictMarkers('vendor/chronolog/x.mjs', HUNK), [])
 })
 

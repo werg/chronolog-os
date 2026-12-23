@@ -7,7 +7,7 @@ import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { KERNEL_ARGS, createKernelSession, encodeKernelRequest, kernelReply, parseKernelFrames, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import { imagePythonPackages, openJobOs, pythonImageMissing, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
+import { imagePythonPackages, openJobOs, pythonJobProgram } from './job-helpers.mjs'
 import { PYTHON_FUEL, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { kernelRunOf, replyText } from '../packages/wasm-os/src/kernel-runs.mjs'
 import { present } from './present.mjs'
 
-/** The CPython release the committed image was built from (its python.json). */
+/** The CPython release the image was built from (its python.json). */
 const imagePythonVersion = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
 
 const cells = [
@@ -53,7 +53,7 @@ async function runKernel(cas, python3, stdin, intentId = 'a'.repeat(64), env = {
 }
 
 test('the kernel driver runs cells on the image\'s CPython and answers with nbformat outputs', {
-  timeout: 240000, skip: pythonImageMissing,
+  timeout: 240000,
 }, async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 128 * 1024 * 1024 })
   // Only /pkg/python3: the image's libraries (IPython among them) are not mounted.
@@ -100,7 +100,7 @@ test('the kernel driver runs cells on the image\'s CPython and answers with nbfo
 })
 
 test('with the image\'s libraries mounted the kernel runs cells in an InteractiveShell', {
-  timeout: 240000, skip: pythonImageMissing,
+  timeout: 240000,
 }, async () => {
   // each vendored package declares its own copy of the store class
   const cas = /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }))
@@ -132,7 +132,7 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
 })
 
 test('two peers collaboratively share and continue a real CPython notebook kernel across yielded multi-quantum steps', {
-  timeout: 240000, skip: pythonJobMissing,
+  timeout: 240000,
 }, async t => {
   const QUANTUM_FUEL = 100_000_000
   const g = await openJobOs(t, async cas => {

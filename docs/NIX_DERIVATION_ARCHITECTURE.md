@@ -188,7 +188,7 @@ To add packages, run `node scripts/build-nix-catalogue.mjs <attribute>...`. It c
 
 Each package in `preinstalled.json` records its own `overlaySha256` from its converted `autoport.json`. All packages share the indexed `nixpkgsRev`. The top-level `overlaySha256` appears only when all included packages used that overlay. A target rebuilt separately can therefore retain its own recipe alongside earlier outputs.
 
-`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run and their real uses, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). Commands that need `wasm-eh-v1` are included only in an OS created with that profile. The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
+`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run and their real uses, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. The outputs are not in Git: `node scripts/pack-os-image.mjs` packs them into an archive and lists them in `image-files.json`, and `node scripts/fetch-os-image.mjs` brings them ([verification guide](VERIFICATION.md)). `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). Commands that need `wasm-eh-v1` are included only in an OS created with that profile. The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
 
 | Package | Version | Commands | Size |
 |---|---|---|---|
@@ -238,7 +238,7 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | lua5_2 | 5.2.4 | `lua`* `luac`* | 367 KiB |
 | lua5_3 | 5.3.6 | `lua`* `luac`* | 399 KiB |
 
-45 packages, 90 commands, 23.5 MiB. `*` needs the `wasm-eh-v1` profile. bison and flex wait for a runtime with `fork`; `preinstalled.json` records what they did. An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost this repository and the npm package.
+45 packages, 90 commands, 23.5 MiB. `*` needs the `wasm-eh-v1` profile. bison and flex wait for a runtime with `fork`; `preinstalled.json` records what they did. An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
 
 ### Measured coverage
 

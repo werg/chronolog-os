@@ -24,8 +24,7 @@ try {
   for (const path of paths.split('\0').filter(Boolean)) cpSync(join(root, path), join(work, path))
   // The image's files are fetched, not tracked (scripts/fetch-os-image.mjs): copy them as indexed.
   await fetchOsImage()
-  const image = readImageIndex()
-  for (const path of Object.keys(image?.files ?? {})) {
+  for (const path of Object.keys(readImageIndex().files)) {
     cpSync(join(IMAGE_DIR, path), join(work, 'packages/nix-autoport', path))
   }
   // The conflict marker check uses the Git index. Index just the copied inputs,

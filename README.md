@@ -114,8 +114,9 @@ You need Node 24, npm and Git. WASI builds need Nix with flakes; Linux images ne
 
 ```sh
 npm ci --ignore-scripts
-npm test               # same as npm run verify
-npm run test:rust      # for Rust changes
+node scripts/fetch-os-image.mjs   # the OS image's files, about 100 MB, kept in ~/.cache
+npm test                          # same as npm run verify
+npm run test:rust                 # for Rust changes
 ```
 
 `npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the test inventory and the vendored Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.mjs <test file>` or `--group <name>`.
@@ -149,7 +150,7 @@ node scripts/nix-autoport.mjs check gawk          # verdict and reasons, eval on
 node scripts/nix-autoport.mjs convert figlet      # build, validate, smoke-run, package
 ```
 
-The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) has a 32 MiB budget and lists measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.mjs`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
+The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.mjs`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
 
 ### Build the Linux machine
 

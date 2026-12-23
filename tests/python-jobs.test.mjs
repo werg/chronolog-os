@@ -3,8 +3,8 @@
 // the terminal, Ctrl-C raises KeyboardInterrupt, `ipython` is the IPython session, and each input
 // gets one budget. Forks at a prompt diverge; a runaway input runs in slices until Ctrl-C stops it
 // at the next one, and the session keeps its state. The notebook kernel runs on the same process
-// program. All of it is the committed image's CPython
-// (python.json) and its committed job program: the OS's one Python.
+// program. All of it is the image's CPython
+// (python.json) and its job program: the OS's one Python.
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,13 +14,13 @@ import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
-import { imagePythonPackages, openJobOs, osDevConfig, plain, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
+import { imagePythonPackages, openJobOs, osDevConfig, plain, pythonJobProgram } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
-/** The banner names the CPython release the committed image was built from (its python.json). */
+/** The banner names the CPython release the image was built from (its python.json). */
 const BANNER = new RegExp(`Python ${JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version.replaceAll('.', '\\.')}[\\s\\S]*>>> $`, 'u')
 
-const gate = { timeout: 900_000, skip: pythonJobMissing }
+const gate = { timeout: 900_000 }
 // The REPL's budget per input. IPython starts with the real one.
 const REPL_FUEL = 1_500_000_000
 

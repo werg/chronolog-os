@@ -227,6 +227,7 @@ async function main() {
     writeFileSync(join(root, file.replace(/\.wasm$/u, '.json')), JSON.stringify(manifest, null, 2) + '\n')
   }
   writeFileSync(join(root, 'jobs.json'), JSON.stringify(index, null, 2) + '\n')
+  console.log('next: node scripts/pack-os-image.mjs, publish the archive, and commit jobs.json with image-files.json')
 }
 
 if (process.argv[1] === import.meta.filename) {

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from 'node:path'
 import test from 'node:test'
 import { zstdCompressSync } from 'node:zlib'
-import { fetchOsImage, OS_IMAGE_FILES_FORMAT } from '../scripts/fetch-os-image.mjs'
+import { fetchOsImage, IMAGE_DIR, imageGap, OS_IMAGE_FILES_FORMAT, readImageIndex } from '../scripts/fetch-os-image.mjs'
 import { requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { tempDir } from './temp-dir.mjs'
 
@@ -45,14 +45,14 @@ const FILES = [
 ]
 
 /** An image directory with its index, and the archive the index pins. */
-function image(name, files = FILES) {
+function image(name, files = FILES, pinned = files) {
   const dir = join(root, name)
   mkdirSync(dir, { recursive: true })
   const archive = zstdCompressSync(tar(files))
   const index = {
     format: OS_IMAGE_FILES_FORMAT,
     archive: { name: 'os-image.tar.zst', url: 'https://invalid.example/os-image.tar.zst', sha256: sha256(archive), bytes: archive.length },
-    files: Object.fromEntries(FILES.map(([path, data]) => [path, sha256(data)])),
+    files: Object.fromEntries(pinned.map(([path, data]) => [path, sha256(data)])),
   }
   writeFileSync(join(dir, 'image-files.json'), JSON.stringify(index))
   const archivePath = join(root, `${name}.tar.zst`)
@@ -60,16 +60,49 @@ function image(name, files = FILES) {
   return { dir, archivePath, cacheDir: join(root, `${name}-cache`) }
 }
 
-test('without an index the image files are committed and nothing is fetched', async () => {
-  const dir = join(root, 'committed')
-  mkdirSync(dir)
-  assert.deepEqual(await fetchOsImage({ dir, cacheDir: join(root, 'unused') }), { fetched: false, reason: 'committed' })
-  requireImageFiles(dir)
+test('this checkout packs every file that the indexes of its image name', () => {
+  assert.equal(imageGap(IMAGE_DIR, readImageIndex()), null)
+})
+
+test('a file that an index of the image names and image-files.json lacks is an error, with what to do', async () => {
+  const { dir, archivePath, cacheDir } = image('gap')
+  const names = (/** @type {string} */ name, digest = sha256(utf8('new'))) => writeFileSync(join(dir, 'preinstalled.json'),
+    JSON.stringify({ packages: [{ attr: 'hello', data: ['share/README'], commands: [{ name: 'hello', sha256: sha256(utf8('\0asm hello')) }, { name, sha256: digest }] }] }))
+  names('added')
+  const refused = (/** @type {RegExp} */ message) => assert.rejects(fetchOsImage({ dir, archive: archivePath, cacheDir }), message)
+  await refused(/^Error: OS_IMAGE_FILE_NOWHERE:artifacts\/hello\/autoport\.json: .*neither in image-files\.json nor here/u)
+  mkdirSync(join(dir, 'artifacts/hello/bin'), { recursive: true })
+  writeFileSync(join(dir, 'artifacts/hello/autoport.json'), '{}')
+  await refused(/^Error: OS_IMAGE_NOT_PACKED:artifacts\/hello\/autoport\.json: .*pack-os-image\.mjs$/u)
+  const index = readImageIndex(dir)
+  index.files['artifacts/hello/autoport.json'] = sha256(utf8('{}'))
+  assert.match(imageGap(dir, index) ?? '', /^OS_IMAGE_FILE_NOWHERE:artifacts\/hello\/bin\/added:/u)
+  writeFileSync(join(dir, 'artifacts/hello/bin/added'), 'old')
+  assert.match(imageGap(dir, index) ?? '', /^OS_IMAGE_FILE_DRIFT:artifacts\/hello\/bin\/added:/u)
+  writeFileSync(join(dir, 'artifacts/hello/bin/added'), 'new')
+  assert.match(imageGap(dir, index) ?? '', /^OS_IMAGE_NOT_PACKED:artifacts\/hello\/bin\/added:/u)
+  index.files['artifacts/hello/bin/added'] = sha256(utf8('new'))
+  assert.equal(imageGap(dir, index), null)
+  writeFileSync(join(dir, 'jobs.json'), JSON.stringify({ programs: { hello: { file: 'jobs/hello-hello.continuation.wasm' }, pip: { aliasOf: 'python3' } } }))
+  assert.match(imageGap(dir, index) ?? '', /^OS_IMAGE_FILE_NOWHERE:jobs\/hello-hello\.continuation\.wasm:/u)
+})
+
+test('a new index replaces what the last one brought, and still no local rebuild', async () => {
+  const { dir, archivePath, cacheDir } = image('update')
+  await fetchOsImage({ dir, archive: archivePath, cacheDir })
+  const next = image('next', [['artifacts/hello/bin/hello', utf8('\0asm hello 2'), 0o755]])
+  writeFileSync(join(dir, 'image-files.json'), readFileSync(join(next.dir, 'image-files.json')))
+  writeFileSync(join(dir, 'artifacts/hello/share/README'), 'rebuilt\n')
+  await assert.rejects(fetchOsImage({ dir, archive: next.archivePath, cacheDir }), /^Error: OS_IMAGE_LOCAL_CHANGES:artifacts\/hello\/share\/README: /u)
+  writeFileSync(join(dir, 'artifacts/hello/share/README'), 'hello\n')
+  assert.equal((await fetchOsImage({ dir, archive: next.archivePath, cacheDir })).fetched, true)
+  assert.equal(readFileSync(join(dir, 'artifacts/hello/bin/hello'), 'utf8'), '\0asm hello 2')
+  assert.deepEqual([existsSync(join(dir, 'artifacts/hello/share/README')), existsSync(join(dir, 'jobs'))], [false, false], 'what the new image lacks goes')
 })
 
 test('a checked archive installs every indexed file, keeps modes, and is served from the cache afterwards', async () => {
   const { dir, archivePath, cacheDir } = image('fetch')
-  assert.throws(() => requireImageFiles(dir), /^Error: OS_IMAGE_NOT_FETCHED:artifacts\/hello\/bin\/hello: run node scripts\/fetch-os-image\.mjs$/u)
+  assert.throws(() => requireImageFiles(dir), /^Error: OS_IMAGE_NOT_FETCHED:artifacts\/hello\/bin\/hello: run node scripts\/fetch-os-image\.mjs, or /u)
   const result = await fetchOsImage({ dir, archive: archivePath, cacheDir })
   assert.equal(result.fetched, true)
   assert.equal(result.files, FILES.length)
@@ -91,7 +124,7 @@ test('a changed file or archive is refused and leaves the installed files as the
   const { dir, archivePath, cacheDir } = image('refuse')
   await fetchOsImage({ dir, archive: archivePath, cacheDir })
   const tampered = FILES.map(([path, data, mode]) => /** @type {ImageFile} */ ([path, path.endsWith('README') ? utf8('HELLO\n') : data, mode]))
-  const forged = image('forged', tampered)
+  const forged = image('forged', tampered, FILES)
   // The forged archive is pinned by its own index, so only the per-file digests can refuse it.
   const index = JSON.parse(readFileSync(join(dir, 'image-files.json'), 'utf8'))
   writeFileSync(join(dir, 'image-files.json'), JSON.stringify({ ...index, archive: { ...index.archive, sha256: sha256(readFileSync(forged.archivePath)) } }))

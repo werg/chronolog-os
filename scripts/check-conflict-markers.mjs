@@ -3,7 +3,7 @@
 // Fails on merge conflict markers left in tracked text files: a `<<<<<<< ` or `>>>>>>> ` line
 // anywhere, and a bare `=======` line outside Markdown (where it may underline a heading; a
 // conflict hunk there still shows its other two markers). Binary files (as git sees them),
-// vendored trees, nix-autoport's built artifacts and generated files are skipped. Run by
+// vendored trees and generated files are skipped. Run by
 // `npm run verify:inventory` (scripts/verification-inventory.mjs) and tests/conflict-markers.test.mjs.
 import { execFileSync } from 'node:child_process'
 import console from 'node:console'
@@ -14,10 +14,9 @@ import { pathToFileURL } from 'node:url'
 
 const MARKER = /^(?:<<<<<<< |=======$|>>>>>>> )/u
 /**
- * Upstream sources kept verbatim (vendored trees, nix-autoport's built artifacts: a figlet font,
- * Python's docs and libraries carry such lines) and generated files: not ours to judge.
+ * Upstream sources kept verbatim (vendored trees) and generated files: not ours to judge.
  */
-const SKIPPED = /^packages\/nix-autoport\/artifacts\/|(?:^|\/)(?:vendor|third_party|node_modules)\/|\.generated\.[^/]+$/u
+const SKIPPED = /(?:^|\/)(?:vendor|third_party|node_modules)\/|\.generated\.[^/]+$/u
 
 /** The marker lines of one text file: `{ path, line, text }`, line numbers from 1. */
 export function conflictMarkers(path, text) {

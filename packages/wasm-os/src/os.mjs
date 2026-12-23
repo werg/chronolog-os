@@ -174,7 +174,7 @@ export function requireImageFiles(dir = PREINSTALLED_DIR) {
     try { files = JSON.parse(readFileSync(indexPath, 'utf8')).files } catch { files = null }
     if (!files || typeof files !== 'object') throw new Error(`OS_IMAGE_INDEX_INVALID:${indexPath}`)
     const missing = Object.keys(files).find(path => !existsSync(resolve(dir, path)))
-    if (missing !== undefined) throw new Error(`OS_IMAGE_NOT_FETCHED:${missing}: run node scripts/fetch-os-image.mjs`)
+    if (missing !== undefined) throw new Error(`OS_IMAGE_NOT_FETCHED:${missing}: run node scripts/fetch-os-image.mjs, or node scripts/pack-os-image.mjs after building the image here`)
   }
   fetchedImageDirs.add(dir)
 }
