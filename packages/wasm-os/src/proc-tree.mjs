@@ -10,7 +10,6 @@ import { processTreeTopic } from './jobs.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
-import { readStarterPackageBytes } from './packages.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
 import { stepBasis, stepRefusals } from './step-refusals.mjs'
 import { processRefusal } from './proc-interactions.mjs'
@@ -26,7 +25,7 @@ import {
 } from '@chronolog/peer-session/kernel'
 
 /** @import { CasRef, LogSession, OsApp, ProcCapabilities, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.mjs' */
-/** @import { WasmContinuationCompileOptions, WasmContinuationProgram } from '@chronolog/peer-session/kernel' */
+/** @import { WasmContinuationProgram } from '@chronolog/peer-session/kernel' */
 /** @typedef {boolean | 'deferred'} Attest whether the device signs what it derived with the write, or after it */
 /** @typedef {Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic'> }} BindApp */
 /**
@@ -63,51 +62,6 @@ export function readInteractiveAppProgram(name) {
 }
 
 const sha256Hex = (/** @type {string | Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
-
-const REPL_MEMORY_MIB = new Map([['js', 64], ['sqlite3', 32]])
-
-/**
- * Compile a shipped interpreter for use with args [name, '-i'].
- * @param {string} name
- * @param {Partial<WasmContinuationCompileOptions>} [options]
- */
-export async function compileReplProgram(name, options = {}) {
-  const memoryMiB = REPL_MEMORY_MIB.get(name)
-  if (!memoryMiB) throw new RangeError(`Unknown REPL program: ${name}`)
-  const source = readStarterPackageBytes(name)
-  const { default: binaryen } = await import('binaryen')
-  const module = binaryen.readBinary(/** @type {Uint8Array} */ (source)) // a name in REPL_MEMORY_MIB is a shipped package
-  let compatible
-  try {
-    // The pinned continuation host exposes a smaller ABI than one-shot WASI.
-    // Preserve the imports it implements and return errno from optional operations.
-    const unavailableWasi = new Set([
-      'fd_fdstat_set_flags', 'fd_filestat_set_size', 'fd_readdir',
-      'path_create_directory', 'path_filestat_get', 'path_filestat_set_times',
-      'path_link', 'path_readlink', 'path_remove_directory', 'path_rename', 'poll_oneoff',
-    ])
-    const unavailableProc = new Set(['log_query', 'sql_query'])
-    const imports = Array.from({ length: module.getNumFunctions() }, (_, i) =>
-      binaryen.getFunctionInfo(module.getFunctionByIndex(i)))
-    for (const { module: namespace, base, name, params, results } of imports) {
-      const wasi = namespace === 'wasi_snapshot_preview1' && unavailableWasi.has(base ?? '')
-      const proc = namespace === 'chronolog_proc' && unavailableProc.has(base ?? '')
-      if (!wasi && !proc) continue
-      if (results !== binaryen.i32) throw new Error(`Unexpected REPL import signature: ${base}`)
-      module.removeFunction(name)
-      module.addFunction(name, params, results, [], module.i32.const(wasi ? 52 : -3))
-    }
-    compatible = module.emitBinary()
-  } finally {
-    module.dispose()
-  }
-  return compileWasmContinuation(compatible, {
-    maxMemoryBytes: memoryMiB * 1024 * 1024,
-    stackMemoryBytes: 1024 * 1024,
-    ...options,
-    allowWasi: true,
-  })
-}
 
 /** @param {Session['cas']} cas */
 export async function putProcTreeProgram(cas) {
