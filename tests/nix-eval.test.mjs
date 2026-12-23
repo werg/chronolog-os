@@ -8,7 +8,7 @@ import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, Lo
 import { seedStandardModules } from '@chronolog/materializer'
 import { MemoryBytesStore } from '@chronolog/records'
 import { nixPackages } from '../packages/nix-eval/index.mjs'
-import { claimOsAccount, createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, claimOsAccount, createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -21,7 +21,7 @@ before(async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity(), member = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator, creatorAccountId: 'ann',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'sudo'] }] })
   const open = (/** @type {typeof creator} */ identity) => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' }, attest: false } })
   app = await open(creator)
@@ -29,7 +29,8 @@ before(async () => {
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  await createOs(app, { name: 'dev' })
+  await createOs(app, { name: 'dev', sudoTopic: 'sudo' })
+  await bindOsServices(app, { name: 'dev', mail: null })
   await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
   for (const [pkgName, ref] of Object.entries(await nixPackages(app.cas))) await installOsPackage(app, { name: 'dev', pkgName, ref })
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: member.publicKeyHex, role: 'writer' })
@@ -44,7 +45,7 @@ after(async () => {
 
 /** @param {string} cmd @param {{ exit?: number, on?: LogApplicationSession }} [options] */
 async function run(cmd, { exit = 0, on = app } = {}) {
-  const r = await runOnOs(on, { name: 'dev', cmd })
+  const r = await runOnOs(on, { name: 'dev', cmd, writes: ['sudo'] })
   const result = present(r.result, `${cmd}: ${r.code}`)
   assert.equal(result.exitCode, exit, `${cmd}: ${result.stderr}`)
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
@@ -110,4 +111,36 @@ END`)
   const { stdout, stderr } = await run('nix build -f app.nix', { exit: 1 })
   assert.equal(stdout, '')
   assert.match(stderr, /nothing was built/u)
+})
+
+test('a converted package runs through nix, with its arguments, streams and exit status', async () => {
+  const { stdout } = await run('figlet hi')
+  assert.equal((await run('nix run nixpkgs#figlet -- hi')).stdout, stdout)
+  assert.equal((await run("printf 'b\\na\\n' | nix shell nixpkgs#gnused nixpkgs#gawk --command sed s/a/c/")).stdout, 'b\nc\n')
+  assert.equal((await run("nix shell nixpkgs#figlet -c sh -c 'exit 3'", { exit: 3 })).stderr, '')
+  assert.match((await run('nix run nixpkgs#hello -- --version')).stdout, /^hello \(GNU Hello\) 2\.12\.3/u)
+})
+
+test('a package is known by its derivation: another build of it is not run in its place', async () => {
+  const { stdout } = await run('figlet hi')
+  assert.equal((await run("nix run --expr '(import <nixpkgs> { }).figlet' -- hi")).stdout, stdout)
+  const other = await run("nix run --expr '(import <nixpkgs> { }).figlet.overrideAttrs { patches = [ ]; }' -- hi", { exit: 1 })
+  assert.equal(other.stdout, '')
+  assert.match(other.stderr, /is figlet-2\.2\.5, and the one converted to WebAssembly is another build: figlet 2\.2\.5/u)
+  assert.match((await run('nix run nixpkgs#vim', { exit: 1 })).stderr, /'nixpkgs#vim' \(vim-[\d.]+\) has not been converted/u)
+})
+
+test('a converted package that is not here is asked for as `pkg add` asks', async () => {
+  const asked = async () => /** @type {{ argv: string[] }[]} */ (await app.query('sudo', { query: 'recent', arguments: {} })).map(request => request.argv)
+  const { stdout, stderr } = await run('echo text | nix run nixpkgs#par -- 20', { exit: 1 })
+  assert.equal(stdout, '', 'what is said about it is not taken for its output')
+  assert.match(stderr, /par 1\.53\.0 is not installed yet, so nothing ran/u)
+  const [argv] = await asked()
+  assert.deepEqual(argv.slice(0, 3), ['chronolog', 'pkg', 'install'])
+  assert.match(argv[3], /^par=cas:sha256-/u)
+  await run('nix profile install nixpkgs#par')
+  await run('pkg add par')
+  assert.deepEqual(await asked(), [argv, argv, argv])
+  await run('nix profile install nixpkgs#vim', { exit: 1 })
+  assert.equal((await asked()).length, 3, 'nothing is asked for what there is none of')
 })

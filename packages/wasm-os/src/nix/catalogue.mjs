@@ -9,14 +9,17 @@ import { nix, nixErrorLine } from './nix.mjs'
 /** @import { Cas } from '../shapes.mjs' */
 /** @import { CataloguePackage, NixCatalogue } from '../nix-catalogue.mjs' */
 /** @import { ConvertedPackage } from './convert.mjs' */
-/** @typedef {{ description: string, homepage: string | null, license: string[] }} NixMeta */
+/** @typedef {{ description: string, homepage: string | null, license: string[], program: string, drvPath: string }} NixMeta */
+/** @typedef {Omit<CataloguePackage, 'objects'>} NewPackage */
 
 const sha256 = (/** @type {Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
 
 const META = `rev: attrs: let
   pkgs = import (builtins.getFlake "github:NixOS/nixpkgs/\${rev}") { system = "x86_64-linux"; };
   inherit (pkgs) lib;
-  meta = attr: let m = (lib.getAttrFromPath (lib.splitString "." attr) pkgs).meta; in {
+  meta = attr: let pkg = lib.getAttrFromPath (lib.splitString "." attr) pkgs; m = pkg.meta; in {
+    inherit (pkg) drvPath;
+    program = m.mainProgram or pkg.pname or (builtins.parseDrvName pkg.name).name; # as `nix run` has it
     description = m.description or "";
     homepage = let h = m.homepage or null; in if builtins.isList h then builtins.head h else h;
     license = map (l: l.spdxId or l.shortName or l.fullName or (toString l)) (lib.toList (m.license or []));
@@ -36,7 +39,7 @@ export async function nixpkgsMeta(rev, attrs) {
  * The catalogue entry of a converted package, with the commands `include` accepts (those whose smoke
  * run passed).
  * @param {ConvertedPackage} pkg @param {NixMeta} meta @param {(name: string) => boolean} [include]
- * @returns {Omit<CataloguePackage, 'objects'>}
+ * @returns {NewPackage}
  */
 export function catalogueEntry(pkg, meta, include = () => true) {
   if (pkg.target !== 'wasi' && pkg.target !== 'wasi-posix') throw new Error(`NIX_CATALOGUE_TARGET:${pkg.attr}:${pkg.target}`)
@@ -48,17 +51,39 @@ export function catalogueEntry(pkg, meta, include = () => true) {
   return { attr: pkg.attr, pname: pkg.pname, version: pkg.version, description: meta.description,
     ...(meta.homepage ? { homepage: meta.homepage } : {}), license: meta.license, target: pkg.target,
     primary: commands.some(c => c.name === pkg.name) ? /** @type {string} */ (pkg.name) : commands[0].name,
-    nixpkgsRev: pkg.recipe.nixpkgsRev, overlaySha256: pkg.recipe.overlaySha256, narHash: pkg.output.narHash,
+    program: meta.program, nixpkgsRev: pkg.recipe.nixpkgsRev, drvPath: meta.drvPath, overlaySha256: pkg.recipe.overlaySha256, narHash: pkg.output.narHash,
     ...(imports.length ? { imports } : {}),
     data: pkg.libRoot ? { ref: pkg.libRoot, files: pkg.data?.files ?? 0, bytes: pkg.data?.bytes ?? 0 } : null, commands }
+}
+
+/** The objects of `pkg` in `cas`, as one segment of an archive. @param {Cas} cas @param {NewPackage} pkg */
+async function packageSegment(cas, pkg) {
+  const own = await cas.exportOwnBodies(pkg.commands.map(c => parseCasRef(c.ref)))
+  if (own === null) throw new Error('NIX_CATALOGUE_OBJECTS_MISSING:' + pkg.attr)
+  return encodeImageCasPack({ format: NIX_CATALOGUE_FORMAT, attr: pkg.attr },
+    own.map(({ hash, body }) => ({ hash, bytes: isCompressedCasBody(body) ? body : encodeCasBody(body) })).sort((a, b) => a.hash < b.hash ? -1 : 1))
+}
+
+/**
+ * A package with an archive of its own, for one that is large and changes at other times than the
+ * rest: `release` is the URL of the directory it is published in.
+ * @param {Cas} cas @param {NewPackage} pkg @param {string} release
+ * @returns {Promise<{ pkg: CataloguePackage, archive: Uint8Array }>}
+ */
+export async function ownArchive(cas, pkg, release) {
+  const archive = await packageSegment(cas, pkg)
+  const digest = sha256(archive)
+  const name = `chronolog-${pkg.pname}-${digest.slice(0, 12)}.bin`
+  return { archive, pkg: { ...pkg, objects: { offset: 0, bytes: archive.length, sha256: digest, archive: { name, url: `${release}/${name}` } } } }
 }
 
 /**
  * Build a catalogue from packages whose objects are in `cas`: the index and the archive's bytes. The
  * same packages give the same bytes everywhere: packages by attribute, a package's objects by hash,
  * each compressed as Chronolog transfers and stores it (`encodeCasBody`), so a host keeps it as it is.
+ * One with an archive of its own (`ownArchive`) is listed as it comes, and `cas` need not have it.
  * @param {Cas} cas
- * @param {{ packages: readonly Omit<CataloguePackage, 'objects'>[], converter: NixCatalogue['converter'], release: (archiveSha256: string) => string }} options
+ * @param {{ packages: readonly CataloguePackage[], converter: NixCatalogue['converter'], release: (archiveSha256: string) => string }} options
  *   `release`: the URL of the directory the archive is published in
  * @returns {Promise<{ catalogue: NixCatalogue, archive: Uint8Array }>}
  */
@@ -69,10 +94,8 @@ export async function buildNixCatalogue(cas, { packages, converter, release }) {
   const segments = []
   let offset = 0
   for (const pkg of [...packages].sort((a, b) => a.attr < b.attr ? -1 : 1)) {
-    const own = await cas.exportOwnBodies(pkg.commands.map(c => parseCasRef(c.ref)))
-    if (own === null) throw new Error('NIX_CATALOGUE_OBJECTS_MISSING:' + pkg.attr)
-    const segment = encodeImageCasPack({ format: NIX_CATALOGUE_FORMAT, attr: pkg.attr },
-      own.map(({ hash, body }) => ({ hash, bytes: isCompressedCasBody(body) ? body : encodeCasBody(body) })).sort((a, b) => a.hash < b.hash ? -1 : 1))
+    if (pkg.objects?.archive) { list.push(pkg); continue }
+    const segment = await packageSegment(cas, pkg)
     list.push({ ...pkg, objects: { offset, bytes: segment.length, sha256: sha256(segment) } })
     segments.push(segment)
     offset += segment.length

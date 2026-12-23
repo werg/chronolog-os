@@ -116,7 +116,8 @@ export async function resolveNixPackage(cas, spec, { catalogue: given, hostRoots
       unavailable = error
     }
   }
-  if (convert && await nixInstalled()) {
+  // (`nix` is this OS's own: converting nixpkgs' Nix would give another program)
+  if (convert && !(listed && !listed.drvPath) && await nixInstalled()) {
     if (unavailable) log(unavailable.message)
     return convertHere(cas, attr, catalogue, log)
   }
