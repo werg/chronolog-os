@@ -643,6 +643,7 @@ fn dd_copies_all_it_is_asked_for_and_says_so_when_it_cannot() {
         "20+0 records in\n20+0 records out\n20971520 bytes copied\n20971520\n18874368\n");
     // Two reads of random bytes differ
     assert_eq!(run("a=$(dd if=/dev/urandom bs=16 count=1 status=none | base64); b=$(dd if=/dev/urandom bs=16 count=1 status=none | base64); [ \"$a\" != \"$b\" ]; echo $?", "", 0), "0\n");
+    assert_eq!(run("head -c 12 /dev/urandom | wc -c; head -c 5 /dev/zero | wc -c; head -c 3 /none 2>/dev/null; echo $?", "", 0), "12\n5\n1\n");
     // skip, seek and what stays of the file
     assert_eq!(run(&format!("cd {d}; printf 0123456789 > f; printf AB | dd of=f bs=1 seek=3 conv=notrunc status=none; cat f; echo; printf CD | dd of=f bs=1 seek=3 status=none; cat f; echo; dd if=f bs=1 skip=2 count=2 status=none; echo; printf abcdef | dd bs=2 skip=1 count=1 status=none"), "", 0),
         "012AB56789\n012CD\n2C\ncd");
