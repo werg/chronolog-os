@@ -4,15 +4,16 @@
 // output digest.
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import { instrumentWasmModule, lowerWasmExceptions, casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
-import { validateWasiAbi } from '../../scripts/validate-wasi-abi.mjs'
-import { POSIX_WASI_EXT_IMPORTS } from '../wasm-os/src/install-built.mjs'
-import { putWasiToolPackage } from '../wasm-os/src/registry.mjs'
-import { elfInfo, fileKind, wasmSections } from './postprocess.mjs'
-import { nix, nixErrorLine } from './check.mjs'
-/** @import { Cas } from '../wasm-os/src/shapes.mjs' */
-/** @import { OutputBinary, OutputManifest } from './postprocess.mjs' */
+import { POSIX_WASI_EXT_IMPORTS } from '../install-built.mjs'
+import { putConvertedPackage } from '../preinstalled.mjs'
+import { validateWasiAbi } from '../wasi-abi.mjs'
+import { extensionImports } from '../wasi-ext.mjs'
+import { elfInfo, fileKind, usesWasmExceptions } from './binary.mjs'
+import { assertAttr, nix, nixErrorLine } from './nix.mjs'
+/** @import { Cas } from '../shapes.mjs' */
+/** @import { OutputBinary, OutputManifest } from './binary.mjs' */
 /** @import { SmokeSummary } from './smoke.mjs' */
 
 /** @typedef {{ kind: string, category: string, detail: string, dependency?: string | null }} BuildFailure `dependency`: the package that failed, when not the one asked for */
@@ -23,7 +24,7 @@ import { nix, nixErrorLine } from './check.mjs'
 /** @typedef {Extract<Build, { ok: true }>} Built */
 /** @typedef {{ name: string, bytes: number, errors: string[], exceptions?: 'wasm-eh-v1' | null }} BinaryCheck */
 /** @typedef {{ ok: boolean, errors: string[], binaries: BinaryCheck[], manifest?: OutputManifest }} Validation */
-/** @typedef {{ name: string, pkgRef: string, sha256: string, bytes: number, exceptions: 'wasm-eh-v1' | null, aliasOf?: string }} PackagedCommand */
+/** @typedef {{ name: string, pkgRef: string, sha256: string, bytes: number, exceptions: 'wasm-eh-v1' | null, aliasOf?: string, imports?: string[] }} PackagedCommand `imports`: what it needs beyond WASI Preview 1 */
 /**
  * The package manifest a registry release's `drvRef` names, as stored.
  * @typedef {object} PackageManifest
@@ -122,6 +123,7 @@ export function failedDrvPath(/** @type {unknown} */ text) {
  * @returns {Promise<Build>}
  */
 export async function build(attr, target, /** @type {{ flake?: string, cwd?: string, timeoutMs?: number, rebuild?: boolean }} */ { flake = '.', cwd, timeoutMs = 1_800_000, rebuild = false } = {}) {
+  assertAttr(attr)
   const t0 = performance.now()
   const installable = `${flake}#autoport.${target}.${attr}`
   const res = await nix(['build', '--no-link', '--json', ...(rebuild ? ['--rebuild'] : []), installable], { cwd, timeoutMs })
@@ -203,7 +205,7 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
     if (!entry) b.errors.push('BIN_NOT_RECORDED')
     else if (entry.sha256 !== sha256(bytes)) b.errors.push('BIN_DIGEST_MISMATCH')
     if (!b.errors.length && want === 'wasm') {
-      const usesExceptions = wasmSections(bytes).usesExceptions
+      const usesExceptions = usesWasmExceptions(bytes)
       if (usesExceptions !== (entry?.exceptions === 'wasm-eh-v1')) b.errors.push('BIN_EXCEPTIONS_MISMATCH')
       try { validateWasiAbi(bytes, posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${/** @type {Error} */ (error).message}`) }
       // Checked as it runs: a program with exceptions is lowered to plain Wasm first (wasi-proc-v3)
@@ -249,30 +251,34 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
   const manifest = JSON.parse(readFileSync(join(dir, 'autoport.json'), 'utf8'))
   const runtime = RUNTIME_BY_TARGET[/** @type {keyof typeof RUNTIME_BY_TARGET} a validated target */ (manifest.target)]
   const data = dataFiles(dir)
-  const libRoot = data && formatOf(manifest.target) === 'wasm' ? (await putTreeDag(cas, data, 'public')).ref : null
-  /** @type {Map<string, string>} command name -> its module blob */
-  const blobs = new Map()
-  /** @type {PackagedCommand[]} */
-  const commands = []
-  const description = `${manifest.pname} ${manifest.version} from nixpkgs (${manifest.attr}), converted for ${runtime}`
-  for (const b of manifest.binaries) {
-    // an alias names a converted entry, which has its file (postprocess.mjs)
-    const source = /** @type {OutputBinary & { file: string, sha256: string, bytes: number }} */ (b.aliasOf ? manifest.binaries.find(x => x.name === b.aliasOf) : b)
-    const bytes = new Uint8Array(readFileSync(join(dir, source.file)))
-    let pkgRef
-    if (formatOf(manifest.target) === 'wasm') {
-      if (!blobs.has(source.name)) blobs.set(source.name, casRef((await putBlobDag(cas, bytes, 'public')).hash))
-      pkgRef = (await putWasiToolPackage(cas, { name: b.name, version: manifest.version, wasmRef: blobs.get(source.name),
-        binName: b.name, libRoot, description })).ref
-    } else {
+  // an alias names a converted entry, which has its file (postprocess.mjs)
+  const programOf = (/** @type {OutputBinary} */ b) => /** @type {OutputBinary & { file: string, sha256: string, bytes: number }} */ (
+    b.aliasOf ? manifest.binaries.find(x => x.name === b.aliasOf) : b)
+  const read = (/** @type {string} */ file) => new Uint8Array(readFileSync(join(dir, file)))
+  /** @type {Record<string, string>} */
+  let refs = {}
+  /** @type {string | null} */
+  let libRoot = null
+  if (formatOf(manifest.target) === 'wasm') {
+    const stored = await putConvertedPackage(cas, { attr: manifest.attr, pname: manifest.pname, version: manifest.version,
+      data: Object.keys(data ?? {}).sort(), commands: manifest.binaries }, path => data?.[path] ?? read(path))
+    refs = stored.commands
+    libRoot = stored.libRoot
+  } else {
+    for (const b of manifest.binaries) {
       /** @type {Record<string, Uint8Array>} */
-      const files = { [`bin/${b.name}`]: bytes }
+      const files = { [`bin/${b.name}`]: read(programOf(b).file) }
       for (const [path, content] of Object.entries(data ?? {})) files[`lib/${path}`] = content
-      pkgRef = (await putTreeDag(cas, files, 'public')).ref
+      refs[b.name] = (await putTreeDag(cas, files, 'public')).ref
     }
-    commands.push({ name: b.name, pkgRef, sha256: source.sha256, bytes: source.bytes, exceptions: source.exceptions ?? null,
-      ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}) })
   }
+  /** @type {PackagedCommand[]} */
+  const commands = manifest.binaries.map(b => {
+    const { file, sha256: digest, bytes, exceptions } = programOf(b)
+    const imports = formatOf(manifest.target) === 'wasm' ? extensionImports(/** @type {Uint8Array<ArrayBuffer>} never shared memory */ (read(file))) : []
+    return { name: b.name, pkgRef: refs[b.name], sha256: digest, bytes, exceptions: exceptions ?? null, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(imports.length ? { imports } : {}) }
+  })
+  const description = `${manifest.pname} ${manifest.version} (nixpkgs ${manifest.attr})`
   /** @type {PackageManifest} */
   const pkg = {
     format: PACKAGE_FORMAT,
@@ -298,9 +304,4 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
   const doc = new TextEncoder().encode(JSON.stringify(pkg))
   const ref = casRef((await putBlobDag(cas, doc, 'public')).hash)
   return { ...pkg, ref }
-}
-
-/** The relative files of an output, for copying it into the repository's artifacts. */
-export function outputFiles(/** @type {string} */ dir) {
-  return Object.keys(filesUnder(dir)).map(p => relative('', p))
 }

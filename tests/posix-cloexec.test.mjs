@@ -89,6 +89,9 @@ int32_t __chronolog_ext_spawn(const char *path, size_t path_len, const char *arg
   return 0;
 }
 
+/* spawn.c opens a program to read its #! line; "child" is no file here. */
+int __chronolog_open(const char *path, int flags, ...) { (void)path; (void)flags; errno = ENOENT; return -1; }
+
 static int spawn_with(posix_spawn_file_actions_t *fa) {
   char *argv[] = {"child", NULL}, *envp[] = {NULL};
   pid_t pid;

@@ -8,13 +8,15 @@
 //!   chronolog cas <get|put> ...
 //!   chronolog fetch <https-url> [--id <id>] [--secret secret:<name>] [-X method] [--json <body>|--body-ref <ref>]
 //!   chronolog preview [dir] [--branch <name>]
-//!   chronolog pkg [list|info <name>] [--json]
-//!   chronolog pkg install <name> <cas-ref> [description...] | remove <name>   (root only)
+//!   chronolog pkg [list|search [word...]|info <name>] [--json]   (also bare `pkg`)
+//!   chronolog pkg add <package...> | remove <package...>   (asks for a root run, as `sudo` does)
+//!   chronolog pkg install <name> <cas-ref> [description...] | install <name>=<cas-ref>...   (root only)
 //!   chronolog sudo [--topic <sudo>] <command...> | --vote <id> yes|no   (also bare `sudo`)
 //!   chronolog env [--json]
 //!   chronolog proc [ps|list|describe] [--topic <procs>]
 //!   chronolog utc
 
+use crate::pkg;
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
 use serde_json::{json, Value};
@@ -44,7 +46,7 @@ pub fn run(
         "query" => cmd_query(&args[1..], stdout, stderr),
         "source" => cmd_source(&args[1..], stdout, stderr),
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
-        "pkg" => cmd_pkg(&args[1..], env, stdout, stderr),
+        "pkg" => pkg::run(&args[1..], cwd, env, std::fs::read_to_string(pkg::LIST).ok().as_deref(), stdout, stderr),
         "env" => cmd_env(&args[1..], cwd, env, stdout),
         "proc" => cmd_proc(&args[1..], stdout, stderr),
         "mail" => cmd_mail(&args[1..], identity, stdout, stderr),
@@ -421,7 +423,7 @@ fn stage_fetch(args: &[String], stdin: &[u8]) -> Result<String, String> {
     Ok(id)
 }
 
-fn installed_packages_map(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+pub(crate) fn installed_packages_map(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(raw) = env.get("CHRONOLOG_PACKAGES") else {
         return out;
@@ -434,59 +436,6 @@ fn installed_packages_map(env: &BTreeMap<String, String>) -> BTreeMap<String, St
         }
     }
     out
-}
-
-fn cmd_pkg(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let json_mode = args.iter().any(|a| a == "--json" || a == "-j");
-    let pos: Vec<&str> = args
-        .iter()
-        .map(String::as_str)
-        .filter(|a| *a != "--json" && *a != "-j")
-        .collect();
-    let sub = pos.first().copied().unwrap_or("list");
-    let pkgs = installed_packages_map(env);
-
-    match sub {
-        "list" | "ls" => {
-            if json_mode {
-                let _ = writeln!(stdout, "{}", serde_json::to_string(&pkgs).unwrap_or_default());
-            } else {
-                for (name, cas_ref) in &pkgs {
-                    let _ = writeln!(stdout, "{name}\t{cas_ref}");
-                }
-            }
-            0
-        }
-        "info" => {
-            let Some(name) = pos.get(1) else {
-                let _ = writeln!(stderr, "chronolog pkg info: missing package name");
-                return 2;
-            };
-            let Some(cas_ref) = pkgs.get(*name) else {
-                let _ = writeln!(stderr, "chronolog pkg info: package not installed: {name}");
-                return 1;
-            };
-            let lib_dir = format!("/pkg/{name}/lib");
-            let has_lib = std::fs::metadata(&lib_dir).map(|m| m.is_dir()).unwrap_or(false);
-            let manifest = std::fs::read_to_string(format!("/pkg/{name}/manifest.json"))
-                .ok()
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
-            let info = json!({
-                "name": name,
-                "ref": cas_ref,
-                "mount": format!("/pkg/{name}"),
-                "hasLib": has_lib,
-                "manifest": manifest,
-            });
-            let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&info).unwrap_or_default());
-            0
-        }
-        "install" | "remove" => cmd_pkg_change(sub, &pos[1..], env, stdout, stderr),
-        other => {
-            let _ = writeln!(stderr, "chronolog pkg: unknown subcommand: {other} (use list|info|install|remove)");
-            2
-        }
-    }
 }
 
 fn cmd_env(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
@@ -513,7 +462,7 @@ fn topic_args<'a>(args: &'a [String], default: &'a str) -> Result<(&'a str, &'a 
     }
 }
 
-fn stage_command(topic: &str, action: &str, input: Value, label: &str, success: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub(crate) fn stage_command(topic: &str, action: &str, input: Value, label: &str, success: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     match sdk::stage_topic_write(topic, action, &input) {
         Ok(()) => {
             let _ = writeln!(stdout, "{success}");
@@ -620,32 +569,6 @@ fn cmd_mail(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, s
     }
 }
 
-/// Package changes stage to the OS topic itself, which accepts them only from a root run
-/// (a passed sudo vote). The OS topic names itself in `CHRONOLOG_OS_TOPIC` for such a run.
-fn cmd_pkg_change(sub: &str, args: &[&str], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let input = match (sub, args) {
-        ("install", [name, cas_ref, description @ ..]) => {
-            let mut input = json!({ "name": name, "ref": cas_ref });
-            if !description.is_empty() {
-                input["description"] = json!(description.join(" "));
-            }
-            input
-        }
-        ("remove", [name]) => json!({ "name": name }),
-        _ => {
-            let _ = writeln!(stderr, "usage: chronolog pkg install <name> <cas-ref> [description...] | chronolog pkg remove <name>");
-            return 2;
-        }
-    };
-    let Some(topic) = env.get("CHRONOLOG_OS_TOPIC").filter(|t| t.starts_with("os/")) else {
-        let _ = writeln!(stderr, "chronolog pkg {sub}: needs root; ask the people present with: sudo chronolog pkg {sub} {}", args.join(" "));
-        return 1;
-    };
-    let action = if sub == "install" { "installPackage" } else { "removePackage" };
-    let verb = if sub == "install" { "installs" } else { "removes" };
-    stage_command(topic, action, input, "pkg", &format!("root {verb} {} when this command commits", args[0]), stdout, stderr)
-}
-
 /// Votes needed for a request: a majority of the people present, the requester included.
 pub(crate) fn sudo_quorum(env: &BTreeMap<String, String>) -> (u32, u32) {
     let present = env.get("CHRONOLOG_PRESENT").and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(1).clamp(1, 127);
@@ -679,8 +602,12 @@ fn cmd_sudo(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
         let _ = writeln!(stderr, "usage: sudo <command...> | sudo --vote <request-id> yes|no");
         return 2;
     }
+    stage_sudo_request(topic, args, &args.join(" "), cwd, env, stdout, stderr)
+}
+
+/// Ask the people present to approve a root run of `argv`, telling them about `shown`.
+pub(crate) fn stage_sudo_request(topic: &str, argv: &[String], shown: &str, cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let (present, quorum) = sudo_quorum(env);
-    let shown = args.join(" ");
     let next = if quorum <= 1 {
         format!("sudo: only you are present, so your own vote approves `{shown}`; it runs as root next")
     } else {
@@ -688,7 +615,7 @@ fn cmd_sudo(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
         let people = if others == 1 { "person" } else { "people" };
         format!("sudo: asked {others} other {people} present to approve `{shown}`; waiting for votes ({quorum} of {present} needed, yours included)")
     };
-    stage_command(topic, "request", json!({ "cwd": cwd, "argv": args, "quorum": quorum }), "sudo", &next, stdout, stderr)
+    stage_command(topic, "request", json!({ "cwd": cwd, "argv": argv, "quorum": quorum }), "sudo", &next, stdout, stderr)
 }
 
 // Builds are local to the log. The publisher must independently authorize the

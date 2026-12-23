@@ -3,10 +3,10 @@
 // command is its own release (registry names are command names); every release's `drvRef` is the
 // package manifest (`chronolog-autoport-package/v1`), which names the recipe and output digest.
 import { parseCasRef, readBlobDag } from '@chronolog/peer-session/kernel'
-import { ensurePackages } from '../wasm-os/src/converge.mjs'
-import { publishRegistryPackage } from '../wasm-os/src/registry.mjs'
+import { ensurePackages } from '../converge.mjs'
+import { publishRegistryPackage } from '../registry.mjs'
 import { PACKAGE_FORMAT } from './convert.mjs'
-/** @import { Cas, Session } from '../wasm-os/src/shapes.mjs' */
+/** @import { Cas, Session } from '../shapes.mjs' */
 /** @import { ConvertedPackage, PackageManifest } from './convert.mjs' */
 /** @typedef {{ recipe?: Partial<PackageManifest['recipe']>, output?: Partial<PackageManifest['output']> }} Compared what `matchRelease` compares of a manifest */
 
@@ -71,16 +71,17 @@ export function matchRelease(release, manifest, rebuilt) {
  * @property {string | null} [version]
  * @property {string} [topic]
  * @property {string} [domain]
+ * @property {string} [flake] the converter (`converterFlake`)
  * @property {string} [cwd]
  */
 /**
  * Rebuild the recipe behind registry release `name` on this machine and, if the result matches,
  * attest it in the registry log as `identity` (a builder's signing identity).
  * @param {Session} registryApp
- * @param {import('../wasm-os/src/registry.mjs').AttestBuildOptions['identity']} identity
+ * @param {import('../registry.mjs').AttestBuildOptions['identity']} identity
  */
-export async function rebuildAndAttest(registryApp, identity, /** @type {RebuildAndAttestOptions} */ { name, version = null, topic = 'packages', domain = 'registry', cwd } = /** @type {RebuildAndAttestOptions} without a name it resolves nothing */ ({})) {
-  const { attestBuild } = await import('../wasm-os/src/registry.mjs')
+export async function rebuildAndAttest(registryApp, identity, /** @type {RebuildAndAttestOptions} */ { name, version = null, topic = 'packages', domain = 'registry', flake, cwd } = /** @type {RebuildAndAttestOptions} without a name it resolves nothing */ ({})) {
+  const { attestBuild } = await import('../registry.mjs')
   const { build, packageOutput, validateOutput } = await import('./convert.mjs')
   const { ContentAddressedStore, MemoryBytesStore } = await import('@chronolog/peer-session/kernel')
   await registryApp.sync()
@@ -88,7 +89,7 @@ export async function rebuildAndAttest(registryApp, identity, /** @type {Rebuild
     await registryApp.query(topic, { query: 'resolve', arguments: { name, ...(version ? { version } : {}) } }))
   if (!release?.drvRef) throw new Error('AUTOPORT_RELEASE_HAS_NO_RECIPE:' + name)
   const manifest = await readPackageManifest(registryApp.cas, release.drvRef)
-  const built = await build(manifest.recipe.attr, manifest.recipe.target, { cwd })
+  const built = await build(manifest.recipe.attr, manifest.recipe.target, { flake, cwd })
   if (!built.ok) throw new Error('AUTOPORT_REBUILD_FAILED:' + JSON.stringify(built.failure))
   const validation = validateOutput(built.outPath)
   if (!validation.ok) throw new Error('AUTOPORT_REBUILD_INVALID:' + JSON.stringify(validation.errors))
