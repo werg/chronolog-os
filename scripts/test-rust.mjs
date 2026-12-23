@@ -35,5 +35,7 @@ for (const target of targets) {
     ...options, '--', '--include-ignored', '--format', 'pretty'], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' })
   process.stdout.write(output)
   const passes = [...output.matchAll(/^test result: ok\. (\d+) passed; 0 failed; 0 ignored; .*; 0 filtered out;/gm)]
-  assert.equal(passes.reduce((n, m) => n + Number(m[1]), 0), count, 'Rust inventory drift in ' + dir)
+  // More than its own files have, where it takes in a file of another crate
+  const passed = passes.reduce((n, m) => n + Number(m[1]), 0)
+  assert.ok(passed >= count, `Only ${passed} of ${count} Rust tests ran in ${dir}`)
 }
