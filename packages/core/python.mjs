@@ -4,13 +4,14 @@
 // library. Core's libraries are pinned pure trees at /pkg/<name>/lib, which the image's Python puts
 // on its path. Only release builders fetch archives. Every archive is pinned, including the two
 // source-only fallbacks, and no upstream packaging hook is executed.
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, mkdir, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { extractZipEntries, importLibraryTreeToCas } from '../wasm-os/src/env.mjs'
 import { download } from '../wasm-os/src/imports.mjs'
 import { PREINSTALLED_DIR, preinstalledPythonRelease } from '../wasm-os/src/os.mjs'
+import { runPython } from '../wasm-os/src/python-node.mjs'
+import { ownedTempDir } from '../../scripts/owned-temp-dir.mjs'
 import sources from './python-sources.json' with { type: 'json' }
 /** @import { Cas } from '../wasm-os/src/shapes.mjs' */
 
@@ -20,8 +21,8 @@ const pins = /** @type {Record<string, Pin>} */ (sources)
 export const pythonLibraries = Object.freeze(Object.keys(sources).sort())
 
 /**
- * Fetch and check the pinned library archives into `dir`, build their trees (prepare-python.py),
- * and write the OCI layers of the image's interpreter: cpython.wasm (bin/python3.wasm) and
+ * Fetch and check the pinned library archives into `dir`, build their trees (prepare-python.py, run by the
+ * image's Python), and write the OCI layers of the image's interpreter: cpython.wasm (bin/python3.wasm) and
  * cpython.lib.zip (its library below lib/, and LICENSE).
  */
 export async function preparePython(/** @type {string} */ dir, { fetchFn = fetch } = {}) {
@@ -36,7 +37,7 @@ export async function preparePython(/** @type {string} */ dir, { fetchFn = fetch
     if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256) throw new Error('CORE_DIGEST_MISMATCH:' + file)
     await writeFile(file, bytes)
   }
-  execFileSync('python3.13', ['-I', '-S', join(import.meta.dirname, 'prepare-python.py'), dir, dir])
+  await runPython(['-I', '-S', '-B', '/core/prepare-python.py', '/out', '/out'], { '/core': import.meta.dirname, '/out': dir })
   await prepareInterpreter(dir)
 }
 
@@ -48,7 +49,11 @@ export async function prepareInterpreter(/** @type {string} */ dir) {
   // same pinned CPython source tarball and require it for every new version.
   const license = join(import.meta.dirname, 'licenses', 'CPython-' + index.python.version + '.txt')
   const library = ['LICENSE', ...Object.keys(index.python.files).filter(path => path.startsWith('lib/')).sort()]
-  execFileSync('python3.13', ['-I', '-S', '-c', OCI_LIBRARY, slot, join(dir, 'cpython.lib.zip'), license], { input: library.join('\n') })
+  const work = ownedTempDir('chronolog-core-python-')
+  await writeFile(join(work, 'list'), library.join('\n'))
+  await copyFile(license, join(work, 'LICENSE'))
+  await runPython(['-I', '-S', '-B', '-c', OCI_LIBRARY, '/slot', '/out/cpython.lib.zip', '/work/LICENSE', '/work/list'],
+    { '/slot': slot, '/out': dir, '/work': work })
 }
 
 // The interpreter's library as one zip, its paths below lib/ (python3.13/...) and LICENSE, with
@@ -57,7 +62,7 @@ const OCI_LIBRARY = String.raw`
 import sys, zipfile
 slot, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, 'w') as dest:
-    for path in sys.stdin.read().split('\n'):
+    for path in open(sys.argv[4]).read().split('\n'):
         info = zipfile.ZipInfo(path[4:] if path.startswith('lib/') else path)
         with open(sys.argv[3] if path == 'LICENSE' else slot + '/' + path, 'rb') as source:
             dest.writestr(info, source.read(), compress_type=zipfile.ZIP_DEFLATED)

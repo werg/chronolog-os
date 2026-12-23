@@ -4,7 +4,7 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The wheelhouse test needs CPython 3.13 with `packaging`. The libffi test builds with `WASI_SDK`, the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. `npm test` type-checks, validates the vendored packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
+Use Node 24, npm and Git. The tests need no Python, Nix or C compiler on the host: they run the image's CPython, and the `clang` group compiles with the image's Clang. `npm test` type-checks, validates the vendored packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
 
 ```sh
 npm ci --ignore-scripts
@@ -40,7 +40,7 @@ Every run compares the two command sets, exercises the Python image and checks t
 | Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It runs the host tests of the CLI, shell, WAT, tools and CPU core. |
 | RISC-V and ARM64 | Follow the [engine recipes](ARCHITECTURE.md#6-verification) and the [engine workflow](../.github/workflows/engines.yml). Compare the 222 pinned ISA cases and their cycles on native and WASI, then run `replay` and `linux`. Compare ARM64 registers and final memory against QEMU with both MMU settings. |
 | Native WASI | Run `npm run build --prefix packages/wasi-jet`, then the `jet` group and `node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json` on Linux and macOS. Confirm restart parity and that a one-bit charge disagreement is detected. |
-| Python | With Python 3.13, use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
+| Python | Use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The [Python image workflow](../.github/workflows/python-image.yml) runs C extensions, the wheelhouse and pip builds. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
 

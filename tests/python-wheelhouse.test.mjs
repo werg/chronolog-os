@@ -3,26 +3,23 @@
 // pip on the guest compiles nothing and the image's mounts are read-only, so without it every
 // import compiled its sources. Each installed .py outside tests gets a hash-based, unchecked .pyc
 // from the builder's python3.13, as the image's standard library does, listed in RECORD; the
-// rewritten wheel has the same bytes on every build. Runs wheelhouse.py in the host's python3.13
-// (with `packaging`), as the nix build does in its own.
+// rewritten wheel has the same bytes on every build. Runs wheelhouse.py in the image's CPython (the
+// version the nix build runs it in), with `packaging` from the image's own wheels.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { ownedTempDir } from './temp-dir.mjs'
+import { imagePython } from './image-python.mjs'
 import { present } from './present.mjs'
 
-const SCRIPT = new URL('../packages/nix-autoport/python/wheelhouse.py', import.meta.url).pathname
-const dirs = []
-test.after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
+const SCRIPT = readFileSync(new URL('../packages/nix-autoport/python/wheelhouse.py', import.meta.url), 'utf8')
 
 // Writes `demo` 1.0 into DIR/in (a source file, a test, a package's own .pyc, a script and a
-// purelib file under .data), builds the wheelhouse into DIR/<out>, and prints what the wheel holds.
+// purelib file under .data), builds the wheelhouse into DIR/a and again into DIR/b, and prints what
+// the first wheel holds and whether the second has the same bytes.
 const PROBE = String.raw`
-import csv, importlib.util, io, json, os, struct, subprocess, sys, zipfile
-script, root, out = sys.argv[1], sys.argv[2], sys.argv[3]
+import csv, hashlib, importlib.util, io, json, os, runpy, struct, sys, zipfile
+sys.path += ['/pkg/wheel-files/' + name for name in os.listdir('/pkg/wheel-files') if name.startswith('packaging-')]
+script, root, out = sys.argv[1], sys.argv[2], 'a'
 os.makedirs(os.path.join(root, 'in'), exist_ok=True)
 wheel = os.path.join(root, 'in', 'demo-1.0-py3-none-any.whl')
 files = {'demo/__init__.py': 'VALUE = 1\n', 'demo/tests/test_x.py': 'def test(): pass\n', 'demo/test_y.py': 'x = 1\n',
@@ -34,9 +31,13 @@ with zipfile.ZipFile(wheel, 'w') as z:
     for path, text in files.items():
         z.writestr(path, text)
     z.writestr('demo-1.0.dist-info/RECORD', ''.join(f'{p},,\n' for p in files) + 'demo-1.0.dist-info/RECORD,,\n')
-done = subprocess.run([sys.executable, '-I', script, '--out', os.path.join(root, out), wheel], capture_output=True, text=True)
-if done.returncode:
-    sys.exit(done.stderr)
+def build(out):
+    sys.argv = [script, '--out', os.path.join(root, out), wheel]
+    stdout, sys.stdout = sys.stdout, sys.stderr
+    runpy.run_path(script, run_name='__main__')
+    sys.stdout = stdout
+    return open(os.path.join(root, out, 'demo-1.0-py3-none-any.whl'), 'rb').read()
+first = build('a')
 built = os.path.join(root, out, 'demo-1.0-py3-none-any.whl')
 with zipfile.ZipFile(built) as z:
     names = z.namelist()
@@ -50,23 +51,13 @@ with zipfile.ZipFile(built) as z:
     record = [row for row in csv.reader(io.StringIO(z.read('demo-1.0.dist-info/RECORD').decode()))]
     times = sorted({z.getinfo(n).date_time for n in names})
 doc = json.load(open(os.path.join(root, out, 'wheelhouse.json')))
-print(json.dumps({'names': names, 'pyc': pyc, 'record': record, 'times': times, 'bytes': open(built, 'rb').read().hex(),
-                  'entry': doc['wheels'][0], 'compiler': doc['compiler']}))
+print(json.dumps({'names': names, 'pyc': pyc, 'record': record, 'times': times, 'sha256': hashlib.sha256(first).hexdigest(),
+                  'entry': doc['wheels'][0], 'compiler': doc['compiler'], 'again': build('b') == first}))
 `
 
-function build(root, out) {
-  const child = spawnSync('python3.13', ['-I', '-B', '-c', PROBE, SCRIPT, root, out], { encoding: 'utf8' })
-  assert.equal(child.status, 0, child.stderr)
-  return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
-}
-
-const hasPython313 = spawnSync('python3.13', ['-c', 'import packaging'], { encoding: 'utf8' }).status === 0
-
-test('each installed source file of a wheel gets hash-based bytecode in the wheel and its RECORD; the same inputs give the same bytes', () => {
-  assert.ok(hasPython313, 'python3.13 with packaging on PATH (the builder\'s Python)')
-  const root = ownedTempDir('wheelhouse-')
-  dirs.push(root)
-  const run = build(root, 'a')
+test('each installed source file of a wheel gets hash-based bytecode in the wheel and its RECORD; the same inputs give the same bytes', async () => {
+  const stdout = await imagePython(PROBE, { files: { 'wheelhouse.py': SCRIPT }, args: ['/tmp/test/wheelhouse.py', '/tmp/test/house'] })
+  const run = JSON.parse(present(stdout.trim().split('\n').at(-1)))
   const compiled = { magic: true, flags: 1, hash: true }
   for (const header of Object.values(run.pyc)) {
     if (header !== 'kept') assert.equal(header.flags, 1, 'hash-based, unchecked bytecode')
@@ -84,7 +75,6 @@ test('each installed source file of a wheel gets hash-based bytecode in the whee
   assert.deepEqual(run.times, [[1980, 1, 1, 0, 0, 0]])
   assert.equal(run.entry.bytecode, 2)
   assert.match(run.compiler, /^3\.13\./u)
-  assert.equal(run.entry.sha256, createHash('sha256').update(readFileSync(join(root, 'a', 'demo-1.0-py3-none-any.whl'))).digest('hex'),
-    'wheelhouse.json pins the rewritten wheel')
-  assert.equal(build(root, 'b').bytes, run.bytes, 'a second build writes the same bytes')
+  assert.equal(run.entry.sha256, run.sha256, 'wheelhouse.json pins the rewritten wheel')
+  assert.equal(run.again, true, 'a second build writes the same bytes')
 })

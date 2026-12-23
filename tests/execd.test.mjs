@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-// chronolog-execd's account rules, run on the host's Python against a scratch /etc: an exec without
+// chronolog-execd's account rules, run on the image's Python against a scratch /etc: an exec without
 // an account is refused before anything runs, and the passwd line it writes names no account.
 // The guest side of the same rules is checked in machine-host-sandbox (linux group).
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { tempDir } from './temp-dir.mjs'
+import { imagePython } from './image-python.mjs'
 
 const EXECD = resolve(import.meta.dirname, '../packages/linux-image/src/chronolog-execd.py')
 
@@ -14,10 +14,13 @@ const EXECD = resolve(import.meta.dirname, '../packages/linux-image/src/chronolo
 // the scenario and print what happened as JSON.
 const SCENARIO = String.raw`
 import importlib.util, json, os, sys, types
+for name in ("pwd", "resource"):  # WASI has no accounts or limits; what execd does with them is stood in or not run
+    sys.modules[name] = types.ModuleType(name)
 spec = importlib.util.spec_from_file_location("execd", sys.argv[1])
 execd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execd)
 etc = sys.argv[2]
+os.makedirs(etc)
 execd.ETC = etc
 with open(os.path.join(etc, "passwd"), "w") as f:
     f.write("root:x:0:0:root:/root:/bin/sh\n")
@@ -66,13 +69,12 @@ out["badUids"] = bad
 print(json.dumps(out))
 `
 
-function scenario(t) {
-  const etc = tempDir(t, 'execd-etc-')
-  return JSON.parse(execFileSync('python3', ['-I', '-B', '-c', SCENARIO, EXECD, etc], { encoding: 'utf8' }))
+async function scenario() {
+  return JSON.parse(await imagePython(SCENARIO, { files: { 'execd.py': readFileSync(EXECD) }, args: ['/tmp/test/execd.py', '/tmp/test/etc'] }))
 }
 
-test('execd refuses an exec without an account and writes no account id into /etc/passwd', t => {
-  const out = scenario(t)
+test('execd refuses an exec without an account and writes no account id into /etc/passwd', async () => {
+  const out = await scenario()
   assert.deepEqual(out.noAccount, { ok: false, error: 'EXEC_NO_ACCOUNT' }, 'an exec without an account is refused')
   assert.deepEqual(out.ranWithoutAccount, [], 'an exec without an account is refused')
   // The nearest accepted case: an exec as a Chronolog user runs, as that user

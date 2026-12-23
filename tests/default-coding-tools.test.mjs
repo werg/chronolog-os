@@ -6,7 +6,7 @@
 // - chronolog_pytest.py (zero-setup pytest-compatible runner)
 // - serveOsPreview (live localhost HTTP preview directly from guest /mnt VFS)
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -16,21 +16,17 @@ import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { tempDir } from './temp-dir.mjs';
+import { imagePython } from './image-python.mjs';
 import { present } from './present.mjs';
 
-function runPy(code, input = '') {
-  const srcDir = join(import.meta.dirname, '..', 'packages', 'wasm-os', 'src')
-  const res = spawnSync('python3', ['-I', '-B', '-c', `import sys; sys.path.insert(0, ${JSON.stringify(srcDir)})\n${code}`], {
-    input,
-    encoding: 'utf8',
-  })
-  assert.equal(res.status, 0, res.stderr)
-  return res.stdout
+/** `code` on the image's Python, with `modules` of the OS's sources and `files` beside them. */
+function runPy(/** @type {string} */ code, /** @type {{ modules?: string[], files?: Record<string, string> }} */ { modules = [], files = {} } = {}) {
+  const source = name => readFileSync(join(import.meta.dirname, '..', 'packages', 'wasm-os', 'src', name))
+  return imagePython(code, { files: { ...files, ...Object.fromEntries(modules.map(name => [name, source(name)])) } })
 }
 
-test('in-guest chronolog_pytest discovers tests, supports raises/parametrize/skip/fixtures, and fails on unmet raises', async t => {
-  const dir = tempDir(t, 'chronolog-pytest-test-')
-  writeFileSync(join(dir, 'test_sample.py'), [
+test('in-guest chronolog_pytest discovers tests, supports raises/parametrize/skip/fixtures, and fails on unmet raises', async () => {
+  const sample = [
     'import pytest',
     '@pytest.fixture',
     'def seed(): return 20',
@@ -45,19 +41,19 @@ test('in-guest chronolog_pytest discovers tests, supports raises/parametrize/ski
     '    with pytest.raises(ValueError, match="boom"): raise ValueError("big boom")',
     '@pytest.mark.skip(reason="demo")',
     'def test_skipped(): assert False',
-  ].join('\n'))
-  writeFileSync(join(dir, 'bad_raises.py'), [
+  ].join('\n')
+  const raises = [
     'import pytest',
     'def test_must_fail():',
     '    with pytest.raises(ValueError): pass',
-  ].join('\n'))
+  ].join('\n')
 
-  const out = runPy(`
+  const out = await runPy(`
 import chronolog_pytest as cp
-assert cp.main(['-v', 'test_sample.py'], cwd=${JSON.stringify(dir)}, builtin_only=True) == 0
-assert cp.main(['bad_raises.py'], cwd=${JSON.stringify(dir)}, builtin_only=True) == 1
+assert cp.main(['-v', 'test_sample.py'], cwd='.', builtin_only=True) == 0
+assert cp.main(['bad_raises.py'], cwd='.', builtin_only=True) == 1
 print('OK')
-`)
+`, { modules: ['chronolog_pytest.py'], files: { 'test_sample.py': sample, 'bad_raises.py': raises } })
   assert.match(out, /4 passed, 0 failed, 1 skipped/u)
   assert.match(out, /DID NOT RAISE/u)
   assert.equal(out.trim().split('\n').at(-1), 'OK')
