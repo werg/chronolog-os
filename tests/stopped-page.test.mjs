@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import binaryen from 'binaryen'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { connectLogApplication, serveLogApplication } from '@chronolog/peer-session/log-service'
 import { ContentAddressedStore, MemoryBytesStore, putBlobDag } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
@@ -154,6 +155,24 @@ test('a command this device tried first and could not finish is not recorded, an
     assert.deepEqual(stoppedCommands(app), [])
   }
   assert.equal((await run(app, 'echo on')).result?.stdout, 'on\n')
+})
+
+test('an attachment of the page answers with the words of the session it is served from', async t => {
+  const { app, member } = await openPage(t)
+  const writer = await member()
+  const channel = new MessageChannel()
+  const stop = serveLogApplication(writer, /** @type {any} */ (channel.port1))
+  const remote = await connectLogApplication(/** @type {any} */ (channel.port2))
+  t.after(() => { stop(); channel.port1.close(); channel.port2.close() })
+  await failureOf(run(app, STOPS))
+  await writer.sync()
+  const tab = /** @type {import('../packages/wasm-os/src/shapes.mjs').OsApp} */ (/** @type {unknown} */ (Object.assign(remote, { stoppedCommands: async () => stoppedCommands(writer) })))
+  const refused = await failureOf(run(/** @type {any} */ (tab), 'echo late > /mnt/late'))
+  assert.deepEqual([refused.code, refused.sent, refused.stopped?.author?.name], ['FOLD_STOPPED', false, 'Ann'])
+  assert.match(refused.message, /check > \/mnt\/checked.*Ann can take this one command back/su)
+  const kept = await remote.write('vfs', 'mkdir', { command: 'mkdir', arguments: { path: '/kept' } })
+  const waits = await failureOf(promptly(whenFolded(tab, /** @type {any} */ (kept), 'vfs'), 'a write of an attachment is answered', 30_000))
+  assert.deepEqual([waits.code, waits.sent, waits.stopped?.what], ['FOLD_STOPPED', true, STOPS])
 })
 
 test('the command line and an agent see the stop, ask before taking it back, and take it back', async t => {

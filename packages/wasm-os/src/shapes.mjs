@@ -49,7 +49,9 @@
  *     'members' | 'operations' | 'status' |
  *     'onChange' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
  *   { session?: OsLog, content?: Pick<Session['content'], 'get'>, simulate?: Session['simulate'] | LogBranch['simulate'],
- *     scopeOperationId?(operationId: string): string }} OsApp `scopeOperationId`: how an attachment's store names a local id
+ *     scopeOperationId?(operationId: string): string, stoppedCommands?(): Promise<readonly import('./stopped.mjs').StoppedCommand[]> }} OsApp
+ *   `scopeOperationId`: how an attachment's store names a local id. `stoppedCommands`: asks the session
+ *   an attachment is served from, which holds the command the page stopped at, to describe it
  */
 
 // ---- Content and packages ------------------------------------------------------------------------
