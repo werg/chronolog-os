@@ -12,7 +12,6 @@
 import { queryOptionalTopic, writeAndWatch } from './operation.mjs'
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
-import { submitAuthorTime } from './author-time.mjs'
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
 import { stepRefusals } from './step-refusals.mjs'
@@ -527,8 +526,8 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     })
   }
 
-  /** @param {ProcRecord} proc @param {string} drive */
-  async function processJob(proc, drive) {
+  /** @param {ProcRecord} proc */
+  async function processJob(proc) {
     // ownedHttpWaits lists only processes that have both
     const request = /** @type {ProcHttpRequest} */ (proc.httpRequest)
     const c = /** @type {import('./shapes.mjs').PendingContinuation} */ (proc.pendingContinuation)
@@ -547,18 +546,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
       pid: proc.pid, kind: 'http', requestId: request.id, data: receipt, step: true,
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
     } } }]
-    // Simulate and submit at one author time from the session's clock (above the newest anchor),
-    // unless the simulation ran so long that the time went stale (submitAuthorTime).
-    const procDomain = domain ?? app.session?.domainOfTopic?.(procTopic) ?? 'os'
-    const authorTimeMs = app.session?.nextAuthorTime?.(procDomain) ?? Date.now()
-    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, authorTimeMs, updates }
-    // applyFrom rejects an empty driveOutput: include the drive only when the
-    // resumed quantum staged files, keeping the fact atomic.
-    const preview = await target.simulate(submission)
-    if (/** @type {Partial<import('./shapes.mjs').ProcTreeState> | undefined} */ (preview?.states?.[procTopic])?.driveOutput?.commands?.length) {
-      updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
-    }
-    submission.authorTimeMs = submitAuthorTime(app, procDomain, authorTimeMs)
+    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, updates }
     try { await write(submission) } catch (error) {
       // A changed continuation (killed, forked away, delivered by another device) cannot take it.
       const refused = /** @type {{ outcome?: string, reason: string }} */ (error)
@@ -637,7 +625,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     for (const proc of ownedHttpWaits(state?.procs, owner)) {
       const key = 'proc:' + proc.pid + ':' + /** @type {import('./shapes.mjs').PendingContinuation} */ (proc.pendingContinuation).stepId
       jobs.push(key)
-      launch(key, () => processJob(proc, /** @type {import('./shapes.mjs').ProcTreeState} */ (state).drive ?? driveTopic)) // it has procs
+      launch(key, () => processJob(proc))
     }
     if (watchFiles) {
       const list = async (/** @type {string} */ path) => /** @type {VfsEntry[] | null} */ (await queryOptionalTopic(target, driveTopic, { query: 'readdir', arguments: { path } }))

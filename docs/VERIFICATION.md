@@ -39,6 +39,12 @@ Every run compares the two command sets, exercises the Python image and checks t
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The [Python image workflow](../.github/workflows/python-image.yml) runs C extensions, the wheelhouse and pip builds. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
 
+The files a program writes reach the drive inside the fact that ran it: the
+process tree, the shell or the machine names the drive, and nobody signs that
+part. Such a fact changes every topic or none. `tests/process-writes.test.mjs`
+checks that each part's files arrive once, and that a drive that refuses one
+leaves the process where it was.
+
 ### Python fixtures
 
 Use an empty directory outside the checkout. The preparation script verifies the pinned archives before using them.

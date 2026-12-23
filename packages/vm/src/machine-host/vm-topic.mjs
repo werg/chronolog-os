@@ -42,8 +42,7 @@
 //!   topics it may (`writes: ['db', 'db/<name>']`): their writes are staged here (`staged`) and the
 //!   run returns the topics it wrote as derived applies (the drive when it wrote files, each
 //!   staged topic), which the fold applies right after it, so the command and all its writes are
-//!   one atomic write with one signed part (a part the caller signs, `<t> applyFrom vm/<name>`,
-//!   takes its topic's place; `applyDrive: false` leaves the drive). A write to a topic it may not
+//!   one atomic write with one signed part (`applyDrive: false` leaves the drive). A write to a topic it may not
 //!   write rejects it (`vm:undeclared_write`). A run that makes no user, keeps no
 //!   session and stages nothing keeps the state as it was, so runs on one machine go on at once; `driveOutput` and `staged` are written only by a command that
 //!   stages something, and their `opId` names its write.
@@ -83,6 +82,7 @@ import {
   mayWrite,
   resolveAccountForRun,
   signerPrincipal as resolveSignerPrincipal,
+  signsApply,
 } from './accounts.mjs'
 /** @import { DriveOutput, OsAccount, OsAccounts, OsContext, OsOwner, OsTx, StagedWrites } from '../../../wasm-os/src/shapes.mjs' */
 /** @import { MachineOutput, MachineState } from './entry.mjs' */
@@ -233,11 +233,12 @@ function run(state, input, tx, ctx) {
   const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
   const driveCommands = Array.isArray(out.commands) ? out.commands : []
   const stagedTopics = Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort()
-  // Written only when it stages something, or a part the caller signs (`<t> applyFrom vm/<name>`)
-  // reads it: `opId` tells this fact's from an earlier one's
-  const signed = signedApplies(tx)
-  const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
-  const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
+  // Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the topics the fold runs `applyFrom` this
+  // topic on right after the run
+  const applies = [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
+  // Written only when it stages something: `opId` tells this fact's from an earlier one's
+  const stagesDrive = driveCommands.length > 0
+  const stagesTopics = Object.keys(staged).length > 0
   const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid)) ||
     stagesDrive || stagesTopics
   return {
@@ -250,28 +251,8 @@ function run(state, input, tx, ctx) {
       ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
     } } : { keep: true }),
     result: { opId: tx.opId, session, principal, user: account.user, command: ran, result: out.result, cycles: out.cycles },
-    ...appliesOf(tx, [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics]),
+    ...(applies.length > 0 ? { applies } : {}),
   }
-}
-
-/** The topics the fact applies from this one in a signed part after it. */
-function signedApplies(/** @type {VmTx} */ tx) {
-  const self = tx.updates?.[tx.updateIndex]?.topic
-  return new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
-    .filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === self).map(u => u.topic))
-}
-
-/**
- * Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the topics the fold runs `applyFrom` this
- * topic on right after the part, less those the fact applies from it in a signed part after it.
- * @param {VmTx} tx
- * @param {string[]} topics
- */
-function appliesOf(tx, topics) {
-  const self = tx.updates?.[tx.updateIndex]?.topic
-  const signed = signedApplies(tx)
-  const applies = topics.filter(t => t !== self && !signed.has(t))
-  return applies.length > 0 ? { applies } : {}
 }
 
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/
@@ -309,6 +290,7 @@ function boot(state, input, tx, ctx) {
       ...(driveCommands.length > 0 ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
     },
     result: { opId: tx.opId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, result: out.result, cycles: out.cycles },
+    ...(driveCommands.length > 0 ? { applies: [state.drive] } : {}),
   }
 }
 
@@ -336,6 +318,7 @@ export default {
     const action = typeof tx.intent === 'string' ? tx.intent : input.action
     if (!mayWrite(tx, ctx)) return { ok: false, code: 'vm:not_owner' }
     if (state?.format !== VM_TOPIC_FORMAT) return { ok: false, code: 'vm:not_initialized' }
+    if (signsApply(tx)) return { ok: false, code: 'vm:applies_itself' }
     if (action === 'run') return run(state, input, tx, ctx)
     if (action === 'boot') {
       if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }

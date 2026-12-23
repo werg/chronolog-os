@@ -6,6 +6,8 @@
 
 use serde_json::{json, Value};
 
+pub mod content_list;
+
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "chronolog_proc")]
 extern "C" {

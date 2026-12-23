@@ -277,6 +277,16 @@ export function sudoExecution(tx, sudoTopic) {
   return typeof id === 'string' && id !== '' ? id : null
 }
 
+/**
+ * Whether the write also signs an `applyFrom` this part's topic. A program names the topics that take
+ * what it wrote (derived applies, Chronolog docs/PARALLEL_FOLDS.md): signed too, they would take it twice.
+ * @param {Pick<AccountTx, 'updates'> & { updateIndex?: number } | null | undefined} tx
+ */
+export function signsApply(tx) {
+  const at = tx?.updateIndex ?? 0, self = tx?.updates?.[at]?.topic
+  return self !== undefined && (tx?.updates ?? []).slice(at + 1).some(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === self)
+}
+
 export const sameArgv = (/** @type {unknown} */ a, /** @type {unknown} */ b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((arg, i) => arg === b[i])
 
 /** Null when `principal` may run `command` ({argv, cwd}) as root at `nowMs`, else a reason. */

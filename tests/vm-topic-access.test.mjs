@@ -178,7 +178,7 @@ test('vm topic: a run signs only itself: what it wrote applies as derived applie
     assert.deepEqual(wrote.state.driveOutput.opId, 'op3')
     const signedVfs = { topic: 'vfs', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } }
     const signed = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op4', updates: [self, signedVfs], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'] } }), ctx)
-    assert.deepEqual(signed.applies, ['db'], 'a part the caller signs takes its topic\'s place')
+    assert.equal(signed.code, 'vm:applies_itself', 'the run names the drive, so a write that names it too would apply twice')
     const noDrive = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op5', updates: [self], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'], applyDrive: false } }), ctx)
     assert.deepEqual(noDrive.applies, ['db'], 'applyDrive: false leaves the drive')
   } finally {

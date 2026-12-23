@@ -53,3 +53,12 @@ test('log port: writes stage for declared topics only, and a topic it wrote is n
   for (const path of ['/chronolog/secrets/sign', '/chronolog/ipc/send', '/chronolog/vm/request', '/chronolog/effects/submit']) assert.equal(isControlPath(path), false, path)
   assert.equal(ask(new LogPort({ digest }), '/chronolog/log/query', { topic: 'kv' }).code, 'QUERY_FAILED', 'a run with no log answers nothing')
 })
+
+test('log port: a content node comes with what it links, and one that is not there is refused', () => {
+  const nodes = new Map()
+  const cas = { get: hash => nodes.get(hash) ?? null, put: (bytes, links = []) => { const hash = digest(Buffer.from(bytes)); nodes.set(hash, { bytes, links }); return hash } }
+  const port = new LogPort({ digest, cas }), file = 'f'.repeat(64)
+  const { hash } = ask(port, '/chronolog/source/put-blob', { bytesB64: Buffer.from('list').toString('base64'), links: [file] })
+  assert.deepEqual(ask(port, '/chronolog/source/blob', { hash }), { ok: true, bytesB64: Buffer.from('list').toString('base64'), links: [file] })
+  assert.equal(ask(port, '/chronolog/source/blob', { hash: file }).code, 'source:blob_not_found')
+})

@@ -53,7 +53,7 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
+    domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs', 'db'] }] })
   const open = (/** @type {import('./helpers.mjs').DeriveOptions} */ derive) => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
     syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })
@@ -68,7 +68,7 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
   if (descriptors.length) await bindProcTree(app, { descriptors })
   const proc = (/** @type {string} */ pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
   const deliver = (/** @type {string} */ pid, /** @type {unknown} */ data) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
-  // Each input is one signed operation; it applies the drive writes its step stages.
+  // Each input is one signed operation, with the files its step writes.
   const send = (/** @type {string} */ pid, /** @type {unknown} */ data, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) =>
     submitStep(pid, deliver(pid, data), operationId)
   /**
@@ -105,10 +105,6 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
   const submitStep = async (/** @type {string} */ pid, /** @type {any[]} open JSON commands */ updates, /** @type {string} */ operationId) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
-    // A topic's state is open JSON
-    if (/** @type {any} */ (preview.states)?.procs?.driveOutput?.commands?.length) {
-      updates.push({ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
-    }
     const done = await (await app.submit({ operationId, attest: true, updates })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
