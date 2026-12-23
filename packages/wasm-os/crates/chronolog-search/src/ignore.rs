@@ -1,7 +1,6 @@
 //! Which files a search reads: .gitignore rules, hidden names and `-g` globs, as ripgrep has them.
 //! `rg.wasm`, `fd.wasm` and the shell's own `rg` share this file.
 use regex::Regex;
-use std::env;
 use std::fs;
 use std::path::Path;
 
@@ -180,15 +179,9 @@ fn overridden(globs: &[GlobRule], target: &str, is_dir: bool) -> Option<bool> {
     }
 }
 
-pub fn resolve_path(p: &str) -> String {
-    let cwd = env::var("PWD").unwrap_or_else(|_| "/mnt".to_string());
-    let joined = if p.starts_with('/') {
-        p.to_string()
-    } else if cwd == "/" {
-        format!("/{p}")
-    } else {
-        format!("{cwd}/{p}")
-    };
+/// `p` as an absolute path without `.` and `..`, seen from `cwd`.
+pub fn resolve_path(cwd: &str, p: &str) -> String {
+    let joined = if p.starts_with('/') { p.to_string() } else { format!("{cwd}/{p}") };
     let mut parts: Vec<&str> = Vec::new();
     for seg in joined.split('/') {
         match seg {
@@ -199,11 +192,7 @@ pub fn resolve_path(p: &str) -> String {
             s => parts.push(s),
         }
     }
-    if parts.is_empty() {
-        "/".to_string()
-    } else {
-        format!("/{}", parts.join("/"))
-    }
+    format!("/{}", parts.join("/"))
 }
 
 pub struct WalkOptions {
@@ -220,10 +209,6 @@ pub struct WalkEntry {
     pub display_path: String,
     pub rel_path: String,
     pub is_dir: bool,
-}
-
-pub fn walk_root(root_arg: &str, opts: &WalkOptions) -> Vec<WalkEntry> {
-    walk(&resolve_path(root_arg), root_arg, &resolve_path("."), opts)
 }
 
 /// What a search of `abs`, written `shown` by the caller, reads. A file that is named is read
@@ -295,9 +280,6 @@ impl Walk<'_> {
 
         let takes = opts.globs.iter().any(|g| !g.negated);
         for name in names {
-            if name == ".git" && !opts.no_ignore {
-                continue;
-            }
             let hidden = !opts.hidden && name.starts_with('.');
             // Only a glob can take a hidden name in
             if hidden && !takes {

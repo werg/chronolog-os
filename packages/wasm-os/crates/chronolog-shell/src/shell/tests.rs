@@ -584,3 +584,38 @@ fn rg_leaves_out_what_gitignore_and_hidden_names_say_and_globs_overrule_them() {
     }
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn rg_prints_what_ripgrep_prints_and_says_what_it_could_not_search() {
+    let root = std::env::temp_dir().join(format!("chronolog-shell-rg-output-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("d/.git")).unwrap();
+    let put = |path: &str, data: &[u8]| std::fs::write(root.join(path), data).unwrap();
+    put("a", b"foo\nbar\nfoo foo\n");
+    put("d/b", b"foo\n");
+    put("d/.git/c", b"foo\n");
+    put("d/early", b"foo\0\nfoo\n");
+    // The NUL is in the second piece read, after a match in the first
+    put("d/late", format!("foo\n{}\0\n", "pad\n".repeat(20000)).as_bytes());
+    let check = |args: &str, status: i32, expected: &str, told: &str| {
+        let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+        let (mut out, mut err) = (vec![], vec![]);
+        let code = sh.run_script(&format!("cd {} && rg {args}", root.display()), b"", &mut out, &mut err);
+        let got = (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned());
+        assert_eq!(got, (status, expected.to_string(), told.to_string()), "rg {args}");
+    };
+    let gone = "rg: nope: IO error for operation on nope: No such file or directory (os error 2)\n";
+    let late = "d/late: WARNING: stopped searching binary file after match (found \"\\0\" byte around offset 80004)\n";
+    check("foo a", 0, "foo\nfoo foo\n", "");
+    check("-H -n foo a", 0, "a:1:foo\na:3:foo foo\n", "");
+    check("-c -o foo a", 0, "3\n", "");
+    check("foo a nope", 2, "a:foo\na:foo foo\n", gone);
+    check("foo nope", 2, "", gone);
+    check("-q foo a nope", 0, "", "");
+    check("foo d", 0, &format!("d/b:foo\nd/late:foo\n{late}"), "");
+    check("-c foo d", 0, "d/b:1\n", "");
+    check("foo d/early", 0, "binary file matches (found \"\\0\" byte around offset 3)\n", "");
+    check("-l --hidden foo d", 0, "d/.git/c\nd/b\nd/late\n", "");
+    check("-n -C1 bar a d/b", 0, "a-1-foo\na:2:bar\na-3-foo foo\n", "");
+    std::fs::remove_dir_all(&root).unwrap();
+}
