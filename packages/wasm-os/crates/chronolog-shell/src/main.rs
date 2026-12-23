@@ -15,6 +15,7 @@ mod coreutils;
 mod format;
 mod git;
 mod glob;
+mod input;
 /// The search programs' walk, so that the built-in `rg` leaves out what they do.
 #[path = "../../chronolog-search/src/ignore.rs"]
 mod ignore;
@@ -32,7 +33,7 @@ mod text;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -46,15 +47,14 @@ fn main() {
     env_map.entry("HOME".to_string()).or_insert_with(|| "/mnt".to_string());
     env_map.entry("PATH".to_string()).or_insert_with(|| "/pkg".to_string());
 
-    let mut stdin_bytes = Vec::new();
-    let _ = io::stdin().read_to_end(&mut stdin_bytes);
+    let stdin = input::Input::own();
     let mut stdout_buf = Vec::new();
     let mut stderr_buf = Vec::new();
 
     let mut sh = shell::Shell::new(cwd, env_map, Vec::new());
 
     let code = if args.is_empty() {
-        let script = String::from_utf8_lossy(&stdin_bytes).into_owned();
+        let script = String::from_utf8_lossy(&stdin).into_owned();
         sh.run_script(&script, &[], &mut stdout_buf, &mut stderr_buf)
     } else {
         // A program of a directory (`/mnt/build.sh`) keeps its path; `/bin/ls` is the shell's own
@@ -63,10 +63,10 @@ fn main() {
         // Whoever started this program as `sh` wants this one; `bash` may be a package
         if matches!(args[0].as_str(), "sh" | "chronolog-shell") || sh.is_own_shell(prog) {
             sh.arg0 = prog.into();
-            sh.invoke(&args[1..], &stdin_bytes, &mut stdout_buf, &mut stderr_buf)
+            sh.invoke(&args[1..], &stdin, &mut stdout_buf, &mut stderr_buf)
         } else {
             // Direct multicall / argv invocation (e.g. ["git", "status"], ["ls", "-l", "/mnt"])
-            sh.dispatch(prog, &args[1..], &stdin_bytes, &mut stdout_buf, &mut stderr_buf)
+            sh.start(prog, &args[1..], &stdin, &mut stdout_buf, &mut stderr_buf)
         }
     };
 

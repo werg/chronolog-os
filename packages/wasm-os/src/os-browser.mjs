@@ -140,6 +140,18 @@ const DEFAULT_MAX_FUEL = 100_000_000_000
 // With it every OS run has a limited program, which Chronolog proves once its process proofs
 // commit packages' limits (upstream DX20).
 export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
+
+/** The shell's package, /pkg/sh, of a stored shell module. @param {Cas} cas @param {CasRef} wasmRef @returns {Promise<CasRef>} */
+export const putShellPackage = async (cas, wasmRef) => (await putWasiToolPackage(cas, { name: 'sh', wasmRef, limits: SHELL_LIMITS })).ref
+
+/**
+ * The shell's own commands that are programs elsewhere: the image has each as `/pkg/<name>`, the
+ * shell's package once more, which runs the command it is started as. So `subprocess.run(['ls'])`,
+ * `make` and `find -exec rm` find them. A package with a program of the name comes before it.
+ */
+export const SHELL_COMMANDS = Object.freeze(('awk base64 basename bash cat chmod cmp comm cp cut date dd diff dirname echo env expr false file find git ' +
+  'grep groups gunzip gzip head id jq ln ls mkdir mktemp mv nl paste patch printf pwd readlink realpath rev rg rm rmdir sed seq sha1sum sha256sum ' +
+  'sleep sort stat tac tail tar tee test timeout touch tr true uname uniq unzstd wc which whoami xargs zcat zstd zstdcat').split(' '))
 const TEXT_DECODER = new TextDecoder()
 const TEXT_ENCODER = new TextEncoder()
 
@@ -264,7 +276,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
     seedStandardModules(cas),
   ])
   const shellRef = shellHash === null ? null : casRef(shellHash)
-  shell ??= (await putWasiToolPackage(cas, { name: 'sh', wasmRef: shellRef, limits: SHELL_LIMITS })).ref
+  shell ??= await putShellPackage(cas, /** @type {CasRef} */ (shellRef))
   const descriptor = await putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,

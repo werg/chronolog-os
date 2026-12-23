@@ -15,9 +15,15 @@ mod arith;
 mod builtins;
 mod cond;
 mod expand;
+mod fds;
 mod find;
+mod jobs;
+mod lookup;
+mod session;
 mod syntax;
+mod vars;
 
+use crate::input::Input;
 use crate::support::{take_unsupported, unsupported};
 use crate::{chronolog_cli, coreutils, git};
 use chronolog_proc_sdk as sdk;
@@ -50,13 +56,6 @@ impl ProcessIdentity {
     }
 }
 
-/// What a `local` variable hides until its function returns.
-#[derive(Clone)]
-pub struct Outer {
-    value: Option<String>,
-    array: Option<BTreeMap<usize, String>>,
-}
-
 #[derive(Clone)]
 pub struct Shell {
     pub cwd: String,
@@ -64,12 +63,14 @@ pub struct Shell {
     pub identity: Rc<ProcessIdentity>,
     pub pos_args: Vec<String>,
     pub functions: Rc<BTreeMap<String, Rc<[Token]>>>,
-    pub local_scopes: Vec<BTreeMap<String, Outer>>,
+    pub local_scopes: Vec<BTreeMap<String, vars::Outer>>,
     pub last_status: i32,
     pub errexit: bool,
     pub pipefail: bool,
     pub arg0: String,
     nounset: bool,
+    /// The shell `-c` started, outside its subshells: without -e an unset parameter ends it with 127.
+    command_string: bool,
     xtrace: bool,
     ignore_errexit: bool,
     input_offset: usize,
@@ -82,14 +83,26 @@ pub struct Shell {
     jump: Option<(usize, bool)>,
     /// Inside a block with `2>&1`: what each command writes to stderr goes to stdout as it ends.
     merged: bool,
-    /// The status of each command started with `&`, which runs to its end at once. The first is
-    /// process 2, for `$!` and `wait`.
-    background: Vec<i32>,
+    background: Vec<jobs::Job>,
+    /// The seconds the shell has slept, which nothing waited for.
+    clock: f64,
     /// `getopts`: characters read of the argument OPTIND names.
     option_at: usize,
     exit_trap: Option<String>,
-    interrupt_trap: Option<String>,
+    /// By signal number; an empty one ignores it.
+    traps: Rc<BTreeMap<i32, String>>,
     arrays: Rc<BTreeMap<String, BTreeMap<usize, String>>>,
+    /// `declare -A`
+    assocs: Rc<BTreeMap<String, BTreeMap<String, String>>>,
+    attributes: Rc<vars::Attributes>,
+    allexport: bool,
+    descriptors: Rc<fds::Descriptors>,
+    dir_stack: Rc<Vec<String>>,
+    aliases: Rc<BTreeMap<String, String>>,
+    globstar: bool,
+    umask: Option<u32>,
+    /// `${PIPESTATUS[@]}`: the statuses of the last pipeline's commands.
+    pipe_status: Vec<i32>,
     dynamic_packages: Rc<BTreeMap<String, String>>,
     dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
@@ -130,6 +143,7 @@ impl Shell {
             pipefail: false,
             arg0: "sh".into(),
             nounset: false,
+            command_string: false,
             xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
@@ -140,10 +154,20 @@ impl Shell {
             jump: None,
             merged: false,
             background: Vec::new(),
+            clock: 0.0,
             option_at: 0,
             exit_trap: None,
-            interrupt_trap: None,
+            traps: Rc::default(),
             arrays: Rc::new(BTreeMap::new()),
+            assocs: Rc::default(),
+            attributes: Rc::default(),
+            allexport: false,
+            descriptors: Rc::default(),
+            dir_stack: Rc::default(),
+            aliases: Rc::default(),
+            globstar: false,
+            umask: None,
+            pipe_status: Vec::new(),
             dynamic_packages,
             dynamic_packages_raw,
             exit_requested: None,
@@ -154,7 +178,7 @@ impl Shell {
     fn subshell(&self, pos_args: Vec<String>, arg0: String) -> Self {
         Self {
             cwd: self.cwd.clone(),
-            env: Rc::clone(&self.env),
+            env: self.exported(),
             identity: Rc::clone(&self.identity),
             pos_args,
             functions: Rc::new(BTreeMap::new()),
@@ -164,6 +188,7 @@ impl Shell {
             pipefail: false,
             arg0,
             nounset: false,
+            command_string: false,
             xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
@@ -174,10 +199,20 @@ impl Shell {
             jump: None,
             merged: false,
             background: Vec::new(),
+            clock: 0.0,
             option_at: 0,
             exit_trap: None,
-            interrupt_trap: None,
+            traps: Rc::default(),
             arrays: Rc::new(BTreeMap::new()),
+            assocs: Rc::default(),
+            attributes: Rc::default(),
+            allexport: false,
+            descriptors: Rc::clone(&self.descriptors),
+            dir_stack: Rc::default(),
+            aliases: Rc::default(),
+            globstar: false,
+            umask: self.umask,
+            pipe_status: Vec::new(),
             dynamic_packages: Rc::clone(&self.dynamic_packages),
             dynamic_packages_raw: self.dynamic_packages_raw.clone(),
             exit_requested: None,
@@ -188,7 +223,7 @@ impl Shell {
     /// Child environment for `/pkg/*` invocations: keeps user shell exports while restoring
     /// immutable OS-assigned Chronolog provenance and package-map variables from startup.
     pub fn spawn_env(&self) -> BTreeMap<String, String> {
-        let mut child = (*self.env).clone();
+        let mut child = Rc::unwrap_or_clone(self.exported());
         child.insert("CHRONOLOG_IDENTITY".into(), self.identity.kind.clone());
         match self.identity.principal.as_deref() {
             Some(p) => { child.insert("CHRONOLOG_PRINCIPAL".into(), p.into()); }
@@ -260,7 +295,7 @@ impl Shell {
                     let status = child.exec_list(&tokens[start..end], &mut 0, &[], stdin, stdout, stderr);
                     child.finish(status, stdin, stdout, stderr)
                 };
-                self.background.push(status);
+                self.started(&tokens[start..end], status, stdin, stderr);
                 *pos = end + 1;
                 self.last_status = 0;
                 continue;
@@ -350,8 +385,12 @@ impl Shell {
         stderr: &mut Vec<u8>,
     ) -> i32 {
         if stages.len() == 1 {
-            return self.exec_simple(stages[0], stdin, stdout, stderr);
+            let rc = self.exec_simple(stages[0], stdin, stdout, stderr);
+            self.pipe_status.clear();
+            self.pipe_status.push(rc);
+            return rc;
         }
+        let mut statuses = Vec::with_capacity(stages.len());
         let mut buf_a: Vec<u8> = Vec::new();
         let mut buf_b: Vec<u8> = Vec::new();
         let mut use_a = false;
@@ -386,9 +425,11 @@ impl Shell {
                 child.finish(rc, &buf_b, &mut buf_a, stderr)
             };
             if idx == 0 { self.input_offset = child.input_offset; }
+            statuses.push(rc);
             if !self.pipefail || rc != 0 { result = rc; }
             use_a = if idx == 0 { true } else { !use_a };
         }
+        self.pipe_status = statuses;
         result
     }
 
@@ -493,7 +534,7 @@ impl Shell {
         if let Some(code) = self.exit_requested { return code; }
         let body = loop_body(tokens, pos);
         for item in items {
-            self.assign(name, item);
+            if !self.assign_or_say(name, item, stderr) { return 1; }
             if !self.run_body(body, &mut rc, stdin, stdout, stderr) { break; }
         }
         rc
@@ -582,6 +623,9 @@ impl Shell {
     ) -> i32 {
         let compound = syntax::compound_len(stage);
         let (block, tail) = stage.split_at(compound);
+        if tail.iter().any(fds::redirects_descriptors) {
+            return self.exec_with_descriptors(stage, compound, stdin, stdout, stderr);
+        }
         let mut process_files = syntax::ProcessFiles::default();
         let mut stage = Cow::Borrowed(tail);
         if tail.iter().any(|t| matches!(t, Token::Process(_))) {
@@ -713,7 +757,10 @@ impl Shell {
                 continue;
             }
             if self.xtrace { let _ = writeln!(stderr, "+ {name}={}", quoted(&value)); }
-            self.assign(name, value);
+            if !self.assign(name, value) {
+                self.fail(1, &format!("{name}: readonly variable"), stderr);
+                return 1;
+            }
         }
         if pure { return self.substitution_status.take().unwrap_or(0); }
 
@@ -722,10 +769,12 @@ impl Shell {
         // The assignments these take are not split
         let declares = raw_words.get(cmd_start).is_some_and(|w| matches!(*w, "export" | "local" | "readonly" | "declare" | "typeset"));
         for &w in &raw_words[cmd_start..] {
-            match assignment(w).filter(|_| declares) {
+            match declares.then(|| assignment(w)).flatten() {
                 Some((name, _, value)) if value.starts_with('(') => {
-                    if raw_words[cmd_start] == "local" { self.localize(name); }
+                    self.prepare_array(raw_words[cmd_start], argv.get(1..).unwrap_or_default(), name, stderr);
                     self.array_assign(w, stdin, stderr);
+                    // The builtin gives the name its attributes
+                    argv.push(name.into());
                 }
                 Some((name, append, value)) => {
                     let before = if append { self.value_of(name).into_owned() } else { String::new() };
@@ -778,14 +827,8 @@ impl Shell {
         let mut local_out = Vec::new();
         let mut local_err = Vec::new();
 
-        // Temporarily apply prefix env assignments
-        let mut saved_env: Vec<(String, Option<String>)> = Vec::new();
-        if !assigns.is_empty() {
-            let env_mut = Rc::make_mut(&mut self.env);
-            for (k, v) in &assigns {
-                saved_env.push((k.clone(), env_mut.insert(k.clone(), v.clone())));
-            }
-        }
+        // Variables set for this command only
+        let saved_env = if assigns.is_empty() { Vec::new() } else { self.lend(&assigns, stderr) };
 
         // Most commands can append directly to the next pipeline buffer.
         // Only isolate outputs that will be redirected or combined.
@@ -822,16 +865,7 @@ impl Shell {
         if redirected { self.input_offset = offset; }
         self.merged = merged;
 
-        // Restore prefix env assignments
-        if !saved_env.is_empty() {
-            let env_mut = Rc::make_mut(&mut self.env);
-            for (k, prev) in saved_env {
-                match prev {
-                    Some(old) => { env_mut.insert(k, old); }
-                    None => { env_mut.remove(&k); }
-                }
-            }
-        }
+        self.give_back(saved_env);
 
         if direct {
             if merged { stdout.append(stderr); }
@@ -851,6 +885,7 @@ impl Shell {
         if let Some((path, append)) = redir_out {
             if path != "/dev/null" {
                 let abs = coreutils::resolve_path(&self.cwd, &path);
+                let new = self.makes(&abs);
                 let write_res = if append {
                     fs::OpenOptions::new()
                         .create(true)
@@ -860,6 +895,7 @@ impl Shell {
                 } else {
                     fs::write(&abs, &local_out)
                 };
+                if new && write_res.is_ok() { self.made(&abs, false); }
                 if let Err(e) = write_res {
                     let _ = writeln!(stderr, "sh: {path}: {e}");
                     return 1;
@@ -872,6 +908,7 @@ impl Shell {
         if let Some((path, append)) = redir_err {
             if path != "/dev/null" {
                 let abs = coreutils::resolve_path(&self.cwd, &path);
+                let new = self.makes(&abs);
                 let write_res = if append {
                     fs::OpenOptions::new()
                         .create(true)
@@ -881,6 +918,7 @@ impl Shell {
                 } else {
                     fs::write(&abs, &local_err)
                 };
+                if new && write_res.is_ok() { self.made(&abs, false); }
                 if let Err(e) = write_res {
                     let _ = writeln!(stderr, "sh: {path}: {e}");
                     return 1;
@@ -894,11 +932,50 @@ impl Shell {
         rc
     }
 
+    /// Whether a package has a program for `name`; the image's names for this shell's commands are none.
+    fn has_program(&self, name: &str) -> bool {
+        self.dynamic_packages.contains_key(name)
+            || std::path::Path::new("/pkg").join(name).exists() && !crate::support::is_shell_name(name)
+    }
+
+    /// The command this program was started as (`["ls", "-l"]`): as `dispatch`, but its input is
+    /// read only where the command wants it.
+    pub fn start(&mut self, cmd: &str, args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let cmd = package_command(cmd).filter(|name| !self.has_program(name)).unwrap_or(cmd);
+        // These start commands, which may want it, or are the language itself
+        let starts = match cmd {
+            "find" => args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")),
+            "env" => !args.is_empty(),
+            _ => false,
+        };
+        if !starts && !(crate::support::program_first(cmd, args) && self.has_program(cmd)) {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            take_unsupported();
+            let rc = match cmd {
+                "find" => Some(self.find(args, &[], &mut out, &mut err)),
+                "git" if !git_goes_out(args) => Some(git::run(args, &self.cwd, &self.env, stdin, &mut out, &mut err)),
+                _ => coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, &mut out, &mut err),
+            };
+            if let Some(rc) = rc.filter(|_| !take_unsupported()) {
+                stdout.append(&mut out);
+                stderr.append(&mut err);
+                return rc;
+            }
+        }
+        self.dispatch(cmd, args, stdin, stdout, stderr)
+    }
+
     /// Run a command by its name or path. A builtin that does not support what it is asked leaves
     /// the command to the installed program of its name.
     pub fn dispatch(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let is_function = self.functions.contains_key(cmd);
         let unread = self.input_offset;
+        // A directory of the script's own on PATH comes before the system's commands
+        if !is_function && !cmd.contains('/') && !lookup::is_builtin(cmd) {
+            if let Some((file, true)) = self.on_path(cmd) {
+                return self.run_file(&file, &file, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr);
+            }
+        }
         if !is_function && crate::support::program_first(cmd, args) {
             if let Some(rc) = self.run_package(cmd, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr) { return rc; }
         }
@@ -920,8 +997,9 @@ impl Shell {
     fn run_package(&mut self, name: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> Option<i32> {
         if name.contains('/') { return None; }
         let installed = self.dynamic_packages.get(name).cloned();
-        if installed.is_none() && !std::path::Path::new("/pkg").join(name).exists() { return None; }
+        if !self.has_program(name) { return None; }
         let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
+        crate::access::program_started();
         let ran = match installed {
             Some(program) => sdk::spawn_program(&program, &argv, &self.spawn_env(), &self.cwd, stdin),
             None => sdk::spawn_package(name, &argv, &self.spawn_env(), &self.cwd, stdin),
@@ -998,42 +1076,15 @@ impl Shell {
                 self.pos_args.drain(..n);
                 return 0;
             }
-            "export" | "readonly" | "declare" | "typeset" => {
-                let flags = args.iter().take_while(|a| a.starts_with('-')).count();
-                if cmd != "export" && args[..flags].iter().any(|f| f.contains('A')) {
-                    self.fail(2, "declare: associative arrays are not supported", stderr);
-                    return 2;
-                }
-                for a in &args[flags..] {
-                    if let Some((k, v)) = a.split_once('=') {
-                        Rc::make_mut(&mut self.env).insert(k.to_string(), v.to_string());
-                    }
-                }
-                return 0;
-            }
-            "unset" => {
-                for a in args {
-                    if let Some((name, Some(index))) = a.strip_suffix(']').and_then(|s| s.split_once('[')).map(|(name, i)| (name, i.parse::<usize>().ok())) {
-                        if self.arrays.contains_key(name) {
-                            if let Some(items) = Rc::make_mut(&mut self.arrays).get_mut(name) {
-                                items.remove(&index);
-                            }
-                        }
-                    } else {
-                        if self.env.contains_key(a) {
-                            Rc::make_mut(&mut self.env).remove(a);
-                        }
-                        if self.arrays.contains_key(a) {
-                            Rc::make_mut(&mut self.arrays).remove(a);
-                        }
-                    }
-                }
-                return 0;
-            }
+            "export" | "readonly" | "declare" | "typeset" | "local" => return self.declare(cmd, args, stdout, stderr),
+            "unset" => return self.unset(args, stderr),
             "set" => return self.options(args, stdout, stderr),
             "read" => return self.read_line(args, stdin, stderr),
             "trap" => return self.trap(args, stdout, stderr),
-            "kill" => return self.interrupt(args, stdin, stdout, stderr),
+            "kill" => return self.kill(args, stdin, stdout, stderr),
+            "jobs" => return self.jobs(args, stdout),
+            "sleep" => return self.sleep(args, stderr),
+            "timeout" => return self.timeout(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
             "eval" => {
                 let code_str = args.join(" ");
                 return self.eval(&code_str, stdin, stdout, stderr);
@@ -1041,11 +1092,22 @@ impl Shell {
             "break" | "continue" => return self.jump_out(cmd == "continue", args, stderr),
             "getopts" => return self.getopts(args, stderr),
             "command" => return self.command(args, stdin, stdout, stderr),
+            "type" if args.first().is_some_and(|a| a == "-t") => return self.type_words(&args[1..], stdout),
             "type" => return self.command(&[&["-V".to_string()], args].concat(), stdin, stdout, stderr),
+            "which" if args.iter().any(|a| self.on_path(a).is_some()) => {
+                let mut rc = 0;
+                for name in args.iter().filter(|a| *a != "-a") {
+                    match self.find_program(name) {
+                        Some(at) => { let _ = writeln!(stdout, "{at}"); }
+                        None => rc = 1,
+                    }
+                }
+                return rc;
+            }
             "expr" => return self.expr(args, stdout, stderr),
             "printenv" => {
                 let Some(name) = args.first() else { return self.env(args, stdin, stdout, stderr) };
-                let Some(value) = self.env.get(name) else { return 1 };
+                let Some(value) = self.env.get(name).filter(|_| self.is_exported(name)) else { return 1 };
                 let _ = writeln!(stdout, "{value}");
                 return 0;
             }
@@ -1054,23 +1116,12 @@ impl Shell {
                 for expr in args { value = self.arithmetic(expr, stdin, stderr).unwrap_or(0); }
                 return i32::from(value == 0);
             }
-            "wait" => {
-                // Every one has ended: the status is the last operand's
-                return args.last().map_or(0, |pid| {
-                    let job = pid.parse::<usize>().ok().and_then(|pid| pid.checked_sub(2));
-                    job.and_then(|job| self.background.get(job)).copied().unwrap_or(127)
-                });
-            }
+            "wait" => return self.wait(args, stderr),
             "mapfile" | "readarray" => return self.mapfile(args, stdin, stderr),
-            "shopt" => {
-                let on = args.first().is_some_and(|a| a == "-s");
-                if args.len() == 2 && (on || args[0] == "-u") && args[1] == "nullglob" {
-                    self.nullglob = on;
-                    return 0;
-                }
-                let _ = writeln!(stderr, "shopt: only -s and -u nullglob are supported");
-                return 1;
-            }
+            "shopt" => return self.shopt(args, stderr),
+            "pushd" | "popd" | "dirs" => return self.directories(cmd, args, stdout, stderr),
+            "alias" | "unalias" => return self.alias(cmd, args, stdout, stderr),
+            "umask" => return self.umask(args, stdout, stderr),
             "exec" => {
                 let Some(program) = args.first() else {
                     return 0;
@@ -1079,31 +1130,22 @@ impl Shell {
                 self.exit_requested = Some(code);
                 return code;
             }
-            "umask" | "hash" => return 0,
+            "hash" => return 0,
             "printf" if args.first().is_some_and(|a| a == "-v") && args.len() > 2 => {
                 let mut text = Vec::new();
                 let rc = crate::format::printf(&args[2..], &mut text, stderr);
-                self.assign(&args[1], String::from_utf8_lossy(&text).into_owned());
-                return rc;
+                return if self.assign_or_say(&args[1], String::from_utf8_lossy(&text).into_owned(), stderr) { rc } else { 1 };
             }
             "return" => {
-                let code = args.first().and_then(|s| s.parse::<i32>().ok()).unwrap_or(self.last_status);
+                let code = self.status_operand(cmd, args, stderr);
                 self.return_requested = Some(code);
                 return code;
-            }
-            "local" => {
-                for a in args.iter().filter(|a| !a.starts_with('-')) {
-                    let (name, value) = a.split_once('=').map_or((a.as_str(), None), |(name, value)| (name, Some(value)));
-                    self.localize(name);
-                    if let Some(value) = value { self.assign(name, value.to_string()); }
-                }
-                return 0;
             }
             "xargs" => {
                 return self.builtin_xargs(args, stdin, stdout, stderr);
             }
             "exit" => {
-                let code = args.first().and_then(|s| s.parse::<i32>().ok()).unwrap_or(self.last_status);
+                let code = self.status_operand(cmd, args, stderr);
                 self.exit_requested = Some(code);
                 return code;
             }
@@ -1124,11 +1166,8 @@ impl Shell {
             let mut fp = 0;
             let rc = self.exec_list(&fn_body, &mut fp, &[], stdin, stdout, stderr);
             let final_rc = self.return_requested.take().unwrap_or(rc);
-            for (name, outer) in self.local_scopes.pop().unwrap_or_default() {
-                self.forget(&name);
-                if let Some(value) = outer.value { Rc::make_mut(&mut self.env).insert(name, value); }
-                else if let Some(array) = outer.array { Rc::make_mut(&mut self.arrays).insert(name, array); }
-            }
+            let scope = self.local_scopes.pop().unwrap_or_default();
+            self.restore(scope);
             self.pos_args = saved_args;
             self.loops = saved_loops;
             self.return_requested = saved_ret;
@@ -1138,31 +1177,29 @@ impl Shell {
         let stdin = stdin.get(self.input_offset..).unwrap_or_default();
         // 2. Native Chronolog CLI & CAS-native Git
         if cmd == "chronolog" {
-            return chronolog_cli::run(args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
+            return chronolog_cli::run(args, &self.cwd, &self.exported(), &self.identity, stdin, stdout, stderr);
         }
         if cmd == "sudo" || cmd == "pkg" {
             let mut argv = Vec::with_capacity(args.len() + 1);
             argv.push(cmd.to_string());
             argv.extend_from_slice(args);
-            return chronolog_cli::run(&argv, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
+            return chronolog_cli::run(&argv, &self.cwd, &self.exported(), &self.identity, stdin, stdout, stderr);
         }
         if cmd == "git" {
             // External HTTPS `git clone/fetch/push/ls-remote https://...` runs directly via the
             // native Rust WASI `chronolog-tools` binary over `/dev/chronolog` HTTP receipts.
-            let sub = args.first().map(String::as_str).unwrap_or("");
-            if matches!(sub, "clone" | "fetch" | "push" | "ls-remote")
-                && args.iter().skip(1).any(|a| a.starts_with("https://") || a.starts_with("http://"))
-            {
+            if git_goes_out(args) {
                 let mut tool_args = Vec::with_capacity(args.len() + 2);
                 tool_args.push("chronolog-tools".to_string());
                 tool_args.push("git-https".to_string());
                 tool_args.extend_from_slice(args);
                 let tool_env = self.spawn_env();
+                crate::access::program_started();
                 if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                     return finished(cmd, res, stdout, stderr);
                 }
             }
-            return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
+            return git::run(args, &self.cwd, &self.exported(), &Input::Given(stdin), stdout, stderr);
         }
 
         // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
@@ -1180,35 +1217,26 @@ impl Shell {
             return self.run_file(cmd, &path, args, stdin, stdout, stderr);
         }
 
-        // 2b. `/pkg/<name>` is the package's program
+        // 2b. `/pkg/<name>` is the package's program, or this shell's own command of that name
         if let Some(name) = package_command(cmd) {
+            if !self.dynamic_packages.contains_key(name) && crate::support::is_shell_name(name) {
+                return self.dispatch(name, args, stdin, stdout, stderr);
+            }
             return self.run_package(name, args, stdin, stdout, stderr).unwrap_or_else(|| {
                 let _ = writeln!(stderr, "sh: {cmd}: command not found");
                 127
             });
         }
 
-        if cmd == "timeout" {
-            let mut idx = 0;
-            while idx < args.len() && args[idx].starts_with('-') {
-                let flag = &args[idx];
-                idx += 1;
-                if matches!(flag.as_str(), "-s" | "--signal" | "-k" | "--kill-after") && idx < args.len() {
-                    idx += 1;
-                }
-            }
-            if idx + 1 >= args.len() {
-                let _ = writeln!(stderr, "timeout: missing operand");
-                return 125;
-            }
-            // Skip duration token (fuel budget enforces deterministic execution time limits)
-            idx += 1;
-            return self.dispatch(&args[idx], &args[idx + 1..], stdin, stdout, stderr);
-        }
-
         // 3. In-process POSIX coreutils
         if cmd == "find" { return self.find(args, stdin, stdout, stderr); }
-        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr) {
+        // Those that read the environment get the exported variables
+        let env = if matches!(cmd, "env" | "printenv" | "awk" | "jq") { self.exported() } else { Rc::clone(&self.env) };
+        let makes = self.to_be_made(cmd, args);
+        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, &Input::Given(stdin), stdout, stderr) {
+            for path in makes {
+                if let Ok(meta) = fs::metadata(&path) { self.made(&path, meta.is_dir()); }
+            }
             return rc;
         }
 
@@ -1220,6 +1248,7 @@ impl Shell {
             tool_args.push(cmd.to_string());
             tool_args.extend_from_slice(args);
             let tool_env = self.spawn_env();
+            crate::access::program_started();
             if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
@@ -1237,9 +1266,13 @@ impl Shell {
             py_args.push(module.to_string());
             py_args.extend_from_slice(args);
             let py_env = self.spawn_env();
+            crate::access::program_started();
             if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
+        }
+        if let Some((file, _)) = self.on_path(cmd) {
+            return self.run_file(&file, &file, args, stdin, stdout, stderr);
         }
         let _ = writeln!(stderr, "sh: {cmd}: command not found");
         if let Some(say) = fs::read_to_string(crate::pkg::LIST).ok().and_then(|list| crate::pkg::absent(cmd, &list)) {
@@ -1253,7 +1286,7 @@ impl Shell {
     pub fn is_own_shell(&self, cmd: &str) -> bool {
         let name = package_command(cmd).unwrap_or(cmd);
         matches!(name, "sh" | "bash" | "dash" | "ash") && !self.dynamic_packages.contains_key(name)
-            && (cmd == "sh" || !std::path::Path::new("/pkg").join(name).exists())
+            && (cmd == "sh" || !std::path::Path::new("/pkg").join(name).exists() || crate::support::is_shell_name(name))
     }
 
     /// Run the file at `path`, which `cmd` names: a Wasm program, or an executable script through
@@ -1310,6 +1343,7 @@ impl Shell {
 
     fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let argv: Vec<String> = std::iter::once(cmd.to_string()).chain(args.iter().cloned()).collect();
+        crate::access::program_started();
         let (code, why) = match sdk::spawn_path(path, &argv, &self.spawn_env(), &self.cwd, stdin) {
             Ok(res) => return finished(cmd, res, stdout, stderr),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
@@ -1322,9 +1356,20 @@ impl Shell {
         code
     }
 
+    /// The status `exit` and `return` take: their operand modulo 256.
+    fn status_operand(&self, cmd: &str, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        let Some(arg) = args.first() else { return self.last_status };
+        arg.trim().parse::<i64>().map_or_else(|_| {
+            let _ = writeln!(stderr, "sh: {cmd}: {arg}: numeric argument required");
+            2
+        }, |n| n.rem_euclid(256) as i32)
+    }
+
     /// `env [-i] [-u name] [NAME=value...] [command [args...]]`
     fn env(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut child = self.child();
+        child.env = self.exported();
+        child.attributes = Rc::default();
         let mut i = 0;
         while let Some(arg) = args.get(i) {
             let env = Rc::make_mut(&mut child.env);
@@ -1385,19 +1430,6 @@ impl Shell {
         }
     }
 
-    /// Keep a variable's value until the function that runs returns, and begin without one.
-    fn localize(&mut self, name: &str) {
-        let Some(scope) = self.local_scopes.last_mut() else { return };
-        if scope.contains_key(name) { return; }
-        scope.insert(name.into(), Outer { value: self.env.get(name).cloned(), array: self.arrays.get(name).cloned() });
-        self.forget(name);
-    }
-
-    fn forget(&mut self, name: &str) {
-        if self.env.contains_key(name) { Rc::make_mut(&mut self.env).remove(name); }
-        if self.arrays.contains_key(name) { Rc::make_mut(&mut self.arrays).remove(name); }
-    }
-
     fn builtin_xargs(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut max_args = usize::MAX;
         let mut replace: Option<String> = None;
@@ -1410,7 +1442,7 @@ impl Shell {
                 // Only its own options: the command's may have the same names
                 let short = crate::support::short_options("xargs", std::slice::from_ref(&arg));
                 if short.first() != Some(&arg) {
-                    args.to_mut().splice(i..=i, short);
+                    args.to_mut().splice(i..=i, short.into_owned());
                     continue;
                 }
             }
@@ -1493,6 +1525,12 @@ impl Shell {
     }
 }
 
+/// Whether git talks to another host here, which `chronolog-tools` does.
+fn git_goes_out(args: &[String]) -> bool {
+    args.first().is_some_and(|sub| matches!(sub.as_str(), "clone" | "fetch" | "push" | "ls-remote"))
+        && args.iter().skip(1).any(|a| a.starts_with("https://") || a.starts_with("http://"))
+}
+
 /// The package a path names as a command: `/pkg/jq`, but no file inside a package.
 fn package_command(path: &str) -> Option<&str> {
     path.strip_prefix("/pkg/").filter(|name| !name.is_empty() && !name.contains('/'))
@@ -1550,6 +1588,8 @@ fn redirecting_exec(tokens: &[Token], start: usize) -> Option<usize> {
         match token {
             Token::ErrToOut | Token::OutToErr | Token::Heredoc { .. } => {}
             Token::Word(_) | Token::Semi | Token::Pipe | Token::AndIf | Token::OrIf | Token::Background => return None,
+            // These are kept by `exec` itself
+            Token::OpenFd { .. } | Token::DupFd { .. } => return None,
             // The file's name
             _ => { words.next(); }
         }
@@ -1644,6 +1684,10 @@ pub enum Token {
     RedirBothAppend,
     ErrToOut,
     OutToErr,
+    /// `3> file`, `3>> file` and `3< file`
+    OpenFd { fd: u8, reads: bool, append: bool },
+    /// `>&3`, `2>&3`, `<&3`, and `3>&-`, which has no `from`
+    DupFd { fd: u8, from: Option<u8> },
     Heredoc { body: String, expand: bool },
     HereString,
 }
@@ -1714,6 +1758,11 @@ fn tokenize(input: &str) -> Vec<Token> {
                 tokens.push(Token::Pipe);
                 i += 1;
             }
+            continue;
+        }
+        if let Some((token, len)) = descriptor_redirection(&bytes[i..]) {
+            tokens.push(token);
+            i += len;
             continue;
         }
         if input[i..].starts_with("&>>") {
@@ -1846,6 +1895,28 @@ fn tokenize(input: &str) -> Vec<Token> {
         tokens.push(Token::Word(input[start..i].to_string()));
     }
     tokens
+}
+
+/// A redirection of a descriptor from 3 on that `bytes` begins with, and its length.
+fn descriptor_redirection(bytes: &[u8]) -> Option<(Token, usize)> {
+    let number = bytes.first().filter(|b| b.is_ascii_digit()).map(|b| b - b'0');
+    let at = usize::from(number.is_some());
+    let reads = match bytes.get(at)? {
+        b'<' => true,
+        b'>' => false,
+        _ => return None,
+    };
+    let fd = number.unwrap_or(u8::from(!reads));
+    if bytes.get(at + 1) == Some(&b'&') {
+        return match bytes.get(at + 2)? {
+            b'-' if fd > 2 => Some((Token::DupFd { fd, from: None }, at + 3)),
+            from @ b'3'..=b'9' => Some((Token::DupFd { fd, from: Some(from - b'0') }, at + 3)),
+            _ => None,
+        };
+    }
+    let append = !reads && bytes.get(at + 1) == Some(&b'>');
+    if fd < 3 || matches!(bytes.get(at + 1), Some(b'<' | b'(')) { return None; }
+    Some((Token::OpenFd { fd, reads, append }, at + 1 + usize::from(append)))
 }
 
 /// The `]]` that ends the test that begins at `i`.

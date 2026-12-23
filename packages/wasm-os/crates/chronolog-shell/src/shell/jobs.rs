@@ -1,0 +1,285 @@
+//! Jobs, signals and time, as far as one run has them. A command started with `&` has run to its
+//! end at once. Only `sleep` takes time, on a clock of the shell's own that nothing waits for, so a
+//! `sleep ... &` is still running until the shell has slept or waited past it. The one process a
+//! signal reaches beyond such a job is the shell itself.
+use super::{Shell, Token};
+use std::io::Write;
+use std::rc::Rc;
+
+/// What was started with `&`. The first is process 2, for `$!`, `wait` and `kill`.
+#[derive(Clone)]
+pub(super) struct Job {
+    status: i32,
+    /// When its sleep is over, on the shell's clock.
+    ends: f64,
+    text: String,
+    waited: bool,
+}
+
+/// The signals a script may name.
+const SIGNALS: [(i32, &str); 12] = [(1, "HUP"), (2, "INT"), (3, "QUIT"), (6, "ABRT"), (9, "KILL"), (10, "USR1"), (12, "USR2"),
+    (13, "PIPE"), (14, "ALRM"), (15, "TERM"), (18, "CONT"), (19, "STOP")];
+
+/// A signal by its number or name; 0 asks only whether the process is there.
+fn signal(word: &str) -> Option<i32> {
+    if let Ok(number) = word.parse::<i32>() {
+        return (number == 0 || SIGNALS.iter().any(|(n, _)| *n == number)).then_some(number);
+    }
+    let name = word.to_ascii_uppercase();
+    let name = name.strip_prefix("SIG").unwrap_or(&name);
+    SIGNALS.iter().find(|(_, n)| *n == name).map(|(n, _)| *n)
+}
+
+/// Seconds, as `sleep` and `timeout` take them: `1.5`, `2m`, `infinity`.
+fn duration(word: &str) -> Option<f64> {
+    if matches!(word, "inf" | "infinity") { return Some(f64::INFINITY); }
+    let (number, unit) = match word.char_indices().last()? {
+        (at, 's') => (&word[..at], 1.0),
+        (at, 'm') => (&word[..at], 60.0),
+        (at, 'h') => (&word[..at], 3600.0),
+        (at, 'd') => (&word[..at], 86400.0),
+        _ => (word, 1.0),
+    };
+    number.parse::<f64>().ok().filter(|n| *n >= 0.0).map(|n| n * unit)
+}
+
+impl Shell {
+    /// Keep the job that `tokens` were, which ran with `status`.
+    pub(super) fn started(&mut self, tokens: &[Token], status: i32, stdin: &[u8], stderr: &mut Vec<u8>) {
+        let mut job = Job { status, ends: self.clock, text: String::new(), waited: false };
+        // A job that only sleeps has done nothing yet that shows
+        if matches!(tokens.first(), Some(Token::Word(w)) if w == "sleep") && !tokens.iter().any(|t| matches!(t, Token::Pipe | Token::AndIf | Token::OrIf)) {
+            let mut words = vec!["sleep".to_string()];
+            for token in &tokens[1..] {
+                match token {
+                    Token::Word(w) if !w.contains(['(', '`']) => words.push(self.expand_single(w, stdin, stderr)),
+                    _ => break,
+                }
+            }
+            if let Some(seconds) = words[1..].iter().map(|w| duration(w)).sum::<Option<f64>>() {
+                job.ends += seconds;
+                job.text = words.join(" ");
+            }
+        }
+        self.background.push(job);
+    }
+
+    pub(super) fn sleep(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        if args.is_empty() {
+            let _ = writeln!(stderr, "sleep: missing operand");
+            return 1;
+        }
+        let mut seconds = 0.0;
+        for arg in args {
+            let Some(one) = duration(arg) else {
+                let _ = writeln!(stderr, "sleep: invalid time interval '{arg}'");
+                return 1;
+            };
+            seconds += one;
+        }
+        self.clock += seconds;
+        0
+    }
+
+    /// `timeout [options] duration command [args...]`. Only a `sleep` can outlast its time.
+    pub(super) fn timeout(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let (mut at, mut sends, mut preserve) = (0, 15, false);
+        while let Some(flag) = args.get(at).filter(|a| a.starts_with('-') && a.len() > 1) {
+            at += 1;
+            preserve |= flag == "--preserve-status";
+            let value = if matches!(flag.as_str(), "-s" | "--signal" | "-k" | "--kill-after") {
+                at += 1;
+                args.get(at - 1).map(|v| (flag.as_str(), v.as_str()))
+            } else {
+                flag.strip_prefix("--signal=").or_else(|| flag.strip_prefix("-s")).map(|v| ("-s", v))
+            };
+            if let Some(("-s" | "--signal", value)) = value { sends = signal(value).unwrap_or(sends); }
+        }
+        let (Some(limit), Some(command)) = (args.get(at), args.get(at + 1)) else {
+            let _ = writeln!(stderr, "timeout: missing operand");
+            return 125;
+        };
+        let Some(limit) = duration(limit) else {
+            let _ = writeln!(stderr, "timeout: invalid time interval '{limit}'");
+            return 125;
+        };
+        let rest = &args[at + 2..];
+        if command == "sleep" && limit > 0.0 && rest.iter().map(|w| duration(w)).sum::<Option<f64>>().is_some_and(|s| s > limit) {
+            self.clock += limit;
+            return if preserve || sends == 9 { 128 + sends } else { 124 };
+        }
+        self.dispatch(command, rest, stdin, stdout, stderr)
+    }
+
+    /// The job `%n`, `%%` or a process id names.
+    fn job(&self, word: &str) -> Option<usize> {
+        let index = match word.strip_prefix('%') {
+            Some("" | "%" | "+") => self.background.len().checked_sub(1),
+            Some(number) => number.parse::<usize>().ok()?.checked_sub(1),
+            None => word.parse::<usize>().ok()?.checked_sub(2),
+        };
+        index.filter(|&i| i < self.background.len())
+    }
+
+    /// `kill [-s signal | -signal] pid | %job...`
+    pub(super) fn kill(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let mut targets = args;
+        let named = match args.first().map(String::as_str) {
+            Some("-s" | "-n") => {
+                targets = args.get(2..).unwrap_or_default();
+                args.get(1).map(String::as_str)
+            }
+            Some("--") => None,
+            Some(flag) if flag.starts_with('-') => {
+                targets = &args[1..];
+                Some(&flag[1..])
+            }
+            _ => None,
+        };
+        if targets.first().is_some_and(|a| a == "--") { targets = &targets[1..]; }
+        let Some(number) = named.map_or(Some(15), signal) else {
+            let _ = writeln!(stderr, "sh: kill: {}: invalid signal specification", named.unwrap_or_default());
+            return 1;
+        };
+        if targets.is_empty() {
+            let _ = writeln!(stderr, "kill: usage: kill [-s sigspec | -signum] pid | jobspec ...");
+            return 2;
+        }
+        let mut rc = 0;
+        for target in targets {
+            // `$$` is 1
+            if target == "1" {
+                self.signalled(number, stdin, stdout, stderr);
+                continue;
+            }
+            let found = if target == "0" {
+                for job in &mut self.background {
+                    if number != 0 && job.ends > self.clock { (job.status, job.ends) = (128 + number, self.clock); }
+                }
+                true
+            } else if let Some(index) = self.job(target) {
+                let clock = self.clock;
+                let job = &mut self.background[index];
+                if job.ends > clock {
+                    if !matches!(number, 0 | 18 | 19) { (job.status, job.ends) = (128 + number, clock); }
+                    true
+                } else {
+                    // One that ended and was not waited for takes a signal, but is not there
+                    number != 0 && !job.waited
+                }
+            } else {
+                false
+            };
+            if !found {
+                let _ = writeln!(stderr, "sh: kill: ({target}) - No such process");
+                rc = 1;
+            }
+        }
+        rc
+    }
+
+    /// The shell got the signal `number`: its trap runs, or it ends.
+    fn signalled(&mut self, number: i32, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        if matches!(number, 0 | 18 | 19) { return; }
+        let Some(action) = self.traps.get(&number).cloned() else {
+            // Nothing runs after KILL
+            if number == 9 { self.exit_trap = None; }
+            self.exit_requested = Some(128 + number);
+            return;
+        };
+        if action.is_empty() { return; }
+        // Not again while it runs
+        Rc::make_mut(&mut self.traps).remove(&number);
+        self.eval(&action, stdin, stdout, stderr);
+        Rc::make_mut(&mut self.traps).entry(number).or_insert(action);
+    }
+
+    /// `wait [-n] [pid | %job...]`: the status is the last operand's.
+    pub(super) fn wait(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        let next = args.first().is_some_and(|a| a == "-n");
+        let ids = &args[usize::from(next)..];
+        if ids.is_empty() {
+            if !next {
+                for index in 0..self.background.len() { self.waited_for(index); }
+                return 0;
+            }
+            let first = (0..self.background.len()).filter(|&i| !self.background[i].waited)
+                .min_by(|&a, &b| self.background[a].ends.total_cmp(&self.background[b].ends));
+            return first.map_or(127, |index| self.waited_for(index));
+        }
+        let mut status = 0;
+        for id in ids {
+            status = match self.job(id) {
+                Some(index) => self.waited_for(index),
+                None => {
+                    let _ = writeln!(stderr, "sh: wait: {id} is not a child of this shell");
+                    127
+                }
+            };
+        }
+        status
+    }
+
+    fn waited_for(&mut self, index: usize) -> i32 {
+        let job = &mut self.background[index];
+        job.waited = true;
+        if job.ends.is_finite() { self.clock = self.clock.max(job.ends); }
+        job.status
+    }
+
+    /// `jobs [-p]`: those still running.
+    pub(super) fn jobs(&mut self, args: &[String], stdout: &mut Vec<u8>) -> i32 {
+        let running: Vec<usize> = (0..self.background.len())
+            .filter(|&i| !self.background[i].waited && self.background[i].ends > self.clock).collect();
+        for (at, &index) in running.iter().enumerate() {
+            let _ = if args.first().is_some_and(|a| a == "-p") {
+                writeln!(stdout, "{}", index + 2)
+            } else {
+                let mark = match running.len() - at { 1 => '+', 2 => '-', _ => ' ' };
+                writeln!(stdout, "[{}]{mark}  {:<27}{} &", index + 1, "Running", self.background[index].text)
+            };
+        }
+        0
+    }
+
+    pub(super) fn trap(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        if args.is_empty() || args == ["-p"] {
+            let mut show = |body: &str, name: &str| {
+                let _ = writeln!(stdout, "trap -- '{}' {name}", body.replace('\'', "'\\''"));
+            };
+            if let Some(body) = &self.exit_trap { show(body, "EXIT"); }
+            for (number, name) in SIGNALS {
+                if let Some(body) = self.traps.get(&number) { show(body, &format!("SIG{name}")); }
+            }
+            return 0;
+        }
+        let args = if args[0] == "--" { &args[1..] } else { args };
+        if args.len() < 2 {
+            let _ = writeln!(stderr, "trap: expected action and signal");
+            return 2;
+        }
+        for name in &args[1..] {
+            let action = (args[0] != "-").then(|| args[0].clone());
+            if name == "EXIT" || name == "0" {
+                self.exit_trap = action;
+                continue;
+            }
+            let Some(number) = signal(name).filter(|n| !matches!(n, 9 | 19)) else {
+                let _ = writeln!(stderr, "trap: unsupported signal {name}");
+                return 2;
+            };
+            match action {
+                Some(action) => { Rc::make_mut(&mut self.traps).insert(number, action); }
+                None => { Rc::make_mut(&mut self.traps).remove(&number); }
+            }
+        }
+        0
+    }
+
+    /// What a subshell keeps of the traps: the signals the shell ignores.
+    pub(super) fn inherited_traps(&mut self) {
+        if self.traps.values().any(|action| !action.is_empty()) {
+            Rc::make_mut(&mut self.traps).retain(|_, action| action.is_empty());
+        }
+    }
+}

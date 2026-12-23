@@ -5,6 +5,7 @@
 //! (`chronolog-source-tree/v2`), with ZERO `.git/objects` loose-file churn, ZERO zlib
 //! compression overhead, and ZERO subprocesses!
 
+use crate::input::Input;
 use crate::access;
 use chronolog_proc_sdk::{self as sdk, content_list};
 use serde_json::{json, Value};
@@ -684,7 +685,7 @@ pub fn run(
     args: &[String],
     cwd: &str,
     env: &BTreeMap<String, String>,
-    stdin: &[u8],
+    stdin: &Input,
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
 ) -> i32 {

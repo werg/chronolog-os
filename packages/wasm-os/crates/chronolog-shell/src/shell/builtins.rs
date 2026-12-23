@@ -1,6 +1,5 @@
-//! State scoped to one interpreter. There is no ambient POSIX signal queue
-//! in WASI. The shell can send itself INT at a deterministic command boundary.
-use super::{tokenize, Shell, Token};
+//! State scoped to one interpreter, and the builtins that read it.
+use super::Shell;
 use crate::coreutils;
 use std::collections::BTreeMap;
 use std::fs;
@@ -32,8 +31,9 @@ impl Shell {
         child.exit_requested = None;
         child.return_requested = None;
         child.exit_trap = None;
-        child.interrupt_trap = self.interrupt_trap.clone().filter(String::is_empty);
+        child.inherited_traps();
         child.substitution_status = None;
+        child.command_string = false;
         child
     }
 
@@ -64,71 +64,6 @@ impl Shell {
         self.exit_requested.unwrap_or(status)
     }
 
-    pub(super) fn trap(
-        &mut self,
-        args: &[String],
-        stdout: &mut Vec<u8>,
-        stderr: &mut Vec<u8>,
-    ) -> i32 {
-        if args.is_empty() || args == ["-p"] {
-            for (sig, handler) in [("EXIT", &self.exit_trap), ("INT", &self.interrupt_trap)] {
-                if let Some(body) = handler {
-                    let _ = writeln!(stdout, "trap -- '{}' {sig}", body.replace('\'', "'\\''"));
-                }
-            }
-            return 0;
-        }
-        let args = if args[0] == "--" { &args[1..] } else { args };
-        if args.len() < 2 {
-            let _ = writeln!(stderr, "trap: expected action and EXIT or INT");
-            return 2;
-        }
-        for sig in &args[1..] {
-            let action = (args[0] != "-").then(|| args[0].clone());
-            match sig.as_str() {
-                "0" | "EXIT" => self.exit_trap = action,
-                "2" | "INT" | "SIGINT" => self.interrupt_trap = action,
-                // Nothing sends these to a script here
-                "1" | "3" | "6" | "13" | "14" | "15" | "HUP" | "QUIT" | "ABRT" | "PIPE" | "ALRM" | "TERM" | "USR1" | "USR2"
-                | "SIGHUP" | "SIGQUIT" | "SIGABRT" | "SIGPIPE" | "SIGALRM" | "SIGTERM" | "SIGUSR1" | "SIGUSR2" => {}
-                _ => {
-                    let _ = writeln!(stderr, "trap: unsupported signal {sig}");
-                    return 2;
-                }
-            }
-        }
-        0
-    }
-
-    pub(super) fn interrupt(
-        &mut self,
-        args: &[String],
-        stdin: &[u8],
-        stdout: &mut Vec<u8>,
-        stderr: &mut Vec<u8>,
-    ) -> i32 {
-        let mut it = args.iter().map(String::as_str);
-        let signal = match it.next() {
-            Some("-s") => it.next(),
-            Some(flag) => flag.strip_prefix('-'),
-            None => None,
-        };
-        if !matches!(signal, Some("INT" | "SIGINT" | "2"))
-            || it.next() != Some("1")
-            || it.next().is_some()
-        {
-            let _ = writeln!(stderr, "kill: only kill -INT $$ is supported");
-            return 2;
-        }
-        let Some(action) = self.interrupt_trap.take() else {
-            self.exit_requested = Some(130);
-            return 130;
-        };
-        self.eval(&action, stdin, stdout, stderr);
-        self.interrupt_trap.get_or_insert(action);
-        self.exit_requested.unwrap_or(0)
-    }
-
     /// Turn a `set -o` option on or off; false when there is no such option.
     fn set_option(&mut self, name: &str, enabled: bool) -> bool {
         match name {
@@ -136,8 +71,9 @@ impl Shell {
             "nounset" => self.nounset = enabled,
             "pipefail" => self.pipefail = enabled,
             "noglob" => self.noglob = enabled,
-            // Every variable is exported, and there is no ERR trap to inherit
-            "allexport" | "errtrace" => {}
+            "allexport" => self.allexport = enabled,
+            // There is no ERR trap to inherit
+            "errtrace" => {}
             "xtrace" => self.xtrace = enabled,
             _ => return false,
         }
@@ -194,6 +130,7 @@ impl Shell {
             };
             if let Some(name) = operands.get(1) { self.arg0 = name.clone(); }
             self.pos_args = operands.get(2..).unwrap_or_default().to_vec();
+            self.command_string = true;
             return self.run_script(script, stdin, stdout, stderr);
         }
         let Some(file) = operands.first().filter(|_| !from_stdin) else {
@@ -229,7 +166,7 @@ impl Shell {
 
     pub(super) fn options(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         if args.is_empty() {
-            for (k, v) in self.env.iter() { let _ = writeln!(stdout, "{k}={}", super::quoted(v)); }
+            self.list_variables(stdout);
             return 0;
         }
         let mut opts = args.iter().map(String::as_str);
@@ -297,7 +234,7 @@ impl Shell {
                 let runs = fs::metadata(&path).is_ok_and(|m| m.is_file()) && crate::access::access(&path).is_ok_and(|bits| bits & crate::access::EXECUTE != 0);
                 runs.then(|| (name.clone(), path))
             } else {
-                match coreutils::locate(name, &self.env) {
+                match self.find_program(name) {
                     Some(at) if at.starts_with('/') => Some((at.clone(), at)),
                     Some(_) => Some((name.clone(), "a shell builtin".into())),
                     None => None,
@@ -354,13 +291,13 @@ impl Shell {
                 }
             }
         }
-        self.assign(name, option);
-        self.assign("OPTIND", index.to_string());
+        let mut assigned = self.assign_or_say(name, option, stderr);
+        assigned &= self.assign_or_say("OPTIND", index.to_string(), stderr);
         match value {
-            Some(value) => self.assign("OPTARG", value),
+            Some(value) => assigned &= self.assign_or_say("OPTARG", value, stderr),
             None => { Rc::make_mut(&mut self.env).remove("OPTARG"); }
         }
-        rc
+        if assigned { rc } else { 2 }
     }
 
     /// `mapfile [-t] name`: the lines of its input as an array.
@@ -375,14 +312,18 @@ impl Shell {
         let lines = text.split_inclusive('\n').map(|l| if strip { l.strip_suffix('\n').unwrap_or(l) } else { l }.to_string());
         let array = lines.enumerate().collect();
         self.input_offset = stdin.len();
-        Rc::make_mut(&mut self.env).remove(name);
+        if self.is_readonly(name) {
+            let _ = writeln!(stderr, "mapfile: {name}: readonly variable");
+            return 1;
+        }
+        self.forget(name);
         Rc::make_mut(&mut self.arrays).insert(name.into(), array);
         0
     }
 
     /// `read [-r] [-p prompt] [-d delimiter] [-a array] [name...]`
     pub(super) fn read_line(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
-        let (mut raw, mut delimiter, mut array) = (false, b'\n', None);
+        let (mut raw, mut delimiter, mut array, mut from) = (false, b'\n', None, None);
         let mut i = 0;
         while let Some(arg) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
             i += 1;
@@ -402,6 +343,13 @@ impl Shell {
                     'p' => {}
                     'd' => delimiter = value.bytes().next().unwrap_or(0),
                     'a' => array = Some(value),
+                    'u' => match value.parse::<u8>().ok().and_then(|fd| self.reader(fd)) {
+                        Some(file) => from = Some(file),
+                        None => {
+                            let _ = writeln!(stderr, "read: {value}: invalid file descriptor");
+                            return 1;
+                        }
+                    },
                     _ => {
                         let _ = writeln!(stderr, "read: -{flag}: invalid option");
                         return 2;
@@ -415,6 +363,11 @@ impl Shell {
             let _ = writeln!(stderr, "read: expected [-r] [name ...]");
             return 2;
         }
+        // `-u` reads its descriptor's file instead of the input
+        let data = from.as_ref().map(|file| file.rest());
+        let outer = self.input_offset;
+        if data.is_some() { self.input_offset = 0; }
+        let stdin = data.as_deref().unwrap_or(stdin);
         // Characters a backslash quoted separate nothing
         let mut text: Vec<(u8, bool)> = Vec::new();
         let mut ended = false;
@@ -433,10 +386,13 @@ impl Shell {
                 text.push((b, false));
             }
         }
+        if let Some(file) = &from {
+            file.took(self.input_offset);
+            self.input_offset = outer;
+        }
         let string = |part: &[(u8, bool)]| String::from_utf8_lossy(&part.iter().map(|(b, _)| *b).collect::<Vec<_>>()).into_owned();
         if names.is_empty() && array.is_none() {
-            self.assign("REPLY", string(&text));
-            return i32::from(!ended);
+            return i32::from(!self.assign_or_say("REPLY", string(&text), stderr) || !ended);
         }
         let ifs = self.env.get("IFS").cloned().unwrap_or_else(|| " \t\n".into());
         let separates = |(b, quoted): (u8, bool)| !quoted && ifs.as_bytes().contains(&b);
@@ -460,7 +416,11 @@ impl Shell {
         if let Some(array) = array {
             let mut items = BTreeMap::new();
             while !rest.is_empty() { items.insert(items.len(), field(&mut rest)); }
-            Rc::make_mut(&mut self.env).remove(&array);
+            if self.is_readonly(&array) {
+                let _ = writeln!(stderr, "read: {array}: readonly variable");
+                return 1;
+            }
+            self.forget(&array);
             Rc::make_mut(&mut self.arrays).insert(array, items);
             return i32::from(!ended);
         }
@@ -471,77 +431,8 @@ impl Shell {
                 let only = field(&mut one);
                 if one.is_empty() { only } else { string(&rest) }
             };
-            self.assign(name, value);
+            if !self.assign_or_say(name, value, stderr) { return 1; }
         }
         i32::from(!ended)
-    }
-
-    pub(super) fn array_assign(
-        &mut self,
-        raw: &str,
-        stdin: &[u8],
-        stderr: &mut Vec<u8>,
-    ) -> Option<i32> {
-        let (lhs, rhs) = raw.split_once('=')?;
-        if let Some((name, index)) = lhs.strip_suffix(']').and_then(|s| s.split_once('[')) {
-            if !identifier(name) {
-                return None;
-            }
-            let Some(index) = self.arithmetic(index, stdin, stderr).and_then(|i| usize::try_from(i).ok()) else {
-                self.fail(2, "invalid array index", stderr);
-                return Some(2);
-            };
-            let value = self.expand_single(rhs, stdin, stderr);
-            let prev = if self.env.contains_key(name) {
-                Rc::make_mut(&mut self.env).remove(name)
-            } else {
-                None
-            };
-            let array = Rc::make_mut(&mut self.arrays).entry(name.into()).or_default();
-            if let Some(prev) = prev {
-                array.entry(0).or_insert(prev);
-            }
-            array.insert(index, value);
-            return Some(self.exit_requested.unwrap_or(0));
-        }
-        let items = rhs.strip_prefix('(')?.strip_suffix(')')?;
-        let name = lhs.strip_suffix('+').unwrap_or(lhs);
-        if !identifier(name) {
-            return None;
-        }
-        let mut array = BTreeMap::new();
-        if lhs.ends_with('+') {
-            if let Some(prev) = self.arrays.get(name) {
-                array.clone_from(prev);
-            } else if let Some(prev) = self.env.get(name) {
-                array.insert(0, prev.clone());
-            }
-        }
-        let mut index = match array.last_key_value() {
-            Some((&key, _)) => key.checked_add(1),
-            None => Some(0),
-        };
-        for item in tokenize(items) {
-            match item {
-                Token::Newline => continue,
-                Token::Word(word) => {
-                    let mut values = Vec::new();
-                    self.expand_word_into(&word, stdin, stderr, &mut values);
-                    for value in values {
-                        let Some(key) = index else {
-                            return Some(2);
-                        };
-                        array.insert(key, value);
-                        index = key.checked_add(1);
-                    }
-                }
-                _ => return Some(2),
-            }
-        }
-        if self.env.contains_key(name) {
-            Rc::make_mut(&mut self.env).remove(name);
-        }
-        Rc::make_mut(&mut self.arrays).insert(name.into(), array);
-        Some(self.exit_requested.unwrap_or(0))
     }
 }

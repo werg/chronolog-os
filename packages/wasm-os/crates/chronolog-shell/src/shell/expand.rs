@@ -6,7 +6,6 @@ use crate::coreutils;
 use std::borrow::Cow;
 use std::fs;
 use std::io::Write;
-use std::rc::Rc;
 
 const DEFAULT_IFS: &str = " \t\n";
 
@@ -43,22 +42,27 @@ struct Fields {
     now: Field,
     /// `now` is an argument even when its text is empty.
     started: bool,
-    ifs: Option<String>,
+    ifs: Option<Cow<'static, str>>,
     /// IFS white space ended the last field, so one other separator after it still belongs to it.
     spaced: bool,
+    /// Whether the pattern of each field is kept: a word without a pattern's characters, and none
+    /// from an expansion, can name no files.
+    matching: bool,
 }
 
 impl Fields {
-    fn new(ifs: Option<String>) -> Self {
-        Self { done: Vec::new(), now: Field::default(), started: false, ifs, spaced: false }
+    fn new(ifs: Option<Cow<'static, str>>) -> Self {
+        Self { done: Vec::new(), now: Field::default(), started: false, ifs, spaced: false, matching: true }
     }
 
     fn quoted(&mut self, text: &str) {
         if text.is_empty() { return; }
         self.now.text.push_str(text);
-        for c in text.chars() {
-            if matches!(c, '*' | '?' | '[' | ']' | '\\' | '-' | '!' | '^') { self.now.pattern.push('\\'); }
-            self.now.pattern.push(c);
+        if self.matching {
+            for c in text.chars() {
+                if matches!(c, '*' | '?' | '[' | ']' | '\\' | '-' | '!' | '^') { self.now.pattern.push('\\'); }
+                self.now.pattern.push(c);
+            }
         }
         self.started = true;
         self.spaced = false;
@@ -67,14 +71,17 @@ impl Fields {
     fn literal(&mut self, text: &str) {
         if text.is_empty() { return; }
         self.now.text.push_str(text);
-        self.now.pattern.push_str(text);
-        self.now.magic |= text.contains(['*', '?', '[']);
+        if self.matching {
+            self.now.pattern.push_str(text);
+            self.now.magic |= text.contains(['*', '?', '[']);
+        }
         self.started = true;
         self.spaced = false;
     }
 
     /// The result of an unquoted expansion.
     fn value(&mut self, text: &str) {
+        // Borrowed, unless the script set its own
         let Some(ifs) = self.ifs.clone() else { return self.literal(text) };
         for part in text.split_inclusive(|c| ifs.contains(c)) {
             let separator = part.chars().next_back().filter(|&c| ifs.contains(c));
@@ -125,13 +132,14 @@ impl Shell {
             out.push(raw.to_string());
             return;
         }
-        let ifs = self.env.get("IFS").cloned().unwrap_or_else(|| DEFAULT_IFS.into());
+        let ifs = self.env.get("IFS").map_or(Cow::Borrowed(DEFAULT_IFS), |ifs| Cow::Owned(ifs.clone()));
         let mut fields = Fields::new(Some(ifs));
+        fields.matching = !self.noglob && raw.contains(['*', '?', '[', '$', '`']);
         let rest = self.home(raw, &mut fields);
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         for field in fields.finish() {
             if field.magic && !self.noglob {
-                let paths = pathnames(&self.cwd, &field.pattern);
+                let paths = pathnames(&self.cwd, &field.pattern, self.globstar);
                 if !paths.is_empty() || self.nullglob {
                     out.extend(paths);
                     continue;
@@ -145,6 +153,7 @@ impl Shell {
     pub(super) fn expand_single(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
         if plain(raw) { return raw.to_string(); }
         let mut fields = Fields::new(None);
+        fields.matching = false;
         let rest = self.home(raw, &mut fields);
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         fields.now.text
@@ -305,6 +314,10 @@ impl Shell {
         if self.exit_requested.is_some() { return None; }
         match self.calculate(&fields.now.text) {
             Ok(value) => Some(value),
+            Err(e) if e.ends_with(super::arith::READONLY) => {
+                let _ = writeln!(stderr, "sh: {e}");
+                None
+            }
             Err(e) => {
                 self.fail(1, &format!("{}: {e}", expr.trim()), stderr);
                 None
@@ -317,6 +330,11 @@ impl Shell {
         self.exit_requested.get_or_insert(status);
     }
 
+    /// A parameter that must be set is not.
+    fn unset_parameter(&mut self, message: &str, stderr: &mut Vec<u8>) {
+        self.fail(if self.command_string && !self.errexit { 127 } else { 1 }, message, stderr);
+    }
+
     /// The first character of IFS joins `$*`.
     fn joiner(&self) -> String {
         self.env.get("IFS").map_or(" ".into(), |ifs| ifs.chars().take(1).collect())
@@ -325,13 +343,28 @@ impl Shell {
     /// `name` with an optional `[subscript]` after it, as a parameter.
     fn read(&mut self, name: &str, subscript: Option<&str>, stdin: &[u8], stderr: &mut Vec<u8>) -> Value {
         let one = |s: String| Value::One(Some(s));
+        if name == "PIPESTATUS" {
+            let items = self.pipe_status.iter().map(i32::to_string).collect::<Vec<_>>();
+            return match subscript {
+                Some(star @ ("@" | "*")) => Value::List { items, star: star == "*" },
+                _ => {
+                    let index = subscript.map_or(Some(0), |s| self.arithmetic(s, stdin, stderr));
+                    Value::One(index.and_then(|i| usize::try_from(i).ok()).and_then(|i| items.get(i).cloned()))
+                }
+            };
+        }
         if let Some(subscript) = subscript {
             if matches!(subscript, "@" | "*") {
-                let items = match self.arrays.get(name) {
-                    Some(array) => array.values().cloned().collect(),
-                    None => self.env.get(name).cloned().into_iter().collect(),
+                let items = match (self.arrays.get(name), self.assocs.get(name)) {
+                    (Some(array), _) => array.values().cloned().collect(),
+                    (_, Some(assoc)) => assoc.values().cloned().collect(),
+                    _ => self.env.get(name).cloned().into_iter().collect(),
                 };
                 return Value::List { items, star: subscript == "*" };
+            }
+            if self.assocs.contains_key(name) {
+                let key = self.expand_single(subscript, stdin, stderr);
+                return Value::One(self.assocs.get(name).and_then(|a| a.get(&key)).cloned());
             }
             let index = self.arithmetic(subscript, stdin, stderr).unwrap_or(0);
             let array = self.arrays.get(name);
@@ -354,7 +387,10 @@ impl Shell {
             "PWD" => one(self.cwd.clone()),
             _ if name.starts_with(|c: char| c.is_ascii_digit()) =>
                 Value::One(name.parse::<usize>().ok().and_then(|i| self.pos_args.get(i.wrapping_sub(1))).cloned()),
-            _ => Value::One(self.env.get(name).or_else(|| self.arrays.get(name)?.get(&0)).cloned()),
+            _ => Value::One(self.env.get(name)
+                .or_else(|| self.arrays.get(name)?.get(&0))
+                .or_else(|| self.assocs.get(name)?.get("0"))
+                .cloned()),
         }
     }
 
@@ -376,12 +412,15 @@ impl Shell {
         let (name, mut op) = body.split_at(name_len);
         let mut subscript = None;
         if op.starts_with('[') && super::builtins::identifier(name) {
-            let Some(close) = op.find(']') else { return self.fail(1, &format!("${{{expr}}}: bad substitution"), stderr) };
+            let Some(close) = close_bracket(op) else { return self.fail(1, &format!("${{{expr}}}: bad substitution"), stderr) };
             subscript = Some(&op[1..close]);
             op = &op[close + 1..];
         }
         let value = if keys.is_some() && matches!(subscript, Some("@" | "*")) {
-            let items = self.arrays.get(name).map(|a| a.keys().map(usize::to_string).collect()).unwrap_or_default();
+            let items = match self.assocs.get(name) {
+                Some(assoc) => assoc.keys().cloned().collect(),
+                None => self.arrays.get(name).map(|a| a.keys().map(usize::to_string).collect()).unwrap_or_default(),
+            };
             Value::List { items, star: subscript == Some("*") }
         } else {
             let value = self.read(name, subscript, stdin, stderr);
@@ -395,7 +434,7 @@ impl Shell {
             let n = match &value {
                 Value::List { items, .. } => items.len(),
                 Value::One(v) => {
-                    if v.is_none() && self.nounset { return self.fail(1, &format!("{name}: unbound variable"), stderr) }
+                    if v.is_none() && self.nounset { return self.unset_parameter(&format!("{name}: unbound variable"), stderr) }
                     v.as_deref().unwrap_or("").chars().count()
                 }
             };
@@ -419,20 +458,20 @@ impl Shell {
                 ('+', true) | ('-', false) => return self.expand(word, nested, out, stdin, stderr),
                 ('=', false) => {
                     let text = self.expand_single(word, stdin, stderr);
-                    self.assign(name, text.clone());
+                    let _ = self.assign_or_say(name, text.clone(), stderr);
                     return emit(out, &text, quoted);
                 }
                 ('?', false) => {
                     let text = self.expand_single(word, stdin, stderr);
                     let text = if text.is_empty() { "parameter not set" } else { &text };
-                    return self.fail(1, &format!("{name}: {text}"), stderr);
+                    return self.unset_parameter(&format!("{name}: {text}"), stderr);
                 }
                 _ => {}
             }
             return self.emit_value(value, quoted, none, out);
         }
         if matches!(value, Value::One(None)) && self.nounset {
-            return self.fail(1, &format!("{name}: unbound variable"), stderr);
+            return self.unset_parameter(&format!("{name}: unbound variable"), stderr);
         }
         let value = if op.is_empty() { value } else {
             match self.modify(name, value, op, stdin, stderr) {
@@ -533,6 +572,28 @@ fn span(len: usize, offset: i64, length: Option<i64>) -> (usize, usize) {
         Some(n) => from.saturating_add(n).min(len),
     };
     (from as usize, to as usize)
+}
+
+/// The `]` that ends the subscript `op` begins with.
+fn close_bracket(op: &str) -> Option<usize> {
+    let bytes = op.as_bytes();
+    let (mut depth, mut i) = (0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' | b'\'' | b'"' | b'`' | b'$' => {
+                i = syntax::skip_quoted(bytes, i, false)?;
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 { return Some(i); }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// `text` without the shortest or longest start (or end) that matches.
@@ -647,8 +708,26 @@ fn sequence(inner: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// Every directory below `base`, each ending in `/`; with `files`, every path, as it stands.
+fn below(cwd: &str, base: &str, files: bool, found: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(coreutils::resolve_path(cwd, if base.is_empty() { "." } else { base })) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') { continue; }
+        // A link is not followed, so that none leads back up
+        let directory = entry.file_type().is_ok_and(|t| t.is_dir());
+        let path = format!("{base}{name}");
+        if files { found.push(path.clone()); }
+        if directory {
+            let path = path + "/";
+            if !files { found.push(path.clone()); }
+            below(cwd, &path, files, found);
+        }
+    }
+}
+
 /// The paths that match `pattern`, sorted; a name that begins with a dot only when the pattern's does.
-fn pathnames(cwd: &str, pattern: &str) -> Vec<String> {
+fn pathnames(cwd: &str, pattern: &str, globstar: bool) -> Vec<String> {
     let mut found = vec![if pattern.starts_with('/') { "/".to_string() } else { String::new() }];
     let parts: Vec<&str> = pattern.split('/').filter(|p| !p.is_empty()).collect();
     for (at, part) in parts.iter().enumerate() {
@@ -656,6 +735,13 @@ fn pathnames(cwd: &str, pattern: &str) -> Vec<String> {
         let glob = coreutils::Glob::new(part);
         let mut next = Vec::new();
         for base in &found {
+            // `**` is any number of directories, and at the end also what they hold
+            if globstar && *part == "**" {
+                let files = last && !pattern.ends_with('/');
+                if !last || !base.is_empty() { next.push(base.clone()); }
+                below(cwd, base, files, &mut next);
+                continue;
+            }
             let mut take = |name: &str| {
                 let path = format!("{base}{name}");
                 let Ok(meta) = fs::metadata(coreutils::resolve_path(cwd, &path)) else { return };
@@ -679,19 +765,6 @@ fn pathnames(cwd: &str, pattern: &str) -> Vec<String> {
     }
     found.retain(|p| !p.is_empty());
     found.sort();
+    found.dedup();
     found
-}
-
-impl Shell {
-    pub(super) fn assign(&mut self, name: &str, value: String) {
-        match self.arrays.contains_key(name) {
-            true => { Rc::make_mut(&mut self.arrays).entry(name.into()).or_default().insert(0, value); }
-            false => { Rc::make_mut(&mut self.env).insert(name.into(), value); }
-        }
-    }
-
-    /// A variable's value, or an array's first; empty when it has none.
-    pub(super) fn value_of(&self, name: &str) -> Cow<'_, str> {
-        self.env.get(name).or_else(|| self.arrays.get(name)?.get(&0)).map_or(Cow::Borrowed(""), |v| Cow::Borrowed(v))
-    }
 }
