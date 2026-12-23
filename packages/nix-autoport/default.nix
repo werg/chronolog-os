@@ -50,7 +50,7 @@ let
     # feature macros keyed on __linux__.
     "-D_DEFAULT_SOURCE" "-Wno-macro-redefined"
     # wasi-libc has mempcpy; tzcode-style headers otherwise declare a static one that conflicts.
-    "-DHAVE_MEMPCPY=1"
+    "-DHAVE_MEMPCPY=1" "-D__STDC_ISO_10646__=201206L"
     "-D__unix__=1"
   ] ++ lib.optionals posix [ "-DCHRONOLOG_POSIX=1" "-isystem" "${posixHook.include}" ]
   ++ lib.optionals (!posix) [ "-isystem" "${compatSrc}/wrap" "-idirafter" "${compatSrc}/include" ] ++ sjljCflags;
@@ -236,14 +236,24 @@ let
     });
   # Cross-compile pure-Rust nixpkgs crates directly with the prebuilt wasm32-wasip1 toolchain
   # from rust-overlay (no from-source cross-rustc build). Reuses nixpkgs' cargoDeps vendor tree.
+  # C libraries nixpkgs passes in are not used: a crate builds the C it carries with the plain WASI
+  # compiler (Rust links its own wasi-libc), and a feature that needs another library is left out.
+  rustFeatures = {
+    ripgrep = { default = true; features = [ ]; };   # pcre2: -P says it is not available
+    fd = { default = false; features = [ "completions" ]; };   # use-jemalloc
+    bat = { default = false; features = [ "application" ]; };   # git (libgit2)
+    eza = { default = false; features = [ ]; };   # git (libgit2)
+  };
   rustWasiDrv = attr:
     let
       d = lib.getAttrFromPath (lib.splitString "." attr) native;
       pname = d.pname or (lib.getName d);
       version = d.version or (lib.getVersion d);
       subdir = d.buildAndTestSubdir or d.cargoRoot or null;
-      noDef = d.buildNoDefaultFeatures or false;
-      feats = d.buildFeatures or [];
+      choice = rustFeatures.${attr} or { default = !(d.buildNoDefaultFeatures or false); features = d.buildFeatures or [ ]; };
+      noDef = !choice.default;
+      feats = choice.features;
+      cc = native.pkgsCross.wasi32.stdenv.cc;
       extraFlags = d.cargoBuildFlags or [];
     in native.stdenv.mkDerivation {
       pname = "${pname}-wasip1";
@@ -255,6 +265,8 @@ let
       doCheck = false;
       doInstallCheck = false;
       CARGO_BUILD_TARGET = "wasm32-wasip1";
+      CC_wasm32_wasip1 = "${cc}/bin/${cc.targetPrefix}cc";
+      AR_wasm32_wasip1 = "${cc.bintools}/bin/${cc.targetPrefix}ar";
       CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
       CARGO_PROFILE_RELEASE_LTO = "thin";
       CARGO_PROFILE_RELEASE_STRIP = "symbols";
@@ -288,7 +300,7 @@ let
       nativeDrv = lib.attrByPath (lib.splitString "." attr) null native;
     in if target != "rv64" && nativeDrv != null && lib.isDerivation nativeDrv && isGoDrv nativeDrv
       then goWasiDrv attr
-      else if target != "rv64" && rustWasi != null && nativeDrv != null && lib.isDerivation nativeDrv && isRustDrv nativeDrv && (nativeDrv.buildInputs or []) == []
+      else if target != "rv64" && rustWasi != null && nativeDrv != null && lib.isDerivation nativeDrv && isRustDrv nativeDrv
       then rustWasiDrv attr
       else lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
 
