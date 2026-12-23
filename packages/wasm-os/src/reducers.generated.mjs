@@ -743,8 +743,10 @@ apply: applySudo,
 
 
 
+
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
+import { get as prollyGet } from 'chronolog:prolly'
 import {
 claimAccount,
 runsKept,
@@ -857,7 +859,9 @@ const DRIVE_MODES = '/mnt'
 
 
 
-function modeCommands(entries, commands, reads) {
+
+
+function modeCommands(entries, commands, reads, drive) {
 
 const modes = new Map()
 for (const entry of Array.isArray(entries) ? entries : [null]) {
@@ -871,7 +875,8 @@ else return null
 const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
 
 const there = path => {
-let known = reads && Object.hasOwn(reads, path) ? reads[path] !== null : true
+let known = reads ? !Object.hasOwn(reads, path) || reads[path] !== null
+: typeof drive?.treeRoot === 'string' && prollyGet(drive.treeRoot, path) !== null
 for (const { command, arguments: args } of commands) {
 if (command === 'delete' ? within(path, args?.path) : command === 'move' && within(path, args?.from)) known = false
 else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
@@ -893,9 +898,10 @@ const READS_KEPT = 64
 
 
 
+
 function runReads(readSet) {
 const entries = readSet && typeof readSet.entries === 'object' && readSet.entries !== null ? readSet.entries : null
-if (entries === null) return {}
+if (entries === null) return { readsOver: true }
 const paths = Object.keys(entries).filter(p => p.startsWith('/')).sort()
 if (paths.length > READS_KEPT) return { readsOver: paths.length }
 
@@ -1271,6 +1277,7 @@ const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cm
 const ceiling = fuelCeiling(state, ctx)
 const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
+const drive = ctx.topic(state.drive)
 const answer = derive({
 fn,
 reads: true,
@@ -1289,7 +1296,7 @@ timeMs: pureMode ? 0 : tx.authorTimestampMs,
 intentId: pureMode ? '0'.repeat(64) : tx.opId,
 maxFuel,
 },
-context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
+context: { drive, ...(!pureMode ? { accounts } : {}) },
 })
 
 const out = (answer.output)
@@ -1297,7 +1304,8 @@ if (out.rejected !== undefined) return { ok: false, code: \`os:\${runnerCode(out
 
 
 const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
-const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries)
+const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries,
+(drive))
 if (modes === null) return { ok: false, code: 'os:invalid_mode' }
 delete staged[DRIVE_MODES]
 let packages = state.packages
