@@ -426,7 +426,7 @@ mod tests {
         let (_, out, _) = pkg("search --json", &[("CHRONOLOG_PACKAGES", r#"{"figlet":"cas:sha256-aa","chkfont":"cas:sha256-bb","jq":"cas:sha256-other"}"#)]);
         let rows: Value = serde_json::from_str(&out).unwrap();
         let installed: Vec<_> = rows.as_array().unwrap().iter().map(|r| (r["attr"].as_str().unwrap(), r["installed"].as_bool().unwrap())).collect();
-        assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false), ("zip", false)], "another jq hides the image's");
+        assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false), ("nix", false), ("zip", false)], "another jq hides the image's");
         assert_eq!(pkg("search nothing-like-it", &[]).0, 1);
         let added = |packages| [("CHRONOLOG_PACKAGES", packages)];
         let whole = added(r#"{"nix":"cas:sha256-a0","nixpkgs":"cas:sha256-a1"}"#);
