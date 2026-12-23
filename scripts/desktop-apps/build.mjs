@@ -4,12 +4,6 @@ import { join } from 'node:path'
 
 const names = ['nethack', 'puzzles']
 
-export function buildSelection(/** @type {string[]} */ [action, ...args]) {
-  if (action !== 'build' || args.some(id => !names.includes(id)))
-    throw Error('Use build [nethack puzzles] or embed [destination]')
-  return args.length ? [...new Set(args)] : [...names]
-}
-
 export async function buildApp(root, id, build) {
   if (!names.includes(id)) throw Error('Unknown application')
   await mkdir(root, { recursive: true })

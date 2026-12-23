@@ -4,7 +4,7 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The wheelhouse tests need CPython 3.13 and either 3.12 or 3.14, both with `packaging`. For the libffi byte comparison set `WASI_SDK` to the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. The default command checks the inventory and workflow routes, validates all eight vendored packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and VFS chaos suite.
+Use Node 24, npm and Git. The wheelhouse test needs CPython 3.13 with `packaging`. The libffi test builds with `WASI_SDK`, the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. `npm test` type-checks, validates the vendored packages, checks the Wasm app and distributable package, and runs the portable tests and the VFS chaos suite.
 
 ```sh
 npm ci --ignore-scripts
@@ -14,7 +14,7 @@ npm test
 
 When the release includes a compiler index, the package check requires every file it names. The fetch checks the archive digest and each indexed file. To verify a local build independently, use `node scripts/build-clang-image.mjs --from "$CLANG_TREE" --check` with the result of `nix build --no-link --print-out-paths .#autoport.clang.tree`.
 
-`npm run verify` is the same gate. For a focused rerun use `node scripts/test-strict.mjs tests/native-replay.test.mjs` or pass `--group` and one name from the table. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
+`npm run verify` is the same command. For a focused rerun use `node scripts/test-strict.mjs tests/native-replay.test.mjs` or pass `--group` and a group name. `portable` is every test file that [the runner](../scripts/test-strict.mjs) does not list under a group needing its own environment, so a new test file needs no registration. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
 
 ## Reusing WASI builds
 
@@ -28,35 +28,16 @@ Every run compares the two command sets, exercises the Python image and checks t
 
 | Area | Required evidence |
 | --- | --- |
-| Process scheduling and effects | Run `npm run test:models`. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
+| Process scheduling and effects | Run the `portable` group. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
 | Checkpoint format and metering | Run `npm run test:native-checkpoints` and the two source-built Linux workflows. Compare retained and cold successors, bytes, charges and historical cuts. Include a real guest in addition to the small Asyncify fixture. |
 | Signed transactions | Run the `portable` group. [Atomic rollback](../tests/atomic-rollback.test.mjs) fails a late SQL constraint after a drive write and an earlier SQL insert. Both normal and deferred commands must leave the drive, database and command result unchanged on a new replica. |
 | Replication | Run the `chaos` group. Verify the full tree on a late peer and compare settled operation IDs after restart. Include an ambiguous reply after commit and a competing rejected batch. |
-| Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It checks host tests for the CLI, shell, WAT and CPU core, including the normally ignored interpreter benchmark. |
+| Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It runs the host tests of the CLI, shell, WAT, tools and CPU core. |
 | RISC-V and ARM64 | Follow the [engine recipes](ARCHITECTURE.md#6-verification) and the [engine workflow](../.github/workflows/engines.yml). Compare the 222 pinned ISA cases and their cycles on native and WASI, then run `replay` and `linux`. Compare ARM64 registers and final memory against QEMU with both MMU settings. |
 | Native WASI | Run `npm run build --prefix packages/wasi-jet`, then the `jet` group and `node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json` on Linux and macOS. Confirm restart parity and that a one-bit charge disagreement is detected. |
 | Python | With Python 3.13, use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The [Python image workflow](../.github/workflows/python-image.yml) runs C extensions, the wheelhouse and pip builds. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
-
-The `GuardedInteraction` model represents one atomic fact with multiple guest
-input boundaries. Carrying these steps in one reducer call leaves the model's
-visible states unchanged. The real Nano test checks prompt mismatches, bounded
-length, missing drive application, stale input and file changes. It compares
-the complete exited process on trusting and executing replicas.
-
-The `ProcessTrees` model covers two root addresses, attempted redirection
-and a child fork. `tests/os-hardening.test.mjs` and `tests/os-upgrade.test.mjs` check the root and
-destination guards, cold reads, sibling isolation and descriptor selection after upgrade.
-The model does not cover dynamic guest binding or encrypted signal delivery.
-
-The interactive Python template path composes existing spawn, fork and
-permission transitions within one fact. It adds no scheduler action,
-deadline or waiting state to the bounded model. The signed launch tests in
-`tests/os-upgrade.test.mjs` check the profile and protected process guards,
-guest permissions and replica replay. The real interpreter test in
-`tests/python-jobs.test.mjs` compares the original and forked prompt,
-checkpoint, RAM, input result and cumulative fuel.
 
 ### Python fixtures
 
@@ -90,12 +71,6 @@ npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
 
 The chaos seed controls injected choices. Concurrent scheduling can change the exact interleaving. Save the trace with the seed and workload. The targeted lost-reply test fixes the order of partition, acceptance, restart and retry. For Linux source failures, collect the prepared compiler revision, checkpoint digest and first divergent step. The [signed prefix gate](../experiments/linux-wasm/README.md#verify-a-signed-linux-prefix) uses the current continuation protocol. A successful preparation acknowledgement still requires a fresh execution process to load and check the prepared bytes.
 
-### Models
-
-The [model guide](../verification/tla/README.md) records the finite bounds and assumptions. Two models compare the actual scheduler and receipt projection against independently specified decisions. Three model the allowed protocol transitions. The checks cover bounded safety. Exactly-once receipt application assumes a durable transactional sink.
-
-For a new invariant, register the model and configuration in [the model runner](../scripts/verify-models.mjs), review the reachable state count, check all actions are reachable and add a counterexample for the named invariant. For a changed rule in the code, add a test that fails without the change.
-
 ### Cross-repository compatibility
 
 Keep a local Chronolog clone and the pnpm version from its package manifest. Supply a commit available in that checkout, such as the pinned source commit.
@@ -104,17 +79,15 @@ Keep a local Chronolog clone and the pnpm version from its package manifest. Sup
 npm run verify:upstream -- ../chronolog "$(node -p "require('./vendor/chronolog/PIN.json').source")"
 ```
 
-The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) tests upstream main on Mondays, with the longer chaos campaign. Run it manually to compare against the pinned commit, or against another revision with `chronolog_ref`; `npm run verify:inventory` rejects a hard-coded upstream commit that differs from the pin.
+The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) tests upstream main on Mondays, with the longer chaos campaign. Run it manually to compare against the pinned commit, or against another revision with `chronolog_ref`.
 
-## Changing the gates
+## Type check, reducers and temporary files
 
 Every JavaScript file is type-checked before anything runs: `npm run typecheck` (the first step of `npm test`, and a required PR step) builds [tsconfig.json](../tsconfig.json) for the Node-side files and [tsconfig.browser.json](../tsconfig.browser.json) for the desktop apps' in-page sources, which see the DOM and no Node globals. It is incremental (`.cache/typecheck/`, which is not committed) and needs no built artifacts. The checker finds a misspelt member, a wrong import or arity, a write to a read-only property and a call that passes the wrong kind of argument. Give a module boundary a JSDoc type instead of silencing the error: `@ts-nocheck` and `@ts-ignore` are not used, and a `@ts-expect-error` states its reason in one line. `strictNullChecks` and `noImplicitAny` are off for now.
 
-A page stores its programs as source text. After changing a reducer (the `*-topic.mjs` files, `accounts.mjs` and `kernel-runs.mjs` in `packages/wasm-os/src`, or `packages/vm/src/machine-host`), run `npm run build:reducers` and commit `reducers.generated.mjs`: the same modules without comments, line for line, which Node and browsers both store. Types and comments there cost pages nothing. `npm run check:reducers`, the package check and `tests/reducer-modules.test.mjs` fail on a stale copy ([the generator](../scripts/build-reducers.mjs)).
+A page stores its programs as source text. After changing a reducer (the `*-topic.mjs` files, `accounts.mjs` and `kernel-runs.mjs` in `packages/wasm-os/src`, or `packages/vm/src/machine-host`), run `npm run build:reducers` and commit `reducers.generated.mjs`: the same modules without comments, line for line, which Node and browsers both store. Types and comments there cost pages nothing. `npm run check:reducers` and the package check fail on a stale copy ([the generator](../scripts/build-reducers.mjs)).
 
-Register each new JS test file once in [the test inventory](../scripts/verification-inventory.mjs) and provide the group's artifacts in CI. Run `npm run verify:inventory` to catch unclassified files, missing PR commands and merge conflict markers left in tracked text files ([the check](../scripts/check-conflict-markers.mjs) skips binaries, vendored trees and nix-autoport's built artifacts, and lets a Markdown `=======` underline pass). For a Rust crate with new tests, add its target to [the Rust runner](../scripts/test-rust.mjs). The inventory checks workflow declarations. Confirm actual execution in GitHub Actions, especially when editing conditional jobs or path filters.
-
-Tests, scripts, benches and fixtures make temporary directories only with `ownedTempDir(prefix)` ([scripts/owned-temp-dir.mjs](../scripts/owned-temp-dir.mjs)) or, in a test, `tempDir(t, prefix)` ([tests/temp-dir.mjs](../tests/temp-dir.mjs)). Each is named for its process (`<prefix><pid>-XXXXXX`) and removed however the process ends (exit, an uncaught error, SIGINT, SIGTERM, SIGHUP). The next owner of the prefix sweeps what a process killed outright left. `{ keep: true }` keeps a directory for inspection outside any run. `npm run verify:inventory` fails on a raw `mkdtemp` under the temporary directory ([the check](../scripts/check-temp-dirs.mjs)). `npm test` and the `test:*` and `bench:*` scripts run under [scripts/private-tmp.mjs](../scripts/private-tmp.mjs), which gives the run its own `TMPDIR` (`chronolog-os-run-<pid>-XXXXXX`). Whatever a killed test or tool leaves there goes with the run. Node's compile cache stays in the system's temporary directory (`OUTER_TMPDIR`), and build caches stay in the checkout.
+Tests, scripts, benches and fixtures make temporary directories only with `ownedTempDir(prefix)` ([scripts/owned-temp-dir.mjs](../scripts/owned-temp-dir.mjs)) or, in a test, `tempDir(t, prefix)` ([tests/temp-dir.mjs](../tests/temp-dir.mjs)). Each is named for its process (`<prefix><pid>-XXXXXX`) and removed however the process ends (exit, an uncaught error, SIGINT, SIGTERM, SIGHUP). The next owner of the prefix sweeps what a process killed outright left. `{ keep: true }` keeps a directory for inspection outside any run. `npm test` and the `test:*` and `bench:*` scripts run under [scripts/private-tmp.mjs](../scripts/private-tmp.mjs), which gives the run its own `TMPDIR` (`chronolog-os-run-<pid>-XXXXXX`). Whatever a killed test or tool leaves there goes with the run. Node's compile cache stays in the system's temporary directory (`OUTER_TMPDIR`), and build caches stay in the checkout.
 
 Report failing seeds with the commit and the guest or compiler revision. Source-built Linux and reproducible packaging require their own evidence even after the default tests pass.
 

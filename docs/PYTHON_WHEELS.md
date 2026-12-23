@@ -133,12 +133,5 @@ Requirements and costs:
 
 ## Checks
 
-- `tests/python-image.test.mjs` (no Nix, no compiler): side-module audit and refusals, global wheels, the dl calls, the interpreter's exports and imports, wheel names.
-- `tests/python-os-image.test.mjs` (no Nix): the source build recorded in `python.json` and an image without one refused, and a dynamic interpreter mounted in every OS while a static one with exception handling is mounted only with `wasm-eh-v1`.
-- `tests/python-os-image.test.mjs` and `tests/pip-wheel-links.test.mjs` (no Nix): the unpacked wheel tree, and pip linking an image wheel (host Python, a stand-in link) or writing it when the link is refused.
-- `tests/libffi-wasi.test.mjs` (the pinned wasi-sdk, no CPython): the libffi port's C checks, as a process; rebuilt from the sources, they pass and give the committed bytes.
-- `tests/python-wheelhouse.test.mjs` (no Nix; the host's python3.13): the bytecode each wheel gets, its `RECORD` lines, the same bytes on a second build, and refusals of a source that does not compile and of another Python.
-- `tests/python-wheels-runtime.test.mjs` (group python-dynamic): pip in a one-shot run installs numpy and pandas from the wheelhouse into a venv, and six into the shared venv. The one-shot run cannot link six, so pip writes its files, and they are the run's drive writes.
-- `tests/python-pip-drive.test.mjs` (group python-dynamic): `%pip install numpy` in a notebook kernel links numpy and OpenBLAS onto the drive, and the next cell, a second peer and a fresh peer import it.
 - `nix build .#autoport.python.wheelhouse`: builds every wheel, audits each, checks every import against the interpreter and the global wheels, and checks every requirement.
 - `packages/nix-autoport/python/smoke.mjs`: runs a built static image under the OS runtime and compares exact output twice. A smoke case that installs from the wheelhouse into a venv needs the host's dl calls in the runtime.
