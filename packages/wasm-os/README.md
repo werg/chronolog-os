@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.12.0 to the next
+
+- `node` nests calls, JSON, source text and callbacks thousands deep, then throws a `RangeError` that a
+  program can catch. It died at 500 nested calls before.
+- A pipe of four commands takes a third less work in the shell.
+- A web request (`curl`, `pip install`) of a person who is signed in and was admitted by their
+  device's key is sent; nobody sent it before.
+- The image's Python is built from the current sources.
+
 ### From 0.11.0 to 0.12.0
 
 0.12.0 needs Chronolog 0.3.8. Make pages and their OS anew.
