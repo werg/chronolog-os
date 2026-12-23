@@ -2,7 +2,7 @@
 // Reading the nixpkgs catalogue (nix-catalogue.mjs) in Node: the index this package ships, and its
 // objects from the release the index names. The archive is one file of segments, one for each package;
 // a package's segment is fetched on its own (an HTTP range), checked against its digest, and kept in
-// `$XDG_CACHE_HOME/chronolog-os/nix-catalogue`.
+// `$XDG_CACHE_HOME/chronolog-os/nix-catalogue`. A package may have a release of its own instead (`nix`).
 //
 // `CHRONOLOG_NIX_CATALOGUE` names another index: a file (its archive may lie beside it) or an https URL.
 import { createHash, randomUUID } from 'node:crypto'
@@ -101,8 +101,11 @@ function writeWhole(path, bytes) {
   renameSync(tmp, path)
 }
 
-/** The archive's file on this machine, if it is here whole. @param {NixCatalogueSource} source @param {string | null} cache */
-function localArchive({ catalogue: { archive }, dir }, cache) {
+/**
+ * An archive's file on this machine, if it is here whole.
+ * @param {NixCatalogueSource} source @param {{ name: string, bytes: number }} archive @param {string | null} cache
+ */
+function localArchive({ dir }, archive, cache) {
   return [dir && join(dir, archive.name), cache && join(cache, archive.name)]
     .find(path => path && existsSync(path) && statSync(path).size === archive.bytes) ?? null
 }
@@ -112,11 +115,11 @@ function localArchive({ catalogue: { archive }, dir }, cache) {
  * @param {NixCatalogueSource} source @param {CataloguePackage} pkg @param {FetchOptions} options
  */
 async function packageObjects(source, pkg, { fetchFn = globalThis.fetch, cacheDir = nixCatalogueCacheDir() }) {
-  const { offset, bytes, sha256: digest } = /** @type {NonNullable<CataloguePackage['objects']>} checkNixCatalogue */ (pkg.objects)
-  const { archive } = source.catalogue
+  const { offset, bytes, sha256: digest, archive: own } = /** @type {NonNullable<CataloguePackage['objects']>} checkNixCatalogue */ (pkg.objects)
+  const archive = own ? { ...own, bytes } : source.catalogue.archive
   const cache = privateImageCacheDir(cacheDir)
   const kept = cache && join(cache, digest + '.cimg')
-  const file = localArchive(source, cache)
+  const file = localArchive(source, archive, cache)
   for (const read of [() => kept && existsSync(kept) ? new Uint8Array(readFileSync(kept)) : null, () => file && readRange(file, offset, bytes)]) {
     const segment = read()
     if (segment && sha256(segment) === digest) return decodeImageCasPack(segment).items
@@ -183,7 +186,7 @@ export async function storeNixCatalogue(cas, { source: given, ...options } = {})
   const source = given ?? await loadNixCatalogue(options)
   const { catalogue } = source
   const cache = privateImageCacheDir(options.cacheDir === undefined ? nixCatalogueCacheDir() : options.cacheDir)
-  if (cache && !localArchive(source, cache)) {
+  if (cache && !localArchive(source, catalogue.archive, cache)) {
     const { url, bytes, sha256: digest, name } = catalogue.archive
     let archive
     try { archive = await fetchRange(url, 0, null, bytes, options.fetchFn ?? globalThis.fetch) } catch (error) {
