@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os-tools",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "type": "module",
   "license": "MIT",
   "description": "Optional prebuilt WASI starter tools for @chronolog/wasm-os",
