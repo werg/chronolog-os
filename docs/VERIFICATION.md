@@ -39,7 +39,7 @@ Every run compares the two command sets, exercises the Python image and checks t
 | Replication | Run the `chaos` group. Verify the full tree on a late peer and compare settled operation IDs after restart. Include an ambiguous reply after commit and a competing rejected batch. |
 | Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It runs the host tests of the CLI, shell, WAT, tools and CPU core. |
 | RISC-V and ARM64 | Follow the [engine recipes](ARCHITECTURE.md#6-verification) and the [engine workflow](../.github/workflows/engines.yml). Compare the 222 pinned ISA cases and their cycles on native and WASI, then run `replay` and `linux`. Compare ARM64 registers and final memory against QEMU with both MMU settings. |
-| Native WASI | Run `npm run build --prefix packages/wasi-jet`, then the `jet` group and `node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json` on Linux and macOS. Confirm restart parity and that a one-bit charge disagreement is detected. |
+| Native WASI | Run `npm run build --prefix packages/wasi-jet`, then the `jet` group, `npm run difftest:jet -- --seed 1 --programs 1000 --scripts 200` and `node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json` on Linux and macOS. Confirm restart parity and that a one-bit charge disagreement is detected. |
 | Python | With Python 3.13, use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The [Python image workflow](../.github/workflows/python-image.yml) runs C extensions, the wheelhouse and pip builds. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
@@ -98,6 +98,7 @@ node scripts/test-strict.mjs --group python-dynamic
 ```sh
 CHAOS_SEEDS=7,31,13,23,91 CHAOS_STEPS=100 npm run test:chaos
 npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
+npm run difftest:jet -- --seed 42 --programs 1 --scripts 1
 ```
 
 The chaos seed controls injected choices. Concurrent scheduling can change the exact interleaving. Save the trace with the seed and workload. The targeted lost-reply test fixes the order of partition, acceptance, restart and retry. For Linux source failures, collect the prepared compiler revision, checkpoint digest and first divergent step. The [signed prefix gate](../experiments/linux-wasm/README.md#verify-a-signed-linux-prefix) uses the current continuation protocol. A successful preparation acknowledgement still requires a fresh execution process to load and check the prepared bytes.

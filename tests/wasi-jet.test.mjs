@@ -99,13 +99,14 @@ test('a second Node process reuses a private Wasmtime artifact and rechecks cano
   assert.deepEqual(run(), ['cache\n', 1, 0, 1])
 })
 
-test('a session opened after the Node host API loads runs the shell on the native jet by default', {
+test('a session runs the shell on the native jet when CHRONOLOG_WASI_JET asks for it, and else on the canonical engine', {
   skip: !existsSync(native) && 'build the local jet first', timeout: 600_000,
 }, async t => {
   const { execFileSync } = await import('node:child_process')
   const { statSync } = await import('node:fs')
   const { join } = await import('node:path')
   const dir = tempDir(t, 'chronolog-jet-session-')
+  /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, XDG_CACHE_HOME: dir }
   for (const key of ['CHRONOLOG_JETS', 'CHRONOLOG_WASI_JET', 'CHRONOLOG_WASI_JET_CACHE', 'CHRONOLOG_WASI_CACHE_DIR', 'CHRONOLOG_WASI_PROGRAMS', 'CHRONOLOG_JET_MODULES']) delete env[key]
   const code = `
@@ -137,11 +138,14 @@ test('a session opened after the Node host API loads runs the shell on the nativ
     }
     console.log(JSON.stringify(out))
   `
-  const out = JSON.parse(present(execFileSync(process.execPath, ['--input-type=module', '-e', code], {
-    cwd: new URL('../', import.meta.url), env, timeout: 540_000, encoding: 'utf8',
+  const sessions = (/** @type {NodeJS.ProcessEnv} */ asked) => JSON.parse(present(execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: new URL('../', import.meta.url), env: { ...env, ...asked }, timeout: 270_000, encoding: 'utf8',
   }).trim().split('\n').at(-1)))
+  const plain = sessions({})
+  assert.deepEqual([plain.dev.stdout, plain.dev.engineCalls], ['jet\n', 0])
+  const out = sessions({ CHRONOLOG_WASI_JET: '1' })
   assert.equal(out.dev.stdout, 'jet\n')
-  assert.ok(out.dev.engineCalls >= 1, 'a default session runs the shell on the jet: ' + JSON.stringify(out))
+  assert.ok(out.dev.engineCalls >= 1, 'the session runs the shell on the jet: ' + JSON.stringify(out))
   assert.equal(out.off.stdout, 'jet\n')
   assert.equal(out.off.engineCalls, 0, 'jetRegistry: null runs the canonical engine')
   assert.equal(statSync(join(dir, 'chronolog-os', 'wasi-jet')).mode & 0o777, 0o700, 'compiled code is cached in a private directory')

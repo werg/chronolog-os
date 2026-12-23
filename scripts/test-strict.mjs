@@ -13,10 +13,10 @@ const special = {
   chaos: tests('vfs-crdt-chaos'),
   replay: tests('reactor-resume', 'vm-drive-owners', 'vm-log-port', 'vm-topic-access', 'riscv-checkpoint-parity'),
   linux: tests('machine-host-sandbox', 'nix-autoport-rv64', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
-  jet: tests('wasi-jet', 'jet-workers'),
+  jet: tests('wasi-jet', 'jet-workers', 'jet-differential'),
   'chess-engine': tests('desktop-chess-engine'),
   // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
-  clang: tests('clang'),
+  clang: tests('clang', 'pkg-build-repeat'),
   // C extensions, the wheelhouse and %pip in CPython jobs: needs PYTHON_DYNAMIC_IMAGE and
   // PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and .#autoport.python.wheelhouse).
   'python-dynamic': tests('python-extension-jobs', 'python-wheels-runtime', 'python-pip-drive'),

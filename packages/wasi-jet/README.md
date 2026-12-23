@@ -1,7 +1,9 @@
 # @chronolog/wasi-jet
 
 This optional Node addon replaces the WebAssembly instance used by the Chronolog
-WASI host. There are no imports from the browser, worker or replay entrypoints.
+WASI host. V8 runs the OS's commands as fast, so nothing uses the addon unless
+asked to ([figures](../../docs/JETS.md#the-wasi-jet-is-off-unless-asked-for)); it
+serves to check one engine against another (`npm run difftest:jet`). There are no imports from the browser, worker or replay entrypoints.
 The default portable engine remains available without a native build.
 
 Build on Linux or macOS with `npm run build --prefix packages/wasi-jet` and the
@@ -50,9 +52,8 @@ mirrors or guest storage. A cross-process integration test starts two Node
 processes against a fresh cache and checks a cold miss followed by a hit,
 both audited against canonical execution.
 
-The current bridge copies guest memory on host calls. Expect overhead for
-large memories and I/O-heavy programs. This package has no published
-prebuilt binaries yet. Benchmark each workload before reducing audit sampling.
+This package has no published prebuilt binaries: the addon exists only where
+someone built it. Measure a workload before turning it on.
 
 ## Measure end-to-end execution
 
