@@ -846,6 +846,42 @@ return [...paths].sort().slice(0, WROTE_KEPT)
 }
 
 
+
+
+
+const DRIVE_MODES = '/mnt'
+
+
+
+
+
+
+
+function modeCommands(entries, commands, reads) {
+
+const modes = new Map()
+for (const entry of Array.isArray(entries) ? entries : [null]) {
+const { path, mode } = entry?.command === 'chmod' ? entry.arguments ?? {} : {}
+if (typeof path !== 'string' || !path.startsWith('/')) return null
+if (mode === null) modes.delete(path)
+else if (Number.isSafeInteger(mode) && mode >= 0 && mode <= 0o7777) modes.set(path, mode)
+else return null
+}
+
+const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
+
+const there = path => {
+let known = reads && Object.hasOwn(reads, path) ? reads[path] !== null : true
+for (const { command, arguments: args } of commands) {
+if (command === 'delete' ? within(path, args?.path) : command === 'move' && within(path, args?.from)) known = false
+else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
+}
+return known
+}
+return [...modes].filter(([path]) => there(path)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, mode]) => ({ command: 'chmod', arguments: { path, mode } }))
+}
+
+
 const READS_KEPT = 64
 
 
@@ -1243,7 +1279,7 @@ args,
 env,
 cwd,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-...(writes.length > 0 || sudo !== null ? { writes: sudo !== null ? [...writes, self] : writes } : {}),
+writes: [...writes, DRIVE_MODES, ...(sudo !== null ? [self] : [])],
 ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
 ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
 
@@ -1261,6 +1297,9 @@ if (out.rejected !== undefined) return { ok: false, code: \`os:\${runnerCode(out
 
 
 const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
+const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries)
+if (modes === null) return { ok: false, code: 'os:invalid_mode' }
+delete staged[DRIVE_MODES]
 let packages = state.packages
 if (sudo !== null && self && Object.hasOwn(staged, self)) {
 const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
@@ -1273,7 +1312,7 @@ if (undeclared !== undefined) return { ok: false, code: 'os:undeclared_write', d
 const user = sudo !== null ? 'root' : account.user
 
 const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
-const driveCommands = Array.isArray(out.commands) ? out.commands : []
+const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
 
 
 

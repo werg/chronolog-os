@@ -5,6 +5,7 @@
 //! (`chronolog-source-tree/v1`), with ZERO `.git/objects` loose-file churn, ZERO zlib
 //! compression overhead, and ZERO subprocesses!
 
+use crate::access;
 use chronolog_proc_sdk as sdk;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -904,7 +905,7 @@ fn cmd_add(args: &[String], cwd: &str) -> Result<(), String> {
         meta.index.insert(
             rel,
             StagedEntry {
-                mode: "100644".to_string(),
+                mode: git_mode(&full, &bytes),
                 sha,
                 cas_hash,
                 bytes: bytes.len(),
@@ -989,7 +990,7 @@ fn cmd_commit(
                 meta.index.insert(
                     rel,
                     StagedEntry {
-                        mode: "100644".to_string(),
+                        mode: git_mode(&full, &bytes),
                         sha,
                         cas_hash,
                         bytes: bytes.len(),
@@ -1111,6 +1112,19 @@ fn head_tree_map(root: &str, meta: &RepoMeta) -> Result<BTreeMap<String, (Staged
     Ok(files)
 }
 
+/// Write a file of a tree; an executable one is made so where modes can be changed.
+fn write_checked_out(full: &str, bytes: &[u8], mode: &str) -> std::io::Result<()> {
+    fs::write(full, bytes)?;
+    if mode == "100755" { let _ = access::set_mode(full, 0o755); }
+    Ok(())
+}
+
+/// The mode Git records for a file. Only one that looks like a program is asked for its own.
+fn git_mode(full: &str, bytes: &[u8]) -> String {
+    let runs = access::looks_executable(bytes) && access::access(full).is_ok_and(|bits| bits & access::EXECUTE != 0);
+    if runs { "100755" } else { "100644" }.to_string()
+}
+
 fn checkout_tree_files(root: &str, meta: &mut RepoMeta, files: BTreeMap<String, (StagedEntry, Vec<u8>)>, remove_missing: bool) -> Result<(), String> {
     let prev_index = std::mem::take(&mut meta.index);
     if remove_missing {
@@ -1131,7 +1145,7 @@ fn checkout_tree_files(root: &str, meta: &mut RepoMeta, files: BTreeMap<String, 
             if let Some(parent) = Path::new(&full).parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            fs::write(&full, &bytes).map_err(|e| format!("write {full}: {e}"))?;
+            write_checked_out(&full, &bytes, &entry.mode).map_err(|e| format!("write {full}: {e}"))?;
             stage_bytes(root, &rel, &bytes)?;
         }
         meta.index.insert(rel, entry);
@@ -1741,7 +1755,7 @@ fn cmd_checkout(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), 
             if let Some(parent) = Path::new(&full).parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            fs::write(&full, &bytes).map_err(|e| format!("checkout write {full}: {e}"))?;
+            write_checked_out(&full, &bytes, &entry.mode).map_err(|e| format!("checkout write {full}: {e}"))?;
             stage_bytes(&root, &rel, &bytes)?;
         }
         meta.index.insert(rel, entry);
@@ -1982,7 +1996,7 @@ fn cmd_clone(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Str
                 if let Some(parent) = Path::new(&full).parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                fs::write(&full, &bytes).map_err(|e| format!("git clone: write {full}: {e}"))?;
+                write_checked_out(&full, &bytes, &entry.mode).map_err(|e| format!("git clone: write {full}: {e}"))?;
                 stage_bytes(&dest, &rel, &bytes)?;
                 meta.index.insert(rel, entry);
             }
@@ -2060,7 +2074,7 @@ fn cmd_pull(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Stri
                 if let Some(parent) = Path::new(&full).parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                fs::write(&full, &bytes).map_err(|e| format!("git pull: write {full}: {e}"))?;
+                write_checked_out(&full, &bytes, &entry.mode).map_err(|e| format!("git pull: write {full}: {e}"))?;
                 stage_bytes(&root, &rel, &bytes)?;
             }
             meta.index.insert(rel, entry);

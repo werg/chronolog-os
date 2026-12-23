@@ -15,6 +15,54 @@ pub fn diff(old_name: &str, new_name: &str, old: &[u8], new: &[u8], out: &mut Ve
     let _ = diffy::PatchFormatter::new().write_patch_into(&patch, out);
 }
 
+/// `diff -u` with so many lines of context.
+pub fn unified(old_name: &str, new_name: &str, old: &[u8], new: &[u8], context: usize, out: &mut Vec<u8>) {
+    let patch = diffy::DiffOptions::new().set_context_len(context).create_patch_bytes(old, new);
+    // The formatter quotes a name with a tab in it, and these end in one and a time
+    let mut text = Vec::new();
+    let _ = diffy::PatchFormatter::new().write_patch_into(&patch, &mut text);
+    let hunks = text.windows(4).position(|w| w == b"\n@@ ").map_or(0, |at| at + 1);
+    let _ = writeln!(out, "--- {old_name}\n+++ {new_name}");
+    out.extend_from_slice(&text[hunks..]);
+}
+
+/// `diff` without options: `2c2`, then the lines that go and the lines that come.
+pub fn normal(old: &[u8], new: &[u8], out: &mut Vec<u8>) {
+    let patch = diffy::DiffOptions::new().set_context_len(0).create_patch_bytes(old, new);
+    let (mut a, mut b) = (0, 0);
+    for hunk in patch.hunks() {
+        let (gone, come): (Vec<&[u8]>, Vec<&[u8]>) = hunk.lines().iter().fold((Vec::new(), Vec::new()), |(mut gone, mut come), line| {
+            match line {
+                diffy::Line::Delete(text) => gone.push(*text),
+                diffy::Line::Insert(text) => come.push(*text),
+                diffy::Line::Context(_) => {}
+            }
+            (gone, come)
+        });
+        // Between two hunks as many lines are the same on both sides. An empty side's range names
+        // the line before it or the one after, so the other side places both
+        if gone.is_empty() {
+            let start = hunk.new_range().start();
+            (a, b) = (a + start - 1 - b, start - 1);
+        } else {
+            let start = hunk.old_range().start();
+            (a, b) = (start - 1, b + start - 1 - a);
+        }
+        let range = |from: usize, n: usize| if n < 2 { (from + n).to_string() } else { format!("{},{}", from + 1, from + n) };
+        let kind = if gone.is_empty() { 'a' } else if come.is_empty() { 'd' } else { 'c' };
+        let _ = writeln!(out, "{}{kind}{}", range(a, gone.len()), range(b, come.len()));
+        for (mark, lines) in [("< ", &gone), ("> ", &come)] {
+            if mark == "> " && kind == 'c' { out.extend_from_slice(b"---\n"); }
+            for line in lines {
+                out.extend_from_slice(mark.as_bytes());
+                out.extend_from_slice(line);
+                if !line.ends_with(b"\n") { out.extend_from_slice(b"\n\\ No newline at end of file\n"); }
+            }
+        }
+        (a, b) = (a + gone.len(), b + come.len());
+    }
+}
+
 // Strip only after checking the raw header. Never permit a patch header or
 // archive member to redirect a write through an ancestor or the repository index.
 pub fn relative(name: &str, strip: usize) -> Result<&str, String> {
@@ -105,7 +153,7 @@ fn options(args: &[String], git: bool) -> Result<Options<'_>, String> {
                     continue;
                 }
                 s if s.starts_with('-') && s != "-" => {
-                    return Err(format!("unsupported option: {s}"))
+                    return Err(crate::support::unsupported(format!("unsupported option {s}")))
                 }
                 _ => {}
             }

@@ -34,7 +34,8 @@ chronolog pkg check <nixpkgs attr>...                    (a guess without a buil
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
 chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
   [--work dir] [--prover path] -- <module.wasm|starter-package> [args...]
-chronolog zk verify <proof.json> [--jet-image hex]   (a chronolog-wasi-process-proof/v2 bundle)
+chronolog zk verify <proof.json> [--jet-image hex]   (a chronolog-wasi-process-proof/v2 bundle; shows what
+  the pinned proof guest did, which can differ from the runtime: docs/ZK_PROCESSES.md)
 Options: --manifest path --lock path --store path`
 const encode = (/** @type {unknown} */ value) => JSON.stringify(value, null, 2) + '\n'
 const json = async (/** @type {string} */ path) => JSON.parse(await readFile(path, 'utf8'))

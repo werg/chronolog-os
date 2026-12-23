@@ -182,7 +182,8 @@ async function loadBundle(/** @type {string | object} */ bundle) {
 }
 
 /**
- * Verify a bundle with Chronolog's pinned verifier. A jet proof is accepted only for a
+ * Verify a bundle with Chronolog's pinned verifier: that the pinned proof guest made this run. The
+ * runtime can answer otherwise in known cases (docs/ZK_PROCESSES.md, "What verified means"). A jet proof is accepted only for a
  * `trustedJetImage` the caller vouches for (it rebuilt the jet or trusts the build record). With
  * `expect`, also binds the statement to a module and the disclosed output to a stdout.
  * @param {string | object} bundle
