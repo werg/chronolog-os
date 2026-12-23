@@ -52,6 +52,7 @@ Object.assign(EventEmitter.prototype, {
   },
   emit(name, ...args) {
     const list = table(this)[name]
+    if (name === 'error') for (const listener of table(this)[EventEmitter.errorMonitor] ?? []) listener.apply(this, args)
     if (!list) {
       if (name === 'error') {
         if (args[0] instanceof Error) throw args[0]
@@ -67,7 +68,7 @@ Object.assign(EventEmitter.prototype, {
   listenerCount(name) { return table(this)[name]?.length ?? 0 },
   eventNames() { return Reflect.ownKeys(table(this)) },
   setMaxListeners(n) { this._max = n; return this },
-  getMaxListeners() { return this._max ?? DEFAULT_MAX },
+  getMaxListeners() { return this._max ?? EventEmitter.defaultMaxListeners },
 })
 
 EventEmitter.EventEmitter = EventEmitter
@@ -106,4 +107,20 @@ EventEmitter.on = (emitter, name) => {
     emitter.once('error', fail)
   }, () => emitter.removeListener(name, listener))
 }
+const targetListeners = (from, name) => typeof from.listeners === 'function' ? from.listeners(name) : from._list?.(name) ?? []
+class EventEmitterAsyncResource extends EventEmitter {
+  constructor(options) { super(); this.asyncResource = new (load('async_hooks').AsyncResource)(options?.name ?? new.target.name, options) }
+  emit(name, ...args) { return this.asyncResource.runInAsyncScope(super.emit, this, name, ...args) }
+  get asyncId() { return this.asyncResource.asyncId() }
+  emitDestroy() { this.asyncResource.emitDestroy() }
+}
+Object.assign(EventEmitter, {
+  errorMonitor: Symbol('events.errorMonitor'), captureRejectionSymbol: Symbol.for('nodejs.rejection'), captureRejections: false, usingDomains: false, EventEmitterAsyncResource,
+  getEventListeners: targetListeners, listenerCount: (from, name) => targetListeners(from, name).length, getMaxListeners: from => from.getMaxListeners?.() ?? from._max ?? DEFAULT_MAX,
+  setMaxListeners(n = DEFAULT_MAX, ...targets) { if (!targets.length) EventEmitter.defaultMaxListeners = n; for (const target of targets) target._max = n },
+  addAbortListener(signal, listener) {
+    if (signal.aborted) queueMicrotask(() => listener()); else signal.addEventListener('abort', listener, { once: true })
+    return { [Symbol.dispose]() { signal.removeEventListener('abort', listener) } }
+  },
+})
 exports.EventEmitter = EventEmitter
