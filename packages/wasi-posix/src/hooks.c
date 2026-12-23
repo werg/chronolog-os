@@ -90,3 +90,21 @@ __attribute__((constructor)) static void chronolog_initial_cwd(void) {
   const char *pwd = getenv("PWD");
   if (pwd && pwd[0] == '/') chdir(pwd);
 }
+
+/* wasi-libc never names the program: getprogname, error() and err() would print none. The strings
+ * are weak references, present only in a program that uses one of those. */
+extern __attribute__((weak)) char *__progname, *__progname_full;
+__attribute__((constructor)) static void chronolog_program_name(void) {
+  static char name[256];
+  size_t count, size;
+  if ((!&__progname && !&__progname_full) || __wasi_args_sizes_get(&count, &size) || !count) return;
+  uint8_t **argv = malloc((count + 1) * sizeof *argv), *text = malloc(size);
+  if (argv && text && !__wasi_args_get(argv, text)) {
+    strncpy(name, (char *)argv[0], sizeof name - 1);
+    char *slash = strrchr(name, '/');
+    if (&__progname) __progname = slash ? slash + 1 : name;
+    if (&__progname_full) __progname_full = name;
+  }
+  free(argv);
+  free(text);
+}

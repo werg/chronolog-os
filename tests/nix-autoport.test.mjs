@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { classify, scanSourceTree } from '../packages/nix-autoport/check.mjs'
-import { buildFailure, failedDrvPath, symbolCategory, validateOutput } from '../packages/nix-autoport/convert.mjs'
+import { buildFailure, failedDrvPath, symbolCategory, validateOutput } from '../packages/wasm-os/src/nix/convert.mjs'
 import { rewriteStorePaths, sortExecutables, wasmSections } from '../packages/nix-autoport/postprocess.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 import { wasmEhGuest } from './wasm-eh-fixture.mjs'
@@ -199,6 +199,14 @@ test('conversion drops scripts from bin/ and rewrites carried store paths at equ
   assert.equal(rewritten.split('\0')[1], '/pkg/figlet/lib' + '/'.repeat(own.length - 15) + '/share/figlet', 'padding is extra slashes')
   assert.deepEqual(out.rewritten, [`${own}/share/figlet`])
   assert.deepEqual(out.unresolved, [own, other].sort(), 'uncarried data and other packages stay reported')
+  const bash = '/nix/store/niqsa6mxqsyax9lzbm261a2ml6m71vb6-bash-5.3'
+  const commands = rewriteStorePaths(Buffer.from(`\0${bash}/bin/bash\0${other}/bin/perl\0${other}/bin\0`, 'latin1'),
+    { ownPaths: [own], carried: new Set(), prefix: '/pkg/figlet/lib', commands: true })
+  const [, shell, perl, binDir] = Buffer.from(commands.bytes).toString('latin1').split('\0')
+  assert.equal(shell, '/bin/sh'.padStart(bash.length + 9, '/'), 'the shell is the one the OS has')
+  assert.equal(perl, '/bin/perl'.padStart(other.length + 9, '/'))
+  assert.equal(binDir, `${other}/bin`, 'a directory names no command')
+  assert.deepEqual(commands.unresolved, [other])
   assert.equal(wasmSections(wasmEhGuest()).usesExceptions, true)
   assert.equal(wasmSections(MODULES.good).usesExceptions, false)
 })

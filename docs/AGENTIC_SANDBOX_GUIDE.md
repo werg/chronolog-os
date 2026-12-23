@@ -38,6 +38,59 @@ calling `runOnOs`. If the reply is lost, check the recorded result and
 reuse that ID for the same intent. A successful ephemeral probe leaves
 no log receipt.
 
+## Set up the environment
+
+In a project that depends on `@chronolog/wasm-os` (in this repository, write
+`npm run chronolog --` for `npx chronolog`):
+
+```sh
+npx chronolog env add figlet pypi:rich --apply --session ./host.mjs
+```
+
+That finds the packages, writes `chronolog.env.json` and `chronolog.lock.json`,
+and installs them on the log. Leave out `--apply --session ./host.mjs` to
+write the files only. The other commands work the same way:
+
+```sh
+npx chronolog env search json                    # what can be added without a build
+npx chronolog env list                           # what the manifest asks for
+npx chronolog env remove figlet
+npx chronolog env apply --session ./host.mjs     # after editing the manifest by hand: locks it, then installs
+```
+
+`./host.mjs` says which log to change; see [apply to a log](#review-and-apply-to-a-log).
+
+| Write | To get |
+| --- | --- |
+| `figlet`, `nixpkgs:figlet`, `nixpkgs#figlet` | A nixpkgs package, with all of its commands. |
+| `pypi:rich`, `pypi:rich==15.0.0` | A pure Python package and what it requires, at exact versions (the newest that fit, unless you give one). |
+| `npm:nanoid`, `npm:nanoid@5.1.6` | An npm package. |
+| `starter:rg` | A [built-in tool](#choose-packages). |
+
+A nixpkgs package comes from the OS image if it is there, otherwise from the
+catalogue of packages converted in advance. If it is in neither and Nix is
+installed, the command converts it on this machine, which takes a minute or
+more and does not work for every package. Otherwise the error says what to do.
+Programs marked with an exceptions profile run only in an OS created with
+`exceptions: 'wasm-eh-v1'`.
+
+Code can skip the files: `applyEnv(app, { manifest })` from
+`@chronolog/wasm-os/env` locks the manifest itself, and `createSandbox` takes
+a manifest as its `preset`.
+
+Inside the OS terminal, `pkg` installs from the same catalogue:
+
+```sh
+pkg search json
+pkg add figlet
+pkg list
+pkg remove figlet
+```
+
+Installing changes the OS for everyone, so `pkg add` and `pkg remove` file a
+`sudo` request that names the exact packages. The people present vote on it.
+Python and npm packages for one project install with `pip` and `npm`.
+
 ## Choose a test image
 
 For a new test that installs its own commands, pass `packages: {}` to
@@ -90,6 +143,9 @@ these bindings unchanged.
 
 ## Create a manifest and lock it locally
 
+`env add` above writes a manifest for you. Start from a preset, or write one by
+hand, for seeds, SQL and policy:
+
 ```sh
 npm ci --ignore-scripts
 npm run chronolog:check
@@ -114,7 +170,7 @@ For example, save the following as `report.env.json` and run
 {
   "format": "chronolog-env/v1",
   "runtime": "wasm-os",
-  "packages": { "jq": "starter:jq", "sqlite3": "starter:sqlite3" },
+  "packages": { "jq": "starter:jq", "sqlite3": "starter:sqlite3", "figlet": "nixpkgs:figlet" },
   "seeds": { "/mnt/work/input.json": "{\"count\":42}\n" },
   "sql": ["CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, payload TEXT)"],
   "policy": { "writes": ["db"], "env": { "PROJECT": "reports" } }
@@ -180,6 +236,7 @@ console.log(result.stdout)
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
 | `starter:sqlite3` | Batch and interactive SQL, JSON, CSV, FTS5 and RTree. Opening `/db/main.sqlite` (or writing to `/db/exec`) forwards committed transactions directly to the bound `chronolog/sql` topic while discarding rolled-back transactions; opening ordinary `.sqlite` files under `/mnt` operates on drive files up to 8 MiB separately from the SQL topic. |
 | `starter:wasm-tools` | Parse WAT, print and validate core Wasm. |
+| `nixpkgs:<attribute>` | Every command of a nixpkgs package, each under its own name; the name in the manifest is a label. See [packages from nixpkgs](NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs). |
 | `cas:sha256-…` | An existing WASI package root. Its graph must be available at apply time. |
 
 The shell also supports `patch -p1`, `git apply --check`, `git apply --3way`,
