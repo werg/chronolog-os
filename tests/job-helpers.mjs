@@ -10,6 +10,7 @@ import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
+import { withProcessWrites } from '../packages/wasm-os/src/process-writes.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
@@ -103,13 +104,9 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
     return cur && { ...cur, stdoutDelta: delta }
   }
   const submitStep = async (/** @type {string} */ pid, /** @type {any[]} open JSON commands */ updates, /** @type {string} */ operationId) => {
-    const preview = await app.simulate({ updates, operationId })
-    assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
-    // A topic's state is open JSON
-    if (/** @type {any} */ (preview.states)?.procs?.driveOutput?.commands?.length) {
-      updates.push({ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
-    }
-    const done = await (await app.submit({ operationId, attest: true, updates })).materialized()
+    const { submission, preview } = await withProcessWrites({ updates, operationId, authorTimeMs: Date.now() }, app)
+    assert.ok(preview?.outcomes?.every(o => o?.outcome === 'accepted'), JSON.stringify(preview?.outcomes))
+    const done = await (await app.submit({ ...submission, attest: true })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
     return proc(pid)

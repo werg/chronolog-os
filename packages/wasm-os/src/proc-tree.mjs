@@ -12,7 +12,10 @@ import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
+import { timedProcessWrites } from './process-writes.mjs'
 import { stepBasis, stepRefusals } from './step-refusals.mjs'
+import { processRefusal } from './proc-interactions.mjs'
+import { createTypedInput, foregroundProcess, isLongInput } from './typed-input.mjs'
 import {
   compileWasmContinuation,
   putPackageDag,
@@ -243,24 +246,24 @@ function submissionError(refused, reason, operationId) {
   return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason, operationId, phase: 'materialized', ...(refused && { outcome: 'rejected' }) })
 }
 
-/** @typedef {ProcCallOptions & { drive?: string | null, input: Record<string, unknown>, attest?: Attest }} SubmitProcActionOptions */
+/** @typedef {ProcCallOptions & { input: Record<string, unknown>, attest?: Attest }} SubmitProcActionOptions */
 /** @typedef {{ outcome: string, preview?: import('./shapes.mjs').LogBranchSubmitResult }} ProcActionDone `preview`: a branch's answer, with its states */
 /**
+ * Submit one action on a process tree, with the files it makes programs write (process-writes.mjs).
+ * One that is refused when tried here is not submitted.
  * @param {OsApp} app
  * @param {SubmitProcActionOptions} options
  * @returns {Promise<ProcActionDone>}
  */
-async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
-  const updates = [
-    { topic, input },
-    ...(drive ? [{ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }] : []),
-  ]
+async function submitProcAction(app, { topic = 'procs', domain = 'os', input, attest = true, operationId = 'proc.' + globalThis.crypto.randomUUID() }) {
+  const { submission, refused, sent } = await timedProcessWrites(app, domain, { operationId, updates: [{ topic, input }] })
+  if (refused !== null) throw submissionError(true, refused, operationId)
   if (typeof app.sync !== 'function') {
-    const preview = await submitOperation(app, { updates, ...(operationId ? { operationId } : {}) })
+    const preview = await submitOperation(app, submission)
     if (!preview.accepted) throw submissionError(preview.accepted === false, refusalReason(preview), operationId)
     return { outcome: 'accepted', preview: /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (preview) }
   }
-  const op = await submitOperation(app, { domain, attest, updates, ...(operationId ? { operationId } : {}) })
+  const op = sent ?? await submitOperation(app, { ...submission, domain, attest })
   if (attest === 'deferred') {
     // A deferred intent folds here once the service has it back; that fold, not finality, answers.
     await observeOperation(op, 'sync', () => app.sync?.())
@@ -303,7 +306,6 @@ function readback(app, topic, pid, operationId) {
  * @property {ProcCapabilities} [capabilities]
  * @property {Partial<ProcPermissions>} [permissions]
  * @property {boolean} [step] run the first quantum in the same write
- * @property {string | null} [drive] where its staged writes apply
  * @property {Attest} [attest]
  */
 /** @typedef {ProcCallOptions & ProcLaunch} SpawnProcOptions */
@@ -315,7 +317,6 @@ function readback(app, topic, pid, operationId) {
 export async function spawnProc(app, {
   topic = 'procs',
   domain = 'os',
-  drive = null,
   pid,
   programRef = null,
   descriptorRef = null,
@@ -338,7 +339,6 @@ export async function spawnProc(app, {
   await submitProcAction(app, {
     topic,
     domain,
-    drive,
     attest,
     operationId,
     input: {
@@ -372,20 +372,22 @@ export async function spawnProc(app, {
  * @property {string} [kind] `message` or `stdin`
  * @property {unknown} [data] text for `stdin`, any JSON for `message`
  * @property {boolean} [step]
- * @property {string | null} [drive]
  * @property {Attest} [attest]
  * @property {boolean} [returnProc] false: do not read the process back
+ * @property {AbortSignal} [signal] ends a long `stdin` before its next piece
+ * @property {import('./typed-input.mjs').TypedInputOptions['onWaiting']} [onWaiting] a long `stdin` waits for the program to read
  */
 /** @typedef {ProcCallOptions & ProcEvent} DeliverToProcOptions */
 /**
- * Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`.
+ * Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`. A `stdin`
+ * longer than one write may bring arrives in several (typed-input.mjs). If one is refused, or
+ * `signal` ends it, the error has the text that was not delivered as `unsent`.
  * @param {OsApp} app
  * @param {DeliverToProcOptions} options
  */
 export async function deliverToProc(app, {
   topic = 'procs',
   domain = 'os',
-  drive = null,
   pid,
   kind = 'message',
   data,
@@ -393,11 +395,16 @@ export async function deliverToProc(app, {
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
   returnProc = true,
+  signal,
+  onWaiting,
 } = /** @type {DeliverToProcOptions} */ ({})) {
+  if (kind === 'stdin' && typeof data === 'string' && isLongInput(data)) {
+    await deliverLongInput(app, { topic, domain, pid, data, step, operationId, attest, signal, onWaiting })
+    return returnProc ? readback(app, topic, pid, operationId) : null
+  }
   const res = await submitProcAction(app, {
     topic,
     domain,
-    drive,
     attest,
     operationId,
     input: { command: 'deliver', arguments: { pid, kind, data, step } },
@@ -408,15 +415,64 @@ export async function deliverToProc(app, {
   return readback(app, topic, pid, operationId)
 }
 
+/** @param {OsApp} app @param {ProcCallOptions & ProcEvent & { operationId: string, topic: string, data: string }} options */
+async function deliverLongInput(app, { topic, pid, data, operationId, signal, onWaiting, ...options }) {
+  signal?.throwIfAborted()
+  /** @type {(() => void) | undefined} */
+  let unsubscribe
+  let abort = () => {}
+  try {
+    await new Promise((resolve, reject) => {
+      let left = data, onItsWay = false
+      const fail = (/** @type {unknown} */ error, unsent = left) => reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { unsent }))
+      const input = createTypedInput({
+        // The same write when the whole delivery is tried again with its operation id
+        send: async (piece, { offset, attempt }) => {
+          onItsWay = true
+          try {
+            await deliverToProc(app, { ...options, topic, pid, kind: 'stdin', data: piece, returnProc: false,
+              operationId: `${operationId}.${offset}${attempt > 0 ? '.' + attempt : ''}` })
+            left = left.slice(piece.length)
+            if (left === '') resolve(undefined)
+          } catch (error) {
+            // Whether it arrived is not known
+            if (signal?.aborted && !(error instanceof ProcRefused)) fail(error)
+            throw error
+          } finally {
+            onItsWay = false
+            if (signal?.aborted) fail(signal.reason)
+          }
+        },
+        getProc: async () => foregroundProcess(/** @type {ProcTreeState | null} */ (await app.query(topic, { query: 'list', arguments: {} }))?.procs ?? {}, pid),
+        onWaiting: waiting => {
+          // A branch: nobody else steps its processes
+          if (waiting !== null && app.onChange === undefined) fail(processRefusal('proc:inbox_full'))
+          onWaiting?.(waiting)
+        },
+        onStop: fail,
+      })
+      abort = () => {
+        input.drop()
+        if (!onItsWay) fail(signal?.reason)
+      }
+      signal?.addEventListener('abort', abort, { once: true })
+      unsubscribe = app.onChange?.(event => { if (!event?.changedTopics || event.changedTopics.includes(topic)) input.changed() })
+      input.type(data)
+    })
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    unsubscribe?.()
+  }
+}
+
 /**
  * Resize a process's virtual TTY dimensions (cols, rows) and optionally send SIGWINCH + step.
  * @param {OsApp} app
- * @param {ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, drive?: string | null, attest?: Attest }} options
+ * @param {ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, attest?: Attest }} options
  */
 export async function resizeProc(app, {
   topic = 'procs',
   domain = 'os',
-  drive = null,
   pid,
   cols,
   rows,
@@ -424,11 +480,10 @@ export async function resizeProc(app, {
   step = true,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-} = /** @type {ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, drive?: string | null, attest?: Attest }} */ ({})) {
+} = /** @type {ProcCallOptions & { pid: string, cols: number, rows: number, signal?: boolean, step?: boolean, attest?: Attest }} */ ({})) {
   await submitProcAction(app, {
     topic,
     domain,
-    drive,
     attest,
     operationId,
     input: { command: 'resize', arguments: { pid, cols, rows, signal, step } },
@@ -439,22 +494,20 @@ export async function resizeProc(app, {
 /**
  * Send a POSIX-style signal (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGKILL`, `SIGWINCH`, ...) to a process.
  * @param {OsApp} app
- * @param {ProcCallOptions & { pid: string, signal: string, step?: boolean, drive?: string | null, attest?: Attest }} options
+ * @param {ProcCallOptions & { pid: string, signal: string, step?: boolean, attest?: Attest }} options
  */
 export async function signalProc(app, {
   topic = 'procs',
   domain = 'os',
-  drive = null,
   pid,
   signal,
   step = false,
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
-} = /** @type {ProcCallOptions & { pid: string, signal: string, step?: boolean, drive?: string | null, attest?: Attest }} */ ({})) {
+} = /** @type {ProcCallOptions & { pid: string, signal: string, step?: boolean, attest?: Attest }} */ ({})) {
   await submitProcAction(app, {
     topic,
     domain,
-    drive,
     attest,
     operationId,
     input: { command: 'signal', arguments: { pid, signal, step } },
@@ -492,7 +545,6 @@ export async function forkProc(app, {
  * @property {Pick<ProcRecord, 'pendingContinuation'> | null} [proc] the record to step from, when the caller just read it
  * @property {number | null} [quantumFuel]
  * @property {number | null} [deadlineMs]
- * @property {string | null} [drive]
  * @property {Attest} [attest] `'deferred'` queues the intent first (the default); `true` signs the claim with it
  */
 /** @typedef {ProcCallOptions & ProcStepOptions} StepProcOptions */
@@ -504,7 +556,6 @@ export async function forkProc(app, {
 export async function stepProc(app, {
   topic = 'procs',
   domain = 'os',
-  drive = null,
   pid,
   proc = null,
   quantumFuel = null,
@@ -524,7 +575,6 @@ export async function stepProc(app, {
   const res = await submitProcAction(app, {
     topic,
     domain,
-    drive,
     attest,
     operationId,
     input: {
@@ -586,21 +636,20 @@ async function inspectSchedule(app, topic, nowMs) {
 /** @typedef {{ pid: string, reason: DueProc['reason'], status: ProcRecord['status'] | null, step: number | null }} SteppedItem */
 /**
  * @param {DriverApp} app
- * @param {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest,
+ * @param {{ topic: string, domain: string, nowMs: number, attest: Attest,
  *   refusals: ReturnType<typeof stepRefusals>, maxSteps?: number,
  *   beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} options
  */
 async function runQuantum(app, {
   topic,
   domain,
-  drive,
   nowMs,
   attest,
   refusals,
   maxSteps = 16,
   beforePublish = null,
   afterPublish = null,
-} = /** @type {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest, refusals: ReturnType<typeof stepRefusals>, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} */ ({})) {
+} = /** @type {{ topic: string, domain: string, nowMs: number, attest: Attest, refusals: ReturnType<typeof stepRefusals>, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} */ ({})) {
   await app.caughtUp()
   const { due: all, deadline } = await inspectSchedule(app, topic, nowMs)
   refusals.keep(new Set(all.map(item => item.pid)))
@@ -624,7 +673,7 @@ async function runQuantum(app, {
       basis.checkpointRoot, basis.stepId, item.proc.stateRoot ?? null, item.reason, ...(tried > 0 ? [tried] : [])])) : undefined
     let after
     try {
-      after = await stepProc(app, { topic, domain, drive, pid: item.pid, proc: item.proc, attest,
+      after = await stepProc(app, { topic, domain, pid: item.pid, proc: item.proc, attest,
         operationId,
         deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
     } catch (error) {
@@ -671,7 +720,7 @@ async function runQuantum(app, {
  * @typedef {object} ProcTreeDriverOptions
  * @property {string} [topic]
  * @property {string} [domain]
- * @property {string | null} [drive]
+ * @property {string} [drive] the drive a watch's `prefix` is read on
  * @property {readonly ProcWatch[]} [watches]
  * @property {Attest} [attest]
  * @property {() => number} [now]
@@ -698,7 +747,7 @@ async function runQuantum(app, {
 export function createProcTreeDriver(app, {
   topic = 'procs',
   domain = 'os',
-  drive = null,
+  drive = 'vfs',
   watches = [],
   attest = 'deferred',
   now = () => Date.now(),
@@ -736,7 +785,7 @@ export function createProcTreeDriver(app, {
       const readCursor = /** @type {import('./proc-tree-topic.mjs').WatchCursor | null} */ (
         await read(topic, { query: 'watchCursor', arguments: args }))
       const cursor = readCursor?.incarnation === proc.incarnation ? readCursor : null
-      const observed = w.prefix && w.topic === (drive ?? 'vfs')
+      const observed = w.prefix && w.topic === drive
         ? await read(w.topic, { query: 'readdir', arguments: { path: w.prefix } })
         : await read(w.topic, null)
       const digest = sha256Hex(JSON.stringify(observed ?? null))
@@ -797,7 +846,7 @@ export function createProcTreeDriver(app, {
       ticks++
       if (watches.length > 0) await processWatches(topicsFilter)
       const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, {
-        topic, domain, drive, nowMs: now(), attest, refusals,
+        topic, domain, nowMs: now(), attest, refusals,
         beforePublish: () => { publishingAttestations = true },
         afterPublish: () => { publishingAttestations = false },
       })

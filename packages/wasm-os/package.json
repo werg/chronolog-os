@@ -97,6 +97,10 @@
       "types": "./types/proc-interactions.d.mts",
       "default": "./src/proc-interactions.mjs"
     },
+    "./typed-input": {
+      "types": "./types/typed-input.d.mts",
+      "default": "./src/typed-input.mjs"
+    },
     "./registry": {
       "types": "./types/registry.d.mts",
       "default": "./src/registry.mjs"
@@ -132,6 +136,10 @@
     "./stopped": {
       "types": "./types/stopped.d.mts",
       "default": "./src/stopped.mjs"
+    },
+    "./process-writes": {
+      "types": "./types/process-writes.d.mts",
+      "default": "./src/process-writes.mjs"
     },
     "./step-refusals": {
       "types": "./types/step-refusals.d.mts",
