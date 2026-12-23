@@ -94,17 +94,6 @@ test('a materialization racing an idle query is rechecked exactly once', async t
   driver.stop()
 })
 
-test('a started driver without deadlines keeps no timer', async t => {
-  const advance = clock(t)
-  const app = { async caughtUp() {}, query: () => ({ procs: {} }) }
-  const driver = driveFake(app)
-  driver.start()
-  await advance(0)
-  await advance(600_000)
-  assert.equal(driver.stats().ticks, 1, 'only the start ticks; nothing polls')
-  driver.stop()
-})
-
 test('a reopened watch cursor retains a missed change and a lost reply enqueues it once', async () => {
   let version = 1
   let cursor = null

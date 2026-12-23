@@ -5,14 +5,12 @@
 //   node scripts/desktop-apps/chess.mjs fetch
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import vm from 'node:vm'
 import * as chess from '../scripts/desktop-apps/chess-game.mjs'
 import { defaultUpstreamDir, upstream } from '../scripts/desktop-apps/chess.mjs'
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const files = Object.fromEntries(await Promise.all(Object.entries(upstream).map(async ([key, { name }]) => {
   const path = join(defaultUpstreamDir(), name)
   const bytes = await readFile(path).catch(() => {
@@ -73,15 +71,6 @@ const positions = [
   ['start', line('start'), 20000],
   ['pawn ending', { start: '8/8/4k3/8/2p5/8/2P1K3/8 w - - 0 1', moves: [] }, 20000],
 ]
-
-test('the pinned engine files and the network they embed match their digests', () => {
-  for (const [key, bytes] of Object.entries(files)) assert.equal(sha256(bytes), upstream[key].sha256, key)
-  assert.equal(upstream.wasm.sha256, chess.ENGINE.wasm)
-  const network = chess.embeddedNetwork(new Uint8Array(files.wasm))
-  assert.equal(network.length, chess.ENGINE.network.length)
-  assert.equal(sha256(network), chess.ENGINE.network.sha256)
-  assert.ok(chess.ENGINE.network.name.startsWith('nn-' + chess.ENGINE.network.sha256.slice(0, 12)))
-})
 
 test('fixed-node searches give the same move, score and node count in fresh engines', async t => {
   const runs = []

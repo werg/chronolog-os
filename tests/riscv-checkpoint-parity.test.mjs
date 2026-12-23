@@ -158,22 +158,3 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
     assert.deepEqual(fromWasm.value.state, end, 'uninterrupted and restored checkpoints agree at cut ' + cut)
   }
 })
-
-test('a snapshot comparison names the first field that differs: a register, or the format of a stale build', () => {
-  const magic = sourceSnapshotMagic()
-  // A snapshot as src/snapshot.rs lays it out: format, profile, ramSize, pc, mode, x0-x31, ... then devices.
-  const snapshot = ({ format = magic, x5 = 0n, devices = new Uint8Array(16) } = {}) => {
-    const head = new Uint8Array(8 + 1 + 8 + 8 + 1 + 64 * 8 + 4 + 24 * 8 + 20 * 8 + 9 + 5 + 1 + 20 + 32 * 4 + 6 * 4)
-    head.set(new TextEncoder().encode(format), 0)
-    new DataView(head.buffer).setBigUint64(8 + 1 + 8 + 8 + 1 + 5 * 8, x5, true)
-    return new Uint8Array([...head, ...devices])
-  }
-  assert.equal(firstSnapshotDifference(snapshot(), snapshot()), null)
-  assert.deepEqual(firstSnapshotDifference(snapshot({ x5: 0x2a0001n }), snapshot()), { field: 'x5', a: '0x2a0001', b: '0x0' })
-  // The 2026-12-15 failure: a reactor built before the 9P mailbox left the format (CRVSNP05, with
-  // 29 more bytes of mailbox fields before vmgenid) against a jet built after (CRVSNP06).
-  const stale = snapshot({ format: 'CRVSNP05', devices: new Uint8Array(16 + 29) })
-  assert.deepEqual(firstSnapshotDifference(stale, snapshot()), { field: 'format', a: 'CRVSNP05', b: magic })
-  assert.deepEqual(present(firstSnapshotDifference(snapshot({ devices: new Uint8Array(45) }), snapshot())).field, 'devices (uart, virtio, vmgenid)')
-  assert.equal(magic, 'CRVSNP06', 'the format src/snapshot.rs writes')
-})

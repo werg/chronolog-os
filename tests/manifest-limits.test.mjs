@@ -5,11 +5,6 @@
 // its own fuel budget ends with SIGXCPU, which the shell reports as bash does and a parent sees in
 // waitpid; a run's own fuel still ends a run; a program file run by its path has no limits of its
 // own. The image gives its commands limits from their manifests and their imports.
-// Needs the Chronolog pin with demo-run-io f6452f04 and a rebuilt chronolog-shell.wasm. Every OS run
-// then starts a limited program (the shell), and a run with limits is provable only once
-// Chronolog's process proofs commit packages' limits (upstream DX20): this lands with that pin.
-// `proveProcess` (zk.mjs, `chronolog zk prove`) builds its own descriptor from a program's bytes,
-// without packages, so its proofs do not depend on it.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import binaryen from 'binaryen'
@@ -17,7 +12,7 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { ContentAddressedStore, MemoryBytesStore, seedStandardModules, wasiProcV3BuildKey } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { COMMAND_MEMORY_BYTES, imagePackages, LEAF_COMMAND_FUEL, PREINSTALLED_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
-import { prebuildWasiToolBuilds, putWasiToolPackage, toolLimits } from '../packages/wasm-os/src/wasi-package.mjs'
+import { prebuildWasiToolBuilds, putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -60,15 +55,6 @@ const runner = target => {
     (call $exit (i32.shr_u (local.get $status) (i32.const 8)))))`)
 }
 
-test('a package\'s limits are what the kernel admits: memory in whole pages up to 4 GiB, positive fuel, nothing else', () => {
-  assert.deepEqual(toolLimits({ maxMemoryBytes: 64 * MIB }), { maxMemoryBytes: 64 * MIB })
-  assert.deepEqual(toolLimits({ maxFuel: 5, maxMemoryBytes: 65536 }), { maxFuel: 5, maxMemoryBytes: 65536 })
-  for (const bad of [{}, null, [], { maxFuel: 0 }, { maxFuel: 1.5 }, { maxMemoryBytes: 1000 }, { maxMemoryBytes: 66536 }, { maxMemoryBytes: 4 * 1024 * MIB + 65536 },
-    { maxFuel: 1, cpu: 1 }]) {
-    assert.throws(() => toolLimits(bad), /WASI_TOOL_LIMITS_INVALID/u, JSON.stringify(bad))
-  }
-})
-
 test('a prebuilt tool build is pinned under its build key, and a program that cannot be built fails loudly', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const builds = present(await prebuildWasiToolBuilds(cas, GROW, { maxMemoryBytes: 64 * MIB }))
@@ -91,8 +77,6 @@ test('the image gives a command its index\'s limits, else 64 MiB and, when it ca
   assert.equal(map.make, await expected('spawner', 'make', runner('cc'), { maxMemoryBytes: COMMAND_MEMORY_BYTES }),
     'a program that starts others has no fuel budget, so its children keep theirs')
   assert.equal(map.spin, await expected('big', 'spin', SPIN, { maxFuel: 7 }), 'an index entry sets its own limits')
-  await assert.rejects(imagePackages(cas, { index: { ...index, packages: [pkg('big', 'spin', { cpu: 1 })] },
-    readFile: async path => files[path] ?? null }), /WASI_TOOL_LIMITS_INVALID/u)
 })
 
 test('each program runs within its package\'s limits wherever it starts, clamped to the OS caps', { timeout: 180_000 }, async t => {

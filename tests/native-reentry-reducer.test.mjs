@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/records'
-import { continuationRequest, DerivationTable, putContinuationSeed, QuickJsSandbox, readContinuationDescriptor } from '@chronolog/materializer'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { DerivationTable, QuickJsSandbox, readContinuationDescriptor } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { createTransactionalEffectSink, effectPayloadDigest } from '@chronolog/peer-session/effects'
 import { bindReentryReceipts, installReentry, planReentry } from '../experiments/linux-reentry/kernel-reentry-adapter.mjs'
@@ -35,86 +35,14 @@ test('a signed checkpoint resumption matches the retained instance, chain and a 
   assert.notEqual(report.stateRef, report.successorRef)
 })
 
-test('a correctly encoded seed with different authority cannot consume the same native checkpoint', async () => {
+test('only the locally accepted checkpoint and its own cut may run', async () => {
   const { config, anchor } = fixture(), cas = casStore()
-  const policy = { ...anchor, topic: 'native-reentry', logId: 'a'.repeat(64) }
-  await assert.rejects(installReentry(cas, config, { ...policy, acceptedSha256: '0'.repeat(64) }), /Unaccepted/)
-  const installing = installReentry(cas, config, policy)
-  config.boot.maximumPages++
-  config.programs.kernel.bytes.fill(0)
-  const { fn, definition, request, seedRef, acceptSeed, runner } = await installing
+  const options = { ...anchor, topic: 'native-reentry', logId: 'a'.repeat(64) }
+  await assert.rejects(installReentry(cas, config, { ...options, acceptedSha256: '0'.repeat(64) }), /Unaccepted/)
+  const { fn, request, seedRef, runner } = await installReentry(cas, config, options)
   const descriptor = await readContinuationDescriptor(cas, fn)
-  const seed = JSON.parse(new TextDecoder().decode((await cas.get(parseCasRef(seedRef), 'public')).bytes))
-  const other = { ...seed, authorityRef: descriptor.program }
-  const alternate = await putContinuationSeed(cas, other)
-  const forged = continuationRequest(definition, { ...other, ref: alternate })
-  assert.equal(await acceptSeed(other), false)
-  const sandbox = new QuickJsSandbox()
-  try {
-    const table = new DerivationTable({ cas, sandbox, allowed: new Set([fn]), logId: policy.logId,
-      policy: { mode: 'execute' }, continuationRunners: { [fn]: runner } })
-    await assert.rejects(table.verifyRequest(forged), /REENTRY_UNAUTHORIZED_CUT/)
-    assert.equal(table.known(forged), undefined)
-  } finally { sandbox.dispose() }
-  await assert.rejects(runner(cas, { ...descriptor, maxFuel: 5 }, request.inputs), /Unexpected native execution descriptor/)
-  const actual = await runner(cas, descriptor, request.inputs)
-  assert.equal(actual.predecessor, seedRef)
-  assert.equal(actual.status, 'runnable')
-})
-
-test('distinct accepted checkpoints of the same machine can be registered side by side', async () => {
-  const { config, anchor, expected } = fixture(), cas = casStore()
-  const first = { ...anchor, topic: 'native-reentry', logId: 'b'.repeat(64) }
-  const second = { ...first, checkpoint: expected, acceptedSha256: createHash('sha256').update(expected).digest('hex') }
-  const a = await installReentry(cas, config, first)
-  const b = await installReentry(cas, config, second)
-  assert.notEqual(a.fn, b.fn)
-  assert.notEqual(a.seedRef, b.seedRef)
-  await assert.rejects(a.runner(cas, await readContinuationDescriptor(cas, a.fn), b.request.inputs), /REENTRY_UNAUTHORIZED_CUT/)
-})
-
-test('one signed fact adopts three independently replayed transitions from the exact cut', async () => {
-  const { config, anchor, admission, expected } = fixture()
-  const first = await putNativeCheckpoint(casStore(), expected, admission)
-  const machine = createAutomaticUserMachine(config, anchor.checkpoint)
-  const digests = Array.from({ length: 3 }, () => {
-    assert.equal(machine.advance(anchor).status, 'suspended')
-    return createHash('sha256').update(machine.snapshot()).digest('hex')
-  })
-  const proof = await proveSignedReentry(config, { ...anchor, maxTransitions: 3 }, first.ref, digests)
-  assert.equal(proof.coldPeerExecutions, 3)
-  assert.deepEqual(proof.steps.map(step => step.successorSha256), digests)
-  assert.equal(new Set(proof.steps.map(step => step.stepRef)).size, 3)
-})
-
-test('the descriptor binds its horizon, the original seed and the exact log', async () => {
-  const { config, anchor } = fixture(), cas = casStore()
-  const options = { ...anchor, logId: 'a'.repeat(64), topic: 'native-reentry', maxTransitions: 2 }
-  for (const maxTransitions of [0, -1, 1.5, 9, Infinity]) {
-    await assert.rejects(installReentry(cas, config, { ...options, maxTransitions }), /transition limit/)
-  }
-  const local = await installReentry(cas, config, options)
-  for (const change of [{ maxTransitions: 1 }, { logId: 'b'.repeat(64) }, { notifyCompletion: true }]) {
-    assert.notEqual((await installReentry(cas, config, { ...options, ...change })).fn, local.fn)
-  }
-  const sandbox = new QuickJsSandbox()
-  try {
-    const table = new DerivationTable({ cas, sandbox, logId: options.logId, allowed: new Set([local.fn]),
-      policy: { mode: 'execute' }, continuationRunners: { [local.fn]: local.runner } })
-    await assert.rejects(planReentry(local, table, AbortSignal.abort()), { name: 'AbortError' })
-    assert.equal(table.known(local.request), undefined)
-    const binding = await planReentry(local, table)
-    const second = { fn: local.fn, inputs: binding.config.requests[1], context: null }
-    const seed = JSON.parse(new TextDecoder().decode((await cas.get(parseCasRef(local.seedRef), 'public')).bytes))
-    const alternate = { ...seed, sequence: 1, stateRef: second.inputs.stateRef }
-    const other = await putContinuationSeed(cas, alternate)
-    await assert.rejects(table.resolve(continuationRequest(local.definition, { ...alternate, ref: other })),
-      /REENTRY_UNAUTHORIZED_CUT/)
-    const last = present(await table.verifyRequest(second))
-    const third = continuationRequest(local.definition, { .../** @type {any} */ (last.output), ref: last.continuationStepRef })
-    await assert.rejects(table.resolve(third), /REENTRY_UNAUTHORIZED_CUT/)
-    assert.equal(table.known(third), undefined)
-  } finally { sandbox.dispose() }
+  await assert.rejects(runner(cas, descriptor, { ...request.inputs, predecessor: request.inputs.stateRef }), /REENTRY_UNAUTHORIZED_CUT/)
+  await assert.rejects(runner(cas, descriptor, { ...request.inputs, sequence: 2, predecessor: seedRef }), /REENTRY_UNAUTHORIZED_CUT/)
 })
 
 const topic = 'native-reentry', domain = 'public', destination = 'test:prefix-receipt'

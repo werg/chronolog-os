@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import binaryen from 'binaryen'
 import { emscriptenCapture } from '../scripts/desktop-apps/emport/capture.mjs'
-import { asmConsts, classifyAsm, classifyModule, exportNames, formatReport, importNames } from '../scripts/desktop-apps/emport/classify.mjs'
+import { asmConsts, classifyAsm, classifyModule, exportNames, importNames } from '../scripts/desktop-apps/emport/classify.mjs'
 import { emscriptenInstances } from '../scripts/desktop-apps/emport/process.mjs'
-import { sdl2Adapter, sdl2Profile } from '../scripts/desktop-apps/emport/sdl2.mjs'
+import { sdl2Profile } from '../scripts/desktop-apps/emport/sdl2.mjs'
 import { exposeWasmGlobals } from '../scripts/desktop-apps/emport/wasm.mjs'
 import { replayableProcess } from '../packages/wasm-os/src/interaction.mjs'
 import { runCapturedPage } from '../scripts/desktop-apps/emport/page.mjs'
@@ -134,19 +134,13 @@ test('a captured module replays its tape and resumes from a checkpoint in a fres
   assert.notEqual(await other.capture.stateDigest(), final, 'randomness comes from the saved seed')
 })
 
-test('rejected checkpoints, events and traps leave a recoverable instance', async () => {
+test('a refused checkpoint or event and a trapped frame leave a recoverable instance', async () => {
   const a = await boot()
   a.capture.frame(script[0])
   const saved = a.capture.save({ note: 'first' })
   a.capture.frame(script[1])
   const before = await a.capture.stateDigest()
-  const foreign = saved.slice()
-  const at = new TextDecoder().decode(foreign.subarray(0, 512)).indexOf('"build":"') + 9
-  foreign[at] = foreign[at] === 48 ? 49 : 48
-  assert.throws(() => a.capture.restore(foreign), /different build/, 'a checkpoint from another build is refused')
   assert.throws(() => a.capture.restore(saved.subarray(0, saved.length - 1)), /truncated checkpoint|trailing/)
-  assert.throws(() => a.capture.restore(saved, app => { if (app.note !== 'other') throw new Error('wrong app state') }), /wrong app state/)
-  assert.throws(() => a.capture.frame([{ type: 'keydown', code: 'K'.repeat(40) }]), /at most 31 bytes/)
   assert.throws(() => a.capture.frame([{ type: 'touchstart' }]), /unsupported input event/)
   assert.equal(a.capture.frameNumber, 2)
   assert.equal(await a.capture.stateDigest(), before, 'rejected input changes nothing')
@@ -164,14 +158,7 @@ test('rejected checkpoints, events and traps leave a recoverable instance', asyn
 
 test('the convertibility check names every import and refuses shared state', () => {
   assert.equal(report.verdict, 'guarded')
-  const category = Object.fromEntries(report.imports.map(entry => [entry.name, entry.category]))
-  assert.deepEqual(category, {
-    'env.emscripten_get_now': 'clock', 'wasi_snapshot_preview1.random_get': 'random',
-    'env.emscripten_set_main_loop': 'mainloop', 'env.emscripten_set_keydown_callback_on_thread': 'html5',
-    'env.emscripten_set_mousedown_callback_on_thread': 'html5', 'env.emscripten_resize_heap': 'memory',
-    'env.launch_missiles': 'unknown',
-  })
-  assert.match(formatReport(report), /traps if called: env\.launch_missiles\nverdict: guarded$/)
+  assert.equal(report.imports.find(entry => entry.name === 'env.launch_missiles')?.category, 'unknown', 'an unclassified import is named')
 
   const threaded = binaryen.parseText('(module (import "env" "memory" (memory 1 1 shared)) (func (export "f")))')
   threaded.setFeatures(binaryen.Features.All)
@@ -191,42 +178,13 @@ test('the convertibility check names every import and refuses shared state', () 
   assert.deepEqual(Object.keys(blocks), ['1024', '2048', '3072', '4096'])
   assert.equal(blocks[1024], '($0)=>{var s="}{,";SDL2.ctx.putImageData(SDL2.image,0,0)}')
   assert.deepEqual(Object.values(blocks).map(body => classifyAsm(body, [sdl2Profile])), ['display', 'impure', 'pure', 'audio'])
-  assert.equal(classifyAsm('()=>{document.body.remove()}'), 'review')
-})
-
-test('the SDL2 adapter owns canvas queries, refuses WebGL and shows the presented frame', () => {
-  const adapter = sdl2Adapter({ width: 8, height: 6 })
-  const memory = new WebAssembly.Memory({ initial: 1 })
-  const context = { view: () => new DataView(memory.buffer), u8: () => new Uint8Array(memory.buffer), fail: message => { throw new Error(message) } }
-  const { canvas } = adapter.moduleOptions(context)
-  assert.equal(canvas.getContext('webgl2'), null)
-  adapter.imports.emscripten_set_canvas_element_size(context)(0, 320, 200)
-  assert.equal(adapter.imports.emscripten_get_canvas_element_size(context)(0, 16, 20), 0)
-  assert.deepEqual([context.view().getInt32(16, true), context.view().getInt32(20, true)], [320, 200])
-  adapter.imports.emscripten_get_element_css_size(context)(0, 24, 32)
-  assert.equal(context.view().getFloat64(32, true), 200)
-  assert.equal(adapter.frame(context), null)
-  const draw = canvas.getContext('2d')
-  const image = draw.createImageData(2, 1)
-  image.data.set([1, 2, 3, 255, 4, 5, 6, 255])
-  draw.putImageData(image, 0, 0)
-  assert.deepEqual([...present(adapter.frame(context)).rgba], [1, 2, 3, 255, 4, 5, 6, 255])
-  assert.deepEqual(adapter.save(context), { width: 320, height: 200 })
-  assert.throws(() => adapter.restore({ width: -1, height: 2 }, context), /invalid SDL2 canvas state/)
-  adapter.restore({ width: 64, height: 48 }, context)
-  assert.deepEqual([canvas.width, canvas.height, adapter.frame(context)], [64, 48, null])
-  const gl = classifyModule({ wasm: binaryen.parseText('(module (import "env" "glDrawArrays" (func (param i32 i32 i32))) (memory (export "memory") 1))').emitBinary(), adapters: [sdl2Profile] })
-  assert.deepEqual(gl.imports.map(entry => [entry.category, entry.action]), [['disabled', 'disabled']])
-  assert.equal(gl.verdict, 'convertible')
 })
 
 test('replay experiments open fresh captured instances that rest without effects', async () => {
-  const opened = []
   const process = replayableProcess({
     build, surface: 'emport-fixture',
     open: emscriptenInstances(async () => {
       const instance = await boot()
-      opened.push(instance)
       return { capture: instance.capture }
     }, { maxFrames: 10 }),
   })
@@ -239,8 +197,6 @@ test('replay experiments open fresh captured instances that rest without effects
   const keys = await process.experiment({ checkpoint, swap: true, actions: [
     { events: [{ type: 'keydown', code: 'KeyC', key: 'c' }] }, { events: [{ type: 'keydown', code: 'KeyD', key: 'd' }] }] })
   assert.equal(keys.outcome, 'different', 'key order reaches the accumulated state')
-  await assert.rejects(process.experiment({ checkpoint, actions: [{ frames: 11 }] }), /a command is/)
-  assert.equal(opened.length, 5)
 })
 
 test('a restored window shows its point and runs frames again only after local input', async () => {

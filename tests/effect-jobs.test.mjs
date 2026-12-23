@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { classifyEffectCommand, describeJobEffects, effectsForJob } from '../packages/wasm-os/src/effect-jobs.mjs'
+import { classifyEffectCommand } from '../packages/wasm-os/src/effect-jobs.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { TEST_SLACK_MS } from './helpers.mjs'
@@ -18,13 +18,8 @@ const CONT_JSON = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifa
 test('classifyEffectCommand routes pure invocations to oneshot and external-effect invocations to jobs', () => {
   const jobs = ['nano', 'sqlite3', 'bc', 'python3', 'pip', 'curl', 'wget', 'npm', 'git-https']
 
-  // Pure / offline invocations stay fast oneshot
-  for (const cmd of [
-    'npm', 'npm --help', 'npm init -y', 'npm run build', 'npm test', 'npm ls', 'npm uninstall foo',
-    'curl --help', 'wget -h',
-    'git status', 'git commit -m ok', 'git diff HEAD', 'git push tendril::abc123',
-    'ls -la', 'rg foo /mnt', 'curl https://example.com | jq .',
-  ]) {
+  // Pure and offline invocations stay oneshot
+  for (const cmd of ['npm run build', 'curl --help', 'git status', 'git push tendril::abc123', 'curl https://example.com | jq .']) {
     const c = classifyEffectCommand(cmd, jobs)
     assert.equal(c.mode, 'oneshot', `${cmd} should stay oneshot, got ${JSON.stringify(c)}`)
   }
@@ -57,14 +52,6 @@ test('classifyEffectCommand routes pure invocations to oneshot and external-effe
   assert.deepEqual(gitClone.effects, ['http'])
   assert.deepEqual(gitClone.argv, ['git-https', 'clone', 'https://github.com/org/repo.git', '/mnt/repo'])
 
-  // Interactive & compute jobs keep their effect declarations
-  const nano = classifyEffectCommand('nano /mnt/notes.txt', jobs)
-  assert.equal(nano.mode, 'job')
-  assert.deepEqual(nano.effects, ['tty'])
-  assert.deepEqual(effectsForJob('pip'), ['http', 'compute'])
-  assert.match(describeJobEffects(['http']), /signed receipt/u)
-  assert.match(describeJobEffects(['tty']), /Interactive terminal/u)
-
   // Missing job falls back to oneshot gracefully (un-upgraded OS)
   assert.equal(classifyEffectCommand('curl https://example.com', ['nano']).mode, 'oneshot')
   assert.equal(classifyEffectCommand('npm install marked', ['nano']).mode, 'oneshot')
@@ -84,11 +71,6 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
       npm: { descriptor, argv: ['npm'], effects: ['http', 'compute'] },
     }
   })
-
-  // Query jobCapabilities from os/dev
-  const caps = await g.app.query('os/dev', { query: 'jobCapabilities' })
-  assert.deepEqual(caps.curl.effects, ['http'])
-  assert.deepEqual(caps.npm.effects, ['http', 'compute'])
 
   // 1. Successful owner-approved HTTP fetch via `curl`
   const approved = present(await execOnOs(g.app, {

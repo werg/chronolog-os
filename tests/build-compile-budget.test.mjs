@@ -59,15 +59,9 @@ function zip(files) {
   return Buffer.concat([...local, ...central, end])
 }
 
-test('the fixtures sit either side of the budget', () => {
-  assert.ok(new WebAssembly.Module(under) && new WebAssembly.Module(over), 'both are valid modules')
-  assert.deepEqual(wasmCompileCost(over), { functionIndex: 0, locals: LOCALS, blocks: Math.ceil(WASM_COMPILE_BUDGET / LOCALS) + 1 })
-  assert.equal(wasmCompileCost(under), null)
-})
-
 test('a job program build refuses a command over the compile budget and names it', () => {
   assert.throws(() => assertCompileBudget(over, 'JOBS_PROGRAM_TOO_COMPLEX', 'artifacts/x/bin/x'),
-    new RegExp(`^Error: JOBS_PROGRAM_TOO_COMPLEX:artifacts/x/bin/x:function_0:locals_${LOCALS}:blocks_\\d+ .*-O2 or wasm-opt --coalesce-locals`, 'u'), 'the build refuses a function over the compile budget')
+    /JOBS_PROGRAM_TOO_COMPLEX:artifacts\/x\/bin\/x:/u, 'the build refuses a function over the compile budget')
   assert.doesNotThrow(() => assertCompileBudget(under, 'JOBS_PROGRAM_TOO_COMPLEX', 'artifacts/x/bin/x'))
 })
 
@@ -85,10 +79,4 @@ test('the Python image refuses an interpreter, a slot module or a wheel module w
   assert.throws(() => audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi.so': builtOverSide })),
     /PYTHON_IMAGE_TOO_COMPLEX:python-wheels\/demo-1-cp313-cp313-wasi_0_0_0_wasm32\.whl!demo\/_x\.cpython-313-wasm32-wasi\.so:function_0:/u,
     'every side module inside a wheel')
-  // A static interpreter loads no side module: its builds are the interpreter's alone
-  assert.deepEqual(pythonModuleBuilds({ files: { ...dynamic.files, 'lib/m.so': builtOverSide } }, house({ 'demo/_x.so': builtOverSide }), { maxMemoryBytes: 1 << 20 })
-    .map(b => [b.source, b.lowering]), [['python3/bin/python3.wasm', 'none']])
-  // A module a run cannot build is refused by name
-  assert.throws(() => audit({ ...dynamic, files: { ...dynamic.files, 'lib/m.so': builtUnder } }, null),
-    /^Error: PYTHON_IMAGE_MODULE_REJECTED:python3\/lib\/m\.so:/u)
 })

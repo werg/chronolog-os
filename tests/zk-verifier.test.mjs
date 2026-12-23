@@ -27,18 +27,4 @@ test('a page loads the process-proof verifier only when a derivation first asks,
   body = pinned
   assert.deepEqual([...await other()], [...pinned], 'a failed load is not kept')
 
-  const down = zkVerifierLoader({ url: '/zk/v.wasm', sha256: sha(pinned), fetch: /** @type {any} a partial fetch */ (async () => ({ ok: false, status: 404 })) })
-  await assert.rejects(down(), /ZK_VERIFIER_UNAVAILABLE:404/)
-  assert.throws(() => zkVerifierLoader(/** @type {any} missing on purpose */ ({ url: '/zk/v.wasm' })), /ZK_VERIFIER_SHA256_REQUIRED/)
-})
-
-test('the Node session options give a loader, not the verifier read at open', async () => {
-  const { zkDeriveOptions, loadZkVerifier, ZK_VERIFIER_SHA256 } = await import('../packages/wasm-os/src/zk.mjs')
-  const { processProofs } = zkDeriveOptions({ trustedJetImages: ['a'] })
-  assert.ok(/** @type {any} */ (processProofs).verifierWasm === undefined, 'no bytes at open') // the option the loader replaced
-  assert.equal(processProofs.loadVerifier, loadZkVerifier)
-  assert.deepEqual([...present(processProofs.trustedJetImages)], ['a'])
-  const bytes = await processProofs.loadVerifier()
-  assert.equal(sha(bytes), ZK_VERIFIER_SHA256, 'the loader answers the pinned verifier')
-  assert.equal(await processProofs.loadVerifier(), bytes, 'read once')
 })

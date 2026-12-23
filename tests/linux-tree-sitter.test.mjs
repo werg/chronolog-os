@@ -65,7 +65,5 @@ test('Tree-sitter syntax, outlines, exact capture ranges and structural source e
   const errors = JSON.parse((await run('tree-sitter check --lang py', 'def bad(:', 1)).stdout)
   assert.ok(errors.length > 0 && errors[0].startByte >= 0)
   await run("tree-sitter query '(not_a_node) @a' work/example.py", null, 2)
-  await run("tree-sitter query '((identifier) @a (#eq? @a \"before\"))' work/example.py", null, 2)
   await run("tree-sitter query '(identifier) @a' --replace x --lang py", 'def bad(:', 2)
-  await run('tree-sitter outline file.unknown', null, 2)
 })

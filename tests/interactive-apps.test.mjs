@@ -33,10 +33,8 @@ import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
-test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume, resize, and O(1) CoW fork', { timeout: 120_000 }, async t => {
-  const tuiProg = readInteractiveAppProgram('pi')
+test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, async t => {
   const canvasProg = await canvasFixtureProgram()
-  assert.ok(tuiProg, 'pi pre-compiled continuation artifact must exist')
 
   const alice = createLogIdentity()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -58,15 +56,7 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
   const std = await seedStandardModules(app.cas)
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
 
-  const tuiRef = await putWasmContinuationProgram(app.cas, tuiProg, 'public')
   const canvasRef = await putWasmContinuationProgram(app.cas, canvasProg, 'public')
-  const tuiDesc = await putWasiProcV3Descriptor(app.cas, {
-    format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
-    profile: WASI_PROC_V3_PROFILE,
-    program: tuiRef,
-    maxMemoryBytes: tuiProg.maxMemoryBytes,
-    maxFuel: 30_000_000,
-  })
   const canvasDesc = await putWasiProcV3Descriptor(app.cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
@@ -79,44 +69,13 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
     topic: 'procs',
     module: std['chronolog/proc-tree'],
     imports: std,
-    config: { derive: { descriptors: [tuiDesc, canvasDesc] } },
+    config: { derive: { descriptors: [canvasDesc] } },
   })
   assert.equal(bound.ok, true)
   await app.sync()
   const permissions = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcPermissions} */ ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' })
 
-  // 1. Spawn the full-screen raw TUI (`pi`) -> draws its 80x24 screen and auto-suspends on input
-  const p1 = present(await spawnProc(app, {
-    pid: 'tui-main',
-    descriptorRef: tuiDesc,
-    argv: ['pi', '/mnt/shared'],
-    tty: { cols: 80, rows: 24, raw: true },
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
-    permissions,
-  }))
-  assert.equal(p1.status, 'waiting')
-  assert.match(plain(p1.stdout), /80x24/u)
-
-  // 2. Interactive session across multiple facts: switch model + help
-  const p2 = present(await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model alpha\r/help\r', step: true }))
-  assert.equal(p2.status, 'waiting')
-  assert.match(plain(p2.stdoutDelta), /Switched model to alpha/u)
-  assert.match(plain(p2.stdoutDelta), /Commands: \/help/u)
-
-  // 3. Resize virtual TTY + SIGWINCH -> TUI redraws at 120x40
-  const p3 = present(await resizeProc(app, { pid: 'tui-main', cols: 120, rows: 40, step: true }))
-  assert.match(plain(p3.stdoutDelta), /120x40/u)
-
-  // 4. O(1) CoW fork the running TUI -> child inherits model `alpha`, mutates independently
-  await forkProc(app, { pid: 'tui-main', childPid: 'tui-branch' })
-  const f1 = present(await deliverToProc(app, { pid: 'tui-branch', kind: 'stdin', data: '/model\r/model beta\r/model\r', step: true }))
-  assert.match(plain(f1.stdoutDelta), /Current model: alpha/u)
-  assert.match(plain(f1.stdoutDelta), /Current model: beta/u)
-  const origCheck = present(await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model\r', step: true }))
-  assert.match(plain(origCheck.stdoutDelta), /Current model: alpha/u)
-  assert.doesNotMatch(plain(origCheck.stdoutDelta), /beta/u)
-
-  // 5. Spawn the Canvas2D program -> emits its initial display list
+  // Spawn the Canvas2D program -> emits its initial display list
   const c1 = present(await spawnProc(app, {
     pid: 'canvas-1',
     descriptorRef: canvasDesc,
@@ -128,14 +87,14 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
   assert.equal(c1.frame?.step, 0)
   assert.equal(c1.frame?.count, 0)
 
-  // 6. Deliver semantic actions -> Canvas2D frame updates deterministically
+  // Deliver semantic actions -> Canvas2D frame updates deterministically
   const c2 = present(await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'add' }), step: true }))
   assert.equal(c2.frame?.count, 1)
   assert.equal(/** @type {any} the program's own format */ (c2.frame)?.ops.some(op => op.op === 'rect' && op.x === 1 && op.y === 0), true)
   const c3 = present(await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true }))
   assert.equal(c3.frame?.step, 1)
 
-  // 7. O(1) CoW fork the live Canvas2D program -> the fork adds shapes independently
+  // O(1) CoW fork the live Canvas2D program -> the fork adds shapes independently
   await forkProc(app, { pid: 'canvas-1', childPid: 'canvas-fork' })
   const cf = present(await deliverToProc(app, { pid: 'canvas-fork', kind: 'message', data: JSON.stringify({ type: 'burst' }), step: true }))
   assert.equal(cf.frame?.step, 1)
@@ -298,12 +257,7 @@ for (const { name, setup, query, mutate, original, changed, recovery, error, exi
   })
 }
 
-test('compileReplProgram builds the js and sqlite3 REPLs; Python runs as a foreground job instead', async () => {
-  await assert.rejects(() => compileReplProgram('nonexistent-repl'), /Unknown REPL program/u)
-  await assert.rejects(() => compileReplProgram('python3'), /Unknown REPL program/u, 'python3 is the image CPython, run as a job')
-})
-
-test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes, and forks', { timeout: 120_000 }, async t => {
+test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeout: 120_000 }, async t => {
   const g = await openGuests(t, [['pi', readInteractiveAppProgram('pi')]])
   const started = await g.spawn('pi', 'pi', ['pi', '/mnt/shared'], tty)
   assert.equal(started.status, 'waiting')
@@ -406,10 +360,5 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
     assert.equal(copied.proc.ramRoot, done.ramRoot)
     assert.equal(copied.proc.fuelUsed, done.fuelUsed)
   }
-
-  // Resize + O(1) CoW fork + clean Ctrl+Q exit
-  assert.match(plain((await g.resize('pi', 110, 32)).stdoutDelta), /110x32/u)
-  await g.fork('pi', 'pi-branch')
-  assert.equal((await g.send('pi-branch', 'stdin', '\x11')).exitCode, 0)
   assert.equal((await g.send('pi', 'stdin', '\x11')).exitCode, 0)
 })

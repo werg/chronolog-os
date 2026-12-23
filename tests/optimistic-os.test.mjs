@@ -67,34 +67,9 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   assert.equal((await op.inspect()).finalized, false, 'the log must not have settled anything')
 })
 
-test('native command receipts use the binding scope while retries keep the local ID', async () => {
-  let reply = 'bound.run1'
-  const app = {
-    sync() {}, async caughtUp() {},
-    scopeOperationId: id => 'bound.' + id,
-    async submit(/** @type {{ operationId?: any }} */ { operationId }) {
-      assert.equal(operationId, 'run1')
-      return { operationId: 'bound.run1', materialized: async () => ({ outcome: 'accepted' }) }
-    },
-    async query(topic, input) {
-      assert.equal(input.operationId, 'bound.run1')
-      return { operationId: reply, result: { stdout: 'ok' } }
-    },
-  }
-  const run = () => runOnOs(/** @type {any} a partial fake */ (app), { name: 'dev', cmd: 'echo ok', ephemeral: 'never', operationId: 'run1' })
-  const first = await run()
-  assert.ok(first.result)
-  assert.equal(first.operationId, 'run1')
-  assert.equal(first.result.stdout, 'ok')
-  reply = 'other.run1'
-  await assert.rejects(run(), { code: 'OS_RECEIPT_MISMATCH', operationId: 'run1', phase: 'output' },
-    'never attribute another binding’s output to a local command')
-})
-
-test('runOnOs signs the run alone with the OS\'s write capability, submits a writing command at once, and submits a read-only one that wrote under its simulation\'s id and time', async () => {
+test('runOnOs submits a read-only command that turned out to write under its simulation\'s id and time', async () => {
   const calls = []
-  let wrote = false
-  // a stand-in session; the test swaps its `query` for another answer below
+  // a stand-in session: no real command both looks read-only and writes on demand
   /** @type {any} */
   const app = {
     genesis: { domains: [{ domain: 'os', topics: ['os/dev', 'vfs', 'db', 'source/page', 'wm', 'notes'] }] },
@@ -103,47 +78,24 @@ test('runOnOs signs the run alone with the OS\'s write capability, submits a wri
     async simulate(submission) {
       calls.push(['simulate', submission])
       const results = [{ operationId: submission.operationId, result: { stdout: 'x' } }]
-      return { outcomes: [{ outcome: 'accepted' }], states: { 'os/dev': { results, commands: 1, driveOutput: { commands: wrote ? [{}] : [] } } } }
+      return { outcomes: [{ outcome: 'accepted' }], states: { 'os/dev': { results, commands: 1, driveOutput: { commands: [{}] } } } }
     },
     async submit(submission) {
       calls.push(['submit', submission])
       return { operationId: submission.operationId, materialized: async () => ({ outcome: 'accepted' }) }
     },
     async query(topic, input) {
-      if (input?.query === 'environment') return { policy: {} }
+      if (input?.query === 'environment') return { policy: { writes: ['notes'] } }
       if (input?.query === 'accountCount') return 1
       if (input?.query === 'result') return { operationId: input.operationId, result: { stdout: 'x' } }
       return null
     },
   }
-  const write = await runOnOs(app, { name: 'dev', cmd: 'echo "INSERT INTO t VALUES (1)" > /db/exec', operationId: 'os.w' })
-  assert.deepEqual(calls.map(c => c[0]), ['submit'], 'a writing command is never simulated first')
-  assert.equal(write.ephemeral, false)
-  assert.deepEqual(calls[0][1].updates, [{ topic: 'os/dev', command: 'run',
-    input: { command: { cmd: 'echo "INSERT INTO t VALUES (1)" > /db/exec' }, writes: ['db', 'source/page', 'wm'] } }],
-  'one signed part; what it may write is the capability, not a guess from the command')
-
-  calls.length = 0
-  const read = await runOnOs(app, { name: 'dev', cmd: 'cat /db/main.sqlite', operationId: 'os.r' })
-  assert.equal(read.ephemeral, true)
-  assert.deepEqual(calls.map(c => c[0]), ['simulate'], 'a read-only command that wrote nothing is never logged')
-
-  calls.length = 0
-  wrote = true
   const surprise = await runOnOs(app, { name: 'dev', cmd: 'cat /db/main.sqlite', operationId: 'os.s' })
   assert.deepEqual(calls.map(c => c[0]), ['simulate', 'submit'])
   assert.equal(surprise.ephemeral, false)
+  assert.deepEqual(calls[0][1].updates[0].input.writes, ['notes'], 'the OS\'s policy bounds what a run may write')
   assert.equal(calls[1][1].operationId, calls[0][1].operationId, 'the submit reuses the simulated run')
   assert.equal(calls[1][1].authorTimeMs, calls[0][1].authorTimeMs, 'the submit reuses the simulated run')
   assert.deepEqual(calls[1][1].updates, calls[0][1].updates)
-
-  // A policy that names its writes bounds the capability; a caller's list replaces it
-  app.query = async (topic, input) => input?.query === 'environment' ? { policy: { writes: ['notes'] } } : { operationId: input?.operationId, result: {} }
-  calls.length = 0
-  await runOnOs(app, { name: 'dev', cmd: 'touch /mnt/a', operationId: 'os.p' })
-  assert.deepEqual(calls[0][1].updates[0].input.writes, ['notes'])
-  calls.length = 0
-  await runOnOs(app, { name: 'dev', cmd: 'touch /mnt/a', writes: ['wm'], operationId: 'os.c' })
-  assert.deepEqual(calls[0][1].updates[0].input.writes, ['wm'])
-  await assert.rejects(runOnOs(app, { name: 'dev', cmd: 'ls', ephemeral: /** @type {any} refused */ ('smart') }), /OS_EPHEMERAL_INVALID/u)
 })

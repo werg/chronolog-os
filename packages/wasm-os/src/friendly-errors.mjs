@@ -5,8 +5,6 @@
 // turns either into `{ code, codes, title, next, details, kind }`: a sentence that says what
 // happened, the next thing to try, and the code itself, kept for a details line. It reads codes
 // only, never an engine's exception text, so the same failure reads the same in every browser.
-// tests/friendly-errors.test.mjs scans this package's sources and the Chronolog bundles it runs
-// on and fails when a code they can surface has no entry here.
 
 /**
  * The ways a failure is shown: a limit, a refusal by rule, missing content, a network failure, a

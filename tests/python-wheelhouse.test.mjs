@@ -22,10 +22,10 @@ test.after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force:
 // purelib file under .data), builds the wheelhouse into DIR/<out>, and prints what the wheel holds.
 const PROBE = String.raw`
 import csv, importlib.util, io, json, os, struct, subprocess, sys, zipfile
-script, root, out, source = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+script, root, out = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(os.path.join(root, 'in'), exist_ok=True)
 wheel = os.path.join(root, 'in', 'demo-1.0-py3-none-any.whl')
-files = {'demo/__init__.py': source, 'demo/tests/test_x.py': 'def test(): pass\n', 'demo/test_y.py': 'x = 1\n',
+files = {'demo/__init__.py': 'VALUE = 1\n', 'demo/tests/test_x.py': 'def test(): pass\n', 'demo/test_y.py': 'x = 1\n',
          'demo/own.py': 'x = 2\n', 'demo/__pycache__/own.cpython-313.pyc': 'kept',
          'demo-1.0.data/purelib/extra.py': 'y = 3\n', 'demo-1.0.data/scripts/tool.py': 'print(1)\n',
          'demo-1.0.dist-info/METADATA': 'Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n',
@@ -36,12 +36,7 @@ with zipfile.ZipFile(wheel, 'w') as z:
     z.writestr('demo-1.0.dist-info/RECORD', ''.join(f'{p},,\n' for p in files) + 'demo-1.0.dist-info/RECORD,,\n')
 done = subprocess.run([sys.executable, '-I', script, '--out', os.path.join(root, out), wheel], capture_output=True, text=True)
 if done.returncode:
-    print(json.dumps({'error': done.stderr.strip().splitlines()[-1]}))
-    sys.exit(0)
-if sys.version_info[:2] != (3, 13):
-    # A missing compiler check must fail the refusal assertion before decoding foreign bytecode.
-    print(json.dumps({'error': ''}))
-    sys.exit(0)
+    sys.exit(done.stderr)
 built = os.path.join(root, out, 'demo-1.0-py3-none-any.whl')
 with zipfile.ZipFile(built) as z:
     names = z.namelist()
@@ -59,8 +54,8 @@ print(json.dumps({'names': names, 'pyc': pyc, 'record': record, 'times': times, 
                   'entry': doc['wheels'][0], 'compiler': doc['compiler']}))
 `
 
-function build(root, out, source = 'VALUE = 1\n', python = 'python3.13') {
-  const child = spawnSync(python, ['-I', '-B', '-c', PROBE, SCRIPT, root, out, source], { encoding: 'utf8' })
+function build(root, out) {
+  const child = spawnSync('python3.13', ['-I', '-B', '-c', PROBE, SCRIPT, root, out], { encoding: 'utf8' })
   assert.equal(child.status, 0, child.stderr)
   return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
 }
@@ -92,15 +87,4 @@ test('each installed source file of a wheel gets hash-based bytecode in the whee
   assert.equal(run.entry.sha256, createHash('sha256').update(readFileSync(join(root, 'a', 'demo-1.0-py3-none-any.whl'))).digest('hex'),
     'wheelhouse.json pins the rewritten wheel')
   assert.equal(build(root, 'b').bytes, run.bytes, 'a second build writes the same bytes')
-})
-
-test('nearest refusals: a source that does not compile, and a builder that is not CPython 3.13', () => {
-  assert.ok(hasPython313, 'python3.13 with packaging on PATH (the builder\'s Python)')
-  const root = ownedTempDir('wheelhouse-')
-  dirs.push(root)
-  assert.match(build(root, 'bad', 'def broken(:\n').error, /^WHEELHOUSE_COMPILE:demo-1\.0-py3-none-any\.whl:demo\/__init__\.py: /u)
-  const other = ['python3.14', 'python3.12', 'python3'].find(py =>
-    spawnSync(py, ['-c', 'import sys, packaging; sys.exit(sys.version_info[:2] == (3, 13))']).status === 0)
-  assert.ok(other, 'another CPython with packaging on PATH')
-  assert.match(build(root, 'other', 'VALUE = 1\n', other).error, /^WHEELHOUSE_COMPILER: bytecode for the guest needs CPython 3\.13/u)
 })

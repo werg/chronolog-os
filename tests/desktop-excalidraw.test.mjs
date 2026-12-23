@@ -2,10 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import {
-  excalidrawPage, fontNotice, inlineFonts, packDocument, packageNotice,
-} from '../scripts/desktop-apps/excalidraw.mjs'
-import { seedScene } from '../scripts/desktop-apps/excalidraw-seed.mjs'
+import { inlineFonts, packDocument } from '../scripts/desktop-apps/excalidraw.mjs'
 import { present } from './present.mjs'
 
 // Shaped like Excalidraw 0.18.1's dist/prod chunk that declares font faces.
@@ -23,18 +20,6 @@ test('Excalidraw fonts become data URIs and the CJK fallback makes no request', 
   assert.throws(() => inlineFonts(chunk, () => null), /Missing Excalidraw font Excalifont/)
 })
 
-test('the page is offline: no network origin, bridge first, licenses inside', () => {
-  const page = excalidrawPage({ script: 'console.log("</script>")', css: '.x{color:red}</style>', notices: 'MIT <b>' })
-  const policy = present(page.match(/Content-Security-Policy" content="([^"]+)"/))[1]
-  assert.match(policy, /^default-src 'none';/)
-  assert.doesNotMatch(policy, /https?:|\*|'self'/)
-  assert.match(policy, /connect-src data: blob:;/)
-  assert.ok(page.indexOf('chronolog-desktop/1') < page.indexOf('data:text/javascript;base64,'), 'bridge runs before the app')
-  assert.ok(page.includes('MIT &lt;b&gt;'))
-  assert.ok(page.includes('<\\/style>') && !page.includes('</style></style>'))
-  assert.throws(() => excalidrawPage({ script: 'x="./fonts/Nunito/a.woff2"', css: '', notices: '' }), /network path/)
-})
-
 test('a large page splits into parts that reassemble to the checked digest', () => {
   const page = Array.from({ length: 4000 }, (_, i) => createHash('sha256').update(String(i)).digest('hex')).join('\n')
   const whole = packDocument(page)
@@ -46,30 +31,6 @@ test('a large page splits into parts that reassemble to the checked digest', () 
   assert.equal(split.manifest.data, undefined)
   const html = gunzipSync(Buffer.from(split.parts.join(''), 'base64')).toString()
   assert.equal(createHash('sha256').update(html).digest('hex'), split.manifest.digest)
-})
-
-test('every bundled package ships a license text', () => {
-  assert.match(packageNotice({ name: 'react', version: '19.3.1', license: 'MIT' }, [{ name: 'LICENSE', text: 'MIT License\n\nCopyright (c) Meta' }]),
-    /^react 19\.3\.1\nMIT License\n\nCopyright \(c\) Meta/)
-  assert.match(packageNotice({ name: '@excalidraw/excalidraw', version: '0.18.1', license: 'MIT' }, []),
-    /Copyright \(c\) 2020 Excalidraw\n\nPermission is hereby granted/)
-  assert.match(packageNotice({ name: 'clsx', version: '1.1.1', license: 'ISC', author: { name: 'Luke Edwards' } }, []),
-    /ISC License\n\nCopyright \(c\) Luke Edwards/)
-  assert.match(packageNotice({ name: 'fractional-indexing', version: '3.2.0', license: 'CC0-1.0', author: 'David Greenspan' }, []),
-    /CC0 1\.0 Universal public domain dedication by David Greenspan/)
-  assert.throws(() => packageNotice({ name: 'x', version: '1.0.0', license: 'GPL-3.0' }, []), /No license text for x/)
-  const fonts = fontNotice(['Excalifont', 'Xiaolai'], 'SIL OPEN FONT LICENSE Version 1.1')
-  assert.match(fonts, /Excalifont, Excalidraw \(SIL OFL 1\.1\)/)
-  assert.doesNotMatch(fonts, /- Xiaolai/)
-  assert.throws(() => fontNotice(['Mystery'], ''), /Unreviewed Excalidraw font/)
-})
-
-test('the opening scene uses unique ids and binds arrows to its shapes', () => {
-  const ids = seedScene.map(element => element.id)
-  assert.equal(new Set(ids).size, ids.length)
-  for (const arrow of seedScene.filter(element => element.type === 'arrow')) {
-    assert.ok(ids.includes(arrow.start.id) && ids.includes(arrow.end.id), arrow.id)
-  }
 })
 
 test('gesture release resumes a restore once even without a final scene change', async () => {

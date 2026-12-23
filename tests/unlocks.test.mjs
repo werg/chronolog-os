@@ -12,11 +12,10 @@ import binaryen from 'binaryen'
 import {
   LogApplicationSession,
   LogService,
-  admitPrincipal,
   createLog,
   createLogIdentity,
 } from '@chronolog/peer-session'
-import { MemoryBytesStore, parseCasRef } from '@chronolog/records'
+import { MemoryBytesStore } from '@chronolog/records'
 import {
   clearPureWasiProcV3Memo,
   seedStandardModules,
@@ -24,8 +23,6 @@ import {
 import {
   SHELL_WASM_PATH,
   createOs,
-  installOsHost,
-  osResult,
   runOnOs,
 } from '../packages/wasm-os/src/os.mjs'
 import { forkComputer } from '../packages/wasm-os/src/fork.mjs'
@@ -443,7 +440,6 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
       },
     })
     try {
-      const t0 = performance.now()
       const resB = await runOnOs(logB, {
         name: 'dev',
         cmd: 'echo "hello cross-log cache" | shout',
@@ -451,11 +447,9 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
         ephemeral: 'never',
         attest: false,
       })
-      const msB = performance.now() - t0
       assert.equal(resB.result?.exitCode, 0)
       assert.equal(resB.result?.stdout, 'HELLO CROSS-LOG CACHE\n')
       assert.equal(wasmInstancesOnLogB, 0, 'Log B must hit cross-log pure memo cache with ZERO Wasm instantiations!')
-      console.log(`# cross-log cache hit: ${msB.toFixed(1)} ms`)
     } finally {
       WebAssembly.Instance = OrigInstance
     }

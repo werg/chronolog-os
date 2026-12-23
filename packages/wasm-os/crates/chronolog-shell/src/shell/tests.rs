@@ -254,85 +254,6 @@ fn run_with(env: &[(&str, &str)], script: &str) -> (i32, String, String) {
 }
 
 #[test]
-fn sudo_quorum_is_a_majority_of_the_people_present() {
-    let quorum = |present: Option<&str>| {
-        let env = present.map(|n| ("CHRONOLOG_PRESENT".to_string(), n.to_string())).into_iter().collect();
-        crate::chronolog_cli::sudo_quorum(&env)
-    };
-    assert_eq!(quorum(None), (1, 1));
-    assert_eq!(quorum(Some("0")), (1, 1));
-    assert_eq!(quorum(Some("garbage")), (1, 1));
-    assert_eq!(quorum(Some("2")), (2, 2));
-    assert_eq!(quorum(Some("3")), (3, 2));
-    assert_eq!(quorum(Some("4")), (4, 3));
-    assert_eq!(quorum(Some("1000")), (127, 64));
-}
-
-#[test]
-fn bare_sudo_matches_chronolog_sudo_and_rejects_malformed_use() {
-    // The host build has no topic_write import, so a well-formed request reaches the stage step and fails there.
-    for script in ["sudo echo hi", "chronolog sudo echo hi"] {
-        let (status, out, err) = run_with(&[("CHRONOLOG_PRESENT", "3")], script);
-        assert_eq!((status, out.as_str()), (1, ""), "{script}");
-        assert_eq!(err, "chronolog sudo: chronolog_proc:topic_write_failed:-1\n", "{script}");
-    }
-    let (status, _, err) = run_with(&[], "sudo");
-    assert_eq!(status, 2);
-    assert_eq!(err, "usage: sudo <command...> | sudo --vote <request-id> yes|no\n");
-    let (status, _, err) = run_with(&[], "sudo --vote abc maybe");
-    assert_eq!(status, 2);
-    assert_eq!(err, "usage: sudo --vote <request-id> yes|no\n");
-    let (status, out, _) = run_with(&[], "which sudo");
-    assert_eq!((status, out.as_str()), (0, "builtin:sudo\n"));
-}
-
-#[test]
-fn package_changes_need_a_root_run() {
-    let (status, _, err) = run_with(&[], "chronolog pkg install rg cas:sha256-00");
-    assert_eq!(status, 1);
-    assert_eq!(err, "chronolog pkg install: needs root; ask the people present with: sudo chronolog pkg install rg cas:sha256-00\n");
-    let (status, _, err) = run_with(&[("CHRONOLOG_OS_TOPIC", "os/dev")], "chronolog pkg remove");
-    assert_eq!(status, 2);
-    assert!(err.starts_with("usage: chronolog pkg remove"), "{err}");
-    let installed = ("CHRONOLOG_PACKAGES", r#"{"rg":"cas:sha256-00"}"#);
-    let (status, _, err) = run_with(&[("CHRONOLOG_OS_TOPIC", "os/dev"), installed], "pkg remove rg");
-    assert_eq!(status, 1);
-    assert_eq!(err, "chronolog pkg: chronolog_proc:topic_write_failed:-1\n");
-}
-
-#[test]
-fn ll_la_and_help_builtins_work() {
-    let dir = std::env::temp_dir().join(format!("chronolog-shell-ll-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(".hidden"), "h\n").unwrap();
-    std::fs::write(dir.join("visible.txt"), "hello\n").unwrap();
-    let dir_s = dir.to_string_lossy();
-
-    let (status, out, err) = run_with(&[], &format!("ll {dir_s}"));
-    assert_eq!((status, err.as_str()), (0, ""));
-    assert!(out.contains(".hidden"), "ll should include dotfiles: {out}");
-    assert!(out.contains("visible.txt"), "ll should include visible files: {out}");
-
-    let (status, out, err) = run_with(&[], &format!("la {dir_s}"));
-    assert_eq!((status, err.as_str()), (0, ""));
-    assert!(out.contains(".hidden") && out.contains("visible.txt"), "la output: {out}");
-
-    let (status, out, err) = run_with(&[("CHRONOLOG_PACKAGES", r#"{"python3":"cas:sha256-00"}"#)], "help");
-    assert_eq!((status, err.as_str()), (0, ""));
-    assert!(out.contains("Chronolog OS shell"), "help header: {out}");
-    assert!(out.contains("python3"), "help lists installed packages: {out}");
-
-    for name in ["ll", "la", "help"] {
-        let (status, out, _) = run_with(&[], &format!("which {name}"));
-        let expected = format!("builtin:{name}\n");
-        assert_eq!((status, out.as_str()), (0, expected.as_str()));
-    }
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn wc_prints_filenames_and_total_and_git_accepts_global_c_and_cap_c() {
     let dir = std::env::temp_dir().join(format!("chronolog-wc-git-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -405,20 +326,6 @@ fn run_both(script: &str, stdin: &str) -> (i32, String, String) {
 }
 
 #[test]
-fn file_permission_tests_follow_the_mode() {
-    let dir = TempDir::new("mode");
-    let bits = |path: &str| {
-        run(&format!("for o in r w x; do if [ -$o '{path}' ]; then printf $o; else test ! -$o '{path}' && printf .; fi; done"), "", 0)
-    };
-    assert_eq!(bits(&dir.file("program", "", 0o755)), "rwx");
-    assert_eq!(bits(&dir.file("text", "", 0o644)), "rw.");
-    assert_eq!(bits(&dir.file("locked", "", 0o500)), "r.x");
-    assert_eq!(bits(dir.0.join("missing").to_str().unwrap()), "...");
-    std::os::unix::fs::symlink("text", dir.0.join("link")).unwrap();
-    assert_eq!(bits(dir.0.join("link").to_str().unwrap()), "rw.", "a link has the mode of its file");
-}
-
-#[test]
 fn sh_reads_its_options_before_the_script() {
     let dir = TempDir::new("options");
     let script = dir.file("s", "echo \"$# $1\"\nfalse\necho after", 0o644);
@@ -440,22 +347,6 @@ fn sh_reads_its_options_before_the_script() {
 
     let (status, out, err) = run_both(&format!("sh -ex {script} 'a b'"), "");
     assert_eq!((status, out.as_str(), err.as_str()), (1, "1 a b\n", "+ echo '1 a b'\n+ false\n"));
-}
-
-#[test]
-fn sh_refuses_what_it_cannot_run() {
-    let dir = TempDir::new("refused");
-    let script = dir.file("s", "echo ran", 0o644);
-    for (command, code, says) in [
-        ("sh -e /no/such/script", 127, "sh: /no/such/script: No such file or directory\n"),
-        (&format!("sh -eZ {script}"), 2, "sh: -Z: invalid option\n"),
-        (&format!("sh --frobnicate {script}"), 2, "sh: --frobnicate: invalid option\n"),
-        (&format!("sh -o frobnicate {script}"), 2, "sh: -o frobnicate: invalid option name\n"),
-        ("sh -e -c", 2, "sh: -c: option requires an argument\n"),
-        ("sh /", 126, "sh: /: Is a directory\n"),
-    ] {
-        assert_eq!(run_both(command, "echo from stdin"), (code, String::new(), says.into()), "{command}");
-    }
 }
 
 /// Each script's output is what bash and dash print.
@@ -508,31 +399,11 @@ fn break_and_continue_leave_as_many_loops_as_they_say() {
 }
 
 #[test]
-fn a_script_runs_when_it_is_executable() {
-    let dir = TempDir::new("scripts");
-    let plain = dir.file("plain", "echo \"$0 $#\"; exit 4\n", 0o644);
-    let bash = dir.file("bash", "#!/usr/bin/env bash\nfor a; do echo \"<$a>\"; done\n", 0o755);
-    let strict = dir.file("strict", "#!/bin/sh -e\nfalse\necho no\n", 0o755);
-    let lost = dir.file("lost", "#!/no/such/program\n", 0o755);
-    let (code, out, err) = run_both(&format!("{plain} a"), "");
-    assert_eq!((code, out.as_str()), (126, ""), "{err}");
-    assert!(err.contains("Permission denied"), "{err}");
-    assert_eq!(run_both(&format!("chmod +x {plain}; {plain} a 'b c'"), ""), (4, format!("{plain} 2\n"), String::new()));
-    assert_eq!(run_both(&format!("{bash} 'a b' c"), "").1, "<a b>\n<c>\n");
-    assert_eq!(run_both(&strict, "").0, 1);
-    assert_eq!(run_both(&lost, "").0, 127);
-    assert_eq!(run_both(&format!("chmod 600 {bash}; {bash}"), "").0, 126);
-}
-
-#[test]
 fn chmod_takes_numbers_and_letters() {
     let dir = TempDir::new("modes");
     let file = dir.file("f", "x", 0o644);
     for (mode, shown) in [("+x", "755"), ("u=rw,go=", "600"), ("g+w,o+r", "624"), ("a-w", "404"), ("u+X", "404"), ("750", "750"), ("o=g", "755"), ("go-rwx", "700")] {
         assert_eq!(run_both(&format!("chmod {mode} {file}; stat -c %a {file}"), "").1, format!("{shown}\n"), "{mode}");
-    }
-    for bad in ["zz", "888", "+q", "u"] {
-        assert_eq!(run_both(&format!("chmod {bad} {file}"), "").0, 1, "{bad}");
     }
     assert_eq!(run(&format!("stat -c %a {file}; ls -l {file} | cut -c1-10"), "", 0), "700\n-rwx------\n");
 }

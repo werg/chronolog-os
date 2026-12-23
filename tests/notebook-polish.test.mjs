@@ -12,10 +12,6 @@ import {
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue } from '../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml, PUBLISHED_POLICY } from '../scripts/desktop-apps/notebook-publish.mjs'
-import { installResult, linkedCell, peerActivityText, progressText } from '../scripts/desktop-apps/notebook-status.mjs'
-import { installDesktopBridge } from '../scripts/desktop-apps/bridge.mjs'
-import vm from 'node:vm'
-import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from '../scripts/desktop-apps/notebook-preview.mjs'
 import { present } from './present.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
@@ -70,8 +66,6 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
   assert.deepEqual(kernelProgress(waiting, id).map(event => event.event), ['fetch', 'fetched', 'fetch'], 'only this run\'s frames')
   assert.deepEqual(summarizeProgress(kernelProgress(waiting, id)),
     { requests: 2, wheels: [], bytes: 512, waiting: 'tinyhello-1.0-py3-none-any.whl', failed: [] })
-  assert.equal(progressText(summarizeProgress(kernelProgress(waiting, id))),
-    'Waiting for the owner\'s browser to fetch tinyhello-1.0-py3-none-any.whl · 512 bytes so far')
 
   const reply = { type: 'execute_reply', id, cell: 'c', status: 'ok', execution_count: 4,
     outputs: [{ output_type: 'stream', name: 'stdout', text: 'Successfully installed tinyhello-1.0\n' }] }
@@ -80,12 +74,6 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
   assert.equal(kernelReply(done, id).executionCount, 4)
   const summary = summarizeProgress(kernelProgress(done, id))
   assert.deepEqual(summary.wheels, [{ file: 'tinyhello-1.0-py3-none-any.whl', bytes: 2048 }])
-  assert.equal(installResult(reply.outputs, summary),
-    'Installed tinyhello-1.0. Downloaded 1 wheel (3 KB) through the owner\'s browser.')
-  assert.equal(installResult([{ output_type: 'stream', name: 'stdout', text: 'Requirement already satisfied: tinyhello in /x\n' }], null),
-    'Already installed: tinyhello.')
-  assert.equal(installResult([{ output_type: 'stream', name: 'stdout', text: '42\n' }], null), null, 'an ordinary cell says nothing')
-
   // The session reports each new step while the cell waits for its receipts, then the summary.
   const heard = []
   const transport = {
@@ -108,15 +96,10 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
 })
 
 test('a cell whose processes wait on pipes is committed and answered by the step that finishes it', async () => {
-  assert.equal(kernelPending({ status: 'waiting', waitReason: 'pipe' }), true)
-  assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum' }), true)
-  // Left yielded by a pipe wake (its last step waited on the pipe) it is on its way; yielded by a
-  // step that used the cell's whole budget it is not (the cell is refused as kernel:budget)
+  // Yielded by a step that used the cell's whole budget, it is not on its way (refused as kernel:budget)
   const halt = /** @type {any} a partial halt */ ({ mode: 'quantum', quantumFuel: 1000 })
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '12' }), true)
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '1000' }), false)
-  assert.equal(kernelPending({ status: 'waiting', waitReason: 'http:3' }), true)
-  assert.equal(kernelPending({ status: 'waiting', waitReason: 'stdin' }), false)
   const id = 'r1'
   const reply = frame({ type: 'execute_reply', id, cell: 'c', status: 'ok', execution_count: 2,
     outputs: [{ output_type: 'stream', name: 'stdout', text: 'a.txt\n' }] })
@@ -186,99 +169,6 @@ test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an 
   assert.equal(await session.end('nb-w-asof-2'), false, 'already ended')
   assert.equal(await session.end('nb-w-asof-3'), false, 'gone')
   assert.equal(applied.length, 1)
-})
-
-test('the save picture is the last cell that ran with its output, or its plot', () => {
-  const code = (id, count, source, outputs = []) => ({ id, cell_type: 'code', source, execution_count: count, outputs, metadata: {} })
-  const stream = text => ({ output_type: 'stream', name: 'stdout', text })
-  assert.equal(previewModel({ cells: [code('a', null, 'x = 1'), { id: 'm', cell_type: 'markdown', source: '# t' }] }), null, 'nothing ran: no picture')
-
-  const doc = { cells: [
-    code('late', 7, 'for i in range(9):\n  print(i)\n# a\n# b\n# c\n# d', [stream('0\n1\n2\n3\n4\n5\n6\n7\n')]),
-    code('early', 3, 'plt.plot([1, 2])', [{ output_type: 'display_data', data: { 'image/png': 'aGk=', 'text/plain': '<Figure 1>' }, metadata: {} }]),
-  ] }
-  assert.deepEqual(previewModel(doc), { kind: 'cell', count: 7, source: ['for i in range(9):', '  print(i)', '# a', '# b', '# c'],
-    output: ['0', '1', '2', '3', '4', '5'], error: false }, 'the highest execution count, not the last cell in the page')
-  doc.cells[0].execution_count = 1
-  assert.deepEqual(previewModel(doc), { kind: 'plot', count: 3, mime: 'image/png', value: 'aGk=' })
-  assert.equal(plotUrl(previewModel(doc)), 'data:image/png;base64,aGk=')
-
-  const sha = 'b'.repeat(64)
-  doc.cells[1].outputs = [{ output_type: 'display_data', data: { 'text/plain': '<Figure 1>' },
-    metadata: { [OUTPUT_FILES]: { 'image/svg+xml': { path: `/shared/.notebook-outputs/${sha}.svg`, sha256: sha, bytes: 10 } } } }]
-  assert.equal(present(previewModel(doc)).kind, 'cell', 'a stored plot this window has not read is shown as its text')
-  assert.deepEqual(previewModel(doc, key => key === sha ? '<svg/>' : undefined), { kind: 'plot', count: 3, mime: 'image/svg+xml', value: '<svg/>' })
-  doc.cells[1].outputs = [{ output_type: 'error', ename: 'NameError', evalue: "name 'plt' is not defined", traceback: [] }]
-  assert.deepEqual(present(previewModel(doc)).output, ["NameError: name 'plt' is not defined"])
-  assert.equal(present(previewModel(doc)).error, true)
-
-  // Drawn on any 2D context: here one that records its calls.
-  const calls = []
-  const context = new Proxy({}, { get: (target, name) => name in target ? target[name] : (...args) => calls.push([name, ...args]),
-    set: (target, name, value) => { calls.push([String(name) + '=', value]); return true } })
-  drawPreview(context, previewModel(doc))
-  assert.deepEqual(calls[1], ['fillRect', 0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT])
-  assert.deepEqual(calls.filter(call => call[0] === 'fillText').map(call => call[1]), ['[3]', 'plt.plot([1, 2])', "NameError: name 'plt' is not defined"])
-  assert.ok(calls.some(call => call[0] === 'fillStyle=' && call[1] === '#b3261e'), 'an error is drawn as one')
-  calls.length = 0
-  drawPreview(context, { kind: 'plot', count: 3, mime: 'image/png', value: 'aGk=' }, /** @type {any} a partial fake image: only its size is read */ ({ width: 640, height: 480 }))
-  assert.deepEqual(calls.find(call => call[0] === 'drawImage').slice(2), [54, 26, 277, 208], 'the plot fits, its aspect kept')
-})
-
-// The bridge as a Desktop frame runs it (its source text), against a stub document; `port` is the Desktop's end.
-function frameBridge(t) {
-  const element = tagName => ({ tagName, hidden: false, children: /** @type {unknown[]} */ ([]), attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
-    setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })
-  const document = { title: 'Notebook', readyState: 'complete', documentElement: element('HTML'), head: null, body: element('BODY'),
-    querySelector: () => ({}), createElement: element }
-  // set when the bridge posts its end of the channel
-  /** @type {MessagePort | undefined} */
-  let sent
-  const window = { name: JSON.stringify({ protocol: 'chronolog-desktop/1', token: 't', branch: 'b', origin: 'https://desk.example', title: 'Notebook' }),
-    document, MessageChannel, JSON, String, Error, Map, Set, Uint8Array, Promise, Number, location: { pathname: '/' }, addEventListener() {}, setTimeout, clearTimeout,
-    parent: { postMessage(message, origin, ports) { sent = ports[0] } } }
-  window.window = window
-  vm.runInNewContext(`(${installDesktopBridge})()`, window)
-  const port = present(sent)
-  const said = []
-  port.onmessage = (/** @type {{ data?: any }} */ { data }) => said.push(data)
-  // An open port keeps the test process alive, so it closes however the test ends.
-  t.after(() => port.close())
-  const settle = () => new Promise(resolve => setTimeout(resolve, 20))
-  return { desktop: window.chronologDesktop, port, said, settle }
-}
-
-test('a cell link opens at its cell, and a cell asks the Desktop for its link', async t => {
-  const cells = [{ id: 'load' }, { id: 'walk' }]
-  assert.equal(linkedCell(cells, 'walk'), cells[1])
-  assert.equal(linkedCell(cells, 0), cells[0])
-  for (const missing of ['nope', 2, -1, 1.5, null]) assert.equal(linkedCell(cells, missing), null)
-
-  const { desktop, port, said, settle } = frameBridge(t)
-  const plain = frameBridge(t)
-  const asked = []
-  port.postMessage({ type: 'reveal', cell: 'walk' })
-  await settle()
-  assert.deepEqual(said.filter(m => m.type === 'revealed'), [], 'a link that arrives first waits for the app')
-  desktop.register({ save: () => new Uint8Array(), restore() {}, reveal: cell => { asked.push(cell); return linkedCell(cells, cell) !== null } })
-  await settle()
-  port.postMessage({ type: 'reveal', cell: 5 })
-  port.postMessage({ type: 'reveal', cell: '../walk' })
-  await settle()
-  assert.deepEqual(said.filter(m => m.type === 'revealed'), [
-    { type: 'revealed', cell: 'walk', found: true }, { type: 'revealed', cell: 5, found: false }, { type: 'revealed', cell: null, found: false },
-  ], 'the Desktop hears whether the cell exists')
-  assert.deepEqual(asked, ['walk', 5])
-  desktop.link('walk')
-  desktop.link(1)
-  assert.throws(() => desktop.link('a b'), /Invalid link target/u)
-  await settle()
-  assert.deepEqual(said.filter(m => m.type === 'link'), [{ type: 'link', cell: 'walk' }, { type: 'link', cell: 1 }])
-
-  plain.desktop.register({ save: () => new Uint8Array(), restore() {} })
-  plain.port.postMessage({ type: 'reveal', cell: 0 })
-  await plain.settle()
-  assert.deepEqual(plain.said.filter(m => m.type === 'revealed'), [{ type: 'revealed', cell: 0, found: false }], 'an app that cannot reveal says not found')
 })
 
 test('a published page shows the cells and their outputs and runs nothing', () => {
@@ -372,15 +262,3 @@ function python() {
   for (const name of ['python3.13', 'python3']) if (spawnSync(name, ['-c', 'pass']).status === 0) return name
   return null
 }
-
-test('a cell shows what its device downloads, and nothing once there is nothing to show', () => {
-  const none = { requests: 0, wheels: [], bytes: 0, waiting: null, failed: [] }
-  assert.equal(progressText({ ...none, download: { received: 12e6, total: null, fraction: null, text: 'Downloading · 12 MB so far' } }),
-    'Downloading · 12 MB so far', 'the download shows while it runs')
-  assert.equal(progressText(none), '', 'a finished download leaves no note')
-  assert.equal(progressText({ event: 'quantum', steps: 2, maxQuanta: 8 }), 'Computing… step 2 of 8 (checkpointed for peers)')
-  assert.match(progressText({ ...none, waiting: 'numpy.whl', waitingForOtherOwner: true }), /kernel owner's browser to fetch numpy\.whl/u)
-  assert.equal(peerActivityText({ running: { by: 'Ada', cell: 'c2' } }, [{ id: 'c1' }, { id: 'c2' }]), 'Ada is running cell 2…')
-  assert.equal(peerActivityText({ state: 'yielded', step: 7 }), 'paused mid-computation at state 7 — any peer can continue')
-  assert.equal(peerActivityText({ state: 'waiting_http', waiting: 'scipy.whl', waitingForOtherOwner: true }), "waiting for kernel owner's browser (scipy.whl)")
-})

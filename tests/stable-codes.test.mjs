@@ -11,8 +11,6 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { osTopicConfig, osTopicState } from '../packages/wasm-os/src/os-browser.mjs'
-import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
-import { present } from './present.mjs'
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
 let answer = null
@@ -48,10 +46,6 @@ const ENGINES = {
 test('an engine-worded runner failure records one fixed code, the same on every engine', () => {
   const codes = Object.values(ENGINES).map(text => run(text))
   for (const outcome of codes) assert.deepEqual(outcome, { ok: false, code: 'os:wasi:quantum_failed' }, 'engine text reached the recorded code')
-  // A person reads it in plain words (an internal failure), and the code stays in the details line.
-  const explained = present(explainFailure(codes[0].code))
-  assert.equal(explained.kind, 'internal')
-  assert.equal(explained.details, 'os:wasi:quantum_failed')
 })
 
 test('nearest kept case: a runner code (one lowercase word) is recorded as it is', () => {

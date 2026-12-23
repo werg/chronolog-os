@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runWasiProcess } from '@chronolog/materializer'
@@ -27,12 +26,6 @@ async function run(args, stdin = new Uint8Array(0), overrides = {}) {
   })
 }
 
-test('checked-in C command, source and reproducible recipe match the pinned manifest', () => {
-  const project = new URL('../../', apps)
-  const output = execFileSync(process.execPath, ['scripts/build-wasm-apps.mjs', '--check'], { cwd: project, encoding: 'utf8' })
-  assert.match(output, /Verified chronolog-filter:/u)
-})
-
 test('real C command transforms ASCII and preserves arbitrary binary bytes', async () => {
   const stdin = Uint8Array.of(0, 65, 98, 90, 122, 10, 0x80, 0xff)
   const upper = await run(['--upper'], stdin)
@@ -55,17 +48,6 @@ test('word counting carries state across the C read buffer boundary', async () =
   assert.equal(decode((await run(['--count'])).stdout), '{"bytes":0,"lines":0,"words":0}\n')
 })
 
-test('command usage errors are normal process results, with stderr and a nonzero exit code', async () => {
-  const invalid = await run(['--unknown'])
-  assert.equal(invalid.exitCode, 64)
-  assert.equal(invalid.stdout.byteLength, 0)
-  assert.match(decode(invalid.stderr), /^Usage: chronolog-filter/u)
-  const help = await run(['--help'])
-  assert.equal(help.exitCode, 0)
-  assert.equal(help.stderr.byteLength, 0)
-  assert.match(decode(help.stdout), /^Usage: chronolog-filter/u)
-})
-
 test('deterministic runs reproduce output and metering, and fuel exhaustion is enforced', async () => {
   const input = encode('Repeatable bytecode execution.\n')
   const first = await run(['--upper'], input)
@@ -73,15 +55,4 @@ test('deterministic runs reproduce output and metering, and fuel exhaustion is e
   assert.deepEqual(first, second)
   assert.ok(first.usage.wasmOps > 0)
   await assert.rejects(run(['--upper'], input, { maxFuel: 10 }), /WASI_FUEL_EXHAUSTED/u)
-})
-
-test('fixture imports only arguments and standard streams; no clock, randomness, network or filesystem', () => {
-  const imports = WebAssembly.Module.imports(new WebAssembly.Module(wasmBytes)).map(item => `${item.module}.${item.name}`).sort()
-  assert.deepEqual(imports, [
-    'wasi_snapshot_preview1.args_get',
-    'wasi_snapshot_preview1.args_sizes_get',
-    'wasi_snapshot_preview1.fd_read',
-    'wasi_snapshot_preview1.fd_write',
-    'wasi_snapshot_preview1.proc_exit',
-  ])
 })

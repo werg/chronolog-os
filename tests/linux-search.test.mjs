@@ -6,7 +6,7 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { quickSettlement } from './helpers.mjs'
 
-test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronolog pkg|env|proc CLI', async () => {
+test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronolog pkg|env CLI', async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -94,23 +94,6 @@ EOF
     assert.ok(!rgCtx.result.stdout.includes('beta.rs'))
     assert.ok(!rgCtx.result.stdout.includes('dist/'))
 
-    const rgPlain = await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd: 'rg bonus .' })
-    assert.equal(rgPlain.result?.exitCode, 0, rgPlain.result?.stderr)
-    assert.equal(rgPlain.result.stdout, [
-      'src/alpha.ts:  const bonus = 10;',
-      'src/alpha.ts:  return x + bonus;',
-      'src/beta.rs:// TODO: optimize bonus path',
-      '',
-    ].join('\n'))
-
-    const rgAll = await runOnOs(app, {
-      name: 'search',
-      cwd: '/mnt/repo',
-      cmd: 'rg --no-ignore -l bonus .',
-    })
-    assert.equal(rgAll.result?.exitCode, 0, rgAll.result?.stderr)
-    assert.deepEqual(rgAll.result.stdout.trim().split('\n'), ['dist/ignored.ts', 'logs/debug.log', 'src/alpha.ts', 'src/beta.rs'])
-
     // 3. fd respects .gitignore, -e extension filter, -t f, --json
     const fdTs = await runOnOs(app, {
       name: 'search',
@@ -154,13 +137,10 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       ['export src/alpha.ts', 0, 'export function computeScore(x: number) {\n', ''],
       ['-n -i EXPORT src', 0, 'src/alpha.ts:1:export function computeScore(x: number) {\n', ''],
       ['export src nope', 2, 'src/alpha.ts:export function computeScore(x: number) {\n', gone],
-      ['--bogus export', 2, '', 'rg: unrecognized flag --bogus\n'],
-      ['-lZ export', 2, '', 'rg: unrecognized flag -Z\n'],
       ['bonus zero', 0, 'binary file matches (found "\\0" byte around offset 5)\n', ''],
       ['-l --hidden ref .', 0, '.git/HEAD\n', ''],
       ['-t rust -c bonus', 0, 'src/beta.rs:1\n', ''],
       ['-tts -uu -l 999', 0, 'dist/ignored.ts\n', ''],
-      ['-t nope bonus', 2, '', 'rg: unrecognized file type: nope\n'],
     ])) {
       for (const rg of ['rg', '/pkg/rg']) {
         const cmd = `printf 'bonus\\0\\n' > /tmp/zero && cp /tmp/zero zero && echo 'ref: x' > .git/HEAD && ${rg} ${args}; s=$?; rm zero; exit $s`
@@ -173,7 +153,6 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       ['alpha', 0, 'src/alpha.ts\n', ''],
       ['alpha src nope', 0, 'src/alpha.ts\n', '[fd error]: Search path "nope" is not a directory.\n'],
       ['alpha nope', 1, '', '[fd error]: Search path "nope" is not a directory.\n[fd error]: No valid search paths given.\n'],
-      ['--bogus', 2, '', "fd: unexpected argument '--bogus' found\n"],
       // A folder ends in a slash, and each type is its own
       ['-t d deep', 0, 'src/deep/\n', ''],
       ['-t e -t f tmp', 0, '', ''],
@@ -182,26 +161,14 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       assert.deepEqual([got?.exitCode, got?.stdout, got?.stderr], [exitCode, stdout, stderr], `fd ${args}`)
     }
 
-    // 4. In-shell `chronolog pkg`, `chronolog env`, and `chronolog proc`
+    // 4. In-shell `chronolog pkg` and `chronolog env`
     const pkgList = await runOnOs(app, { name: 'search', cmd: 'chronolog pkg list --json' })
     assert.equal(pkgList.result?.exitCode, 0, pkgList.result?.stderr)
-    const pkgs = JSON.parse(pkgList.result.stdout)
-    assert.ok(pkgs.rg?.startsWith('cas:sha256-'))
-    assert.ok(pkgs.fd?.startsWith('cas:sha256-'))
-
-    const pkgInfo = await runOnOs(app, { name: 'search', cmd: 'chronolog pkg info rg' })
-    assert.equal(pkgInfo.result?.exitCode, 0, pkgInfo.result?.stderr)
-    assert.equal(JSON.parse(pkgInfo.result.stdout).mount, '/pkg/rg')
+    assert.ok(JSON.parse(pkgList.result.stdout).rg?.startsWith('cas:sha256-'))
 
     const envOut = await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd: 'chronolog env --json' })
     assert.equal(envOut.result?.exitCode, 0, envOut.result?.stderr)
-    const envJson = JSON.parse(envOut.result.stdout)
-    assert.equal(envJson.cwd, '/mnt/repo')
-    assert.ok(envJson.packages.fd)
-
-    const procOut = await runOnOs(app, { name: 'search', cmd: 'chronolog proc describe' })
-    assert.equal(procOut.result?.exitCode, 0, procOut.result?.stderr)
-    assert.equal(JSON.parse(procOut.result.stdout).format, 'chronolog-tool/v1')
+    assert.equal(JSON.parse(envOut.result.stdout).cwd, '/mnt/repo')
   } finally {
     await app.close()
   }

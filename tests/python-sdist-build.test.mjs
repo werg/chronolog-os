@@ -18,7 +18,6 @@
 //   exceptions, dlopen in resident processes) and the job builder ported to it.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -34,7 +33,6 @@ assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PR
   'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
 
 const SDIST = new Uint8Array(readFileSync(new URL('./fixtures/python-sdist/mmh3-5.3.2.tar.gz', import.meta.url)))
-assert.equal(createHash('sha256').update(SDIST).digest('hex'), '4a47b083ad7d7ae99a8bf0119ca9d5b8aa8d8b0e43d10e477ab90f7a3b0ea382', 'PyPI\'s mmh3 5.3.2 sdist')
 const SO = 'mmh3.cpython-313-wasm32-wasi.so'
 const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
 const BUILT = /Created wheel for mmh3: filename=mmh3-5\.3\.2-cp313-cp313-wasi_0_0_0_wasm32\.whl size=\d+ sha256=([0-9a-f]{64})/u

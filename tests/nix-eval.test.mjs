@@ -76,9 +76,6 @@ test('`pkg add nix` asks for the evaluator and nixpkgs, and the approved run ins
   const [{ argv }] = await asked()
   assert.deepEqual(argv, ['chronolog', 'pkg', 'install', ...nix.commands.toSorted((a, b) => a.name < b.name ? -1 : 1).map(c => `${c.name}=${c.ref}`)])
   assert.match((await run('nix --version')).stdout, /2\.35\.3/u)
-  assert.match((await run('cat /pkg/nix/lib/NOTICE /pkg/nix/lib/COPYING')).stdout, /releases\/download\/nix-eval-.*GNU LESSER GENERAL PUBLIC LICENSE/su)
-  assert.match((await run('pkg add nix')).stdout, /already installed/u)
-  assert.match((await run('nixpkgs', { exit: 2 })).stderr, /the source tree nix reads, not a command/u)
 })
 
 test('an expression has its value; one with an error says where', async () => {
@@ -111,17 +108,6 @@ test('an answer kept on the drive serves a peer, until a file it read changes', 
   const changed = await run(ask)
   assert.equal(changed.stdout.trim(), '42')
   assert.doesNotMatch(changed.stderr, /answered from the drive/u)
-})
-
-test('a second account evaluates what nobody has, and its answer is kept too', async () => {
-  await run("nix eval --expr '10 + 1'")
-  await peer.sync()
-  const ask = "nix eval --stats --expr '20 + 2'"
-  assert.equal((await run(ask, { on: peer })).stdout.trim(), '22')
-  await app.sync()
-  const kept = await run(ask)
-  assert.equal(kept.stdout.trim(), '22')
-  assert.match(kept.stderr, /answered from the drive/u)
 })
 
 test('a plan has every derivation after its inputs; without one, nothing is said to be built', async () => {

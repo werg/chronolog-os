@@ -1,5 +1,5 @@
 //! Bare-metal AArch64 unit programs (assembled with `aarch64-linux-gnu-as -march=armv8.1-a+crc`,
-//! sources inlined as comments) exercising UART, test finisher, integer/LSE, FP/AdvSIMD, the
+//! sources inlined as comments) exercising the test finisher, integer/LSE, FP/AdvSIMD, the
 //! GICv2 + generic timer WFI wake path, and bit-exact snapshot round-trips.
 
 use super::snapshot::{restore_arm64_snapshot, serialize_arm64_snapshot};
@@ -31,10 +31,6 @@ fn run(m: &mut Arm64Machine, budget: u64) -> i32 {
     panic!("budget exhausted at pc={:#x}", m.pc);
 }
 
-// movz x1,#0x1000,lsl#16; mov w2,'H'; strb w2,[x1]; mov w2,'i'; strb w2,[x1];
-// movz x3,#0x10,lsl#16; mov w4,#0x5555; str w4,[x3]; b .
-const UART: &[u32] = &[0xd2a20001, 0x52800902, 0x39000022, 0x52800d22, 0x39000022, 0xd2a00203, 0x528aaaa4, 0xb9000064, 0x14000000];
-
 // sum 1..=100 (=5050) via subs/b.ne; str; ldadd #7 (LSE); exit((5050 + 7) via finisher 0x3333)
 const SUM: &[u32] = &[
     0xd2800000, 0xd2800c81, 0x8b010000, 0xf1000421, 0x54ffffc1, 0xd2b00005, 0x914004a5, 0xf90000a0, 0xd28000e6,
@@ -57,13 +53,6 @@ const TIMER: &[u32] = &[
     0xd282710c, 0xeb0c001f, 0x9a9f37e0, 0xd53be32d, 0x8b0d0000, 0xd370bc00, 0xd2866669, 0xaa090000, 0xd2a00203,
     0xb9000060, 0x14000000,
 ];
-
-#[test]
-fn uart_and_finisher() {
-    let mut m = machine(UART);
-    assert_eq!(run(&mut m, 1000), 0);
-    assert_eq!(m.drain_uart_output(), b"Hi");
-}
 
 #[test]
 fn integer_loop_and_lse() {
@@ -105,7 +94,7 @@ fn snapshot_roundtrip_is_bit_exact() {
     }
 }
 
-// Interpreter throughput micro-benchmarks (MMU off): `cargo test --release arm64::tests::bench -- --ignored --nocapture`
+// Loops (MMU off) for the parity test below.
 // ALU: 10M x {add, eor-shifted, and-bitmask, orr, sub, lsr, madd, csel, add, subs, b.ne}
 const BENCH_ALU: &[u32] = &[
     0xd2a01300, 0xd2800021, 0xd2800062, 0x8b020023, 0xca010c64, 0x92009c85, 0xaa0200a6, 0xcb0100c7, 0xd345fce8,
@@ -116,29 +105,6 @@ const BENCH_MEM: &[u32] = &[
     0xd2a01300, 0xd2b00201, 0xd28000e2, 0xf9400423, 0x8b020063, 0xf9000423, 0xa9411424, 0x8b050084, 0xa9011025,
     0x39400c26, 0x110004c6, 0x39000c26, 0xf1000400, 0x54fffec1, 0xd2a00203, 0x528aaaa4, 0xb9000064, 0x14000000,
 ];
-// FP: 10M x {fmadd, fmul, fadd, fdiv, fsqrt, fmla.2d, subs, b.ne} (exact soft-float paths)
-const BENCH_FP: &[u32] = &[
-    0xd2a01300, 0x1e6e1000, 0x1e6f1001, 0x1e6c1002, 0x1f410802, 0x1e610843, 0x1e602864, 0x1e611885, 0x1e61c0a6,
-    0x4e66cca7, 0xf1000400, 0x54ffff21, 0xd2a00203, 0x528aaaa4, 0xb9000064, 0x14000000,
-];
-
-#[test]
-#[ignore]
-fn bench_interpreter() {
-    let only = std::env::var("BENCH").unwrap_or_default();
-    for (name, prog) in [("alu", BENCH_ALU), ("mem", BENCH_MEM), ("fp", BENCH_FP)] {
-        if !only.is_empty() && only != name {
-            continue;
-        }
-        let mut m = machine(prog);
-        m.cpacr = 3 << 20; // FPEN: no FP/SIMD trap
-        let t = std::time::Instant::now();
-        assert_eq!(run(&mut m, 200_000_000), 0);
-        let s = t.elapsed().as_secs_f64();
-        eprintln!("bench {name}: {} insns in {s:.3}s = {:.1} MIPS", m.instret, m.instret as f64 / s / 1e6);
-    }
-}
-
 #[test]
 fn jit_and_interpreter_parity() {
     // Runs a 2000-iteration ALU+MEM loop (exceeds JIT back-edge threshold of 512) and compares

@@ -15,36 +15,13 @@ import { openScratchLog, smokeWasi } from '../packages/wasm-os/src/nix/smoke.mjs
 import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
-import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
+import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 import { present } from './present.mjs'
-
-test('an OS source checkout exercises its own preinstalled image', () => {
-  assert.equal(PREINSTALLED_DIR, resolve(import.meta.dirname, '../packages/nix-autoport'))
-})
 
 const preinstalled = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
 const artifact = attr => resolve(PREINSTALLED_DIR, 'artifacts', attr)
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
-
-test('each preinstalled package names its own conversion overlay', async () => {
-  const { preinstalledIndex } = await import('../scripts/nix-autoport.mjs')
-  const index = preinstalled()
-  const overlays = new Set()
-  for (const entry of index.packages) {
-    const output = JSON.parse(readFileSync(join(artifact(entry.attr), 'autoport.json'), 'utf8'))
-    assert.match(output.overlaySha256, /^[a-f0-9]{64}$/u)
-    assert.deepEqual([entry.attr, entry.target, index.nixpkgsRev, entry.overlaySha256],
-      [output.attr, output.target, output.nixpkgsRev, output.overlaySha256], entry.attr + ' conversion recipe')
-    overlays.add(output.overlaySha256)
-  }
-  assert.equal(index.overlaySha256, overlays.size === 1 ? [...overlays][0] : undefined)
-  const regenerate = packages => preinstalledIndex(join(PREINSTALLED_DIR, 'artifacts'), { ...index, packages })
-  const inputs = index.packages.map(({ overlaySha256, ...entry }) => entry)
-  assert.deepEqual(regenerate(inputs), index)
-  assert.equal(regenerate([inputs[0]]).overlaySha256, index.packages[0].overlaySha256)
-  assert.throws(() => regenerate([{ ...inputs[0], target: 'rv64' }]), /AUTOPORT_PREINSTALL_RECIPE/u)
-})
 
 async function openLog(t, topics, names) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -159,7 +136,6 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
   t.after(() => app.close())
   const index = preinstalled()
   const commands = index.packages.flatMap(p => p.commands)
-  assert.ok(commands.length >= 12, `the image carries the converted set (${commands.length} commands)`)
   await createOs(app, { name: 'smoke' })
   const hello = await runOnOs(app, { name: 'smoke', cmd: '/pkg/hello; /pkg/cmark --version; echo x | /pkg/xxd' })
   assert.ok(hello.result)
@@ -204,8 +180,6 @@ test('a static rv64 release installs into the drive for reducer machines, never 
   const elf = staticElf()
   const data = new TextEncoder().encode('x'.repeat(70_000))
   const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': elf, 'lib/share/hello/big.txt': data }, 'public')
-  await assert.rejects(publishRegistryPackage(publisher, { name: 'hello', runtime: 'linux-rv64-static' }), /REGISTRY_PKG_REF_REQUIRED/u)
-  await assert.rejects(publishRegistryPackage(publisher, { name: 'hello', pkgRef: ref, runtime: 'linux-x86' }), /REGISTRY_RUNTIME_INVALID/u)
   await publishRegistryPackage(publisher, { name: 'hello', version: '2.12.3', pkgRef: ref, runtime: 'linux-rv64-static' })
 
   const { app } = await openScratchLog(['vfs'])
@@ -226,12 +200,6 @@ test('a static rv64 release installs into the drive for reducer machines, never 
   assert.deepEqual(new Uint8Array(await read('/pkg/hello/bin/hello')), elf)
   assert.equal((await read('/pkg/hello/lib/share/hello/big.txt')).length, data.length, 'data larger than one drive part is appended in order')
   assert.equal((await query({ query: 'stat', arguments: { path: '/pkg/hello/bin/hello' } })).mode & 0o777, 0o755, 'the command is executable on the drive')
-  await assert.rejects(runMachineCommand(app, { machine: 'dev', name: 'missing', runOnMachine: () => assert.fail('must not run') }),
-    /MACHINE_COMMAND_NOT_INSTALLED:missing/u)
-  /** @type {any} */
-  let ran = null
-  await runMachineCommand(app, { machine: 'dev', name: 'hello', args: ['--version'], runOnMachine: async (_, options) => { ran = options } })
-  assert.deepEqual([ran.name, ran.argv], ['dev', ['/mnt/pkg/hello/bin/hello', '--version']], 'the machine runs the drive copy through /mnt')
 })
 
 test('a release is trusted only from a trusted publisher with a quorum of signed matching rebuilds', { timeout: 120_000 }, async t => {

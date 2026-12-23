@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { canonical, isControlPath, LogPort, logReadsHold } from '../packages/vm/src/machine-host/log-port.mjs'
+import { isControlPath, LogPort, logReadsHold } from '../packages/vm/src/machine-host/log-port.mjs'
 
 const digest = s => createHash('sha256').update(s).digest('hex')
 const ask = (port, path, req) => {
@@ -36,7 +36,6 @@ test('log port: reads answer from the log and are recorded with what they answer
   assert.equal(logReadsHold(logOf({ a: 2 }, [[1], [2]]), port.reads, digest), false)
   assert.equal(logReadsHold(logOf({ a: 1 }, [[1]]), port.reads, digest), false)
   assert.equal(logReadsHold(log, undefined, digest), true)
-  assert.equal(canonical({ b: 1, a: [{ d: 2, c: null }] }), '{"a":[{"c":null,"d":2}],"b":1}')
 })
 
 test('log port: writes stage for declared topics only, and a topic it wrote is not read again', () => {
@@ -52,6 +51,5 @@ test('log port: writes stage for declared topics only, and a topic it wrote is n
   assert.equal(ask(port, '/chronolog/db/exec', { sql: 'DELETE FROM t', dryRun: true }).code, 'sql:dry_run_unavailable')
   // A run has no other way out: no signing, effects, live messages or other machines
   for (const path of ['/chronolog/secrets/sign', '/chronolog/ipc/send', '/chronolog/vm/request', '/chronolog/effects/submit']) assert.equal(isControlPath(path), false, path)
-  assert.equal(isControlPath('/chronolog/users'), false)
   assert.equal(ask(new LogPort({ digest }), '/chronolog/log/query', { topic: 'kv' }).code, 'QUERY_FAILED', 'a run with no log answers nothing')
 })

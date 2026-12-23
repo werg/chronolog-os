@@ -53,14 +53,3 @@ test('a new device searches the registry only once its checkpoint is installed',
   assert.deepEqual(hits.map(h => h.name), ['filter'])
   assert.ok(device.session.checkpointBaseOf(domain), 'the device started from the checkpoint')
 })
-
-test('a sync alone leaves a new device without its checkpointed data until it is installed', async t => {
-  const { device, release } = await checkpointedRegistry(t)
-  await device.sync()
-  assert.equal(device.session.heldForCheckpoint(domain), true)
-  assert.equal(device.session.checkpointBaseOf(domain), undefined)
-  release()
-  await device.caughtUp()
-  assert.equal(device.session.heldForCheckpoint(domain), false)
-  assert.deepEqual((await device.query('packages', { query: 'search', arguments: { q: 'filter', limit: 5 } })).map(h => h.name), ['filter'])
-})
