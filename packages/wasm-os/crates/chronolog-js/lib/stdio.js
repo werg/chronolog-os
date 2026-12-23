@@ -7,9 +7,8 @@ class Output extends EventEmitter {
     super()
     this.fd = fd
     this.writable = true
-    this.isTTY = false
-    this.columns = 80
-    this.rows = 24
+    this.isTTY = native.isatty(fd)
+    ;[this.columns, this.rows] = this.isTTY && native.tty() || [80, 24]
   }
   write(chunk, encoding, callback) {
     const failed = native.write(this.fd, typeof chunk === 'string' && typeof encoding === 'string' && encoding !== 'utf8' && encoding !== 'utf-8'
@@ -31,12 +30,15 @@ class Input extends EventEmitter {
     super()
     this.fd = 0
     this.readable = true
-    this.isTTY = false
+    this.isRaw = false
     this.flowing = null
     this.ended = false
     this.encoding = null
     this.decoder = null
   }
+  /** Asked for only where the program does: that may end a run (native.isatty). */
+  get isTTY() { return this.tty ??= native.isatty(0) }
+  set isTTY(tty) { this.tty = tty }
   setEncoding(encoding) {
     this.encoding = encoding
     this.decoder = new (load('string_decoder').StringDecoder)(encoding)
@@ -50,10 +52,15 @@ class Input extends EventEmitter {
   pause() { this.flowing = false; return this }
   ref() { return this }
   unref() { this.flowing = false; return this }
-  setRawMode() { return this }
-  /** One chunk as it arrives, or null at the end. */
+  /** Whether each key comes as it is typed, and Ctrl-C as a key; else whole lines, which the terminal edits. */
+  setRawMode(raw) {
+    if (this.isTTY) native.tty(this.isRaw = Boolean(raw))
+    return this
+  }
+  /** One chunk as it arrives, null at the end, or undefined where a signal ended the wait. */
   next() {
     const bytes = native.read(0, 65536)
+    if (bytes === -27) return void internal.signalled()
     if (typeof bytes === 'number' || !bytes.byteLength) return null
     const { Buffer } = load('buffer')
     const chunk = Buffer.from(bytes)
@@ -64,6 +71,7 @@ class Input extends EventEmitter {
     if (this.ended || !this.flowing) return
     const chunk = this.pending ?? this.next()
     this.pending = undefined
+    if (chunk === undefined) return
     if (chunk !== null) {
       if (this.listenerCount('readable')) { this.pending = chunk; this.emit('readable') } else this.emit('data', chunk)
       return
@@ -93,11 +101,31 @@ class Input extends EventEmitter {
 }
 
 let input
-internal.poll = () => input && input.flowing && !input.ended ? [() => input.deliver()] : []
+internal.poll = () => {
+  if (!input?.flowing || input.ended) return []
+  const ms = input.isTTY ? internal.idle() : Infinity
+  // At a terminal the timers go on while nobody types
+  const ready = ms === Infinity ? 1 : native.ready(ms)
+  return ready === -27 ? [internal.signalled] : ready ? [() => input.deliver()] : []
+}
+/** Whether the program still reads its input. */
+internal.reads = () => Boolean(input?.flowing && !input.ended)
 
-const colorless = { getColorDepth: () => 1, hasColors: () => false, getWindowSize: () => [80, 24], clearLine: () => true, cursorTo: () => true, moveCursor: () => true, clearScreenDown: () => true, ref() { return this }, unref() { return this }, destroy() { return this }, cork() {}, uncork() {} }
-Object.assign(Output.prototype, colorless)
-exports.tty = { isatty: () => false, ReadStream: Input, WriteStream: Output }
+Object.assign(Output.prototype, {
+  getColorDepth() { return this.isTTY ? 8 : 1 }, hasColors(count = 16) { return this.isTTY && (typeof count === 'number' ? count : 16) <= 256 },
+  getWindowSize() { return [this.columns, this.rows] },
+  ref() { return this }, unref() { return this }, destroy() { return this }, cork() {}, uncork() {},
+})
+for (const name of ['clearLine', 'cursorTo', 'moveCursor', 'clearScreenDown']) Output.prototype[name] = function (...args) { return load('readline')[name](this, ...args) }
+exports.tty = { isatty: fd => native.isatty(fd), ReadStream: Input, WriteStream: Output }
+/** The terminal has another size. */
+exports.resized = () => {
+  for (const stream of [exports.stdout, exports.stderr]) {
+    if (!stream.isTTY) continue
+    ;[stream.columns, stream.rows] = native.tty()
+    stream.emit('resize')
+  }
+}
 Object.defineProperties(exports, {
   stdin: { enumerable: true, get: () => input ??= new Input() },
   stdout: { enumerable: true, value: new Output(1) },

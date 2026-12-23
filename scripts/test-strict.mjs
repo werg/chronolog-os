@@ -16,7 +16,7 @@ const special = {
   jet: tests('wasi-jet', 'jet-workers'),
   'chess-engine': tests('desktop-chess-engine'),
   // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
-  clang: tests('clang'),
+  clang: tests('clang', 'libffi-wasi'),
   // C extensions, the wheelhouse and %pip in CPython jobs: needs PYTHON_DYNAMIC_IMAGE and
   // PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and .#autoport.python.wheelhouse).
   'python-dynamic': tests('python-extension-jobs', 'python-wheels-runtime', 'python-pip-drive'),

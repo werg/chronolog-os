@@ -12,7 +12,7 @@ import { osSettlement } from '../wasm-os/src/os-browser.mjs'
 import { extractZipEntries } from '../wasm-os/src/env.mjs'
 import { buildPython } from './python.mjs'
 import { presets, publishCore } from './publish.mjs'
-import { expectedFiles } from '../../scripts/verify-wasi-builds.mjs'
+import { expectedFiles, jobSources } from '../../scripts/verify-wasi-builds.mjs'
 /** @import { Cas } from '../wasm-os/src/shapes.mjs' */
 
 async function localRegistry() {
@@ -48,7 +48,7 @@ export async function assemble(/** @type {Cas} */ cas, /** @type {{ verified: st
   }
   /** @type {import('./publish.mjs').Releases} */
   const releases = {}
-  for (const file of expectedFiles.filter(f => f.endsWith('.wasm'))) {
+  for (const file of expectedFiles.filter(f => f.endsWith('.wasm') && !jobSources.includes(f.slice(0, -5)))) {
     const tool = file.slice(0, -5)
     const wasmBytes = await bytes(file)
     if (!WebAssembly.validate(wasmBytes)) throw new Error('CORE_INVALID_WASM:' + file)

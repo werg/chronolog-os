@@ -9,7 +9,8 @@
 //     process that suspends cleanly when awaiting external effects (`tty`, `http`, or
 //     multi-quantum `compute`) and resumes deterministically across every replica.
 
-import { foregroundArgv } from './jobs.mjs'
+import { MEMBER_MAX_FUEL } from './accounts.mjs'
+import { foregroundArgv, JOB_MAX_FUEL } from './jobs.mjs'
 
 export const JOB_EFFECTS = Object.freeze(['tty', 'http', 'compute'])
 
@@ -23,6 +24,21 @@ export const EXTERNAL_EFFECT_TOOL_JOBS = Object.freeze({
   npm: Object.freeze({ argv: Object.freeze(['npm']), effects: Object.freeze(['http', 'compute']) }),
   'git-https': Object.freeze({ argv: Object.freeze(['git-https']), effects: Object.freeze(['http']) }),
 })
+
+/** `node` on a terminal: its prompt, and programs that read what a person types. */
+export const NODE_JOBS = Object.freeze({
+  node: Object.freeze({ argv: Object.freeze(['node']), effects: Object.freeze(['tty']) }),
+  js: Object.freeze({ argv: Object.freeze(['js']), effects: Object.freeze(['tty']) }),
+})
+
+/**
+ * The job programs of `@chronolog/wasm-os-tools` (`<program>.continuation.{wasm,json}`, scripts/build-tools-job.mjs)
+ * and the commands each one is. `maxFuel` is what one input may use at most.
+ */
+export const TOOL_JOBS = Object.freeze([
+  Object.freeze({ program: 'chronolog-tools', commands: EXTERNAL_EFFECT_TOOL_JOBS, maxFuel: JOB_MAX_FUEL }),
+  Object.freeze({ program: 'js', commands: NODE_JOBS, maxFuel: MEMBER_MAX_FUEL }),
+])
 
 const HELP_FLAGS = new Set(['-h', '--help', '-V', '--version', 'help'])
 const NPM_NETWORK_SUBCMDS = new Set(['install', 'i', 'add'])
@@ -54,6 +70,8 @@ export function effectsForJob(program) {
  * @property {string | null} program
  * @property {string[] | null} argv
  * @property {string | null} reason
+ * @property {true} [terminal] a one-shot run that may turn out to want the terminal: run `argv` with
+ *   `terminal: true`, and as a job once that is refused as `os:needs_terminal`
  *
  * @param {string} line
  * @param {Set<string> | readonly string[] | Record<string, unknown> | null} [availableJobs] job names
@@ -116,6 +134,14 @@ export function classifyEffectCommand(line, availableJobs = [], { parseArgv = fo
       }
     }
     return { mode: 'oneshot', effects: [], program: prog, argv, reason: null }
+  }
+
+  // `node` alone is its prompt. Whether a script reads the terminal shows only as it runs, and as a job
+  // it is slower and its calls nest less deep.
+  const script = rest.findIndex(arg => !arg.startsWith('-'))
+  const options = script < 0 ? rest : rest.slice(0, script)
+  if (Object.hasOwn(NODE_JOBS, prog) && jobs.has(prog) && rest.length > 0 && !options.includes('-i') && !options.includes('--interactive')) {
+    return { mode: 'oneshot', effects: [], program: prog, argv, reason: null, ...(isHelpOnly ? {} : { terminal: true }) }
   }
 
   // All other registered foreground/effect jobs (nano, sqlite3, bc, python3, pip, less, etc.).

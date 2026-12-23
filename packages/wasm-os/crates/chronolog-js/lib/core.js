@@ -68,8 +68,28 @@
   function upgradeProcess() {
     const { EventEmitter } = load('events')
     Object.setPrototypeOf(process, EventEmitter.prototype)
+    Object.defineProperty(process, 'listenerAdded', { configurable: true, value: watch })
     for (const method of ['on', 'once', 'off', 'addListener', 'removeListener', 'prependListener', 'removeAllListeners', 'listeners', 'listenerCount']) delete process[method]
     EventEmitter.call(process)
+  }
+
+  // ----- signals: Chronolog hands them to a program where it waits, or between two of its time slices -----
+  const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGUSR1: 10, SIGUSR2: 12, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGWINCH: 28 }
+  let watched = 0
+  /** From here on the program takes this signal itself; a `prompt`'s Ctrl-C ends the JavaScript that runs. */
+  function watch(name, prompt = false) {
+    if (Object.hasOwn(SIGNALS, name)) native.watch(watched |= 1 << SIGNALS[name], prompt)
+  }
+  /** Hand on the signals that came: to who listens, else they do what they do to any program. */
+  function signalled() {
+    const came = native.signals()
+    for (const [name, number] of Object.entries(SIGNALS)) {
+      if (!(came >> number & 1)) continue
+      if (number === 28) load('stdio').resized()
+      if (number === 2 && internal.interrupted?.()) continue
+      if (Object.hasOwn(process, '_events') && process.listenerCount(name)) process.emit(name, name, number)
+      else if (number < 17) native.exit(128 + number)
+    }
   }
 
   const lazy = (target, name, get) => Object.defineProperty(target, name, {
@@ -147,6 +167,10 @@
     refresh() { if (this._delay !== null) this._due = now() + this._delay; return this }
     close() { this._done = true; return this }
     [Symbol.toPrimitive]() { return this._id }
+    [Symbol.for('nodejs.util.inspect.custom')]() {
+      return this._delay === null ? `Immediate { _destroyed: ${this._done} }`
+        : `Timeout { _idleTimeout: ${this._delay}, _repeat: ${this._repeat ? this._delay : null}, _destroyed: ${this._done} }`
+    }
   }
   class Timeout extends Handle {}
   class Immediate extends Handle {}
@@ -198,16 +222,19 @@
       for (let tries = 0; tries < 3 && !batch.length; tries++) {
         phase = (phase + 1) % 3
         if (phase === 0) batch = take(Timeout, now()).sort((a, b) => a._due - b._due || a._order - b._order)
-        else if (phase === 1) batch = internal.poll?.() ?? []
+        else if (phase === 1) {
+          if (watched) signalled()
+          batch = internal.poll?.() ?? []
+        }
         else batch = take(Immediate)
       }
-      if (batch.length) continue
+      if (batch.length || internal.reads?.()) continue
       let due = Infinity
       for (const h of queue) if (!h._done && h._ref && h instanceof Timeout) due = Math.min(due, h._due)
       if (due === Infinity) return false
       // Sleep until the earliest timer; where the clock does not move by itself, count it as moved.
       for (const h of queue) if (!h._done && h instanceof Timeout) due = Math.min(due, h._due)
-      native.sleep(due - now())
+      if (native.sleep(due - now())) { signalled(); return true }
       if (now() < due) skew += due - now()
     }
   }
@@ -313,7 +340,9 @@
     }
   }
   global.global = global
-  Object.assign(internal, { now, uncaught, setMain: promise => { main = promise } })
+  /** How long until a timer or an immediate wants to run. */
+  const idle = () => queue.reduce((ms, h) => (h._done ? ms : Math.min(ms, h instanceof Timeout ? Math.max(0, h._due - now()) : 0)), Infinity)
+  Object.assign(internal, { now, idle, watch, signalled, uncaught, setMain: promise => { main = promise } })
 
   return {
     main: args => load('main').main(args),
@@ -343,7 +372,7 @@
       if (step()) return true
       if (exiting) return false
       process.emit?.('beforeExit', Number(process.exitCode ?? 0))
-      if (queue.some(h => !h._done && h._ref) || ticks.length) return true
+      if (queue.some(h => !h._done && h._ref) || ticks.length || internal.reads?.()) return true
       exiting = true
       process.emit?.('exit', Number(process.exitCode ?? 0))
       return false
@@ -358,6 +387,5 @@
       if (handled) unhandled.delete(promise)
       else unhandled.set(promise, reason)
     },
-    repl: () => {},
   }
 })

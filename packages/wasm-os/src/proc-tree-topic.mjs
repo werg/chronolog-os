@@ -224,7 +224,7 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
 // A template is a genuine copy-on-write fork of an OS launch, never a PID or
 // checkpoint supplied by a caller. The signed tree keeps proof of its exact
 // state. Only its list of subsequent forks may grow without invalidating it.
-const templatePrograms = ['python', 'python3', 'sqlite3', 'js', 'ipython', 'pi']
+const templatePrograms = ['python', 'python3', 'sqlite3', 'node', 'js', 'ipython', 'pi']
 const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
 // The usable templates a tree keeps, most recently used last.
 const MAX_TEMPLATES = 8

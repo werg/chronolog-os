@@ -94,6 +94,20 @@ export function parseProcessAddress(address, fallbackTopic = 'procs') {
   return { topic: fallbackTopic, pid: assertValidPid(address) }
 }
 
+/** `node` and `js` alone: one prompt. */
+const NODE_PROFILE = Object.freeze({
+  id: 'node',
+  title: 'Node.js',
+  inputModel: 'line-repl',
+  warmTemplate: 'node',
+  virtualHttp: false,
+  stagedEditor: false,
+  rebaseLineMode: true,
+  holdForBarrier: false,
+  frameLayout: 'stream',
+  predictMinCol: 0,
+})
+
 /**
  * Canonical interactive program profiles shared across Chronolog OS UIs (Desktop, CLI clients,
  * embedded terminals) so input mode, line-rebasing, staged editing, virtual HTTP, and warm-template
@@ -172,18 +186,8 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     frameLayout: 'stream',
     predictMinCol: 0,
   }),
-  js: Object.freeze({
-    id: 'js',
-    title: 'JavaScript REPL',
-    inputModel: 'line-repl',
-    warmTemplate: 'js',
-    virtualHttp: false,
-    stagedEditor: false,
-    rebaseLineMode: true,
-    holdForBarrier: false,
-    frameLayout: 'stream',
-    predictMinCol: 0,
-  }),
+  js: NODE_PROFILE,
+  node: NODE_PROFILE,
   bc: Object.freeze({
     id: 'bc',
     title: 'Calculator (bc)',

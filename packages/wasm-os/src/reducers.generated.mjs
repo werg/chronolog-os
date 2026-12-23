@@ -771,6 +771,11 @@ apply: applySudo,
 
 
 
+
+
+
+
+
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import { get as prollyGet } from 'chronolog:prolly'
@@ -834,8 +839,10 @@ const FORBIDDEN_WRITE_TOPIC = (t) => t === 'vfs' || t === 'effects' || t.startsW
 
 const PKG_NAME_RE = /^[A-Za-z0-9._+-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
+
+const NEEDS_TERMINAL = 65536
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
-'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'SUDO_USER', 'SUDO_UID'])
+'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'SUDO_USER', 'SUDO_UID'])
 
 const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
 name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
@@ -1278,6 +1285,9 @@ const fn = descriptorOf(ctx)
 if (fn === null) return { ok: false, code: 'os:no_descriptor' }
 const command = commandOf(input.command)
 if (command === null) return { ok: false, code: 'os:invalid_command' }
+const terminal = input.terminal === true
+if (terminal && (command.argv === undefined || command.stdin !== undefined || command.stdinBase64 !== undefined)) return { ok: false, code: 'os:invalid_command' }
+if (terminal && jobOf(state, ctx.config, command.argv?.[0]) === null) return { ok: false, code: 'os:not_a_terminal_program' }
 const allowCustomWrites = Array.isArray(state.policy?.writes)
 const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
 if (writes === null) return { ok: false, code: 'os:invalid_writes' }
@@ -1306,6 +1316,7 @@ const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
 const pureMode = input.pure === true
 const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
 const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
+if (terminal) env.CHRONOLOG_TERMINAL = '1'
 const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
 const ceiling = fuelCeiling(state, ctx, tx)
 const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
@@ -1334,6 +1345,7 @@ context: { drive, ...(!pureMode ? { accounts } : {}) },
 
 const out = (answer.output)
 if (out.rejected !== undefined) return { ok: false, code: \`os:\${runnerCode(out.rejected)}\` }
+if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 
 
 const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
@@ -1788,7 +1800,7 @@ return { ...result, state: { ...result.state, procs,
 
 
 
-const templatePrograms = ['python', 'python3', 'sqlite3', 'js', 'ipython', 'pi']
+const templatePrograms = ['python', 'python3', 'sqlite3', 'node', 'js', 'ipython', 'pi']
 const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
 
 const MAX_TEMPLATES = 8
