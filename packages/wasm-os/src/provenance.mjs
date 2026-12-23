@@ -30,7 +30,7 @@
  * @property {string} [user]
  * @property {string} [principal]
  * @property {number} [timeMs]
- * @property {{ exitCode?: number, reads?: Record<string, string | null>, readsOver?: number }} [result]
+ * @property {{ exitCode?: number, reads?: Record<string, string | null>, readsOver?: number | true }} [result]
  * @property {unknown} [sudo]
  */
 
@@ -73,9 +73,10 @@ export function runProvenance(kept) {
     atMs: Number.isSafeInteger(row.timeMs) ? /** @type {number} */ (row.timeMs) : null,
     exitCode: Number.isInteger(row.result?.exitCode) ? /** @type {number} */ (row.result?.exitCode) : null,
     // What the run read (`/mnt/…` path: what it found by content, null where nothing was), or how
-    // many paths when it read more than the OS keeps; null from a run that kept neither
+    // many paths when it read more than the OS keeps (true: too many to count); null from a run
+    // that kept neither
     reads: row.result?.reads && typeof row.result.reads === 'object' ? row.result.reads : null,
-    readsOver: Number.isSafeInteger(row.result?.readsOver) ? /** @type {number} */ (row.result?.readsOver) : null,
+    readsOver: row.result?.readsOver === true || Number.isSafeInteger(row.result?.readsOver) ? /** @type {number | true} */ (row.result?.readsOver) : null,
     ...(row.sudo !== undefined ? { sudo: row.sudo } : {}),
   }
 }

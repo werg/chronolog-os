@@ -319,7 +319,7 @@
  * @property {string} user
  * @property {RunUsage | null} usage
  * @property {Record<string, DriveRead | null>} [reads] the drive paths it looked up
- * @property {number} [readsOver] how many, when they were too many to keep
+ * @property {number | true} [readsOver] how many, when they were too many to keep; true: too many to count
  * @property {{ topic: string, pid: string }} [job] the process an `exec` started
  */
 /**

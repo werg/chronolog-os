@@ -258,7 +258,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
       runtime: 'esm-quickjs',
       files: { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'] },
       exports: { '.': 'index.mjs' },
-      builtins: ['chronolog:derive', 'chronolog:crypto'],
+      builtins: ['chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'],
     }, 'public'),
     seedStandardModules(cas),
   ])
