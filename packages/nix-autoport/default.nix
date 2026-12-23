@@ -170,11 +170,11 @@ let
         });
       in buildPackages.addAttrsToDerivation { doCheck = false; doInstallCheck = false; }
            (baseStdenv.override { inherit cc; allowedRequisites = null; });
-    # The build platform's meson differs from the cached one only in the pkg-config its own tests use,
-    # and would be built and tested here.
-    overlays = [ (final: prev: {
-      meson = if prev.stdenv.hostPlatform.isLinux && prev.stdenv.targetPlatform.isWasm then native.meson else prev.meson;
-    }) ];
+    # Tools of the build platform that differ from the cached ones only in something they take from the
+    # target, such as elfutils' demangler or the pkg-config of meson's own tests: they, and what uses
+    # them, would be built and tested here.
+    overlays = [ (final: prev: lib.optionalAttrs (prev.stdenv.hostPlatform.isLinux && prev.stdenv.targetPlatform.isWasm)
+      { inherit (native) meson elfutils doxygen graphviz; }) ];
     crossOverlays = [ (prune keep) (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix { bin = if hasFork then "/bin" else "/pkg"; });
   };
 
