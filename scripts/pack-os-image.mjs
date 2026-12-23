@@ -3,7 +3,7 @@
 // Pack the preinstalled image's files (packages/nix-autoport/artifacts/ without clang/, and jobs/)
 // into the release archive scripts/fetch-os-image.mjs fetches, and write its index:
 //   node scripts/pack-os-image.mjs [--out <dir>] [--repo werg/chronolog-os] [--no-tool-builds]
-// It first makes the coding tools' and Clang's one-shot builds (scripts/build-tool-builds.mjs:
+// It first makes the coding tools' one-shot builds (scripts/build-tool-builds.mjs:
 // artifacts/tool-builds/ and tool-builds.json, which image preparation pins), so the release
 // carries them and no image preparation builds them; --no-tool-builds keeps the ones there.
 // Writes <out>/os-image-<sha12>.tar.zst (default out: dist/) and packages/nix-autoport/image-files.json

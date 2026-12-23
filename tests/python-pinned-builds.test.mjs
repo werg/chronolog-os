@@ -41,22 +41,22 @@ test('the image\'s builds are on the host, named by its root for a host to hold,
   const { hostCas, imageNodes, root } = await imageOs(t)
   assert.ok(programs().some(([, p]) => p.lowering === 'side'), 'no extension module build')
   // The root names them for a host to hold beside it. Besides them it pins only the coding tools'
-  // and Clang's prebuilt builds (tool-builds.json, made at pack time), which preparation pins
+  // prebuilt builds (tool-builds.json, made at pack time), which preparation pins
   // without storing (a host stores them: storeOsImageBuilds).
   const toolPath = join(PREINSTALLED_DIR, 'tool-builds.json')
   const tools = existsSync(toolPath) ? JSON.parse(readFileSync(toolPath, 'utf8')).programs : {}
   const toolRoots = new Set(Object.values(tools).map(p => p.root))
   assert.deepEqual(root.builds.filter(build => !toolRoots.has(build)), [...new Set(programs().map(([, p]) => p.root))].sort(),
     'the image pins the Python image\'s builds and, besides them, only prebuilt tool builds')
-  const sources = await imageToolBuildSources()
+  const sources = imageToolBuildSources()
   /** The roots a run in the base profile may take: one program's builds for two profiles can be the same bytes. */
   const taken = new Set()
   for (const p of Object.values(tools)) {
     const source = sources.find(s => s.name === p.tool)
     const current = source !== undefined && createHash('sha256').update(source.bytes).digest('hex') === p.sourceHash &&
       source.maxMemoryBytes === p.maxMemoryBytes
-    // The base profile runs the coding tools unlowered; Clang's both ways
-    if (current && (p.tool.startsWith('clang/') || p.lowering === 'none')) taken.add(p.root)
+    // The base profile runs the coding tools unlowered
+    if (current && p.lowering === 'none') taken.add(p.root)
   }
   assert.deepEqual(root.builds.filter(build => toolRoots.has(build)), [...taken].sort(), 'the tool builds pinned are those of the tools\' bytes and this profile')
   for (const build of taken) assert.equal(await held(hostCas, build), false, `${build}: preparation stored a prebuilt tool build`)
