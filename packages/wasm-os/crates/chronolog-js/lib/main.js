@@ -101,7 +101,7 @@ function main(args) {
     const files = discover(rest)
     if (!files.length) fail('No test files found')
     process.argv.push(...files)
-    load('test').runFiles(files)
+    load('node_test').runFiles(files)
     return false
   }
   if (check) {

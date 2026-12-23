@@ -10,7 +10,7 @@ const BUILTINS = {
   fs: () => fs, 'fs/promises': () => fs.promises, http: () => load('http').http, https: () => load('http').http,
   module: () => moduleApi, os: () => load('os'), path: () => path, 'path/posix': () => path, process: () => process,
   querystring: () => load('querystring'), readline: () => load('readline'), 'readline/promises': () => load('readline').promises,
-  string_decoder: () => load('string_decoder'), test: () => load('test'), timers: () => load('timers'),
+  string_decoder: () => load('string_decoder'), test: () => load('node_test'), timers: () => load('timers'),
   'timers/promises': () => load('timers').promises, tty: () => load('stdio').tty, url: () => load('url'),
   util: () => load('util'), 'util/types': () => load('util').types,
 }
