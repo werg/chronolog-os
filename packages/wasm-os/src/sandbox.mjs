@@ -62,7 +62,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
  * @property {(path: string) => Promise<Uint8Array | null>} readBytes
  * @property {(path: string) => Promise<string | null>} read
  * @property {(path: string, options?: { parents?: boolean, operationId?: string }) => Promise<{ path: string, created?: boolean } & Partial<SandboxWrite>>} mkdir
- * @property {(path: string, content: string | Uint8Array, options?: { mkdirp?: boolean, expectedVersion?: number, operationId?: string }) =>
+ * @property {(path: string, content: string | Uint8Array | { ref: CasRef, size: number }, options?: { mkdirp?: boolean, expectedVersion?: number, operationId?: string }) =>
  *   Promise<{ path: string, bytes: number } & SandboxWrite>} write
  * @property {(path: string, edit: { oldText: string, newText: string, replaceAll?: boolean, operationId?: string }) =>
  *   Promise<{ path: string, replacements: number, bytes: number, operationId: string }>} edit
@@ -670,6 +670,8 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
   timings = latency ? new Map() : null,
 } = {}) {
   const topic = osTopic(name)
+  // What reads files stored by reference and long output: a fork has a store of its own
+  const stored = target.content ? target : rootApp
   // Fixed labels only. No path, payload, command text or per-request samples.
   /**
    * @template {Function} F
@@ -884,7 +886,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
     /** Read raw bytes from a drive file (returns null if missing or a directory). */
     async readBytes(path) {
       const p = normalizeDrivePath(path)
-      return readDriveFile(rootApp, queryFn, drive, p)
+      return readDriveFile(stored, queryFn, drive, p)
     },
 
     /** Read a UTF-8 text file from the drive (returns null if missing or a directory). */
@@ -908,11 +910,13 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
     /**
      * Write a UTF-8 string or Uint8Array directly to `vfs` (zero shell escaping).
      * Creates missing parent directories automatically when `mkdirp` is true (default).
+     * `{ ref, size }` is a blob that this device has stored: for a file too large for one write.
      */
     async write(path, content, { mkdirp = true, expectedVersion, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot write to drive root /')
-      const bytes = content instanceof Uint8Array ? content : TEXT_ENCODER.encode(String(content))
+      const blob = typeof content === 'object' && 'ref' in content ? content : null
+      const bytes = blob ? null : content instanceof Uint8Array ? content : TEXT_ENCODER.encode(String(content))
       /** @type {LogTopicUpdate[]} */
       const updates = []
       const parent = parentDir(p)
@@ -922,11 +926,11 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
       }
       updates.push(vfsCommand(drive, 'writeFile', {
         path: p,
-        base64: bytesToBase64(bytes),
+        ...(bytes ? { base64: bytesToBase64(bytes) } : { ref: blob?.ref, size: blob?.size }),
         ...(expectedVersion !== undefined ? { expectedVersion, onConflict: 'reject' } : {}),
       }))
       const res = await writeDrive(target, { domain, operationId, updates })
-      return { path: p, bytes: bytes.byteLength, ...res }
+      return { path: p, bytes: bytes?.byteLength ?? blob?.size ?? 0, ...res }
     },
 
     /**
@@ -941,7 +945,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
       const p = normalizeDrivePath(path)
       const st = await fsApi.stat(p)
       if (!st || st.kind !== 'file') throw sandboxError('SANDBOX_FILE_NOT_FOUND', `File not found: ${p}`)
-      const bytes = await readDriveFile(rootApp, queryFn, drive, p, { expect: st })
+      const bytes = await readDriveFile(stored, queryFn, drive, p, { expect: st })
       const before = TEXT_DECODER.decode(bytes)
       const first = before.indexOf(oldText)
       if (first < 0) {
@@ -992,7 +996,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
         if (newP === null && oldP !== null) {
           const st = await fsApi.stat(oldP)
           if (!st || st.kind !== 'file') throw sandboxError('SANDBOX_FILE_NOT_FOUND', `File not found: ${oldP}`)
-          const before = TEXT_DECODER.decode(await readDriveFile(rootApp, queryFn, drive, oldP, { expect: st }))
+          const before = TEXT_DECODER.decode(await readDriveFile(stored, queryFn, drive, oldP, { expect: st }))
           applyHunksToText(before, entry.hunks, oldP)
           updates.push(vfsCommand(drive, 'delete', { path: oldP, recursive: false }))
           planned.push({ path: oldP, action: 'deleted', hunks: entry.hunks.length })
@@ -1003,7 +1007,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
         if (oldP && (!st || st.kind !== 'file')) {
           throw sandboxError('SANDBOX_FILE_NOT_FOUND', `File not found: ${oldP}`)
         }
-        const before = st && oldP ? TEXT_DECODER.decode(await readDriveFile(rootApp, queryFn, drive, oldP, { expect: st })) : ''
+        const before = st && oldP ? TEXT_DECODER.decode(await readDriveFile(stored, queryFn, drive, oldP, { expect: st })) : ''
         const after = applyHunksToText(before, entry.hunks, targetPath)
         const parent = parentDir(targetPath)
         if (parent !== '/' && !ensuredDirs.has(parent)) {
@@ -1556,7 +1560,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
         const r = await exec(wrapped, { ...opts, cwd: opts.cwd ?? curCwd, env: { ...curEnv, ...(opts.env ?? {}) } })
         // Output that is not text has the marker among its bytes: one character stands for each here
         const ref = r.binary?.stdout?.ref.slice('cas:sha256-'.length)
-        const bytes = ref === undefined ? null : await (target.content ?? rootApp.content)?.get(ref)
+        const bytes = ref === undefined ? null : await stored.content?.get(ref)
         const printed = bytes ? ONE_PER_BYTE.decode(bytes) : r.stdout
         const idx = printed.lastIndexOf(`\n${marker}\n`)
         let cleanStdout = r.stdout

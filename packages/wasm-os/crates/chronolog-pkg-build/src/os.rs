@@ -106,6 +106,12 @@ pub fn make_executable(path: &Path) -> Result<(), String> {
     sys::chmod(&file, 0o755).map_err(|error| format!("{} cannot be made executable (error {error})", path.display()))
 }
 
+/// The age of every file in Nix's store.
+pub fn make_old(path: &Path) -> std::io::Result<()> {
+    let second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+    File::options().write(true).open(path)?.set_modified(second)
+}
+
 pub fn symlink(target: &str, link: &Path) -> Result<(), String> {
     sys::symlink(target, link).map_err(|e| format!("{}: {e}", link.display()))
 }

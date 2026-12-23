@@ -11,7 +11,7 @@
 // by their hashes, and by the programs that stood in for its tools. This device keeps its result
 // under that key and claims it when it attests; a result that trusted signers claimed alike is
 // taken without building.
-import { buildKey, casRef, compileWasmFork, decodePackageNode, putPackageDag } from '@chronolog/peer-session/kernel'
+import { buildKey, casRef, compileWasmFork, decodePackageNode, putBlobDag, putPackageDag, readBlobDag } from '@chronolog/peer-session/kernel'
 import { releaseHttpRequest, readHttpBody } from './http.mjs'
 import { observeOperation, queryOptionalTopic, submitOperation } from './operation.mjs'
 import { osTopic } from './os-browser.mjs'
@@ -137,13 +137,17 @@ export async function nixBuildSpec({ derivation, uses, image, packages }) {
   return { format: NIX_BUILD_FORMAT, source: await sha256(JSON.stringify([NIX_BUILD_FORMAT, derivation, image, own])), profile: { builder: 'pkg-build' }, limits: {} }
 }
 
+/** The sources of large programs are over 100 MB. */
+const DOWNLOAD = Object.freeze({ maxBytes: 256 * 1024 * 1024, timeoutMs: 600_000 })
+
 /** @typedef {{ readonly userAgent?: string, readonly userAgentData?: { readonly mobile?: boolean } }} Device */
 /** Whether this is a phone, which stops a page long before it has the up to 2 GB a build takes. Any other device tries. @param {Device | undefined} device */
 const isPhone = device => device?.userAgentData?.mobile ?? /Mobi/u.test(device?.userAgent ?? '')
 
 /**
- * Builds packages in one private fork of the OS, which keeps what builds have in common (nixpkgs'
- * standard environment, downloads) from one build to the next. `close()` drops it.
+ * Builds packages, each in a private fork of the OS as it is when the build begins. The fork does not
+ * follow the OS: it would run the build again at every change. What was downloaded serves the next
+ * build too. `close()` stops the build that runs.
  * @param {Session} app
  * @param {PackageBuildOptions} options
  */
@@ -154,16 +158,34 @@ export async function createPackageBuilder(app, {
   // A build runs minutes: with a signal its commands leave the page's thread, and `close()` stops it
   const stop = new AbortController()
   const sandbox = await openSandbox(app, { name, domain })
-  const fork = await sandbox.fork()
   const topic = osTopic(name)
-  await fork.fs.mkdir(`${DIR}/downloads`, { parents: true })
+  /** The fork of the build that runs. @type {ForkedSandbox} */
+  let fork
+  /** What was downloaded, by its place on a fork's drive. @type {Map<string, { ref: CasRef, size: number }>} */
+  const downloads = new Map()
+
+  // What a build downloads stays on this device: the log gets the finished package only
+  const store = async (/** @type {Uint8Array} */ bytes) => (await putBlobDag(app.cas, bytes, 'public')).hash
+  const local = {
+    publicKeyHex: app.publicKeyHex,
+    logId: app.logId,
+    content: /** @type {Pick<Session['content'], 'get' | 'put'>} */ (/** @type {unknown} */ ({
+      put: async (/** @type {Uint8Array} */ bytes) => ({ hash: await store(bytes) }),
+      get: (/** @type {{ hash: string }} */ { hash }) => readBlobDag(app.cas, hash, 'public'),
+    })),
+  }
+  const keep = async (/** @type {string} */ path, /** @type {Uint8Array} */ bytes) => {
+    const blob = { ref: casRef(await store(bytes)), size: bytes.byteLength }
+    downloads.set(path, blob)
+    await fork.fs.write(path, blob)
+  }
 
   /** @returns {Promise<Uint8Array | string>} the file at `url`, or why it is not to be had */
   async function download(/** @type {string} */ url) {
     const request = { format: 'chronolog-http/v2', id: (await sha256(url)).slice(0, 40), url, method: /** @type {const} */ ('GET') }
-    const receipt = await releaseHttpRequest(app, request, { approve, relay, fetchFn, program: 'pkg build' })
+    const receipt = await releaseHttpRequest(local, request, { approve, relay, fetchFn, program: 'pkg build', ...DOWNLOAD })
     if (!receipt || receipt.error !== undefined) return receipt?.error ?? 'invalid'
-    return receipt.status === 200 ? readHttpBody(app, receipt) : `status ${receipt.status}`
+    return receipt.status === 200 ? readHttpBody(local, receipt, DOWNLOAD) : `status ${receipt.status}`
   }
 
   /** Why the cache gave nothing, by the file's name. @type {Map<string, string>} */
@@ -180,8 +202,8 @@ export async function createPackageBuilder(app, {
     const archive = url && ending && /^nar\/[0-9a-z.]+$/u.test(url) ? await download(CACHE + url) : typeof info === 'string' ? info : 'invalid'
     if (typeof archive === 'string') {
       notCached.set(what, archive)
-      await fork.fs.write(`${DIR}/downloads/${hash}.absent`, '')
-    } else await fork.fs.write(`${DIR}/downloads/${hash}.${ending}`, archive)
+      await keep(`${DIR}/downloads/${hash}.absent`, new Uint8Array())
+    } else await keep(`${DIR}/downloads/${hash}.${ending}`, archive)
   }
 
   /** Brings a file from the first of its addresses that has it. @param {string} what @param {readonly string[]} urls */
@@ -192,7 +214,7 @@ export async function createPackageBuilder(app, {
       onProgress(`downloading ${what} from ${new URL(url).host}`)
       const got = await download(url)
       if (typeof got !== 'string') {
-        await fork.fs.write(`${DIR}/downloads/${await sha256(url)}`, got)
+        await keep(`${DIR}/downloads/${await sha256(url)}`, got)
         return got
       }
       refused.push(`${new URL(url).host}: ${got}`)
@@ -223,6 +245,21 @@ export async function createPackageBuilder(app, {
    * @returns {Promise<PackageBuild>}
    */
   async function build(source) {
+    fork = await sandbox.fork({ follow: false })
+    try {
+      await fork.fs.mkdir(`${DIR}/downloads`, { parents: true })
+      for (const [path, blob] of downloads) await fork.fs.write(path, blob)
+      return await buildIn(source)
+    } finally {
+      await fork.discard()
+    }
+  }
+
+  /**
+   * @param {BuildSource} source
+   * @returns {Promise<PackageBuild>}
+   */
+  async function buildIn(source) {
     const started = performance.now()
     if (isPhone(device)) throw failure('PKG_BUILD_PHONE', 'a build takes up to 2 GB of memory, more than a phone gives a page; build it on a computer, and the package is here too once it is installed')
     const { packages: installed, image } = await fork.inspect({ repoMap: false })
@@ -287,10 +324,10 @@ export async function createPackageBuilder(app, {
 
   return {
     build,
-    /** Drops the fork, and the build that is running. */
-    close() {
+    /** Stops the build that is running, and drops its fork. */
+    async close() {
       stop.abort(failure('PKG_BUILD_STOPPED', 'the build was stopped'))
-      return fork.discard()
+      await fork?.discard()
     },
   }
 }
