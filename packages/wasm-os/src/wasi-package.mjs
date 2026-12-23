@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: the `chronolog-pkg/v1` form of one WASI command.
-import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
 
 /** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
 /** @typedef {import('@chronolog/peer-session/kernel').ChronologPackageNode['tool']} PackageTool */
@@ -50,7 +50,7 @@ export async function prebuildWasiToolBuilds(cas, wasmBytes, {
       catch (cause) {
         throw new Error(`WASI_PREBUILD_FAILED:${lowering}:${sourceHash}: ${/** @type {{ message?: string } | null} */ (cause)?.message ?? cause}`, { cause })
       }
-      entry = { key: wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering }), builtBytes }
+      entry = { key: wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, lowering), { maxMemoryBytes, lowering }), builtBytes }
       if (prebuildMemo.size >= 128) prebuildMemo.delete(/** @type {string} */ (prebuildMemo.keys().next().value))
       prebuildMemo.set(memoKey, entry)
     }
@@ -82,7 +82,7 @@ export function toolBuildsIndex(value) {
  * and lowerings, as `tool.builds` takes them (`{ [buildKey]: 'cas:sha256-<root>' }`), or null for
  * none. Pins only: nothing is built or stored. A run takes its build by key and fetches only that
  * one (from the host or peers, which hold the image's builds); a key the index lacks, or a build
- * no one serves, is built on the device as before. A key names the source's SHA-256, its memory
+ * no one serves, is built on the device as before. A key names the source (`wasiProcV3BuildSource`), its memory
  * and its lowering, so an index made for other bytes or limits pins nothing.
  * @param {unknown} value
  * @param {Uint8Array} wasmBytes
@@ -92,11 +92,10 @@ export function toolBuildsIndex(value) {
 export async function pinnedWasiToolBuilds(value, wasmBytes, { maxMemoryBytes, lowerings }) {
   const index = toolBuildsIndex(value)
   if (index === null) return null
-  const sourceHash = await sha256Hex(wasmBytes)
   /** @type {Record<string, string>} */
   const out = {}
   for (const lowering of lowerings) {
-    const key = wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering })
+    const key = wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, lowering), { maxMemoryBytes, lowering })
     if (Object.hasOwn(index.programs, key)) out[key] = casRef(index.programs[key].root)
   }
   return Object.keys(out).length > 0 ? out : null

@@ -32,7 +32,7 @@
 // them (`tool.builds`) and a first start or `import numpy` on any device takes them instead of
 // lowering; a device that verifies builds rebuilds them and compares.
 import { createHash } from 'node:crypto'
-import { WASI_PROC_V3_BUILDER, wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/materializer'
+import { WASI_PROC_V3_BUILDER, wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/materializer'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -186,7 +186,7 @@ export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS
         throw new Error(`PYTHON_IMAGE_MODULE_REJECTED:${source}:${/** @type {Error} */ (error).message}`, { cause: error })
       }
     }
-    return { source, lowering, sourceSha256, maxMemoryBytes, build: made.get(id) }
+    return { source, lowering, sourceSha256, key: wasiProcV3BuildKey(wasiProcV3BuildSource(bytes, lowering), { maxMemoryBytes, lowering }), maxMemoryBytes, build: made.get(id) }
   })
 }
 
@@ -208,8 +208,7 @@ export function pythonBuilds(modules) {
   const { maxMemoryBytes } = modules[0]
   const programs = {}
   const files = {}
-  for (const { source, lowering, sourceSha256, build } of modules) {
-    const key = wasiProcV3BuildKey(sourceSha256, { maxMemoryBytes, lowering })
+  for (const { source, lowering, sourceSha256, key, build } of modules) {
     if (Object.hasOwn(programs, key)) continue
     files[`${key}.wasm`] = build
     programs[key] = { lowering, source, sourceSha256, root: computeBlobDagHash(build) }
@@ -284,7 +283,7 @@ function refreshDrivers(modules = {}) {
       const sourceSha256 = sha256(added[name])
       const build = wasiProcV3Build(added[name], { maxMemoryBytes, lowering: 'side' })
       assertCompileBudget(build, 'PYTHON_IMAGE_TOO_COMPLEX', source)
-      const key = wasiProcV3BuildKey(sourceSha256, { maxMemoryBytes, lowering: 'side' })
+      const key = wasiProcV3BuildKey(wasiProcV3BuildSource(added[name], 'side'), { maxMemoryBytes, lowering: 'side' })
       // A module that was here before under the same path takes its build with it.
       for (const [old, program] of Object.entries(index.builds.programs)) {
         if (program.source !== source || old === key) continue

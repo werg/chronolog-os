@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ContentAddressedStore, MemoryBytesStore, putBlobDag, wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore, putBlobDag, wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
 import { imageToolBuildSources, TOOL_BUILDS_DIR } from '../packages/wasm-os/src/os.mjs'
 import { TOOL_BUILDS_FORMAT, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
 import { IMAGE_DIR } from './fetch-os-image.mjs'
@@ -33,7 +33,7 @@ export async function buildToolBuilds(/** @type {{ dir?: any, sources?: any, bui
   for (const { name, bytes, maxMemoryBytes, lowerings } of sources) {
     const sourceHash = sha256(bytes)
     for (const lowering of lowerings) {
-      const key = buildKey(sourceHash, { maxMemoryBytes, lowering })
+      const key = buildKey(wasiProcV3BuildSource(bytes, lowering), { maxMemoryBytes, lowering })
       if (Object.hasOwn(programs, key)) continue
       let built
       try { built = build(bytes, { maxMemoryBytes, lowering }) }
