@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 // node scripts/build-quickjs-wasi.mjs [--check] with Zig 0.14.1, curl and tar.
 import { createHash } from 'node:crypto'
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
+import { compileDeepCalls } from '@chronolog/materializer'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const QJS_VERSION = 'v0.18.0'
@@ -70,6 +71,15 @@ change('        args[4] = value;\n        JS_EnqueueJob(ctx, promise_reaction_jo
         JS_EnqueueJob(ctx, promise_reaction_job, 5, args);
         rd->context = JS_SwapAsyncContext(outside);
 `)
+// The frames of nested calls lie in a memory of their own (compileDeepCalls below), which must not
+// fill before the stack that JS_SetMaxStackSize bounds: then a program gets its RangeError. These
+// functions keep nearly all they need in locals, so each takes a share of the stack that counts.
+const counts = (before, bytes) => change(before, `${before}    char counted[${bytes}];\n    __asm__ volatile("" : : "r"(counted) : "memory");\n`)
+counts('static JSValue json_parse_value(JSParseState *s, JSONParseRecord *pr)\n{\n', 32)
+counts('static JSValue internalize_json_property(JSContext *ctx, JSValueConst holder,\n                                         JSAtom name, JSValueConst reviver,\n                                         const char *text_str, JSONParseRecord *pr)\n{\n', 512)
+counts('                          JSValueConst holder, JSValue val,\n                          JSValueConst indent)\n{\n', 512)
+counts('                                   JSValueConst mapperFunction,\n                                   JSValueConst thisArg)\n{\n', 256)
+counts('static __exception int js_parse_unary(JSParseState *s, int parse_flags)\n{\n', 256)
 writeFileSync(engine, text)
 const sources = [...['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c'].map(f => join(CACHE_DIR, f)),
   ...['adler32.c', 'crc32.c', 'deflate.c', 'inffast.c', 'inflate.c', 'inftrees.c', 'trees.c', 'zutil.c'].map(f => join(ZLIB_DIR, f))]
@@ -80,7 +90,7 @@ const args = [
   '-O2',
   '-s',
   '-fno-exceptions',
-  '-Wl,-z,stack-size=2097152',
+  '-Wl,-z,stack-size=4194304',
   '-D_GNU_SOURCE',
   `-DCONFIG_VERSION="${QJS_VERSION}"`,
   '-I', CACHE_DIR, '-I', ZLIB_DIR,
@@ -124,13 +134,15 @@ header(modules.join('') + 'static const struct { const char *name; const uint8_t
   lib.map((f, i) => `  {"${f.slice(0, -3)}", NODE_LIB_${i}, sizeof NODE_LIB_${i}},\n`).join('') + '};\n')
 
 execFileSync(ZIG, [...args, '-o', tmp], { stdio: 'inherit' })
-const bytes = readFileSync(tmp)
+// A program nests thousands of calls, as in Node: their frames go to memory when the engine's stack is
+// full. 16 MB is enough for each kind of nesting to reach JS_SetMaxStackSize first (tests/node-depth.test.mjs)
+const bytes = (await compileDeepCalls(new Uint8Array(readFileSync(tmp)), { frameMemoryBytes: 16 << 20 })).bytes
 if (!WebAssembly.validate(bytes)) throw new Error('Invalid QuickJS artifact')
 if (check) {
-  if (!existsSync(OUT_WASM) || !bytes.equals(readFileSync(OUT_WASM))) throw new Error('QuickJS artifact mismatch')
+  if (!existsSync(OUT_WASM) || !readFileSync(OUT_WASM).equals(bytes)) throw new Error('QuickJS artifact mismatch')
 } else {
   mkdirSync(dirname(OUT_WASM), { recursive: true })
-  copyFileSync(tmp, OUT_WASM)
+  writeFileSync(OUT_WASM, bytes)
   chmodSync(OUT_WASM, 0o755)
 }
 console.log(createHash('sha256').update(bytes).digest('hex') + '  js.wasm')

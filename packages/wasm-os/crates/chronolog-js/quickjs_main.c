@@ -1236,7 +1236,7 @@ static const JSMallocFunctions WASI_MF = {
 int main(int argc, char **argv) {
     bool interactive = argc >= 2 && !strcmp(argv[1], "-i");
     JSRuntime *rt = JS_NewRuntime2(&WASI_MF, NULL);
-    JS_SetMaxStackSize(rt, 1024 * 1024);
+    JS_SetMaxStackSize(rt, 3584 * 1024);
     JSContext *ctx = JS_NewContext(rt);
     install_globals(ctx, interactive ? argc - 2 : 0, interactive ? argv + 2 : NULL);
     JS_SetModuleLoaderFunc(rt, resolve_module, load_module, NULL);
