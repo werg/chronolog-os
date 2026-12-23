@@ -4,7 +4,7 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The wheelhouse test needs CPython 3.13 with `packaging`. The libffi test builds with `WASI_SDK`, the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. `npm test` type-checks, validates the vendored packages, checks the Wasm app and distributable package, and runs the portable tests and the VFS chaos suite.
+Use Node 24, npm and Git. The wheelhouse test needs CPython 3.13 with `packaging`. The libffi test builds with `WASI_SDK`, the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. `npm test` type-checks, validates the vendored packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
 
 ```sh
 npm ci --ignore-scripts
@@ -28,7 +28,7 @@ Every run compares the two command sets, exercises the Python image and checks t
 
 | Area | Required evidence |
 | --- | --- |
-| Process scheduling and effects | Run the `portable` group. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
+| Process scheduling and effects | Run `npm run test:models`. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
 | Checkpoint format and metering | Run `npm run test:native-checkpoints` and the two source-built Linux workflows. Compare retained and cold successors, bytes, charges and historical cuts. Include a real guest in addition to the small Asyncify fixture. |
 | Signed transactions | Run the `portable` group. [Atomic rollback](../tests/atomic-rollback.test.mjs) fails a late SQL constraint after a drive write and an earlier SQL insert. Both normal and deferred commands must leave the drive, database and command result unchanged on a new replica. |
 | Replication | Run the `chaos` group. Verify the full tree on a late peer and compare settled operation IDs after restart. Include an ambiguous reply after commit and a competing rejected batch. |
@@ -39,11 +39,31 @@ Every run compares the two command sets, exercises the Python image and checks t
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. The [Python image workflow](../.github/workflows/python-image.yml) runs C extensions, the wheelhouse and pip builds. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
 
+The `GuardedInteraction` model represents one atomic fact with multiple guest
+input boundaries. Carrying these steps in one reducer call leaves the model's
+visible states unchanged. The real Nano test checks prompt mismatches, bounded
+length, stale input and file changes. It compares
+the complete exited process on trusting and executing replicas.
+
 The files a program writes reach the drive inside the fact that ran it: the
 process tree, the shell or the machine names the drive, and nobody signs that
-part. Such a fact changes every topic or none. `tests/process-writes.test.mjs`
-checks that each part's files arrive once, and that a drive that refuses one
-leaves the process where it was.
+part. `MachineFact` folds such a fact as one action that changes every topic or
+none, so its state space is unchanged. `tests/process-writes.test.mjs` checks the real
+fold: each part's files arrive once, and a drive that refuses one leaves the
+process where it was.
+
+The `ProcessTrees` model covers two root addresses, attempted redirection
+and a child fork. `tests/os-hardening.test.mjs` and `tests/os-upgrade.test.mjs` check the root and
+destination guards, cold reads, sibling isolation and descriptor selection after upgrade.
+The model does not cover dynamic guest binding or encrypted signal delivery.
+
+The interactive Python template path composes existing spawn, fork and
+permission transitions within one fact. It adds no scheduler action,
+deadline or waiting state to the bounded model. The signed launch tests in
+`tests/os-upgrade.test.mjs` check the profile and protected process guards,
+guest permissions and replica replay. The real interpreter test in
+`tests/python-jobs.test.mjs` compares the original and forked prompt,
+checkpoint, RAM, input result and cumulative fuel.
 
 ### Python fixtures
 
@@ -77,6 +97,12 @@ npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
 
 The chaos seed controls injected choices. Concurrent scheduling can change the exact interleaving. Save the trace with the seed and workload. The targeted lost-reply test fixes the order of partition, acceptance, restart and retry. For Linux source failures, collect the prepared compiler revision, checkpoint digest and first divergent step. The [signed prefix gate](../experiments/linux-wasm/README.md#verify-a-signed-linux-prefix) uses the current continuation protocol. A successful preparation acknowledgement still requires a fresh execution process to load and check the prepared bytes.
 
+### Models
+
+The [model guide](../verification/tla/README.md) records the finite bounds and assumptions. Two models compare the actual scheduler and receipt projection against independently specified decisions. Three model the allowed protocol transitions. The checks cover bounded safety. Exactly-once receipt application assumes a durable transactional sink.
+
+For a new invariant, add it to the model's configuration and check all actions are reachable ([the model runner](../scripts/verify-models.mjs) takes every model in that directory). For a changed rule in the code, add a test that fails without the change.
+
 ### Cross-repository compatibility
 
 Keep a local Chronolog clone and the pnpm version from its package manifest. Supply a commit available in that checkout, such as the pinned source commit.
@@ -85,7 +111,7 @@ Keep a local Chronolog clone and the pnpm version from its package manifest. Sup
 npm run verify:upstream -- ../chronolog "$(node -p "require('./vendor/chronolog/PIN.json').source")"
 ```
 
-The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) tests upstream main on Mondays, with the longer chaos campaign. Run it manually to compare against the pinned commit, or against another revision with `chronolog_ref`.
+The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) tests upstream main on Mondays, with the longer chaos campaign. Run it manually to compare against the pinned commit, or against another revision with `chronolog_ref`.
 
 ## Type check, reducers and temporary files
 

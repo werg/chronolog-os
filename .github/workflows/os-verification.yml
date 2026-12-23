@@ -30,6 +30,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - uses: ./.github/actions/os-image
+      - run: npm run test:models
       - uses: ./.github/actions/portable-tools
       - name: Recover the VFS ledger after faults and compare cold replicas
         env:

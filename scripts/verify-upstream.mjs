@@ -38,6 +38,7 @@ try {
   const pin = JSON.parse(readFileSync(join(work, 'vendor/chronolog/PIN.json'), 'utf8'))
   assert.equal(pin.source, sha)
   console.log('Testing freshly built Chronolog packages at', sha)
+  node('scripts/verify-models.mjs')
   for (const group of ['portable', 'chaos']) node('scripts/test-strict.mjs', '--group', group)
   console.log('Verified OS compatibility at', sha)
 } finally {

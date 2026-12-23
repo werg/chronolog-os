@@ -118,7 +118,7 @@ npm test               # same as npm run verify
 npm run test:rust      # for Rust changes
 ```
 
-`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the test inventory and the vendored Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.mjs <test file>` or `--group <name>`.
+`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the vendored Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.mjs <test file>` or `--group <name>`.
 
 Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification guide](docs/VERIFICATION.md). They list what must stay identical across execution paths and which checks each kind of change needs.
 
