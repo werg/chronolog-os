@@ -722,7 +722,7 @@ impl Shell {
         // The assignments these take are not split
         let declares = raw_words.get(cmd_start).is_some_and(|w| matches!(*w, "export" | "local" | "readonly" | "declare" | "typeset"));
         for &w in &raw_words[cmd_start..] {
-            match assignment(w).filter(|_| declares) {
+            match declares.then(|| assignment(w)).flatten() {
                 Some((name, _, value)) if value.starts_with('(') => {
                     if raw_words[cmd_start] == "local" { self.localize(name); }
                     self.array_assign(w, stdin, stderr);
@@ -922,6 +922,7 @@ impl Shell {
         let installed = self.dynamic_packages.get(name).cloned();
         if installed.is_none() && !std::path::Path::new("/pkg").join(name).exists() { return None; }
         let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
+        crate::access::program_started();
         let ran = match installed {
             Some(program) => sdk::spawn_program(&program, &argv, &self.spawn_env(), &self.cwd, stdin),
             None => sdk::spawn_package(name, &argv, &self.spawn_env(), &self.cwd, stdin),
@@ -1158,6 +1159,7 @@ impl Shell {
                 tool_args.push("git-https".to_string());
                 tool_args.extend_from_slice(args);
                 let tool_env = self.spawn_env();
+                crate::access::program_started();
                 if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                     return finished(cmd, res, stdout, stderr);
                 }
@@ -1220,6 +1222,7 @@ impl Shell {
             tool_args.push(cmd.to_string());
             tool_args.extend_from_slice(args);
             let tool_env = self.spawn_env();
+            crate::access::program_started();
             if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
@@ -1237,6 +1240,7 @@ impl Shell {
             py_args.push(module.to_string());
             py_args.extend_from_slice(args);
             let py_env = self.spawn_env();
+            crate::access::program_started();
             if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
@@ -1310,6 +1314,7 @@ impl Shell {
 
     fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let argv: Vec<String> = std::iter::once(cmd.to_string()).chain(args.iter().cloned()).collect();
+        crate::access::program_started();
         let (code, why) = match sdk::spawn_path(path, &argv, &self.spawn_env(), &self.cwd, stdin) {
             Ok(res) => return finished(cmd, res, stdout, stderr),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
@@ -1410,7 +1415,7 @@ impl Shell {
                 // Only its own options: the command's may have the same names
                 let short = crate::support::short_options("xargs", std::slice::from_ref(&arg));
                 if short.first() != Some(&arg) {
-                    args.to_mut().splice(i..=i, short);
+                    args.to_mut().splice(i..=i, short.into_owned());
                     continue;
                 }
             }
