@@ -1,22 +1,23 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Run nixpkgs tools built against libchronolog-posix as wasi-proc-v3 batch commands with real I/O.
-//   node scripts/wasi-posix-packages.mjs <dir>
-// <dir> holds <name>.wasm for each built tool (gawk, ed, xz, diff, sqlite3, lua, bc, file, ...), and
-// optionally <name>.lib/ with files mounted at /pkg/<name>/lib (file's magic.mgc).
-// Each case runs only when its binaries are present and prints one result line per case.
+//   node scripts/wasi-posix-packages.mjs <converted output>...
+// Each argument is what `nix build .#autoport.wasi-posix.<attr>` made (bin/, share/, autoport.json).
+// Prints one line per case. A case whose tools are not among them is a SKIP, which checks nothing; a
+// FAIL makes the exit status 1.
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import {
   ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 
-const dir = process.argv[2]
-if (!dir) throw new Error('usage: wasi-posix-packages.mjs <dir>')
+const outputs = process.argv.slice(2)
+if (!outputs.length) throw new Error('usage: wasi-posix-packages.mjs <converted output>...')
 
 const sh = (script, stdin = '') => ({ argv: ['sh', '-c', script], stdin })
+// The shell has builtins named like many of these tools, so the scripts name `/bin/<tool>`.
 export const cases = [
   { name: 'gawk popen/system', needs: ['gawk'],
     run: { argv: ['gawk', 'BEGIN { print "c" | "sort"; print "a" | "sort"; print "b" | "sort"; close("sort")\n' +
@@ -41,32 +42,97 @@ export const cases = [
     stdout: 'nil\texit\t3\nhi\ntrue\texit\t0\n' },
   { name: 'bc', needs: ['bc'], run: { argv: ['bc', '-lq'], stdin: '2^64\nscale=5; 4*a(1)\n' }, stdout: '18446744073709551616\n3.14156\n' },
   { name: 'file', needs: ['file'],
-    run: sh('printf "#!/bin/sh\\necho\\n" > /tmp/s; printf "\\037\\213\\010\\000" > /tmp/z; file -m /pkg/file/lib/magic.mgc -b /tmp/s /tmp/z'),
+    run: sh('printf "#!/bin/sh\\necho\\n" > /tmp/s; printf "\\037\\213\\010\\000" > /tmp/z; file -b /tmp/s /tmp/z'),
     stdout: 'POSIX shell script, ASCII text executable\ngzip compressed data\n' },
+  { name: 'make builds a two-rule Makefile, and only what changed', needs: ['make'],
+    run: sh(`printf 'out: part\\n\\t@echo link; cat part > out\\npart: src\\n\\t@echo compile; cat src > part\\n' > Makefile
+echo one > src; make; make; echo two > src; make; cat out`),
+    stdout: "compile\nlink\nmake: 'out' is up to date.\ncompile\nlink\ntwo\n" },
+  { name: 'make stops at a failing recipe', needs: ['make'],
+    run: sh("printf 'all: bad\\n\\t@echo not reached\\nbad:\\n\\t@exit 3\\n' > Makefile; /bin/make 2>/dev/null; echo rc=$?"), stdout: 'rc=2\n' },
+  { name: 'tar round-trips a tree', needs: ['tar'],
+    run: sh(`mkdir -p a/b; echo one > a/f; echo two > a/b/g; printf '#!/bin/sh\\n' > a/run; cp a/run a/plain
+/bin/tar --mode=a+x -cf t.tar a/run; mkdir out; /bin/tar -C out -xf t.tar; test -x out/a/run && echo executable
+/bin/tar -cf t.tar a; /bin/tar -tf t.tar | sort; rm -r out; mkdir out; /bin/tar -C out -xf t.tar; cat out/a/f out/a/b/g`),
+    stdout: 'executable\na/\na/b/\na/b/g\na/f\na/plain\na/run\none\ntwo\n' },
+  { name: 'gzip round trip, and a corrupt file is refused', needs: ['gzip'],
+    run: sh("echo squeeze > f; /bin/gzip f; test -e f || echo replaced; /bin/gzip -dc f.gz; echo junk > g.gz; /bin/gzip -t g.gz 2>/dev/null; echo rc=$?"),
+    stdout: 'replaced\nsqueeze\nrc=1\n' },
+  { name: 'patch applies a diff and refuses one that does not match', needs: ['patch'],
+    run: sh(`printf 'a\\nb\\nc\\n' > f; printf -- '--- f\\n+++ f\\n@@ -1,3 +1,3 @@\\n a\\n-b\\n+B\\n c\\n' > p
+/bin/patch < p; cat f; /bin/patch -N --dry-run < p > /dev/null; echo rc=$?`), stdout: 'patching file f\na\nB\nc\nrc=1\n' },
+  { name: 'find walks, tests and runs commands', needs: ['find'],
+    run: sh("mkdir -p d/e; echo x > d/a.c; echo y > d/e/b.c; echo z > d/n.h; /bin/find d -name '*.c' | sort; /bin/find d -name '*.h' -exec sh -c 'echo ran on $0' {} ';'; /bin/find d -name '*.c' -delete; /bin/find d -type f"),
+    stdout: 'd/a.c\nd/e/b.c\nran on d/n.h\nd/n.h\n' },
+  { name: 'xargs batches arguments', needs: ['xargs'], run: { argv: ['xargs', '-n', '2', 'sh', '-c', 'echo $0 $1'], stdin: 'a b c' }, stdout: 'a b\nc \n' },
+  { name: 'grep with context and exit status', needs: ['grep'],
+    run: sh("printf 'one\\ntwo\\nthree\\n' > f; /bin/grep -n -A1 'tw[o]' f; /bin/grep -c zero f; echo rc=$?; /bin/grep -oE '(o|e)+$' f"),
+    stdout: '2:two\n3-three\n0\nrc=1\ne\no\nee\n' },
+  { name: 'sed edits in place', needs: ['sed'],
+    run: sh("printf 'a=1\\nb=2\\n' > f; /bin/sed -i -E 's/([a-z])=(.)/\\2=\\1/; $a end' f; cat f"), stdout: '1=a\n2=b\nend\n' },
+  { name: 'm4 expands macros and runs commands', needs: ['m4'],
+    run: { argv: ['m4'], stdin: "define(`twice', `$1$1')twice(ab) eval(6*7) esyscmd(`echo shell')" }, stdout: 'abab 42 shell\n' },
+  { name: 'flex writes a scanner through its m4 child', needs: ['flex', 'm4'],
+    run: sh("printf '%%%%\\n[0-9]+ return 1;\\n%%%%\\n' > s.l; /bin/flex -o s.c s.l; echo rc=$?; grep -q 'int yylex' s.c && echo scanner"),
+    stdout: 'rc=0\nscanner\n' },
+  { name: 'bison writes a parser and reports a conflict', needs: ['bison', 'm4'],
+    run: sh("printf '%%token N\\n%%%%\\ne: e e | N;\\n' > g.y; /bin/bison -d g.y 2> err; echo rc=$?; test -s g.tab.c && test -s g.tab.h && echo parser; grep -o '1 shift/reduce conflict' err"),
+    stdout: 'rc=0\nparser\n1 shift/reduce conflict\n' },
+  { name: 'pkgconf resolves a dependency', needs: ['pkgconf'],
+    run: sh(`mkdir pc; printf 'Name: a\\nDescription: a\\nVersion: 1.2\\nRequires: b\\nLibs: -la\\n' > pc/a.pc
+printf 'Name: b\\nDescription: b\\nVersion: 3\\nLibs: -lb\\n' > pc/b.pc; export PKG_CONFIG_PATH=/tmp/pc
+/bin/pkgconf --libs a; /bin/pkgconf --modversion a; /bin/pkgconf --exists 'a > 2' ; echo rc=$?`), stdout: '-la -lb\n1.2\nrc=1\n' },
+  { name: 'ninja builds, then has nothing to do', needs: ['ninja'],
+    run: sh("printf 'rule c\\n  command = cat $in > $out\\nbuild out: c part\\nbuild part: c src\\n' > build.ninja; echo hi > src; /bin/ninja --quiet; cat out; ninja"),
+    stdout: 'hi\nninja: no work to do.\n' },
+  { name: 'zip and unzip round-trip a tree', needs: ['zip', 'unzip'],
+    run: sh("mkdir -p t/u; echo one > t/a; echo two > t/u/b; /bin/zip -qr z.zip t; rm -r t; /bin/unzip -q z.zip; cat t/a t/u/b; /bin/unzip -tq z.zip"),
+    stdout: 'one\ntwo\nNo errors detected in compressed data of z.zip.\n' },
+  { name: 'install sets a mode, cp -p keeps the time', needs: ['install', 'cp', 'stat', 'touch'],
+    run: sh("echo x > f; /bin/install -m 755 f g; /bin/stat -c %a g; /bin/touch -d @1000 f; /bin/cp -p f h; /bin/stat -c %Y h"), stdout: '755\n1000\n' },
+  { name: 'coreutils sort, uniq, tr and sha256sum', needs: ['sort', 'uniq', 'tr', 'sha256sum'],
+    run: sh("printf 'b\\na\\nb\\n' | /bin/sort | /bin/uniq -c | /bin/tr -s ' '; printf abc | /pkg/sha256sum"),
+    stdout: ' 1 a\n 2 b\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\n' },
 ]
 
 const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
 const packages = { sh: casRef(await cas.put(new Uint8Array(readFileSync(SHELL_WASM_PATH)), [], 'public')) }
-for (const c of cases) {
-  for (const name of c.needs) {
-    const path = join(dir, name + '.wasm')
-    const lib = join(dir, name + '.lib')
-    if (!existsSync(path) || packages[name]) continue
-    packages[name] = existsSync(lib)
-      ? (await putWasiToolPackage(cas, { name, wasmBytes: readFileSync(path),
-          libFiles: Object.fromEntries(readdirSync(lib).map(f => [f, readFileSync(join(lib, f))])) })).ref
-      : casRef(await cas.put(new Uint8Array(readFileSync(path)), [], 'public'))
+/** Every file under `dir`, by its path from `base`. */
+function filesUnder(/** @type {string} */ dir, base = dir) {
+  /** @type {Record<string, Uint8Array>} */
+  const files = {}
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) Object.assign(files, filesUnder(path, base))
+    else files[relative(base, path)] = new Uint8Array(readFileSync(path))
+  }
+  return files
+}
+/** @type {Map<string, string>} the module file of each command */
+const programs = new Map()
+for (const output of outputs) {
+  /** @type {import('../packages/nix-autoport/postprocess.mjs').OutputManifest} */
+  const manifest = JSON.parse(readFileSync(join(output, 'autoport.json'), 'utf8'))
+  for (const binary of manifest.binaries) {
+    const path = join(output, 'bin', binary.aliasOf ?? binary.name)
+    programs.set(binary.name, path)
+    const share = join(output, 'share')
+    packages[binary.name] = (await putWasiToolPackage(cas, { name: binary.name, wasmBytes: new Uint8Array(readFileSync(path)),
+      // Programs look for the package's data under its primary command.
+      libFiles: binary.name === manifest.primary && existsSync(share) ? filesUnder(share, output) : {} })).ref
   }
 }
 for (const c of cases) {
   if (!c.needs.every(name => packages[name])) { console.log(`SKIP ${c.name}: not built`); continue }
   const program = packages[c.run.argv[0]]
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, packages,
-    maxMemoryBytes: 256 << 20, maxFuel: 20_000_000_000, exceptions: /** @type {const} */ ('wasm-eh-v1') }
+    maxMemoryBytes: 256 << 20, maxFuel: 20_000_000_000, exceptions: /** @type {const} */ ('wasm-eh-v1'),
+    processes: /** @type {const} */ ('posix-processes-v1') }
   const { output } = /** @type {{ output: any }} */ (await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {},
-    inputs: { args: c.run.argv, stdin: c.run.stdin ?? '', env: { PATH: '/pkg', HOME: '/tmp' }, cwd: '/tmp' } }))
+    inputs: { args: c.run.argv, stdin: c.run.stdin ?? '', env: { PATH: '/bin', HOME: '/tmp' }, cwd: '/tmp' } }))
   const ok = output.rejected === undefined && (c.stdout === undefined ? output.exitCode === 0 : output.stdout === c.stdout) &&
     (c.stderr === undefined || output.stderr === c.stderr)
+  if (!ok) process.exitCode = 1
   console.log(`${ok ? 'PASS' : 'FAIL'} ${c.name}: exit=${output.exitCode ?? output.rejected} stdout=${JSON.stringify(output.stdout)}` +
     (output.stderr ? ` stderr=${JSON.stringify(output.stderr.slice(0, 300))}` : ''))
 }
@@ -81,15 +147,15 @@ const terminalCases = [
   { name: 'nano edits and saves a file', needs: 'nano', args: ['nano', '/mnt/note.txt'],
     keys: ['hello from nano', '\x0f', '\r', '\x18'], screen: /Wrote 1 line/u, exitCode: 0 },
 ]
-if (terminalCases.some(c => existsSync(join(dir, c.needs + '.wasm')))) {
+if (terminalCases.some(c => programs.has(c.needs))) {
   const { LogApplicationSession, LogService, createLog, createLogIdentity } = await import('@chronolog/peer-session')
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, seedStandardModules } = await import('@chronolog/peer-session/kernel')
   const { compileWasmContinuation } = await import('@chronolog/peer-session/kernel')
   const { deliverToProc, spawnProc, stepProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
   const { osSettlement } = await import('../packages/wasm-os/src/os-browser.mjs')
   for (const c of terminalCases) {
-    const path = join(dir, c.needs + '.wasm')
-    if (!existsSync(path)) { console.log(`SKIP ${c.name}: not built`); continue }
+    const path = programs.get(c.needs)
+    if (!path) { console.log(`SKIP ${c.name}: not built`); continue }
     const identity = createLogIdentity()
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
     const genesis = await createLog(host, { creator: identity, creatorAccountId: 'posix-packages', finality: osSettlement(host.info()),
@@ -121,6 +187,7 @@ if (terminalCases.some(c => existsSync(join(dir, c.needs + '.wasm')))) {
       await settle()
     }
     const ok = proc.status === 'exited' && proc.exitCode === c.exitCode && c.screen.test(screen)
+    if (!ok) process.exitCode = 1
     console.log(`${ok ? 'PASS' : 'FAIL'} ${c.name}: status=${proc.status} exit=${proc.exitCode} wait=${proc.waitReason ?? ''}` +
       ` screen head=${JSON.stringify(screen.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\(B/gu, ' ').replace(/ +/gu, ' ').slice(0, 300))} tail=${JSON.stringify(screen.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\(B/gu, ' ').replace(/ +/gu, ' ').slice(-200))}`)
     await app.close()
