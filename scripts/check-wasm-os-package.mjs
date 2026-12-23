@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { validateWasiAbi } from './validate-wasi-abi.mjs'
+import { extensionImports, runtimeProvides } from '../packages/wasm-os/src/wasi-ext.mjs'
 import { isImageFile } from './fetch-os-image.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 import { buildTypes } from './build-types.mjs'
@@ -24,27 +25,6 @@ const packageArtifacts = {
   'wasm-os-apps': apps.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]),
 }
 
-// Grant only the proc imports used by each command. Continuation apps have a
-// separate ABI; their chronolog_continuation.poll is not a starter capability.
-const interpreter = ['sha256', 'sql_query', 'sql_exec', 'log_query', 'read_last_out']
-const procImports = {
-  'js.wasm': interpreter,
-  'tendril-build.wasm': ['sha256'],
-  'zk.wasm': ['zk_verify'],
-  'chronolog-tools.wasm': ['spawn', 'read_last_out'],
-  'chronolog-shell.wasm': [...interpreter, 'topic_write', 'source_push', 'user_lookup', 'source_query',
-    'spawn', 'cas_get', 'sha1', 'cas_put'],
-}
-// The shell runs a program file (`./hello`) through libchronolog-posix's process calls; js runs
-// node:child_process's children with two of them.
-const extImports = {
-  'chronolog-shell.wasm': ['pipe', 'posix_spawn', 'waitpid'],
-  // node:child_process
-  'js.wasm': ['posix_spawn', 'waitpid'],
-  // Starts a recipe's builder and compilers, and keeps the modes of the files they make
-  'pkg-build.wasm': ['posix_spawn', 'waitpid', 'fd_stat', 'fd_chmod'],
-}
-
 // Treat known build-environment markers and common credential shapes as fatal.
 // Never include the matched bytes in diagnostics.
 const buildEnv = /(?:CHRONOLOG_BUILD_ENV_SENTINEL|ANTIGRAVITY_CSRF_TOKEN|OPENAI_API_KEY|AWS_SECRET_ACCESS_KEY|NPM_TOKEN)/u
@@ -56,8 +36,8 @@ export function assertCleanWasm(bytes, artifact) {
   if (libraries.includes(artifact)) {
     if (WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length > 0) throw new Error(`PACKAGED_LIBRARY_IMPORTS:${artifact}`)
   } else if (!artifact.endsWith('.continuation.wasm') && (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact))) {
-    validateWasiAbi(bytes, [...(procImports[artifact] ?? []).map(name => 'chronolog_proc.' + name),
-      ...(extImports[artifact] ?? []).map(name => 'wasi_ext.' + name)])
+    // A program may ask for what the pinned Chronolog has; anything else would fail when it starts
+    validateWasiAbi(bytes, extensionImports(bytes).filter(runtimeProvides))
   }
 }
 
