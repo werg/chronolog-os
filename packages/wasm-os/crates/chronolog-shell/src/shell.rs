@@ -916,7 +916,7 @@ impl Shell {
             take_unsupported();
             let rc = match cmd {
                 "find" => Some(self.find(args, &[], &mut out, &mut err)),
-                "git" if !git_goes_out(args) => Some(git::run(args, &self.cwd, &self.env, stdin, &mut out, &mut err)),
+                "git" if !git_goes_out(args) && !git_runs_commands(args) => Some(git::run(args, &self.cwd, &self.env, stdin, &mut out, &mut err)),
                 _ => coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, &mut out, &mut err),
             };
             if let Some(rc) = rc.filter(|_| !take_unsupported()) {
@@ -1195,7 +1195,10 @@ impl Shell {
                     return finished(cmd, res, stdout, stderr);
                 }
             }
-            return git::run(args, &self.cwd, &self.env, &Input::Given(stdin), stdout, stderr);
+            // `git bisect run` runs its command in this shell
+            let (cwd, env) = (self.cwd.clone(), self.env.clone());
+            let mut exec = |command: &[String], out: &mut Vec<u8>, err: &mut Vec<u8>| self.dispatch(&command[0], &command[1..], &[], out, err);
+            return git::run_with(args, &cwd, &env, &Input::Given(stdin), stdout, stderr, Some(&mut exec));
         }
 
         // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
@@ -1533,6 +1536,10 @@ impl Shell {
 }
 
 /// Whether git talks to another host here, which `chronolog-tools` does.
+fn git_runs_commands(args: &[String]) -> bool {
+    args.windows(2).any(|w| w[0] == "bisect" && w[1] == "run")
+}
+
 fn git_goes_out(args: &[String]) -> bool {
     args.first().is_some_and(|sub| matches!(sub.as_str(), "clone" | "fetch" | "push" | "ls-remote"))
         && args.iter().skip(1).any(|a| a.starts_with("https://") || a.starts_with("http://"))
