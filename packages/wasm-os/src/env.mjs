@@ -11,6 +11,7 @@ import { casRef, decodePackageNode, parseCasRef, putBlobDag, putPackageDag, putT
 import { pythonPackages, putPythonLibrary, putWheelFiles } from './python-libs.mjs'
 import { assertMount } from './converge.mjs'
 import { applyEnv as applyLock } from './converge.mjs'
+import { ASKED, joinRequiredBy } from './package-needs.mjs'
 import { nixSpecAttr } from './nix-catalogue.mjs'
 export { diffEnv, mergeLocks } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
@@ -29,6 +30,7 @@ import { putWasiToolPackage } from './registry.mjs'
  * @property {string} format `chronolog-env/v1`
  * @property {string} [runtime] `wasm-os`
  * @property {Readonly<Record<string, string>>} [packages] mount -> spec (see `lockEnv`)
+ * @property {Readonly<Record<string, readonly string[]>>} [requiredBy] why a package is listed, where not only because somebody asked for it: `env add` writes it, so that `env remove` takes along what came only with a package (package-needs.mjs)
  * @property {readonly string[]} [presets] keys of `ENV_PRESETS`
  * @property {{ npm?: Record<string, string>, pypi?: Record<string, string> }} [libraries] name -> version
  * @property {Parameters<typeof import('./channels.mjs').channelResolver>[0]['declarations']} [channels]
@@ -63,6 +65,7 @@ import { putWasiToolPackage } from './registry.mjs'
  * @property {string} [exceptions] the exceptions profile the OS must be created with to run it
  * @property {string[]} [imports] what its program needs of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
  * @property {string} [catalogue] the catalogue root that holds it (nix-catalogue.mjs)
+ * @property {string[]} [requiredBy] the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)
  */
 /**
  * A `chronolog.lock.json`, as `lockEnv` writes it.
@@ -511,10 +514,28 @@ export async function lockEnv(manifest, {
   const graph = npm.length > 0
     ? await (await import('./imports.mjs')).resolveNpmGraph(cas, npm, fetchFn)
     : new Map()
-  const explicit = new Set(npm.map(item => item.name))
+  /** The mounts of each npm package. @type {Map<string, string[]>} */
+  const npmMounts = new Map()
+  for (const [mount, spec] of Object.entries(specs)) {
+    if (!spec.startsWith('npm:')) continue
+    const name = spec.slice(4, spec.lastIndexOf('@'))
+    npmMounts.set(name, [...npmMounts.get(name) ?? [], mount])
+  }
+  /** Why each package is there, by mount. @type {Map<string, Set<string>>} */
+  const why = new Map(Object.entries(manifest.requiredBy ?? {}).map(([mount, by]) => [mount, new Set(by)]))
   for (const [name, item] of graph) {
-    if (explicit.has(name)) continue
-    specs[libraryMount(name)] = 'npm:' + name + '@' + item.version
+    if (npmMounts.has(name)) continue
+    const mount = libraryMount(name)
+    specs[mount] = 'npm:' + name + '@' + item.version
+    npmMounts.set(name, [mount])
+    why.set(mount, new Set())
+  }
+  for (const [name, item] of graph) {
+    for (const need of Object.keys(item.dependencies ?? {})) for (const mount of npmMounts.get(need) ?? []) {
+      const by = why.get(mount) ?? new Set([ASKED])
+      for (const user of npmMounts.get(name) ?? []) if (user !== mount) by.add(user)
+      why.set(mount, by)
+    }
   }
   /** @type {Record<string, string>} */
   const modules = Object.create(null)
@@ -622,6 +643,10 @@ export async function lockEnv(manifest, {
       lockedPackages[mount] = item
       if (asked.has(key)) provider.set(mount, key)
     }
+  }
+  for (const [mount, by] of why) {
+    const requiredBy = joinRequiredBy([...by], [...by])
+    if (requiredBy?.length && Object.hasOwn(lockedPackages, mount)) lockedPackages[mount] = { ...lockedPackages[mount], requiredBy }
   }
   // Egress is the requesting owner's per-origin decision (`http.mjs`), not an environment allowlist.
   if (manifest.egress !== undefined || manifest.policy?.egress !== undefined) throw new Error('ENV_EGRESS_REMOVED')
