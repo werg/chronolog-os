@@ -140,6 +140,10 @@ test('a refused checkpoint or event and a trapped frame leave a recoverable inst
   const saved = a.capture.save({ note: 'first' })
   a.capture.frame(script[1])
   const before = await a.capture.stateDigest()
+  const foreign = saved.slice()
+  const at = new TextDecoder().decode(foreign.subarray(0, 512)).indexOf('"build":"') + 9
+  foreign[at] = foreign[at] === 48 ? 49 : 48
+  assert.throws(() => a.capture.restore(foreign), /different build/, 'a checkpoint from another build is refused')
   assert.throws(() => a.capture.restore(saved.subarray(0, saved.length - 1)), /truncated checkpoint|trailing/)
   assert.throws(() => a.capture.frame([{ type: 'touchstart' }]), /unsupported input event/)
   assert.equal(a.capture.frameNumber, 2)

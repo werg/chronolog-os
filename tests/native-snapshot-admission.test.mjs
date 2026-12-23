@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nativeSnapshotFixture as fixture } from './native-snapshot-fixture.mjs'
 import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
+import { admitAutomaticSnapshot } from '../experiments/linux-wasm/kernel-auto-state.mjs'
 import { admitAutomaticMachineSnapshot } from '../experiments/linux-reentry/kernel-snapshot-admission.mjs'
 
 const PAGE = 65_536
@@ -33,4 +34,12 @@ test('an inconsistent or over-limit snapshot is refused and the predecessor stay
   const { format, binding } = parseUserProbe(text)
   assert.throws(() => admitAutomaticMachineSnapshot(text, { ...config, format, binding, limits: { maximumImageBytes: PAGE } }), /memory-capacity/u)
   assert.equal(createAutomaticUserMachine(config, text).snapshot(), text)
+})
+
+test('a forged or foreign Linux-wasm snapshot is refused', () => {
+  const context = { format: 'f', binding: 'here', programs: { kernel: { hash: 'k' }, user: { hash: 'u' } } }
+  const foreign = stringifyUserProbe({ format: 'f', binding: 'elsewhere', programs: { kernel: 'k', user: 'u' },
+    memories: [], host: {}, machineStats: {}, main: {}, tasks: [] })
+  assert.throws(() => admitAutomaticSnapshot(foreign, context), /SNAPSHOT_BINDING/u)
+  assert.throws(() => admitAutomaticSnapshot(foreign, context, '0'.repeat(64)), /SNAPSHOT_DIGEST/u)
 })

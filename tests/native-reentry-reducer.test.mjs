@@ -8,6 +8,7 @@ import { createLog, createLogIdentity, LogApplicationSession, LogService } from 
 import { createTransactionalEffectSink, effectPayloadDigest } from '@chronolog/peer-session/effects'
 import { bindReentryReceipts, installReentry, planReentry } from '../experiments/linux-reentry/kernel-reentry-adapter.mjs'
 import { createAutomaticUserMachine, parseUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
+import receipts from '../experiments/linux-reentry/kernel-reentry-receipt.mjs'
 import { putNativeCheckpoint } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
 import { proveSignedReentry } from '../experiments/linux-reentry/kernel-reentry-proof.mjs'
 import { nativeSnapshotFixture } from './native-snapshot-fixture.mjs'
@@ -188,4 +189,14 @@ test('a checkpoint reader rebuilds only the requested prefix and its receipt sta
     assert.match(present((await release.finalized()).rejectionCode), /effect_intention_missing/)
     assert.deepEqual(await releasesOf(sibling), [])
   } finally { await Promise.all([app.close(), peer?.close(), sibling?.close()]) }
+})
+
+test('a receipt that names another output or another step is not released', () => {
+  const config = { logId: 'log', topic: 'vm', definition: 'program', maxTransitions: 3 }
+  const state = { definition: 'program', sequence: 3, stateRef: 'post', predecessor: 'prior' }
+  const read = changed => receipts.query(null, { query: 'intention', arguments: { effectId: 'r' } }, { config, logId: 'log',
+    topic: () => ({ ...state, status: 'runnable', completion: { id: 'r', topic: 'vm', payload: { ...state, logId: 'log', ...changed } } }) })
+  assert.ok(read({}))
+  assert.equal(read({ stateRef: 'another output' }), null)
+  assert.equal(read({ sequence: 2 }), null)
 })

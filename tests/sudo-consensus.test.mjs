@@ -9,9 +9,9 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
-import { bindOsServices, claimOsAccount, createOs, prepareOsServiceBindings, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, claimOsAccount, createOs, prepareOsServiceBindings, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { openGuestWrites, quickSettlement } from './helpers.mjs'
@@ -314,4 +314,21 @@ test('a denied or expired request never runs as root, and shell votes are signed
   const live = await ask('whoami')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs } })).status, 'expired')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
+})
+
+test('upgradeOsServices binds an earlier sudo program again and keeps its requests', async t => {
+  const { admin } = await openRoom(t)
+  const bound = () => /** @type {any} */ (admin.session.authority?.latest().registers.bindings.get('sudo'))
+  const { domain, module: current, exportName, imports, builtins, config } = bound()
+  const read = file => readFileSync(resolve(src, file), 'utf8')
+  const { ref: earlier } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
+    files: { 'index.mjs': read('os-services-topic.mjs') + '\n// earlier\n', 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
+  assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module: earlier, exportName, imports, builtins, config })).ok, true)
+  await admin.sync()
+  assert.equal(await settle(admin, [update('sudo', 'request', { argv: ['kept'], cwd: '/mnt', quorum: 1 })]), 'accepted')
+  assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
+  assert.notEqual(bound().module, earlier)
+  assert.equal(bound().module, current)
+  assert.deepEqual((await admin.query('sudo', { query: 'recent', arguments: {} })).map(r => r.argv[0]), ['kept'])
 })

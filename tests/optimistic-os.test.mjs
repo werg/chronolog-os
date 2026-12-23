@@ -99,3 +99,27 @@ test('runOnOs submits a read-only command that turned out to write under its sim
   assert.equal(calls[1][1].authorTimeMs, calls[0][1].authorTimeMs, 'the submit reuses the simulated run')
   assert.deepEqual(calls[1][1].updates, calls[0][1].updates)
 })
+
+test('native command receipts use the binding scope while retries keep the local ID', async () => {
+  let reply = 'bound.run1'
+  const app = {
+    sync() {}, async caughtUp() {},
+    scopeOperationId: id => 'bound.' + id,
+    async submit(/** @type {{ operationId?: any }} */ { operationId }) {
+      assert.equal(operationId, 'run1')
+      return { operationId: 'bound.run1', materialized: async () => ({ outcome: 'accepted' }) }
+    },
+    async query(topic, input) {
+      assert.equal(input.operationId, 'bound.run1')
+      return { operationId: reply, result: { stdout: 'ok' } }
+    },
+  }
+  const run = () => runOnOs(/** @type {any} a partial fake */ (app), { name: 'dev', cmd: 'echo ok', ephemeral: 'never', operationId: 'run1' })
+  const first = await run()
+  assert.ok(first.result)
+  assert.equal(first.operationId, 'run1')
+  assert.equal(first.result.stdout, 'ok')
+  reply = 'other.run1'
+  await assert.rejects(run(), { code: 'OS_RECEIPT_MISMATCH', operationId: 'run1', phase: 'output' },
+    'never attribute another binding’s output to a local command')
+})
