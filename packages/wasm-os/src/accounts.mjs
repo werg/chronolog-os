@@ -9,6 +9,14 @@
 /** @typedef {{ can?: ReducerContext['can'], config?: Partial<Pick<OsConfig, 'owners' | 'anonymousNames' | 'accounts'>> }} AccountContext */
 /** @typedef {{ accounts: OsAccounts, nextUid: number }} AccountState */
 
+// The fuel a run may use when neither the page's configuration nor the OS's policy names a number.
+// Every device in the page runs what another ran, unless it takes the result on trust, so a visitor
+// gets less than a member: enough for the largest single tool (`nix` evaluating firefox, 60 G). A
+// member gets ten times what `./configure && make` of GNU hello takes (84 G).
+export const MEMBER_MAX_FUEL = 1_000_000_000_000
+export const GUEST_MAX_FUEL = 100_000_000_000
+/** Where a program looks for commands: the packages, and `/bin`, which lists the same commands as files. */
+export const OS_PATH = '/pkg:/bin'
 export const FIRST_UID = 1001
 export const RESULTS_KEPT = 32
 

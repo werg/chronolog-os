@@ -4,7 +4,8 @@
 // caller's account environment, and stages the spawn; `<procs> applyFrom os/<name>` applies it in
 // the same fact. From then on the process is an ordinary proc-tree process: keystrokes are stdin
 // deliveries, the terminal size is `resize`, and it may be forked while it waits.
-// No static imports: a terminal page loads `foregroundArgv` alone.
+// One small static import: a terminal page loads `foregroundArgv` alone.
+import { OS_PATH } from './accounts.mjs'
 const kernel = () => import('@chronolog/peer-session/kernel')
 
 // A tree address is stable across retries and independent of window ownership.
@@ -267,7 +268,7 @@ export const PYTHON_USER_BASE = '/mnt/shared/.venv'
  */
 export function pythonEnv() {
   return {
-    PYTHONHOME: '/pkg/python3', PYTHONPATH: '/pkg/python3/lib/python3.13', PYTHONUSERBASE: PYTHON_USER_BASE,
+    PATH: OS_PATH, PYTHONHOME: '/pkg/python3', PYTHONPATH: '/pkg/python3/lib/python3.13', PYTHONUSERBASE: PYTHON_USER_BASE,
     PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHON_BASIC_REPL: '1', IPYTHONDIR: '/tmp/ipython',
     PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1', PYTEST_ADDOPTS: '-p no:faulthandler -p no:cacheprovider --capture=sys',
   }

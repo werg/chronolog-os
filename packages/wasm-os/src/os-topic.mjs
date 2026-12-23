@@ -21,8 +21,8 @@
 //! `spawn` that `<procs> applyFrom os/<name>` applies in the same fact. Keystrokes, resizes and
 //! signals then go to the process like any proc-tree process; it may be forked while it waits.
 //!
-//! A run's fuel is the OS's ceiling (`config.maxFuel`, or the policy's) unless the run asks for
-//! less, and its memory the descriptor's. Within them each program has its package's own limits
+//! A run's fuel is the OS's ceiling (the policy's, or `config.maxFuel`; without either 1,000 G for a
+//! member and 100 G for a visitor) unless the run asks for less, and its memory the descriptor's. Within them each program has its package's own limits
 //! (`tool.limits`, pinned by the package ref), wherever it starts: the C/C++ toolchain's 256 MiB
 //! and 20 G fuel apply to `cc` run by the shell, by make or by pip alike.
 //!
@@ -68,9 +68,12 @@ import {
   runsKept,
   SYSTEM_NAMES,
   writesOf,
+  GUEST_MAX_FUEL,
   identityKind,
   isAdmin,
   mayWrite,
+  MEMBER_MAX_FUEL,
+  OS_PATH,
   resolveAccountForRun,
   signerPrincipal as resolveSignerPrincipal,
   sudoExecution,
@@ -107,8 +110,6 @@ export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
-// The OS's caps (os-browser.mjs): a run may use this much fuel unless the OS's settings say less.
-const DEFAULT_MAX_FUEL = 100_000_000_000
 /**
  * The fuel of one slice of a job (its quantum): a job compiled with `polls: 'io+fuel'` stops after
  * it, so a program that never waits returns to the terminal between slices and Ctrl-C ends it at
@@ -243,7 +244,7 @@ function commandOf(input) {
 }
 
 /** @param {unknown} policy @returns {policy is OsPolicy} */
-function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
+function validPolicy(policy, limit = MEMBER_MAX_FUEL) {
   if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'env'].includes(k))) return false
   const { maxFuel, writes, env } = policy
   if (maxFuel !== undefined && (typeof maxFuel !== 'number' || !Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
@@ -369,7 +370,7 @@ function commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo
         ...sanitizeCallerEnv(command.env),
         ...state.policy?.env,
         PWD: cwd,
-        PATH: '/pkg',
+        PATH: OS_PATH,
         ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
       }
     : {
@@ -382,7 +383,7 @@ function commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo
         CHRONOLOG_PRINCIPAL: principal,
         CHRONOLOG_IDENTITY: identityKind(tx),
         PWD: cwd,
-        PATH: '/pkg',
+        PATH: OS_PATH,
         ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
       }
   delete env.CHRONOLOG_ACCOUNTS
@@ -397,9 +398,13 @@ function packageRefs(state) {
   return pkgRefs
 }
 
-/** @param {OsState} state @param {RunContext} ctx */
-function fuelCeiling(state, ctx) {
-  return state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
+/**
+ * The most fuel this run may use: the policy's number, else the binding's, else by who signed the
+ * write. All of it is in the log, so every device that runs it applies the same one.
+ * @param {OsState} state @param {RunContext} ctx @param {RunTx} tx
+ */
+function fuelCeiling(state, ctx, tx) {
+  return state.policy?.maxFuel ?? ctx.config?.maxFuel ?? (identityKind(tx) === 'member' ? MEMBER_MAX_FUEL : GUEST_MAX_FUEL)
 }
 
 /**
@@ -486,7 +491,7 @@ function execCommand(state, input, tx, ctx) {
   // A job runs in slices until it waits or exits. Each input gets the whole budget (per-transition):
   // past it the input is refused and the process stays at its last checkpoint. Between slices it
   // is yielded, the device's scheduler steps it, and a signal (Ctrl-C) lands at the boundary.
-  const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx)
+  const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx, tx)
   const spawn = {
     pid: input.pid, descriptorRef: job.descriptor, lifecycle: 'resident', entry: '_start', wasi: true,
     argv, env, cwd, tty: { cols: tty.cols, rows: tty.rows },
@@ -550,7 +555,7 @@ function runCommand(state, input, tx, ctx) {
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
-  const ceiling = fuelCeiling(state, ctx)
+  const ceiling = fuelCeiling(state, ctx, tx)
   const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const answer = derive({

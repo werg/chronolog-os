@@ -18,7 +18,7 @@ import {
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
-import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
+import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 
@@ -126,12 +126,12 @@ export function osSettlement(info, overrides = {}) {
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
-// The OS's caps: what its largest program may use (CPython's 512 MiB, the fuel `nix` takes for the
-// largest packages of nixpkgs: firefox, 60 billion). Each program runs within its package's own
-// limits (`tool.limits`): the shell and the image's tools in 64 MiB, the compiler in 256 MiB. A run's fuel is the cap unless the run or the OS's policy asks
-// for less; a program's package may give it less (Chronolog's docs/WASI_PROCESSES.md, "Program limits").
+// The OS's caps: what its largest program may use (CPython's 512 MiB) and what a member's run may
+// (os-topic.mjs gives a visitor less). Each program runs within its package's own limits
+// (`tool.limits`): the shell and the image's tools in 64 MiB, the compiler in 256 MiB. A run's fuel is
+// the cap unless the run or the OS's policy asks for less; a program's package may give it less
+// (Chronolog's docs/WASI_PROCESSES.md, "Program limits").
 const DEFAULT_MAX_MEMORY = 1024 * 1024 * 1024
-const DEFAULT_MAX_FUEL = 100_000_000_000
 // The shell's own memory. It has no fuel budget of its own: every command it starts runs within it.
 // With it every OS run has a limited program, which Chronolog proves once its process proofs
 // commit packages' limits (upstream DX20).
@@ -167,7 +167,7 @@ export function osTopicConfig(descriptor, {
   owners = null,
   claimedAccounts = false,
   anonymousNames = 'generated',
-  maxFuel = DEFAULT_MAX_FUEL,
+  maxFuel,
   sudoTopic = null,
   jobs = {},
   procs = 'procs',
@@ -180,7 +180,7 @@ export function osTopicConfig(descriptor, {
     derive: { descriptors: [descriptor] },
     // How many runs' records the topic keeps (os-topic.mjs)
     results: RESULTS_KEPT,
-    ...(maxFuel !== DEFAULT_MAX_FUEL ? { maxFuel } : {}),
+    ...(maxFuel !== undefined ? { maxFuel } : {}),
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
@@ -240,7 +240,7 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
  * @returns {Promise<InstalledOsHost>}
  */
 export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell = null,
-  packages = null, image = null, exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
+  packages = null, image = null, exceptions, maxFuel = MEMBER_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
   if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
     throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
