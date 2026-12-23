@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { classifyEffectCommand, describeJobEffects, effectsForJob } from '../packages/wasm-os/src/effect-jobs.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
@@ -169,4 +170,68 @@ test('a command that reached the log late is written again, and exec still answe
   const proc = present(await execOnOs(late, { name: 'dev', argv: ['curl', 'https://api.example.test/late'], pid: 'curl-late', tty: { cols: 80, rows: 24 } }))
   assert.equal(proc.status, 'waiting')
   assert.equal(proc.httpRequest?.url, 'https://api.example.test/late')
+})
+
+/** A registry tarball holding one file, `package/<name>`: a ustar header, the data, two empty blocks. */
+function packageTarball(/** @type {string} */ name, /** @type {string} */ text) {
+  const data = Buffer.from(text)
+  const header = Buffer.alloc(512)
+  header.write(`package/${name}`, 0)
+  header.write('0000644\0', 100)
+  header.write('0000000\0', 108)
+  header.write('0000000\0', 116)
+  header.write(data.length.toString(8).padStart(11, '0') + '\0', 124)
+  header.write('00000000000\0', 136)
+  header.write('        0', 148)
+  header.write('ustar\x0000', 257)
+  header.write(header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0') + '\0 ', 148)
+  const body = Buffer.alloc(Math.ceil(data.length / 512) * 512)
+  data.copy(body)
+  return gzipSync(Buffer.concat([header, body, Buffer.alloc(1024)]))
+}
+
+test('npm install resolves a version range and latest through requests the OS accepts', { timeout: 120_000 }, async t => {
+  const manifest = JSON.parse(readFileSync(CONT_JSON, 'utf8'))
+  const g = await openJobOs(t, async cas => ({
+    npm: { descriptor: await putJobProgram(cas, { ...manifest, bytes: new Uint8Array(readFileSync(CONT_WASM)) }), argv: ['npm'], effects: ['http', 'compute'] },
+  }))
+  const tarball = packageTarball('index.js', 'module.exports = 1\n')
+  const registry = 'https://registry.npmjs.org'
+  const version = (/** @type {string} */ name, latest = '2.3.4') => ({ name, version: latest, dist: { tarball: `${registry}/${name}/-/${name}-${latest}.tgz` } })
+  const started = present(await execOnOs(g.app, {
+    name: 'dev', argv: ['npm', 'install', 'ranged@^2.1', 'current@^2.1', 'newest', 'large@^1', 'huge@^1'], cwd: '/mnt', pid: 'npm-range', tty: { cols: 80, rows: 24 },
+  }))
+  assert.equal(started.status, 'waiting', JSON.stringify(started))
+  /** @type {string[]} */
+  const fetched = []
+  const gateway = createEgressGateway(g.app, {
+    owner: present(started.owner),
+    approve: async () => /** @type {const} */ ('once'),
+    fetchFn: async url => {
+      fetched.push(String(url).replace(registry, ''))
+      if (String(url).endsWith('/large/last-week')) return new Response(JSON.stringify({ package: 'large', downloads: { '1.3.9': 5, '1.10.0': 1, '1.4.0': 7, '3.0.0': 9 } }), { status: 200 })
+      if (String(url).endsWith('/last-week') || String(url).endsWith('/large/1.10.0')) return new Response('{}', { status: 404 })
+      if (String(url).endsWith('.tgz')) return new Response(tarball, { status: 200 })
+      if (/\/(?:large|huge)$/u.test(String(url))) return new Response(new Uint8Array(8 * 1024 * 1024 + 1), { status: 200 })
+      const name = String(url).slice(registry.length + 1).split('/')[0] ?? ''
+      const old = ['ranged', 'large', 'huge'].includes(name)
+      const body = String(url).endsWith('/latest') ? version(name, old ? '3.0.0' : '2.3.4') : String(url).endsWith('/1.4.0') ? version(name, '1.4.0') : { versions: { '2.3.4': version(name), '3.0.0': version(name, '3.0.0') } }
+      return new Response(JSON.stringify(body), { status: 200 })
+    },
+  })
+  let done = started
+  for (let turn = 0; turn < 24 && done.status !== 'exited'; turn++) {
+    await gateway.tick()
+    await gateway.idle()
+    await g.app.sync()
+    done = await g.app.query('procs', { query: 'get', arguments: { pid: 'npm-range' } })
+  }
+  // `latest` is asked for first: only a range it is not in needs the listing of every version, and
+  // only one larger than a response npm's download counts, whose newest version may be gone (1.10.0)
+  const counts = 'https://api.npmjs.org/versions'
+  assert.deepEqual(fetched, ['/ranged/latest', '/ranged', '/ranged/-/ranged-2.3.4.tgz', '/current/latest', '/current/-/current-2.3.4.tgz',
+    '/newest/latest', '/newest/-/newest-2.3.4.tgz', '/large/latest', '/large', `${counts}/large/last-week`, '/large/1.10.0', '/large/1.4.0', '/large/-/large-1.4.0.tgz',
+    '/huge/latest', '/huge', `${counts}/huge/last-week`])
+  assert.equal(done.exitCode, 1)
+  assert.match(`${done.stdout}${done.stderr}`, /NPM_LISTING_TOO_LARGE: huge has too many versions .*Name one version/u)
 })
