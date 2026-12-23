@@ -1,10 +1,10 @@
 {
  "format": "chronolog-os-image-files/v1",
  "archive": {
-  "name": "os-image-0e3fc65e08ac.tar.zst",
-  "url": "https://github.com/werg/chronolog-os/releases/download/os-image-0e3fc65e08ac/os-image-0e3fc65e08ac.tar.zst",
-  "sha256": "0e3fc65e08ace434463d2eb5f9a7862adae4d51c072a6881cd461534cdf6372a",
-  "bytes": 109127264
+  "name": "os-image-22ebd5a04141.tar.zst",
+  "url": "https://github.com/werg/chronolog-os/releases/download/os-image-22ebd5a04141/os-image-22ebd5a04141.tar.zst",
+  "sha256": "22ebd5a04141f3c1d97a64c7efdaabb2d742da26cf92b459a1cfc7a6f1fce22c",
+  "bytes": 109144968
  },
  "files": {
   "artifacts/basez/autoport.json": "1428b39a5973d186182bf94cd746a322e44bdbd5db187fbf483846448630a4da",
@@ -5036,7 +5036,7 @@
   "artifacts/sqlite/bin/sqlite3": "b18a70a1fe2361f925bae087fe8097c964572512dd23ab8da7e0ca716dac4eb9",
   "artifacts/tool-builds/2604cb2a9764c85285cad03777dc6e2630862ad38fb4b066da9891ee4fdf241d.wasm": "9cb3ef080316d566557da819451016ac848eebf813e32463642157d23a1e3cd8",
   "artifacts/tool-builds/3fa0658d41cd2d28aea78db50e48943705f058793cd8da2c062e3627b224abe9.wasm": "424b851e570e16ddf5b732a3ea824bf8b3f7be538e2b5592d7995bfa6939f047",
-  "artifacts/tool-builds/52d93dde17a5ae3dc46e9577ed157889742c9de264974437abf6c145281c2797.wasm": "0476e27f27c1caea14caf3b10c6afda7abf83b9823fa316295c29fd72d60f86f",
+  "artifacts/tool-builds/5af32f10902d3f44cea76789a9728eed49f83acd13fa036dfb9ac29841190dde.wasm": "004ded213c6742813c76e6397ece1ab9c9209e8f6a66cc58f7600ae0d07f945f",
   "artifacts/tool-builds/6fea3b065e40c08079b827fbc21a9201947f26204264622d0957dc5d309668be.wasm": "0c118d4c337277bf807cda652885a0149a38f41a8f4ae936221e7f247ef02598",
   "artifacts/tool-builds/782450d5d8861e084ab8cf712880dfd9faceef281083516a822f505e3bb5071c.wasm": "4bca538f203d6fe1698231d7b277e0be663ea3dbe033ea8f2dfa6c8ac867fcb7",
   "artifacts/tool-builds/cfb9ce85a02d4aebe423a7aae4809f7af242dbac950dcbe86fb7d8b75d1876c2.wasm": "951f3a090b282c3395f7002afd9292e491bb9395202a9743b20fcee39d1809f7",

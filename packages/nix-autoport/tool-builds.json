@@ -26,6 +26,14 @@
    "bytes": 3237465,
    "root": "f1885c783816ebeee589b17afca854fc025162c83802a53fcfc4608b248ad8d3"
   },
+  "2204fc6fbb0b01d43be6ad0500ebd77d087ecc741e86c298d90f2d4cd17d5373": {
+   "tool": "js",
+   "sourceHash": "6ec282d0c2d93e78b3f10bee1a15032a155a20f1058ea3d44ab101dbd0948037",
+   "maxMemoryBytes": 268435456,
+   "lowering": "static",
+   "bytes": 2093649,
+   "root": "5af32f10902d3f44cea76789a9728eed49f83acd13fa036dfb9ac29841190dde"
+  },
   "29f9827d26e92478f57fcc4cc12245c8d0d937e8bd8c448729252e1aff86d89f": {
    "tool": "fd",
    "sourceHash": "436ee42152ca0441154f5f624fc796c4c8e74118df607905ad32c5f7eeafd803",
@@ -41,14 +49,6 @@
    "lowering": "static",
    "bytes": 785657,
    "root": "2604cb2a9764c85285cad03777dc6e2630862ad38fb4b066da9891ee4fdf241d"
-  },
-  "386201a040ab2de9925dd333810558965146637df6f64bdcc937617d48a81cea": {
-   "tool": "js",
-   "sourceHash": "345b748102b8e658f94044f13fe9c1563da4e0a4d3e36f1eb02cd2491ae2f7d8",
-   "maxMemoryBytes": 268435456,
-   "lowering": "static",
-   "bytes": 1966386,
-   "root": "52d93dde17a5ae3dc46e9577ed157889742c9de264974437abf6c145281c2797"
   },
   "69989db55573d61318b098b8300fe833be9bd248063e9ec806422a1ff9aec783": {
    "tool": "wasm-tools",
@@ -82,14 +82,6 @@
    "bytes": 3237465,
    "root": "f1885c783816ebeee589b17afca854fc025162c83802a53fcfc4608b248ad8d3"
   },
-  "a85764668b152be6942f584a28d0f1e0abdfd8e07c1b97e23bd053fb58b313ae": {
-   "tool": "js",
-   "sourceHash": "345b748102b8e658f94044f13fe9c1563da4e0a4d3e36f1eb02cd2491ae2f7d8",
-   "maxMemoryBytes": 268435456,
-   "lowering": "none",
-   "bytes": 1966386,
-   "root": "52d93dde17a5ae3dc46e9577ed157889742c9de264974437abf6c145281c2797"
-  },
   "ab1552b5a07363e6c28ac8a935af9cf9efc62fd24455274bed49849a39698417": {
    "tool": "rg",
    "sourceHash": "46a1b0466619ce1cdd3bf8f63e5e58de0d95fa9f347ddb1b2e10204606c56994",
@@ -113,6 +105,14 @@
    "lowering": "none",
    "bytes": 908262,
    "root": "3fa0658d41cd2d28aea78db50e48943705f058793cd8da2c062e3627b224abe9"
+  },
+  "f0b788dedb9e0706673e811257e25151c0ab6dc7933a2c799c7d4c0226fc9b26": {
+   "tool": "js",
+   "sourceHash": "6ec282d0c2d93e78b3f10bee1a15032a155a20f1058ea3d44ab101dbd0948037",
+   "maxMemoryBytes": 268435456,
+   "lowering": "none",
+   "bytes": 2093649,
+   "root": "5af32f10902d3f44cea76789a9728eed49f83acd13fa036dfb9ac29841190dde"
   }
  }
 }

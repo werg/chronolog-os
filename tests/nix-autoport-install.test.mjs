@@ -13,6 +13,7 @@ import { matchRelease, publishConverted, readPackageManifest } from '../packages
 import { ATTESTATION_FORMAT, attestationMessage, verifyRelease } from '../packages/wasm-os/src/release-trust.mjs'
 import { openScratchLog, smokeWasi } from '../packages/wasm-os/src/nix/smoke.mjs'
 import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, requireImageFiles, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { SHELL_COMMANDS } from '../packages/wasm-os/src/os-browser.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
@@ -163,7 +164,9 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
   for (const name of eh) {
     const plain = await runOnOs(app, { name: 'smoke', cmd: `/pkg/${name} --version </dev/null` })
     assert.ok(plain.result)
-    assert.equal(plain.result.exitCode, 127, `${name} needs the wasm-eh-v1 profile and is absent without it`)
+    // Of a name the shell has too, its own command answers
+    if (SHELL_COMMANDS.includes(name)) assert.doesNotMatch(plain.result.stdout, /GNU/u, `${name} is the shell's own without the wasm-eh-v1 profile`)
+    else assert.equal(plain.result.exitCode, 127, `${name} needs the wasm-eh-v1 profile and is absent without it`)
   }
   await createOs(app, { name: 'smoke-eh', exceptions: 'wasm-eh-v1' })
   for (const name of eh) {

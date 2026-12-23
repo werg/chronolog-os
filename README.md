@@ -114,7 +114,7 @@ You need Node 24, npm and Git. WASI builds need Nix with flakes; Linux images ne
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.mjs   # the OS image's files, about 150 MB, kept in ~/.cache
+node scripts/fetch-os-image.mjs   # the OS image's files, about 110 MB, kept in ~/.cache
 npm test                          # same as npm run verify
 npm run test:rust                 # for Rust changes
 ```
