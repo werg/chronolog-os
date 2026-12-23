@@ -13,6 +13,10 @@ let
     url = "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz";
     sha256 = "28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd";
   };
+  zlib = pkgs.fetchurl {
+    url = "https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz";
+    sha256 = "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c";
+  };
   pins = builtins.fromJSON (builtins.readFile ./crates/chronolog-tree-sitter/sources.json);
   fetchGrammar = name: pin:
     let
@@ -42,13 +46,14 @@ in pkgs.stdenvNoCC.mkDerivation {
   dontFixup = true;
   buildPhase = ''
     runHook preBuild
-    mkdir -p "$TMPDIR/zig" packages/wasm-os/target/{tree-sitter,sqlite,quickjs-ng-src}
+    mkdir -p "$TMPDIR/zig" packages/wasm-os/target/{tree-sitter,sqlite,quickjs-ng-src,zlib-src}
     tar -xJf ${zig} -C "$TMPDIR/zig" --strip-components=1
     export ZIG="$TMPDIR/zig/zig"
     export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global"
     export ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
     export SOURCE_DATE_EPOCH=1
-    cp ${quickjs} packages/wasm-os/target/quickjs-ng-src/v0.18.0.tar.gz
+    cp ${quickjs} packages/wasm-os/target/quickjs-ng-src/source.tar.gz
+    cp ${zlib} packages/wasm-os/target/zlib-src/source.tar.gz
     cp ${sqlite} packages/wasm-os/target/sqlite/sqlite-amalgamation-3550000.zip
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList fetchGrammar pins)}
     node scripts/build-quickjs-wasi.mjs
