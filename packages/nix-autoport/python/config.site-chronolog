@@ -15,7 +15,7 @@ for name in \
   initgroups lchown listen lockf lutimes madvise nice pause posix_openpt ptsname recvfrom \
   sched_get_priority_max sched_setaffinity sched_setparam sched_setscheduler sendto setegid seteuid \
   setgid setgroups sethostname setitimer setpgid setpgrp setpriority setregid setresgid setresuid \
-  setreuid setsid setsockopt setuid sigaltstack sigrelse sigwait socket socketpair sync tempnam \
+  setreuid setsid setsockopt setuid shm_open shm_unlink sigaltstack sigrelse sigwait socket socketpair sync tempnam \
   tmpfile umask unlockpt wait3 wait4
 do eval "ac_cv_func_$name=no"; done
 for name in grp libintl netdb net_if syslog sys_sysmacros; do eval "ac_cv_header_${name}_h=no"; done

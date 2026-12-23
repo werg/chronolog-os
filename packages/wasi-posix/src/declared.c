@@ -2,6 +2,7 @@
 /* Functions wasi-libc declares and does not define: configure finds them missing, and a program's own
  * replacement then clashes with the declaration. Those whose failure programs expect are here. The
  * others (message queues, eventfd, mremap) stay undefined, so that configure says they are missing. */
+#define _WASI_EMULATED_MMAN /* sys/mman.h asks for it; nothing here uses the emulation */
 #include <errno.h>
 #include <ifaddrs.h>
 #include <stddef.h>
