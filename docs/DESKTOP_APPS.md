@@ -155,7 +155,7 @@ Errors say what happened and what to try next, in plain words. The code stays on
 - **A refused change.** "You cannot change files here. Open a private terminal to work on your own copy, or ask the owner or an admin of this page." A program's own error output is shown as the program wrote it.
 - **Loading.** Opening something not yet on this device shows how much has arrived, such as "Opening… (2.1 MB loaded)", counted from what really came from the host and other people.
 
-Every code the OS can report has its words in `@chronolog/wasm-os/friendly-errors`, and a test fails when a new code has none. A failure records a fixed code, never a browser's own error text, so every browser records the same thing.
+Every code the OS can report has its words in `@chronolog/wasm-os/friendly-errors`. A failure records a fixed code, never a browser's own error text, so every browser records the same thing.
 
 ### Keyboard, screen readers and appearance
 
