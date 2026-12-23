@@ -1030,10 +1030,9 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
  * @param {string} [options.domain]
  * @param {boolean} [options.attest]
  * @param {((input: { updates: KernelUpdate[], signal?: AbortSignal }) => unknown) | null} [options.simulate]
- * @param {string} [options.drive]
  * @returns {KernelTransport}
  */
-export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
+export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null } = {}) {
   const whole = stepOutputReader(app, { domain })
   const query = async (/** @type {string} */ pid) => whole(/** @type {KernelProc | null | undefined} */ (await app.query(topic, { query: 'get', arguments: { pid } })))
   /** The processes `updates` address or make. @param {KernelUpdate[]} updates */
@@ -1063,15 +1062,10 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
         }
         check(projected)
         // A submit with an explicit id bypasses implicit simulation matching.
-        // Keep the preview identity even when applyFrom changes the update list.
+        // Keep the preview's identity, so that the run it made is not made again.
         if (typeof preview.operationId === 'string') {
           identity = { operationId: preview.operationId }
           if (Number.isSafeInteger(preview.authorTimeMs)) identity.authorTimeMs = submitAuthorTime(app, domain, /** @type {number} */ (preview.authorTimeMs))
-        }
-        const tree = preview.states?.[topic]
-        if (tree?.driveOutput?.commands?.length) {
-          const target = tree.drive ?? drive
-          updates = [...updates, { topic: target, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }]
         }
       }
       if (signal?.aborted) throw interrupted()

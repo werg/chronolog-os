@@ -137,10 +137,6 @@
       "types": "./types/stopped.d.mts",
       "default": "./src/stopped.mjs"
     },
-    "./process-writes": {
-      "types": "./types/process-writes.d.mts",
-      "default": "./src/process-writes.mjs"
-    },
     "./step-refusals": {
       "types": "./types/step-refusals.d.mts",
       "default": "./src/step-refusals.mjs"

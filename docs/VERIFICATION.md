@@ -42,8 +42,15 @@ Every run compares the two command sets, exercises the Python image and checks t
 The `GuardedInteraction` model represents one atomic fact with multiple guest
 input boundaries. Carrying these steps in one reducer call leaves the model's
 visible states unchanged. The real Nano test checks prompt mismatches, bounded
-length, missing drive application, stale input and file changes. It compares
+length, stale input and file changes. It compares
 the complete exited process on trusting and executing replicas.
+
+The files a program writes reach the drive inside the fact that ran it: the
+process tree, the shell or the machine names the drive, and nobody signs that
+part. `MachineFact` folds such a fact as one action that changes every topic or
+none, so its state space is unchanged. `tests/process-writes.test.mjs` checks the real
+fold: each part's files arrive once, and a drive that refuses one leaves the
+process where it was.
 
 The `ProcessTrees` model covers two root addresses, attempted redirection
 and a child fork. `tests/os-hardening.test.mjs` and `tests/os-upgrade.test.mjs` check the root and
