@@ -389,7 +389,7 @@ impl Shell {
 
     /// `read [-r] [-p prompt] [-d delimiter] [-a array] [name...]`
     pub(super) fn read_line(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
-        let (mut raw, mut delimiter, mut array) = (false, b'\n', None);
+        let (mut raw, mut delimiter, mut array, mut from) = (false, b'\n', None, None);
         let mut i = 0;
         while let Some(arg) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
             i += 1;
@@ -409,6 +409,13 @@ impl Shell {
                     'p' => {}
                     'd' => delimiter = value.bytes().next().unwrap_or(0),
                     'a' => array = Some(value),
+                    'u' => match value.parse::<u8>().ok().and_then(|fd| self.reader(fd)) {
+                        Some(file) => from = Some(file),
+                        None => {
+                            let _ = writeln!(stderr, "read: {value}: invalid file descriptor");
+                            return 1;
+                        }
+                    },
                     _ => {
                         let _ = writeln!(stderr, "read: -{flag}: invalid option");
                         return 2;
@@ -422,6 +429,11 @@ impl Shell {
             let _ = writeln!(stderr, "read: expected [-r] [name ...]");
             return 2;
         }
+        // `-u` reads its descriptor's file instead of the input
+        let data = from.as_ref().map(|file| file.rest());
+        let outer = self.input_offset;
+        if data.is_some() { self.input_offset = 0; }
+        let stdin = data.as_deref().unwrap_or(stdin);
         // Characters a backslash quoted separate nothing
         let mut text: Vec<(u8, bool)> = Vec::new();
         let mut ended = false;
@@ -439,6 +451,10 @@ impl Shell {
             } else {
                 text.push((b, false));
             }
+        }
+        if let Some(file) = &from {
+            file.took(self.input_offset);
+            self.input_offset = outer;
         }
         let string = |part: &[(u8, bool)]| String::from_utf8_lossy(&part.iter().map(|(b, _)| *b).collect::<Vec<_>>()).into_owned();
         if names.is_empty() && array.is_none() {

@@ -742,3 +742,15 @@ fn path_finds_the_scripts_of_a_directory() {
 fn type_t_says_what_a_name_is() {
     assert_eq!(run("f() { :; }; type -t f if cd ls; type -t nosuch_x; echo $?", "", 0), "function\nkeyword\nbuiltin\nfile\n1\n");
 }
+
+#[test]
+fn descriptors_from_3_on_stand_for_files() {
+    let dir = TempDir::new("descriptors");
+    let d = dir.0.display();
+    let script = format!("cd {d}; exec 3> f; echo x >&3; echo y 1>&3; exec 3>&-; exec 4< f; read -r a <&4; read -u 4 b; exec 4<&-; echo $a$b; cat f");
+    assert_eq!(run(&script, "", 0), "xy\nx\ny\n");
+    let script = format!("cd {d}; printf '1\\n2\\n3\\n' > n; while read -r a <&3; do read -r b <&3; echo \"$a-$b\"; done 3< n; {{ echo a >&6; echo b >&6; }} 6> h; cat h; exec 5< n; read -r one <&5; cat <&5");
+    assert_eq!(run(&script, "", 0), "1-2\n3-\na\nb\n2\n3\n");
+    let script = format!("cd {d}; echo kept > in; exec 3< in; echo no >&3; echo $?; exec 3<&-; read x <&3; echo $?; cat in; exec 7< missing; echo $?; exec 3> w; {{ echo z; }} >&3; echo after; cat w");
+    assert_eq!(run(&script, "", 0), "1\n1\nkept\n1\nafter\nz\n");
+}
