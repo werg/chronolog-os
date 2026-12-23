@@ -61,6 +61,18 @@
     postPatch = (o.postPatch or "") + ''
       substituteInPlace src/dir.c \
         --replace-fail 'sizeof (*d) - sizeof (d->d_name) + len' 'offsetof (struct dirent, d_name) + len'
+      # make starts a simple line such as `mkdir d` or `echo hi` itself, without the shell. Here such
+      # commands are built into the shell and no program, so every line goes to the shell. Only the
+      # outer call has IFS; the one that splits the shell's own command line must still do that itself.
+      substituteInPlace src/job.c --replace-fail 'if (ifs)' 'if (ifs) goto slow; if (ifs)'
+      # On status 127 make looks for the shell's file to explain it, and /bin/sh is no file here: it
+      # would add "sh: No such file or directory" to the shell's own "command not found".
+      substituteInPlace src/job.c --replace-fail 'exit_code == 127 && c->cmd_name' 'exit_code == 127 && 0'
+    '' + final.lib.optionalString (!hasFork) ''
+      # A command is the directory /pkg/<name> there, which make's own search takes for no program.
+      substituteInPlace src/job.c \
+        --replace-fail 'cmd = (char *)find_in_given_path (argv[0], p, NULL, 0);' 'cmd = argv[0]; (void)p;' \
+        --replace-fail 'posix_spawn (&pid, cmd,' 'posix_spawnp (&pid, cmd,'
     '';
   });
 }
