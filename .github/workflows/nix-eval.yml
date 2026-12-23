@@ -1,0 +1,53 @@
+name: Nix in the sandbox
+
+# Builds the sandbox's nix command from source, packs the pinned nixpkgs and evaluates it in an OS.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'flake.lock'
+      - 'rust-toolchain.toml'
+      - 'packages/nix-eval/**'
+      - 'scripts/build-nix-eval.mjs'
+      - 'scripts/nix-trace-reads.mjs'
+      - 'vendor/chronolog/**'
+      - 'tests/nix-eval.test.mjs'
+      - '.github/workflows/nix-eval.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'flake.lock'
+      - 'rust-toolchain.toml'
+      - 'packages/nix-eval/**'
+      - 'scripts/build-nix-eval.mjs'
+      - 'scripts/nix-trace-reads.mjs'
+      - 'vendor/chronolog/**'
+      - 'tests/nix-eval.test.mjs'
+      - '.github/workflows/nix-eval.yml'
+
+concurrency:
+  group: nix-eval-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  nix-eval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
+      - name: Build nix.wasm and pack nixpkgs
+        run: node scripts/build-nix-eval.mjs
+      - name: Evaluate in an OS
+        run: node scripts/test-strict.mjs --group nix-eval

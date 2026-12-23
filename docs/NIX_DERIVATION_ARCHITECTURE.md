@@ -60,9 +60,57 @@ cargo fetch                         # vendors all [dependencies] from /shared/Ca
 
 ---
 
+## Nix in the sandbox
+
+An OS with the packages of `packages/nix-eval` has a `nix` command. It evaluates expressions, flakes on the drive and nixpkgs, as a metered run like any other, and gives the same derivations as Nix. It downloads and builds nothing.
+
+```sh
+nix eval --expr '1 + 2'
+nix eval nixpkgs#hello.drvPath
+nix-instantiate '<nixpkgs>' -A hello
+nix eval ./project#packages.x86_64-linux.default.drvPath   # a flake on the drive
+nix derivation show nixpkgs#hello
+nix build nixpkgs#hello --plan hello.plan                  # for a builder, see below
+nix shell nixpkgs#jq                                       # how to get the converted package
+```
+
+`node scripts/build-nix-eval.mjs` builds the program and packs the nixpkgs revision `flake.lock` pins; `nixPackages(app.cas)` from `packages/nix-eval/index.mjs` stores both, and `installOsPackage` adds each to an OS. They are not in the OS image or on npm.
+
+**The evaluator** is [brix](https://github.com/j-baker/brix), a Rust implementation of the Nix language and of store paths. It is under LGPL-2.1-or-later, so it is a program of its own, never linked into this repository's MIT code: [licence](../packages/nix-eval/README.md#licence). It recurses deeper than the runtime's limit on calls allows, so on WebAssembly it moves its frames to its own memory when it gets near (`packages/nix-eval/fibers`). That is ordinary metered code of the program; the runtime's limit stays.
+
+**nixpkgs** is mounted at `/pkg/nixpkgs` as an index and some hundred data files instead of 55,000 files. A run starts again whenever it reads a package file its device has not loaded ([loading packages](https://github.com/werg/chronolog/blob/main/docs/WASI_PROCESSES.md#loading-packages-and-drive-files)). So the files that evaluating the usual packages reads are in the package's `lib`, which loads once, as a whole (14 MB); a package that needs others costs a restart for each data file they are in. `packSourceTree` packs any other source tree the same way: mounted at `/pkg/NAME` it is the flake `NAME`, and a flake input whose `narHash` matches is taken from it.
+
+**Answers are kept** in `/mnt/.chronolog/nix/eval`, for everyone on the drive. An entry is named by the evaluator, the source trees, the system and the arguments, and lists what the evaluation asked the drive, with a digest of each answer. It is used only while all of those digests still match. It is as trustworthy as any other file there: someone who can write the drive can write an entry. `--no-eval-cache` evaluates again.
+
+**Limits.** The program has 1 GiB of memory and 100 billion fuel, as much as an OS gives a run by default. Measured in Node on a busy 16-core machine, in a new OS:
+
+| | Fuel | Memory | Time |
+| --- | --- | --- | --- |
+| `nixpkgs#hello` | 4.8 billion | 114 MiB | 3.8 s |
+| the same, kept | | | 0.1 s |
+| `nixpkgs#git` | 10.7 billion | 173 MiB | 4 to 7 s |
+| `nixpkgs#octave` (not among the usual packages) | 34.8 billion | 499 MiB | 26 s |
+| `nixpkgs#firefox` | 60.3 billion | 574 MiB | 45 s |
+| this repository's `autoport.wasi-posix.hello` | 38.4 billion | 438 MiB | 34 s |
+
+It does not import from a derivation (that would need a build in the middle of evaluation), fetch anything during evaluation, or lock a flake. A flake whose nixpkgs is not locked gets this OS's, with a warning; one locked to a revision that is not mounted is refused.
+
+### The plan
+
+`nix build … --plan FILE` (or `-`) writes what a builder needs to realise the derivations, as one JSON file, `chronolog-nix-plan/v1`:
+
+| Field | |
+| --- | --- |
+| `roots` | The derivations asked for, as store paths. |
+| `derivations` | Store path to the text of the `.drv` file, exactly as Nix writes it. Each comes after all it needs, so building in this order works. |
+| `sources` | Every store path the derivations use that no derivation makes. `{ text }` is a file with that text. `{ from, method, hash }` is a copy of a file or directory: `from` is `{ package, path }` below the mounted tree `/pkg/<package>`, or `{ path }` on the drive. With `filtered: true` an expression chose some of its files (`builtins.path`, `cleanSource`); the plan does not list them, and `hash` tells a wrong copy. |
+| `packages` | The mounted source trees: `storePath`, `narHash` and `rev`. |
+
+A derivation with a fixed output (`outputHash`) is a download; the builder may fetch it any way it likes and check the hash. The derivations are those of the chosen system, `x86_64-linux` unless `--system` says otherwise, so their builders are Linux programs. A builder in the sandbox can only run those it has converted ones for.
+
 ## Packages from nixpkgs
 
-Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command, target `wasi`), for `wasm32-wasip1` linked against the POSIX layer in `packages/wasi-posix` (target `wasi-posix`), or as a static `riscv64-linux-musl` executable for a reducer machine (target `rv64`). There is no hand-written recipe per package. Conversion needs Nix, so it runs on a developer machine or in CI. A page cannot run Nix; it installs packages converted in advance, from the [catalogue](#the-catalogue) or a registry log.
+Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command, target `wasi`), for `wasm32-wasip1` linked against the POSIX layer in `packages/wasi-posix` (target `wasi-posix`), or as a static `riscv64-linux-musl` executable for a reducer machine (target `rv64`). There is no hand-written recipe per package. Conversion runs builders, so it needs Nix on a developer machine or in CI. A page [evaluates Nix](#nix-in-the-sandbox) but does not build; it installs packages converted in advance, from the [catalogue](#the-catalogue) or a registry log.
 
 To use a package, see [Set up the environment](AGENTIC_SANDBOX_GUIDE.md#set-up-the-environment). The commands below are for converting.
 

@@ -18,7 +18,7 @@ export const groups = {
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
       'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence', 'native-recipe-identity',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
-      'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'nix-catalogue', 'pypi-resolve', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
+      'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'nix-catalogue', 'nix-source-tree', 'pypi-resolve', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'python-libs', 'python-image', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes', 'conflict-markers', 'temp-dirs', 'caught-up',
@@ -46,6 +46,8 @@ export const groups = {
   'python-build': tests('python-sdist-build'),
   python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration', 'python-pinned-builds'),
   'core-python': tests('core-oci', 'core-python'),
+  // The sandbox's nix and nixpkgs: needs packages/nix-eval/artifacts (scripts/build-nix-eval.mjs).
+  'nix-eval': tests('nix-eval'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
 }
 
