@@ -31,7 +31,7 @@ function runPy(code, input = '') {
 test('default OS image ships directly-compiled WASI coding tools and pytest job without presets', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const pkgs = await preinstalledPackages(cas)
-  for (const name of ['js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools', 'python3', 'jq', 'sqlite3']) {
+  for (const name of ['js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools', 'pkg-build', 'python3', 'jq', 'sqlite3']) {
     assert.match(pkgs[name] ?? '', /^cas:sha256-/u, `default image includes /pkg/${name}`)
   }
   const jobs = await preinstalledJobs(cas)

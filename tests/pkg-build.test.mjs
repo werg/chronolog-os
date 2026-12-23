@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT
+// `pkg build` (packages/wasm-os/src/pkg-build.mjs): what it asks `nix` for, how a build is named, and
+// a build in the OS from its derivation to an installed command. nix and nixpkgs themselves are
+// tested in nix-eval.test.mjs, the reading of derivations in the crate chronolog-pkg-build.
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import test from 'node:test'
+import { createOs } from '../packages/wasm-os/src/os.mjs'
+import { openSandbox } from '../packages/wasm-os/src/sandbox.mjs'
+import { openScratchLog } from '../packages/wasm-os/src/nix/smoke.mjs'
+import { buildPackage, buildSource, createPackageBuilder, installPackageBuild, nixArguments, nixBuildSpec, servePackageBuilds } from '../packages/wasm-os/src/pkg-build.mjs'
+
+const sha256 = (/** @type {Uint8Array | string} */ data) => createHash('sha256').update(data).digest('hex')
+/** @param {string} name @param {string} seed */
+const storePath = (name, seed) => `/nix/store/${seed.repeat(32)}-${name}`
+
+test('a word names an attribute, a directory or a tarball, and nix is asked for its recipe', () => {
+  assert.deepEqual(buildSource('nixpkgs#lua5_4'), { attr: 'lua5_4' })
+  assert.deepEqual(buildSource('./src/../hello', '/mnt/home'), { dir: '/mnt/home/hello' })
+  assert.deepEqual(buildSource('https://example.org/a-1.0.tar.gz#sha256=' + 'a'.repeat(64)), { url: 'https://example.org/a-1.0.tar.gz', sha256: 'a'.repeat(64) })
+  assert.deepEqual(nixArguments({ attr: 'python3Packages.six' }), ['nixpkgs#python3Packages.six'])
+  assert.deepEqual(nixArguments({ dir: '/mnt/p' }, { recipe: true }), ['--file', '/mnt/p/default.nix'])
+  const [flag, expression] = nixArguments({ dir: '/mnt/it is "${x}"' })
+  assert.equal(flag, '--expr')
+  assert.ok(expression.includes('src = /. + "/mnt/it is \\"\\${x}\\""'), expression)
+  assert.ok(nixArguments({ url: 'https://example.org/a-1.0.tar.gz', sha256: 'a'.repeat(64) })[1].includes('name = "a-1.0"'))
+  for (const wrong of [{ attr: 'hello; rm' }, { dir: '/etc' }, { dir: '/mnt/../etc' }, { url: 'http://example.org/a.tar', sha256: 'a'.repeat(64) }, { url: 'https://example.org/a.tar' }]) {
+    assert.throws(() => nixArguments(wrong), { code: 'PKG_BUILD_SOURCE_INVALID' }, JSON.stringify(wrong))
+  }
+})
+
+test('a build is named by its derivation, the image and the packages that took the place of its tools', async () => {
+  const build = { derivation: storePath('x-1.0.drv', '0'), uses: ['cp', 'sed'], image: 'image-1', packages: { sed: 'cas:sha256-a' } }
+  const base = await nixBuildSpec(build)
+  assert.deepEqual(await nixBuildSpec({ ...build, packages: { ...build.packages, figlet: 'cas:sha256-b' } }), base)
+  for (const other of [{ derivation: storePath('x-1.0.drv', '1') }, { image: 'image-2' }, { packages: { sed: 'cas:sha256-c' } }]) {
+    assert.notEqual((await nixBuildSpec({ ...build, ...other })).source, base.source, JSON.stringify(other))
+  }
+})
+
+/** (module (memory (export "memory") 1) (func (export "_start"))) */
+const PROGRAM = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1,
+  7, 0x13, 2, 6, ...Buffer.from('memory'), 2, 0, 6, ...Buffer.from('_start'), 0, 0, 0x0a, 4, 1, 2, 0, 0x0b])
+const ADDRESS = 'https://example.org/show.wasm'
+const CACHED = `https://cache.nixos.org/${'1'.repeat(32)}.narinfo`
+
+/** Answers the program at its address, and says that nixpkgs' cache has none. @param {URL | RequestInfo} url */
+const web = async url => String(url) === CACHED ? new Response('', { status: 404 }) : new Response(PROGRAM)
+
+/** A Nix archive of one file. @param {Uint8Array} file */
+function archive(file) {
+  const strings = ['nix-archive-1', '(', 'type', 'regular', 'contents', file, ')'].map(value => Buffer.from(value))
+  return Buffer.concat(strings.flatMap(value => {
+    const size = Buffer.alloc(8)
+    size.writeUInt32LE(value.length)
+    return [size, value, Buffer.alloc((8 - value.length % 8) % 8)]
+  }))
+}
+
+/** A plan as `nix build --plan` writes it: a package that installs a program it fetches. @param {string} script @param {string} [seed] tells its derivation from another plan's */
+function planOf(script, seed = '2') {
+  const [fetched, out] = [storePath('show.wasm', '1'), storePath('show-2.0', seed)]
+  const text = (/** @type {string} */ value) => JSON.stringify(value)
+  /** @param {string} path @param {string} hash @param {string} inputs @param {string} builder @param {string[]} args @param {Record<string, string>} env */
+  const derive = (path, hash, inputs, builder, args, env) => `Derive([("out",${text(path)},"${hash && 'sha256'}","${hash}")],[${inputs}],[],"x86_64-linux",${text(builder)},[${args.map(text).join(',')}],[${
+    Object.entries({ ...env, out: path }).map(([key, value]) => `(${text(key)},${text(value)})`).join(',')}])`
+  return JSON.stringify({ format: 'chronolog-nix-plan/v1', roots: [`${out}.drv`], packages: {}, sources: {}, derivations: {
+    [`${fetched}.drv`]: derive(fetched, sha256(PROGRAM), '', 'builtin:fetchurl', [], { url: ADDRESS, executable: '1' }),
+    [`${out}.drv`]: derive(out, '', `("${fetched}.drv",["out"])`, '/bin/sh', ['-ec', script], { fetched, pname: 'show', version: '2.0' }),
+  } })
+}
+const INSTALLS = 'echo building; mkdir -p $out/bin; cp $fetched $out/bin/show'
+
+/** @type {ReturnType<typeof startOs> | undefined} */
+let os
+async function startOs() {
+  const { app } = await openScratchLog(['vfs', 'os/dev'])
+  await createOs(app, { name: 'dev' })
+  return { app, sandbox: await openSandbox(app, { name: 'dev' }) }
+}
+
+/** The OS of these tests, with these plans on its drive. @param {Record<string, string>} plans */
+async function openOs(plans) {
+  const { app, sandbox } = await (os ??= startOs())
+  for (const [name, plan] of Object.entries(plans)) await sandbox.fs.write(`/mnt/${name}.json`, plan)
+  return { app, sandbox }
+}
+
+test('a package is built from its derivation in a private fork, installed, and not built again', async t => {
+  const { app, sandbox } = await openOs({ plan: planOf(INSTALLS) })
+  /** @type {string[]} */
+  const asked = []
+  const builder = await createPackageBuilder(app, { approve: ({ url }) => { asked.push(url); return 'once' }, fetchFn: web })
+  t.after(() => builder.close())
+  const built = await builder.build({ plan: '/mnt/plan.json' })
+  assert.equal(built.built, true)
+  assert.deepEqual([built.name, built.version, Object.keys(built.commands)], ['show', '2.0', ['show']])
+  assert.match(built.log, /building\n[^]*built show-2\.0/u)
+  assert.deepEqual(asked, [CACHED, ADDRESS])
+  assert.equal(await sandbox.fs.exists('/mnt/.chronolog/nix'), false, 'the build itself is on no one else\'s drive')
+
+  assert.equal((await installPackageBuild(app, built)).outcome, 'accepted')
+  assert.equal((await sandbox.exec('show && echo ran')).stdout, 'ran\n')
+
+  const again = await builder.build({ plan: '/mnt/plan.json' })
+  assert.deepEqual([again.built, again.ref, again.commands], [false, built.ref, built.commands])
+})
+
+test('a refused download, other bytes, a failed builder and a missing tool each end the build by name', async () => {
+  const { app } = await openOs({ plan: planOf(INSTALLS, '5'), fails: planOf('echo no such luck; exit 3', '3'), perl: planOf(INSTALLS, '4').replaceAll('show.wasm', 'perl-5.42').replace('builtin:fetchurl', '/bin/sh').replace(',"sha256","', ',"","').replace(sha256(PROGRAM), '') })
+  const fetchFn = web
+  const once = () => /** @type {const} */ ('once')
+  await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => 'denied', fetchFn }), { code: 'PKG_BUILD_DOWNLOAD', message: /example\.org: denied/u })
+  await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: once, fetchFn: async () => new Response('other') }), { code: 'PKG_BUILD_FAILED', message: /show\.wasm is not what its recipe names/u })
+  await assert.rejects(buildPackage(app, { plan: '/mnt/fails.json' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_FAILED', message: /ended with status 3/u, log: /no such luck/u })
+  await assert.rejects(buildPackage(app, { plan: '/mnt/perl.json' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_IMPOSSIBLE', message: /needs perl/u })
+  await assert.rejects(buildPackage(app, { attr: 'hello' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_NEEDS_NIX' })
+  for (const device of [{ userAgentData: { mobile: true } }, { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148' }]) {
+    await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => assert.fail('nothing is downloaded'), device }), { code: 'PKG_BUILD_PHONE' })
+  }
+})
+
+test('what a recipe fetches comes from the cache of nixpkgs, which cannot pass off another file for it', async () => {
+  const { app } = await openOs({ plan: planOf(INSTALLS, '6') })
+  /** @param {Uint8Array} file */
+  const build = file => buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => 'once', fetchFn: async url => {
+    if (String(url) === CACHED) return new Response('URL: nar/a1.nar\nCompression: none\n')
+    assert.equal(String(url), 'https://cache.nixos.org/nar/a1.nar')
+    return new Response(archive(file))
+  } })
+  await assert.rejects(build(PROGRAM.slice(0, -1)), { code: 'PKG_BUILD_FAILED', message: /show\.wasm is not what its recipe names/u })
+  assert.equal((await build(PROGRAM)).built, true)
+})
+
+test('`pkg build` in a terminal files a request, and the page answers it beside the request', async t => {
+  const { app, sandbox } = await openOs({})
+  const service = servePackageBuilds(app, { approve: () => 'denied', onError: error => { throw error } })
+  service.start()
+  t.after(() => service.stop())
+  const asked = await sandbox.exec('pkg build hello')
+  const id = /builds\/([0-9a-f]{16})\/result\.json/u.exec(asked.stdout)?.[1]
+  assert.ok(id, asked.stdout + asked.stderr)
+  await service.idle()
+  const result = JSON.parse(await sandbox.fs.read(`/mnt/.chronolog/builds/${id}/result.json`) ?? 'null')
+  assert.deepEqual([result.ok, result.code], [false, 'PKG_BUILD_NEEDS_NIX'], 'an OS without nix says so')
+  for (const wrong of ['', '--help x', 'http://example.org/a.tar.gz']) assert.equal((await sandbox.exec(`pkg build ${wrong}`)).exitCode, 2, wrong)
+})
+
+test('closing a builder stops the build that runs, and leaves nothing of it', async () => {
+  const { app, sandbox } = await openOs({ plan: planOf(INSTALLS, '7') })
+  const before = (await sandbox.exec('pkg list')).stdout
+  /** @type {(value: Response) => void} */
+  let answer = () => {}
+  const asked = new Promise(resolve => {
+    answer = /** @type {(value: Response) => void} */ (resolve)
+  })
+  const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: async url => String(url) === ADDRESS ? asked : web(url), onProgress: what => { if (what.startsWith('downloading show')) void builder.close() } })
+  const building = builder.build({ plan: '/mnt/plan.json' })
+  setTimeout(() => answer(new Response(PROGRAM)), 1000)
+  await assert.rejects(building)
+  assert.equal(await sandbox.fs.exists('/mnt/.chronolog/nix'), false)
+  assert.equal((await sandbox.exec('pkg list')).stdout, before)
+})

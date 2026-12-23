@@ -129,7 +129,7 @@ test('the innermost known code explains a nested failure, and the whole text sta
   assert.equal(present(explainFailure('OS_EXEC_REFUSED:refused')).code, 'OS_EXEC_REFUSED')
   // The OS topic's prefix on a runner code.
   const fuel = present(explainFailure({ outcome: 'rejected', rejectionCode: 'os:wasi:fuel_exhausted' }))
-  assert.equal(fuel.title, TIME_LIMIT.title, 'the os: topic prefix on a runner code')
+  assert.equal(fuel.title, ERROR_MESSAGES['wasi:fuel_exhausted'].title, 'the os: topic prefix on a runner code')
   assert.equal(fuel.kind, 'limit-time')
   assert.equal(present(explainFailure({ reason: 'vfs:path_locked' })).kind, 'denied')
   assert.equal(present(explainFailure(Object.assign(new Error('Interrupted.'), { code: 'kernel:interrupted' }))).code, 'kernel:interrupted')
@@ -172,7 +172,9 @@ test('the time limit: SIGXCPU status 152 or the shell line, in DX19 words', () =
   assert.equal(explainLimit({ status: 130, stderr: '' }), null)
   assert.equal(explainLimit({ status: 1, stderr: 'sh: cat: x: No such file' }), null)
   assert.equal(present(explainFailure('wasi:memory_limit')).kind, 'limit-memory')
-  for (const code of ['wasi:fuel_exhausted', 'vm:fuel_exhausted', 'FUEL_EXHAUSTED', 'proc:fuel_budget', 'kernel:budget']) {
+  // A run over the page's limit says who raises it
+  assert.match(ERROR_MESSAGES['wasi:fuel_exhausted'].next, /owner of the page can raise the limit .*policy\.maxFuel/u)
+  for (const code of ['vm:fuel_exhausted', 'FUEL_EXHAUSTED', 'proc:fuel_budget', 'kernel:budget']) {
     assert.equal(ERROR_MESSAGES[code].title, TIME_LIMIT.title, code)
   }
 })

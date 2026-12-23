@@ -125,6 +125,10 @@
       "types": "./types/release-trust.d.mts",
       "default": "./src/release-trust.mjs"
     },
+    "./pkg-build": {
+      "types": "./types/pkg-build.d.mts",
+      "default": "./src/pkg-build.mjs"
+    },
     "./install-built": {
       "types": "./types/install-built.d.mts",
       "default": "./src/install-built.mjs"
