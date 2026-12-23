@@ -292,47 +292,33 @@ function globSync(patterns, options = {}) {
   return out.sort()
 }
 function createReadStream(file, options) {
-  const { EventEmitter } = load('events')
-  const stream = new EventEmitter()
-  let encoding = encodingOf(options), started = false, data
-  const start = () => {
-    if (started) return
-    started = true
-    setImmediate(() => {
-      try { data = readFileSync(file, encoding ? { encoding } : undefined) } catch (error) { stream.emit('error', error); return }
-      stream.emit('open')
-      if (data.length) stream.emit('data', data)
-      stream.emit('end')
-      stream.emit('close')
-    })
-  }
-  stream.setEncoding = e => { encoding = e; return stream }
-  stream.listenerAdded = start
-  stream.pipe = target => { stream.on('data', chunk => target.write(chunk)); stream.on('end', () => { if (target.fd !== 1 && target.fd !== 2) target.end() }); return target }
-  stream[Symbol.asyncIterator] = () => EventEmitter.queue((push, end, fail) => { stream.on('error', fail); stream.on('end', end); stream.on('data', push) })
-  start()
+  const { start = 0, end = Infinity, highWaterMark = 65536 } = typeof options === 'object' && options ? options : {}
+  let data = null, at = 0, wanted = false
+  const stream = new (load('stream').Readable)({ encoding: encodingOf(options) ?? undefined, highWaterMark, read() {
+    wanted = true
+    if (data === null) return
+    this.push(at < data.length ? data.subarray(at, at += highWaterMark) : null)
+  } })
+  stream.path = file
+  setImmediate(() => {
+    if (stream.destroyed) return
+    try { data = readFileSync(file).subarray(start, end + 1) } catch (error) { stream.destroy(error); return }
+    stream.emit('open')
+    stream.emit('ready')
+    if (wanted) stream._read()
+  })
   return stream
 }
 function createWriteStream(file, options) {
-  const { EventEmitter } = load('events')
-  const stream = new EventEmitter()
-  writeFileSync(file, '', { flag: options?.flags ?? 'w' })
-  let ended = false
-  stream.write = (chunk, encoding, callback) => {
-    appendFileSync(file, chunk, typeof encoding === 'string' ? encoding : undefined)
-    const done = typeof encoding === 'function' ? encoding : callback
-    if (done) process.nextTick(done)
-    return true
-  }
-  stream.end = (chunk, encoding, callback) => {
-    if (chunk !== undefined && typeof chunk !== 'function') stream.write(chunk, typeof encoding === 'string' ? encoding : undefined)
-    const done = [chunk, encoding, callback].find(f => typeof f === 'function')
-    if (!ended) {
-      ended = true
-      setImmediate(() => { stream.emit('finish'); stream.emit('close'); done?.() })
-    }
-    return stream
-  }
+  const stream = new (load('stream').Writable)({ decodeStrings: true, defaultEncoding: encodingOf(options) ?? 'utf8', write(chunk, _encoding, callback) {
+    try { appendFileSync(file, chunk) } catch (error) { callback(error); return }
+    stream.bytesWritten += chunk.length
+    callback()
+  } })
+  stream.path = file
+  stream.bytesWritten = 0
+  try { writeFileSync(file, '', { flag: options?.flags ?? 'w' }) } catch (error) { stream.destroy(error); return stream }
+  setImmediate(() => { stream.emit('open'); stream.emit('ready') })
   return stream
 }
 

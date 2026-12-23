@@ -495,6 +495,13 @@ where
     }
 }
 
+/// What was piped to this command, for the program it runs: all of it for the first one.
+fn given() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut bytes);
+    bytes
+}
+
 pub fn run_npx(args: &[String], cwd: &Path) -> i32 {
     let Some(bin_name) = args.first() else { eprintln!("Usage: npx <cmd> [args...]"); return 1; };
     let desc_path = cwd.join("node_modules/.bin").join(format!("{bin_name}.json"));
@@ -508,7 +515,7 @@ pub fn run_npx(args: &[String], cwd: &Path) -> i32 {
     let mut argv = vec!["node".to_string(), full.to_string_lossy().into_owned()];
     argv.extend_from_slice(&args[1..]);
     let env: BTreeMap<String, String> = std::env::vars().collect();
-    match chronolog_proc_sdk::spawn_package("node", &argv, &env, &cwd.to_string_lossy(), &[]) {
+    match chronolog_proc_sdk::spawn_package("node", &argv, &env, &cwd.to_string_lossy(), &given()) {
         Ok(r) => {
             if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
             if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
@@ -522,7 +529,7 @@ pub fn run_npm(args: &[String], cwd: &Path) -> i32 {
     let run_shell = |cmd: &str, dir: &Path| -> Result<i32, String> {
         let env: BTreeMap<String, String> = std::env::vars().collect();
         let argv = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
-        let r = chronolog_proc_sdk::spawn_package("sh", &argv, &env, &dir.to_string_lossy(), &[])?;
+        let r = chronolog_proc_sdk::spawn_package("sh", &argv, &env, &dir.to_string_lossy(), &given())?;
         if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
         if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
         Ok(r.exit_code)

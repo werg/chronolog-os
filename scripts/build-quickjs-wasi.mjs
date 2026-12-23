@@ -24,6 +24,24 @@ if (!existsSync(archive)) execFileSync('curl', ['-fsSL', url, '-o', archive], { 
 const sum = createHash('sha256').update(readFileSync(archive)).digest('hex')
 if (sum !== '28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd') throw new Error('QUICKJS_SOURCE_MISMATCH')
 execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', CACHE_DIR])
+// Code made by eval or `new Function` is named after the file that made it, as `import()` inside it
+// is resolved from there (prettier's command does so)
+const engine = join(CACHE_DIR, 'quickjs.c')
+const nameless = '    ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", 1, flags, scope_idx);\n'
+const original = readFileSync(engine, 'utf8')
+if (original.split(nameless).length !== 2) throw new Error('QUICKJS_EVAL_NAME')
+writeFileSync(engine, original.replace(nameless, () => `    char name[1024] = "<input>";
+    for (JSStackFrame *sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
+        if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT) continue;
+        JSObject *p = JS_VALUE_GET_OBJ(sf->cur_func);
+        if (!js_class_has_bytecode(p->class_id)) continue;
+        const char *from = JS_AtomToCString(ctx, p->u.func.function_bytecode->filename);
+        if (from) snprintf(name, sizeof name, "%s%s", strncmp(from, "eval at ", 8) ? "eval at " : "", from);
+        JS_FreeCString(ctx, from);
+        break;
+    }
+    ret = JS_EvalInternal(ctx, this_obj, str, len, name, 1, flags, scope_idx);
+`))
 const sources = ['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c']
   .map(f => join(CACHE_DIR, f))
 

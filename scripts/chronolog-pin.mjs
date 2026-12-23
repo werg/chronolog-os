@@ -27,6 +27,9 @@ import { ownedTempDir } from './owned-temp-dir.mjs'
 const ROOT = resolve(import.meta.dirname, '..')
 const VENDOR = join(ROOT, 'vendor', 'chronolog')
 const PIN_PATH = join(VENDOR, 'PIN.json')
+// The published OS runs on the version it was tested with and no other: a patch of Chronolog may change
+// what both sides of an operation agree on
+const OS_PACKAGE = join(ROOT, 'packages', 'wasm-os', 'package.json')
 
 /**
  * npm name -> where chronolog's packaging tools emit it (relative to the chronolog checkout). Signing
@@ -142,6 +145,9 @@ function vendor(sources) {
   pin.dirty = Object.values(pin.packages).some(p => p.dirty)
   writeFileSync(PIN_PATH, `${JSON.stringify(pin, null, 2)}\n`)
   writeFileSync(join(ROOT, 'package.json'), `${JSON.stringify(pkgJson, null, 2)}\n`)
+  const os = JSON.parse(readFileSync(OS_PACKAGE, 'utf8'))
+  for (const name of Object.keys(PACKAGES)) if (os.peerDependencies?.[name]) os.peerDependencies[name] = pin.packages[name].version
+  writeFileSync(OS_PACKAGE, `${JSON.stringify(os, null, 2)}\n`)
   // Clear stale sha512 integrity hashes for re-vendored local tarballs (same filename on re-build)
   const lockPath = join(ROOT, 'package-lock.json')
   if (existsSync(lockPath)) {
@@ -178,6 +184,11 @@ export function check({ allowDirty = false } = {}) {
       if (info.provenance.source !== pin.source) problems.push(`${name}: built from ${info.provenance.source}, pin is ${pin.source}`)
       if (info.provenance.dirty && !allowDirty) problems.push(`${name}: DIRTY build (not reproducible from a commit)`)
     }
+  }
+  const { peerDependencies = {} } = JSON.parse(readFileSync(OS_PACKAGE, 'utf8'))
+  for (const [name, range] of Object.entries(peerDependencies)) {
+    const pinned = pin.packages[name]?.version
+    if (pinned !== undefined && range !== pinned) problems.push(`${name}: packages/wasm-os asks for ${range}, the pin is ${pinned}`)
   }
   // Nothing Chronolog resolves outside the pinned set (a package Chronolog stopped shipping stays out).
   for (const name of Object.keys(pin.packages)) if (!(name in PACKAGES)) problems.push(`${name}: in PIN.json but not a pinned package`)

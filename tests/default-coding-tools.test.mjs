@@ -6,8 +6,8 @@
 // - chronolog_pytest.py (zero-setup pytest-compatible runner)
 // - serveOsPreview (live localhost HTTP preview directly from guest /mnt VFS)
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -398,6 +398,56 @@ node app.mjs one 'two three'; echo $?`, ['{ n: [ 1, 2 ] } [ \'x\' ] [ \'one\', \
   assert.match(thrown.stderr, /^TypeError: bad thing\n/u)
   assert.equal((await sh(`node -e 'Promise.reject(new Error("unhandled"))'`)).exitCode, 1)
   assert.equal((await sh(`node -e 'process.exit(9)'`)).exitCode, 9)
+})
+
+test('node streams print what Node prints, and commands of npm packages get their arguments, their input and their own imports', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, { creator, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const app = await LogApplicationSession.open({
+    genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } },
+  })
+  t.after(() => app.close())
+  await app.sync()
+  const std = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  await app.sync()
+  await createOs(app, { name: 'dev', packages: {} })
+  await installStarterPackages(app, { name: 'dev', packages: ['node', 'chronolog-tools'] })
+  const sh = async (/** @type {string} */ cmd) => present((await runOnOs(app, { name: 'dev', cmd, cwd: '/mnt' })).result)
+
+  const program = readFileSync(new URL('../packages/wasm-os/crates/chronolog-js/test/streams.mjs', import.meta.url), 'utf8')
+  const dir = tempDir(t, 'node-streams-')
+  writeFileSync(join(dir, 'streams.mjs'), program)
+  writeFileSync(join(dir, 'hello.mjs'), "export default 'hello'\n")
+  const expected = execFileSync(process.execPath, ['streams.mjs'], { cwd: dir, encoding: 'utf8' })
+  assert.match(expected, /\nto stdout\n$/u)
+  const streams = await sh(`echo "export default 'hello'" > hello.mjs; cat > streams.mjs <<'PROGRAM'\n${program}\nPROGRAM\nnode streams.mjs`)
+  assert.equal(streams.stdout, expected, streams.stderr)
+
+  // As `npm install` leaves a package with a command
+  const packaged = await sh(`mkdir -p node_modules/.bin node_modules/tool/src
+echo '{"package":"tool","entry":"cli.mjs"}' > node_modules/.bin/tool.json
+echo '{"name":"tool","imports":{"#case":{"browser":"./no.js","default":"./src/case.mjs"},"#p":"node:path"}}' > node_modules/tool/package.json
+echo 'export const upper = s => s.toUpperCase()' > node_modules/tool/src/case.mjs
+cat > node_modules/tool/cli.mjs <<'E'
+import { upper } from '#case'
+import { basename } from '#p'
+let input = ''
+for await (const chunk of process.stdin) input += chunk
+console.log(basename(process.argv[1]), process.argv.slice(2).join('|'), upper(input.trim()))
+E
+echo '{"name":"app","scripts":{"up":"tr a-z A-Z"}}' > package.json
+echo piped | npx tool v7 'two words'; npx tool none; echo script | npm run up; echo "import '#absent'" > absent.mjs; node absent.mjs`)
+  assert.match(packaged.stdout, /^cli\.mjs v7\|two words PIPED\ncli\.mjs none \n[\s\S]*SCRIPT\n$/u, packaged.stderr)
+  assert.match(packaged.stderr, /ERR_PACKAGE_IMPORT_NOT_DEFINED/u)
+
+  // TypeScript needs over 100 MiB; past the limit a program is told why it stopped
+  const room = await sh(`node -e 'const all = []; for (let i = 0; i < 120; i++) all.push(new Uint8Array(1 << 20).fill(1)); console.log(all.length)'`)
+  assert.equal(room.stdout, '120\n', room.stderr)
+  const full = await sh(`node -e 'const all = []; for (;;) all.push(new Array(1e5).fill(1.5))'`)
+  assert.notEqual(full.exitCode, 0)
+  assert.match(full.stderr, /out of memory/u)
 })
 
 // Each expected line is what CPython 3.13 prints for the same program on Linux.
