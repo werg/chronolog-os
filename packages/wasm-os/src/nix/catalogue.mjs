@@ -19,7 +19,7 @@ const META = `rev: attrs: let
   inherit (pkgs) lib;
   meta = attr: let pkg = lib.getAttrFromPath (lib.splitString "." attr) pkgs; m = pkg.meta; in {
     inherit (pkg) drvPath;
-    program = m.mainProgram or pkg.pname or (builtins.parseDrvName pkg.name).name; # as `nix run` has it
+    program = m.mainProgram or pkg.pname or (builtins.parseDrvName pkg.name).name; # as "nix run" has it
     description = m.description or "";
     homepage = let h = m.homepage or null; in if builtins.isList h then builtins.head h else h;
     license = map (l: l.spdxId or l.shortName or l.fullName or (toString l)) (lib.toList (m.license or []));
