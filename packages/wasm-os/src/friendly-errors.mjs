@@ -213,6 +213,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'proc:state_moved': conflict('The program changed before your input arrived.', 'Check the latest screen before trying again.'),
   'proc:stale': conflict('The program moved on before this step arrived.', 'Check the latest state and try again.'),
   'proc:interrupted': conflict('Stopped before finishing the step.', 'Run the command again when you are ready.'),
+  'proc:not_executable': missing('That package holds no program that can be started.', 'Check its name, or look for another with pkg search.'),
   'proc:not_found': unavailable('That program could not be found.', 'Check the process list or start it again.'),
   'proc:invalid_process_expectation': internal('The app sent an invalid check for the current program.'),
   'vfs:invalid_read_set': internal('The app sent an invalid list of files to check.'),
