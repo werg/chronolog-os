@@ -86,12 +86,22 @@ EOF
     const rgCtx = await runOnOs(app, {
       name: 'search',
       cwd: '/mnt/repo',
-      cmd: `rg -C 1 -g '*.ts' bonus .`,
+      cmd: `rg -n -C 1 -g '*.ts' bonus .`,
     })
     assert.equal(rgCtx.result?.exitCode, 0, rgCtx.result?.stderr)
     assert.ok(rgCtx.result.stdout.includes('src/alpha.ts-1-export function computeScore'))
     assert.ok(rgCtx.result.stdout.includes('src/alpha.ts:2:  const bonus = 10;'))
     assert.ok(!rgCtx.result.stdout.includes('beta.rs'))
+    assert.ok(!rgCtx.result.stdout.includes('dist/'))
+
+    const rgPlain = await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd: 'rg bonus .' })
+    assert.equal(rgPlain.result?.exitCode, 0, rgPlain.result?.stderr)
+    assert.equal(rgPlain.result.stdout, [
+      'src/alpha.ts:  const bonus = 10;',
+      'src/alpha.ts:  return x + bonus;',
+      'src/beta.rs:// TODO: optimize bonus path',
+      '',
+    ].join('\n'))
 
     const rgAll = await runOnOs(app, {
       name: 'search',
@@ -110,6 +120,33 @@ EOF
     assert.equal(fdTs.result?.exitCode, 0, fdTs.result?.stderr)
     const fdParsed = JSON.parse(fdTs.result.stdout)
     assert.deepEqual(fdParsed, [{ path: 'src/alpha.ts', type: 'file' }])
+
+    // The shell's rg and rg.wasm (`/pkg/rg`) choose the same files
+    const more = await runOnOs(app, {
+      name: 'search',
+      cmd: `
+set -e
+mkdir -p /mnt/repo/.git /mnt/repo/src/deep /mnt/repo/src/gen
+echo 'src/gen/' >> /mnt/repo/.gitignore
+printf '*.tmp\\n!keep.log\\n' > /mnt/repo/src/.gitignore
+for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do echo bonus > /mnt/repo/$f; done
+`,
+    })
+    assert.equal(more.result?.exitCode, 0, more.result?.stderr)
+    for (const [cwd, args, files] of /** @type {const} */ ([
+      ['/mnt/repo', '', ['src/alpha.ts', 'src/beta.rs', 'src/deep/d.ts', 'src/keep.log']],
+      ['/mnt/repo/src', '', ['alpha.ts', 'beta.rs', 'deep/d.ts', 'keep.log']],
+      ['/mnt/repo/src/deep', '', ['d.ts']],
+      ['/mnt/repo', `-g 'src/**/*.ts'`, ['src/alpha.ts', 'src/deep/d.ts']],
+      ['/mnt/repo', `-g '*.ts' -g '!deep/'`, ['.hidden.ts', 'src/alpha.ts']],
+      ['/mnt/repo', `-g '!src'`, []],
+    ])) {
+      for (const rg of ['rg', '/pkg/rg']) {
+        const found = await runOnOs(app, { name: 'search', cwd, cmd: `${rg} -l ${args} bonus` })
+        assert.equal(found.result?.stdout, files.map(file => file + '\n').join(''), `${rg} ${args} in ${cwd}: ${found.result?.stderr}`)
+        assert.equal(found.result?.exitCode, files.length ? 0 : 1)
+      }
+    }
 
     // 4. In-shell `chronolog pkg`, `chronolog env`, and `chronolog proc`
     const pkgList = await runOnOs(app, { name: 'search', cmd: 'chronolog pkg list --json' })

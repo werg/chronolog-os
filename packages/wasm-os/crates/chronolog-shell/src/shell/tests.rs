@@ -536,3 +536,51 @@ fn chmod_takes_numbers_and_letters() {
     }
     assert_eq!(run(&format!("stat -c %a {file}; ls -l {file} | cut -c1-10"), "", 0), "700\n-rwx------\n");
 }
+
+#[test]
+fn rg_leaves_out_what_gitignore_and_hidden_names_say_and_globs_overrule_them() {
+    let root = std::env::temp_dir().join(format!("chronolog-shell-rg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let put = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    put(".gitignore", "outside.ts\n");
+    put("repo/.gitignore", "dist/\n*.log \n!keep.log\n/build/*\n");
+    put("repo/.git/HEAD", "hit");
+    put("repo/sub/.gitignore", "*.tmp\n");
+    put("repo/vendor/.git/HEAD", "hit");
+    let files = [
+        ".h.ts", "a.ts", "build/o.ts", "dist/d.ts", "keep.log", "outside.ts", "src/a.ts",
+        "src/deep/é.ts", "src/x.js", "sub/s.ts", "sub/s.tmp", "sub/t.log", "vendor/v.log", "x.log",
+    ];
+    for file in files {
+        put(&format!("repo/{file}"), "hit\n");
+    }
+    let found = |dir: &str, args: &str| {
+        let script = format!("cd {}/{dir} && rg -l hit {args}", root.display());
+        let mut out = run(&script, "", 0);
+        out.pop();
+        out.replace('\n', " ")
+    };
+    let cases = [
+        // Ignored and hidden files; a negated rule; a repository inside keeps to its own rules
+        ("repo", "", "a.ts keep.log outside.ts src/a.ts src/deep/é.ts src/x.js sub/s.ts vendor/v.log"),
+        // A subfolder obeys its parents up to the repository, and nothing above it
+        ("repo/sub", "", "s.ts"),
+        ("repo", "sub", "sub/s.ts"),
+        ("repo/build", ". ../a.ts", "../a.ts"),
+        // A named file or ignored folder is searched
+        ("repo", "x.log dist", "x.log dist/d.ts"),
+        ("repo", "-g 'src/**/*.ts'", "src/a.ts src/deep/é.ts"),
+        ("repo", "-g 'src/*.{ts,js}' ./src", "./src/a.ts ./src/x.js"),
+        ("repo", "-g '!src' -g '!*.log'", "a.ts outside.ts sub/s.ts"),
+        ("repo", "-g '*.ts' -g '!src/' -g '!sub'", ".h.ts a.ts build/o.ts outside.ts"),
+        ("repo", "-g '*.log'", "keep.log sub/t.log vendor/v.log x.log"),
+    ];
+    for (dir, args, expected) in cases {
+        assert_eq!(found(dir, args), expected, "rg {args} in {dir}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
