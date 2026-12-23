@@ -188,8 +188,8 @@ export function checkInstalled(cwd) {
     import { preinstalledJobs, preinstalledPackages } from '@chronolog/wasm-os'
     const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
     const pkgs = await preinstalledPackages(cas)
-    for (const command of ['nano', 'sqlite3', 'bc', 'sed', 'xz']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
-    for (const command of ['less', 'lua', 'gawk', 'diff']) assert.match((await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' }))[command] ?? '', /^cas:sha256-/u, command)
+    for (const command of ['nano', 'sqlite3', 'sed', 'xz']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
+    for (const command of ['less', 'lua', 'gawk', 'diff', 'bc']) assert.match((await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' }))[command] ?? '', /^cas:sha256-/u, command)
     for (const command of ['python3', 'python', 'py', 'ipython', 'traitlets']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
     const jobs = await preinstalledJobs(cas)
     for (const command of ['nano', 'sqlite3']) assert.match(jobs[command] ?? '', /^cas:sha256-/u, command)

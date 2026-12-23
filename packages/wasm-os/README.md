@@ -49,6 +49,7 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
 - `rg` and `fd` choose files and answer as the real tools do: ignored and hidden files stay out of a
   search, a path that does not exist and an option they do not know are errors (exit status 2), and
   line numbers need `-n`. A search of a single file names it only with `-H`.
+- `bc`, `dc` and `re2c` are in the image of an OS created with `exceptions: 'wasm-eh-v1'` only.
 - `pkg add figlet` installs one of the converted nixpkgs packages, and `pkg add nix` a `nix` command
   that evaluates and runs packages inside the sandbox.
 
