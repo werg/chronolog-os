@@ -188,6 +188,9 @@ let
     });
     # bzip2recover prints with %Lu, which only glibc knows; musl's printf fails and it stops.
     bzip2 = prev.bzip2.overrideAttrs (o: { postPatch = (o.postPatch or "") + "\nsubstituteInPlace bzip2recover.c --replace-fail '%Lu' '%llu'\n"; });
+    # Otherwise ten more copies of re2c, each with another default for --lang.
+    re2c = prev.re2c.overrideAttrs (o: { configureFlags = (o.configureFlags or [ ]) ++ map (l: "--disable-${l}")
+      [ "dlang" "golang" "haskell" "java" "js" "ocaml" "python" "rust" "swift" "vlang" "zig" ]; });
     pcre2 = prev.pcre2.overrideAttrs (o: { configureFlags = (o.configureFlags or []) ++ [ "--disable-pcre2grep-callout" ]; });
     # enable_nls = "no" turns NLS off everywhere, and compat/include/libintl.h provides no-op
     # gettext macros; replacing guest gettext avoids cross-building GNU gettext-1.0 for WASI.
@@ -374,19 +377,24 @@ let
     tools = if target == "rv64" then [ shared.rv64.stdenv.cc.bintools.bintools ] else [ native.binaryen ];
     format = if target == "rv64" then "rv64" else "wasi";
     strip = lib.optionalString (target == "rv64") "${shared.rv64.stdenv.cc.targetPrefix}strip";
-  in native.runCommand "chronolog-autoport-${target}-${lib.replaceStrings ["."] ["-"] attr}" {
-    nativeBuildInputs = [ native.nodejs_24 ] ++ tools;
+    name = "chronolog-autoport-${target}-${lib.replaceStrings ["."] ["-"] attr}";
+    # Without the overlay's hash, so that a change to the overlay optimises only the programs it changes.
+    optimized = native.runCommand "${name}-optimized" { nativeBuildInputs = [ native.nodejs_24 ] ++ tools; } ''
+      node ${./postprocess.mjs} --target ${format} --variant ${target} --attr ${lib.escapeShellArg attr} \
+        --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
+        --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
+        --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
+        --stubs ${./compat-stubs.json} --modules ${chronologModules} ${lib.optionalString (strip != "") "--strip ${strip}"} \
+        --nixpkgs-rev ${nixpkgsRev} --overlay @overlaySha256@ \
+        ${lib.optionalString (commandMemory ? ${attr}) "--memory ${toString commandMemory.${attr}}"} --out "$out"
+    '';
+  in native.runCommand name {
     passthru = { raw = drv; inherit target attr; pname = drv.pname or (lib.getName drv);
       version = drv.version or (lib.getVersion drv); };
     meta = builtins.removeAttrs (drv.meta or {}) [ "outputsToInstall" ];
   } ''
-    node ${./postprocess.mjs} --target ${format} --variant ${target} --attr ${lib.escapeShellArg attr} \
-      --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
-      --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
-      --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
-      --stubs ${./compat-stubs.json} --modules ${chronologModules} ${lib.optionalString (strip != "") "--strip ${strip}"} \
-      --nixpkgs-rev ${nixpkgsRev} --overlay ${overlaySha256} \
-      ${lib.optionalString (commandMemory ? ${attr}) "--memory ${toString commandMemory.${attr}}"} --out "$out"
+    cp -r --no-preserve=mode,ownership ${optimized} "$out"
+    substituteInPlace "$out/autoport.json" --replace-fail @overlaySha256@ ${overlaySha256}
   '';
 
   lazy = target: builtins.mapAttrs (name: _: convert target name) shared.${target};
