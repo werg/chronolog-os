@@ -41,6 +41,8 @@ const extImports = {
   'chronolog-shell.wasm': ['pipe', 'posix_spawn', 'waitpid'],
   // node:child_process
   'js.wasm': ['posix_spawn', 'waitpid'],
+  // Starts a recipe's builder and compilers, and keeps the modes of the files they make
+  'pkg-build.wasm': ['posix_spawn', 'waitpid', 'fd_stat', 'fd_chmod'],
 }
 
 // Treat known build-environment markers and common credential shapes as fatal.
