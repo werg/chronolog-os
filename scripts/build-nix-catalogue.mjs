@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Build the catalogue of converted nixpkgs packages (packages/wasm-os/src/nix-catalogue.mjs):
-//   node scripts/build-nix-catalogue.mjs [<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--nix] [--fresh] [--out dist]
+//   node scripts/build-nix-catalogue.mjs [[<target>.]<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--nix] [--fresh] [--out dist]
 // It holds the OS image's packages (packages/nix-autoport/artifacts/), what the current catalogue holds
 // beyond them, and the attributes named here, which it converts, validates and smoke-runs first (this
-// needs Nix). One that fails is reported and left out. --fresh starts without the current catalogue.
+// needs Nix). Then it uses each package for real (packages/nix-autoport/real-uses.mjs) on the Chronolog
+// this checkout has. One that fails is reported and left out, and so is a command that no use names.
+// packages/nix-autoport/absent.json is what the catalogue says of commands it lacks: why, and what to use.
+// --fresh starts without the current catalogue.
 // --nix takes the OS's own `nix` and nixpkgs from packages/nix-eval/artifacts (scripts/build-nix-eval.mjs).
 // They have an archive and a release of their own; without --nix the current entry stays as it is.
 // Writes packages/wasm-os/src/nix-catalogue.json and <out>/chronolog-nix-catalogue-<sha12>.bin, puts
@@ -17,6 +20,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { privateImageCacheDir } from '../packages/wasm-os/src/image-cache.mjs'
+import { provenCommands } from '../packages/nix-autoport/run-real-uses.mjs'
 import { NIX_ARTIFACTS, NIX_SOURCE_FILE, nixCataloguePackage } from '../packages/nix-eval/index.mjs'
 import { buildNixCatalogue, catalogueEntry, nixpkgsMeta, ownArchive } from '../packages/wasm-os/src/nix/catalogue.mjs'
 import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
@@ -51,8 +55,9 @@ async function main() {
     converted.push([await packageOutput(cas, join(IMAGE, 'artifacts', entry.attr), { build: { drvPath: '', outPath: '', narHash: entry.narHash } }), name => names.has(name)])
   }
   let failed = false
-  for (const attr of attrs) {
-    const row = await convertOne(attr, { cwd: ROOT, target: values.target ?? null, log: line => console.log('# ' + line) })
+  for (const name of attrs) {
+    const [, target, attr] = /** @type {RegExpMatchArray} */ (name.match(/^(?:(wasi|wasi-posix)\.)?(.+)$/u))
+    const row = await convertOne(attr, { cwd: ROOT, target: target ?? values.target ?? null, log: line => console.log('# ' + line) })
     if (row.validation?.ok) await smokeRows([row])
     const { built, smoke } = row
     if (!built || !smoke?.pass) {
@@ -78,24 +83,33 @@ async function main() {
       packages.set(pkg.attr, pkg)
     }
   }
+  // One with an archive of its own is not converted here, and has its own tests (tests/nix-eval.test.mjs)
+  const listed = [...packages.values()].filter(pkg => !pkg.objects?.archive)
+  const proven = await provenCommands(cas, [
+    ...converted.map(([pkg, include]) => ({ attr: pkg.attr, commands: pkg.commands.filter(c => include(c.name)) })),
+    ...listed.map(pkg => ({ attr: pkg.attr, commands: pkg.commands.map(c => ({ name: c.name, pkgRef: c.ref })) })),
+  ], { report: ({ attr, does, ok, missing, detail }) => {
+    if (!ok) console.log(`left out ${attr}: ${does || 'real use'}: ${missing.length ? `needs ${missing.join(', ')}` : detail}`)
+  } })
+  const admits = (/** @type {string} */ attr) => proven.get(attr)?.commands ?? new Set()
+  for (const pkg of listed) {
+    if (admits(pkg.attr).size) packages.set(pkg.attr, { ...pkg, commands: pkg.commands.filter(c => admits(pkg.attr).has(c.name)) })
+    else packages.delete(pkg.attr)
+  }
+  if ([...proven.values()].some(({ failed: uses }) => uses.length)) failed = true
   /** @type {Map<string, string[]>} */
   const unknown = new Map()
   for (const [{ attr, recipe: { nixpkgsRev } }] of converted) {
     if (!known.has(attr + '@' + nixpkgsRev)) unknown.set(nixpkgsRev, [...unknown.get(nixpkgsRev) ?? [], attr])
   }
-  const partial = [...packages.values()].filter(pkg => !pkg.drvPath && !pkg.objects?.archive)
-  for (const { attr, nixpkgsRev } of partial) unknown.set(nixpkgsRev, [...unknown.get(nixpkgsRev) ?? [], attr])
   for (const [rev, missing] of unknown) {
     for (const [attr, meta] of Object.entries(await nixpkgsMeta(rev, missing))) known.set(attr + '@' + rev, meta)
   }
-  for (const pkg of partial) {
-    const { program, drvPath } = /** @type {import('../packages/wasm-os/src/nix/catalogue.mjs').NixMeta} */ (known.get(pkg.attr + '@' + pkg.nixpkgsRev))
-    packages.set(pkg.attr, { ...pkg, program, drvPath })
-  }
   for (const [pkg, include] of converted) {
+    if (!admits(pkg.attr).size) continue
     const meta = known.get(pkg.attr + '@' + pkg.recipe.nixpkgsRev)
     if (!meta) throw new Error('NIXPKGS_META_MISSING:' + pkg.attr)
-    packages.set(pkg.attr, catalogueEntry(pkg, meta, include))
+    packages.set(pkg.attr, catalogueEntry(pkg, meta, name => include(name) && admits(pkg.attr).has(name)))
   }
 
   mkdirSync(values.out, { recursive: true })
@@ -121,7 +135,8 @@ async function main() {
   const rev = git('log', '-1', '--format=%H', '--', ...CONVERTER)
   const tag = (/** @type {string} */ digest) => `nix-catalogue-${digest.slice(0, 12)}`
   const { catalogue, archive } = await buildNixCatalogue(cas, { packages: [...packages.values()],
-    converter: { flake: 'github:' + values.repo, rev }, release: digest => `https://github.com/${values.repo}/releases/download/${tag(digest)}` })
+    converter: { flake: 'github:' + values.repo, rev }, release: digest => `https://github.com/${values.repo}/releases/download/${tag(digest)}`,
+    absent: JSON.parse(readFileSync(join(IMAGE, 'absent.json'), 'utf8')) })
   // One line for each package: small, and a change shows as the packages it changes
   const { packages: rows, ...head } = catalogue
   writeFileSync(NIX_CATALOGUE_PATH, JSON.stringify(head).slice(0, -1) + ',"packages":[\n' + rows.map(p => JSON.stringify(p)).join(',\n') + '\n]}\n')

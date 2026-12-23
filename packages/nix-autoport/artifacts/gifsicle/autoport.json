@@ -5,33 +5,30 @@
   "pname": "gifsicle",
   "version": "1.98",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "gifsicle",
   "binaries": [
     {
+      "name": "gifsicle",
+      "kind": "wasm",
+      "sourceSha256": "65e1b656c466ef8b28168e146cea359f61a6d5b19f2df2f4a78224f38270e213",
+      "sourceBytes": 312865,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/gifsicle",
+      "sha256": "b948142a72625896f68d3e4eb35e48754b35678c15ff89e4a7976d4ea244ded6",
+      "bytes": 266100
+    },
+    {
       "name": "gifdiff",
       "kind": "wasm",
-      "sourceSha256": "433f8eede89d32f43f3f8a8ce168045844ef56b004e2575a87ac550ead697768",
-      "sourceBytes": 97466,
+      "sourceSha256": "4462f68ac65f312bc72c401668d968c851862faa4543821791eac92a41bb07d0",
+      "sourceBytes": 111165,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/gifdiff",
-      "sha256": "0ab1a4bbee2f25f8c778395264d0dbbcf462a3b30c6180682e2086441387378f",
-      "bytes": 78633
-    },
-    {
-      "name": "gifsicle",
-      "kind": "wasm",
-      "sourceSha256": "d7b483d3afeaa747b00ea9ce9cfe4ae5d9adf36104cdbc2aebb6a8875da9352b",
-      "sourceBytes": 296309,
-      "exceptions": null,
-      "compatStubs": [
-        "mkstemp",
-        "umask"
-      ],
-      "file": "bin/gifsicle",
-      "sha256": "288a25cd250d480fbe41cecd64817da87d9785fd0c4c91b62264a2da3c94d9f9",
-      "bytes": 251974
+      "sha256": "bd3c7855fae86b84fed2339f596e7154da82479a1c10b6af669bdc0de3cfd5c9",
+      "bytes": 90512
     }
   ],
   "dropped": [],

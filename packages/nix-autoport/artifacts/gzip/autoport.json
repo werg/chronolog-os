@@ -5,16 +5,17 @@
   "pname": "gzip",
   "version": "1.15",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "gzip",
   "binaries": [
     {
       "name": "gzip",
       "kind": "wasm",
-      "sourceSha256": "b81afa377710cd618057940ab5f00264f6c762f6ef8ac0ad974bda3bbee2008a",
-      "sourceBytes": 144161,
+      "sourceSha256": "4db76b512720dc33b3e45d25cda8be5cc48b82f7a075fe5be18e39327e5c1344",
+      "sourceBytes": 150764,
       "exceptions": null,
       "compatStubs": [
+        "fchmod",
         "fchown",
         "flockfile",
         "funlockfile",
@@ -25,28 +26,25 @@
         "sigprocmask"
       ],
       "file": "bin/gzip",
-      "sha256": "aaeb54af74a49e6d38b1e36910bc85ca7f74217471667dc4f36d327dcaa62419",
-      "bytes": 112336
+      "sha256": "88a6da6313a9cac3a213a2de7ea745f39bb798a35c0845f4df123905fa68bebd",
+      "bytes": 118125
+    },
+    {
+      "name": "gunzip",
+      "aliasOf": "gzip"
+    },
+    {
+      "name": "uncompress",
+      "aliasOf": "gzip"
+    },
+    {
+      "name": "zcat",
+      "aliasOf": "gzip"
     }
   ],
   "dropped": [
     {
-      "name": "gunzip",
-      "reason": "script",
-      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
-    },
-    {
       "name": "gzexe",
-      "reason": "script",
-      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
-    },
-    {
-      "name": "uncompress",
-      "reason": "script",
-      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
-    },
-    {
-      "name": "zcat",
       "reason": "script",
       "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
     },

@@ -5,22 +5,23 @@
   "pname": "byacc",
   "version": "20260126",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "byacc",
   "binaries": [
     {
       "name": "byacc",
       "kind": "wasm",
-      "sourceSha256": "cbd11215d013980830c0327029d8e9a861670d97328d8b1b60be6f3cd6e274e0",
-      "sourceBytes": 196669,
+      "sourceSha256": "13aca806fdaaffa7f1f2728964513edd361c3639d911a324eed13b8a85180810",
+      "sourceBytes": 204068,
       "exceptions": null,
       "compatStubs": [
+        "chmod",
         "mkstemp",
         "umask"
       ],
       "file": "bin/byacc",
-      "sha256": "f67f36ee173ee5caa96d445b24048ba004c5f816e920742bb34eb27bd06b0a24",
-      "bytes": 162942
+      "sha256": "7c1d89d99c9ebe49a5b165cfee5d49b166234e1ff797403f1a3a4d74b5a1c074",
+      "bytes": 169729
     },
     {
       "name": "yacc",

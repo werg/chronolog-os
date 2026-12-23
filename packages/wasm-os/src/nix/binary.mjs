@@ -15,6 +15,7 @@
  * @property {'wasm-eh-v1' | null} [exceptions]
  * @property {string[]} [compatStubs]
  * @property {string} [forkBuild] the Chronolog whose `compileWasmFork` prepared a program that calls `fork`
+ * @property {{ maxMemoryBytes: number }} [limits] the memory it needs, where an OS command's usual is too little
  * @property {string} [file]
  * @property {string} [sha256]
  * @property {number} [bytes]

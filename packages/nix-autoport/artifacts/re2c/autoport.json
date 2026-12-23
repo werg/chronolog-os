@@ -5,129 +5,19 @@
   "pname": "re2c",
   "version": "4.6",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "re2c",
   "binaries": [
     {
       "name": "re2c",
       "kind": "wasm",
-      "sourceSha256": "98be812eabfa1f0ed8df73d3143099ae519aae7488f9db740c37179843320414",
-      "sourceBytes": 1388808,
-      "exceptions": null,
+      "sourceSha256": "275c116173d3298d1be02e15b348b1bac3dd12786be8f21b8bd8ca2aee14dd6c",
+      "sourceBytes": 1652892,
+      "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/re2c",
-      "sha256": "b0386f8ec89f79aaafb037198abdc73c2a487375c7c078f072cd657d9880e87c",
-      "bytes": 910744
-    },
-    {
-      "name": "re2d",
-      "kind": "wasm",
-      "sourceSha256": "907c23e939e4f97de5717f245fae143a171d1f8f8059e695dbe9d717b22b8dbc",
-      "sourceBytes": 1388808,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2d",
-      "sha256": "f0bab2a410c7046999d6572494ed7ccdf12cbc7007d0f604e9999e111ac9e20a",
-      "bytes": 910744
-    },
-    {
-      "name": "re2go",
-      "kind": "wasm",
-      "sourceSha256": "afacbcb68791e9ef905ba8bfcb1e2b2b00a87f797459d4bb2f9d7ef298453be0",
-      "sourceBytes": 1388825,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2go",
-      "sha256": "3c29ae9b4acda778015bfa21460bc9f5bcd0f44fad5dd3b23050d5385fad0fcf",
-      "bytes": 910763
-    },
-    {
-      "name": "re2hs",
-      "kind": "wasm",
-      "sourceSha256": "377a15d4f41a5bc4fb5e5f4c01a268bdbda9312685b4653fe41e5858fbc5ef02",
-      "sourceBytes": 1388825,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2hs",
-      "sha256": "3e4edbd193fc44cf1c7935ab3e46b699478220d6a58da923741ddb4dcbe5e58c",
-      "bytes": 910763
-    },
-    {
-      "name": "re2js",
-      "kind": "wasm",
-      "sourceSha256": "059f27a0bcccb5a8e6de7feebe87e5c4b39a801ba045f513846c1a2ac968e7d3",
-      "sourceBytes": 1388825,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2js",
-      "sha256": "176dc2769999361e2dc276d6d27815418bb3d228e7bdab4baf4025f039b62689",
-      "bytes": 910763
-    },
-    {
-      "name": "re2ocaml",
-      "kind": "wasm",
-      "sourceSha256": "0afd32e00d7f5abb548ee8dd6eb31d3258ca1b35cde8668ef34135fb7ec29c5c",
-      "sourceBytes": 1388908,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2ocaml",
-      "sha256": "3da985add4810d6e24717946b17ef68e7fc4c45d653a65dd7cf548637b2f13ca",
-      "bytes": 910848
-    },
-    {
-      "name": "re2py",
-      "kind": "wasm",
-      "sourceSha256": "9f9ec631497309ae6ac512e43a27dbc4795372244c4083117e2ee00588e1d5f8",
-      "sourceBytes": 1388825,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2py",
-      "sha256": "03f2ceeff81a328aaa22d7200b3e7fcb12fe855bb1c2f13fc050561b55458f26",
-      "bytes": 910763
-    },
-    {
-      "name": "re2rust",
-      "kind": "wasm",
-      "sourceSha256": "2550253f07f1d3e53365df73b956d1b37854b732726c50d8cf09b7f97f09af50",
-      "sourceBytes": 1388875,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2rust",
-      "sha256": "dc33787c88dd483bdd6dddd9d6bd6afb0c136344d57e0ac060ca7d6ea7d4cc0f",
-      "bytes": 910816
-    },
-    {
-      "name": "re2swift",
-      "kind": "wasm",
-      "sourceSha256": "f1565ac6496ba8ec03e9215de8d28a3acd8027811ca3d59ac4a4f594bee0d6de",
-      "sourceBytes": 1388908,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2swift",
-      "sha256": "273a443ebc3fd165856ad92c34a6d64a669bc4b061c6e845bbcfb39f27b139d7",
-      "bytes": 910848
-    },
-    {
-      "name": "re2v",
-      "kind": "wasm",
-      "sourceSha256": "86f14c8696333c85c96567326acb983388790e9f1adb3e652771babb1928ad92",
-      "sourceBytes": 1388808,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2v",
-      "sha256": "02f5f115fb7d16680711cda1dab3e68e5721ba5928ee199077f72910210ab908",
-      "bytes": 910744
-    },
-    {
-      "name": "re2zig",
-      "kind": "wasm",
-      "sourceSha256": "f1b957c2cee9cd5700b7335d64b99df48f7bc1a08b5d9ce22fe82b16bb768dfe",
-      "sourceBytes": 1388858,
-      "exceptions": null,
-      "compatStubs": [],
-      "file": "bin/re2zig",
-      "sha256": "1a25b3ef8d9363149cd16cb7a6f7179c0179f5b79c2cb66e33e62c5fa2d9f321",
-      "bytes": 910796
+      "sha256": "802e28bb0784dd5f18e53a44ef33220c7c5208ec9156c7fd665b5066cb2cb691",
+      "bytes": 1052509
     }
   ],
   "dropped": [],
@@ -142,7 +32,7 @@
   },
   "storePaths": {
     "rewritten": [
-      "/nix/store/wcdd9lc9icafaqandk78lf1vpw62jxnp-re2c-static-wasm32-unknown-wasip1-4.6/share/re2c"
+      "/nix/store/l4mijmhvqdng2l6xyzxfbazgzf8172ai-re2c-static-wasm32-unknown-wasip1-4.6/share/re2c"
     ],
     "unresolved": []
   }

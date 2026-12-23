@@ -1242,6 +1242,9 @@ impl Shell {
             }
         }
         let _ = writeln!(stderr, "sh: {cmd}: command not found");
+        if let Some(say) = fs::read_to_string(crate::pkg::LIST).ok().and_then(|list| crate::pkg::absent(cmd, &list)) {
+            let _ = writeln!(stderr, "{cmd}: {say}");
+        }
         127
     }
 

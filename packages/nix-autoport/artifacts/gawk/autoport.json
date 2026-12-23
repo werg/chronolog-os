@@ -5,28 +5,23 @@
   "pname": "gawk",
   "version": "5.4.1",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "gawk",
   "binaries": [
     {
-      "name": "awk",
+      "name": "gawk",
       "kind": "wasm",
-      "sourceSha256": "1a9dd26a38811227cdae45c0e462ebf93e2cc433658773ec7b8849d4ddfc9d67",
-      "sourceBytes": 1221417,
+      "sourceSha256": "4c9e1354bd37fe70498844978a47006d3f244fb7b3b2b07d31ab63bd21a84913",
+      "sourceBytes": 1244632,
       "exceptions": "wasm-eh-v1",
-      "compatStubs": [
-        "getegid",
-        "geteuid",
-        "getgid",
-        "getuid"
-      ],
-      "file": "bin/awk",
-      "sha256": "7d6f3b9a8f2832734a0999adc1a6c616dacc9442ee1dc0f51f0ef8ee4fe1eede",
-      "bytes": 761942
+      "compatStubs": [],
+      "file": "bin/gawk",
+      "sha256": "e593ceb4f7b32d1ee68d12290ae9bf8adf3cb6e596109745b618c09666c19771",
+      "bytes": 780008
     },
     {
-      "name": "gawk",
-      "aliasOf": "awk"
+      "name": "awk",
+      "aliasOf": "gawk"
     }
   ],
   "dropped": [],
@@ -41,7 +36,7 @@
   },
   "storePaths": {
     "rewritten": [
-      "/nix/store/7dy2b4xr6z7ys72n17vzbqnvvjqfy9ax-gawk-static-wasm32-unknown-wasip1-5.4.1/share/awk"
+      "/nix/store/4yssb9jiihz5kc4z63fd73wj9w07lhsq-gawk-static-wasm32-unknown-wasip1-5.4.1/share/awk"
     ],
     "unresolved": [
       "gawk-static-wasm32-unknown-wasip1-5.4.1"

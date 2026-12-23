@@ -5,77 +5,99 @@
   "pname": "xz",
   "version": "5.8.4",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
+  "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "primary": "xz",
   "binaries": [
     {
-      "name": "lzcat",
+      "name": "xz",
       "kind": "wasm",
-      "sourceSha256": "c0607f5a4a36f5ba25f3c464e52a53251d571c1b2cfe8307f8765e85468d27db",
-      "sourceBytes": 262641,
+      "sourceSha256": "34db880c13d7685cfdfa7b4f9225766eac1f6dc489241bab28fe105c3847ed1d",
+      "sourceBytes": 273240,
       "exceptions": null,
-      "compatStubs": [
-        "alarm",
-        "fchown",
-        "geteuid",
-        "getrlimit"
-      ],
-      "file": "bin/lzcat",
-      "sha256": "b781d0488661caf20c0d3486a44bcefa80ff0bb031be65b88cc0711ebba008b6",
-      "bytes": 219623
+      "compatStubs": [],
+      "file": "bin/xz",
+      "sha256": "6e2cc694276314a7e7a07930ba7c21276b5da32a9b1bccd09ce10a9b7584b758",
+      "bytes": 227868,
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
+    },
+    {
+      "name": "lzcat",
+      "aliasOf": "xz",
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     },
     {
       "name": "lzma",
-      "aliasOf": "lzcat"
+      "aliasOf": "xz",
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     },
     {
       "name": "lzmadec",
       "kind": "wasm",
-      "sourceSha256": "5cef27ab17987f390163448cd4b35d84a159342e538c8368f3fc1451d744ad3d",
-      "sourceBytes": 75835,
+      "sourceSha256": "f5443a011b47837cd32ec1de6e8849d09098da5decd4db2ebd907ea3e75d8438",
+      "sourceBytes": 82994,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/lzmadec",
-      "sha256": "cbe76d366db0b0794aa418797825dc540bb10b5bc4a051780c8e73b325d37ef6",
-      "bytes": 61627
+      "sha256": "477c6cbe017b062332ee5d13b5f1379ee13c465389ff56ca32db916689983c40",
+      "bytes": 67577,
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     },
     {
       "name": "lzmainfo",
       "kind": "wasm",
-      "sourceSha256": "420812028d0d45e3ac09a6b1a9eb2a6d260c90580d15fa2a0aafc2715ea25fe2",
-      "sourceBytes": 87674,
+      "sourceSha256": "70b1a2d3a4a9a4fa23c35a33b42231f785f179043633b4add79f011ac00af3c2",
+      "sourceBytes": 94829,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/lzmainfo",
-      "sha256": "37bb29b1e267f1f21d1703b1838730558ea658b37169f6c603a9189d483441d3",
-      "bytes": 50684
+      "sha256": "5665d02c745eb7881a2b72f6b345e3dab94ba27a1a5f3dcb64cafcbdd69df8f6",
+      "bytes": 56666,
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     },
     {
       "name": "unlzma",
-      "aliasOf": "lzcat"
+      "aliasOf": "xz",
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     },
     {
       "name": "unxz",
-      "aliasOf": "lzcat"
-    },
-    {
-      "name": "xz",
-      "aliasOf": "lzcat"
+      "aliasOf": "xz",
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     },
     {
       "name": "xzcat",
-      "aliasOf": "lzcat"
+      "aliasOf": "xz",
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     },
     {
       "name": "xzdec",
       "kind": "wasm",
-      "sourceSha256": "8324f6f1b9003d2e132311dfd51329316f28bf7c3e45401589d99494e5f7e27b",
-      "sourceBytes": 114537,
+      "sourceSha256": "7f1bfdf3abe513f37ddde5bebecceeddb1b8ed4c7835b8f5637efc74bae02ac9",
+      "sourceBytes": 121694,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/xzdec",
-      "sha256": "97ae60f11bebec5604976e0bccb3a36614bcee24e26c8c005e64bbebcf090aa5",
-      "bytes": 97415
+      "sha256": "2e8210c81dc0ca7cb67c3862794cdf8ee362ba1863ebe79324410cd39226ca26",
+      "bytes": 103474,
+      "limits": {
+        "maxMemoryBytes": 805306368
+      }
     }
   ],
   "dropped": [

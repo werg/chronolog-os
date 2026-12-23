@@ -7,7 +7,7 @@ import { checkNixCatalogue, NIX_CATALOGUE_FORMAT, putNixCatalogueRoot } from '..
 import { nix, nixErrorLine } from './nix.mjs'
 
 /** @import { Cas } from '../shapes.mjs' */
-/** @import { CataloguePackage, NixCatalogue } from '../nix-catalogue.mjs' */
+/** @import { AbsentCommand, CataloguePackage, NixCatalogue } from '../nix-catalogue.mjs' */
 /** @import { ConvertedPackage } from './convert.mjs' */
 /** @typedef {{ description: string, homepage: string | null, license: string[], program: string, drvPath: string }} NixMeta */
 /** @typedef {Omit<CataloguePackage, 'objects'>} NewPackage */
@@ -83,11 +83,12 @@ export async function ownArchive(cas, pkg, release) {
  * each compressed as Chronolog transfers and stores it (`encodeCasBody`), so a host keeps it as it is.
  * One with an archive of its own (`ownArchive`) is listed as it comes, and `cas` need not have it.
  * @param {Cas} cas
- * @param {{ packages: readonly CataloguePackage[], converter: NixCatalogue['converter'], release: (archiveSha256: string) => string }} options
- *   `release`: the URL of the directory the archive is published in
+ * @param {{ packages: readonly CataloguePackage[], converter: NixCatalogue['converter'], release: (archiveSha256: string) => string, absent?: readonly AbsentCommand[] }} options
+ *   `release`: the URL of the directory the archive is published in; `absent`: what to say of commands
+ *   people ask for, left out for those that a package here has
  * @returns {Promise<{ catalogue: NixCatalogue, archive: Uint8Array }>}
  */
-export async function buildNixCatalogue(cas, { packages, converter, release }) {
+export async function buildNixCatalogue(cas, { packages, converter, release, absent = [] }) {
   /** @type {CataloguePackage[]} */
   const list = []
   /** @type {Uint8Array[]} */
@@ -102,8 +103,11 @@ export async function buildNixCatalogue(cas, { packages, converter, release }) {
   }
   const archive = new Uint8Array(Buffer.concat(segments, offset))
   const digest = sha256(archive)
-  const root = await putNixCatalogueRoot(cas, { format: NIX_CATALOGUE_FORMAT, packages: list })
+  const had = new Set(list.flatMap(p => [p.attr, ...p.commands.map(c => c.name)]))
+  const notes = absent.map(note => ({ ...note, names: note.names.filter(name => !had.has(name)) })).filter(note => note.names.length)
+  const named = { packages: list, ...(notes.length ? { absent: notes } : {}) }
+  const root = await putNixCatalogueRoot(cas, { format: NIX_CATALOGUE_FORMAT, ...named })
   const name = `chronolog-nix-catalogue-${digest.slice(0, 12)}.bin`
   return { archive, catalogue: checkNixCatalogue({ format: NIX_CATALOGUE_FORMAT, converter, root,
-    archive: { name, url: `${release(digest)}/${name}`, sha256: digest, bytes: archive.length }, packages: list }) }
+    archive: { name, url: `${release(digest)}/${name}`, sha256: digest, bytes: archive.length }, ...named }) }
 }
