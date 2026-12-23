@@ -91,13 +91,12 @@ export function checkClangImage(dir = imageRoot) {
 }
 
 /**
- * The package ships the image's fetched files whole: with image-files.json (committed), every file
- * it lists must be below the image with its sha256 (scripts/fetch-os-image.mjs puts them there; they
+ * The package ships the image's fetched files whole: every file that image-files.json (committed)
+ * lists must be below the image with its sha256 (scripts/fetch-os-image.mjs puts them there; they
  * are not committed), and no other file may sit where they go, so the package is the indexed image.
  */
 export function checkFetchedImage(dir = imageRoot) {
   const indexPath = join(dir, 'image-files.json')
-  if (!existsSync(indexPath)) return
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
   const present = ['artifacts', 'jobs'].flatMap(top => existsSync(join(dir, top))
     ? readdirSync(join(dir, top), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
@@ -120,10 +119,10 @@ export function checkToolBuilds(dir = imageRoot) {
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
   const out = join(dir, 'artifacts', index.dir)
   const present = existsSync(out) ? readdirSync(out).sort() : []
-  assert.deepEqual(present, Object.keys(index.programs).map(key => `${key}.wasm`).sort(),
+  assert.deepEqual(present, [...new Set(Object.values(index.programs).map(program => `${program.root}.wasm`))].sort(),
     'the tool builds in artifacts/ are not the ones tool-builds.json lists: run scripts/build-tool-builds.mjs (or fetch the image) before packing')
   for (const [key, program] of Object.entries(index.programs)) {
-    assert.equal(readFileSync(join(out, `${key}.wasm`)).byteLength, program.bytes, `tool build drift: ${key}`)
+    assert.equal(readFileSync(join(out, `${program.root}.wasm`)).byteLength, program.bytes, `tool build drift: ${key}`)
   }
 }
 

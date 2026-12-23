@@ -11,15 +11,12 @@ import { LogService, createLogIdentity } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
-import { PYTHON_IMAGE_INDEX, pythonImageMissing } from './job-helpers.mjs'
+import { PYTHON_IMAGE_INDEX } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
-const index = pythonImageMissing ? null : JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8'))
-const gate = {
-  timeout: 600_000,
-  skip: pythonImageMissing || (index.builds === undefined &&
-    'build the Python image with its one-shot builds: node scripts/build-python-image.mjs --from <image> --wheelhouse <wheelhouse>'),
-}
+const index = JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8'))
+assert.ok(index.builds, 'build the Python image with its one-shot builds: node scripts/build-python-image.mjs --from <image> --wheelhouse <wheelhouse>')
+const gate = { timeout: 600_000 }
 
 /** A host holding the image whole, and a device that fetches what it reads from it. */
 async function imageOs(t) {
