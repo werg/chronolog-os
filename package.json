@@ -49,6 +49,7 @@
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.browser.json && node node_modules/typescript/bin/tsc -p tsconfig.strict.json",
     "verify": "npm run typecheck && node scripts/fetch-os-image.mjs && npm run verify:inventory && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos",
     "verify:upstream": "node scripts/private-tmp.mjs node scripts/verify-upstream.mjs",
+    "dev-battery": "node scripts/private-tmp.mjs node scripts/dev-battery.mjs",
     "bench:os": "node scripts/private-tmp.mjs node scripts/bench-os.mjs",
     "bench:os:check": "node scripts/private-tmp.mjs node scripts/bench-os.mjs --check default"
   },
