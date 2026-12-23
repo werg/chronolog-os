@@ -617,5 +617,18 @@ fn rg_prints_what_ripgrep_prints_and_says_what_it_could_not_search() {
     check("foo d/early", 0, "binary file matches (found \"\\0\" byte around offset 3)\n", "");
     check("-l --hidden foo d", 0, "d/.git/c\nd/b\nd/late\n", "");
     check("-n -C1 bar a d/b", 0, "a-1-foo\na:2:bar\na-3-foo foo\n", "");
+    // Types, the ignore levels, several lines at once, replacing and headings
+    put("d/.gitignore", b"*.md\n");
+    put("d/e.md", b"foo\n");
+    put("d/.h.rs", b"foo\n");
+    check("-l -t rust foo d", 0, "d/.h.rs\n", "");
+    check("-l -T rust foo d", 0, "d/b\nd/late\n", "");
+    check("-l -u foo d", 0, "d/b\nd/e.md\nd/late\n", "");
+    check("-c -uuu foo d/.h.rs d/early", 0, "d/.h.rs:1\nd/early:2\n", "");
+    check("-t nope foo", 2, "", "rg: unrecognized file type: nope\n");
+    check("-U -n 'bar\\nfoo' a", 0, "2:bar\n3:foo foo\n", "");
+    check("-o -r '<$1>' 'f(o+)' a", 0, "<oo>\n<oo>\n<oo>\n", "");
+    check("--heading -x foo a d/b", 0, "a\nfoo\n\nd/b\nfoo\n", "");
+    check("--pcre2 foo a", 2, "", "rg: unrecognized flag --pcre2\n");
     std::fs::remove_dir_all(&root).unwrap();
 }

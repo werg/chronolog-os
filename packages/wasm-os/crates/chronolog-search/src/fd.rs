@@ -24,8 +24,7 @@ fn main() {
     let mut json_mode = false;
     let mut ignore_case: Option<bool> = None;
     let mut max_depth: Option<usize> = None;
-    let mut want_file = false;
-    let mut want_dir = false;
+    let (mut want_file, mut want_dir, mut want_link, mut want_empty) = (false, false, false, false);
     let mut extensions: Vec<String> = Vec::new();
     let mut excludes: Vec<Regex> = Vec::new();
     let mut pattern: Option<String> = None;
@@ -67,6 +66,8 @@ fn main() {
                     match args[i].as_str() {
                         "f" | "file" => want_file = true,
                         "d" | "directory" | "dir" => want_dir = true,
+                        "l" | "symlink" => want_link = true,
+                        "e" | "empty" => want_empty = true,
                         other => invalid(a, other),
                     }
                 }
@@ -118,6 +119,7 @@ fn main() {
         no_ignore,
         max_depth,
         globs: Vec::new(),
+        types: Vec::new(),
     };
     let mut stdout = io::stdout().lock();
     let mut json_entries = Vec::new();
@@ -133,8 +135,24 @@ fn main() {
         }
         searched = true;
         for ent in walk(&abs, root, &cwd, &walk_opts) {
-            if (want_file || want_dir) && ((ent.is_dir && !want_dir) || (!ent.is_dir && !want_file)) {
-                continue;
+            // A link is of its own kind, whatever it points to
+            let link = (want_file || want_dir || want_link || want_empty)
+                && fs::symlink_metadata(&ent.abs_path).is_ok_and(|m| m.is_symlink());
+            if want_file || want_dir || want_link {
+                let wanted = if link { want_link } else if ent.is_dir { want_dir } else { want_file };
+                if !wanted {
+                    continue;
+                }
+            }
+            if want_empty {
+                let empty = if ent.is_dir {
+                    fs::read_dir(&ent.abs_path).is_ok_and(|mut entries| entries.next().is_none())
+                } else {
+                    fs::metadata(&ent.abs_path).is_ok_and(|m| m.len() == 0)
+                };
+                if link || !empty {
+                    continue;
+                }
             }
             if excludes.iter().any(|re| re.is_match(&ent.rel_path)) {
                 continue;
@@ -171,7 +189,9 @@ fn main() {
                     "type": if ent.is_dir { "dir" } else { "file" }
                 }));
             } else {
-                let _ = writeln!(stdout, "{}", ent.display_path);
+                // fd ends a folder's path with a slash
+                let slash = if ent.is_dir && fs::symlink_metadata(&ent.abs_path).is_ok_and(|m| m.is_dir()) { "/" } else { "" };
+                let _ = writeln!(stdout, "{}{slash}", ent.display_path);
             }
         }
     }

@@ -1,6 +1,6 @@
 //! `rg`: rg.wasm and the shell's built-in are this one function, and print as ripgrep does when its
 //! output is not a terminal.
-use super::ignore::{parse_gitignore_rule, resolve_path, walk, WalkOptions};
+use super::ignore::{glob_to_regex, parse_gitignore_rule, resolve_path, walk, WalkOptions};
 use regex::{Regex, RegexBuilder};
 use serde_json::json;
 use std::fs;
@@ -16,7 +16,11 @@ pub enum Stop {
 enum Mode {
     Lines,
     Count,
+    CountMatches,
     Files,
+    Without,
+    Json,
+    TypeList,
 }
 
 #[derive(Clone, Copy)]
@@ -31,12 +35,24 @@ struct Options {
     case: Case,
     fixed: bool,
     word: bool,
+    line: bool,
     invert: bool,
-    numbers: bool,
+    numbers: Option<bool>,
+    column: bool,
+    heading: bool,
     only: bool,
     quiet: bool,
-    json: bool,
     list: bool,
+    multiline: bool,
+    dotall: bool,
+    /// Binary files found in a folder are searched as named ones are.
+    binary: bool,
+    /// No file is binary.
+    text: bool,
+    unrestricted: usize,
+    messages: bool,
+    replace: Option<String>,
+    pattern_files: Vec<String>,
     with_name: Option<bool>,
     before: Option<usize>,
     after: Option<usize>,
@@ -53,9 +69,13 @@ const SHORT: &[(char, &str)] = &[
     ('n', "line-number"), ('N', "no-line-number"), ('o', "only-matching"), ('q', "quiet"),
     ('H', "with-filename"), ('I', "no-filename"), ('.', "hidden"), ('h', "help"), ('e', "regexp"),
     ('A', "after-context"), ('B', "before-context"), ('C', "context"), ('m', "max-count"),
-    ('g', "glob"), ('d', "max-depth"),
+    ('g', "glob"), ('d', "max-depth"), ('t', "type"), ('T', "type-not"), ('u', "unrestricted"),
+    ('x', "line-regexp"), ('f', "file"), ('U', "multiline"), ('r', "replace"), ('a', "text"), ('L', "follow"),
 ];
-const VALUED: &[&str] = &["regexp", "after-context", "before-context", "context", "max-count", "glob", "max-depth"];
+const VALUED: &[&str] = &[
+    "regexp", "after-context", "before-context", "context", "max-count", "glob", "max-depth", "type", "type-not",
+    "file", "replace", "iglob", "sort", "color", "maxdepth",
+];
 
 /// A mistake in the arguments: it is told, and the exit status is 2.
 struct Mistake(String);
@@ -73,16 +93,45 @@ impl Options {
             "word-regexp" => self.word = true,
             "invert-match" => self.invert = true,
             "count" => self.mode = Mode::Count,
+            "count-matches" => self.mode = Mode::CountMatches,
             "files-with-matches" => self.mode = Mode::Files,
-            "line-number" => self.numbers = true,
-            "no-line-number" => self.numbers = false,
+            "files-without-match" => self.mode = Mode::Without,
+            "json" => self.mode = Mode::Json,
+            "type-list" => self.mode = Mode::TypeList,
+            "line-number" => self.numbers = Some(true),
+            "no-line-number" => self.numbers = Some(false),
+            "column" => self.column = true,
+            "no-column" => self.column = false,
+            "heading" => self.heading = true,
+            "no-heading" => self.heading = false,
             "only-matching" => self.only = true,
             "quiet" => self.quiet = true,
+            "line-regexp" => self.line = true,
+            "multiline" => self.multiline = true,
+            "multiline-dotall" => self.dotall = true,
+            "binary" => self.binary = true,
+            "text" => self.text = true,
+            "no-messages" => self.messages = false,
+            "replace" => self.replace = Some(value.to_string()),
+            "file" => self.pattern_files.push(value.to_string()),
+            // What these ask for is what happens anyway: links are followed and paths sorted
+            "follow" | "no-config" | "sort-files" => {}
+            "sort" if value == "path" || value == "none" => {}
+            "color" if value == "never" || value == "auto" => {}
+            "sort" | "color" => return Ok(Some(Stop::Unsupported(format!("unsupported value '{value}' for {shown}")))),
+            "unrestricted" => {
+                self.unrestricted += 1;
+                match self.unrestricted {
+                    1 => self.walk.no_ignore = true,
+                    2 => self.walk.hidden = true,
+                    3 => self.binary = true,
+                    _ => return Err(Mistake(format!("error parsing flag {shown}: flag can only be repeated up to 3 times"))),
+                }
+            }
             "with-filename" => self.with_name = Some(true),
             "no-filename" => self.with_name = Some(false),
             "hidden" => self.walk.hidden = true,
             "no-ignore" => self.walk.no_ignore = true,
-            "json" => self.json = true,
             "files" => self.list = true,
             "help" => return Ok(Some(Stop::Help)),
             "regexp" => self.patterns.push(value.to_string()),
@@ -90,21 +139,51 @@ impl Options {
             "before-context" => self.before = Some(number()?),
             "context" => self.context = number()?,
             "max-count" => self.most = Some(number()?),
-            "max-depth" => self.walk.max_depth = Some(number()?),
-            "glob" => self.walk.globs.push(parse_gitignore_rule(value).ok_or_else(|| Mistake(format!("error parsing glob '{value}'")))?),
+            "max-depth" | "maxdepth" => self.walk.max_depth = Some(number()?),
+            "glob" | "iglob" => {
+                let bad = || Mistake(format!("error parsing glob '{value}'"));
+                let mut rule = parse_gitignore_rule(value).ok_or_else(bad)?;
+                if name == "iglob" {
+                    rule.re = Regex::new(&format!("(?i){}", rule.re.as_str())).map_err(|_| bad())?;
+                }
+                self.walk.globs.push(rule);
+            }
+            "type" | "type-not" => self.walk.types.push((name == "type-not", names_of(value)?)),
             _ => return Ok(Some(Stop::Unsupported(format!("unrecognized flag {shown}")))),
         }
         Ok(None)
     }
 }
 
+/// ripgrep's table of file types, as `rg --type-list` of 14.1.1 prints it. The `ignore` crate holds
+/// the same one, but depending on it makes every program built with it some 200 KB larger.
+const TYPES: &str = include_str!("types.txt");
+
+fn types() -> impl Iterator<Item = (&'static str, &'static str)> {
+    TYPES.lines().filter_map(|line| line.split_once(": "))
+}
+
+/// What the files of a type, or of `all`, are named.
+fn names_of(name: &str) -> Result<Vec<Regex>, Mistake> {
+    let names: Vec<Regex> = types()
+        .filter(|(own, _)| name == "all" || *own == name)
+        .flat_map(|(_, globs)| globs.split(", "))
+        .filter_map(|glob| glob_to_regex(glob, false))
+        .collect();
+    if names.is_empty() {
+        return Err(Mistake(format!("unrecognized file type: {name}")));
+    }
+    Ok(names)
+}
+
 /// The options and the other arguments, or why there is nothing to run.
 fn parse(args: &[String]) -> Result<Result<(Options, Vec<String>), Stop>, Mistake> {
     let mut options = Options {
-        mode: Mode::Lines, case: Case::Exact, fixed: false, word: false, invert: false, numbers: false,
-        only: false, quiet: false, json: false, list: false, with_name: None, before: None, after: None,
-        context: 0, most: None, patterns: Vec::new(),
-        walk: WalkOptions { hidden: false, no_ignore: false, max_depth: None, globs: Vec::new() },
+        mode: Mode::Lines, case: Case::Exact, fixed: false, word: false, line: false, invert: false, numbers: None,
+        column: false, heading: false, only: false, quiet: false, list: false, multiline: false, dotall: false,
+        binary: false, text: false, unrestricted: 0, messages: true, replace: None, pattern_files: Vec::new(),
+        with_name: None, before: None, after: None, context: 0, most: None, patterns: Vec::new(),
+        walk: WalkOptions { hidden: false, no_ignore: false, max_depth: None, globs: Vec::new(), types: Vec::new() },
     };
     let mut operands = Vec::new();
     let mut rest = args.iter();
@@ -165,6 +244,8 @@ fn parse(args: &[String]) -> Result<Result<(Options, Vec<String>), Stop>, Mistak
 enum Origin {
     /// Named by the caller: it is searched, and a match in it is only reported.
     Named,
+    /// Standard input, which is read in pieces as a found file is.
+    Input,
     /// Found in a folder: searching stops at the NUL.
     Walked,
 }
@@ -180,12 +261,53 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// Searches one file and says whether it matched.
+    /// The lines that match, and for each the places in it that do. With `-U` a match may cover
+    /// several lines. The count is of matching lines, or of matches with `-U` and `--count-matches`.
+    fn hits(&self, text: &str, lines: &[&str]) -> (Vec<usize>, Vec<Vec<(usize, usize)>>, usize) {
+        let options = self.options;
+        let most = options.most.unwrap_or(usize::MAX);
+        let mut spans = vec![Vec::new(); lines.len()];
+        let mut matched = vec![false; lines.len()];
+        let mut matches = 0;
+        if options.multiline {
+            let starts: Vec<usize> = lines.iter().map(|line| line.as_ptr() as usize - text.as_ptr() as usize).collect();
+            let line_of = |at: usize| starts.partition_point(|&start| start <= at).saturating_sub(1);
+            for found in self.regex.find_iter(text).filter(|m| m.start() < text.len()).take(most) {
+                matches += 1;
+                for i in line_of(found.start())..=line_of(found.end().saturating_sub(1).max(found.start())) {
+                    matched[i] = true;
+                    let from = found.start().saturating_sub(starts[i]).min(lines[i].len());
+                    let to = (found.end() - starts[i]).min(lines[i].len());
+                    spans[i].push((from, to));
+                }
+            }
+        } else {
+            for (i, line) in lines.iter().enumerate() {
+                matched[i] = self.regex.is_match(line);
+            }
+        }
+        let hits: Vec<usize> = (0..lines.len()).filter(|&i| matched[i] != options.invert).take(most).collect();
+        if !options.multiline && !options.invert && (options.only || options.column || options.mode == Mode::CountMatches) {
+            for &i in &hits {
+                spans[i] = self.regex.find_iter(lines[i]).map(|m| (m.start(), m.end())).collect();
+                matches += spans[i].len();
+            }
+        }
+        let counts_matches = !options.invert
+            && (options.mode == Mode::CountMatches || options.mode == Mode::Count && (options.only || options.multiline));
+        let count = if counts_matches { matches } else { hits.len() };
+        (hits, spans, count)
+    }
+
+    /// Searches one file and says whether there is something to tell of it: a match, or with
+    /// `--files-without-match` none.
     fn file(&mut self, data: &[u8], name: Option<&str>, origin: Origin, out: &mut dyn Write) -> bool {
         let options = self.options;
-        let nul = data.iter().position(|&b| b == 0);
-        // A walked file is searched up to the piece that holds its first NUL
-        let stopped = nul.filter(|_| origin == Origin::Walked);
+        let nul = data.iter().position(|&b| b == 0).filter(|_| !options.text);
+        // A file found in a folder is searched up to the piece that holds its first NUL
+        let found = origin == Origin::Walked;
+        let stopped = nul.filter(|_| found);
+        let all = data;
         let data = match stopped {
             Some(at) => {
                 let piece = at / PIECE * PIECE;
@@ -193,54 +315,42 @@ impl Search<'_> {
             }
             None => data,
         };
-        if stopped.is_some() && options.mode == Mode::Count {
+        let counting = matches!(options.mode, Mode::Count | Mode::CountMatches);
+        if stopped.is_some() && !options.binary && (counting || options.mode == Mode::Without) {
             return false;
         }
-        let text = String::from_utf8_lossy(data);
+        // `--binary` goes on beyond the NUL
+        let text = String::from_utf8_lossy(if options.binary && stopped.is_some() { all } else { data });
         let lines: Vec<&str> = text.lines().collect();
-        let most = options.most.unwrap_or(usize::MAX);
-        let hits: Vec<usize> = (0..lines.len())
-            .filter(|&i| self.regex.is_match(lines[i]) != options.invert)
-            .take(most)
-            .collect();
+        let (hits, spans, count) = self.hits(&text, &lines);
+        let label = name.unwrap_or("<stdin>");
+        if options.mode == Mode::Without {
+            if hits.is_empty() && !options.quiet {
+                let _ = writeln!(out, "{label}");
+            }
+            return hits.is_empty();
+        }
+        // With `--binary` a match beyond the NUL is told of too
+        let beyond = stopped.is_some() && options.binary && !hits.is_empty();
         if hits.is_empty() {
             return false;
         }
         if options.quiet {
             return true;
         }
-        let label = name.unwrap_or("<stdin>");
         match options.mode {
             Mode::Files => {
                 let _ = writeln!(out, "{label}");
                 return true;
             }
-            Mode::Count => {
-                let count = if options.only && !options.invert {
-                    hits.iter().map(|&i| self.regex.find_iter(lines[i]).count()).sum()
-                } else {
-                    hits.len()
-                };
+            Mode::Count | Mode::CountMatches => {
                 if let Some(name) = name {
                     let _ = write!(out, "{name}:");
                 }
                 let _ = writeln!(out, "{count}");
                 return true;
             }
-            Mode::Lines => {}
-        }
-        if options.json {
-            for i in hits {
-                let line = lines[i];
-                let found: Vec<_> = self.regex.find_iter(line).filter(|_| !options.invert)
-                    .map(|m| json!({ "match": { "text": m.as_str() }, "start": m.start(), "end": m.end() }))
-                    .collect();
-                let _ = writeln!(out, "{}", json!({
-                    "type": "match",
-                    "data": { "path": { "text": label }, "lines": { "text": format!("{line}\n") }, "line_number": i + 1, "submatches": found }
-                }));
-            }
-            return true;
+            _ => {}
         }
 
         let before = options.before.unwrap_or(options.context);
@@ -252,42 +362,94 @@ impl Search<'_> {
             next = (i + after + 1).min(lines.len()).max(next);
             shown.extend(from..next);
         }
-        if let (Some(at), Origin::Named) = (nul, origin) {
-            if at < PIECE || shown.iter().any(|&i| lines[i].contains('\0')) {
-                if let Some(name) = name {
-                    let _ = write!(out, "{name}: ");
+        if options.mode == Mode::Json {
+            for i in shown {
+                let line = lines[i];
+                let hit = hits.binary_search(&i).is_ok();
+                let found: Vec<_> = self.regex.find_iter(line).filter(|_| hit && !options.invert)
+                    .map(|m| json!({ "match": { "text": m.as_str() }, "start": m.start(), "end": m.end() }))
+                    .collect();
+                let _ = writeln!(out, "{}", json!({
+                    "type": if hit { "match" } else { "context" },
+                    "data": { "path": { "text": label }, "lines": { "text": format!("{line}\n") }, "line_number": i + 1, "submatches": found }
+                }));
+            }
+            return true;
+        }
+
+        let binary = nul.filter(|&at| !found && (at < PIECE || shown.iter().any(|&i| lines[i].contains('\0'))));
+        let binary = binary.or(nul.filter(|_| beyond));
+        if let Some(at) = binary {
+            // The lines read before the piece with the NUL are shown ahead of the report
+            let read = if found || origin == Origin::Input { at / PIECE * PIECE } else { 0 };
+            let mut end = 0;
+            shown.retain(|&i| {
+                end = lines[i].as_ptr() as usize - text.as_ptr() as usize + lines[i].len();
+                end < read
+            });
+        }
+        let heading = name.filter(|_| options.heading);
+        let numbers = options.numbers.unwrap_or(options.column);
+        let mut last: Option<usize> = None;
+        if !shown.is_empty() {
+            if let Some(name) = heading {
+                if self.grouped {
+                    let _ = writeln!(out);
                 }
-                let _ = writeln!(out, "binary file matches (found \"\\0\" byte around offset {at})");
-                return true;
+                let _ = writeln!(out, "{name}");
             }
         }
-        let mut last: Option<usize> = None;
-        for i in shown {
-            if before + after > 0 && last.map_or(self.grouped, |last| i > last + 1) {
+        for &i in &shown {
+            if before + after > 0 && last.map_or(self.grouped && heading.is_none(), |last| i > last + 1) {
                 let _ = writeln!(out, "--");
             }
             last = Some(i);
             let hit = hits.binary_search(&i).is_ok();
             let mark = if hit { ':' } else { '-' };
-            let mut label = String::new();
-            if let Some(name) = name {
-                label.push_str(name);
-                label.push(mark);
-            }
-            if options.numbers {
-                label.push_str(&(i + 1).to_string());
-                label.push(mark);
-            }
+            let prefix = |column: Option<usize>| {
+                let mut prefix = String::new();
+                if let Some(name) = name.filter(|_| heading.is_none()) {
+                    prefix.push_str(name);
+                    prefix.push(mark);
+                }
+                if numbers {
+                    prefix.push_str(&(i + 1).to_string());
+                    prefix.push(mark);
+                }
+                if let Some(column) = column.filter(|_| options.column) {
+                    prefix.push_str(&(column + 1).to_string());
+                    prefix.push(mark);
+                }
+                prefix
+            };
+            let line = lines[i];
+            let replace = options.replace.as_deref().filter(|_| hit && !options.invert);
             if hit && options.only && !options.invert {
-                for found in self.regex.find_iter(lines[i]).filter(|m| !m.is_empty()) {
-                    let _ = writeln!(out, "{label}{}", found.as_str());
+                for &(from, to) in spans[i].iter().filter(|(from, to)| from < to) {
+                    let part = &line[from..to];
+                    let part = match replace {
+                        Some(with) => self.regex.replace(part, with),
+                        None => part.into(),
+                    };
+                    let _ = writeln!(out, "{}{part}", prefix(Some(from)));
                 }
             } else {
-                let _ = writeln!(out, "{label}{}", lines[i]);
+                let column = spans[i].first().filter(|_| hit).map(|span| span.0);
+                let line = match replace {
+                    Some(with) => self.regex.replace_all(line, with),
+                    None => line.into(),
+                };
+                let _ = writeln!(out, "{}{line}", prefix(column));
             }
         }
-        self.grouped = true;
-        if let Some(at) = stopped {
+        self.grouped |= !shown.is_empty();
+        if let Some(at) = binary {
+            if let Some(name) = name {
+                let _ = write!(out, "{name}: ");
+            }
+            let _ = writeln!(out, "binary file matches (found \"\\0\" byte around offset {at})");
+            self.grouped = true;
+        } else if let Some(at) = stopped {
             if let Some(name) = name {
                 let _ = write!(out, "{name}: ");
             }
@@ -297,13 +459,16 @@ impl Search<'_> {
     }
 }
 
-fn explain(path: &str, error: &io::Error) -> String {
+fn why(error: &io::Error) -> String {
     // WASI numbers its errors otherwise
-    let why = match error.kind() {
+    match error.kind() {
         io::ErrorKind::NotFound => "No such file or directory (os error 2)".to_string(),
         _ => error.to_string(),
-    };
-    format!("rg: {path}: IO error for operation on {path}: {why}")
+    }
+}
+
+fn explain(path: &str, error: &io::Error) -> String {
+    format!("rg: {path}: IO error for operation on {path}: {}", why(error))
 }
 
 /// Runs `rg` with `args` in `cwd`, and returns its exit status.
@@ -316,29 +481,78 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write
         Ok(parsed) => parsed?,
         Err(Mistake(message)) => return fail(&message, err),
     };
+    if options.mode == Mode::TypeList {
+        let _ = out.write_all(TYPES.as_bytes());
+        return Ok(0);
+    }
+    let multiline_with = [(options.replace.is_some(), "--replace"), (options.mode == Mode::Json, "--json")];
+    if let Some((_, flag)) = multiline_with.iter().find(|(on, _)| options.multiline && *on) {
+        return Err(Stop::Unsupported(format!("unsupported flag {flag} with --multiline")));
+    }
+    if options.replace.is_some() && options.mode == Mode::Json {
+        return Err(Stop::Unsupported("unsupported flag --replace with --json".into()));
+    }
     let mut patterns = std::mem::take(&mut options.patterns);
-    if patterns.is_empty() && !options.list {
+    let mut input = Vec::new();
+    let mut input_read = false;
+    let given = !patterns.is_empty() || !options.pattern_files.is_empty();
+    for file in &options.pattern_files {
+        let read = if file == "-" {
+            input_read = true;
+            let mut text = Vec::new();
+            stdin.read_to_end(&mut text).map(|_| text)
+        } else {
+            fs::read(resolve_path(cwd, file))
+        };
+        match read {
+            Ok(text) => patterns.extend(String::from_utf8_lossy(&text).lines().map(str::to_string)),
+            Err(e) => return fail(&format!("{file}: {}", why(&e)), err),
+        }
+    }
+    if !given && !options.list {
         if operands.is_empty() {
             return fail("ripgrep requires at least one pattern to execute a search", err);
         }
         patterns.push(operands.remove(0));
     }
+    let newline = |p: &String| p.contains('\n') || !options.fixed && p.replace("\\\\", "").contains("\\n");
+    if !options.multiline && patterns.iter().any(newline) {
+        return fail("the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.", err);
+    }
+    let smart = !patterns.iter().any(|p| {
+        let mut chars = p.chars();
+        // A letter after a backslash names a class, not itself
+        std::iter::from_fn(|| match chars.next()? {
+            '\\' if !options.fixed => {
+                chars.next();
+                Some(false)
+            }
+            c => Some(c.is_uppercase()),
+        })
+        .any(|upper| upper)
+    });
+    let none = patterns.is_empty() && !options.list;
     let mut pattern = patterns.iter().map(|p| if options.fixed { regex::escape(p) } else { p.clone() }).collect::<Vec<_>>().join("|");
-    if options.word {
-        pattern = format!(r"\b(?:{pattern})\b");
+    if options.line {
+        pattern = format!("^(?:{pattern})$");
+    } else if options.word {
+        pattern = format!(r"\b{{start-half}}(?:{pattern})\b{{end-half}}");
+    }
+    if none {
+        pattern = r"[^\s\S]".to_string();
     }
     let ignore_case = match options.case {
         Case::Exact => false,
         Case::Ignore => true,
-        Case::Smart => !pattern.chars().any(char::is_uppercase),
+        Case::Smart => smart,
     };
-    let regex = RegexBuilder::new(&pattern).case_insensitive(ignore_case).build()
+    let regex = RegexBuilder::new(&pattern).case_insensitive(ignore_case)
+        .multi_line(options.multiline).dot_matches_new_line(options.dotall).build()
         .map_err(|e| Stop::Unsupported(format!("invalid regex '{pattern}': {e}")))?;
     let mut search = Search { options: &options, regex, grouped: false };
 
-    let mut input = Vec::new();
     if operands.is_empty() {
-        if !options.list {
+        if !options.list && !input_read {
             let _ = stdin.read_to_end(&mut input);
         }
         operands.push(if input.is_empty() { "." } else { "-" }.to_string());
@@ -352,7 +566,8 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write
     let (mut matched, mut failed) = (false, false);
     for operand in &operands {
         if operand == "-" && !options.list {
-            matched |= search.file(&input, names.then_some("<stdin>"), Origin::Named, out);
+            let name = names || matches!(options.mode, Mode::Files | Mode::Without);
+            matched |= search.file(&input, name.then_some("<stdin>"), Origin::Input, out);
         } else {
             let abs = resolve_path(cwd, operand);
             let meta = match fs::metadata(&abs) {
@@ -364,7 +579,9 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write
                 Ok(meta) if meta.is_dir() => Origin::Walked,
                 Ok(_) => Origin::Named,
                 Err(e) => {
-                    let _ = writeln!(err, "{}", explain(operand, &e));
+                    if options.messages {
+                        let _ = writeln!(err, "{}", explain(operand, &e));
+                    }
                     failed = true;
                     continue;
                 }
@@ -379,12 +596,14 @@ pub fn run(args: &[String], cwd: &str, stdin: &mut dyn Read, out: &mut dyn Write
                 }
                 match fs::read(&entry.abs_path) {
                     Ok(data) => {
-                        let listed = options.mode == Mode::Files || options.json;
+                        let listed = matches!(options.mode, Mode::Files | Mode::Without | Mode::Json);
                         let name = (names || listed).then_some(entry.display_path.as_str());
                         matched |= search.file(&data, name, origin, out);
                     }
                     Err(e) => {
-                        let _ = writeln!(err, "{}", explain(&entry.display_path, &e));
+                        if options.messages {
+                            let _ = writeln!(err, "{}", explain(&entry.display_path, &e));
+                        }
                         failed = true;
                     }
                 }

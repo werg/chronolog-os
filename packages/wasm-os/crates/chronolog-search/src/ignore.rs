@@ -201,6 +201,8 @@ pub struct WalkOptions {
     pub max_depth: Option<usize>,
     /// `-g` patterns, read as .gitignore rules: here a plain one takes in and `!` leaves out.
     pub globs: Vec<GlobRule>,
+    /// `-t` and `-T` in the order given: whether it leaves out, and the file names of the type.
+    pub types: Vec<(bool, Vec<Regex>)>,
 }
 
 #[allow(dead_code)]
@@ -209,6 +211,16 @@ pub struct WalkEntry {
     pub display_path: String,
     pub rel_path: String,
     pub is_dir: bool,
+}
+
+/// What `-t` and `-T` say about a file: the last that holds its name wins, and with a `-t` a file
+/// of no named type is left out. They take hidden names in, but not ignored ones.
+fn typed(types: &[(bool, Vec<Regex>)], name: &str) -> Option<bool> {
+    match types.iter().rev().find(|(_, names)| names.iter().any(|re| re.is_match(name))) {
+        Some((not, _)) => Some(!not),
+        None if types.iter().any(|(not, _)| !not) => Some(false),
+        None => None,
+    }
 }
 
 /// What a search of `abs`, written `shown` by the caller, reads. A file that is named is read
@@ -278,16 +290,16 @@ impl Walk<'_> {
             }
         }
 
-        let takes = opts.globs.iter().any(|g| !g.negated);
+        let takes = opts.globs.iter().any(|g| !g.negated) || opts.types.iter().any(|(not, _)| !not);
         for name in names {
             let hidden = !opts.hidden && name.starts_with('.');
-            // Only a glob can take a hidden name in
+            // Only a glob or a type can take a hidden name in
             if hidden && !takes {
                 continue;
             }
             let child_abs = format!("{abs_dir}/{name}");
             let child_rel = if rel_dir.is_empty() {
-                name
+                name.clone()
             } else {
                 format!("{rel_dir}/{name}")
             };
@@ -304,8 +316,13 @@ impl Walk<'_> {
             match overridden(&opts.globs, target, is_dir) {
                 Some(true) => {}
                 Some(false) => continue,
-                None if hidden || is_ignored(&rules, &child_abs, is_dir) => continue,
-                None => {}
+                None if is_ignored(&rules, &child_abs, is_dir) => continue,
+                None => match (!is_dir).then(|| typed(&opts.types, &name)).flatten() {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None if hidden => continue,
+                    None => {}
+                },
             }
             out.push(WalkEntry {
                 abs_path: child_abs.clone(),

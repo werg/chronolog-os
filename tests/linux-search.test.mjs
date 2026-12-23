@@ -158,6 +158,9 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       ['-lZ export', 2, '', 'rg: unrecognized flag -Z\n'],
       ['bonus zero', 0, 'binary file matches (found "\\0" byte around offset 5)\n', ''],
       ['-l --hidden ref .', 0, '.git/HEAD\n', ''],
+      ['-t rust -c bonus', 0, 'src/beta.rs:1\n', ''],
+      ['-tts -uu -l 999', 0, 'dist/ignored.ts\n', ''],
+      ['-t nope bonus', 2, '', 'rg: unrecognized file type: nope\n'],
     ])) {
       for (const rg of ['rg', '/pkg/rg']) {
         const cmd = `printf 'bonus\\0\\n' > /tmp/zero && cp /tmp/zero zero && echo 'ref: x' > .git/HEAD && ${rg} ${args}; s=$?; rm zero; exit $s`
@@ -171,6 +174,9 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       ['alpha src nope', 0, 'src/alpha.ts\n', '[fd error]: Search path "nope" is not a directory.\n'],
       ['alpha nope', 1, '', '[fd error]: Search path "nope" is not a directory.\n[fd error]: No valid search paths given.\n'],
       ['--bogus', 2, '', "fd: unexpected argument '--bogus' found\n"],
+      // A folder ends in a slash, and each type is its own
+      ['-t d deep', 0, 'src/deep/\n', ''],
+      ['-t e -t f tmp', 0, '', ''],
     ])) {
       const got = (await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd: `fd ${args}` })).result
       assert.deepEqual([got?.exitCode, got?.stdout, got?.stderr], [exitCode, stdout, stderr], `fd ${args}`)
