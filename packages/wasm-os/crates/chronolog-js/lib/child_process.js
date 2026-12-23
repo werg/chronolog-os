@@ -36,6 +36,13 @@ function run(file, args, options, stdio) {
     const argv = [options.argv0 ?? file, ...args]
     let program = commandPath(file, cwd)
     let result = native.spawn(program, block(argv), block(entries), cwd, [input, captured[1], captured[2]])
+    // A command the shell has built in, such as git or ls, is no program: the shell runs it.
+    if (result === -44 && program.startsWith('/pkg/')) {
+      const name = program.slice(5)
+      const shell = (script, rest, streams) => native.spawn('/pkg/sh', block(['sh', '-c', script, name, ...rest]), block(entries), cwd, streams)
+      const known = shell('command -v "$0" >/dev/null', [], [null, null, null])
+      if (typeof known !== 'number' && known[0] === 0) result = shell('"$0" "$@"', args, [input, captured[1], captured[2]])
+    }
     if (result === -45) { // A script: its `#!` line names the interpreter.
       const line = /^#!\s*(\S+)[ \t]*(.*)/.exec(fs.readFileSync(program, 'utf8'))
       if (line) {

@@ -107,12 +107,13 @@ const source = (/** @type {string} */ name) => readFileSync(new URL(name, import
 /**
  * The Chronolog modules every /pkg/python3 adds to its standard library, by path below lib/: the
  * chronolog module, the IPython and kernel drivers, pip's adapter, the site hook that loads it
- * (and fills in os.getuid), and mmap, which WASI builds leave out.
+ * (and fills in os.getuid), what that hook adapts, and mmap, which WASI builds leave out.
  */
 export const PYTHON_DRIVERS = Object.freeze({
   'python3.13/chronolog.py': bridge, 'python3.13/chronolog_ipython.py': ipythonDriver, 'python3.13/chronolog_kernel.py': kernelDriver,
   'python3.13/chronolog_pip.py': source('./chronolog_pip.py'), 'python3.13/sitecustomize.py': source('./sitecustomize.py'),
   'python3.13/mmap.py': source('./python-mmap.py'), 'python3.13/chronolog_pytest.py': source('./chronolog_pytest.py'),
+  'python3.13/chronolog_adapt.py': source('./chronolog_adapt.py'),
 })
 
 /** Where site finds the image's libraries: one `.pth` in /pkg/python3's site-packages. */

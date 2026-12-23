@@ -7,7 +7,9 @@
 //   ... --wheelhouse <dir>                               DX12's wheelhouse (.#autoport.python.wheelhouse; default <from>/wheels)
 //   ... --check                                          rebuild and compare with the committed files
 //   ... --no-builds                                      leave out the one-shot builds (below)
-//   node scripts/build-python-image.mjs --drivers        only the Chronolog modules, into the committed image
+//   node scripts/build-python-image.mjs --drivers [--sqlite3 <dir>]
+//                                                        only the Chronolog modules (and `_sqlite3`, from
+//                                                        .#autoport.python.sqlite3) into the committed image
 //
 // The slot, artifacts/python3/, holds bin/python3.wasm, lib/python3.13/, include/python3.13/ and
 // LICENSE, copied from an interpreter image (nix-autoport python/default.nix `mkImage`): CPython
@@ -254,24 +256,54 @@ export async function buildPythonImage(/** @type {{ from?: any, libraryNames?: a
   return { index: /** @type {BuiltPythonIndex} */ (index), files }
 }
 
-/** Put the Chronolog modules as they are in the source into the committed image and its index. */
-function refreshDrivers() {
+/** The side modules of a `.#autoport.python.sqlite3` output, by path below lib/. */
+export function sideModules(dir) {
+  return Object.fromEntries(walk(join(dir, 'lib')).map(path => [relative(join(dir, 'lib'), path), readFileSync(path)]))
+}
+
+/**
+ * Put the Chronolog modules as they are in the source, and the side `modules` (path below lib/ ->
+ * bytes) with their one-shot builds, into the committed image and its index.
+ */
+function refreshDrivers(modules = {}) {
   const path = join(root, 'python.json')
   const index = JSON.parse(readFileSync(path, 'utf8'))
-  for (const [name, bytes] of Object.entries(driverFiles())) {
-    const file = join(root, 'artifacts', PYTHON_DIR, name)
+  const put = (entry, name, bytes) => {
+    const file = join(root, 'artifacts', entry.dir, name)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, bytes)
-    index.python.files[name] = sha256(bytes)
+    entry.files = sorted({ ...entry.files, [name]: sha256(bytes) })
   }
-  index.python.files = sorted(index.python.files)
+  const added = assertSlotBytes(under('lib/', modules))
+  for (const [name, bytes] of Object.entries({ ...driverFiles(), ...added })) put(index.python, name, bytes)
+  const sides = Object.keys(added).filter(name => name.endsWith('.so'))
+  if (index.builds && sides.length) {
+    const { maxMemoryBytes } = index.builds
+    for (const name of sides) {
+      const source = `${index.python.dir}/${name}`
+      const sourceSha256 = sha256(added[name])
+      const build = wasiProcV3Build(added[name], { maxMemoryBytes, lowering: 'side' })
+      assertCompileBudget(build, 'PYTHON_IMAGE_TOO_COMPLEX', source)
+      const key = wasiProcV3BuildKey(sourceSha256, { maxMemoryBytes, lowering: 'side' })
+      // A module that was here before under the same path takes its build with it.
+      for (const [old, program] of Object.entries(index.builds.programs)) {
+        if (program.source !== source || old === key) continue
+        delete index.builds.programs[old]
+        delete index.builds.files[`${old}.wasm`]
+        rmSync(join(root, 'artifacts', index.builds.dir, `${old}.wasm`), { force: true })
+      }
+      index.builds.programs = sorted({ ...index.builds.programs, [key]: { lowering: 'side', source, sourceSha256, root: computeBlobDagHash(build) } })
+      put(index.builds, `${key}.wasm`, build)
+    }
+  }
   writeFileSync(path, JSON.stringify(index, null, 1) + '\n')
 }
 
 async function main() {
   const { values } = parseArgs({ options: { from: { type: 'string' }, wheelhouse: { type: 'string' }, check: { type: 'boolean', default: false },
-    'no-builds': { type: 'boolean', default: false }, drivers: { type: 'boolean', default: false } } })
-  if (values.drivers) return refreshDrivers()
+    'no-builds': { type: 'boolean', default: false }, drivers: { type: 'boolean', default: false },
+    sqlite3: { type: 'string' } } })
+  if (values.drivers) return refreshDrivers(values.sqlite3 ? sideModules(resolve(values.sqlite3)) : {})
   if (!values.from) throw new Error('PYTHON_IMAGE_SOURCE_MISSING: pass --from <image> (nix build .#autoport.python.image.dynamic)')
   const started = Date.now()
   const { index, files } = await buildPythonImage({ from: resolve(values.from),
