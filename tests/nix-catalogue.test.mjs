@@ -36,7 +36,8 @@ async function smallCatalogue(cas, attrs = ['figlet', 'dos2unix', 'gawk']) {
     const pkg = await packageOutput(cas, resolve(PREINSTALLED_DIR, 'artifacts', attr), { build: { drvPath: '', outPath: '', narHash } })
     packages.push({ ...catalogueEntry(pkg, { description: `The ${attr} of the test`, homepage: null, license: ['MIT'] }), attr: 'test-' + attr })
   }
-  return buildNixCatalogue(cas, { packages, converter: { flake: 'github:werg/chronolog-os', rev: REV }, release: () => 'https://example.invalid' })
+  return buildNixCatalogue(cas, { packages, converter: { flake: 'github:werg/chronolog-os', rev: REV }, release: () => 'https://example.invalid',
+    absent: [{ names: ['re2go', 'figlet'], say: 'use re2c --lang go' }] })
 }
 
 /** The catalogue as files beside each other: `{ catalogue, dir }`, what `loadNixCatalogue` gives for a local index. */
@@ -186,6 +187,8 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   }
   assert.match((await sh('pkg search dos')).stdout, /^test-dos2unix /u)
   assert.match((await sh('pkg add dos2unix')).stderr, /command of test-dos2unix: pkg add test-dos2unix/u)
+  const missing = await sh('re2go scanner.re')
+  assert.deepEqual([missing.exitCode, missing.stderr], [127, 'sh: re2go: command not found\nre2go: use re2c --lang go\n'])
   assert.match((await sh('pkg add test-gawk')).stderr, /uses Wasm exceptions/u)
   const asked = await sh('pkg add test-figlet')
   assert.equal(asked.exitCode, 0, asked.stderr)
@@ -314,5 +317,7 @@ test('a package that needs a newer runtime is refused where it is locked, applie
 test('a package found nowhere is one error that says what to do', async t => {
   const { source: catalogue } = await catalogueFiles(t, ['figlet'])
   await assert.rejects(resolveNixPackage(store(), 'nixpkgs:no-such', { catalogue, convert: false }), /NIX_PACKAGE_UNAVAILABLE:no-such.*chronolog env search/u)
+  await assert.rejects(resolveNixPackage(store(), 'nixpkgs:re2go', { catalogue, convert: false }), /re2go: use re2c --lang go\./u)
+  assert.deepEqual(catalogue.catalogue.absent, [{ names: ['re2go'], say: 'use re2c --lang go' }], 'figlet is a command here')
   await assert.rejects(resolveNixPackage(store(), 'nixpkgs:$(id)', { catalogue }), /AUTOPORT_ATTR_INVALID/u)
 })
