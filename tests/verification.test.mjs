@@ -52,7 +52,7 @@ test('the strict runner requires real passes from every file and rejects skips a
 
 test('CI inventory rejects missing engines, push-only steps and incomplete PR triggers', () => {
   const load = name => parse(readFileSync(resolve(import.meta.dirname, '../.github/workflows/' + name + '.yml'), 'utf8'))
-  const ci = ['os-verification', 'sandbox-and-replay', 'linux-wasm', 'linux-wasm-reentry', 'reproducible-wasi', 'python-image', 'engines'].map(load)
+  const ci = ['os-verification', 'sandbox-and-replay', 'linux-wasm', 'linux-wasm-reentry', 'reproducible-wasi', 'python-image', 'engines', 'nix-eval'].map(load)
   checkWorkflows(ci)
   for (const change of /** @type {((workflows: any[]) => void)[]} */ ([
     ([os]) => { os.jobs.obligations.if = "github.event_name == 'push'" },

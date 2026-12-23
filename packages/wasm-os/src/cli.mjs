@@ -8,7 +8,7 @@ import { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import { NativeBytesStore } from '@chronolog/peer-session/native'
 import { publishLockedStarter } from './registry.mjs'
 import { resolveCoreLock } from './core.mjs'
-import { addPackages, envDigest, listPackages, removePackages, searchPackages } from './env-edit.mjs'
+import { addPackages, envDigest, listPackages, removedMounts, removePackages, searchPackages } from './env-edit.mjs'
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.mjs'
 import { nixSpecAttr } from './nix-catalogue.mjs'
 import { proveProcess, verifyProcessProof } from './zk.mjs'
@@ -199,16 +199,18 @@ export async function runCli(args, { openSession } = {}) {
       const before = await optionalJson(manifestPath)
       if (before?.requireCore) throw new Error(`CORE_PRESET_REQUIRED: ${manifestPath} asks for the signed Core preset as it is; remove "requireCore" to add packages of your own`)
       const names = positionals.slice(2)
-      const { manifest, ...change } = action === 'add' ? await addPackages(before, names, { fetchFn: owner?.fetchFn }) : removePackages(before, names)
+      const { manifest, ...change } = action === 'add' ? await addPackages(before, names, { fetchFn: owner?.fetchFn }).then(({ requiredBy: _, ...added }) => added)
+        : removePackages(before, names)
       // Written only once everything resolved, so a failed command changes nothing
-      const lock = { ...await lockWith(manifest, await optionalJson(lockPath)), manifestDigest: envDigest(manifest) }
+      const previous = await optionalJson(lockPath)
+      const lock = { ...await lockWith(manifest, previous), manifestDigest: envDigest(manifest) }
       await replaceFile(manifestPath, encode(manifest))
       await replaceFile(lockPath, encode(lock))
       const result = { manifest: manifestPath, lock: lockPath, ...change, packages: listPackages(manifest, lock) }
       if (!values.apply) return result
       if (!owner?.app) throw new Error(SESSION_REQUIRED)
       await owner.app.sync?.()
-      return { ...result, applied: await applyEnv(owner.app, { lock, osName: values.os, prune: values.prune === true, sourceCas: cas, hostRoots: owner.hostRoots }) }
+      return { ...result, applied: await applyEnv(owner.app, { lock, remove: 'removed' in change ? removedMounts(before, previous, change.removed) : [], osName: values.os, prune: values.prune === true, sourceCas: cas, hostRoots: owner.hostRoots }) }
     }
     const configured = owner?.core
     /** Lock the manifest and write the lock. */
