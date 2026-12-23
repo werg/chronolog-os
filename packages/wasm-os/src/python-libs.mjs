@@ -82,20 +82,34 @@ async function pureSource(bytes, pin) {
 }
 
 const compile = String.raw`
-import base64, importlib.util as util, io, json, marshal, struct, sys, zipfile
+import base64, importlib.util as util, json, marshal, struct, sys
 if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 13):
     raise RuntimeError("expected CPython 3.13")
 data = json.load(sys.stdin)
-out = io.BytesIO()
-with zipfile.ZipFile(out, "w") as dest:
-    for path, encoded in sorted(data["files"].items()):
-        raw = base64.b64decode(encoded)
-        code = compile(raw, "/pkg/" + data["name"] + "/lib/" + path, "exec", dont_inherit=True)
-        header = util.MAGIC_NUMBER + struct.pack("<I", 1) + util.source_hash(raw)
-        dest.writestr(util.cache_from_source(path), header + marshal.dumps(code))
-    dest.writestr("compiler", sys.version.split()[0])
-sys.stdout.buffer.write(out.getvalue())
+files = {}
+for path, encoded in sorted(data["files"].items()):
+    raw = base64.b64decode(encoded)
+    code = compile(raw, "/pkg/" + data["name"] + "/lib/" + path, "exec", dont_inherit=True)
+    header = util.MAGIC_NUMBER + struct.pack("<I", 1) + util.source_hash(raw)
+    files[util.cache_from_source(path)] = base64.b64encode(header + marshal.dumps(code)).decode()
+json.dump({"compiler": sys.version.split()[0], "files": files}, sys.stdout)
 `
+
+/**
+ * The bytecode of Python sources as the package `name` mounts them below /pkg/<name>/lib: one
+ * hash-based, unchecked .pyc each, by path, compiled by the builder's python3.13.
+ * @param {string} name
+ * @param {Record<string, Uint8Array>} sources by path below lib/
+ */
+export function pythonBytecode(name, sources) {
+  const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', compile], {
+    input: JSON.stringify({ name, files: Object.fromEntries(Object.entries(sources).map(([path, data]) => [path, Buffer.from(data).toString('base64')])) }),
+    maxBuffer: 64 * 1024 * 1024, timeout: 120_000,
+  })
+  if (child.status !== 0) throw new Error('PYTHON_PRECOMPILE_FAILED:' + name + ':' + (child.error?.message ?? child.stderr.toString()))
+  const made = /** @type {{ compiler: string, files: Record<string, string> }} */ (JSON.parse(child.stdout.toString()))
+  return { compiler: made.compiler, files: Object.fromEntries(Object.entries(made.files).map(([path, data]) => [path, Buffer.from(data, 'base64')])) }
+}
 
 /**
  * The files of a pinned library as it is mounted at /pkg/<name>/lib: the wheel's (or the pinned
@@ -130,17 +144,10 @@ export async function pythonLibraryFiles(name, spec, fetchFn, precompile) {
   }
   let compiler = null
   if (precompile) {
-    const sources = Object.entries(files)
-      .filter(([path]) => path.endsWith('.py') && !path.split('/').includes('tests') && !path.split('/').at(-1)?.startsWith('test_'))
-      .map(([path, data]) => [path, data.toString('base64')])
-    const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', compile], {
-      input: JSON.stringify({ name, files: Object.fromEntries(sources) }), maxBuffer: 64 * 1024 * 1024, timeout: 120_000,
-    })
-    if (child.status !== 0) throw new Error('PYTHON_PRECOMPILE_FAILED:' + name + ':' + (child.error?.message ?? child.stderr.toString()))
-    const pyc = extractZipEntries(child.stdout)
-    compiler = pyc.compiler.toString()
-    delete pyc.compiler
-    Object.assign(files, pyc)
+    const made = pythonBytecode(name, Object.fromEntries(Object.entries(files)
+      .filter(([path]) => path.endsWith('.py') && !path.split('/').includes('tests') && !path.split('/').at(-1)?.startsWith('test_'))))
+    compiler = made.compiler
+    Object.assign(files, made.files)
   }
   return { pin, files, paths, compiler }
 }
