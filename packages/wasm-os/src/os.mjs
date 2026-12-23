@@ -139,9 +139,9 @@ export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImage
 /** @import { OsBindApp } from './os-browser.mjs' */
 /** @import { ClangImageIndex } from './clang-image.mjs' */
 /** @import { PythonImageIndex } from './preinstalled.mjs' */
-/** @import { Lowering, ToolBuildsIndex } from './wasi-package.mjs' */
+/** @import { ToolBuildsIndex } from './wasi-package.mjs' */
 /** @typedef {NonNullable<ReturnType<NonNullable<OsBindApp['session']['authority']>['latest']>['registers']['bindings'] extends ReadonlyMap<string, infer B> ? B : never>} TopicBinding */
-/** @typedef {{ exceptions?: string, dir?: string }} ImageProfile which image, and whether its programs use Wasm exceptions */
+/** @typedef {{ dir?: string }} ImageDir the image's directory (PREINSTALLED_DIR) */
 /** @typedef {Omit<import('./os-browser.mjs').OsImageRoot, 'format'> & { ref: CasRef, builds: string[] }} StoredImageRoot */
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
@@ -256,8 +256,7 @@ function extractZipEntries(zipBytes) {
 // The one-shot builds (lowered and metered, `wasiProcV3Build`) of the image's large coding tools
 // are made once, when the image is packed (scripts/build-tool-builds.mjs), never at image
 // preparation. tool-builds.json (committed) names each by its build key with its root; its
-// files (artifacts/tool-builds/<root>.wasm: one where a program has the same bytes for two lowerings,
-// as every one without Wasm exceptions has) travel with the image's other files. Preparation only pins them
+// files (artifacts/tool-builds/<root>.wasm) travel with the image's other files. Preparation only pins them
 // (`tool.builds`), so it neither lowers nor stores a build. A host stores them
 // (`storeOsImageBuilds`) and serves them as roots of their own (`osImageRoot` `builds`), and a
 // device's first run of a tool fetches the build it takes instead of making it; it builds one
@@ -265,8 +264,6 @@ function extractZipEntries(zipBytes) {
 // 24 MB to fetch compressed, and a device makes it in about that time.
 export const TOOL_BUILD_MIN_BYTES = 512 * 1024
 export const TOOL_BUILDS_DIR = 'tool-builds'
-/** @param {string | undefined} exceptions @returns {Lowering[]} */
-const codingToolLowerings = exceptions => exceptions === 'wasm-eh-v1' ? ['none', 'static'] : ['none']
 
 /** The image's tool-builds index (tool-builds.json), checked, or null when it has none. @param {string} dir */
 function installedToolBuilds(dir) {
@@ -279,11 +276,10 @@ function installedToolBuilds(dir) {
 
 /**
  * The programs whose builds the image pins, as the pack step builds them: `{ name, bytes,
- * maxMemoryBytes, lowerings }` for every coding tool of TOOL_BUILD_MIN_BYTES or more, `lowerings`
- * those of every profile.
+ * maxMemoryBytes }` for every coding tool of TOOL_BUILD_MIN_BYTES or more.
  */
 export function imageToolBuildSources() {
-  /** @type {{ name: string, bytes: Uint8Array, maxMemoryBytes: number | undefined, lowerings: Lowering[] }[]} */
+  /** @type {{ name: string, bytes: Uint8Array, maxMemoryBytes: number | undefined }[]} */
   const out = []
   const seen = new Set()
   for (const name of DEFAULT_CODING_STARTERS) {
@@ -292,7 +288,7 @@ export function imageToolBuildSources() {
     seen.add(path)
     const bytes = new Uint8Array(readFileSync(path))
     if (bytes.byteLength < TOOL_BUILD_MIN_BYTES) continue
-    out.push({ name, bytes, maxMemoryBytes: { ...commandLimits(bytes), ...spec.limits }.maxMemoryBytes, lowerings: codingToolLowerings('wasm-eh-v1') })
+    out.push({ name, bytes, maxMemoryBytes: { ...commandLimits(bytes), ...spec.limits }.maxMemoryBytes })
   }
   return out
 }
@@ -300,12 +296,12 @@ export function imageToolBuildSources() {
 /**
  * Package the directly-compiled core coding WASI tools (`@chronolog/wasm-os-tools`: js, node, oxc,
  * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image,
- * each of TOOL_BUILD_MIN_BYTES or more pinning its prebuilt builds for the profile's lowerings
+ * each of TOOL_BUILD_MIN_BYTES or more pinning its prebuilt build
  * (`toolBuilds`, the image's tool-builds index): pins only, nothing is built or stored here.
  * @param {Cas} cas
- * @param {{ exceptions?: string, toolBuilds?: ToolBuildsIndex | null }} [options]
+ * @param {{ toolBuilds?: ToolBuildsIndex | null }} [options]
  */
-async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}) {
+async function defaultCodingPackages(cas, { toolBuilds = null } = {}) {
   /** @type {PackageRefs} */
   const out = {}
   /** @type {Map<string, { ref: CasRef, limits: ReturnType<typeof commandLimits>, builds: Record<string, string> | null }>} */
@@ -319,7 +315,7 @@ async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}
       const bytes = new Uint8Array(readFileSync(spec.wasmPath))
       const limits = { ...commandLimits(bytes), ...spec.limits }
       const builds = bytes.byteLength >= TOOL_BUILD_MIN_BYTES
-        ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes, lowerings: codingToolLowerings(exceptions) })
+        ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes })
         : null
       blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits, builds })
     }
@@ -342,31 +338,20 @@ async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}
 
 const shippedNixCatalogue = () => checkNixCatalogue(JSON.parse(readFileSync(resolve(import.meta.dirname, 'nix-catalogue.json'), 'utf8')))
 
-/** @param {Cas} cas @param {ImageProfile & { includeCodingTools?: boolean }} [options] @returns {Promise<PackageRefs>} */
-export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
-  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
+/** @param {Cas} cas @param {ImageDir & { includeCodingTools?: boolean }} [options] @returns {Promise<PackageRefs>} */
+export function preinstalledPackages(cas, { dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
+  return cached(cas, `packages:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
     requireImageFiles(dir)
     const readFile = async (/** @type {string} */ path) => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
-    const pythonPath = resolve(dir, 'python.json')
     const clang = installedClangIndex(dir)
     const toolBuilds = installedToolBuilds(dir)
-    const pythonPromise = existsSync(pythonPath)
-      ? (async () => {
-          const index = JSON.parse(readFileSync(pythonPath, 'utf8'))
-          // Reuse the shared preinstalledPython(cas) cache whenever the interpreter runs under this profile.
-          if (index.python?.linking === 'dynamic' || index.python?.exceptions !== 'wasm-eh-v1' || exceptions === 'wasm-eh-v1') {
-            return (await preinstalledPython(cas, { dir })).packages
-          }
-          return pythonImagePackages(cas, { index, exceptions, readFile, inflateRaw: inflateWheelMember })
-        })()
-      : Promise.resolve({})
     const [codingPkgs, clangPkgs, pythonPkgs, commands] = await Promise.all([
-      includeCodingTools ? defaultCodingPackages(cas, { exceptions, toolBuilds }) : Promise.resolve({}),
+      includeCodingTools ? defaultCodingPackages(cas, { toolBuilds }) : Promise.resolve({}),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
-      pythonPromise,
-      imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
+      existsSync(resolve(dir, 'python.json')) ? preinstalledPython(cas, { dir }).then(python => python.packages) : Promise.resolve({}),
+      imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile }),
     ])
     const image = { ...codingPkgs, ...clangPkgs, ...pythonPkgs, ...commands }
     if (!includeCodingTools) return image
@@ -374,7 +359,7 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, 
     return {
       ...Object.fromEntries(SHELL_COMMANDS.map(name => [name, shell])),
       // What the terminal's `pkg search` and `pkg add` read: the list alone, never the packages
-      [NIX_CATALOGUE_MOUNT]: await putNixCatalogueMount(cas, shippedNixCatalogue(), { image, exceptions }),
+      [NIX_CATALOGUE_MOUNT]: await putNixCatalogueMount(cas, shippedNixCatalogue(), { image }),
       ...image,
     }
   })
@@ -400,7 +385,6 @@ export function preinstalledPython(cas, { dir = PREINSTALLED_DIR } = {}) {
       packages: await pythonImagePackages(cas, {
         index,
         readFile,
-        exceptions: index.python?.exceptions ?? undefined,
         inflateRaw: inflateWheelMember,
       }),
     }
@@ -419,10 +403,9 @@ export async function preinstalledPythonRelease(cas, { name = 'cpython', dir = P
   return { ref: await pythonInterpreterPackage(cas, { index, readFile, name, version }), version }
 }
 
-/** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. @param {Cas} cas @param {ImageProfile} [profile] @returns {Promise<CasRef>} */
-export function preinstalledImage(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
-  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'image-eh' : 'image'}:${dir}`,
-    async () => putWasiImage(cas, await preinstalledPackages(cas, { exceptions, dir })))
+/** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. @param {Cas} cas @param {ImageDir} [options] @returns {Promise<CasRef>} */
+export function preinstalledImage(cas, { dir = PREINSTALLED_DIR } = {}) {
+  return cached(cas, `image:${dir}`, async () => putWasiImage(cas, await preinstalledPackages(cas, { dir })))
 }
 
 /**
@@ -430,17 +413,16 @@ export function preinstalledImage(cas, { exceptions, dir = PREINSTALLED_DIR } = 
  * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor names the image
  * (`preinstalledImage`) that the OS's one-shot runs mount. Empty until they are built.
  * @param {Cas} cas
- * @param {ImageProfile} [profile]
+ * @param {ImageDir} [options]
  * @returns {Promise<JobMap>}
  */
-export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
-  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'jobs-eh' : 'jobs'}:${dir}`, async () => {
+export function preinstalledJobs(cas, { dir = PREINSTALLED_DIR } = {}) {
+  return cached(cas, `jobs:${dir}`, async () => {
     const indexPath = resolve(dir, 'jobs.json')
     if (!existsSync(indexPath)) return {}
-    const packages = await preinstalledPackages(cas, { exceptions, dir })
+    const image = await preinstalledImage(cas, { dir })
     /** @type {JobMap} */
-    const jobs = await imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), packages,
-      image: await preinstalledImage(cas, { exceptions, dir }),
+    const jobs = await imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), image,
       readFile: async (/** @type {string} */ path) => new Uint8Array(readFileSync(resolve(dir, path))) })
     const pyDesc = typeof jobs.python3 === 'string' ? jobs.python3 : jobs.python3?.descriptor
     if (pyDesc) {
@@ -452,8 +434,7 @@ export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {
     if (toolsContWasm && toolsContJson && existsSync(toolsContWasm) && existsSync(toolsContJson)) {
       const manifest = JSON.parse(readFileSync(toolsContJson, 'utf8'))
       const bytes = new Uint8Array(readFileSync(toolsContWasm))
-      const img = await preinstalledImage(cas, { exceptions, dir })
-      const descriptor = await putJobProgram(cas, { ...manifest, bytes }, { image: img })
+      const descriptor = await putJobProgram(cas, { ...manifest, bytes }, { image })
       for (const [cmd, spec] of Object.entries(EXTERNAL_EFFECT_TOOL_JOBS)) {
         jobs[cmd] ??= { descriptor, argv: [...spec.argv], effects: [...spec.effects] }
       }
@@ -475,29 +456,28 @@ export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {
  * to fetch them. The tool builds are pinned, not stored: a host stores them with
  * `storeOsImageBuilds`. `dir` is the image's directory (PREINSTALLED_DIR).
  * @param {Cas} cas
- * @param {ImageProfile & ImageCacheOptions} [options]
+ * @param {ImageDir & ImageCacheOptions} [options]
  * @returns {Promise<StoredImageRoot>}
  */
-export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir } = {}) {
+export function osImageRoot(cas, { dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir } = {}) {
   const diskEnabled = useDiskCache !== false && (cacheDir !== undefined ? cacheDir !== null : defaultImageCacheDir() !== null)
-  const suffix = exceptions === 'wasm-eh-v1' ? 'eh' : 'base'
-  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'root-eh' : 'root'}:${dir}`, async () => {
+  return cached(cas, `root:${dir}`, async () => {
     const cacheKey = diskEnabled
-      ? computeImageCacheKey({ dir, exceptions, shellWasmPath: SHELL_WASM_PATH, osTopicPath: OS_TOPIC_PATH, accountsPath: ACCOUNTS_PATH })
+      ? computeImageCacheKey({ dir, shellWasmPath: SHELL_WASM_PATH, osTopicPath: OS_TOPIC_PATH, accountsPath: ACCOUNTS_PATH })
       : null
     if (cacheKey) {
       const hit = /** @type {StoredImageRoot | null} */ (await loadImageCasPack(cas, cacheKey, ...(cacheDir !== undefined ? [{ cacheDir }] : [])))
       if (hit) {
         let perCas = imageCache.get(cas)
         if (!perCas) imageCache.set(cas, perCas = new Map())
-        perCas.set(`${suffix === 'eh' ? 'image-eh' : 'image'}:${dir}`, Promise.resolve(hit.image))
-        perCas.set(`${suffix === 'eh' ? 'jobs-eh' : 'jobs'}:${dir}`, Promise.resolve(hit.jobs))
+        perCas.set(`image:${dir}`, Promise.resolve(hit.image))
+        perCas.set(`jobs:${dir}`, Promise.resolve(hit.jobs))
         return hit
       }
     }
-    const [image, jobs] = await Promise.all([preinstalledImage(cas, { exceptions, dir }), preinstalledJobs(cas, { exceptions, dir })])
-    const host = await installOsHostFromBytes(cas, { shellWasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), image, exceptions })
-    const root = { image, shell: host.shell, descriptor: host.descriptor, jobs, exceptions: exceptions ?? null }
+    const [image, jobs] = await Promise.all([preinstalledImage(cas, { dir }), preinstalledJobs(cas, { dir })])
+    const host = await installOsHostFromBytes(cas, { shellWasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), image })
+    const root = { image, shell: host.shell, descriptor: host.descriptor, jobs }
     const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image) }
     if (cacheKey) await saveImageCasPack(cas, cacheKey, built, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
     return built
@@ -524,10 +504,10 @@ async function pinnedBuildRoots(cas, image) {
  * holds already is not read again; a file that is not the build the index names is refused
  * (TOOL_BUILD_MISMATCH:<key>). Returns the roots stored.
  * @param {Cas} cas
- * @param {ImageProfile & ImageCacheOptions} [options]
+ * @param {ImageDir & ImageCacheOptions} [options]
  */
-export async function storeOsImageBuilds(cas, { exceptions, dir = PREINSTALLED_DIR, ...options } = {}) {
-  return storeImageToolBuilds(cas, (await osImageRoot(cas, { exceptions, dir, ...options })).builds, { dir })
+export async function storeOsImageBuilds(cas, { dir = PREINSTALLED_DIR, ...options } = {}) {
+  return storeImageToolBuilds(cas, (await osImageRoot(cas, { dir, ...options })).builds, { dir })
 }
 
 /** The prebuilt tool builds among `roots` (build roots), stored in `cas` from the image in `dir`: `storeOsImageBuilds`. @param {Cas} cas @param {readonly string[]} roots */
@@ -552,7 +532,6 @@ export async function storeImageToolBuilds(cas, roots, { dir = PREINSTALLED_DIR 
  * @typedef {object} InstallOsHostOptions
  * @property {PackageRefs} [packages] in place of the preinstalled image
  * @property {Uint8Array | null} [shellWasmBytes]
- * @property {string} [exceptions]
  * @property {number} [maxFuel]
  * @property {number} [maxMemoryBytes]
  */
@@ -567,19 +546,18 @@ export async function storeImageToolBuilds(cas, roots, { dir = PREINSTALLED_DIR 
  * @param {InstallOsHostOptions} [options]
  * @returns {Promise<OsHost>}
  */
-export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
-  const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined &&
-    maxMemoryBytes === undefined
+export async function installOsHost(cas, { packages, shellWasmBytes = null, maxFuel, maxMemoryBytes } = {}) {
+  const useCache = packages === undefined && shellWasmBytes === null && maxFuel === undefined && maxMemoryBytes === undefined
   if (useCache) {
     const cached = installed.get(cas)
     if (cached !== undefined) return cached
   }
   const promise = (async () => {
-    const root = packages === undefined ? await osImageRoot(cas, { exceptions }) : null
+    const root = packages === undefined ? await osImageRoot(cas) : null
     const host = await installOsHostFromBytes(cas, {
       shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)),
       ...(root !== null ? { image: root.image } : { packages }),
-      exceptions, maxFuel, maxMemoryBytes,
+      maxFuel, maxMemoryBytes,
     })
     return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref } : { ...host, jobs: {} }
   })()
@@ -621,7 +599,6 @@ export async function createOs(app, {
   packages,
   shellWasmBytes = null,
   image = null,
-  exceptions,
   maxFuel, maxMemoryBytes,
   sudoTopic = null,
   jobs = {},
@@ -631,14 +608,14 @@ export async function createOs(app, {
   if (image !== null) {
     if (packages !== undefined || shellWasmBytes !== null) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
     return createOsFromImage(app, { name, image, domain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
-      exceptions, maxFuel, maxMemoryBytes, sudoTopic, jobs, procs, alsoBind,
-      imageDigest: osImageDigest({ image, exceptions, maxFuel, maxMemoryBytes, jobs }) })
+      maxFuel, maxMemoryBytes, sudoTopic, jobs, procs, alsoBind,
+      imageDigest: osImageDigest({ image, maxFuel, maxMemoryBytes, jobs }) })
   }
   const topic = osTopic(name)
-  const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
+  const host = await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
   const allJobs = /** @type {JobMap} */ (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
-  const digest = osImageDigest({ packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, jobs })
+  const digest = osImageDigest({ packages, shellWasmBytes, maxFuel, maxMemoryBytes, jobs })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, alsoBind,
     config: { ...config, ...(host.osImage !== undefined ? { osImage: host.osImage } : {}), image: digest } })
 }
@@ -696,7 +673,7 @@ function imageIndexes() {
  * `image` (an OS image root ref) the root stands for the image, the shell and the indexes.
  * @param {OsImageDigestOptions} [options]
  */
-export function osImageDigest({ packages, shellWasmBytes = null, image = null, exceptions, maxFuel, maxMemoryBytes, jobs = {} } = {}) {
+export function osImageDigest({ packages, shellWasmBytes = null, image = null, maxFuel, maxMemoryBytes, jobs = {} } = {}) {
   return sha256(canonical({
     format: 'chronolog-os-image/v1',
     chronolog: chronologVersion(),
@@ -706,7 +683,7 @@ export function osImageDigest({ packages, shellWasmBytes = null, image = null, e
     image: packages === undefined && image === null ? imageIndexes() : null,
     packages: packages ?? null,
     jobs,
-    exceptions: exceptions ?? null, maxFuel: maxFuel ?? null, maxMemoryBytes: maxMemoryBytes ?? null,
+    maxFuel: maxFuel ?? null, maxMemoryBytes: maxMemoryBytes ?? null,
   }))
 }
 
@@ -732,7 +709,6 @@ export async function upgradeOs(app, {
   packages,
   shellWasmBytes = null,
   image: root = null,
-  exceptions,
   maxMemoryBytes,
   jobs = {},
 } = /** @type {UpgradeOsOptions} */ ({})) {
@@ -743,7 +719,7 @@ export async function upgradeOs(app, {
   if (!bound) throw new Error(`OS_NOT_BOUND:${topic}`)
   const boundConfig = /** @type {OsConfig | null | undefined} */ (bound.config)
   const maxFuel = boundConfig?.maxFuel
-  const image = osImageDigest({ packages, shellWasmBytes, image: root, exceptions, maxFuel, maxMemoryBytes, jobs })
+  const image = osImageDigest({ packages, shellWasmBytes, image: root, maxFuel, maxMemoryBytes, jobs })
   /** @param {string} target @param {TopicBinding} binding @param {{ module: string, imports?: Readonly<Record<string, string>>, config: unknown }} next */
   const rebind = async (target, binding, next) => {
     const done = await app.session.bindTopic({ domain: binding.domain ?? domain, topic: target, module: next.module,
@@ -757,8 +733,8 @@ export async function upgradeOs(app, {
   // Only a different image is stored and bound: the current one costs no more than its digest.
   if (boundConfig?.image !== image) {
     const host = root !== null
-      ? await installOsHostFromImage(app.cas, { image: root, fetchNode: fetchNodeAlone(app), exceptions, maxFuel, maxMemoryBytes })
-      : await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
+      ? await installOsHostFromImage(app.cas, { image: root, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
+      : await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
     const allJobs = /** @type {JobMap} */ (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)))
     const fresh = { ...osTopicConfig(host.descriptor, { jobs: allJobs, maxFuel }), ...(host.osImage !== undefined ? { osImage: host.osImage } : {}) }
     config = Object.fromEntries(Object.entries({

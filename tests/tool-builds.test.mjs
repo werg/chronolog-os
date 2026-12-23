@@ -11,12 +11,12 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { casRef, putBlobDag, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { buildToolBuilds } from '../scripts/build-tool-builds.mjs'
 import { checkToolBuilds } from '../scripts/check-wasm-os-package.mjs'
 import { storeImageToolBuilds } from '../packages/wasm-os/src/os.mjs'
 import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
-import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
+import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildKey, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
 import { tempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
@@ -28,28 +28,28 @@ const newCas = () => /** @type {any} */ (new ContentAddressedStore({ store: new 
 const MEMORY = 256 * 1024 * 1024
 const TOOL = utf8('\0asm tool')
 /** @type {ReturnType<typeof import('../packages/wasm-os/src/os.mjs').imageToolBuildSources>} */
-const SOURCES = [TOOL, utf8('\0asm other')].map((bytes, i) => ({ name: `tool-${i}`, bytes, maxMemoryBytes: MEMORY, lowerings: ['none', 'static'] }))
+const SOURCES = [TOOL, utf8('\0asm other')].map((bytes, i) => ({ name: `tool-${i}`, bytes, maxMemoryBytes: MEMORY }))
 const image = (/** @type {string} */ name) => {
   mkdirSync(join(base, name, 'artifacts', 'tool-builds'), { recursive: true })
   return join(base, name)
 }
 
-/** A stand-in for `wasiProcV3Build`: distinct bytes per program and lowering, and a count of calls. */
+/** A stand-in for `wasiProcV3Build`: distinct bytes per program, and the programs it was called for. */
 function stand() {
   const calls = []
-  const build = (bytes, /** @type {{ maxMemoryBytes?: any, lowering?: any }} */ { maxMemoryBytes, lowering }) => {
-    calls.push(lowering)
-    return utf8(`built:${lowering}:${maxMemoryBytes}:${sha256(bytes)}`.repeat(64))
+  const build = (bytes, /** @type {{ maxMemoryBytes?: any }} */ { maxMemoryBytes }) => {
+    calls.push(sha256(bytes))
+    return utf8(`built:${maxMemoryBytes}:${sha256(bytes)}`.repeat(64))
   }
   return { build, calls }
 }
 
-test('packing builds each program once per lowering, its pins name those builds, and a host stores them from the files', async () => {
+test('packing builds each program once, its pins name those builds, and a host stores them from the files', async () => {
   const dir = image('pinned')
   writeFileSync(join(dir, 'artifacts', 'tool-builds', 'stale.wasm'), utf8('an earlier build'))
   const { build, calls } = stand()
-  const index = await buildToolBuilds({ dir, sources: SOURCES, build })
-  assert.deepEqual(calls, ['none', 'static', 'none', 'static'])
+  const index = await buildToolBuilds({ dir, sources: [...SOURCES, SOURCES[0]], build })
+  assert.deepEqual(calls, SOURCES.map(s => sha256(s.bytes)))
   assert.deepEqual(readdirSync(join(dir, 'artifacts', 'tool-builds')).sort(), Object.values(index.programs).map(p => `${p.root}.wasm`).sort(),
     'the builds written are the ones indexed, and an earlier one is gone')
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'tool-builds.json'), 'utf8')), index)
@@ -57,12 +57,12 @@ test('packing builds each program once per lowering, its pins name those builds,
     const bytes = new Uint8Array(readFileSync(join(dir, 'artifacts', 'tool-builds', `${program.root}.wasm`)))
     assert.equal(program.root, (await putBlobDag(newCas(), bytes, 'public')).hash, `${key}: its root is its bytes' blob root`)
     assert.equal(program.bytes, bytes.byteLength)
-    const source = present(SOURCES.find(s => sha256(s.bytes) === program.sourceHash)).bytes, lowering = present(program.lowering)
-    assert.equal(key, wasiProcV3BuildKey(wasiProcV3BuildSource(source, lowering), { maxMemoryBytes: MEMORY, lowering }))
+    const source = present(SOURCES.find(s => sha256(s.bytes) === program.sourceHash)).bytes
+    assert.equal(key, toolBuildKey(source, MEMORY))
   }
 
-  // The pins name the indexed builds, one for each lowering
-  const pins = await Promise.all(SOURCES.map(({ bytes, lowerings }) => pinnedWasiToolBuilds(index, bytes, { maxMemoryBytes: MEMORY, lowerings })))
+  // The pins name the indexed builds
+  const pins = await Promise.all(SOURCES.map(({ bytes }) => pinnedWasiToolBuilds(index, bytes, { maxMemoryBytes: MEMORY })))
   assert.deepEqual(Object.assign({}, ...pins), Object.fromEntries(Object.entries(index.programs).map(([key, p]) => [key, casRef(p.root)])))
   const cas = newCas()
 
@@ -71,16 +71,6 @@ test('packing builds each program once per lowering, its pins name those builds,
   assert.deepEqual((await storeImageToolBuilds(cas, roots, { dir })).sort(), [...roots].sort())
   assert.deepEqual(await storeImageToolBuilds(cas, roots, { dir }), [], 'a held build is not stored again')
   for (const program of Object.values(index.programs)) assert.notEqual(await cas.get(program.root, 'public'), null)
-})
-
-test('a program whose lowerings give the same bytes is one file, which both keys pin', async () => {
-  const dir = image('same')
-  const index = await buildToolBuilds({ dir, sources: SOURCES, build: bytes => utf8(`built:${sha256(bytes)}`) })
-  const files = readdirSync(join(dir, 'artifacts', 'tool-builds'))
-  assert.deepEqual([Object.keys(index.programs).length, files.length], [4, 2], 'two programs, each for two lowerings')
-  checkToolBuilds(dir)
-  const roots = files.map(file => file.replace('.wasm', ''))
-  assert.deepEqual((await storeImageToolBuilds(newCas(), roots, { dir })).sort(), roots.sort(), 'a host finds each by its root')
 })
 
 test('nearest refusals: a build file that is not the indexed build, a missing or extra file, and an index for other bytes pins nothing', async () => {
@@ -99,10 +89,10 @@ test('nearest refusals: a build file that is not the indexed build, a missing or
   writeFileSync(file, original)
 
   // Other bytes or other memory: their keys are not the index's, so nothing is pinned.
-  const limits = /** @type {Parameters<typeof pinnedWasiToolBuilds>[2]} */ ({ maxMemoryBytes: MEMORY, lowerings: ['none', 'static'] })
-  assert.equal(Object.keys(present(await pinnedWasiToolBuilds(index, TOOL, limits))).length, 2)
+  const limits = { maxMemoryBytes: MEMORY }
+  assert.equal(Object.keys(present(await pinnedWasiToolBuilds(index, TOOL, limits))).length, 1)
   assert.equal(await pinnedWasiToolBuilds(index, utf8('\0asm another tool'), limits), null)
-  assert.equal(await pinnedWasiToolBuilds(index, TOOL, { ...limits, maxMemoryBytes: 64 * 1024 * 1024 }), null)
+  assert.equal(await pinnedWasiToolBuilds(index, TOOL, { maxMemoryBytes: 64 * 1024 * 1024 }), null)
   assert.equal(await pinnedWasiToolBuilds(null, TOOL, limits), null, 'no index: no pins')
   for (const bad of [{ ...index, format: 'other' }, { ...index, dir: '../x' }, { ...index, programs: { [key]: { root: 'x' } } }]) {
     assert.throws(() => toolBuildsIndex(bad), { message: 'TOOL_BUILDS_INDEX_INVALID' })
@@ -118,7 +108,7 @@ test('an image cache pack is kept when the root pins a build the store does not 
   const rootHash = await cas.put(utf8('image root'), [leaf], 'public')
   const held = await cas.put(utf8('a held python build'), [], 'public')
   const pinned = sha256(utf8('a prebuilt tool build this store never held'))
-  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, exceptions: null, builds: [held, pinned].sort() }
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, builds: [held, pinned].sort() }
   assert.equal(await saveImageCasPack(cas, '2'.repeat(64), root, { cacheDir }), true,
     'a pinned build the store lacks keeps the pack')
   assert.equal(existsSync(join(cacheDir, `${'2'.repeat(64)}.cimg`)), true)

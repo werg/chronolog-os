@@ -33,7 +33,7 @@ let image, sharedContent
 test.before(async () => {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
-  image = (await osImageRoot(cas, { exceptions: 'wasm-eh-v1' })).ref
+  image = (await osImageRoot(cas)).ref
   const held = await cas.reachable([image.slice('cas:sha256-'.length)])
   sharedContent = { store, holdsWhole: async hash => held.has(hash) }
 }, { timeout: 300_000 })
@@ -57,7 +57,7 @@ async function openOs(t) {
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  await createOs(app, { name: 'dev', image, exceptions: 'wasm-eh-v1' })
+  await createOs(app, { name: 'dev', image })
   const sh = async (cmd, { stdin = null, files = {} } = {}) => {
     const put = Object.entries(files).map(([path, text]) => `printf '%s' '${Buffer.from(text).toString('base64')}' | base64 -d > ${path}`)
     const run = await runOnOs(app, { name: 'dev', cmd: [...put, cmd].join(' && '), ...(stdin !== null ? { stdin } : {}) })
@@ -118,14 +118,14 @@ test('a compile error is refused with clang\'s diagnostic and exit status 1, and
   assert.match(unlinked.stderr, /^cc: hint: nothing you linked defines nowhere\. /mu)
 })
 
-test('C++ with exceptions compiles in the OS and runs as a command of an OS with wasm-eh-v1', { timeout: 600_000 }, async t => {
+test('C++ with exceptions compiles in the OS and runs as a command', { timeout: 600_000 }, async t => {
   const { app, sh } = await openOs(t)
   const source = '#include <iostream>\n#include <stdexcept>\n#include <vector>\n' +
     'int main() {\n  std::vector<int> v{1, 2, 3};\n  try { v.at(7); } catch (const std::out_of_range &) { std::cout << "out of range" << std::endl; }\n' +
     '  try { throw std::runtime_error("thrown"); } catch (const std::exception &e) { std::cout << "caught " << e.what() << std::endl; }\n  return 0;\n}\n'
   const built = await sh('cd /mnt && c++ -O2 ex.cpp -o ex && sha256sum ex', { files: { '/mnt/ex.cpp': source } })
   assert.equal(built.exitCode, 0, built.stderr)
-  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'ex', path: '/mnt/ex', sha256: built.stdout.trim().split(/\s+/u)[0], exceptions: 'wasm-eh-v1' })
+  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'ex', path: '/mnt/ex', sha256: built.stdout.trim().split(/\s+/u)[0] })
   const ran = await sh('ex')
   assert.equal(ran.stdout, 'out of range\ncaught thrown\n')
   assert.equal(ran.exitCode, 0)

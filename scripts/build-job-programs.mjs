@@ -6,8 +6,7 @@
 // A terminal program is one that asks for its terminal: it imports `wasi_ext.tty_get` or
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
 // (TERMINAL_INTERPRETERS). compileWasmContinuation lowers exception handling, so programs built
-// with `wasm-eh-v1` (less, lua, gawk, ed) get job programs too; each requires its command, which
-// only an OS with that profile mounts. CPython's job program is built from the interpreter the
+// with it (less, lua, gawk, ed) get job programs too. CPython's job program is built from the interpreter the
 // image ships, a dynamic main with exception handling: a job builds the side modules it loads
 // (wheels' extension modules) the same way. A name two packages provide is the first one's, as
 // in the image (imagePackages). Each job program is the command's own binary
@@ -28,7 +27,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { compileWasmContinuation, WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
-import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
@@ -135,19 +134,18 @@ async function buildOne(/** @type {string[]} */ [path, stack, out]) {
 // The Python jobs: one CPython interpreter. `python` and `python3` run it on the terminal (its REPL
 // when given no script, and `input()` waits for the terminal); `ipython` is a launcher for the
 // IPython session driver, and `pip`/`pip3` for the image's pip, which fetches through the owner's
-// approval and so runs as a job. They run only where the image ships /pkg/python3 (and the
-// library a launcher needs): each entry names the packages it requires.
+// approval and so runs as a job.
 export function pythonJobs(file, source) {
   const env = pythonEnv()
   // Each starts the interpreter by its path (PYTHON_EXECUTABLE), as argv[0].
-  const python = { file, source, argv: [PYTHON_EXECUTABLE], requires: ['python3'], env, maxFuel: PYTHON_FUEL }
-  const launcher = (args, requires) => ({ aliasOf: 'python3', argv: [PYTHON_EXECUTABLE, ...args], requires: ['python3', ...requires], env, maxFuel: PYTHON_FUEL })
+  const python = { file, source, argv: [PYTHON_EXECUTABLE], env, maxFuel: PYTHON_FUEL }
+  const launcher = (/** @type {string[]} */ ...args) => ({ aliasOf: 'python3', argv: [PYTHON_EXECUTABLE, ...args], env, maxFuel: PYTHON_FUEL })
   return {
     python3: python,
-    python: launcher([], []),
-    ipython: launcher(['-m', 'chronolog_ipython'], IPYTHON_LIBS),
-    pip: launcher(['-m', 'pip'], ['pip']),
-    pip3: launcher(['-m', 'pip'], ['pip']),
+    python: launcher(),
+    ipython: launcher('-m', 'chronolog_ipython'),
+    pip: launcher('-m', 'pip'),
+    pip3: launcher('-m', 'pip'),
   }
 }
 
@@ -161,9 +159,7 @@ function pythonInterpreter() {
 /**
  * The image's commands (preinstalled.json) that get job programs, in order: each terminal program,
  * with its package, binary and bytes (`readBinary(attr, binary)`). A name two packages provide is
- * the first one's, as in the image. A command built with `wasm-eh-v1` requires its program's own
- * name, so its job is offered only in an OS that mounts it: another name of it may be one the shell
- * answers itself (`awk`).
+ * the first one's, as in the image.
  */
 export function terminalCommands(image, readBinary) {
   const seen = new Set()
@@ -175,7 +171,7 @@ export function terminalCommands(image, readBinary) {
       const binary = command.aliasOf ?? command.name
       const bytes = readBinary(pkg.attr, binary)
       if (!isTerminalProgram(bytes, binary) && !isTerminalProgram(bytes, command.name)) continue
-      out.push({ name: command.name, attr: pkg.attr, binary, bytes, ...(command.exceptions === 'wasm-eh-v1' ? { requires: [binary] } : {}) })
+      out.push({ name: command.name, attr: pkg.attr, binary, bytes })
     }
   }
   return out
@@ -201,9 +197,9 @@ async function main() {
     return source
   }
   const binaryPath = (attr, binary) => join(root, 'artifacts', attr, 'bin', binary)
-  for (const { name, attr, binary, requires } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
+  for (const { name, attr, binary } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
     const file = `jobs/${attr}-${binary}.continuation.wasm`
-    programs[name] = { file, source: jobProgram(name, file, binaryPath(attr, binary)), ...(requires ? { requires } : {}) }
+    programs[name] = { file, source: jobProgram(name, file, binaryPath(attr, binary)) }
   }
   {
     const file = 'jobs/cpython-python3.continuation.wasm'

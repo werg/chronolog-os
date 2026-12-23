@@ -39,7 +39,7 @@ const BUILT = /Created wheel for mmh3: filename=mmh3-5\.3\.2-cp313-cp313-wasi_0_
 
 async function buildOs(t) {
   const g = await openJobOs(t, async cas => {
-    const packages = await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' })
+    const packages = await preinstalledPackages(cas)
     assert.ok(packages.python3 && packages.cc && packages.pip && packages.wheels, Object.keys(packages).join(' '))
     const wasm = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', index.python.dir, 'bin/python3.wasm')))
     const program = await buildJobProgram(wasm, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })

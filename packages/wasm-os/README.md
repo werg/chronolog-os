@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.13.0 to 0.14.0
+
+0.14.0 needs Chronolog 0.4.0. Make pages and their OS anew.
+
+- There is one OS image, the whole one: `awk`, `bc`, `dc`, `diff`, `ed`, `less` and `lua` are in every OS.
+  The option `exceptions` is gone from `createOs`, `upgradeOs`, `installOsHost`, `osImageRoot`,
+  `osImageDigest`, `preinstalledPackages`, `installOsPackageFromVfs` and the rest: leave it out.
+  Programs that throw and catch run without it. A host stores one image root in place of two.
+
 ### From 0.12.0 to 0.13.0
 
 0.13.0 needs Chronolog 0.3.9. Make pages and their OS anew.
@@ -112,7 +121,6 @@ so `npx` runs tools written as ES modules and not CommonJS ones.
 - `rg` and `fd` choose files and answer as the real tools do: ignored and hidden files stay out of a
   search, a path that does not exist and an option they do not know are errors (exit status 2), and
   line numbers need `-n`. A search of a single file names it only with `-H`.
-- `bc`, `dc` and `re2c` are in the image of an OS created with `exceptions: 'wasm-eh-v1'` only.
 - `pkg add figlet` installs one of the converted nixpkgs packages, and `pkg add nix` a `nix` command
   that evaluates and runs packages inside the sandbox.
 

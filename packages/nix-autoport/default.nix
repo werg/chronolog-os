@@ -45,7 +45,7 @@ let
   # they replace wasi-libc's signal, wait, spawn and termios placeholders and include the rest with
   # #include_next. The library defines getpid, signal and raise (CONTRACT.md), so the emulated
   # getpid and signal declarations are not requested. setjmp still needs Wasm exception handling,
-  # as on plain wasi; such a command runs under the wasm-eh-v1 profile.
+  # as on plain wasi.
   wasiCflags = posix: (if posix
     then [ "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_MMAN" ]
     else [ "-D_WASI_EMULATED_SIGNAL" "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_GETPID" "-D_WASI_EMULATED_MMAN" ])

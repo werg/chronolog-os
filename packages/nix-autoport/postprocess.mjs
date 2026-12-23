@@ -242,7 +242,6 @@ export async function main(argv) {
     const entry = { name, kind: target === 'wasi' ? 'wasm' : 'elf', sourceSha256, sourceBytes: bytes.length }
     if (target === 'wasi') {
       const { functionNames, usesExceptions } = wasmSections(bytes)
-      entry.exceptions = usesExceptions ? 'wasm-eh-v1' : null
       // wasi-posix links libchronolog-posix in place of compat; its CONTRACT.md says what each call does.
       entry.compatStubs = values.variant === 'wasi-posix' ? [] : Object.keys(stubs).filter(s => functionNames.includes(s) || functionNames.includes('__wrap_' + s)).sort()
       const featureFlags = ['--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
@@ -270,7 +269,6 @@ export async function main(argv) {
           dropped.push({ name, reason: 'fork is not available', detail: /** @type {Error} */ (error).message.slice(0, 400) })
           continue
         }
-        entry.exceptions = null
       }
     } else {
       const info = elfInfo(bytes)

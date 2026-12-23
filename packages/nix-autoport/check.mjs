@@ -12,7 +12,7 @@ import { assertAttr, nix, nixErrorLine } from '../wasm-os/src/nix/nix.mjs'
 
 const run = promisify(execFile)
 export const CHECK_FORMAT = 'chronolog-autoport-check/v1'
-export const VERDICTS = Object.freeze(['wasi-A', 'wasi-B', 'wasi-posix', 'rv64-static', 'no'])
+export const VERDICTS = Object.freeze(['wasi-A', 'wasi-posix', 'rv64-static', 'no'])
 
 /** Guest-closure libraries whose purpose WASI Preview 1 lacks. */
 export const BLOCKER_DEPS = Object.freeze({
@@ -31,7 +31,6 @@ export const SOURCE_PATTERNS = Object.freeze({
   termios: /\b(?:tcgetattr|tcsetattr|cfmakeraw|cfsetospeed|openpty|forkpty)\s*\(/gu,
   network: /\b(?:socket|connect|bind|listen|accept|getaddrinfo|gethostbyname)\s*\(/gu,
   threads: /\bpthread_create\s*\(/gu,
-  setjmp: /\b(?:sig)?(?:setjmp|longjmp)\s*\(/gu,
   dlopen: /\bdlopen\s*\(/gu,
 })
 const SOURCE_EXTENSIONS = new Set(['.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.hpp', '.y', '.l', '.m'])
@@ -112,7 +111,7 @@ const has = (/** @type {readonly string[]} */ list, /** @type {readonly string[]
 
 /**
  * Verdict from eval facts and a source scan. `posix`: a POSIX layer for processes and terminals is
- * linked into WASI builds (default.nix `posixHook`), which turns those blockers into tier B needs.
+ * linked into WASI builds (default.nix `posixHook`), which turns those blockers into needs.
  */
 /**
  * The eval facts of one target (default.nix `info`), or why it did not evaluate.
@@ -130,7 +129,7 @@ const has = (/** @type {readonly string[]} */ list, /** @type {readonly string[]
  * @property {string} [src] the source's store path
  */
 /** @typedef {{ kind: string, detail: string }} Finding */
-/** `limits`: what converts but does not work in the result. @typedef {{ ok: boolean, tier: 'A' | 'B' | null, blockers: Finding[], needs: Finding[], limits: Finding[], notes: string[] }} WasiPrediction */
+/** `limits`: what converts but does not work in the result. @typedef {{ ok: boolean, blockers: Finding[], needs: Finding[], limits: Finding[], notes: string[] }} WasiPrediction */
 /** @typedef {{ ok: boolean, blockers: Finding[], notes: string[] }} Rv64Prediction */
 /**
  * @typedef {object} Check
@@ -151,7 +150,7 @@ const has = (/** @type {readonly string[]} */ list, /** @type {readonly string[]
  */
 function wasiTarget(wasi, scan, posix, goWasip1 = false) {
   /** @type {WasiPrediction} */
-  const w = { ok: false, tier: null, blockers: [], needs: [], limits: [], notes: [] }
+  const w = { ok: false, blockers: [], needs: [], limits: [], notes: [] }
   if (!wasi || wasi.error) w.blockers.push({ kind: 'eval', detail: wasi?.error ?? 'not evaluated' })
   else {
     if (wasi.broken) w.blockers.push({ kind: 'broken', detail: 'meta.broken' })
@@ -187,10 +186,8 @@ function wasiTarget(wasi, scan, posix, goWasip1 = false) {
         else if (!w.limits.some(l => l.kind === kind)) w.limits.push({ kind, detail: `${LIMITS[kind]}; ${detail}` })
       }
       if (hits.dlopen.count) w.notes.push('dlopen: plugins cannot load; static parts only')
-      if (hits.setjmp.count) w.needs.push({ kind: 'exceptions', detail: 'setjmp/longjmp over exnref (wasm-eh-v1 profile)' })
     } else w.notes.push('sources not scanned')
     w.ok = w.blockers.length === 0
-    if (w.ok) w.tier = w.needs.length ? 'B' : 'A'
   }
   return w
 }
@@ -222,7 +219,7 @@ export function classify(/** @type {ClassifyOptions} */ { attr, wasi, rv64, scan
     if (scan?.files === 0) r.notes.push('no C sources: the result may be scripts only')
     r.ok = r.blockers.length === 0
   }
-  const verdict = w.ok ? `wasi-${/** @type {'A' | 'B'} set with `ok` */ (w.tier)}` : p?.ok ? 'wasi-posix' : r.ok ? 'rv64-static' : 'no'
+  const verdict = w.ok ? 'wasi-A' : p?.ok ? 'wasi-posix' : r.ok ? 'rv64-static' : 'no'
   return { format: CHECK_FORMAT, attr, verdict, targets: { wasi: w, ...(p ? { 'wasi-posix': p } : {}), rv64: r },
     package: wasi && !wasi.error ? { pname: wasi.pname, version: wasi.version } : rv64 && !rv64.error ? { pname: rv64.pname, version: rv64.version } : null }
 }

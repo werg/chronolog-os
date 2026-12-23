@@ -30,7 +30,7 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   assert.deepEqual(kinds(verdictOf('micro').targets.wasi.blockers), ['go'], 'Go modules are not cross-compiled to wasip1')
   const lua = verdictOf('lua5_4', { posix: true })
   assert.equal(lua.verdict, 'wasi-posix', 'a linked POSIX layer turns terminals and processes into needs')
-  assert.deepEqual(kinds(present(lua.targets['wasi-posix']).needs).sort(), ['exceptions', 'posix-processes', 'posix-termios'])
+  assert.deepEqual(kinds(present(lua.targets['wasi-posix']).needs).sort(), ['posix-processes', 'posix-termios'])
   assert.equal(verdictOf('cowsay', { posix: true }).verdict, 'rv64-static', 'a script needs its interpreter, not the POSIX layer')
   assert.equal(verdictOf('figlet').verdict, 'wasi-A', 'ioctl window-size code behind #ifdef is not a terminal dependency')
 
@@ -61,20 +61,20 @@ const MODULES = {
 }
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
-function outputDir(files, { target = 'wasi', exceptions = {} } = {}) {
+function outputDir(files, { target = 'wasi' } = {}) {
   const dir = ownedTempDir('autoport-out-')
   mkdirSync(join(dir, 'bin'))
   const binaries = []
   for (const [name, bytes] of Object.entries(files)) {
     writeFileSync(join(dir, 'bin', name), bytes)
-    binaries.push({ name, file: `bin/${name}`, sha256: sha256(bytes), bytes: bytes.length, exceptions: exceptions[name] ?? null })
+    binaries.push({ name, file: `bin/${name}`, sha256: sha256(bytes), bytes: bytes.length })
   }
   writeFileSync(join(dir, 'autoport.json'), JSON.stringify({ format: 'chronolog-autoport-output/v1', target, attr: 't', pname: 't', version: '1',
     primary: Object.keys(files)[0], binaries, dropped: [], data: null, storePaths: { rewritten: [], unresolved: [] } }))
   return dir
 }
 
-test('validation admits a Preview 1 command and either exception form under its profile, and rejects SIMD, threads and scripts', t => {
+test('validation admits a Preview 1 command and either exception form, and rejects SIMD, threads and scripts', t => {
   const check = (files, opts) => {
     const dir = outputDir(files, opts)
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -82,7 +82,7 @@ test('validation admits a Preview 1 command and either exception form under its 
   }
   const good = check({ good: MODULES.good })
   assert.equal(good.ok, true, JSON.stringify(good))
-  assert.deepEqual(good.binaries, [{ name: 'good', bytes: MODULES.good.length, errors: [], exceptions: null }])
+  assert.deepEqual(good.binaries, [{ name: 'good', bytes: MODULES.good.length, errors: [] }])
   for (const kind of ['simd', 'threads']) {
     const bad = check({ [kind]: MODULES[kind] })
     assert.equal(bad.ok, false, `${kind} must be rejected`)
@@ -90,12 +90,10 @@ test('validation admits a Preview 1 command and either exception form under its 
   }
   // Chronolog lowers both exception forms to plain Wasm before metering (wasi-sdk links legacy
   // try/catch from its C++ runtime with try_table from its compiler)
-  const legacy = check({ eh: MODULES.legacyEh }, { exceptions: { eh: 'wasm-eh-v1' } })
-  assert.equal(legacy.ok, true, 'legacy try/catch is admitted under wasm-eh-v1: ' + JSON.stringify(legacy.binaries))
-  assert.equal(check({ eh: MODULES.legacyEh }).binaries[0].errors[0], 'BIN_EXCEPTIONS_MISMATCH', 'legacy try/catch needs the profile recorded too')
-  const exnref = check({ eh: wasmEhGuest() }, { exceptions: { eh: 'wasm-eh-v1' } })
-  assert.equal(exnref.ok, true, 'try_table/exnref is admitted under wasm-eh-v1')
-  assert.equal(check({ eh: wasmEhGuest() }).binaries[0].errors[0], 'BIN_EXCEPTIONS_MISMATCH', 'the profile a module needs must be recorded')
+  const legacy = check({ eh: MODULES.legacyEh })
+  assert.equal(legacy.ok, true, 'legacy try/catch is admitted: ' + JSON.stringify(legacy.binaries))
+  const exnref = check({ eh: wasmEhGuest() })
+  assert.equal(exnref.ok, true, 'try_table/exnref is admitted')
   const script = check({ good: MODULES.good, helper: Buffer.from('#!/bin/sh\necho hi\n') })
   assert.equal(script.ok, false, 'a script in bin/ fails validation')
   assert.deepEqual(present(script.binaries.find(b => b.name === 'helper')).errors, ['BIN_SCRIPT'], 'a script in bin/ is reported as a script')

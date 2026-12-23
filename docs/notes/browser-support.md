@@ -4,7 +4,7 @@ What Chronolog Desktop needs from a browser, what differs between Chrome, Firefo
 
 ## Minimum versions
 
-The Desktop runs Wasm guests built with the exception-handling proposal's `exnref` form (`wasm-eh-v1`, `shared/helpers/setup.mjs`). Older engines cannot compile them:
+The Desktop runs Wasm guests built with the exception-handling proposal's `exnref` form. Older engines cannot compile them:
 
 | Browser | First version that runs the guests |
 | --- | --- |

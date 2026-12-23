@@ -344,23 +344,21 @@ export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, pack
 }
 
 /** @typedef {Parameters<typeof import('@chronolog/peer-session/kernel').putWasmContinuationProgram>[1]} ContinuationProgram */
-/** @typedef {{ file?: string, aliasOf?: string, requires?: string[], argv?: string[], env?: Record<string, string>, maxFuel?: number }} JobIndexEntry */
+/** @typedef {{ file?: string, aliasOf?: string, argv?: string[], env?: Record<string, string>, maxFuel?: number }} JobIndexEntry */
 /**
  * @typedef {object} ImageJobsOptions
  * @property {{ format: string, programs: Record<string, JobIndexEntry> }} index `jobs.json`
  * @property {(path: string) => Uint8Array | Promise<Uint8Array>} readFile
  * @property {number} [maxFuel]
- * @property {import('./shapes.mjs').PackageRefs} [packages]
- * @property {string | null} [image]
+ * @property {string} image
  */
 /**
  * Store an index's job programs (`chronolog-os-jobs/v1`) and return the OS `jobs` map: `{ command:
  * descriptorRef }`, or `{ descriptor, argv, env, maxFuel }` for an entry that sets them (a launcher
- * such as `ipython`). An entry whose `requires` names a package missing from `packages` is left out.
- * `readFile(path)` returns the bytes of a file the index names. With `image` (the image of
- * `packages`), each descriptor names the image instead of pinning `packages`.
+ * such as `ipython`). `readFile(path)` returns the bytes of a file the index names. Each
+ * descriptor names `image`, the OS's image.
  */
-export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /** @type {ImageJobsOptions} */ { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {}, image = null }) {
+export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /** @type {ImageJobsOptions} */ { index, readFile, maxFuel = JOB_MAX_FUEL, image }) {
   if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
   /** @type {import('./shapes.mjs').JobMap} */
   const out = {}
@@ -371,15 +369,13 @@ export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /
   const fuelOf = (/** @type {string} */ file) => Math.max(maxFuel, ...Object.values(index.programs)
     .filter(entry => fileOf(entry) === file && Number.isSafeInteger(entry.maxFuel)).map(entry => /** @type {number} */ (entry.maxFuel)))
   for (const [command, entry] of Object.entries(index.programs)) {
-    if ((entry.requires ?? []).some(name => !Object.hasOwn(packages, name))) continue
     const file = fileOf(entry)
     if (typeof file !== 'string') throw new Error(`JOBS_INDEX_INVALID:${command}`)
     if (!stored.has(file)) {
       const manifest = JSON.parse(new TextDecoder().decode(await readFile(file.replace(/\.wasm$/u, '.json'))))
       const bytes = await readFile(file)
       if (!(bytes instanceof Uint8Array)) throw new Error(`JOBS_FILE_MISSING:${file}`)
-      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, image !== null
-        ? { maxFuel: fuelOf(file), image } : { maxFuel: fuelOf(file), packages }))
+      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel: fuelOf(file), image }))
     }
     const extra = Object.fromEntries(/** @type {const} */ (['argv', 'env', 'maxFuel']).filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
     const descriptor = /** @type {string} */ (stored.get(file)) // set above

@@ -58,10 +58,10 @@ const runner = target => {
 test('a prebuilt tool build is pinned under its build key, and a program that cannot be built fails loudly', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const builds = present(await prebuildWasiToolBuilds(cas, GROW, { maxMemoryBytes: 64 * MIB }))
-  assert.deepEqual(Object.keys(builds), [wasiProcV3BuildKey(wasiProcV3BuildSource(GROW, 'none'), { maxMemoryBytes: 64 * MIB, lowering: 'none' })])
+  assert.deepEqual(Object.keys(builds), [wasiProcV3BuildKey(wasiProcV3BuildSource(GROW, 'static'), { maxMemoryBytes: 64 * MIB, lowering: 'static' })])
   assert.match(builds[Object.keys(builds)[0]], /^cas:sha256-[0-9a-f]{64}$/u)
   // Nearest rejected case: bytes that are no Wasm module never yield a package without its pins.
-  await assert.rejects(prebuildWasiToolBuilds(cas, new Uint8Array([0, 97, 115, 109, 9, 9, 9, 9])), /^Error: WASI_PREBUILD_FAILED:none:[0-9a-f]{64}: /u)
+  await assert.rejects(prebuildWasiToolBuilds(cas, new Uint8Array([0, 97, 115, 109, 9, 9, 9, 9])), /^Error: WASI_PREBUILD_FAILED:[0-9a-f]{64}: /u)
 })
 
 test('the image gives a command its index\'s limits, else 64 MiB and, when it cannot start others, a fuel budget', async () => {

@@ -173,12 +173,12 @@ test('a private environment cannot export its build into a public package DAG', 
   }), /OS_BUILD_PRIVATE/)
 })
 
-test('install-built admits standardized exceptions only with an explicit OS profile and private tags', async t => {
+test('install-built admits a program with exceptions, but not one that exports a tag', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'builder',
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/eh'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const store = new MemoryBytesStore()
   const open = () => LogApplicationSession.open({
@@ -191,14 +191,12 @@ test('install-built admits standardized exceptions only with an explicit OS prof
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  const exceptions = 'wasm-eh-v1'
   await createOs(app, { name: 'dev' })
-  await createOs(app, { name: 'eh', exceptions })
 
   const { wasmEhGuest } = await import('./wasm-eh-fixture.mjs')
   async function stage(bytes, file) {
     const path = '/mnt/' + file
-    const built = await runOnOs(app, { name: 'eh', cmd: 'base64 -d > ' + path, stdin: Buffer.from(bytes).toString('base64') })
+    const built = await runOnOs(app, { name: 'dev', cmd: 'base64 -d > ' + path, stdin: Buffer.from(bytes).toString('base64') })
     assert.equal(built.result?.exitCode, 0, built.code ?? built.result?.stderr)
     return { pkgName: 'caught', path, sha256: createHash('sha256').update(bytes).digest('hex') }
   }
@@ -209,16 +207,15 @@ test('install-built admits standardized exceptions only with an explicit OS prof
   const factCount = async () => {
     const view = await app.readView()
     try {
-      return new Set((await view.readEvents({ topics: ['os/eh'], limit: 1000 })).events.map(e => e.opId)).size
+      return new Set((await view.readEvents({ topics: ['os/dev'], limit: 1000 })).events.map(e => e.opId)).size
     } finally {
       view.release()
     }
   }
   const before = await factCount()
-  await assert.rejects(installOsPackageFromVfs(app, opts), /OS_BUILD_ABI_INVALID/, 'default profile rejects exceptions')
-  await assert.rejects(installOsPackageFromVfs(app, { ...exported, name: 'eh', exceptions }), /OS_BUILD_ABI_INVALID/, 'exported tag rejected')
+  await assert.rejects(installOsPackageFromVfs(app, exported), /OS_BUILD_ABI_INVALID/, 'exported tag rejected')
   assert.equal(await factCount(), before)
-  const installed = await installOsPackageFromVfs(app, { ...opts, name: 'eh', exceptions })
+  const installed = await installOsPackageFromVfs(app, opts)
   assert.match(installed.ref, /^cas:sha256-[a-f0-9]{64}$/u)
   assert.equal(await factCount(), before + 1)
 
@@ -226,7 +223,7 @@ test('install-built admits standardized exceptions only with an explicit OS prof
   t.after(() => reopened.close())
   await reopened.caughtUp()
   for (const session of [app, reopened]) {
-    const result = await runOnOs(session, { name: 'eh', cmd: 'caught' })
+    const result = await runOnOs(session, { name: 'dev', cmd: 'caught' })
     assert.equal(result.result?.exitCode, 0, result.code ?? result.result?.stderr)
     assert.equal(result.result.stdout, 'EH\n')
   }

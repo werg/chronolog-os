@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
-import { decodePackageNode, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
+import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.mjs'
 import { bindOsTopic, osTopic } from './os-browser.mjs'
 import { joinRequiredBy, planRemoval, removalRefusal } from './package-needs.mjs'
@@ -308,19 +308,6 @@ export async function ensurePackages(cas, refs, sourceCas) {
   }))
 }
 
-// A program that uses Wasm exceptions traps in an OS whose descriptor lacks the profile, so refuse it
-// here, where the message can say so. An OS this device cannot read is left to the run.
-/** @param {EnvApp} app @param {string} osName @param {string[]} names the packages that need it */
-async function assertProfile(app, osName, names) {
-  if (!names.length) return
-  const config = /** @type {import('./shapes.mjs').OsConfig | null | undefined} */ (app.session?.authority?.latest()?.registers?.bindings?.get('os/' + osName)?.config)
-  const ref = config?.derive?.descriptors?.[0]
-  if (typeof ref !== 'string') return
-  const descriptor = await readWasiProcV3Descriptor(app.cas, ref, 'public').catch(() => null)
-  if (descriptor === null || descriptor.exceptions !== undefined) return
-  throw new Error(`ENV_EXCEPTIONS_REQUIRED:${names.join(',')}: needs an OS created with exceptions: 'wasm-eh-v1'; os/${osName} was not (upgradeOs can change it)`)
-}
-
 /**
  * Bring an OS to the environment `lock` names, in one write.
  * @param {EnvApp} app
@@ -353,7 +340,6 @@ export async function applyEnv(app, options = /** @type {ApplyEnvOptions} */ ({}
   const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
   const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))
   assertRuntimeProvides(Object.fromEntries(installed.map(({ name }) => [name, lock.packages[name]])))
-  await assertProfile(app, osName, installed.filter(({ name }) => lock.packages[name].exceptions !== undefined).map(({ name }) => name))
   if (changed) {
     const held = new Set(options.hostRoots)
     const refs = [...new Set(installed.map(item => item.ref).filter((_, i) => !held.has(lock.packages[installed[i].name].catalogue ?? '')))]

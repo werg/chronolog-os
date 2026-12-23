@@ -6,8 +6,7 @@ import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3Build, wasiPro
 /** @typedef {import('@chronolog/peer-session/kernel').ChronologPackageNode['tool']} PackageTool */
 /** @typedef {NonNullable<PackageTool>} ToolMeta */
 /** @typedef {import('./shapes.mjs').ProgramLimits} ProgramLimits */
-/** @typedef {'none' | 'static' | 'main' | 'side'} Lowering */
-/** @typedef {{ root: string, tool?: string, sourceHash?: string, maxMemoryBytes?: number, lowering?: Lowering, bytes?: number }} ToolBuild one prebuilt program; hosts read `root` alone */
+/** @typedef {{ root: string, tool?: string, sourceHash?: string, maxMemoryBytes?: number, bytes?: number }} ToolBuild one prebuilt program; hosts read `root` alone */
 /** @typedef {{ format: string, dir: string, programs: Record<string, ToolBuild> }} ToolBuildsIndex `tool-builds.json` */
 
 /** @type {Map<string, { key: string, builtBytes: Uint8Array }>} */
@@ -18,46 +17,43 @@ async function sha256Hex(/** @type {Uint8Array} */ bytes) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
 }
 
+/** The key a run asks for the build of a statically linked tool by. */
+export const toolBuildKey = (/** @type {Uint8Array} */ wasmBytes, /** @type {number} */ maxMemoryBytes) =>
+  wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, 'static'), { maxMemoryBytes, lowering: 'static' })
+
 /**
  * Pre-instrument a `wasm32-wasip1` binary with `wasiProcV3Build` and store its ready-to-run
  * build blobs in `cas`, returning a `{ [buildKey]: 'cas:sha256-...' }` map for `tool.builds`.
  * Pinned builds are lazy refs (never fetched unless executed) and eliminate cold JS lowering &
- * fuel-metering latency in browsers and workers. Throws `WASI_PREBUILD_FAILED:<lowering>:<sha256>`
- * when a lowering cannot be built; returns `null` only for no bytes, bytes under `minBytes` or no
- * lowerings.
+ * fuel-metering latency in browsers and workers. Throws `WASI_PREBUILD_FAILED:<sha256>` when it
+ * cannot be built; returns `null` only for no bytes or bytes under `minBytes`.
  * @param {ContentAddressedStore} cas
  * @param {Uint8Array | null | undefined} wasmBytes
- * @param {{ maxMemoryBytes?: number, lowerings?: readonly Lowering[], minBytes?: number }} [options]
+ * @param {{ maxMemoryBytes?: number, minBytes?: number }} [options]
  * @returns {Promise<Record<string, string> | null>}
  */
 export async function prebuildWasiToolBuilds(cas, wasmBytes, {
   maxMemoryBytes = 64 * 1024 * 1024,
-  lowerings = ['none'],
   minBytes = 0,
 } = {}) {
   if (!(wasmBytes instanceof Uint8Array) || wasmBytes.byteLength < minBytes) return null
   const sourceHash = await sha256Hex(wasmBytes)
-  /** @type {Record<string, string>} */
-  const out = {}
-  for (const lowering of lowerings) {
-    const memoKey = `${sourceHash}:${maxMemoryBytes}:${lowering}`
-    let entry = prebuildMemo.get(memoKey)
-    if (!entry) {
-      let builtBytes
-      // A build the run would make the same way: a failure here is the program failing to run, so
-      // it surfaces now instead of leaving the package's pins to depend on where it was built.
-      try { builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering }) }
-      catch (cause) {
-        throw new Error(`WASI_PREBUILD_FAILED:${lowering}:${sourceHash}: ${/** @type {{ message?: string } | null} */ (cause)?.message ?? cause}`, { cause })
-      }
-      entry = { key: wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, lowering), { maxMemoryBytes, lowering }), builtBytes }
-      if (prebuildMemo.size >= 128) prebuildMemo.delete(/** @type {string} */ (prebuildMemo.keys().next().value))
-      prebuildMemo.set(memoKey, entry)
+  const memoKey = `${sourceHash}:${maxMemoryBytes}`
+  let entry = prebuildMemo.get(memoKey)
+  if (!entry) {
+    let builtBytes
+    // A build the run would make the same way: a failure here is the program failing to run, so
+    // it surfaces now instead of leaving the package's pins to depend on where it was built.
+    try { builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering: 'static' }) }
+    catch (cause) {
+      throw new Error(`WASI_PREBUILD_FAILED:${sourceHash}: ${/** @type {{ message?: string } | null} */ (cause)?.message ?? cause}`, { cause })
     }
-    const { hash } = await putBlobDag(cas, entry.builtBytes, 'public')
-    out[entry.key] = casRef(hash)
+    entry = { key: toolBuildKey(wasmBytes, maxMemoryBytes), builtBytes }
+    if (prebuildMemo.size >= 128) prebuildMemo.delete(/** @type {string} */ (prebuildMemo.keys().next().value))
+    prebuildMemo.set(memoKey, entry)
   }
-  return Object.keys(out).length > 0 ? out : null
+  const { hash } = await putBlobDag(cas, entry.builtBytes, 'public')
+  return { [entry.key]: casRef(hash) }
 }
 
 /** The index of the tool builds made at pack time (tool-builds.json, scripts/build-tool-builds.mjs). */
@@ -78,27 +74,22 @@ export function toolBuildsIndex(value) {
 }
 
 /**
- * The pins of the builds of `wasmBytes` that `index` (a tool-builds index) holds for these limits
- * and lowerings, as `tool.builds` takes them (`{ [buildKey]: 'cas:sha256-<root>' }`), or null for
- * none. Pins only: nothing is built or stored. A run takes its build by key and fetches only that
- * one (from the host or peers, which hold the image's builds); a key the index lacks, or a build
- * no one serves, is built on the device as before. A key names the source (`wasiProcV3BuildSource`), its memory
- * and its lowering, so an index made for other bytes or limits pins nothing.
+ * The pin of the build of `wasmBytes` that `index` (a tool-builds index) holds for this memory, as
+ * `tool.builds` takes it (`{ [buildKey]: 'cas:sha256-<root>' }`), or null for none. A pin only:
+ * nothing is built or stored. A run takes its build by key and fetches only that one (from the host
+ * or peers, which hold the image's builds); a key the index lacks, or a build no one serves, is
+ * built on the device. A key names the source (`wasiProcV3BuildSource`) and its memory, so an index
+ * made for other bytes or limits pins nothing.
  * @param {unknown} value
  * @param {Uint8Array} wasmBytes
- * @param {{ maxMemoryBytes: number, lowerings: readonly Lowering[] }} options
+ * @param {{ maxMemoryBytes: number }} options
  * @returns {Promise<Record<string, string> | null>}
  */
-export async function pinnedWasiToolBuilds(value, wasmBytes, { maxMemoryBytes, lowerings }) {
+export async function pinnedWasiToolBuilds(value, wasmBytes, { maxMemoryBytes }) {
   const index = toolBuildsIndex(value)
   if (index === null) return null
-  /** @type {Record<string, string>} */
-  const out = {}
-  for (const lowering of lowerings) {
-    const key = wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, lowering), { maxMemoryBytes, lowering })
-    if (Object.hasOwn(index.programs, key)) out[key] = casRef(index.programs[key].root)
-  }
-  return Object.keys(out).length > 0 ? out : null
+  const key = toolBuildKey(wasmBytes, maxMemoryBytes)
+  return Object.hasOwn(index.programs, key) ? { [key]: casRef(index.programs[key].root) } : null
 }
 
 const PAGE = 65536
@@ -176,7 +167,6 @@ export function wasmImportNames(/** @type {Uint8Array} */ bytes) {
  * @property {ProgramLimits | null} [limits]
  * @property {Record<string, string> | null} [builds]
  * @property {boolean} [prebuild]
- * @property {readonly Lowering[] | null} [prebuildLowerings]
  */
 /**
  * Package a `wasm32-wasip1` tool binary (and optional read-only library tree `libFiles` / `libRoot`)
@@ -197,7 +187,6 @@ export async function putWasiToolPackage(/** @type {ContentAddressedStore} */ ca
   limits = null,
   builds = null,
   prebuild = false,
-  prebuildLowerings = null,
 } = /** @type {PutWasiToolPackageOptions} */ ({})) {
   const entryPath = `bin/${binName ?? name}.wasm`
   let binRef = wasmRef
@@ -216,7 +205,6 @@ export async function putWasiToolPackage(/** @type {ContentAddressedStore} */ ca
   if (resolvedBuilds === null && prebuild && wasmBytes instanceof Uint8Array) {
     resolvedBuilds = await prebuildWasiToolBuilds(cas, wasmBytes, {
       maxMemoryBytes: cleanLimits?.maxMemoryBytes ?? 64 * 1024 * 1024,
-      lowerings: prebuildLowerings ?? ['none'],
     })
   }
   return putPackageDag(cas, {

@@ -110,7 +110,7 @@ export function imageSlot(dir, { drivers = PYTHON_DRIVERS } = {}) {
   Object.assign(files, under('lib/', drivers))
   assertSlotBytes(files)
   return {
-    version: built.cpython.version, exceptions: manifest.exceptions ?? null, linking: manifest.linking?.mode ?? 'static',
+    version: built.cpython.version, linking: manifest.linking?.mode ?? 'static',
     source: { ...built, image: manifest.name, wasmSha256: manifest.wasm?.sha256 ?? null,
       packages: (manifest.packages ?? []).map(p => `${p.pname}@${p.version}`) },
     files,
@@ -160,14 +160,14 @@ export function readWheelhouse(dir) {
 /**
  * The interpreter and each extension module a run of it can load (a dynamic interpreter's side
  * modules, in the slot and in the wheels; a static one loads none), each with its lowering
- * (`main`, `static`, `side`, or `none` for an interpreter without exceptions) and the one-shot
+ * (`main` or `static` for the interpreter, `side`) and the one-shot
  * build a run with `maxMemoryBytes` compiles of it: `source` is `<dir>/<path>`, or
  * `<wheel dir>/<wheel>!<path in it>`. A module that appears twice (by digest and lowering) is built
  * once.
  */
 export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes } = {}) {
   const sources = [[`${PYTHON_DIR}/bin/python3.wasm`, slot.files['bin/python3.wasm'],
-    slot.linking === 'dynamic' ? 'main' : slot.exceptions === 'wasm-eh-v1' ? 'static' : 'none']]
+    slot.linking === 'dynamic' ? 'main' : 'static']]
   if (slot.linking === 'dynamic') {
     for (const path of Object.keys(slot.files).sort()) if (path.endsWith('.so')) sources.push([`${PYTHON_DIR}/${path}`, slot.files[path], 'side'])
     for (const file of Object.keys(house?.files ?? {}).sort()) {
@@ -244,7 +244,7 @@ export async function buildPythonImage(/** @type {{ from?: any, libraryNames?: a
   }))
   const index = {
     format: PYTHON_IMAGE_FORMAT,
-    python: { dir: PYTHON_DIR, version: slot.version, exceptions: slot.exceptions, linking: slot.linking, source: slot.source,
+    python: { dir: PYTHON_DIR, version: slot.version, linking: slot.linking, source: slot.source,
       files: listed(PYTHON_DIR, slot.files) },
     libraries: libs.map(lib => {
       const dir = `${LIBRARIES_DIR}/${lib.name}`
@@ -306,7 +306,7 @@ function refreshBuilds() {
   const index = JSON.parse(readFileSync(path, 'utf8'))
   const held = entry => ({ files: Object.fromEntries(Object.keys(entry.files).filter(name => /\.(?:wasm|so|whl)$/u.test(name))
     .map(name => [name, readFileSync(join(root, 'artifacts', entry.dir, name))])) })
-  const modules = pythonModuleBuilds({ ...held(index.python), linking: index.python.linking, exceptions: index.python.exceptions }, index.wheelhouse ? held(index.wheelhouse) : null)
+  const modules = pythonModuleBuilds({ ...held(index.python), linking: index.python.linking }, index.wheelhouse ? held(index.wheelhouse) : null)
   auditCompileBudget(modules)
   const { files, ...made } = pythonBuilds(modules)
   rmSync(join(root, 'artifacts', BUILDS_DIR), { recursive: true, force: true })

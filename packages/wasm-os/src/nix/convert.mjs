@@ -9,7 +9,7 @@ import { instrumentWasmModule, lowerWasmExceptions, casRef, putBlobDag, putTreeD
 import { putConvertedPackage } from '../preinstalled.mjs'
 import { validateWasiAbi } from '../wasi-abi.mjs'
 import { extensionImports, POSIX_WASI_EXT_IMPORTS } from '../wasi-ext.mjs'
-import { elfInfo, fileKind, usesWasmExceptions } from './binary.mjs'
+import { elfInfo, fileKind } from './binary.mjs'
 import { assertAttr, nix, nixErrorLine } from './nix.mjs'
 /** @import { Cas } from '../shapes.mjs' */
 /** @import { OutputBinary, OutputManifest } from './binary.mjs' */
@@ -21,9 +21,9 @@ import { assertAttr, nix, nixErrorLine } from './nix.mjs'
  *   | { ok: true, installable: string, durationMs: number, failure?: undefined, drvPath: string, outPath: string, narHash: string | null }} Build the absent members let the loose check read either
  */
 /** @typedef {Extract<Build, { ok: true }>} Built */
-/** @typedef {{ name: string, bytes: number, errors: string[], exceptions?: 'wasm-eh-v1' | null }} BinaryCheck */
+/** @typedef {{ name: string, bytes: number, errors: string[] }} BinaryCheck */
 /** @typedef {{ ok: boolean, errors: string[], binaries: BinaryCheck[], manifest?: OutputManifest }} Validation */
-/** @typedef {{ name: string, pkgRef: string, sha256: string, bytes: number, exceptions: 'wasm-eh-v1' | null, aliasOf?: string, limits?: import('../shapes.mjs').ProgramLimits, imports?: string[] }} PackagedCommand `imports`: what it needs beyond WASI Preview 1 */
+/** @typedef {{ name: string, pkgRef: string, sha256: string, bytes: number, aliasOf?: string, limits?: import('../shapes.mjs').ProgramLimits, imports?: string[] }} PackagedCommand `imports`: what it needs beyond WASI Preview 1 */
 /**
  * The package manifest a registry release's `drvRef` names, as stored.
  * @typedef {object} PackageManifest
@@ -204,17 +204,14 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
     if (!entry) b.errors.push('BIN_NOT_RECORDED')
     else if (entry.sha256 !== sha256(bytes)) b.errors.push('BIN_DIGEST_MISMATCH')
     if (!b.errors.length && want === 'wasm') {
-      const usesExceptions = usesWasmExceptions(bytes)
-      if (usesExceptions !== (entry?.exceptions === 'wasm-eh-v1')) b.errors.push('BIN_EXCEPTIONS_MISMATCH')
       try { validateWasiAbi(bytes, posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${/** @type {Error} */ (error).message}`) }
       // Checked as it runs: a program with exceptions is lowered to plain Wasm first (wasi-proc-v3)
       try {
-        instrumentWasmModule(usesExceptions ? lowerWasmExceptions(bytes) : bytes, { allowWasiImports: true, allowProcImports: posix, memoryMaxBytes: limits.memoryBytes })
+        instrumentWasmModule(lowerWasmExceptions(bytes), { allowWasiImports: true, allowProcImports: posix, memoryMaxBytes: limits.memoryBytes })
       } catch (e) {
         const error = /** @type {{ message?: string, code?: string }} */ (e)
         b.errors.push(`ADMISSION:${error.message ?? error.code}`)
       }
-      b.exceptions = usesExceptions ? 'wasm-eh-v1' : null
     }
     if (!b.errors.length && want === 'elf') {
       const info = elfInfo(bytes)
@@ -273,9 +270,9 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
   }
   /** @type {PackagedCommand[]} */
   const commands = manifest.binaries.map(b => {
-    const { file, sha256: digest, bytes, exceptions } = programOf(b)
+    const { file, sha256: digest, bytes } = programOf(b)
     const imports = formatOf(manifest.target) === 'wasm' ? extensionImports(/** @type {Uint8Array<ArrayBuffer>} never shared memory */ (read(file))) : []
-    return { name: b.name, pkgRef: refs[b.name], sha256: digest, bytes, exceptions: exceptions ?? null, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(b.limits ? { limits: b.limits } : {}), ...(imports.length ? { imports } : {}) }
+    return { name: b.name, pkgRef: refs[b.name], sha256: digest, bytes, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(b.limits ? { limits: b.limits } : {}), ...(imports.length ? { imports } : {}) }
   })
   const description = `${manifest.pname} ${manifest.version} (nixpkgs ${manifest.attr})`
   /** @type {PackageManifest} */

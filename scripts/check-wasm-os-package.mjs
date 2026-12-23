@@ -17,7 +17,7 @@ const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'pkg-build', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
 const toolContinuations = ['chronolog-tools']
 // Import-free libraries the host runs (Chronolog's pinned process-proof verifier), not WASI commands.
-const libraries = ['sequence-verifier.wasm']
+const libraries = ['receipt-verifier.wasm']
 const apps = ['pi']
 const packageArtifacts = {
   'wasm-os': ['chronolog-shell.wasm'],
@@ -172,8 +172,7 @@ export function checkInstalled(cwd) {
     import { preinstalledJobs, preinstalledPackages } from '@chronolog/wasm-os'
     const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
     const pkgs = await preinstalledPackages(cas)
-    for (const command of ['nano', 'sqlite3', 'sed', 'xz']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
-    for (const command of ['less', 'lua', 'gawk', 'diff', 'bc']) assert.match((await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' }))[command] ?? '', /^cas:sha256-/u, command)
+    for (const command of ['nano', 'sqlite3', 'sed', 'xz', 'less', 'lua', 'gawk', 'diff', 'bc']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
     for (const command of ['python3', 'python', 'py', 'ipython', 'traitlets']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
     const jobs = await preinstalledJobs(cas)
     for (const command of ['nano', 'sqlite3']) assert.match(jobs[command] ?? '', /^cas:sha256-/u, command)

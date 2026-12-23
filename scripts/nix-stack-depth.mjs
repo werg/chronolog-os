@@ -24,7 +24,7 @@ imports.wasi_snapshot_preview1.clock_res_get = (/** @type {number} */ id, /** @t
   if (depth.value > deepest.depth) deepest = { depth: depth.value, bytes: id - 1000, checks: second }
   return 0
 }
-const program = wasiProcV3Build(new Uint8Array(readFileSync(file)), { maxMemoryBytes: 4 * 1024 ** 3, lowering: 'none' })
+const program = wasiProcV3Build(new Uint8Array(readFileSync(file)), { maxMemoryBytes: 4 * 1024 ** 3, lowering: 'static' })
 const instance = await WebAssembly.instantiate(await WebAssembly.compile(new Uint8Array(program)),
   /** @type {WebAssembly.Imports} */ (/** @type {unknown} */ ({ ...imports, wasi_ext: { posix_spawn: () => 52, waitpid: () => 52 } })))
 depth = /** @type {{ value: number }} */ (instance.exports.__chronolog_depth)

@@ -197,7 +197,7 @@ with wasi-sdk (the `Tools/wasm/wasi.py` flow):
   as a pinned library like the others.
 - C++ parts (pocketfft, the sort templates) must build with `-fno-exceptions`
   and a patch where they throw. Proc-tree refuses modules compiled with
-  `wasm-eh-v1`, and wasi-sdk 24 has no C++ exceptions.
+  Wasm exceptions, and wasi-sdk 24 has no C++ exceptions.
 - Add `zlib` in the same rebuild: `gzip`, deflate in `zipfile`, `np.savez_compressed` and PNG output all need it. Dropping the
   `_test*` modules would save space.
 - After the rebuild, the reactor function indices change. Pin them to the new
