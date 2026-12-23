@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { join } from 'node:path'
 import { ContentAddressedStore, MemoryBytesStore, computeBlobDagHash, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/peer-session/kernel'
-import { wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/materializer'
+import { wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
 import { PYTHON_IMAGE_LIBS, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
@@ -177,7 +177,7 @@ test('the index names each one-shot build next to its source\'s digest, and the 
   const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
   const source = new Uint8Array(present(files.get('python3/bin/python3.wasm')))
   const maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes
-  const key = wasiProcV3BuildKey(sha256(source), { maxMemoryBytes, lowering: 'none' })
+  const key = wasiProcV3BuildKey(wasiProcV3BuildSource(source, 'none'), { maxMemoryBytes, lowering: 'none' })
   const build = wasiProcV3Build(source, { maxMemoryBytes, lowering: 'none' })
   const root = computeBlobDagHash(build)
   // A build is what a run makes of the source, named by its key, next to the source's digest

@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { casRef, putBlobDag, wasiProcV3BuildKey } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
 import { buildToolBuilds } from '../scripts/build-tool-builds.mjs'
 import { checkToolBuilds } from '../scripts/check-wasm-os-package.mjs'
 import { storeImageToolBuilds } from '../packages/wasm-os/src/os.mjs'
@@ -57,7 +57,8 @@ test('packing builds each program once per lowering, its pins name those builds,
     const bytes = new Uint8Array(readFileSync(join(dir, 'artifacts', 'tool-builds', `${program.root}.wasm`)))
     assert.equal(program.root, (await putBlobDag(newCas(), bytes, 'public')).hash, `${key}: its root is its bytes' blob root`)
     assert.equal(program.bytes, bytes.byteLength)
-    assert.equal(key, wasiProcV3BuildKey(present(program.sourceHash), { maxMemoryBytes: MEMORY, lowering: present(program.lowering) }))
+    const source = present(SOURCES.find(s => sha256(s.bytes) === program.sourceHash)).bytes, lowering = present(program.lowering)
+    assert.equal(key, wasiProcV3BuildKey(wasiProcV3BuildSource(source, lowering), { maxMemoryBytes: MEMORY, lowering }))
   }
 
   // The pins name the indexed builds, one for each lowering
