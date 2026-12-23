@@ -42,7 +42,7 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.equal(await run("set -euo pipefail; trap 'echo done=$?' EXIT; false && echo no; ! true; false | true; echo never", '', 1),
     'done=1\n')
   assert.equal(await run("trap 'echo interrupted' INT; kill -INT $$; trap - INT; kill -2 $$", '', 130), 'interrupted\n')
-  assert.equal(await run('set -u; echo "${missing:-fallback}"; echo "$missing"; echo never', '', 1), 'fallback\n')
+  assert.equal(await run('set -u; echo "${missing:-fallback}"; echo "$missing"; echo never', '', 127), 'fallback\n')
   assert.equal(await run('items=(one "two words"); items+=(three); items[0]=first; printf "[%s]\\n" "${items[@]}"'),
     '[first]\n[two words]\n[three]\n')
   assert.equal(await run('while IFS= read -r line; do echo "$line"; done < <(printf " a\\npath\\\\item\\n")'),

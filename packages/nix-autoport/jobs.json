@@ -5,7 +5,7 @@
       "file": "jobs/gawk-gawk.continuation.wasm",
       "source": "e593ceb4f7b32d1ee68d12290ae9bf8adf3cb6e596109745b618c09666c19771",
       "requires": [
-        "awk"
+        "gawk"
       ]
     },
     "bc": {
@@ -14,6 +14,10 @@
       "requires": [
         "bc"
       ]
+    },
+    "bison": {
+      "file": "jobs/bison-bison.continuation.wasm",
+      "source": "1060153d8bc9910faa2de1b9804a5ba999a90e7cb5cba214619d129823b66217"
     },
     "dc": {
       "file": "jobs/bc-dc.continuation.wasm",
@@ -63,6 +67,7 @@
         "wcwidth"
       ],
       "env": {
+        "PATH": "/pkg:/bin",
         "PYTHONHOME": "/pkg/python3",
         "PYTHONPATH": "/pkg/python3/lib/python3.13",
         "PYTHONUSERBASE": "/mnt/shared/.venv",
@@ -82,6 +87,10 @@
       "requires": [
         "less"
       ]
+    },
+    "make": {
+      "file": "jobs/gnumake-make.continuation.wasm",
+      "source": "99b44aa70f04ee4033f7cbbc4b5891cab72de15657e9290aeeb6c1158363679c"
     },
     "mpg123": {
       "file": "jobs/mpg123-mpg123.continuation.wasm",
@@ -103,6 +112,7 @@
         "pip"
       ],
       "env": {
+        "PATH": "/pkg:/bin",
         "PYTHONHOME": "/pkg/python3",
         "PYTHONPATH": "/pkg/python3/lib/python3.13",
         "PYTHONUSERBASE": "/mnt/shared/.venv",
@@ -128,6 +138,7 @@
         "pip"
       ],
       "env": {
+        "PATH": "/pkg:/bin",
         "PYTHONHOME": "/pkg/python3",
         "PYTHONPATH": "/pkg/python3/lib/python3.13",
         "PYTHONUSERBASE": "/mnt/shared/.venv",
@@ -150,6 +161,7 @@
         "python3"
       ],
       "env": {
+        "PATH": "/pkg:/bin",
         "PYTHONHOME": "/pkg/python3",
         "PYTHONPATH": "/pkg/python3/lib/python3.13",
         "PYTHONUSERBASE": "/mnt/shared/.venv",
@@ -173,6 +185,7 @@
         "python3"
       ],
       "env": {
+        "PATH": "/pkg:/bin",
         "PYTHONHOME": "/pkg/python3",
         "PYTHONPATH": "/pkg/python3/lib/python3.13",
         "PYTHONUSERBASE": "/mnt/shared/.venv",

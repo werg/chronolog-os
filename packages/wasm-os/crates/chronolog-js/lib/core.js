@@ -242,7 +242,6 @@
     return Number(process.exitCode ?? 0)
   }
 
-  const module_ = name => () => load(name)
   for (const [name, from] of [['Buffer', 'buffer'], ['Blob', 'buffer'], ['URL', 'url'], ['URLSearchParams', 'url'], ['structuredClone', 'clone'],
     ['File', 'buffer'], ['atob', 'buffer'], ['btoa', 'buffer'], ['crypto', 'crypto'], ['fetch', 'http'], ['AbortController', 'abort'], ['AbortSignal', 'abort'],
     ['EventTarget', 'abort'], ['Event', 'abort'], ['performance', 'perf'], ['DOMException', 'abort'], ['CustomEvent', 'abort'], ['MessageChannel', 'worker_threads'], ['MessagePort', 'worker_threads'], ['MessageEvent', 'worker_threads'],
@@ -253,6 +252,7 @@
       ? load(from)[name] ?? load(from)
       : load(from)[name]))
   }
+  lazy(global, 'WebAssembly', () => load('webassembly'))
   global.TextEncoder = class TextEncoder {
     get encoding() { return 'utf-8' }
     encode(value = '') { return new Uint8Array(native.encode(String(value))) }

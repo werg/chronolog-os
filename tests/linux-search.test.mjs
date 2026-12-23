@@ -76,8 +76,9 @@ EOF
       cmd: 'rg --json bonus .',
     })
     assert.equal(rgJson.result?.exitCode, 0, rgJson.result?.stderr)
-    const events = rgJson.result.stdout.trim().split('\n').map(l => JSON.parse(l))
-    assert.equal(events.length, 3)
+    const lines = rgJson.result.stdout.trim().split('\n').map(l => JSON.parse(l))
+    assert.deepEqual(lines.map(e => e.type), ['begin', 'match', 'match', 'end', 'begin', 'match', 'end', 'summary'])
+    const events = lines.filter(e => e.type === 'match')
     assert.deepEqual(events.map(e => e.data.path.text), ['src/alpha.ts', 'src/alpha.ts', 'src/beta.rs'])
     assert.equal(events[0].data.line_number, 2)
     assert.equal(events[0].data.submatches[0].match.text, 'bonus')

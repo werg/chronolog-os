@@ -180,9 +180,10 @@ test('npm install resolves a version range and latest through requests the OS ac
   const tarball = packageTarball('index.js', 'module.exports = 1\n')
   const registry = 'https://registry.npmjs.org'
   const version = (/** @type {string} */ name, latest = '2.3.4') => ({ name, version: latest, dist: { tarball: `${registry}/${name}/-/${name}-${latest}.tgz` } })
-  const started = present(await execOnOs(g.app, {
-    name: 'dev', argv: ['npm', 'install', 'ranged@^2.1', 'current@^2.1', 'newest', 'large@^1', 'huge@^1'], cwd: '/mnt', pid: 'npm-range', tty: { cols: 80, rows: 24 },
+  const install = async (/** @type {string} */ pid, /** @type {string[]} */ ...specs) => present(await execOnOs(g.app, {
+    name: 'dev', argv: ['npm', 'install', ...specs], cwd: '/mnt', pid, tty: { cols: 80, rows: 24 },
   }))
+  const started = await install('npm-range', 'ranged@^2.1', 'current@^2.1', 'newest', 'large@^1')
   assert.equal(started.status, 'waiting', JSON.stringify(started))
   /** @type {string[]} */
   const fetched = []
@@ -201,19 +202,28 @@ test('npm install resolves a version range and latest through requests the OS ac
       return new Response(JSON.stringify(body), { status: 200 })
     },
   })
-  let done = started
-  for (let turn = 0; turn < 24 && done.status !== 'exited'; turn++) {
-    await gateway.tick()
-    await gateway.idle()
-    await g.app.sync()
-    done = await g.app.query('procs', { query: 'get', arguments: { pid: 'npm-range' } })
+  const ended = async (/** @type {string} */ pid) => {
+    let done = await g.app.query('procs', { query: 'get', arguments: { pid } })
+    for (let turn = 0; turn < 24 && done.status !== 'exited'; turn++) {
+      await gateway.tick()
+      await gateway.idle()
+      await g.app.sync()
+      done = await g.app.query('procs', { query: 'get', arguments: { pid } })
+    }
+    return done
   }
+  const installed = await ended('npm-range')
+  assert.equal(installed.exitCode, 0, `${installed.stdout}${installed.stderr}`)
   // `latest` is asked for first: only a range it is not in needs the listing of every version, and
-  // only one larger than a response npm's download counts, whose newest version may be gone (1.10.0)
+  // only one larger than a response npm's download counts, whose newest version may be gone (1.10.0).
+  // Every version is chosen before the first archive is fetched.
   const counts = 'https://api.npmjs.org/versions'
-  assert.deepEqual(fetched, ['/ranged/latest', '/ranged', '/ranged/-/ranged-2.3.4.tgz', '/current/latest', '/current/-/current-2.3.4.tgz',
-    '/newest/latest', '/newest/-/newest-2.3.4.tgz', '/large/latest', '/large', `${counts}/large/last-week`, '/large/1.10.0', '/large/1.4.0', '/large/-/large-1.4.0.tgz',
-    '/huge/latest', '/huge', `${counts}/huge/last-week`])
+  assert.deepEqual(fetched.splice(0), ['/newest/latest', '/current/latest', '/large/latest', '/large', `${counts}/large/last-week`, '/large/1.10.0', '/large/1.4.0', '/ranged/latest', '/ranged',
+    '/current/-/current-2.3.4.tgz', '/large/-/large-1.4.0.tgz', '/newest/-/newest-2.3.4.tgz', '/ranged/-/ranged-2.3.4.tgz'])
+  // So one that cannot be chosen leaves the project as it was, and what is there is not asked for again
+  await install('npm-huge', 'another', 'huge@^1')
+  const done = await ended('npm-huge')
+  assert.deepEqual(fetched, ['/another/latest', '/huge/latest', '/huge', `${counts}/huge/last-week`])
   assert.equal(done.exitCode, 1)
   assert.match(`${done.stdout}${done.stderr}`, /NPM_LISTING_TOO_LARGE: huge has too many versions .*Name one version/u)
 })

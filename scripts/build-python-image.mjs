@@ -10,6 +10,8 @@
 //   node scripts/build-python-image.mjs --drivers [--sqlite3 <dir>]
 //                                                        only the Chronolog modules (and `_sqlite3`, from
 //                                                        .#autoport.python.sqlite3) into the committed image
+//   node scripts/build-python-image.mjs --builds         only the one-shot builds, anew from the image's own modules:
+//                                                        after a Chronolog that makes or names them another way
 //
 // The slot, artifacts/python3/, holds bin/python3.wasm, lib/python3.13/, include/python3.13/ and
 // LICENSE, copied from an interpreter image (nix-autoport python/default.nix `mkImage`): CPython
@@ -298,10 +300,28 @@ function refreshDrivers(modules = {}) {
   writeFileSync(path, JSON.stringify(index, null, 1) + '\n')
 }
 
+/** Make the one-shot builds anew from the modules the image holds, and name them in its index. */
+function refreshBuilds() {
+  const path = join(root, 'python.json')
+  const index = JSON.parse(readFileSync(path, 'utf8'))
+  const held = entry => ({ files: Object.fromEntries(Object.keys(entry.files).filter(name => /\.(?:wasm|so|whl)$/u.test(name))
+    .map(name => [name, readFileSync(join(root, 'artifacts', entry.dir, name))])) })
+  const modules = pythonModuleBuilds({ ...held(index.python), linking: index.python.linking, exceptions: index.python.exceptions }, index.wheelhouse ? held(index.wheelhouse) : null)
+  auditCompileBudget(modules)
+  const { files, ...made } = pythonBuilds(modules)
+  rmSync(join(root, 'artifacts', BUILDS_DIR), { recursive: true, force: true })
+  mkdirSync(join(root, 'artifacts', BUILDS_DIR), { recursive: true })
+  for (const [name, bytes] of Object.entries(files)) writeFileSync(join(root, 'artifacts', BUILDS_DIR, name), bytes)
+  index.builds = { dir: BUILDS_DIR, ...made, files: Object.fromEntries(Object.entries(sorted(files)).map(([name, bytes]) => [name, sha256(bytes)])) }
+  writeFileSync(path, JSON.stringify(index, null, 1) + '\n')
+  console.log(`${Object.keys(files).length} one-shot builds`)
+}
+
 async function main() {
   const { values } = parseArgs({ options: { from: { type: 'string' }, wheelhouse: { type: 'string' }, check: { type: 'boolean', default: false },
-    'no-builds': { type: 'boolean', default: false }, drivers: { type: 'boolean', default: false },
+    'no-builds': { type: 'boolean', default: false }, drivers: { type: 'boolean', default: false }, builds: { type: 'boolean', default: false },
     sqlite3: { type: 'string' } } })
+  if (values.builds) return refreshBuilds()
   if (values.drivers) return refreshDrivers(values.sqlite3 ? sideModules(resolve(values.sqlite3)) : {})
   if (!values.from) throw new Error('PYTHON_IMAGE_SOURCE_MISSING: pass --from <image> (nix build .#autoport.python.image.dynamic)')
   const started = Date.now()
