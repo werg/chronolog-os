@@ -124,8 +124,8 @@ export {
   EXTERNAL_EFFECT_TOOL_JOBS,
   JOB_EFFECTS,
 } from './effect-jobs.mjs'
-import { EXTERNAL_EFFECT_TOOL_JOBS } from './effect-jobs.mjs'
-import { optionalArtifactPath } from './optional-artifacts.mjs'
+import { TOOL_JOBS } from './effect-jobs.mjs'
+import { toolJobFiles } from './optional-artifacts.mjs'
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export * from './proc-templates.mjs'
 import { openSandbox } from './sandbox.mjs'
@@ -446,15 +446,13 @@ export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {
     if (pyDesc) {
       jobs.pytest ??= { descriptor: pyDesc, argv: [PYTHON_EXECUTABLE, '-m', 'chronolog_pytest'], env: pythonEnv(), maxFuel: PYTHON_FUEL, effects: ['compute'] }
     }
-    // External-effect continuation build of chronolog-tools (curl, wget, npm install, HTTPS git)
-    const toolsContWasm = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.wasm')
-    const toolsContJson = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.json')
-    if (toolsContWasm && toolsContJson && existsSync(toolsContWasm) && existsSync(toolsContJson)) {
-      const manifest = JSON.parse(readFileSync(toolsContJson, 'utf8'))
-      const bytes = new Uint8Array(readFileSync(toolsContWasm))
-      const img = await preinstalledImage(cas, { exceptions, dir })
-      const descriptor = await putJobProgram(cas, { ...manifest, bytes }, { image: img })
-      for (const [cmd, spec] of Object.entries(EXTERNAL_EFFECT_TOOL_JOBS)) {
+    // The coding tools' own job programs (scripts/build-tools-job.mjs)
+    const img = await preinstalledImage(cas, { exceptions, dir })
+    for (const { program, commands, maxFuel } of TOOL_JOBS) {
+      const files = toolJobFiles(program)
+      if (files === null) continue
+      const descriptor = await putJobProgram(cas, { ...JSON.parse(readFileSync(files.json, 'utf8')), bytes: new Uint8Array(readFileSync(files.wasm)) }, { image: img, maxFuel })
+      for (const [cmd, spec] of Object.entries(commands)) {
         jobs[cmd] ??= { descriptor, argv: [...spec.argv], effects: [...spec.effects] }
       }
     }
@@ -673,10 +671,11 @@ function imageIndexes() {
   const jobs = read('jobs.json')
   const builds = Object.values(jobs?.programs ?? {}).map(entry => entry?.file).filter(file => typeof file === 'string')
   const buildManifests = Object.fromEntries([...new Set(builds)].sort().map(file => [file, read(file.replace(/\.wasm$/u, '.json'))]))
-  const toolsContJson = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.json')
-  if (toolsContJson && existsSync(toolsContJson)) {
-    const manifest = JSON.parse(readFileSync(toolsContJson, 'utf8'))
-    buildManifests['chronolog-tools.continuation.wasm'] = { moduleHash: manifest.moduleHash ?? null, sourceHash: manifest.sourceHash ?? null }
+  for (const { program } of TOOL_JOBS) {
+    const files = toolJobFiles(program)
+    if (files === null) continue
+    const manifest = JSON.parse(readFileSync(files.json, 'utf8'))
+    buildManifests[`${program}.continuation.wasm`] = { moduleHash: manifest.moduleHash ?? null, sourceHash: manifest.sourceHash ?? null }
   }
   return {
     preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), jobs,

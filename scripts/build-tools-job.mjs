@@ -1,36 +1,43 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Compile `packages/wasm-os-tools/artifacts/chronolog-tools.wasm` into a pausable
-// `wasi-proc-v3` Asyncify continuation (`chronolog-tools.continuation.{wasm,json}`)
-// so external-effect invocations (`curl`, `wget`, `npm install`, `git clone/fetch/push https://...`)
-// can suspend cleanly on `/dev/chronolog` HTTP waits and receive owner-approved signed receipts.
+// The coding tools that a terminal runs as jobs, compiled to pausable `wasi-proc-v3` programs beside the
+// tools themselves (`packages/wasm-os-tools/artifacts/<name>.continuation.{wasm,json}`):
+// - `chronolog-tools`, so `curl`, `wget`, `npm install` and HTTPS `git` wait for the owner's approval and
+//   the signed receipt of a request;
+// - `js`, so `node` has a prompt and a program can read what a person types. Its source is
+//   packages/wasm-os/target/js-job.wasm, which scripts/build-quickjs-wasi.mjs makes with js.wasm.
 //
-// Usage:
-//   node scripts/build-tools-job.mjs [--check]
+//   node scripts/build-tools-job.mjs [--check] [chronolog-tools|js ...]
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { assertCompileBudget, CONTINUATION_WASI, JOB_MEMORY_BYTES, JOB_STACK_BYTES } from './build-job-programs.mjs'
 
-const ARTIFACTS = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts')
-const SRC_WASM = resolve(ARTIFACTS, 'chronolog-tools.wasm')
-const OUT_WASM = resolve(ARTIFACTS, 'chronolog-tools.continuation.wasm')
-const OUT_JSON = resolve(ARTIFACTS, 'chronolog-tools.continuation.json')
+const root = resolve(import.meta.dirname, '..')
+const ARTIFACTS = resolve(root, 'packages/wasm-os-tools/artifacts')
 const ENOSYS = 52
-// One-shot shell spawn imports are only used by `make` / `npm run` (which stay on the oneshot lane),
-// never by HTTP effect commands (`curl`, `wget`, `npm install`, `git-https`).
-const ONESHOT_ONLY_PROC_IMPORTS = new Set(['spawn', 'read_last_out'])
+/** Answered by a job's host since the image's programs were built, which CONTINUATION_WASI names. */
+const HOST_WASI = new Set([...CONTINUATION_WASI, 'fd_filestat_set_size', 'fd_pwrite', 'path_link'])
+/**
+ * `source` is the tool as a command or as its build left it for this, `refused` the calls of
+ * `chronolog_proc` that only a one-shot run answers, `memoryBytes` what the program may use.
+ */
+export const TOOL_JOBS = {
+  // Only `make` and `npm run` start programs this way, and they are one-shot runs
+  'chronolog-tools': { source: resolve(ARTIFACTS, 'chronolog-tools.wasm'), refused: ['spawn', 'read_last_out'], memoryBytes: JOB_MEMORY_BYTES, stackBytes: JOB_STACK_BYTES },
+  js: { source: resolve(root, 'packages/wasm-os/target/js-job.wasm'), refused: [], memoryBytes: 256 * 1024 * 1024, stackBytes: JOB_STACK_BYTES },
+}
 
-async function prepareForContinuation(bytes) {
+async function prepareForContinuation(bytes, refused) {
   const { default: binaryen } = await import('binaryen')
   const module = binaryen.readBinary(bytes)
   try {
     let changed = false
     for (let i = module.getNumFunctions() - 1; i >= 0; i--) {
       const fn = binaryen.getFunctionInfo(module.getFunctionByIndex(i))
-      const stubWasi = fn.module === 'wasi_snapshot_preview1' && !CONTINUATION_WASI.has(fn.base ?? '')
-      const stubProc = fn.module === 'chronolog_proc' && ONESHOT_ONLY_PROC_IMPORTS.has(fn.base ?? '')
+      const stubWasi = fn.module === 'wasi_snapshot_preview1' && !HOST_WASI.has(fn.base ?? '')
+      const stubProc = fn.module === 'chronolog_proc' && refused.includes(fn.base ?? '')
       if (!stubWasi && !stubProc) continue
       if (fn.results !== binaryen.i32) throw new Error(`TOOLS_JOB_IMPORT_UNSUPPORTED:${fn.module}.${fn.base}`)
       module.removeFunction(fn.name)
@@ -43,35 +50,34 @@ async function prepareForContinuation(bytes) {
   }
 }
 
-export async function buildToolsContinuation({ check = false } = {}) {
-  if (!existsSync(SRC_WASM)) throw new Error(`TOOLS_WASM_MISSING:${SRC_WASM}`)
-  const source = new Uint8Array(readFileSync(SRC_WASM))
-  assertCompileBudget(source, 'TOOLS_PROGRAM_TOO_COMPLEX', 'chronolog-tools.wasm')
-  const t0 = Date.now()
-  const prepared = await prepareForContinuation(source)
-  const { bytes, ...manifest } = await compileWasmContinuation(prepared, {
-    maxMemoryBytes: JOB_MEMORY_BYTES,
-    stackMemoryBytes: JOB_STACK_BYTES,
-    allowWasi: true,
-    polls: 'io+fuel',
-    optimize: 'fast',
+/** Build the job program of a tool in TOOL_JOBS, or compare it with the one that is there (`check`). */
+export async function buildToolJob(name, { check = false } = {}) {
+  const { source, refused, memoryBytes, stackBytes } = TOOL_JOBS[name]
+  const wasm = resolve(ARTIFACTS, `${name}.continuation.wasm`), json = resolve(ARTIFACTS, `${name}.continuation.json`)
+  if (!existsSync(source)) throw new Error(`TOOLS_WASM_MISSING:${source}`)
+  const input = new Uint8Array(readFileSync(source))
+  assertCompileBudget(input, 'TOOLS_PROGRAM_TOO_COMPLEX', name)
+  const started = Date.now()
+  const { bytes, ...manifest } = await compileWasmContinuation(await prepareForContinuation(input, refused), {
+    maxMemoryBytes: memoryBytes, stackMemoryBytes: stackBytes, allowWasi: true, polls: 'io+fuel', optimize: 'fast',
   })
-  assertCompileBudget(bytes, 'TOOLS_PROGRAM_TOO_COMPLEX', 'chronolog-tools.continuation.wasm')
-  const jsonText = JSON.stringify(manifest, null, 2) + '\n'
+  assertCompileBudget(bytes, 'TOOLS_PROGRAM_TOO_COMPLEX', `${name}.continuation.wasm`)
+  const text = JSON.stringify(manifest, null, 2) + '\n'
   if (check) {
-    const existingWasm = existsSync(OUT_WASM) ? readFileSync(OUT_WASM) : null
-    const existingJson = existsSync(OUT_JSON) ? readFileSync(OUT_JSON, 'utf8') : null
-    if (!existingWasm || !Buffer.from(bytes).equals(existingWasm) || existingJson !== jsonText) {
-      throw new Error('TOOLS_CONTINUATION_STALE: run node scripts/build-tools-job.mjs')
+    if (!existsSync(wasm) || !existsSync(json) || !readFileSync(wasm).equals(Buffer.from(bytes)) || readFileSync(json, 'utf8') !== text) {
+      throw new Error(`TOOLS_CONTINUATION_STALE:${name}: run node scripts/build-tools-job.mjs`)
     }
-    return { checked: true, bytes: bytes.byteLength, ms: Date.now() - t0 }
+  } else {
+    writeFileSync(wasm, bytes)
+    writeFileSync(json, text)
   }
-  writeFileSync(OUT_WASM, bytes)
-  writeFileSync(OUT_JSON, jsonText)
-  return { checked: false, sourceBytes: source.byteLength, bytes: bytes.byteLength, ms: Date.now() - t0, moduleHash: manifest.moduleHash }
+  return { name, checked: check, sourceBytes: input.byteLength, bytes: bytes.byteLength, ms: Date.now() - started, moduleHash: manifest.moduleHash }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const report = await buildToolsContinuation({ check: process.argv.includes('--check') })
-  console.log(JSON.stringify(report))
+  const names = process.argv.slice(2).filter(arg => !arg.startsWith('--'))
+  for (const name of names.length ? names : Object.keys(TOOL_JOBS)) {
+    if (!Object.hasOwn(TOOL_JOBS, name)) throw new Error(`Unknown tool ${name}: ${Object.keys(TOOL_JOBS).join(', ')}`)
+    console.log(JSON.stringify(await buildToolJob(name, { check: process.argv.includes('--check') })))
+  }
 }

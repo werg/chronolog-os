@@ -48,6 +48,7 @@ in pkgs.stdenvNoCC.mkDerivation {
     root = ../..;
     fileset = lib.fileset.unions [
       ../../scripts/build-quickjs-wasi.mjs
+      ../../scripts/stack-by-depth.mjs
       ../../scripts/build-sqlite-wasi.mjs
       ../../scripts/build-tree-sitter.mjs
       ./crates/chronolog-js
@@ -79,7 +80,7 @@ in pkgs.stdenvNoCC.mkDerivation {
   '';
   installPhase = ''
     mkdir -p "$out"
-    cp packages/wasm-os-tools/artifacts/*.wasm "$out/"
+    cp packages/wasm-os-tools/artifacts/*.wasm packages/wasm-os/target/js-job.wasm "$out/"
     (cd "$out" && sha256sum *.wasm > SHA256SUMS)
   '';
 }

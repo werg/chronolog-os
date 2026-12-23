@@ -6,6 +6,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rea
 import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { compileDeepCalls } from '@chronolog/materializer'
+import { STACK_LIMIT, stackByDepth } from './stack-by-depth.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const QJS_VERSION = 'v0.18.0'
@@ -13,6 +14,8 @@ const CACHE_DIR = join(ROOT, 'packages/wasm-os/target/quickjs-ng-src')
 const MAIN_C = join(ROOT, 'packages/wasm-os/crates/chronolog-js/quickjs_main.c')
 const LIB_DIR = join(ROOT, 'packages/wasm-os/crates/chronolog-js/lib')
 const OUT_WASM = join(ROOT, 'packages/wasm-os-tools/artifacts/js.wasm')
+/** What a terminal runs, before scripts/build-tools-job.mjs makes it pausable. */
+const JOB_WASM = join(ROOT, 'packages/wasm-os/target/js-job.wasm')
 const tmp = join(CACHE_DIR, 'js.wasm')
 const ZIG = process.env.ZIG || (existsSync(`${process.env.HOME}/.local/bin/zig`) ? `${process.env.HOME}/.local/bin/zig` : 'zig')
 const check = process.argv.includes('--check')
@@ -146,3 +149,8 @@ if (check) {
   chmodSync(OUT_WASM, 0o755)
 }
 console.log(createHash('sha256').update(bytes).digest('hex') + '  js.wasm')
+
+// A program that pauses and goes on cannot have its frames in that memory. Its calls nest a few hundred deep.
+execFileSync(ZIG, [...args, `-DJOB_STACK=${STACK_LIMIT}`, '-o', tmp], { stdio: 'inherit' })
+writeFileSync(JOB_WASM, await stackByDepth(new Uint8Array(readFileSync(tmp))))
+console.log(createHash('sha256').update(readFileSync(JOB_WASM)).digest('hex') + '  js-job.wasm')

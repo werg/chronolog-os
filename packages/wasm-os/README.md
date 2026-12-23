@@ -30,6 +30,25 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.13.0 to the next
+
+Update both packages and make the OS anew: the prompt is a job of its image.
+
+- `node` (or `js`) alone in a terminal is a prompt like Node's: it keeps names between entries, reads on
+  where an entry is not finished, waits for `await` and timers, stops at Ctrl-C and ends at Ctrl-D.
+  `execOnOs(app, { argv: ['node'], … })` starts it.
+- A script can ask the person at the terminal (`readline`, `process.stdin`, key by key with
+  `setRawMode`). `classifyEffectCommand` answers `mode: 'oneshot', terminal: true` for `node script.js`:
+  run its `argv` with `runOnOs(app, { argv, terminal: true, … })`. Once the script turns to its input
+  that run is refused as `os:needs_terminal` and nothing of it applies; start the same `argv` with
+  `execOnOs` then. Any other script stays the one fast run it was.
+- As a job a script nests about 200 calls (50 callbacks or brackets in source) instead of thousands, and
+  it is up to ten times slower.
+  Only one program has the terminal: a script behind a pipe, `npm run` or another program cannot ask.
+- `chronolog.sql` and `chronolog.query` in `node` use `/dev/chronolog`, so they work in both. A refused
+  query throws an error whose message is its code alone.
+- `process.exit(code)` keeps the low 8 bits of `code`, as in Node.
+
 ### From 0.12.0 to 0.13.0
 
 0.13.0 needs Chronolog 0.3.9. Make pages and their OS anew.
@@ -125,7 +144,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 ## Wasm runtimes and tools
 
 - **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
-- **`js.wasm`** (1.2 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and native `chronolog.*` bindings.
+- **`js.wasm`** (1.2 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and `chronolog.*` for the log. `js.continuation.wasm` is the same as a job program, for a terminal.
 - **`jq.wasm`** (949 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (551 KiB) & **`fd.wasm`** (530 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
 - **`tendril-build.wasm`** (2.3 MiB): Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner.

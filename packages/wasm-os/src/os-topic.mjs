@@ -11,7 +11,7 @@
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`: each package is
 //!   `{ ref, description?, schema?, requiredBy? }`, the last why it is there (package-needs.mjs)
-//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive? }`
+//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive?, terminal? }`
 //! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
 //! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
@@ -20,6 +20,11 @@
 //! package), with the same account, environment and fuel ceiling as `run`, and stages the
 //! `spawn` that `<procs> applyFrom os/<name>` applies in the same fact. Keystrokes, resizes and
 //! signals then go to the process like any proc-tree process; it may be forked while it waits.
+//!
+//! `run { terminal: true }` is a program somebody starts in a terminal without knowing whether it will
+//! ask them something. A run is faster than a job and its calls nest deeper, so it is one until the
+//! program turns to its input: then nothing of it applies (`os:needs_terminal`) and it starts again as
+//! a job. The program says so by the exit code NEEDS_TERMINAL, which no command ends with by itself.
 //!
 //! A run's fuel is the OS's ceiling (the policy's, or `config.maxFuel`; without either 1,000 G for a
 //! member and 100 G for a visitor) unless the run asks for less, and its memory the descriptor's. Within them each program has its package's own limits
@@ -126,8 +131,10 @@ const FORBIDDEN_WRITE_TOPIC = (/** @type {string} */ t) => t === 'vfs' || t === 
 // A package or command name, as the kernel accepts it: `c++` and `clang++` are names.
 const PKG_NAME_RE = /^[A-Za-z0-9._+-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
+/** Beyond the 8 bits of an exit code (packages/wasm-os/crates/chronolog-js/quickjs_main.c). */
+const NEEDS_TERMINAL = 65536
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
-  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'SUDO_USER', 'SUDO_UID'])
+  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'SUDO_USER', 'SUDO_UID'])
 /** @param {unknown} name @returns {name is string} */
 const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
@@ -570,6 +577,9 @@ function runCommand(state, input, tx, ctx) {
   if (fn === null) return { ok: false, code: 'os:no_descriptor' }
   const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'os:invalid_command' }
+  const terminal = input.terminal === true
+  if (terminal && (command.argv === undefined || command.stdin !== undefined || command.stdinBase64 !== undefined)) return { ok: false, code: 'os:invalid_command' }
+  if (terminal && jobOf(state, ctx.config, command.argv?.[0]) === null) return { ok: false, code: 'os:not_a_terminal_program' }
   const allowCustomWrites = Array.isArray(state.policy?.writes)
   const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
@@ -598,6 +608,7 @@ function runCommand(state, input, tx, ctx) {
   const pureMode = input.pure === true
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
+  if (terminal) env.CHRONOLOG_TERMINAL = '1'
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = fuelCeiling(state, ctx, tx)
   const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
@@ -626,6 +637,7 @@ function runCommand(state, input, tx, ctx) {
   // With `reads: true` derive answers `{ output, reads }` (reads null: more than a read set holds)
   const out = /** @type {DerivedRun} */ (answer.output)
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
+  if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 
   /** @type {StagedWrites['topics']} */
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}

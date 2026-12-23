@@ -13,6 +13,13 @@ export function optionalArtifactPath(companion, file) {
   }
 }
 
+/** The job program of a coding tool (scripts/build-tools-job.mjs) and its manifest, or null where they are not installed. @param {string} program */
+export function toolJobFiles(program) {
+  const wasm = optionalArtifactPath('wasm-os-tools', `${program}.continuation.wasm`)
+  const json = optionalArtifactPath('wasm-os-tools', `${program}.continuation.json`)
+  return existsSync(wasm) && existsSync(json) ? { wasm, json } : null
+}
+
 /** @param {string} path @param {string} companion */
 export function requireOptionalArtifact(path, companion) {
   if (!existsSync(path)) throw new Error(`Missing ${path}; install @chronolog/${companion} (npm install @chronolog/${companion})`)

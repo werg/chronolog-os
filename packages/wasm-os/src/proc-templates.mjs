@@ -27,6 +27,7 @@ export const DEFAULT_TEMPLATE_PROGRAMS = Object.freeze([
   'ipython',
   'pi',
   'sqlite3',
+  'node',
   'js',
 ])
 const DEFAULT_SET = new Set(DEFAULT_TEMPLATE_PROGRAMS)
