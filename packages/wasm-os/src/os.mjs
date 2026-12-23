@@ -46,7 +46,11 @@ import {
   osTopicState,
   osVfsPolicy,
   prepareOsServiceBindingsFromBytes,
+  readRunOutput,
   runOnOs,
+  stoppedCommands,
+  takeBackCommand,
+  whenFolded,
   upgradeOsServicesFromBytes,
   bindInstalledOs,
   OS_SETTLEMENT_WINDOW_MS,
@@ -81,7 +85,11 @@ export {
   osTopicState,
   osVfsPolicy,
   prepareOsServiceBindingsFromBytes,
+  readRunOutput,
   runOnOs,
+  stoppedCommands,
+  takeBackCommand,
+  whenFolded,
   upgradeOsServicesFromBytes,
 }
 

@@ -19,13 +19,15 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
+import { notRecorded } from './stopped.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 
-/** @import { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSummary, PackageRefs, RunRecord, Session } from './shapes.mjs' */
+/** @import { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.mjs' */
 /** @typedef {Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.mjs').LogSession, 'bindTopic' | 'bindTopics' | 'domainOfTopic' | 'fetchContent'> & Partial<Pick<import('./shapes.mjs').LogSession, 'authority'>> }} OsBindApp a session that may bind topics */
 
 export { submitAuthorTime, base64ToBytes, READ_ONLY_COMMANDS }
+export { stoppedCommands, takeBackCommand, whenFolded } from './stopped.mjs'
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export {
   classifyEffectCommand,
@@ -137,6 +139,7 @@ const DEFAULT_MAX_FUEL = 100_000_000_000
 // commit packages' limits (upstream DX20).
 export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
 const TEXT_DECODER = new TextDecoder()
+const TEXT_ONLY = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const TEXT_ENCODER = new TextEncoder()
 
 /** @param {unknown} name @returns {string} */
@@ -817,32 +820,43 @@ export async function runOnOs(app, options = /** @type {RunOnOsOptions} */ ({}))
   try {
     const run = await runCommand(app, { ...options, operationId })
     phase = 'output'
-    return await withStreams(app, run)
+    return run.result ? { ...run, result: await readRunOutput(app, run.result) } : run
   } catch (error) {
     throw operationError(error, operationId, phase)
   }
 }
 
+/** What stands for output that is not text. @param {number} size */
+export const binaryOutputNote = size => `${size} ${size === 1 ? 'byte' : 'bytes'} of binary output, not shown. To keep it, send it to a file: command > /mnt/output.bin\n`
+
 /**
- * A run result with each stream recorded as a blob (`stdoutRef`, `stderrRef`: one too large to
- * keep inline) read back into `stdout` / `stderr`, through `app.content`.
- * @param {OsApp} app
- * @param {OsRun} run
- * @returns {Promise<OsRun>}
+ * A run's result with each stream recorded as a blob (`stdoutRef`, `stderrRef`: one too large to
+ * keep inline, or not text) read back into `stdout` / `stderr`, through `app.content`. One that is not
+ * text reads as a line that says so, and `binary` has its size and its reference. `runOnOs` answers
+ * this; a result read from the OS topic (another member's command) needs it too.
+ * @param {Pick<OsApp, 'content'>} app
+ * @param {RunResult} result
+ * @returns {Promise<RunResult>}
  */
-async function withStreams(app, run) {
-  const result = run?.result
-  if (!result || (result.stdoutRef === undefined && result.stderrRef === undefined)) return run
+export async function readRunOutput(app, result) {
+  if (result.stdoutRef === undefined && result.stderrRef === undefined) return result
   /** @type {{ stdout?: string, stderr?: string }} */
   const streams = {}
+  /** @type {import('./shapes.mjs').BinaryOutput} */
+  const binary = {}
   for (const stream of /** @type {const} */ (['stdout', 'stderr'])) {
     const ref = result[/** @type {const} */ (`${stream}Ref`)]
     if (typeof ref !== 'string' || !/^cas:sha256-[0-9a-f]{64}$/u.test(ref)) continue
     const bytes = await app.content?.get(ref.slice('cas:sha256-'.length))
     if (!bytes) throw new Error(`CAS_MISSING_NODE:${ref}`)
-    streams[stream] = TEXT_DECODER.decode(bytes)
+    try {
+      streams[stream] = TEXT_ONLY.decode(bytes)
+    } catch {
+      streams[stream] = binaryOutputNote(bytes.byteLength)
+      binary[stream] = { ref, size: bytes.byteLength }
+    }
   }
-  return { ...run, result: { ...result, ...streams } }
+  return { ...result, ...streams, ...(binary.stdout || binary.stderr ? { binary } : {}) }
 }
 
 /**
@@ -931,6 +945,7 @@ async function runCommand(app, {
     const skipAccountCount = ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
     const before = skipAccountCount ? null : /** @type {{ count: number } | null} */ (await app.query(topic, { query: 'accountCount' }))
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
+      .catch(async error => { throw await notRecorded(app, error, id) })
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = /** @type {OsState | undefined} */ (sim.states?.[topic]), ran = /** @type {RunRecord | undefined} */ (sim.outcomes?.[0]?.result)
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')

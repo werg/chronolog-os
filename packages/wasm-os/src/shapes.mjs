@@ -38,7 +38,7 @@
 /**
  * The parts of the log under a session the OS helpers use, each checked before use.
  * @typedef {Partial<Pick<LogSession, 'authority' | 'identity' | 'domains' | 'domainOfTopic' | 'bindTopic' | 'bindTopics' |
- *   'fetchContent' | 'nextAuthorTime' | 'publishAttestations'>> & { genesis?: Session['genesis'] }} OsLog
+ *   'fetchContent' | 'nextAuthorTime' | 'publishAttestations' | 'interruptedFolds' | 'knownFact'>> & { genesis?: Session['genesis'] }} OsLog
  */
 /**
  * The application an OS helper reads, runs and writes on. A `Session` is one. So is a `LogBranch` (it
@@ -46,6 +46,7 @@
  * optional here is checked before it is used.
  * @typedef {TopicReader & { submit(submission: OsSubmission): Promise<Submitted> } &
  *   Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isReader' |
+ *     'members' | 'operations' | 'status' |
  *     'onChange' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
  *   { session?: OsLog, content?: Pick<Session['content'], 'get'>, simulate?: Session['simulate'] | LogBranch['simulate'],
  *     scopeOperationId?(operationId: string): string }} OsApp `scopeOperationId`: how an attachment's store names a local id
@@ -304,6 +305,7 @@
  * What a run found at a drive path it looked up, by content.
  * @typedef {{ kind: string, contentRef: CasRef | null, size: number, target?: string }} DriveRead
  */
+/** @typedef {{ stdout?: { ref: CasRef, size: number }, stderr?: { ref: CasRef, size: number } }} BinaryOutput the bytes are under `ref`: `app.content.get(ref.slice('cas:sha256-'.length))` */
 /**
  * What a command left when it ended. `exitCode` is null for a job, which goes on as a process.
  * @typedef {object} RunResult
@@ -312,6 +314,7 @@
  * @property {string} stderr
  * @property {CasRef} [stdoutRef] a stream too large to keep inline, as a blob
  * @property {CasRef} [stderrRef]
+ * @property {BinaryOutput} [binary] the streams that are not text: `stdout` / `stderr` then say so
  * @property {string} cwd
  * @property {string} user
  * @property {RunUsage | null} usage

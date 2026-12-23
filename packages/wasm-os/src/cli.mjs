@@ -13,6 +13,7 @@ import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.
 import { nixSpecAttr } from './nix-catalogue.mjs'
 import { proveProcess, verifyProcessProof } from './zk.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
+import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.mjs'
 
 /** @typedef {import('./shapes.mjs').Session} Session */
 /** @typedef {import('./env.mjs').EnvManifest & { corePreset?: string, requireCore?: boolean }} CoreManifest a manifest that asks for a signed Core preset */
@@ -32,6 +33,8 @@ chronolog pkg publish --name starterMount --channel core --session host.mjs
 chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix|rv64] [--channel core --session host.mjs]   (needs Nix)
 chronolog pkg check <nixpkgs attr>...                    (a guess without a build; needs Nix and a Chronolog OS checkout)
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
+chronolog os stopped --session host.mjs                  the commands the page stands still at, and who may take them back
+chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
 chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
   [--work dir] [--prover path] -- <module.wasm|starter-package> [args...]
 chronolog zk verify <proof.json> [--jet-image hex]   (a chronolog-wasi-process-proof/v2 bundle; shows what
@@ -105,6 +108,36 @@ async function runZk(/** @type {string[]} */ args) {
  * @property {{ signingSeed?: Uint8Array }} [identity]
  * @property {() => unknown} [close]
  */
+/** Where a page stands still, and taking back the command it stands still at. @param {string[]} args @param {OpenSession} [openSession] */
+async function runOs(args, openSession) {
+  const { values, positionals: [action, factId, ...more] } = parseArgs({
+    args, allowPositionals: true, options: { session: { type: 'string' }, yes: { type: 'boolean' } },
+  })
+  if (more.length || !(action === 'stopped' ? factId === undefined && !values.yes : action === 'take-back' && factId)) throw new Error(help)
+  const owner = await (await sessionOpener(values.session, openSession))?.()
+  try {
+    if (!owner?.app) throw new Error(SESSION_REQUIRED)
+    const { app } = owner
+    await app.caughtUp()
+    if (action === 'stopped') return stoppedCommands(app).map(stopSummary)
+    const { stopped, ...taken } = await takeBackCommand(app, factId, { confirmed: values.yes === true }).catch(error => {
+      if (error.code === 'OS_TAKE_BACK_UNCONFIRMED') throw new Error(`${error.stopped.takeBack.confirm} Add --yes to do it.`, { cause: error })
+      throw error
+    })
+    return { ...taken, stopped: stopped.map(stopSummary) }
+  } finally {
+    await owner?.close?.()
+  }
+}
+
+/** Only an explicit host argument may load code. @param {string | undefined} path @param {OpenSession} [openSession] */
+async function sessionOpener(path, openSession) {
+  if (!path) return openSession
+  const module = await import(pathToFileURL(resolve(path)).href)
+  if (typeof module.openSession !== 'function') throw new Error(`ENV_SESSION_INVALID: ${path} must export async function openSession()`)
+  return /** @type {OpenSession} */ (module.openSession)
+}
+
 /** @typedef {() => CliOwner | undefined | Promise<CliOwner | undefined>} OpenSession */
 
 /**
@@ -114,6 +147,7 @@ async function runZk(/** @type {string[]} */ args) {
  */
 export async function runCli(args, { openSession } = {}) {
   if (args[0] === 'zk') return runZk(args.slice(1))
+  if (args[0] === 'os') return runOs(args.slice(1), openSession)
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
     options: {
@@ -159,8 +193,7 @@ export async function runCli(args, { openSession } = {}) {
   if (action === 'list') return listPackages(await readManifest(manifestPath), await optionalJson(lockPath))
   // Only an explicit host argument may load code. Neither the manifest nor the
   // lock can select a session provider or access the host signing identity.
-  if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
-  if (values.session && typeof openSession !== 'function') throw new Error(`ENV_SESSION_INVALID: ${values.session} must export async function openSession()`)
+  openSession = await sessionOpener(values.session, openSession)
   const applying = values.apply || action === 'apply' || action === 'diff'
   if (applying && !openSession) throw new Error(SESSION_REQUIRED)
   const owner = await openSession?.()

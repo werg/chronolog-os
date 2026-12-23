@@ -389,6 +389,13 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   LOG_OWNER_UNREACHABLE: network('The workspace worker did not answer in time.', 'Reload the page and try again.'),
   LOG_OWNER_CLOSED: unavailable('The workspace connection closed.', 'Reload the page to reconnect.'),
   FOLD_INTERRUPTED: unavailable('Catching up was interrupted.', 'It continues by itself.'),
+  // A `host-fault` that is no closing connection: the page stands still at one command until an update
+  // can finish it or somebody takes it back (stopped.mjs names the command and who may)
+  FOLD_STOPPED: unavailable('This page stopped at a command this device cannot finish. Changes after it wait.', 'It is tried again with every sync, and an update of the page may fix it. Someone who may moderate this page can also take that one command back.'),
+  OS_RUN_FAULT: unavailable('This device could not finish this command. Nothing was changed or recorded.', 'An update of the page may fix it. Until then, try another way to do the same.'),
+  OS_TAKE_BACK_DENIED: denied('You may not take back commands on this page.'),
+  OS_TAKE_BACK_NOT_STOPPED: conflict('This page is not stopped at that command, so there is nothing to take back.', 'Look again at what the page is stopped at.'),
+  OS_TAKE_BACK_UNCONFIRMED: invalid('Taking back a command cannot be undone, so it has to be confirmed.', 'Confirm it to go on.'),
   // A private domain's fold waiting for an older epoch key another member shares (Chronolog's
   // `key-missing` interruption): a wait, never an error.
   CONTENT_KEY_MISSING: KEY_WAIT,
@@ -483,7 +490,16 @@ export function failureCodes(text) {
  * @property {number} [status]
  * @property {number} [exitCode]
  * @property {string} [stderr]
+ * @property {FailureExplanation} [stopped] what a stopped page says of itself (stopped.mjs)
  */
+
+/**
+ * Whether an interruption of the fold ends without anybody doing something: what is missing comes, or
+ * the connection the read ran on closed and a new one is opened. Any other `host-fault` stays.
+ * @param {{ reason?: string, message?: string }} interruption
+ */
+export const passesByItself = ({ reason, message }) => reason !== 'host-fault' || /\b(?:CONTENT_CLOSED|CONTENT_KEY_MISSING|CONTENT_READER_REQUIRED|SESSION_CLOSED|AbortError)\b/u.test(message ?? '')
+
 /** @param {unknown} failure */
 function reasonText(failure) {
   if (failure == null) return ''
@@ -525,6 +541,13 @@ function reasonText(failure) {
  */
 export function explainFailure(failure, { stderr, status } = {}) {
   const fields = /** @type {FailureLike | null | undefined} */ (failure)
+  if (fields?.stopped && fields.code === fields.stopped.code) return fields.stopped
+  // A `host-fault` that stays is explained as the stop it is, whatever codes its engine's text names
+  const said = typeof failure === 'string' ? failure : fields?.message ?? ''
+  if ((fields?.reason === 'host-fault' || said.startsWith('FOLD_INTERRUPTED: host fault')) && !fields?.stopped && fields?.code !== 'OS_RUN_FAULT' &&
+      !passesByItself({ reason: 'host-fault', message: said })) {
+    return { code: 'FOLD_STOPPED', codes: failureCodes(said), ...ERROR_MESSAGES.FOLD_STOPPED, details: said.slice(0, 300) }
+  }
   const limit = explainLimit({ status: status ?? fields?.status ?? fields?.exitCode, stderr: stderr ?? fields?.stderr })
   if (limit) return limit
   const text = reasonText(failure)
