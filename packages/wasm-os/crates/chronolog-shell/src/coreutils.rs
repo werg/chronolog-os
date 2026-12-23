@@ -1686,7 +1686,7 @@ pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
     let package = name.strip_prefix("/pkg/").unwrap_or(name);
     if has(package) || package != name && crate::support::is_shell_name(package) {
         Some(format!("/pkg/{package}"))
-    } else if ["npm", "npx", "curl", "wget", "make", "unzip", "zip"].contains(&package) && has("chronolog-tools") {
+    } else if ["npm", "npx", "curl", "wget", "unzip", "zip"].contains(&package) && has("chronolog-tools") {
         Some(format!("/pkg/chronolog-tools/{package}"))
     } else if ["pip", "pip3", "pytest"].contains(&package) && has("python3") {
         Some(format!("/pkg/python3/{package}"))

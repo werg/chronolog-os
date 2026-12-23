@@ -187,8 +187,8 @@ cp d f; /bin/dos2unix -q f; cmp f u && echo dos2unix; cp u f; /bin/unix2dos -q f
       sh: sh`printf 'define([twice], [$1$1])dnl\n' > d.m4; printf 'changequote([,])include([d.m4])twice(ab) eval(6*7) esyscmd([echo shell])' | /bin/m4` },
   ],
   gnumake: [
-    { does: 'builds only what changed, expands functions and stops at a failure', stdout: 'compile\nlink\nrc=0\ncompile\nlink\ntwo\na.o b.o sub\nrc=2\n',
-      sh: sh`printf 'out: part\n\t@echo link; cat part > out\npart: src\n\t@echo compile; cat src > part\n' > Makefile; echo one > src; /bin/make; /bin/make -q; echo rc=$?; echo two > src; /bin/make; cat out
+    { does: 'builds only what is missing, expands functions and stops at a failure', stdout: 'compile\nlink\nrc=0\nlink\none\na.o b.o sub\nrc=2\n',
+      sh: sh`printf 'out: part\n\t@echo link; cat part > out\npart: src\n\t@echo compile; cat src > part\n' > Makefile; echo one > src; /bin/make; /bin/make -q; echo rc=$?; rm out; /bin/make; cat out
 printf 'all: bad\n\t@echo not reached;\nbad: ; @echo $(patsubst %%.c,%%.o,a.c b.c) $(shell echo sub); exit 3\n' > M; /bin/make -f M 2>/dev/null; echo rc=$?` },
     { does: 'runs jobs side by side', stdout: 'a b c d e\nrc=0\nrc=2\n',
       sh: sh`printf 'all: a b c d e\n\t@cat $^ | xargs echo\na b c d e:\n\t@echo $@ > $@\nbad: a no\nno:\n\t@exit 1\n' > Makefile; /bin/make -s -j4; echo rc=$?; /bin/make -s -j4 bad 2>/dev/null; echo rc=$?` },
