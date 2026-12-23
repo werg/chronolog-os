@@ -19,6 +19,7 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
+import { binaryOutputNote, readRunOutput } from './run-output.mjs'
 import { notRecorded } from './stopped.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 import READ_ONLY_COMMANDS from './read-only-commands.mjs'
@@ -28,6 +29,7 @@ import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 
 export { submitAuthorTime, base64ToBytes, READ_ONLY_COMMANDS }
 export { stoppedCommands, takeBackCommand, whenFolded } from './stopped.mjs'
+export { binaryOutputNote, readRunOutput }
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export {
   classifyEffectCommand,
@@ -139,7 +141,6 @@ const DEFAULT_MAX_FUEL = 100_000_000_000
 // commit packages' limits (upstream DX20).
 export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
 const TEXT_DECODER = new TextDecoder()
-const TEXT_ONLY = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const TEXT_ENCODER = new TextEncoder()
 
 /** @param {unknown} name @returns {string} */
@@ -824,39 +825,6 @@ export async function runOnOs(app, options = /** @type {RunOnOsOptions} */ ({}))
   } catch (error) {
     throw operationError(error, operationId, phase)
   }
-}
-
-/** What stands for output that is not text. @param {number} size */
-export const binaryOutputNote = size => `${size} ${size === 1 ? 'byte' : 'bytes'} of binary output, not shown. To keep it, send it to a file: command > /mnt/output.bin\n`
-
-/**
- * A run's result with each stream recorded as a blob (`stdoutRef`, `stderrRef`: one too large to
- * keep inline, or not text) read back into `stdout` / `stderr`, through `app.content`. One that is not
- * text reads as a line that says so, and `binary` has its size and its reference. `runOnOs` answers
- * this; a result read from the OS topic (another member's command) needs it too.
- * @param {Pick<OsApp, 'content'>} app
- * @param {RunResult} result
- * @returns {Promise<RunResult>}
- */
-export async function readRunOutput(app, result) {
-  if (result.stdoutRef === undefined && result.stderrRef === undefined) return result
-  /** @type {{ stdout?: string, stderr?: string }} */
-  const streams = {}
-  /** @type {import('./shapes.mjs').BinaryOutput} */
-  const binary = {}
-  for (const stream of /** @type {const} */ (['stdout', 'stderr'])) {
-    const ref = result[/** @type {const} */ (`${stream}Ref`)]
-    if (typeof ref !== 'string' || !/^cas:sha256-[0-9a-f]{64}$/u.test(ref)) continue
-    const bytes = await app.content?.get(ref.slice('cas:sha256-'.length))
-    if (!bytes) throw new Error(`CAS_MISSING_NODE:${ref}`)
-    try {
-      streams[stream] = TEXT_ONLY.decode(bytes)
-    } catch {
-      streams[stream] = binaryOutputNote(bytes.byteLength)
-      binary[stream] = { ref, size: bytes.byteLength }
-    }
-  }
-  return { ...result, ...streams, ...(binary.stdout || binary.stderr ? { binary } : {}) }
 }
 
 /**
