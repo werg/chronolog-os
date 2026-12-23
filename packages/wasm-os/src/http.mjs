@@ -82,19 +82,20 @@ export const sha256Hex = async (/** @type {Uint8Array} */ bytes) =>
 /** The digest a receipt binds: SHA-256 of `chronolog/http/request/v2:` and the canonical request. */
 export const httpRequestDigest = (/** @type {unknown} */ request) => sha256Hex(encoder.encode('chronolog/http/request/v2:' + canonicalJson(request)))
 
-/** A process waiting for its own HTTP request, owned by `owner` (an account id, or a device key without one). */
+/** A process waiting for its own HTTP request, owned by `owner` (an account id, or a device key without one) or started by the device `ownerKey`. */
 /**
  * @template {Partial<ProcRecord>} P
  * @param {Readonly<Record<string, P>> | null | undefined} procs
  * @param {string} owner
+ * @param {string | null} [ownerKey]
  * @returns {P[]}
  */
-export function ownedHttpWaits(procs, owner) {
+export function ownedHttpWaits(procs, owner, ownerKey = null) {
   /** @type {P[]} */
   const out = []
   for (const proc of Object.values(procs ?? {})) {
     const request = proc?.httpRequest
-    if (proc.owner === owner && proc.status === 'waiting' && request && proc.waitReason === 'http:' + request.id &&
+    if ((proc.owner === owner || (ownerKey !== null && proc.ownerKey === ownerKey)) && proc.status === 'waiting' && request && proc.waitReason === 'http:' + request.id &&
         proc.pendingContinuation?.stepId) out.push(proc)
   }
   return out
@@ -386,7 +387,8 @@ const DELIVERY_ATTEMPTS = 8
 /**
  * Release this owner's requests as they appear, without polling. `owner` is the
  * account id the process tree records as `proc.owner` (a device key for a device
- * without an account); `approve` asks the person. Request files in the drive are
+ * without an account). What this device started is its own under any name: a log that admitted a
+ * device by key records the key, also when the person is signed in. `approve` asks the person. Request files in the drive are
  * released only for the device that staged them.
  *
  * The gateway acts on what this device has folded, provisional or not, and never
@@ -622,7 +624,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     /** @type {string[]} */
     const jobs = []
     const state = /** @type {import('./shapes.mjs').ProcTreeState | null} */ (await queryOptionalTopic(target, procTopic, { query: 'list', arguments: {} }))
-    for (const proc of ownedHttpWaits(state?.procs, owner)) {
+    for (const proc of ownedHttpWaits(state?.procs, owner, app.publicKeyHex)) {
       const key = 'proc:' + proc.pid + ':' + /** @type {import('./shapes.mjs').PendingContinuation} */ (proc.pendingContinuation).stepId
       jobs.push(key)
       launch(key, () => processJob(proc))
