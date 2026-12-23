@@ -6,14 +6,14 @@
 //   node scripts/real-uses.mjs --native [<attr>...]     what the native builds of the catalogue's nixpkgs
 //                                                       print; from the binary cache, never built here
 // One line for each use. A FAIL makes the exit status 1; a use whose commands are not all here is a
-// SKIP, which checks nothing.
+// SKIP, which checks nothing: name the outputs that have them too.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { REAL_USES } from '../packages/nix-autoport/real-uses.mjs'
-import { commandsOf, runRealUses, scriptFor } from '../packages/nix-autoport/run-real-uses.mjs'
+import { commandsOf, provenCommands, scriptFor } from '../packages/nix-autoport/run-real-uses.mjs'
 import { loadNixCatalogue, provideNixPackages } from '../packages/wasm-os/src/nix-catalogue-node.mjs'
 import { present } from '../tests/present.mjs'
 import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
@@ -63,24 +63,17 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { catalogue: { type: 'boolean' }, native: { type: 'boolean' } } })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   if (values.native) return native(positionals.length ? positionals : Object.keys(REAL_USES))
-  /** @type {Map<string, Record<string, CasRef>>} each package's own commands */
-  const own = new Map()
+  /** @type {{ attr: string, commands: { name: string, pkgRef: CasRef }[] }[]} */
+  const packages = []
   if (values.catalogue) {
     const source = await loadNixCatalogue()
     await provideNixPackages(cas, source, source.catalogue.packages.flatMap(p => p.commands.map(c => c.ref)))
-    for (const pkg of source.catalogue.packages) own.set(pkg.attr, Object.fromEntries(pkg.commands.map(c => [c.name, c.ref])))
+    for (const pkg of source.catalogue.packages) packages.push({ attr: pkg.attr, commands: pkg.commands.map(c => ({ name: c.name, pkgRef: c.ref })) })
   } else {
     if (!positionals.length) throw new Error('usage: real-uses.mjs [--catalogue | --native] <converted output or attribute>...')
-    for (const output of positionals) {
-      const pkg = await packageOutput(cas, output, { build: { drvPath: '', outPath: output, narHash: null } })
-      own.set(pkg.attr, Object.fromEntries(pkg.commands.map(c => [c.name, c.pkgRef])))
-    }
+    for (const output of positionals) packages.push(await packageOutput(cas, output, { build: { drvPath: '', outPath: output, narHash: null } }))
   }
-  const all = Object.assign({}, ...own.values())
-  for (const attr of values.catalogue && positionals.length ? positionals : own.keys()) {
-    if (!REAL_USES[attr]) report({ attr, does: '', ok: false, missing: [], detail: 'no use is written for it in packages/nix-autoport/real-uses.mjs' })
-    for (const result of await runRealUses(cas, attr, { ...all, ...own.get(attr) })) report(result)
-  }
+  await provenCommands(cas, packages, { report, only: values.catalogue && positionals.length ? new Set(positionals) : undefined })
 }
 
 if (process.argv[1] === import.meta.filename) await main()

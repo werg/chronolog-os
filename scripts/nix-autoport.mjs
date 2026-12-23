@@ -12,6 +12,8 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { check, checkMany, VERDICTS } from '../packages/nix-autoport/check.mjs'
+import { REAL_USES } from '../packages/nix-autoport/real-uses.mjs'
+import { provenCommands } from '../packages/nix-autoport/run-real-uses.mjs'
 import { smokeRv64Rows } from '../packages/nix-autoport/smoke-rv64.mjs'
 import { dataFiles, packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
 import { convertOne, pool, smokeRows } from '../packages/wasm-os/src/nix/pipeline.mjs'
@@ -162,7 +164,8 @@ export function preinstalledIndex(dir, /** @type {{ bytes?: any, packages?: any,
 
 /**
  * Copy the converted outputs of the curated list (packages/nix-autoport/preinstall.json) that
- * built, validated and passed their smoke run into packages/nix-autoport/artifacts/<attr>/, and
+ * built, validated and passed their smoke run and their real uses (packages/nix-autoport/real-uses.mjs)
+ * into packages/nix-autoport/artifacts/<attr>/, in place of the packages the last index names, and
  * write the index the OS image reads (preinstalled.json).
  */
 async function preinstall(jobsCount = 1) {
@@ -172,16 +175,31 @@ async function preinstall(jobsCount = 1) {
   const jobs = ['wasi', 'wasi-posix'].flatMap(target => (curated[target] ?? []).map(attr => ({ attr, target })))
   const dup = jobs.find((j, i) => jobs.findIndex(k => k.attr === j.attr) !== i)
   if (dup) throw new Error(`AUTOPORT_PREINSTALL_DUPLICATE:${dup.attr}`)
+  const useless = jobs.filter(j => !Object.hasOwn(REAL_USES, j.attr)).map(j => j.attr)
+  if (useless.length) throw new Error(`AUTOPORT_PREINSTALL_NO_REAL_USE:${useless.join(',')}`)
   const rows = await pool(jobs, Math.max(1, jobsCount), ({ attr, target }, i) => { log(`[${i + 1}/${jobs.length}] ${target}.${attr}`); return convertOne(attr, { cwd: ROOT, target, log }) })
   await smokeRows(rows)
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const converted = []
+  for (const { build, smoke } of rows) {
+    if (!build?.ok || !smoke?.pass) continue
+    const pkg = await packageOutput(cas, build.outPath, { build })
+    converted.push({ attr: pkg.attr, commands: pkg.commands.filter(c => smoke.commands[c.name]?.pass !== false) })
+  }
+  const proven = await provenCommands(cas, converted, { report: r => log(`${r.ok ? 'PASS' : 'FAIL'} ${r.attr} ${r.does} ${r.detail}`) })
+  // artifacts/ also holds Python, the compiler and the tool builds, which other scripts write
   const dir = join(AUTOPORT, 'artifacts')
-  rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
+  const indexPath = join(AUTOPORT, 'preinstalled.json')
+  const previous = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, 'utf8')).packages : []
+  for (const attr of new Set([...previous.map(p => p.attr), ...jobs.map(j => j.attr)])) rmSync(join(dir, attr), { recursive: true, force: true })
   const packages = []
   const skipped = []
   let total = 0
   for (const row of rows) {
     const size = (row.validation?.binaries?.reduce((n, b) => n + b.bytes, 0) ?? 0) + (row.output?.data?.bytes ?? 0)
+    const uses = proven.get(row.attr)
+    if (uses?.failed.length) { skipped.push({ attr: row.attr, target: row.target, reason: { kind: 'real-use', detail: uses.failed.map(r => `${r.does}: ${r.detail}`).join('; ').slice(0, 600) } }); continue }
     if (row.smoke?.pass && total + size > curated.maxBytes) { skipped.push({ attr: row.attr, target: row.target, reason: `image size cap (${curated.maxBytes} bytes)` }); continue }
     if (!row.smoke?.pass) { skipped.push({ attr: row.attr, target: row.target, reason: row.build?.ok === false ? row.build.failure : row.validation?.ok === false ? row.validation.errors : 'smoke' }); continue }
     const { build, output, pkg, smoke } = row
@@ -189,11 +207,11 @@ async function preinstall(jobsCount = 1) {
     total += size
     copyTree(build.outPath, join(dir, row.attr))
     packages.push({ attr: row.attr, target: row.target, pname: output.pname, version: output.version, primary: output.primary,
-      narHash: build.narHash, data: Object.keys(dataFiles(build.outPath) ?? {}).sort(), commands: pkg.commands.filter(c => smoke.commands[c.name]?.pass !== false)
+      narHash: build.narHash, data: Object.keys(dataFiles(build.outPath) ?? {}).sort(), commands: pkg.commands.filter(c => uses?.commands.has(c.name))
         .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}), ...(c.limits ? { limits: c.limits } : {}) })) })
   }
   const index = preinstalledIndex(dir, { bytes: total, packages, skipped })
-  writeFileSync(join(AUTOPORT, 'preinstalled.json'), json(index))
+  writeFileSync(indexPath, json(index))
   process.stdout.write(json({ packages: packages.map(p => p.attr), skipped }))
 }
 
