@@ -10,7 +10,8 @@
 // (every file's sha256 and the archive's name, URL and sha256), then prints the `gh release` command
 // that publishes the archive where the index says it is. Run it after any script that writes the
 // image (scripts/nix-autoport.mjs, build-python-image.mjs, build-job-programs.mjs), upload, and
-// commit image-files.json.
+// commit image-files.json. The archive also goes to this machine's cache, so other checkouts here can
+// fetch it before it is published.
 // The archive is made reproducibly, as the Clang one is: the same files give the same bytes.
 // Needs GNU tar and zstd.
 import { execFileSync } from 'node:child_process'
@@ -18,7 +19,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { IMAGE_DIR, OS_IMAGE_FILES_FORMAT, OS_IMAGE_INDEX, isImageFile, readImageIndex } from './fetch-os-image.mjs'
+import { cacheOsImage, IMAGE_DIR, imageGap, OS_IMAGE_FILES_FORMAT, OS_IMAGE_INDEX, isImageFile, readImageIndex } from './fetch-os-image.mjs'
 
 const repo = resolve(import.meta.dirname, '..')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -65,7 +66,9 @@ async function main() {
   const url = `https://github.com/${values.repo}/releases/download/${tag}/${name}`
   const index = { format: OS_IMAGE_FILES_FORMAT, archive: { name, url, sha256: digest, bytes: archive.length }, files }
   writeFileSync(join(IMAGE_DIR, OS_IMAGE_INDEX), JSON.stringify(index, null, 1) + '\n')
-  readImageIndex()
+  const gap = imageGap(IMAGE_DIR, readImageIndex())
+  if (gap !== null) throw new Error(gap)
+  cacheOsImage(archive, digest)
   const plain = Object.keys(files).reduce((n, path) => n + readFileSync(join(IMAGE_DIR, path)).length, 0)
   console.log(`os image: ${paths.length} files, ${(plain / 2 ** 20).toFixed(1)} MiB -> ${archivePath} (${(archive.length / 2 ** 20).toFixed(1)} MiB, sha256 ${digest})`)
   console.log(`wrote packages/nix-autoport/${OS_IMAGE_INDEX}`)

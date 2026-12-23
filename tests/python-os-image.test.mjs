@@ -4,7 +4,7 @@
 // CPython source build it came from and its linking (an image that names no source is refused);
 // the index mounts one interpreter as python3, python and py, and each library at /pkg/<name>/lib.
 // A dynamic interpreter is mounted in every OS, a static one with exception handling only in an
-// OS with the wasm-eh-v1 profile. The committed image,
+// OS with the wasm-eh-v1 profile. The image,
 // once built, matches its index and appears among the preinstalled packages with its jobs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +14,7 @@ import { crc32, deflateRawSync } from 'node:zlib'
 import { join } from 'node:path'
 import { ContentAddressedStore, MemoryBytesStore, computeBlobDagHash, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/peer-session/kernel'
 import { wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/materializer'
-import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
+import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, WHEEL_FILES, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
 import { PYTHON_EXECUTABLE, PYTHON_IMAGE_LIBS, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { buildPythonImage, imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
@@ -317,11 +317,9 @@ test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole
   assert.equal(WHEEL_FILES, 'wheel-files')
 })
 
-const committed = join(PREINSTALLED_DIR, 'python.json')
-test('the committed Python image matches its index, and the OS preinstalls it with its jobs', {
-  timeout: 300_000, skip: !existsSync(committed) && 'build it: node scripts/build-python-image.mjs --from <.#autoport.python.image.dynamic>',
-}, async () => {
-  const index = JSON.parse(readFileSync(committed, 'utf8'))
+test('the Python image matches its index, and the OS preinstalls it with its jobs', { timeout: 300_000 }, async () => {
+  requireImageFiles()
+  const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
   for (const [path, bytes] of Object.entries(PYTHON_DRIVERS)) {
     assert.equal(index.python.files['lib/' + path], sha256(bytes), 'stale Python driver: ' + path)
   }
@@ -333,9 +331,7 @@ test('the committed Python image matches its index, and the OS preinstalls it wi
   const packages = await preinstalledPackages(cas)
   for (const name of [...PYTHON_COMMANDS, ...PYTHON_IMAGE_LIBS]) assert.ok(packages[name], `/pkg/${name} is preinstalled`)
   const jobs = await preinstalledJobs(cas)
-  if (existsSync(join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation.wasm'))) {
-    for (const name of ['python3', 'python', 'ipython', 'pip', 'pip3']) assert.ok(jobs[name], `${name} is a job`)
-    assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.ipython).argv, [PYTHON_EXECUTABLE, '-m', 'chronolog_ipython'])
-    assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.pip).argv, [PYTHON_EXECUTABLE, '-m', 'pip'])
-  }
+  for (const name of ['python3', 'python', 'ipython', 'pip', 'pip3']) assert.ok(jobs[name], `${name} is a job`)
+  assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.ipython).argv, [PYTHON_EXECUTABLE, '-m', 'chronolog_ipython'])
+  assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.pip).argv, [PYTHON_EXECUTABLE, '-m', 'pip'])
 })

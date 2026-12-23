@@ -160,6 +160,7 @@ hand, for seeds, SQL and policy:
 
 ```sh
 npm ci --ignore-scripts
+node scripts/fetch-os-image.mjs
 npm run chronolog:check
 npm run chronolog -- env init --preset web
 npm run chronolog -- env lock
@@ -650,6 +651,7 @@ Run from the repository root with Node 24 and the PR base commit available local
 
 ```sh
 npm ci --ignore-scripts
+node scripts/fetch-os-image.mjs
 npm run chronolog:check
 baseline=$(mktemp)
 git show 2157aec73302697a6decddc449bbbbf9161657fa:packages/wasm-os/artifacts/chronolog-shell.wasm > "$baseline"

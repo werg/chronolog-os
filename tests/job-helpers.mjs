@@ -2,13 +2,13 @@
 // A log with an OS `os/dev`, its drive and a process tree, for foreground job tests.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
-import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '../packages/wasm-os/src/os.mjs'
+import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -21,24 +21,21 @@ export const TTY = Object.freeze({ cols: 80, rows: 24 })
 /** Terminal output as plain words: escape sequences and carriage returns become spaces. */
 export const plain = (/** @type {unknown} */ text) => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>M]/gu, ' ').replace(/[ \r]+/gu, ' ')
 
-/** The committed image's CPython (packages/nix-autoport/python.json): the one Python of the OS. */
+requireImageFiles()
+/** The image's CPython (packages/nix-autoport/python.json): the one Python of the OS. */
 export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
-/** The committed CPython job program (scripts/build-job-programs.mjs). */
+/** The image's CPython job program (scripts/build-job-programs.mjs). */
 export const PYTHON_JOB_PROGRAM = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
-export const pythonImageMissing = !existsSync(PYTHON_IMAGE_INDEX) &&
-  'build the Python image: node scripts/build-python-image.mjs --from <.#autoport.python.image.dynamic>'
-export const pythonJobMissing = pythonImageMissing || (!existsSync(PYTHON_JOB_PROGRAM + '.wasm') &&
-  'build the job programs: node scripts/build-job-programs.mjs')
 
 /** The config of the `os/dev` binding (JSON: its `jobs`, its `derive` descriptors), as a log session reads it. */
 export const osDevConfig = (/** @type {OsApp} */ app) => /** @type {any} */ (present(present(app.session.authority).latest().registers.bindings.get('os/dev')).config)
 
-/** /pkg/python3, py, python and the image's libraries (IPython's and pip), from the committed image. */
+/** /pkg/python3, py, python and the image's libraries (IPython's and pip), from the image. */
 export async function imagePythonPackages(/** @type {Parameters<typeof preinstalledPython>[0]} */ cas) {
   return (await preinstalledPython(cas)).packages
 }
 
-/** The committed CPython job program, as putJobProgram takes it. */
+/** The image's CPython job program, as putJobProgram takes it. */
 export function pythonJobProgram() {
   return { ...JSON.parse(readFileSync(PYTHON_JOB_PROGRAM + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(PYTHON_JOB_PROGRAM + '.wasm')) }
 }

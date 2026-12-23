@@ -19,7 +19,7 @@
 // output, stdout, drive writes and usage as the first.
 //
 // Needs PYTHON_DYNAMIC_IMAGE and PYTHON_WHEELHOUSE (the outputs of those two nix builds) and the
-// committed pip library (packages/nix-autoport/artifacts/python-libs/pip).
+// image's pip library (packages/nix-autoport/artifacts/python-libs/pip).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -30,7 +30,7 @@ import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.mjs'
 import { PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
-import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
+import { PREINSTALLED_DIR, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
 import { present } from './present.mjs'
@@ -82,9 +82,10 @@ let setup = null
 function packages() {
   setup ??= (async () => {
     const cas = /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 1024 * 1024 * 1024 })) // each vendored package declares its own copy of the class
+    requireImageFiles()
     const committed = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
     const pip = committed.libraries.find(lib => lib.name === 'pip')
-    assert.ok(pip, 'the committed image index lists pip')
+    assert.ok(pip, 'the image index lists pip')
     const slot = imageSlot(imageDir)
     assert.equal(slot.exceptions, 'wasm-eh-v1')
     slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(['pip'])

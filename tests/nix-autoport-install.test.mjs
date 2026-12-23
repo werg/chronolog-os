@@ -12,7 +12,7 @@ import { packageOutput, validateOutput } from '../packages/wasm-os/src/nix/conve
 import { matchRelease, publishConverted, readPackageManifest } from '../packages/wasm-os/src/nix/publish.mjs'
 import { ATTESTATION_FORMAT, attestationMessage, verifyRelease } from '../packages/wasm-os/src/release-trust.mjs'
 import { openScratchLog, smokeWasi } from '../packages/wasm-os/src/nix/smoke.mjs'
-import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, requireImageFiles, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
@@ -23,6 +23,7 @@ test('an OS source checkout exercises its own preinstalled image', () => {
   assert.equal(PREINSTALLED_DIR, resolve(import.meta.dirname, '../packages/nix-autoport'))
 })
 
+requireImageFiles()
 const preinstalled = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
 const artifact = attr => resolve(PREINSTALLED_DIR, 'artifacts', attr)
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })

@@ -10,10 +10,12 @@
 // A checked archive is kept in the cache ($CHRONOLOG_OS_IMAGE_CACHE, else
 // $XDG_CACHE_HOME/chronolog-os/os-image, else ~/.cache/chronolog-os/os-image), so a second checkout
 // or CI run (actions/cache) reads no network.
-// Without an index (the files are committed) there is nothing to fetch. When every indexed file is
-// present and matches (checked once, then recorded in .image-fetched beside the index), nothing is
-// fetched either; --verify checks every file's digest again. Files that differ from the index (a
-// local rebuild) are never replaced unless --force: index them with scripts/pack-os-image.mjs.
+// When every indexed file is present and matches (checked once; .image-fetched beside the index keeps
+// what was found there), nothing is fetched; --verify checks every file's digest again. A new index
+// replaces the files an earlier one brought. Files that neither has (a local rebuild) are never
+// replaced unless --force: index them with scripts/pack-os-image.mjs.
+// The image's other indexes (preinstalled.json, jobs.json, python.json, tool-builds.json) name files
+// too: one that image-files.json does not have, or has otherwise, is an error (`imageGap`).
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -41,10 +43,12 @@ export function isImageFile(path) {
   return top !== 'clang' && !top.includes('.fetch-')
 }
 
-/** The index in `dir`, checked, or null when there is none (the files are committed). */
+/** @typedef {{ format: string, archive: { name: string, url: string, sha256: string, bytes: number }, files: Record<string, string> }} ImageFilesIndex */
+
+/** The index in `dir`, checked. @param {string} [dir] @returns {ImageFilesIndex} */
 export function readImageIndex(dir = IMAGE_DIR) {
   const path = join(dir, OS_IMAGE_INDEX)
-  if (!existsSync(path)) return null
+  if (!existsSync(path)) fail(`OS_IMAGE_INDEX_MISSING:${path}: make it with scripts/pack-os-image.mjs`)
   let index
   try { index = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { fail(`OS_IMAGE_INDEX_INVALID:${path}`, error) }
   const archive = index?.archive
@@ -60,6 +64,48 @@ export function readImageIndex(dir = IMAGE_DIR) {
   return index
 }
 
+/**
+ * The files the image's other indexes in `dir` name, by path, each with the sha256 an index gives
+ * for it, or null.
+ * @param {string} [dir] @returns {Map<string, string | null>}
+ */
+export function namedImageFiles(dir = IMAGE_DIR) {
+  const read = (/** @type {string} */ name) => existsSync(join(dir, name)) ? JSON.parse(readFileSync(join(dir, name), 'utf8')) : null
+  /** @type {Map<string, string | null>} */
+  const files = new Map()
+  for (const { attr, commands, data } of read('preinstalled.json')?.packages ?? []) {
+    for (const path of ['autoport.json', ...data]) files.set(`artifacts/${attr}/${path}`, null)
+    for (const { name, aliasOf, sha256 } of commands) files.set(`artifacts/${attr}/bin/${aliasOf ?? name}`, sha256)
+  }
+  for (const { file } of Object.values(read('jobs.json')?.programs ?? {})) {
+    if (file) for (const path of [file, file.replace(/\.wasm$/u, '.json')]) files.set(path, null)
+  }
+  const python = read('python.json')
+  for (const part of python ? [python.python, ...python.libraries, python.wheelhouse, python.builds] : []) {
+    for (const [path, digest] of Object.entries(part?.files ?? {})) files.set(`artifacts/${part.dir}/${path}`, digest)
+  }
+  const tools = read('tool-builds.json')
+  for (const key of Object.keys(tools?.programs ?? {})) files.set(`artifacts/${tools.dir}/${key}.wasm`, null)
+  return files
+}
+
+/**
+ * What is wrong with the first file `namedImageFiles` has and `index` does not have as it is, or
+ * null: the image was built again and not packed, the file is another one, or it is nowhere.
+ * @param {string} dir @param {ImageFilesIndex} index
+ */
+export function imageGap(dir, index) {
+  for (const [path, digest] of namedImageFiles(dir)) {
+    const packed = Object.hasOwn(index.files, path) ? index.files[path] : null
+    if (packed !== null && (digest === null || digest === packed)) continue
+    const here = existsSync(join(dir, path)) ? sha256(readFileSync(join(dir, path))) : null
+    if (here === null) return `OS_IMAGE_FILE_NOWHERE:${path}: named by an index of the image, but neither in image-files.json nor here; build the image again, then run node scripts/pack-os-image.mjs`
+    if (digest !== null && here !== digest) return `OS_IMAGE_FILE_DRIFT:${path}: not the file that the image's index names; build the image again, then run node scripts/pack-os-image.mjs`
+    return `OS_IMAGE_NOT_PACKED:${path}: image-files.json does not have this file as it is; run node scripts/pack-os-image.mjs`
+  }
+  return null
+}
+
 /** The first indexed file missing from `dir` (or, with `verify`, differing from the index), else null. */
 export function firstImageDrift(dir, index, { verify = false } = {}) {
   for (const [file, digest] of Object.entries(index.files)) {
@@ -71,17 +117,19 @@ export function firstImageDrift(dir, index, { verify = false } = {}) {
 }
 
 /**
- * The first image file in `dir` that the index does not have as it is (a file it lacks, or one whose
+ * The first image file in `dir` that none of `indexes` has as it is (a file they lack, or one whose
  * bytes differ): a local rebuild that a fetch would replace. Null when there is none.
+ * @param {string} dir @param {readonly Pick<ImageFilesIndex, 'files'>[]} indexes
  */
-export function firstLocalChange(dir, index) {
+export function firstLocalChange(dir, indexes) {
   for (const top of ['artifacts', 'jobs']) {
     if (!existsSync(join(dir, top))) continue
     for (const entry of readdirSync(join(dir, top), { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue
       const path = relative(dir, join(entry.parentPath, entry.name)).split('\\').join('/')
       if (!isImageFile(path)) continue
-      if (!Object.hasOwn(index.files, path) || sha256(readFileSync(join(dir, path))) !== index.files[path]) return path
+      const digest = sha256(readFileSync(join(dir, path)))
+      if (!indexes.some(index => index.files[path] === digest)) return path
     }
   }
   return null
@@ -157,23 +205,43 @@ async function readArchive(source) {
   return new Uint8Array(await response.arrayBuffer())
 }
 
+/** The index whose files were last found or installed in `dir`, or null. @param {string} dir @returns {Pick<ImageFilesIndex, 'archive' | 'files'> | null} */
+function installedIndex(dir) {
+  const path = join(dir, STAMP)
+  if (!existsSync(path)) return null
+  try {
+    const index = JSON.parse(readFileSync(path, 'utf8'))
+    return typeof index.archive.sha256 === 'string' && index.files && typeof index.files === 'object' ? index : null
+  } catch { return null }
+}
+
+/** Keep a checked archive where `fetchOsImage` looks before the network. @param {Uint8Array} bytes @param {string} digest */
+export function cacheOsImage(bytes, digest, cacheDir = imageCacheDir()) {
+  const path = join(cacheDir, `${digest}.tar.zst`)
+  if (existsSync(path)) return
+  mkdirSync(cacheDir, { recursive: true })
+  writeFileSync(`${path}.${process.pid}`, bytes)
+  renameSync(`${path}.${process.pid}`, path)
+}
+
 /**
- * Make the image's files in `dir` match its index: nothing to do without an index or when they
- * already match; else read the archive (`archive`, else the cache, else the index's URL), check it,
+ * Make the image's files in `dir` match its index: nothing to do when they already match; else read the archive (`archive`, else the cache, else the index's URL), check it,
  * keep it in the cache and install it. Returns what it did.
  */
 /** @param {{ dir?: string, archive?: string | null, verify?: boolean, force?: boolean, cacheDir?: string }} [options] */
 export async function fetchOsImage({ dir = IMAGE_DIR, archive = null, verify = false, force = false, cacheDir = imageCacheDir() } = {}) {
   const index = readImageIndex(dir)
-  if (index === null) return { fetched: false, reason: 'committed' }
+  const gap = imageGap(dir, index)
+  if (gap !== null) fail(gap)
   const stamp = join(dir, STAMP)
-  const stamped = existsSync(stamp) && readFileSync(stamp, 'utf8').trim() === index.archive.sha256
+  const installed = installedIndex(dir)
+  const stamped = installed?.archive.sha256 === index.archive.sha256
   if (archive === null && firstImageDrift(dir, index, { verify: verify || !stamped }) === null) {
-    if (!stamped) writeFileSync(stamp, index.archive.sha256 + '\n')
+    if (!stamped) writeFileSync(stamp, JSON.stringify(index))
     return { fetched: false, reason: 'present' }
   }
   // Never replace files someone built here (scripts/nix-autoport.mjs, build-python-image.mjs, ...).
-  const changed = force ? null : firstLocalChange(dir, index)
+  const changed = force ? null : firstLocalChange(dir, installed ? [index, installed] : [index])
   if (changed !== null) {
     fail(`OS_IMAGE_LOCAL_CHANGES:${changed}: the image files differ from image-files.json; ` +
       'index them with scripts/pack-os-image.mjs, or replace them with scripts/fetch-os-image.mjs --force')
@@ -192,13 +260,9 @@ export async function fetchOsImage({ dir = IMAGE_DIR, archive = null, verify = f
     if (archive === null && existsSync(cached)) rmSync(cached, { force: true })
     throw error
   }
-  if (!existsSync(cached)) {
-    mkdirSync(cacheDir, { recursive: true })
-    writeFileSync(`${cached}.${process.pid}`, bytes)
-    renameSync(`${cached}.${process.pid}`, cached)
-  }
+  cacheOsImage(bytes, index.archive.sha256, cacheDir)
   installOsImage(files, dir)
-  writeFileSync(stamp, index.archive.sha256 + '\n')
+  writeFileSync(stamp, JSON.stringify(index))
   return { fetched: true, files: files.size, bytes: [...files.values()].reduce((n, f) => n + f.data.length, 0) }
 }
 
@@ -207,8 +271,7 @@ async function main() {
     archive: { type: 'string' }, verify: { type: 'boolean', default: false }, force: { type: 'boolean', default: false },
   } })
   const result = await fetchOsImage({ archive: values.archive ?? null, verify: values.verify, force: values.force })
-  if (result.reason === 'committed') console.log('os image: no image-files.json; the image files are committed')
-  else if (result.reason === 'present') console.log('os image: every indexed file is present')
+  if (result.reason === 'present') console.log('os image: every indexed file is present')
   else console.log(`os image: ${result.files} files, ${(result.bytes / 2 ** 20).toFixed(1)} MiB checked into ${IMAGE_DIR}`)
 }
 

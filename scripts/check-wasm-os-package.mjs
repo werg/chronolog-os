@@ -88,13 +88,12 @@ export function checkClangImage(dir = imageRoot) {
 }
 
 /**
- * The package ships the image's fetched files whole: with image-files.json (committed), every file
- * it lists must be below the image with its sha256 (scripts/fetch-os-image.mjs puts them there; they
+ * The package ships the image's fetched files whole: every file that image-files.json (committed)
+ * lists must be below the image with its sha256 (scripts/fetch-os-image.mjs puts them there; they
  * are not committed), and no other file may sit where they go, so the package is the indexed image.
  */
 export function checkFetchedImage(dir = imageRoot) {
   const indexPath = join(dir, 'image-files.json')
-  if (!existsSync(indexPath)) return
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
   const present = ['artifacts', 'jobs'].flatMap(top => existsSync(join(dir, top))
     ? readdirSync(join(dir, top), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
