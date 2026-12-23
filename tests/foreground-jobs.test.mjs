@@ -139,7 +139,7 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   assert.match(plain(started.stdout), /memory -> $/u)
   assert.deepEqual(started.packages, { tree }, 'exec mounts the packages installed in the OS')
   const pkg = plain((await g.send('sql', "select length(readfile('/pkg/hello/bin/hello.wasm'))||':'||length(readfile('/pkg/tree/bin/tree.wasm'))||':'||coalesce(writefile('/pkg/hello/x', 'a'), 'ro');\r")).stdoutDelta)
-  assert.match(pkg, /\b55774:110438:ro\b/u, 'the job reads the image and installed packages at /pkg, read-only')
+  assert.match(pkg, new RegExp(`\\b${binary('hello', 'hello').length}:${binary('tree', 'tree').length}:ro\\b`, 'u'), 'the job reads the image and installed packages at /pkg, read-only')
   await g.send('sql', 'create table t(x);\r')
   await g.send('sql', 'insert into t values (40);\r', { operationId: 'key.insert-40' })
   // A retried keystroke batch with the same operation ID applies once.
