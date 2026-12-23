@@ -1,5 +1,6 @@
 //! `awk`: the POSIX language without `getline` from commands and output to them, which are
 //! refused when the program is read.
+use crate::input::Input;
 use crate::coreutils::{escapes, resolve_path, Escapes};
 use crate::format::printf;
 use crate::text::regex_of;
@@ -1408,7 +1409,7 @@ fn next_record(text: &str, offset: &mut usize, separator: &str) -> Option<String
     Some(if found.is_none() { record.strip_suffix('\n').unwrap_or(record) } else { record }.to_string())
 }
 
-pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "awk: {message}");
         2

@@ -32,6 +32,7 @@ Many commands (`diff`, `sort`, `sed`, `awk`, `tar`, `jq`, …) are built into th
 
 - A builtin answers when it supports every option it is given, and then its output is that of the real tool. Otherwise the installed program of that name runs. Without one, the message names the option and, where the catalogue has the tool, the package: `pkg add diffutils`.
 - A path means the program: `/pkg/diff` always, `/bin/diff` where a package has it.
+- Programs start the shell's commands by name too: the image has each as `/pkg/<name>` (`SHELL_COMMANDS`), the shell's package once more, so `subprocess.run(['ls'])` in Python works. A package with a program of the name comes before it. Such a command reads its standard input only when it uses it; the rest stays for the program that started it.
 - For `file`, `stat` without `-c`, `cp -p`, `cp -a` and `touch` with a time, the program is first: the builtin only comes close.
 - `bash`, `dash` and `sh` are the installed package of that name, by name, by path and in a `#!` line, and this shell without one. The terminal's own command line is always read by this shell.
 - `git`, `chronolog`, `pkg` and `sudo` are always the shell's own.

@@ -1,4 +1,5 @@
 //! `sed`: POSIX's commands, with GNU's `-i`, `-E` and one-line `a`, `i` and `c`.
+use crate::input::Input;
 use crate::coreutils::resolve_path;
 use crate::text::regex_of;
 use regex::{Captures, Regex, RegexBuilder};
@@ -461,7 +462,7 @@ fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: 
     (out, None)
 }
 
-pub fn run(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "sed: {message}");
         1

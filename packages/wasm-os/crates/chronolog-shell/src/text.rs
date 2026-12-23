@@ -1,4 +1,5 @@
 //! The text tools scripts are built from: grep, sort, uniq, cut, tr, head, tail and date.
+use crate::input::Input;
 use crate::coreutils::{escapes, read_inputs, resolve_path, Escapes};
 use regex::{Regex, RegexBuilder};
 use crate::support::unsupported;
@@ -209,7 +210,7 @@ impl Choice {
     }
 }
 
-pub fn grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "grep: {message}");
         2
@@ -294,8 +295,8 @@ pub fn grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
     if total > 0 && (rc == 0 || search.quiet) { 0 } else if rc > 0 { rc } else { 1 }
 }
 
-pub fn rg(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    match crate::search::run(args, cwd, &mut &*stdin, stdout, stderr) {
+pub fn rg(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    match crate::search::run(args, cwd, &mut stdin.reader(), stdout, stderr) {
         Ok(code) => code,
         Err(stop) => {
             let message = match stop {
@@ -429,7 +430,7 @@ impl Key {
     }
 }
 
-pub fn sort(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn sort(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "sort: {message}");
         2
@@ -493,7 +494,7 @@ pub fn sort(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
     }
 }
 
-pub fn uniq(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn uniq(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let (found, files) = match options(args, "cdui", "") {
         Ok(parsed) => parsed,
         Err(e) => {
@@ -559,7 +560,7 @@ fn tr_set(text: &str) -> Option<Vec<char>> {
     Some(out)
 }
 
-pub fn tr(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     // Sets may begin with a dash, so only the first arguments are options
     let split = args.iter().position(|a| a.len() < 2 || !a.starts_with('-') || !a[1..].chars().all(|c| "dscC".contains(c))).unwrap_or(args.len());
     let flags: String = args[..split].concat();
@@ -618,7 +619,7 @@ fn ranges(text: &str) -> Option<Vec<(usize, usize)>> {
     }).collect()
 }
 
-pub fn cut(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn cut(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "cut: {message}");
         1
@@ -655,7 +656,7 @@ pub fn cut(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
 }
 
 /// `paste [-s] [-d list]`
-pub fn paste(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn paste(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let (found, mut files) = match options(args, "s", "d") {
         Ok(parsed) => parsed,
         Err(e) => {
@@ -699,7 +700,7 @@ pub fn paste(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, std
 }
 
 /// `tac`, and `nl` with its usual numbering of the lines that are not empty.
-pub fn lines(cmd: &str, args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn lines(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let (found, files) = match options(args, "", if cmd == "nl" { "b" } else { "" }) {
         Ok((found, _)) if found.iter().any(|(_, v)| !matches!(*v, "a" | "t")) => {
             let _ = writeln!(stderr, "nl: {}", unsupported("unsupported numbering"));
@@ -773,7 +774,7 @@ pub fn seq(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
 }
 
 /// `head` and `tail`: `-n N`, `-N`, `-c N`; `head -n -N` leaves the last N out, `tail -n +N` begins at N.
-pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let short: Vec<String> = args.iter().enumerate().map(|(i, a)| match a.strip_prefix('-') {
         // `-3` is `-n3`, but the value of `-n -3` is one
         Some(n) if (i == 0 || !matches!(args[i - 1].as_str(), "-n" | "-c")) && n.starts_with(|c: char| c.is_ascii_digit()) => format!("-n{n}"),

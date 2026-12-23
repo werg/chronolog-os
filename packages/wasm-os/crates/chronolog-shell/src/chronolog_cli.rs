@@ -652,6 +652,7 @@ fn stage_preview(args: &[String], cwd: &str, env: &BTreeMap<String, String>) -> 
     if std::path::Path::new(IMPORTMAP).is_file() {
         argv.extend(["--importmap".into(), IMPORTMAP.into()]);
     }
+    crate::access::program_started();
     let result = match installed_packages_map(env).get("tendril-build") {
         Some(program) => sdk::spawn_program(program, &argv, env, cwd, &[]),
         None => sdk::spawn_package("tendril-build", &argv, env, cwd, &[]),

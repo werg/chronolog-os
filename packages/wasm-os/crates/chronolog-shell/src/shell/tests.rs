@@ -632,3 +632,50 @@ fn rg_prints_what_ripgrep_prints_and_says_what_it_could_not_search() {
     check("--pcre2 foo a", 2, "", "rg: unrecognized flag --pcre2\n");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn rg_follows_links_only_with_l_and_searches_what_a_rule_takes_back() {
+    let root = std::env::temp_dir().join(format!("chronolog-shell-rg-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in [".github", ".other", "d"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let put = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+    put(".gitignore", "!.github\n!.env.example\n");
+    for file in [".github/ci", ".other/no", ".env.example", ".env", "d/in"] {
+        put(file, "hit\r\n");
+    }
+    let link = |to: &str, name: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+    link("d", "dl");
+    link("..", "d/up");
+    let check = |args: &str, status: i32, expected: &str, told: &str| {
+        let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let got = sh.run_script(&format!("cd {} && rg {args}", root.display()), &[], &mut out, &mut err);
+        assert_eq!((got, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap()), (status, expected.into(), told.into()), "rg {args}");
+    };
+    check("-l hit", 0, ".env.example\n.github/ci\nd/in\n", "");
+    check("--sortr path -l hit", 0, "d/in\n.github/ci\n.env.example\n", "");
+    check("-L -l hit", 2, ".env.example\n.github/ci\nd/in\ndl/in\n",
+        "rg: File system loop found: ./d/up points to an ancestor ./\nrg: File system loop found: ./dl/up points to an ancestor ./\n");
+    check("-l hit dl", 0, "dl/in\n", "");
+    check("--vimgrep i d/in", 0, "d/in:1:2:hit\r\n", "");
+    check("-0 -c hit d", 0, "d/in\u{0}1\n", "");
+    check("-M3 -n hit d/in", 0, "1:[Omitted long matching line]\n", "");
+    check("-p hit d/in", 0, "\u{1b}[0m\u{1b}[32m1\u{1b}[0m:\u{1b}[0m\u{1b}[1m\u{1b}[31mhit\u{1b}[0m\r\n", "");
+    let json = |args: &str| {
+        let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+        let mut out = Vec::new();
+        sh.run_script(&format!("cd {} && rg --json {args}", root.display()), &[], &mut out, &mut Vec::new());
+        String::from_utf8(out).unwrap().lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>()
+    };
+    let events = json("hit d/in .gitignore");
+    let types: Vec<_> = events.iter().map(|event| event["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["begin", "match", "end", "summary"]);
+    assert_eq!(events[1]["data"]["absolute_offset"], 0);
+    assert_eq!(events[2]["data"]["stats"]["matches"], 1);
+    assert_eq!(events[3]["data"]["stats"]["searches_with_match"], 1);
+    let none = json("absent d/in");
+    assert_eq!((none.len(), none[0]["data"]["stats"]["searches"].as_u64()), (1, Some(0)));
+    std::fs::remove_dir_all(&root).unwrap();
+}

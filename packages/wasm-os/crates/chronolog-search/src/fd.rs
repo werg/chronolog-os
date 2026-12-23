@@ -15,12 +15,34 @@ fn invalid(flag: &str, value: &str) -> ! {
     std::process::exit(2);
 }
 
+/// `-HI` as `-H -I`, and `-tf` as `-t f`: what `fd` takes written together.
+fn separate(args: Vec<String>) -> Vec<String> {
+    let mut separate = Vec::new();
+    let mut operands = false;
+    for arg in args {
+        operands |= arg == "--";
+        if operands || arg.len() < 3 || !arg.starts_with('-') || arg.starts_with("--") {
+            separate.push(arg);
+            continue;
+        }
+        for (at, letter) in arg.char_indices().skip(1) {
+            separate.push(format!("-{letter}"));
+            let rest = &arg[at + letter.len_utf8()..];
+            if "detE".contains(letter) && !rest.is_empty() {
+                separate.push(rest.to_string());
+                break;
+            }
+        }
+    }
+    separate
+}
+
 fn main() {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let args = separate(env::args().skip(1).collect());
     let mut glob_mode = false;
     let mut full_path = false;
     let mut hidden = false;
-    let mut no_ignore = false;
+    let (mut no_ignore, mut no_ignore_parent, mut follow, mut absolute) = (false, false, false, false);
     let mut json_mode = false;
     let mut ignore_case: Option<bool> = None;
     let mut max_depth: Option<usize> = None;
@@ -48,7 +70,11 @@ fn main() {
                 "-g" | "--glob" => glob_mode = true,
                 "-p" | "--full-path" => full_path = true,
                 "-H" | "--hidden" => hidden = true,
-                "-I" | "--no-ignore" => no_ignore = true,
+                "-I" | "--no-ignore" | "--no-ignore-vcs" => no_ignore = true,
+                "--no-ignore-parent" => no_ignore_parent = true,
+                "-u" | "--unrestricted" => (hidden, no_ignore) = (true, true),
+                "-L" | "--follow" => follow = true,
+                "-a" | "--absolute-path" => absolute = true,
                 "--json" => json_mode = true,
                 "-i" | "--ignore-case" => ignore_case = Some(true),
                 "-s" | "--case-sensitive" => ignore_case = Some(false),
@@ -120,6 +146,8 @@ fn main() {
         max_depth,
         globs: Vec::new(),
         types: Vec::new(),
+        follow,
+        no_ignore_parent,
     };
     let mut stdout = io::stdout().lock();
     let mut json_entries = Vec::new();
@@ -185,13 +213,13 @@ fn main() {
             }
             if json_mode {
                 json_entries.push(json!({
-                    "path": ent.display_path,
+                    "path": if absolute { &ent.abs_path } else { &ent.display_path },
                     "type": if ent.is_dir { "dir" } else { "file" }
                 }));
             } else {
                 // fd ends a folder's path with a slash
                 let slash = if ent.is_dir && fs::symlink_metadata(&ent.abs_path).is_ok_and(|m| m.is_dir()) { "/" } else { "" };
-                let _ = writeln!(stdout, "{}{slash}", ent.display_path);
+                let _ = writeln!(stdout, "{}{slash}", if absolute { &ent.abs_path } else { &ent.display_path });
             }
         }
     }

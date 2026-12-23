@@ -40,7 +40,9 @@ import {
   READ_ONLY_COMMANDS,
   OS_IMAGE_ROOT_FORMAT,
   putOsImageRoot,
+  putShellPackage,
   readOsImageRoot,
+  SHELL_COMMANDS,
   osTopic,
   osTopicConfig,
   osTopicState,
@@ -60,6 +62,7 @@ import {
 } from './os-browser.mjs'
 
 export {
+  SHELL_COMMANDS,
   createOsFromImage,
   installOsHostFromImage,
   OS_IMAGE_ROOT_FORMAT,
@@ -366,8 +369,14 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, 
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
     ])
     const image = { ...codingPkgs, ...clangPkgs, ...pythonPkgs, ...commands }
-    // What the terminal's `pkg search` and `pkg add` read: the list alone, never the packages
-    return includeCodingTools ? { [NIX_CATALOGUE_MOUNT]: await putNixCatalogueMount(cas, shippedNixCatalogue(), { image, exceptions }), ...image } : image
+    if (!includeCodingTools) return image
+    const shell = await putShellPackage(cas, casRef((await putBlobDag(cas, new Uint8Array(readFileSync(SHELL_WASM_PATH)), 'public')).hash))
+    return {
+      ...Object.fromEntries(SHELL_COMMANDS.map(name => [name, shell])),
+      // What the terminal's `pkg search` and `pkg add` read: the list alone, never the packages
+      [NIX_CATALOGUE_MOUNT]: await putNixCatalogueMount(cas, shippedNixCatalogue(), { image, exceptions }),
+      ...image,
+    }
   })
 }
 
