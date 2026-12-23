@@ -8,7 +8,7 @@ const BUILTINS = {
   assert: () => load('assert'), 'assert/strict': () => load('assert').strict, async_hooks: () => load('async_hooks'), buffer: () => load('buffer'),
   cluster: () => load('net').cluster, console: () => load('extras').console, constants: () => load('constants'), dgram: () => load('net').dgram, diagnostics_channel: () => load('diagnostics_channel'),
   dns: () => load('net').dns, 'dns/promises': () => load('net').dnsPromises, http2: () => load('net').http2, inspector: () => load('net').inspector, 'inspector/promises': () => load('net').inspectorPromises,
-  net: () => load('net').net, 'path/win32': () => path.win32, punycode: () => load('punycode'), repl: () => load('net').repl, 'stream/web': () => load('webstreams'), sys: () => load('util'), tls: () => load('net').tls,
+  net: () => load('net').net, 'path/win32': () => path.win32, punycode: () => load('punycode'), repl: () => load('repl'), 'stream/web': () => load('webstreams'), sys: () => load('util'), tls: () => load('net').tls,
   trace_events: () => load('net').trace_events, vm: () => load('vm'), wasi: () => load('net').wasi, worker_threads: () => load('worker_threads'), zlib: () => load('zlib'),
   child_process: () => load('child_process'), crypto: () => load('crypto'), events: () => load('events').EventEmitter,
   fs: () => fs, 'fs/promises': () => fs.promises, http: () => load('http').http, https: () => load('http').https,

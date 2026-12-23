@@ -9,7 +9,9 @@ import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/wasi-ext.mjs'
 
 export const starter = ['chronolog-shell', 'chronolog-tools', 'pkg-build', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'cc', 'llvm', 'wcc', 'typst']
-export const expectedFiles = [...starter, ...specialty].map(name => name + '.wasm').concat('cc.lib.zip', 'dot.lib.zip', 'llvm.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
+/** What scripts/build-tools-job.mjs makes a job program of: no command itself. */
+export const jobSources = ['js-job']
+export const expectedFiles = [...starter, ...specialty, ...jobSources].map(name => name + '.wasm').concat('cc.lib.zip', 'dot.lib.zip', 'llvm.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
 
 /** @param {string} dir @param {string} filename */
 function inspect(dir, filename) {

@@ -15,7 +15,7 @@ import { staleReducers } from './build-reducers.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'pkg-build', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
-const toolContinuations = ['chronolog-tools']
+const toolContinuations = ['chronolog-tools', 'js']
 // Import-free libraries the host runs (Chronolog's pinned process-proof verifier), not WASI commands.
 const libraries = ['sequence-verifier.wasm']
 const apps = ['pi']

@@ -9,24 +9,8 @@ import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
+import { KINDS, nest } from './node-nesting.mjs'
 import { present } from './present.mjs'
-
-const nest = 'const nest = n => { let o = 0; for (let i = 0; i < n; i++) o = [o]; return o };'
-/** Each takes the depth. JSON and source text first: they need the most memory for the stack they use. */
-const KINDS = {
-  'JSON.parse': "n => JSON.parse('['.repeat(n) + ']'.repeat(n))",
-  'JSON.parse with a reviver': "n => JSON.parse('['.repeat(n) + ']'.repeat(n), (k, v) => v)",
-  'JSON.stringify': 'n => JSON.stringify(nest(n))',
-  'brackets in source': "n => eval('('.repeat(n) + '1' + ')'.repeat(n))",
-  'arrays in source': "n => eval('['.repeat(n) + ']'.repeat(n))",
-  'objects in source': "n => new Function('return ' + '{a:'.repeat(n) + '1' + '}'.repeat(n))",
-  'blocks in source': "n => new Function('{'.repeat(n) + '}'.repeat(n))",
-  'flat': 'n => nest(n).flat(Infinity)',
-  'structuredClone': 'n => structuredClone(nest(n))',
-  'calls': 'n => { const f = k => k ? 1 + f(k - 1) : 0; return f(n) }',
-  'callbacks': 'n => { const f = k => k ? [0].map(() => f(k - 1))[0] : 0; return f(n) }',
-  'getters': 'n => { let o = { v: 0 }; for (let i = 0; i < n; i++) { const p = o; o = { get v() { return p.v } } } return o.v }',
-}
 
 test('node nests as deep as Node and says RangeError past that', { timeout: 300_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })

@@ -17,6 +17,8 @@
   },
   "files": [
     "artifacts/js.wasm",
+    "artifacts/js.continuation.wasm",
+    "artifacts/js.continuation.json",
     "artifacts/jq.wasm",
     "artifacts/rg.wasm",
     "artifacts/fd.wasm",

@@ -18,7 +18,8 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
-import { optionalArtifactPath } from './optional-artifacts.mjs'
+import { toolJobFiles } from './optional-artifacts.mjs'
+import { TOOL_JOBS } from './effect-jobs.mjs'
 
 export const IMAGE_CAS_PACK_FORMAT = 'chronolog-image-cas-pack/v1'
 const MAGIC = Buffer.from('CIMG1\0\0\0', 'ascii')
@@ -179,15 +180,13 @@ export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ 
       hash.update(`starter:${name}:missing\0`)
     }
   }
-  const toolsContWasm = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.wasm')
-  const toolsContJson = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.json')
-  for (const [label, path] of [['toolsContWasm', toolsContWasm], ['toolsContJson', toolsContJson]]) {
-    if (path && existsSync(path)) {
+  for (const { program } of TOOL_JOBS) {
+    const files = toolJobFiles(program)
+    for (const path of files === null ? [] : [files.wasm, files.json]) {
       const st = statSync(path)
-      hash.update(`${label}:${st.size}:${Math.trunc(st.mtimeMs)}\0`)
-    } else {
-      hash.update(`${label}:missing\0`)
+      hash.update(`job:${program}:${st.size}:${Math.trunc(st.mtimeMs)}\0`)
     }
+    if (files === null) hash.update(`job:${program}:missing\0`)
   }
   return hash.digest('hex')
 }

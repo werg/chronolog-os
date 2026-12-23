@@ -851,6 +851,8 @@ export async function runOnOs(app, options = /** @type {RunOnOsOptions} */ ({}))
  * @property {readonly string[] | null} [writes]
  * @property {number | null} [maxFuel]
  * @property {boolean} [pure]
+ * @property {boolean} [terminal] `argv` is started in a terminal: refused as `os:needs_terminal` once it wants to
+ *   hear from the person there, and then for `execOnOs` (`classifyEffectCommand`)
  * @property {string} [domain]
  * @property {string | null} [operationId]
  * @property {number | null} [authorTimeMs]
@@ -874,6 +876,7 @@ async function runCommand(app, {
   writes = null,
   maxFuel = null,
   pure = false,
+  terminal = false,
   domain = 'os',
   operationId = null,
   // The session's author clock (this device's time, kept above the newest anchor and its own last
@@ -909,6 +912,7 @@ async function runCommand(app, {
     ...(capability.length > 0 ? { writes: capability } : {}),
     ...(maxFuel !== null ? { maxFuel } : {}),
     ...(pure ? { pure: true } : {}),
+    ...(terminal ? { terminal: true } : {}),
   }
   // The run is the write's one signed part: the OS applies the drive and every topic the run
   // staged writes to right after it (derived applies), so its signed write set is exact.

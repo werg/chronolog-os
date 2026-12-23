@@ -180,6 +180,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'proc:no_descriptor': missing('This program has no runnable build here.', 'Use another program.'),
   'os:no_descriptor': missing('This command has no runnable build here.', 'Use another command.'),
   'os:not_a_terminal_program': invalid('This is not a terminal program.', 'Run it as an ordinary command.'),
+  'os:needs_terminal': invalid('This program asks for input.', 'Run it in a terminal, or give it its input.'),
   'os:uninitialized': unavailable('This OS is still starting.', 'Wait a moment and try again.'),
   OS_NOT_BOUND: unavailable('This OS is still starting.', 'Wait a moment and try again.'),
   'vfs:not_found': missing('No such file or folder.', 'Check the path with ls.'),

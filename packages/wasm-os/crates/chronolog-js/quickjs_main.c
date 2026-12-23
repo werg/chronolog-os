@@ -1,10 +1,11 @@
 /*
  * `js.wasm` (`/pkg/js`): Chronolog-native QuickJS-NG (`wasm32-wasip1`) JavaScript runtime
- * with direct `chronolog_proc` bindings (`chronolog.*`) and Node's everyday modules, which lib/
+ * with the log at hand (`chronolog.*`) and Node's everyday modules, which lib/
  * writes in JavaScript over the few calls here.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,20 +23,11 @@
 enum { HEAP_LIMIT = 232 * 1024 * 1024, HEAP_RESERVE = 8 * 1024 * 1024 };
 
 /* Direct Chronolog `chronolog_proc` Wasm host imports */
-__attribute__((import_module("chronolog_proc"), import_name("log_query")))
-extern int32_t chronolog_log_query(const uint8_t *t_ptr, uint32_t t_len, const uint8_t *q_ptr, uint32_t q_len, uint8_t *o_ptr, uint32_t o_cap);
-
-__attribute__((import_module("chronolog_proc"), import_name("sql_query")))
-extern int32_t chronolog_sql_query(const uint8_t *t_ptr, uint32_t t_len, const uint8_t *r_ptr, uint32_t r_len, uint8_t *o_ptr, uint32_t o_cap);
-
 __attribute__((import_module("chronolog_proc"), import_name("sql_exec")))
 extern int32_t chronolog_sql_exec(const uint8_t *t_ptr, uint32_t t_len, const uint8_t *r_ptr, uint32_t r_len);
 
 __attribute__((import_module("chronolog_proc"), import_name("sha256")))
 extern int32_t chronolog_sha256(const uint8_t *in_ptr, uint32_t in_len, uint8_t *out_hex64);
-
-__attribute__((import_module("chronolog_proc"), import_name("read_last_out")))
-extern int32_t chronolog_read_last_out(uint8_t *o_ptr, uint32_t o_cap);
 
 extern char **environ;
 
@@ -196,64 +188,60 @@ static JSValue js_sha256(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     return JS_NewStringLen(ctx, out, 64);
 }
 
-static JSValue unwrap_rpc_envelope(JSContext *ctx, JSValue raw_str) {
-    if (JS_IsException(raw_str)) return raw_str;
-    size_t len = 0;
-    const char *s = JS_ToCStringLen(ctx, &len, raw_str);
-    if (!s) {
-        JS_FreeValue(ctx, raw_str);
-        return JS_EXCEPTION;
+/* A query of the log through its device, the one way open to a command and to a job. Takes `request`;
+ * the answer is the value as JSON. */
+static JSValue ask_log(JSContext *ctx, const char *call, const char *topic, JSValue request) {
+    JSValue message = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, message, "call", JS_NewString(ctx, call));
+    JS_SetPropertyStr(ctx, message, "topic", JS_NewString(ctx, topic));
+    JS_SetPropertyStr(ctx, message, "request", request);
+    JSValue json = JS_JSONStringify(ctx, message, JS_UNDEFINED, JS_UNDEFINED);
+    JS_FreeValue(ctx, message);
+    size_t length = 0;
+    const char *text = JS_ToCStringLen(ctx, &length, json);
+    JS_FreeValue(ctx, json);
+    if (!text) return JS_EXCEPTION;
+    int fd = open("/dev/chronolog", O_RDWR);
+    size_t sent = 0;
+    while (fd >= 0 && sent < length) {
+        ssize_t n = write(fd, text + sent, length - sent);
+        if (n <= 0) break;
+        sent += (size_t)n;
     }
-    JSValue parsed = JS_ParseJSON(ctx, s, len, "<rpc>");
-    JS_FreeCString(ctx, s);
-    if (JS_IsException(parsed)) {
-        /* Not a JSON envelope — return raw string as-is */
-        JS_GetException(ctx);
-        return raw_str;
-    }
-    JSValue ok_val = JS_GetPropertyStr(ctx, parsed, "ok");
-    if (JS_IsBool(ok_val)) {
-        int is_ok = JS_ToBool(ctx, ok_val);
-        JS_FreeValue(ctx, ok_val);
-        JS_FreeValue(ctx, raw_str);
-        if (is_ok) {
-            JSValue val = JS_GetPropertyStr(ctx, parsed, "value");
-            JS_FreeValue(ctx, parsed);
-            JSValue out = JS_JSONStringify(ctx, val, JS_UNDEFINED, JS_UNDEFINED);
-            JS_FreeValue(ctx, val);
-            return out;
-        } else {
-            JSValue code_v = JS_GetPropertyStr(ctx, parsed, "code");
-            JSValue msg_v = JS_GetPropertyStr(ctx, parsed, "message");
-            const char *code_s = JS_IsString(code_v) ? JS_ToCString(ctx, code_v) : "rpc_error";
-            const char *msg_s = JS_IsString(msg_v) ? JS_ToCString(ctx, msg_v) : "";
-            JSValue err = JS_ThrowInternalError(ctx, "%s%s%s", code_s ? code_s : "rpc_error", (msg_s && msg_s[0]) ? ": " : "", msg_s ? msg_s : "");
-            if (JS_IsString(code_v)) JS_FreeCString(ctx, code_s);
-            if (JS_IsString(msg_v)) JS_FreeCString(ctx, msg_s);
-            JS_FreeValue(ctx, code_v);
-            JS_FreeValue(ctx, msg_v);
-            JS_FreeValue(ctx, parsed);
-            return err;
+    JS_FreeCString(ctx, text);
+    char *answer = NULL;
+    size_t got = 0, room = 0;
+    ssize_t n = -1;
+    while (fd >= 0 && sent == length) {
+        if (room - got < 4096) {
+            char *more = realloc(answer, room = 2 * room + 16384);
+            if (!more) break;
+            answer = more;
         }
+        if ((n = read(fd, answer + got, room - got - 1)) <= 0) break;
+        got += (size_t)n;
+        n = -1;
     }
-    JS_FreeValue(ctx, ok_val);
+    if (fd >= 0) close(fd);
+    if (n != 0) {
+        free(answer);
+        return JS_ThrowInternalError(ctx, "chronolog:unavailable");
+    }
+    answer[got] = 0;
+    JSValue parsed = JS_ParseJSON(ctx, answer, got, "<chronolog>");
+    free(answer);
+    if (JS_IsException(parsed)) return parsed;
+    JSValue error = JS_GetPropertyStr(ctx, parsed, "error"), value = JS_GetPropertyStr(ctx, parsed, "value"), out;
     JS_FreeValue(ctx, parsed);
-    return raw_str;
-}
-
-static JSValue read_host_result(JSContext *ctx, int32_t total, uint8_t *buf, uint32_t cap) {
-    if (total < 0) return JS_ThrowInternalError(ctx, "chronolog_proc error %d", total);
-    JSValue raw;
-    if ((uint32_t)total <= cap) {
-        raw = JS_NewStringLen(ctx, (const char *)buf, (size_t)total);
-    } else {
-        uint8_t *big = malloc((size_t)total);
-        if (!big) return JS_ThrowOutOfMemory(ctx);
-        chronolog_read_last_out(big, (uint32_t)total);
-        raw = JS_NewStringLen(ctx, (const char *)big, (size_t)total);
-        free(big);
+    if (JS_IsUndefined(error)) out = JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED);
+    else {
+        const char *code = JS_ToCString(ctx, error);
+        out = JS_ThrowInternalError(ctx, "%s", code ? code : "chronolog:unavailable");
+        JS_FreeCString(ctx, code);
     }
-    return unwrap_rpc_envelope(ctx, raw);
+    JS_FreeValue(ctx, error);
+    JS_FreeValue(ctx, value);
+    return out;
 }
 
 static JSValue js_chronolog_sql(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -263,21 +251,12 @@ static JSValue js_chronolog_sql(JSContext *ctx, JSValueConst this_val, int argc,
     if (!sql) return JS_EXCEPTION;
     const char *params = (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) ? JS_ToCString(ctx, argv[1]) : "[]";
     const char *topic = (argc >= 3 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) ? JS_ToCString(ctx, argv[2]) : "db";
-    /* Build JSON request: {"sql": ..., "params": ...} via JS JSON.stringify for safe escaping */
     JSValue obj = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, obj, "sql", JS_NewString(ctx, sql));
     JSValue parsed_params = JS_ParseJSON(ctx, params, strlen(params), "<params>");
     if (JS_IsException(parsed_params)) parsed_params = JS_NewArray(ctx);
     JS_SetPropertyStr(ctx, obj, "params", parsed_params);
-    JSValue json_val = JS_JSONStringify(ctx, obj, JS_UNDEFINED, JS_UNDEFINED);
-    JS_FreeValue(ctx, obj);
-    size_t req_len = 0;
-    const char *req_str = JS_ToCStringLen(ctx, &req_len, json_val);
-    uint8_t buf[16384];
-    int32_t n = chronolog_sql_query((const uint8_t *)topic, (uint32_t)strlen(topic), (const uint8_t *)req_str, (uint32_t)req_len, buf, sizeof(buf));
-    JSValue res = read_host_result(ctx, n, buf, sizeof(buf));
-    JS_FreeCString(ctx, req_str);
-    JS_FreeValue(ctx, json_val);
+    JSValue res = ask_log(ctx, "sql_query", topic, obj);
     JS_FreeCString(ctx, sql);
     if (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) JS_FreeCString(ctx, params);
     if (argc >= 3 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) JS_FreeCString(ctx, topic);
@@ -320,9 +299,8 @@ static JSValue js_chronolog_query(JSContext *ctx, JSValueConst this_val, int arg
     const char *topic = JS_ToCString(ctx, argv[0]);
     if (!topic) return JS_EXCEPTION;
     const char *q = (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) ? JS_ToCString(ctx, argv[1]) : "null";
-    uint8_t buf[16384];
-    int32_t n = chronolog_log_query((const uint8_t *)topic, (uint32_t)strlen(topic), (const uint8_t *)q, (uint32_t)strlen(q), buf, sizeof(buf));
-    JSValue res = read_host_result(ctx, n, buf, sizeof(buf));
+    JSValue request = JS_ParseJSON(ctx, q, strlen(q), "<query>");
+    JSValue res = JS_IsException(request) ? request : ask_log(ctx, "log_query", topic, request);
     JS_FreeCString(ctx, topic);
     if (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) JS_FreeCString(ctx, q);
     return res;
@@ -332,7 +310,7 @@ static JSValue js_process_exit(JSContext *ctx, JSValueConst this_val, int argc, 
     (void)this_val;
     int32_t code = 0;
     if (argc >= 1) JS_ToInt32(ctx, &code, argv[0]);
-    exit(code);
+    exit(code & 255);
     return JS_UNDEFINED;
 }
 
@@ -366,6 +344,120 @@ static uint8_t *bytes_of(JSContext *ctx, JSValueConst val, size_t *len) {
 
 #include "wasm.h"
 
+/* How much stack JavaScript may use. JOB_STACK says that this is the job program, which stops where it waits
+ * and goes on later: its calls lie on the engine's own stack, and nest as deep as Chronolog lets them
+ * (scripts/stack-by-depth.mjs). */
+#ifdef JOB_STACK
+#define STACK_LIMIT JOB_STACK
+#else
+#define STACK_LIMIT (3584 * 1024)
+#endif
+
+/* Signals, one bit for each number: those that came, and those the program takes itself (`watch`). */
+static volatile uint32_t signals_come;
+static uint32_t signals_taken;
+enum { INTERRUPT = 1 << 2 };
+#ifdef JOB_STACK
+/* Chronolog calls this for each signal, where the program waits or its time slice ends. */
+__attribute__((export_name("raise"))) int raise_signal(int number) {
+    /* CHLD, CONT, the stops, URG and WINCH end no program */
+    const uint32_t harmless = 1u << 17 | 1u << 18 | 1u << 19 | 1u << 20 | 1u << 21 | 1u << 22 | 1u << 23 | 1u << 28;
+    uint32_t bit = 1u << (number & 31);
+    if ((signals_taken | harmless) & bit) signals_come |= bit;
+    else _exit(128 + number);
+    return 0;
+}
+#endif
+
+/* signals() -> those that came since it was last asked. watch(those the program takes, whether it is a prompt) */
+static JSValue js_signals(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    uint32_t came = signals_come;
+    signals_come = 0;
+    return JS_NewUint32(ctx, came);
+}
+/* At a prompt Ctrl-C ends the JavaScript that runs. */
+static int stops_script(JSContext *ctx, void *opaque) {
+    (void)ctx; (void)opaque;
+    if (!(signals_come & INTERRUPT)) return 0;
+    signals_come &= ~(uint32_t)INTERRUPT;
+    return 1;
+}
+static JSValue js_watch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    JS_ToUint32(ctx, &signals_taken, argv[0]);
+    if (JS_ToBool(ctx, argv[1])) JS_SetInterruptHandler(JS_GetRuntime(ctx), stops_script, NULL);
+    return JS_UNDEFINED;
+}
+
+static double clock_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+/* ready(ms): whether input is there within that time, or -errno. A job's wait goes on after each stop
+ * (EAGAIN), so the time that is left is counted here. */
+static JSValue js_ready(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    double ms = 0;
+    JS_ToFloat64(ctx, &ms, argv[0]);
+    for (double end = clock_ms() + ms;; ms = end - clock_ms()) {
+        struct pollfd in = { .fd = STDIN_FILENO, .events = POLLIN };
+        int n = poll(&in, 1, ms <= 0 ? 0 : ms > 2147483646 ? 2147483647 : (int)ms + (ms > (int)ms));
+        if (signals_come) return JS_NewInt32(ctx, -EINTR);
+        if (n >= 0 || errno != EAGAIN) return JS_NewInt32(ctx, n < 0 ? -errno : n);
+        if (end <= clock_ms()) return JS_NewInt32(ctx, 0);
+    }
+}
+
+/* A run that a person started in a terminal without giving it any input: what it wants of its input, only a
+ * job can hear from them (src/os-topic.mjs, NEEDS_TERMINAL). Not for its children, so not in the environment. */
+static int terminal_waits;
+static void asks_input(int32_t fd) {
+    if (fd == 0 && terminal_waits) _exit(65536);
+}
+
+static JSValue js_isatty(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    int32_t fd = 0;
+    JS_ToInt32(ctx, &fd, argv[0]);
+    asks_input(fd);
+    return JS_NewBool(ctx, isatty(fd));
+}
+
+/* The terminal's mode and size (chronolog-tty/v1, with Linux's flags). */
+struct terminal { uint32_t iflag, oflag, cflag, lflag; uint8_t cc[32]; uint16_t cols, rows; };
+__attribute__((import_module("wasi_ext"), import_name("tty_get"))) extern int32_t ext_tty_get(int32_t fd, struct terminal *out);
+__attribute__((import_module("wasi_ext"), import_name("tty_set"))) extern int32_t ext_tty_set(int32_t fd, int32_t when, const struct terminal *mode);
+
+/* tty(raw) -> [columns, rows] of the terminal, or undefined without one. With an argument its input comes
+ * key by key (true) or line by line (false) from here on. */
+static JSValue js_tty(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    static uint32_t lines_iflag, lines_lflag;
+    static bool raw;
+    struct terminal t;
+    if (ext_tty_get(STDIN_FILENO, &t) && ext_tty_get(STDOUT_FILENO, &t)) return JS_UNDEFINED;
+    if (argc > 0 && !JS_IsUndefined(argv[0]) && raw != JS_ToBool(ctx, argv[0])) {
+        raw = !raw;
+        if (raw) {
+            lines_iflag = t.iflag;
+            lines_lflag = t.lflag;
+            t.iflag &= ~(uint32_t)(0x2 | 0x10 | 0x20 | 0x100 | 0x400);   /* BRKINT INPCK ISTRIP ICRNL IXON */
+            t.lflag &= ~(uint32_t)(0x1 | 0x2 | 0x8 | 0x8000);            /* ISIG ICANON ECHO IEXTEN */
+        } else {
+            t.iflag = lines_iflag;
+            t.lflag = lines_lflag;
+        }
+        ext_tty_set(STDIN_FILENO, 0, &t);
+    }
+    JSValue size = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, size, 0, JS_NewInt32(ctx, t.cols));
+    JS_SetPropertyUint32(ctx, size, 1, JS_NewInt32(ctx, t.rows));
+    return size;
+}
+
 /* read(fd | path) -> ArrayBuffer | -errno */
 static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
@@ -380,6 +472,7 @@ static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
         if (fd < 0) return JS_NewInt32(ctx, -errno);
         own = 1;
     }
+    asks_input(fd);
     if (argc > 1) JS_ToInt32(ctx, &limit, argv[1]);
     size_t cap = limit > 0 ? (size_t)limit : 65536, len = 0;
     uint8_t *data = js_malloc(ctx, cap);
@@ -393,6 +486,7 @@ static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
             cap *= 2;
         }
         ssize_t n = read(fd, data + len, cap - len);
+        if (n < 0 && limit > 0 && signals_come) { failed = EINTR; break; }
         if (n < 0) { if (errno == EINTR || errno == EAGAIN) continue; failed = errno; break; }
         if (n == 0) break;
         len += (size_t)n;
@@ -640,17 +734,19 @@ static JSValue js_spawn(JSContext *ctx, JSValueConst this_val, int argc, JSValue
     return out;
 }
 
+/* sleep(ms) -> whether a signal ended it */
 static JSValue js_sleep(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
     (void)argc;
     double ms = 0;
     JS_ToFloat64(ctx, &ms, argv[0]);
-    if (ms > 0) {
+    if (ms > 0) fflush(stdout);
+    /* In a one-shot run the time passes at once. A job's wait may stop before it is over: it goes on. */
+    for (double end = clock_ms() + ms; ms > 0 && !signals_come; ms = end - clock_ms()) {
         struct timespec t = { (time_t)(ms / 1000), (long)((ms - (double)(time_t)(ms / 1000) * 1000) * 1e6) };
-        fflush(stdout);
-        nanosleep(&t, NULL);
+        if (!nanosleep(&t, NULL)) break;
     }
-    return JS_UNDEFINED;
+    return JS_NewBool(ctx, signals_come != 0);
 }
 
 static JSValue js_utf8_encode(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -705,6 +801,28 @@ static JSValue js_compile(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue out = src && name ? JS_Eval(ctx, src, len, name, JS_EVAL_TYPE_GLOBAL) : JS_EXCEPTION;
     if (src) JS_FreeCString(ctx, src);
     if (name) JS_FreeCString(ctx, name);
+    return out;
+}
+
+/* evaluate(source, filename, waits, checks) -> { value } or { error }, whatever the error is. With `waits`
+ * the source may use await, and the value is a promise of { value }; with `checks` it is only compiled. */
+static JSValue js_evaluate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc;
+    size_t len = 0;
+    const char *src = JS_ToCStringLen(ctx, &len, argv[0]), *name = JS_ToCString(ctx, argv[1]);
+    int flags = JS_EVAL_TYPE_GLOBAL | (JS_ToBool(ctx, argv[2]) ? JS_EVAL_FLAG_ASYNC : 0) | (JS_ToBool(ctx, argv[3]) ? JS_EVAL_FLAG_COMPILE_ONLY : 0);
+    JSValue value = src && name ? JS_Eval(ctx, src, len, name, flags) : JS_EXCEPTION;
+    if (src) JS_FreeCString(ctx, src);
+    if (name) JS_FreeCString(ctx, name);
+    JSValue out = JS_NewObject(ctx);
+    if (JS_IsException(value)) {
+        JSValue error = JS_GetException(ctx);
+        // One that Ctrl-C ended is an error like others from here on
+        JS_Throw(ctx, error);
+        JS_ResetUncatchableError(ctx);
+        JS_SetPropertyStr(ctx, out, "error", JS_GetException(ctx));
+    } else if (flags & JS_EVAL_FLAG_COMPILE_ONLY) JS_FreeValue(ctx, value);
+    else JS_SetPropertyStr(ctx, out, "value", value);
     return out;
 }
 
@@ -1066,7 +1184,7 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
         {"read", js_read, 2}, {"write", js_write, 3}, {"stat", js_stat, 2}, {"op", js_op, 3}, {"readdir", js_readdir, 1},
         {"spawn", js_spawn, 5}, {"sleep", js_sleep, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
         {"sha256", js_sha256_bytes, 1}, {"promise", js_promise_state, 1}, {"lib", js_lib, 1},
-        {"compile", js_compile, 2}, {"isModule", js_is_module, 1}, {"requireEsm", js_require_esm, 1}, {"runModule", js_run_module, 2}, {"exit", js_process_exit, 1},
+        {"compile", js_compile, 2}, {"evaluate", js_evaluate, 4}, {"signals", js_signals, 0}, {"watch", js_watch, 2}, {"ready", js_ready, 1}, {"isatty", js_isatty, 1}, {"tty", js_tty, 1}, {"isModule", js_is_module, 1}, {"requireEsm", js_require_esm, 1}, {"runModule", js_run_module, 2}, {"exit", js_process_exit, 1},
         {"checkScript", js_check_script, 2}, {"wasm", js_wasm, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},
         {"context", js_async_context, 0}, {"realm", js_realm, 0}, {"evalIn", js_eval_in, 3},
         {"flateOpen", js_flate_open, 6}, {"flateRun", js_flate_run, 3}, {"flateReset", js_flate_reset, 1}, {"flateClose", js_flate_close, 1}, {"crc32", js_crc32, 2},
@@ -1132,62 +1250,6 @@ static void event_loop(JSRuntime *rt, JSContext *ctx, bool module) {
     }
 }
 
-static ssize_t read_key(char *c) {
-    ssize_t n;
-    do {
-        n = read(STDIN_FILENO, c, 1);
-    } while (n < 0 && (errno == EAGAIN || errno == EINTR));
-    return n;
-}
-
-static int repl(JSRuntime *rt, JSContext *ctx) {
-    char *line = NULL;
-    size_t capacity = 0;
-    for (;;) {
-        fputs("js> ", stdout);
-        fflush(stdout);
-        size_t length = 0;
-        char c;
-        ssize_t n;
-        while ((n = read_key(&c)) == 1 && c != '\n') {
-            if (length + 1 >= capacity) {
-                size_t next = capacity ? capacity * 2 : 256;
-                char *grown = realloc(line, next);
-                if (!grown) { free(line); return 1; }
-                line = grown;
-                capacity = next;
-            }
-            line[length++] = c;
-        }
-        if (n < 0) { perror("js: stdin"); free(line); return 1; }
-        if (!length && n == 0) break;
-        if (!length) continue;
-        if (line[length - 1] == '\r') --length;
-        line[length] = 0;
-        if (!strcmp(line, ".exit")) break;
-        JSValue value = JS_Eval(ctx, line, length, "<repl>", JS_EVAL_TYPE_GLOBAL);
-        if (JS_IsException(value)) {
-            dump_error(ctx);
-        } else if (!JS_IsUndefined(value)) {
-            const char *display = JS_ToCString(ctx, value);
-            if (display) {
-                puts(display);
-                JS_FreeCString(ctx, display);
-            } else {
-                dump_error(ctx);
-            }
-        }
-        JS_FreeValue(ctx, value);
-        JSContext *job_ctx = NULL;
-        int job;
-        while ((job = JS_ExecutePendingJob(rt, &job_ctx)) > 0) {}
-        if (job < 0) dump_error(job_ctx);
-        if (n == 0) break;
-    }
-    free(line);
-    return 0;
-}
-
 /* Deterministic 16-byte-header allocator for WASI so js_malloc_usable_size never drifts
  * with dlmalloc chunk coalescing (preventing js_free_rt malloc_size underflow aborts). */
 static size_t heap_used;
@@ -1234,29 +1296,26 @@ static const JSMallocFunctions WASI_MF = {
 };
 
 int main(int argc, char **argv) {
-    bool interactive = argc >= 2 && !strcmp(argv[1], "-i");
+    terminal_waits = getenv("CHRONOLOG_TERMINAL") != NULL;
+    unsetenv("CHRONOLOG_TERMINAL");
     JSRuntime *rt = JS_NewRuntime2(&WASI_MF, NULL);
-    JS_SetMaxStackSize(rt, 3584 * 1024);
+    JS_SetMaxStackSize(rt, STACK_LIMIT);
     JSContext *ctx = JS_NewContext(rt);
-    install_globals(ctx, interactive ? argc - 2 : 0, interactive ? argv + 2 : NULL);
+    install_globals(ctx, 0, NULL);
     JS_SetModuleLoaderFunc(rt, resolve_module, load_module, NULL);
     JS_SetHostPromiseRejectionTracker(rt, rejected, NULL);
     int exit_code = 0;
-    if (interactive) {
-        exit_code = repl(rt, ctx);
-    } else {
-        JSValue args = JS_NewArray(ctx);
-        for (int i = 1; i < argc; i++) JS_SetPropertyUint32(ctx, args, (uint32_t)i - 1, JS_NewString(ctx, argv[i]));
-        JSValue module = call_runtime(ctx, "main", 1, &args);
-        JS_FreeValue(ctx, args);
-        if (JS_IsException(module)) uncaught(ctx);
-        event_loop(rt, ctx, JS_ToBool(ctx, module) > 0);
-        JS_FreeValue(ctx, module);
-        JSValue code = call_runtime(ctx, "finish", 0, NULL);
-        if (JS_IsException(code)) uncaught(ctx);
-        else JS_ToInt32(ctx, &exit_code, code);
-        JS_FreeValue(ctx, code);
-    }
+    JSValue args = JS_NewArray(ctx);
+    for (int i = 1; i < argc; i++) JS_SetPropertyUint32(ctx, args, (uint32_t)i - 1, JS_NewString(ctx, argv[i]));
+    JSValue module = call_runtime(ctx, "main", 1, &args);
+    JS_FreeValue(ctx, args);
+    if (JS_IsException(module)) uncaught(ctx);
+    event_loop(rt, ctx, JS_ToBool(ctx, module) > 0);
+    JS_FreeValue(ctx, module);
+    JSValue code = call_runtime(ctx, "finish", 0, NULL);
+    if (JS_IsException(code)) uncaught(ctx);
+    else JS_ToInt32(ctx, &exit_code, code);
+    JS_FreeValue(ctx, code);
     fflush(stdout);
     /* The process ends here: what the program still holds is not worth walking to free. */
     return exit_code;

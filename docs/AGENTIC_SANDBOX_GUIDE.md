@@ -651,7 +651,8 @@ node scripts/build-sqlite-wasi.mjs --check
 node scripts/build-tree-sitter.mjs --check
 ```
 
-Omit `--check` to update the corresponding artifacts. The Rust script always
+Omit `--check` to update the corresponding artifacts. After a change to `node` or `chronolog-tools`,
+`node scripts/build-tools-job.mjs` builds their job programs for the terminal again. The Rust script always
 runs Cargo. Repeat builds skip Binaryen for a command when its raw Wasm,
 installed artifact, optimizer, Node runtime and build script match the previous
 build. Each record lives beside Cargo’s output as `*.wasm.binaryen.sha256`.

@@ -282,7 +282,8 @@ const closeSync = fd => { if (!open.delete(fd) && fd > 2) throw failure(8, 'clos
 function readSync(fd, buffer, offset = 0, length = buffer.byteLength - offset, position = null) {
   if (typeof offset === 'object' && offset !== null) ({ offset = 0, length = buffer.byteLength - offset, position = null } = offset)
   if (fd === 0) {
-    const bytes = native.read(0, length)
+    let bytes
+    while ((bytes = native.read(0, length)) === -27) internal.signalled()
     buffer.set(new Uint8Array(bytes), offset)
     return bytes.byteLength
   }
