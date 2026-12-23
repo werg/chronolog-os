@@ -13,6 +13,7 @@ import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
 import { createOs, execOnOs, openSandbox, readRunOutput, runOnOs, stoppedCommands, takeBackCommand, whenFolded } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
+import { withTime } from '../packages/wasm-os/src/stopped.mjs'
 import { loadZkVerifier } from '../packages/wasm-os/src/zk.mjs'
 import { promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
@@ -78,6 +79,10 @@ test('a page stopped at a command answers what follows, and taking that command 
   assert.deepEqual([at.author?.name, at.author?.you], ['Ann', true])
   assert.ok(Math.abs(Date.now() - present(at.atMs)) < 120_000)
   assert.match(at.title, /check > \/mnt\/checked.*you sent on \d{4}-/u)
+  // A person may read it by their own clock
+  const told = withTime(at, () => 'today at 5:41')
+  assert.match(told.title, /which you sent today at 5:41: this device/u)
+  assert.match(told.takeBack.confirm, /which you sent today at 5:41\?/u)
   assert.doesNotMatch(at.title + at.next, /by itself/u)
   assert.deepEqual([at.takeBack.allowed, at.takeBack.by.map(person => person.name)], [true, ['Ann']])
   // The error reads as the page does, wherever it is shown

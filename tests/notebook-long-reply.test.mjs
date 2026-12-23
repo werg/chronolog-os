@@ -12,7 +12,8 @@ import {
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { kernelRunOf, replyText } from '../packages/wasm-os/src/kernel-runs.mjs'
-import { createKernelSession, kernelReply, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { createKernelSession, kernelReply, kernelRunReply, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { stepOutputReader } from '../packages/wasm-os/src/run-output.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -105,6 +106,7 @@ test('plots of 100 KB and 200 KB show, for who ran the cell and for another memb
     const seen = present(await procTreeKernelTransport(other).get(named.pid))
     assert.equal(plot(kernelReply(seen, 'r' + i)), 'A'.repeat(size))
     assert.equal(seen.stdoutDeltaRef, undefined)
+    assert.equal(await kernelRunReply(entry, stepOutputReader(other)), createHash('sha256').update(replyText(present(run.reply).outputs)).digest('hex'))
     // Without the blob the person is told that the cell ran, and not to restart the kernel.
     assert.throws(() => kernelReply(record, 'r' + i), { code: 'kernel:long_reply' })
   }

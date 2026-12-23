@@ -206,14 +206,14 @@
  * @property {ProcStep[]} stepHistory
  * @property {PendingContinuation | null} pendingContinuation what the next step must name (its fence)
  * @property {ProcInboxItem[]} inbox
- * @property {string} stdout
- * @property {string} stdoutDelta what the write `deltaOp` added
+ * @property {string} stdout all it printed, or the end of it: then `stdoutBytes` is the whole length (run-output.mjs `followOutput`)
+ * @property {number} [stdoutBytes]
+ * @property {string} stdoutDelta what the write `deltaOp` added, or the end of it: then `stdoutDeltaBytes` is the whole length
+ * @property {number} [stdoutDeltaBytes]
+ * @property {CasRef} [stdoutDeltaRef] and this the bytes, of its last step that was cut (`readStepOutput`)
  * @property {string} [deltaOp]
  * @property {string} stderr
- * @property {number} [stdoutBytes] these, only where a text was too long for a step's output and is just the end of it: the whole length
  * @property {number} [stderrBytes]
- * @property {number} [stdoutDeltaBytes]
- * @property {CasRef} [stdoutDeltaRef] with `stdoutDeltaBytes`: the blob of what the step printed (at most its last 4 MiB)
  * @property {ProcFrame | null} frame
  * @property {unknown} resultValue
  * @property {number | null} exitCode

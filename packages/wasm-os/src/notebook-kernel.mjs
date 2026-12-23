@@ -11,6 +11,9 @@
 import { submitAuthorTime } from './author-time.mjs'
 import { observeOperation, queryOptionalTopic, refusalReason, writeAndWatch } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+import { stepOutputReader } from './run-output.mjs'
+import { replyText } from './kernel-runs.mjs'
+import { sha256Hex } from './notebook-outputs.mjs'
 import {
   deterministicForkSeed,
   isCleanTemplateProcess,
@@ -153,13 +156,17 @@ export function parseKernelFrames(/** @type {unknown} */ text) {
 }
 
 /**
- * What a write printed, from `end`, which its record holds, and `text`, all that its last long step
- * printed: what an earlier step printed before it stays, and what a later one printed after it.
+ * The digest of the outputs a recorded run answered with (the process tree's `kernelRuns`), to
+ * compare a cell's outputs with. The record holds it, or for a long reply names the blob, which
+ * `read` (a `stepOutputReader`) reads. Null: no reply yet (`run` has neither), or the blob is not at hand.
+ * @param {Pick<import('./kernel-runs.mjs').KernelRun, 'id' | 'reply' | 'replyRef'>} run
+ * @param {ReturnType<typeof stepOutputReader>} read
  */
-function joinCut(/** @type {string} */ end, /** @type {string} */ text) {
-  let same = 0
-  while (same < end.length && same < text.length && end[end.length - 1 - same] === text[text.length - 1 - same]) same++
-  return same > 0 ? end.slice(0, end.length - same) + text : text + '\n' + end
+export async function kernelRunReply(run, read) {
+  if (run.reply !== undefined || run.replyRef === undefined) return run.reply ?? null
+  const printed = await read({ stdoutDelta: '', stdoutDeltaRef: /** @type {import('./shapes.mjs').CasRef} a blob's */ (run.replyRef) })
+  const frame = parseKernelFrames(printed?.stdoutDelta).findLast(item => item.type === 'execute_reply' && item.id === run.id)
+  return frame ? sha256Hex(new TextEncoder().encode(replyText(frame.outputs))) : null
 }
 
 /** The kernel state a run names and a document records. */
@@ -205,7 +212,9 @@ const YIELDED_PENDING = Object.freeze({ pending: 'yielded' })
 /** Whether the kernel finished starting: it printed its ready frame and waits for a cell. */
 export function kernelReady(/** @type {KernelProc | null | undefined} */ proc) {
   if (!proc || !waitingForInput(proc)) return null
-  const ready = parseKernelFrames(proc.stdout ?? proc.stdoutDelta).find(frame => frame.type === 'ready')
+  const ready = parseKernelFrames(proc.stdout ?? proc.stdoutDelta).find(frame => frame.type === 'ready') ??
+    // The first line it printed, and gone once only the end of its output is kept
+    (proc.stdoutBytes === undefined ? undefined : { implementation: undefined, python: undefined })
   return ready ? { implementation: String(ready.implementation ?? 'python'), python: String(ready.python ?? '') } : null
 }
 
@@ -1025,30 +1034,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
  * @returns {KernelTransport}
  */
 export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
-  /** @type {{ ref: string, text: string } | null} */
-  let printed = null
-  /**
-   * `proc` with all its last write printed, where its record holds only the end (`stdoutDeltaRef`),
-   * and then without that reference. The same `proc` where the blob is not at hand.
-   * @param {KernelProc | null | undefined} proc @param {{ localOnly?: boolean }} [options]
-   */
-  async function whole(proc, { localOnly = false } = {}) {
-    const ref = proc?.stdoutDeltaRef
-    if (!proc || typeof ref !== 'string' || !app.content) return proc
-    if (printed?.ref !== ref) {
-      const hash = ref.slice('cas:sha256-'.length)
-      const target = app.content.visibilityFor?.(domain) === 'private' ? /** @type {string} the types leave this form out */ (/** @type {unknown} */ ({ visibility: 'private', hash })) : hash
-      // Unreachable is as good as absent here: the process is still read, and `kernelReply` says what is missing.
-      const bytes = await app.content.get(target, { maxBytes: 4 * 1024 * 1024, ...(localOnly && { localOnly }) })
-        .catch((/** @type {unknown} */ error) => console.warn('Reading what the kernel printed', error))
-      if (!bytes) return proc
-      printed = { ref, text: new TextDecoder().decode(bytes) }
-    }
-    const { stdoutDeltaRef: _ref, stdoutDeltaBytes: _bytes, ...rest } = proc
-    const stdoutDelta = joinCut(proc.stdoutDelta ?? '', printed.text)
-    // Of a stdout cut to less than this, this is more.
-    return { ...rest, stdoutDelta, ...(proc.stdoutBytes !== undefined && (proc.stdout ?? '').length < stdoutDelta.length && { stdout: stdoutDelta }) }
-  }
+  const whole = stepOutputReader(app, { domain })
   const query = async (/** @type {string} */ pid) => whole(/** @type {KernelProc | null | undefined} */ (await app.query(topic, { query: 'get', arguments: { pid } })))
   /** The processes `updates` address or make. @param {KernelUpdate[]} updates */
   const touched = updates => /** @type {Set<string>} */ (new Set(updates.filter(update => update.topic === topic)

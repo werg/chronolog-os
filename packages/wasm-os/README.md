@@ -39,6 +39,8 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
 - A step whose output is too long keeps the end of it, with Chronolog 0.3.6: the process's record
   then has `stdoutBytes`, `stderrBytes`, `stdoutDeltaBytes` and `stdoutDeltaRef`. A notebook reads a
   long reply (a plot) from that blob, and the run ledger names it (`replyRef`) in place of a digest.
+  Follow such a process with `followOutput`, and read a long step with `stepOutputReader`
+  (`@chronolog/wasm-os/run-output`).
 - `upgradeOs` also binds the process tree to this package's program. Running processes keep their
   state and go on under it with their next step. Until then an old tree shows the end of a long
   output only, and a notebook cell with a long reply answers `kernel:no_reply`.
