@@ -10,11 +10,21 @@ const OPERATORS: [&str; 41] = [
 ];
 /// The binary operators by precedence, the loosest first. `&&` and `||` are apart: they skip.
 const BINARY: [&[&str]; 8] = [&["|"], &["^"], &["&"], &["==", "!="], &["<=", ">=", "<", ">"], &["<<", ">>"], &["+", "-"], &["*", "/", "%"]];
+/// What ends the message for an assignment to a read-only variable, which does not end the shell.
+pub(super) const READONLY: &str = "readonly variable";
 /// How often a variable may name another before it counts as a loop.
 const MAX_DEPTH: usize = 32;
 
+/// What a variable's `[...]` picks.
+enum Sub {
+    Whole,
+    Index(usize),
+    Key(String),
+}
+
 struct Parser<'a> {
     shell: &'a mut Shell,
+    expr: &'a str,
     tokens: Vec<&'a str>,
     at: usize,
     /// In a branch that is not taken: nothing is assigned and nothing divides.
@@ -30,9 +40,9 @@ impl Shell {
 
 fn calculate(shell: &mut Shell, expr: &str, depth: usize) -> Number {
     if depth > MAX_DEPTH { return Err("expression recursion level exceeded".into()); }
-    let tokens = tokens(expr)?;
+    let tokens = tokens(expr);
     if tokens.is_empty() { return Ok(0); }
-    let mut parser = Parser { shell, tokens, at: 0, skip: false, depth };
+    let mut parser = Parser { shell, expr, tokens, at: 0, skip: false, depth };
     let value = parser.comma()?;
     match parser.peek() {
         Some(token) => Err(format!("syntax error near {token}")),
@@ -40,18 +50,19 @@ fn calculate(shell: &mut Shell, expr: &str, depth: usize) -> Number {
     }
 }
 
-fn tokens(expr: &str) -> Result<Vec<&str>, String> {
+fn tokens(expr: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = expr.trim_start();
     while !rest.is_empty() {
         let word = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#')).count();
         let len = if word > 0 { word } else {
-            OPERATORS.iter().find(|op| rest.starts_with(**op)).ok_or_else(|| format!("syntax error near {rest}"))?.len()
+            // Another character is a key's, or a syntax error where it stands
+            OPERATORS.iter().find(|op| rest.starts_with(**op)).map_or_else(|| rest.chars().next().map_or(1, char::len_utf8), |op| op.len())
         };
         out.push(&rest[..len]);
         rest = rest[len..].trim_start();
     }
-    Ok(out)
+    out
 }
 
 fn number(token: &str) -> Number {
@@ -134,7 +145,7 @@ impl<'a> Parser<'a> {
                         apply(op, old, value)?
                     }
                 };
-                self.set(&name, value);
+                self.set(&name, value)?;
                 return Ok(value);
             }
         }
@@ -194,7 +205,7 @@ impl<'a> Parser<'a> {
                 let start = self.at;
                 if let Some(name) = self.variable()? {
                     let value = self.get(&name)?.wrapping_add(if op == "++" { 1 } else { -1 });
-                    self.set(&name, value);
+                    self.set(&name, value)?;
                     return Ok(value);
                 }
                 // `--1` is two signs
@@ -218,7 +229,7 @@ impl<'a> Parser<'a> {
         if let Some(name) = self.variable()? {
             let value = self.get(&name)?;
             for (op, by) in [("++", 1), ("--", -1)] {
-                if self.eat(op) { self.set(&name, value.wrapping_add(by)); }
+                if self.eat(op) { self.set(&name, value.wrapping_add(by))?; }
             }
             return Ok(value);
         }
@@ -229,20 +240,37 @@ impl<'a> Parser<'a> {
     }
 
     /// A variable's name, or `name[index]`.
-    fn variable(&mut self) -> Result<Option<(&'a str, Option<usize>)>, String> {
+    fn variable(&mut self) -> Result<Option<(&'a str, Sub)>, String> {
         let Some(name) = self.peek().filter(|t| super::builtins::identifier(t)) else { return Ok(None) };
         self.at += 1;
-        if !self.eat("[") { return Ok(Some((name, None))); }
+        if !self.eat("[") { return Ok(Some((name, Sub::Whole))); }
+        if self.shell.assocs.contains_key(name) {
+            // The key is the text up to the `]`, as it stands
+            let offset = |token: &str| token.as_ptr() as usize - self.expr.as_ptr() as usize;
+            let start = offset(self.tokens[self.at - 1]) + 1;
+            let mut depth = 0;
+            while let Some(token) = self.peek() {
+                self.at += 1;
+                match token {
+                    "[" => depth += 1,
+                    "]" if depth == 0 => return Ok(Some((name, Sub::Key(self.expr[start..offset(token)].to_string())))),
+                    "]" => depth -= 1,
+                    _ => {}
+                }
+            }
+            return Err("syntax error: expected ]".into());
+        }
         let index = self.comma()?;
         self.expect("]")?;
-        Ok(Some((name, Some(usize::try_from(index).map_err(|_| format!("{name}: bad array subscript"))?))))
+        Ok(Some((name, Sub::Index(usize::try_from(index).map_err(|_| format!("{name}: bad array subscript"))?))))
     }
 
-    fn get(&mut self, (name, index): &(&str, Option<usize>)) -> Number {
+    fn get(&mut self, (name, sub): &(&str, Sub)) -> Number {
         if self.skip { return Ok(0); }
-        let text = match index {
-            Some(i) => self.shell.arrays.get(*name).and_then(|a| a.get(i)).cloned().unwrap_or_default(),
-            None => self.shell.value_of(name).into_owned(),
+        let text = match sub {
+            Sub::Index(i) => self.shell.arrays.get(*name).and_then(|a| a.get(i)).cloned().unwrap_or_default(),
+            Sub::Key(key) => self.shell.assocs.get(*name).and_then(|a| a.get(key)).cloned().unwrap_or_default(),
+            Sub::Whole => self.shell.value_of(name).into_owned(),
         };
         let text = text.trim();
         if text.is_empty() { return Ok(0); }
@@ -252,11 +280,21 @@ impl<'a> Parser<'a> {
         calculate(self.shell, text, self.depth + 1)
     }
 
-    fn set(&mut self, (name, index): &(&str, Option<usize>), value: i64) {
-        if self.skip { return; }
-        match index {
-            Some(i) => { std::rc::Rc::make_mut(&mut self.shell.arrays).entry(name.to_string()).or_default().insert(*i, value.to_string()); }
-            None => self.shell.assign(name, value.to_string()),
-        }
+    fn set(&mut self, (name, sub): &(&str, Sub), value: i64) -> Result<(), String> {
+        if self.skip { return Ok(()); }
+        let value = value.to_string();
+        let kept = match sub {
+            _ if self.shell.is_readonly(name) => false,
+            Sub::Index(i) => {
+                std::rc::Rc::make_mut(&mut self.shell.arrays).entry(name.to_string()).or_default().insert(*i, value);
+                true
+            }
+            Sub::Key(key) => {
+                std::rc::Rc::make_mut(&mut self.shell.assocs).entry(name.to_string()).or_default().insert(key.clone(), value);
+                true
+            }
+            Sub::Whole => self.shell.assign(name, value),
+        };
+        if kept { Ok(()) } else { Err(format!("{name}: {READONLY}")) }
     }
 }

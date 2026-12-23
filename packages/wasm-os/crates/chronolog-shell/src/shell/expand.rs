@@ -6,7 +6,6 @@ use crate::coreutils;
 use std::borrow::Cow;
 use std::fs;
 use std::io::Write;
-use std::rc::Rc;
 
 const DEFAULT_IFS: &str = " \t\n";
 
@@ -315,6 +314,10 @@ impl Shell {
         if self.exit_requested.is_some() { return None; }
         match self.calculate(&fields.now.text) {
             Ok(value) => Some(value),
+            Err(e) if e.ends_with(super::arith::READONLY) => {
+                let _ = writeln!(stderr, "sh: {e}");
+                None
+            }
             Err(e) => {
                 self.fail(1, &format!("{}: {e}", expr.trim()), stderr);
                 None
@@ -329,7 +332,7 @@ impl Shell {
 
     /// A parameter that must be set is not.
     fn unset_parameter(&mut self, message: &str, stderr: &mut Vec<u8>) {
-        self.fail(if self.command_string { 127 } else { 1 }, message, stderr);
+        self.fail(if self.command_string && !self.errexit { 127 } else { 1 }, message, stderr);
     }
 
     /// The first character of IFS joins `$*`.
@@ -342,11 +345,16 @@ impl Shell {
         let one = |s: String| Value::One(Some(s));
         if let Some(subscript) = subscript {
             if matches!(subscript, "@" | "*") {
-                let items = match self.arrays.get(name) {
-                    Some(array) => array.values().cloned().collect(),
-                    None => self.env.get(name).cloned().into_iter().collect(),
+                let items = match (self.arrays.get(name), self.assocs.get(name)) {
+                    (Some(array), _) => array.values().cloned().collect(),
+                    (_, Some(assoc)) => assoc.values().cloned().collect(),
+                    _ => self.env.get(name).cloned().into_iter().collect(),
                 };
                 return Value::List { items, star: subscript == "*" };
+            }
+            if self.assocs.contains_key(name) {
+                let key = self.expand_single(subscript, stdin, stderr);
+                return Value::One(self.assocs.get(name).and_then(|a| a.get(&key)).cloned());
             }
             let index = self.arithmetic(subscript, stdin, stderr).unwrap_or(0);
             let array = self.arrays.get(name);
@@ -369,7 +377,10 @@ impl Shell {
             "PWD" => one(self.cwd.clone()),
             _ if name.starts_with(|c: char| c.is_ascii_digit()) =>
                 Value::One(name.parse::<usize>().ok().and_then(|i| self.pos_args.get(i.wrapping_sub(1))).cloned()),
-            _ => Value::One(self.env.get(name).or_else(|| self.arrays.get(name)?.get(&0)).cloned()),
+            _ => Value::One(self.env.get(name)
+                .or_else(|| self.arrays.get(name)?.get(&0))
+                .or_else(|| self.assocs.get(name)?.get("0"))
+                .cloned()),
         }
     }
 
@@ -391,12 +402,15 @@ impl Shell {
         let (name, mut op) = body.split_at(name_len);
         let mut subscript = None;
         if op.starts_with('[') && super::builtins::identifier(name) {
-            let Some(close) = op.find(']') else { return self.fail(1, &format!("${{{expr}}}: bad substitution"), stderr) };
+            let Some(close) = close_bracket(op) else { return self.fail(1, &format!("${{{expr}}}: bad substitution"), stderr) };
             subscript = Some(&op[1..close]);
             op = &op[close + 1..];
         }
         let value = if keys.is_some() && matches!(subscript, Some("@" | "*")) {
-            let items = self.arrays.get(name).map(|a| a.keys().map(usize::to_string).collect()).unwrap_or_default();
+            let items = match self.assocs.get(name) {
+                Some(assoc) => assoc.keys().cloned().collect(),
+                None => self.arrays.get(name).map(|a| a.keys().map(usize::to_string).collect()).unwrap_or_default(),
+            };
             Value::List { items, star: subscript == Some("*") }
         } else {
             let value = self.read(name, subscript, stdin, stderr);
@@ -434,7 +448,7 @@ impl Shell {
                 ('+', true) | ('-', false) => return self.expand(word, nested, out, stdin, stderr),
                 ('=', false) => {
                     let text = self.expand_single(word, stdin, stderr);
-                    self.assign(name, text.clone());
+                    let _ = self.assign_or_say(name, text.clone(), stderr);
                     return emit(out, &text, quoted);
                 }
                 ('?', false) => {
@@ -548,6 +562,28 @@ fn span(len: usize, offset: i64, length: Option<i64>) -> (usize, usize) {
         Some(n) => from.saturating_add(n).min(len),
     };
     (from as usize, to as usize)
+}
+
+/// The `]` that ends the subscript `op` begins with.
+fn close_bracket(op: &str) -> Option<usize> {
+    let bytes = op.as_bytes();
+    let (mut depth, mut i) = (0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' | b'\'' | b'"' | b'`' | b'$' => {
+                i = syntax::skip_quoted(bytes, i, false)?;
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 { return Some(i); }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// `text` without the shortest or longest start (or end) that matches.
@@ -695,18 +731,4 @@ fn pathnames(cwd: &str, pattern: &str) -> Vec<String> {
     found.retain(|p| !p.is_empty());
     found.sort();
     found
-}
-
-impl Shell {
-    pub(super) fn assign(&mut self, name: &str, value: String) {
-        match self.arrays.contains_key(name) {
-            true => { Rc::make_mut(&mut self.arrays).entry(name.into()).or_default().insert(0, value); }
-            false => { Rc::make_mut(&mut self.env).insert(name.into(), value); }
-        }
-    }
-
-    /// A variable's value, or an array's first; empty when it has none.
-    pub(super) fn value_of(&self, name: &str) -> Cow<'_, str> {
-        self.env.get(name).or_else(|| self.arrays.get(name)?.get(&0)).map_or(Cow::Borrowed(""), |v| Cow::Borrowed(v))
-    }
 }

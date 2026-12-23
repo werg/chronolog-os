@@ -17,6 +17,7 @@ mod cond;
 mod expand;
 mod find;
 mod syntax;
+mod vars;
 
 use crate::input::Input;
 use crate::support::{take_unsupported, unsupported};
@@ -51,13 +52,6 @@ impl ProcessIdentity {
     }
 }
 
-/// What a `local` variable hides until its function returns.
-#[derive(Clone)]
-pub struct Outer {
-    value: Option<String>,
-    array: Option<BTreeMap<usize, String>>,
-}
-
 #[derive(Clone)]
 pub struct Shell {
     pub cwd: String,
@@ -65,13 +59,13 @@ pub struct Shell {
     pub identity: Rc<ProcessIdentity>,
     pub pos_args: Vec<String>,
     pub functions: Rc<BTreeMap<String, Rc<[Token]>>>,
-    pub local_scopes: Vec<BTreeMap<String, Outer>>,
+    pub local_scopes: Vec<BTreeMap<String, vars::Outer>>,
     pub last_status: i32,
     pub errexit: bool,
     pub pipefail: bool,
     pub arg0: String,
     nounset: bool,
-    /// The shell `-c` started, outside its subshells: an unset parameter ends it with 127.
+    /// The shell `-c` started, outside its subshells: without -e an unset parameter ends it with 127.
     command_string: bool,
     xtrace: bool,
     ignore_errexit: bool,
@@ -93,6 +87,10 @@ pub struct Shell {
     exit_trap: Option<String>,
     interrupt_trap: Option<String>,
     arrays: Rc<BTreeMap<String, BTreeMap<usize, String>>>,
+    /// `declare -A`
+    assocs: Rc<BTreeMap<String, BTreeMap<String, String>>>,
+    attributes: Rc<vars::Attributes>,
+    allexport: bool,
     dynamic_packages: Rc<BTreeMap<String, String>>,
     dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
@@ -148,6 +146,9 @@ impl Shell {
             exit_trap: None,
             interrupt_trap: None,
             arrays: Rc::new(BTreeMap::new()),
+            assocs: Rc::default(),
+            attributes: Rc::default(),
+            allexport: false,
             dynamic_packages,
             dynamic_packages_raw,
             exit_requested: None,
@@ -158,7 +159,7 @@ impl Shell {
     fn subshell(&self, pos_args: Vec<String>, arg0: String) -> Self {
         Self {
             cwd: self.cwd.clone(),
-            env: Rc::clone(&self.env),
+            env: self.exported(),
             identity: Rc::clone(&self.identity),
             pos_args,
             functions: Rc::new(BTreeMap::new()),
@@ -183,6 +184,9 @@ impl Shell {
             exit_trap: None,
             interrupt_trap: None,
             arrays: Rc::new(BTreeMap::new()),
+            assocs: Rc::default(),
+            attributes: Rc::default(),
+            allexport: false,
             dynamic_packages: Rc::clone(&self.dynamic_packages),
             dynamic_packages_raw: self.dynamic_packages_raw.clone(),
             exit_requested: None,
@@ -193,7 +197,7 @@ impl Shell {
     /// Child environment for `/pkg/*` invocations: keeps user shell exports while restoring
     /// immutable OS-assigned Chronolog provenance and package-map variables from startup.
     pub fn spawn_env(&self) -> BTreeMap<String, String> {
-        let mut child = (*self.env).clone();
+        let mut child = Rc::unwrap_or_clone(self.exported());
         child.insert("CHRONOLOG_IDENTITY".into(), self.identity.kind.clone());
         match self.identity.principal.as_deref() {
             Some(p) => { child.insert("CHRONOLOG_PRINCIPAL".into(), p.into()); }
@@ -498,7 +502,7 @@ impl Shell {
         if let Some(code) = self.exit_requested { return code; }
         let body = loop_body(tokens, pos);
         for item in items {
-            self.assign(name, item);
+            if !self.assign_or_say(name, item, stderr) { return 1; }
             if !self.run_body(body, &mut rc, stdin, stdout, stderr) { break; }
         }
         rc
@@ -718,7 +722,10 @@ impl Shell {
                 continue;
             }
             if self.xtrace { let _ = writeln!(stderr, "+ {name}={}", quoted(&value)); }
-            self.assign(name, value);
+            if !self.assign(name, value) {
+                self.fail(1, &format!("{name}: readonly variable"), stderr);
+                return 1;
+            }
         }
         if pure { return self.substitution_status.take().unwrap_or(0); }
 
@@ -729,8 +736,10 @@ impl Shell {
         for &w in &raw_words[cmd_start..] {
             match declares.then(|| assignment(w)).flatten() {
                 Some((name, _, value)) if value.starts_with('(') => {
-                    if raw_words[cmd_start] == "local" { self.localize(name); }
+                    self.prepare_array(raw_words[cmd_start], argv.get(1..).unwrap_or_default(), name, stderr);
                     self.array_assign(w, stdin, stderr);
+                    // The builtin gives the name its attributes
+                    argv.push(name.into());
                 }
                 Some((name, append, value)) => {
                     let before = if append { self.value_of(name).into_owned() } else { String::new() };
@@ -783,14 +792,8 @@ impl Shell {
         let mut local_out = Vec::new();
         let mut local_err = Vec::new();
 
-        // Temporarily apply prefix env assignments
-        let mut saved_env: Vec<(String, Option<String>)> = Vec::new();
-        if !assigns.is_empty() {
-            let env_mut = Rc::make_mut(&mut self.env);
-            for (k, v) in &assigns {
-                saved_env.push((k.clone(), env_mut.insert(k.clone(), v.clone())));
-            }
-        }
+        // Variables set for this command only
+        let saved_env = if assigns.is_empty() { Vec::new() } else { self.lend(&assigns, stderr) };
 
         // Most commands can append directly to the next pipeline buffer.
         // Only isolate outputs that will be redirected or combined.
@@ -827,16 +830,7 @@ impl Shell {
         if redirected { self.input_offset = offset; }
         self.merged = merged;
 
-        // Restore prefix env assignments
-        if !saved_env.is_empty() {
-            let env_mut = Rc::make_mut(&mut self.env);
-            for (k, prev) in saved_env {
-                match prev {
-                    Some(old) => { env_mut.insert(k, old); }
-                    None => { env_mut.remove(&k); }
-                }
-            }
-        }
+        self.give_back(saved_env);
 
         if direct {
             if merged { stdout.append(stderr); }
@@ -1037,38 +1031,8 @@ impl Shell {
                 self.pos_args.drain(..n);
                 return 0;
             }
-            "export" | "readonly" | "declare" | "typeset" => {
-                let flags = args.iter().take_while(|a| a.starts_with('-')).count();
-                if cmd != "export" && args[..flags].iter().any(|f| f.contains('A')) {
-                    self.fail(2, "declare: associative arrays are not supported", stderr);
-                    return 2;
-                }
-                for a in &args[flags..] {
-                    if let Some((k, v)) = a.split_once('=') {
-                        Rc::make_mut(&mut self.env).insert(k.to_string(), v.to_string());
-                    }
-                }
-                return 0;
-            }
-            "unset" => {
-                for a in args {
-                    if let Some((name, Some(index))) = a.strip_suffix(']').and_then(|s| s.split_once('[')).map(|(name, i)| (name, i.parse::<usize>().ok())) {
-                        if self.arrays.contains_key(name) {
-                            if let Some(items) = Rc::make_mut(&mut self.arrays).get_mut(name) {
-                                items.remove(&index);
-                            }
-                        }
-                    } else {
-                        if self.env.contains_key(a) {
-                            Rc::make_mut(&mut self.env).remove(a);
-                        }
-                        if self.arrays.contains_key(a) {
-                            Rc::make_mut(&mut self.arrays).remove(a);
-                        }
-                    }
-                }
-                return 0;
-            }
+            "export" | "readonly" | "declare" | "typeset" | "local" => return self.declare(cmd, args, stdout, stderr),
+            "unset" => return self.unset(args, stderr),
             "set" => return self.options(args, stdout, stderr),
             "read" => return self.read_line(args, stdin, stderr),
             "trap" => return self.trap(args, stdout, stderr),
@@ -1084,7 +1048,7 @@ impl Shell {
             "expr" => return self.expr(args, stdout, stderr),
             "printenv" => {
                 let Some(name) = args.first() else { return self.env(args, stdin, stdout, stderr) };
-                let Some(value) = self.env.get(name) else { return 1 };
+                let Some(value) = self.env.get(name).filter(|_| self.is_exported(name)) else { return 1 };
                 let _ = writeln!(stdout, "{value}");
                 return 0;
             }
@@ -1122,21 +1086,12 @@ impl Shell {
             "printf" if args.first().is_some_and(|a| a == "-v") && args.len() > 2 => {
                 let mut text = Vec::new();
                 let rc = crate::format::printf(&args[2..], &mut text, stderr);
-                self.assign(&args[1], String::from_utf8_lossy(&text).into_owned());
-                return rc;
+                return if self.assign_or_say(&args[1], String::from_utf8_lossy(&text).into_owned(), stderr) { rc } else { 1 };
             }
             "return" => {
                 let code = self.status_operand(cmd, args, stderr);
                 self.return_requested = Some(code);
                 return code;
-            }
-            "local" => {
-                for a in args.iter().filter(|a| !a.starts_with('-')) {
-                    let (name, value) = a.split_once('=').map_or((a.as_str(), None), |(name, value)| (name, Some(value)));
-                    self.localize(name);
-                    if let Some(value) = value { self.assign(name, value.to_string()); }
-                }
-                return 0;
             }
             "xargs" => {
                 return self.builtin_xargs(args, stdin, stdout, stderr);
@@ -1163,11 +1118,8 @@ impl Shell {
             let mut fp = 0;
             let rc = self.exec_list(&fn_body, &mut fp, &[], stdin, stdout, stderr);
             let final_rc = self.return_requested.take().unwrap_or(rc);
-            for (name, outer) in self.local_scopes.pop().unwrap_or_default() {
-                self.forget(&name);
-                if let Some(value) = outer.value { Rc::make_mut(&mut self.env).insert(name, value); }
-                else if let Some(array) = outer.array { Rc::make_mut(&mut self.arrays).insert(name, array); }
-            }
+            let scope = self.local_scopes.pop().unwrap_or_default();
+            self.restore(scope);
             self.pos_args = saved_args;
             self.loops = saved_loops;
             self.return_requested = saved_ret;
@@ -1177,13 +1129,13 @@ impl Shell {
         let stdin = stdin.get(self.input_offset..).unwrap_or_default();
         // 2. Native Chronolog CLI & CAS-native Git
         if cmd == "chronolog" {
-            return chronolog_cli::run(args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
+            return chronolog_cli::run(args, &self.cwd, &self.exported(), &self.identity, stdin, stdout, stderr);
         }
         if cmd == "sudo" || cmd == "pkg" {
             let mut argv = Vec::with_capacity(args.len() + 1);
             argv.push(cmd.to_string());
             argv.extend_from_slice(args);
-            return chronolog_cli::run(&argv, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
+            return chronolog_cli::run(&argv, &self.cwd, &self.exported(), &self.identity, stdin, stdout, stderr);
         }
         if cmd == "git" {
             // External HTTPS `git clone/fetch/push/ls-remote https://...` runs directly via the
@@ -1199,7 +1151,7 @@ impl Shell {
                     return finished(cmd, res, stdout, stderr);
                 }
             }
-            return git::run(args, &self.cwd, &self.env, &Input::Given(stdin), stdout, stderr);
+            return git::run(args, &self.cwd, &self.exported(), &Input::Given(stdin), stdout, stderr);
         }
 
         // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
@@ -1248,7 +1200,9 @@ impl Shell {
 
         // 3. In-process POSIX coreutils
         if cmd == "find" { return self.find(args, stdin, stdout, stderr); }
-        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, &Input::Given(stdin), stdout, stderr) {
+        // Those that read the environment get the exported variables
+        let env = if matches!(cmd, "env" | "printenv" | "awk" | "jq") { self.exported() } else { Rc::clone(&self.env) };
+        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, &Input::Given(stdin), stdout, stderr) {
             return rc;
         }
 
@@ -1377,6 +1331,8 @@ impl Shell {
     /// `env [-i] [-u name] [NAME=value...] [command [args...]]`
     fn env(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut child = self.child();
+        child.env = self.exported();
+        child.attributes = Rc::default();
         let mut i = 0;
         while let Some(arg) = args.get(i) {
             let env = Rc::make_mut(&mut child.env);
@@ -1435,19 +1391,6 @@ impl Shell {
                 2
             }
         }
-    }
-
-    /// Keep a variable's value until the function that runs returns, and begin without one.
-    fn localize(&mut self, name: &str) {
-        let Some(scope) = self.local_scopes.last_mut() else { return };
-        if scope.contains_key(name) { return; }
-        scope.insert(name.into(), Outer { value: self.env.get(name).cloned(), array: self.arrays.get(name).cloned() });
-        self.forget(name);
-    }
-
-    fn forget(&mut self, name: &str) {
-        if self.env.contains_key(name) { Rc::make_mut(&mut self.env).remove(name); }
-        if self.arrays.contains_key(name) { Rc::make_mut(&mut self.arrays).remove(name); }
     }
 
     fn builtin_xargs(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
