@@ -24,6 +24,7 @@ import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestReco
 import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.mjs'
 import { osTopic, runOnOs } from './os-browser.mjs'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.mjs'
+import { OS_PATH } from './accounts.mjs'
 import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 /** @import { OsApp, CasRef, RunResult, LogTopicUpdate, Session, VfsEntry } from './shapes.mjs' */
@@ -2150,7 +2151,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
         program,
         descriptorRef,
         argv: overrides.argv ?? (Array.isArray(entry?.argv) ? entry.argv : [program]),
-        env: { ...(isPython ? pythonEnv() : {}), ...(entry?.env ?? {}), ...(overrides.env ?? {}) },
+        env: { PATH: OS_PATH, ...(isPython ? pythonEnv() : {}), ...(entry?.env ?? {}), ...(overrides.env ?? {}) },
         cwd: overrides.cwd ?? '/mnt',
         tty: overrides.tty ?? { cols: 80, rows: 24, raw: program === 'pi' },
         maxFuel: overrides.maxFuel ?? (Number.isSafeInteger(entry?.maxFuel) ? entry.maxFuel : isPython ? PYTHON_FUEL : undefined),

@@ -82,7 +82,7 @@ nix shell nixpkgs#jq                                       # how to get the conv
 
 **Answers are kept** in `/mnt/.chronolog/nix/eval`, for everyone on the drive. An entry is named by the evaluator, the source trees, the system and the arguments, and lists what the evaluation asked the drive, with a digest of each answer. It is used only while all of those digests still match. It is as trustworthy as any other file there: someone who can write the drive can write an entry. `--no-eval-cache` evaluates again.
 
-**Limits.** The program has 1 GiB of memory and 100 billion fuel, as much as an OS gives a run by default. Measured in Node on a busy 16-core machine, in a new OS:
+**Limits.** The program has 1 GiB of memory and the fuel of its run: by default 1,000 billion for a member and 100 billion for a visitor, enough for firefox. Measured in Node on a busy 16-core machine, in a new OS:
 
 | | Fuel | Memory | Time |
 | --- | --- | --- | --- |

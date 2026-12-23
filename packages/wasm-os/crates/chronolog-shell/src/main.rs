@@ -31,7 +31,7 @@ fn main() {
         .unwrap_or_else(|| "/mnt".to_string());
     env_map.entry("PWD".to_string()).or_insert_with(|| cwd.clone());
     env_map.entry("HOME".to_string()).or_insert_with(|| "/mnt".to_string());
-    env_map.entry("PATH".to_string()).or_insert_with(|| "/pkg".to_string());
+    env_map.entry("PATH".to_string()).or_insert_with(|| "/pkg:/bin".to_string());
 
     let mut stdin_bytes = Vec::new();
     let _ = io::stdin().read_to_end(&mut stdin_bytes);
