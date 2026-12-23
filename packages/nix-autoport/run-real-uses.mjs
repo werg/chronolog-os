@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Runs the real uses of converted packages (real-uses.mjs) in an OS on the Chronolog this checkout has:
 // scripts in its shell, terminal sessions as its jobs, with a drive at /mnt.
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import * as kernel from '@chronolog/peer-session/kernel'
 import { openJobOs, plain } from '../../tests/job-helpers.mjs'
 import { present } from '../../tests/present.mjs'
 import { copyDags } from '../wasm-os/src/converge.mjs'
 import { putJobProgram } from '../wasm-os/src/jobs.mjs'
+import { privateImageCacheDir } from '../wasm-os/src/image-cache.mjs'
+import { nixCatalogueCacheDir } from '../wasm-os/src/nix-catalogue-node.mjs'
 import { runOnOs } from '../wasm-os/src/os.mjs'
 import { FILES, REAL_USES } from './real-uses.mjs'
 
@@ -15,6 +20,7 @@ import { FILES, REAL_USES } from './real-uses.mjs'
 
 /** Where packages are mounted: /bin on a Chronolog with the POSIX process profile, /pkg before it. */
 const BIN = 'compileWasmFork' in kernel ? '/bin/' : '/pkg/'
+const CHRONOLOG_PIN = resolve(import.meta.dirname, '../../vendor/chronolog/PIN.json')
 const COMMAND = /\/bin\/([\w.+-]*\w)/gu
 
 /** The commands a use needs: those it names, and those they start. @param {RealUse} use @returns {string[]} */
@@ -37,10 +43,27 @@ async function moduleOf(cas, ref) {
 
 /**
  * A command as a terminal program. The image's job builds are optimised, which takes minutes for some; here only one
- * that Chronolog refuses as too complex otherwise.
+ * that Chronolog refuses as too complex otherwise. Kept in this machine's cache, for the image and the catalogue are
+ * each checked.
  * @param {Uint8Array} bytes
+ * @returns {ReturnType<typeof kernel.compileWasmContinuation>}
  */
 async function terminalProgram(bytes) {
+  const key = createHash('sha256').update(readFileSync(CHRONOLOG_PIN)).update(bytes).digest('hex')
+  const dir = privateImageCacheDir(join(nixCatalogueCacheDir(), 'terminal-programs'))
+  const path = dir && join(dir, key)
+  if (path && existsSync(path + '.json')) return { ...JSON.parse(readFileSync(path + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(path + '.wasm')) }
+  const program = await buildTerminalProgram(bytes)
+  if (path) {
+    const { bytes: wasm, ...manifest } = program
+    writeFileSync(path + '.wasm', wasm)
+    writeFileSync(path + '.json', JSON.stringify(manifest))
+  }
+  return program
+}
+
+/** @param {Uint8Array} bytes */
+async function buildTerminalProgram(bytes) {
   const options = /** @type {const} */ ({ maxMemoryBytes: 64 << 20, allowWasi: true, polls: 'io' })
   const quick = await kernel.compileWasmContinuation(bytes, { ...options, optimize: 'none' })
   return kernel.wasmCompileCost(quick.bytes) === null ? quick : kernel.compileWasmContinuation(bytes, options)
