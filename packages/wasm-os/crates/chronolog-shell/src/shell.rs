@@ -71,6 +71,8 @@ pub struct Shell {
     pub pipefail: bool,
     pub arg0: String,
     nounset: bool,
+    /// The shell `-c` started, outside its subshells: an unset parameter ends it with 127.
+    command_string: bool,
     xtrace: bool,
     ignore_errexit: bool,
     input_offset: usize,
@@ -131,6 +133,7 @@ impl Shell {
             pipefail: false,
             arg0: "sh".into(),
             nounset: false,
+            command_string: false,
             xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
@@ -165,6 +168,7 @@ impl Shell {
             pipefail: false,
             arg0,
             nounset: false,
+            command_string: false,
             xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
@@ -1122,7 +1126,7 @@ impl Shell {
                 return rc;
             }
             "return" => {
-                let code = args.first().and_then(|s| s.parse::<i32>().ok()).unwrap_or(self.last_status);
+                let code = self.status_operand(cmd, args, stderr);
                 self.return_requested = Some(code);
                 return code;
             }
@@ -1138,7 +1142,7 @@ impl Shell {
                 return self.builtin_xargs(args, stdin, stdout, stderr);
             }
             "exit" => {
-                let code = args.first().and_then(|s| s.parse::<i32>().ok()).unwrap_or(self.last_status);
+                let code = self.status_operand(cmd, args, stderr);
                 self.exit_requested = Some(code);
                 return code;
             }
@@ -1359,6 +1363,15 @@ impl Shell {
         };
         let _ = writeln!(stderr, "sh: {cmd}: {why}");
         code
+    }
+
+    /// The status `exit` and `return` take: their operand modulo 256.
+    fn status_operand(&self, cmd: &str, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        let Some(arg) = args.first() else { return self.last_status };
+        arg.trim().parse::<i64>().map_or_else(|_| {
+            let _ = writeln!(stderr, "sh: {cmd}: {arg}: numeric argument required");
+            2
+        }, |n| n.rem_euclid(256) as i32)
     }
 
     /// `env [-i] [-u name] [NAME=value...] [command [args...]]`

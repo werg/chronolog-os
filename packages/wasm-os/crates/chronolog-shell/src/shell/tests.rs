@@ -679,3 +679,14 @@ fn rg_follows_links_only_with_l_and_searches_what_a_rule_takes_back() {
     assert_eq!((none.len(), none[0]["data"]["stats"]["searches"].as_u64()), (1, Some(0)));
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn statuses_are_bytes_and_unset_parameters_end_a_command_string_with_127() {
+    assert_eq!(run("(exit 256); echo $?; (exit 300); echo $?; (exit -1); echo $?; f() { return 257; }; f; echo $?", "", 0), "0\n44\n255\n1\n");
+    assert_eq!(run("exit 300", "", 44), "");
+    assert_eq!(run("(exit abc) 2>/dev/null; echo $?", "", 0), "2\n");
+    assert_eq!(run("sh -c 'set -u; echo $nope'; echo $?; sh -c 'echo ${nope:?}'; echo $?", "", 0), "127\n127\n");
+    // In a subshell of one, and in a script that is not one, it stays 1
+    assert_eq!(run("sh -c 'set -u; (echo $nope); echo $?'", "", 0), "1\n");
+    assert_eq!(run("echo 'set -u; echo $nope' | sh; echo $?", "", 0), "1\n");
+}
