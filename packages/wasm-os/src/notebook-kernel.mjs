@@ -193,7 +193,9 @@ const YIELDED_PENDING = Object.freeze({ pending: 'yielded' })
 /** Whether the kernel finished starting: it printed its ready frame and waits for a cell. */
 export function kernelReady(/** @type {KernelProc | null | undefined} */ proc) {
   if (!proc || !waitingForInput(proc)) return null
-  const ready = parseKernelFrames(proc.stdout ?? proc.stdoutDelta).find(frame => frame.type === 'ready')
+  const ready = parseKernelFrames(proc.stdout ?? proc.stdoutDelta).find(frame => frame.type === 'ready') ??
+    // The first line it printed, and gone once only the end of its output is kept
+    (proc.stdoutBytes === undefined ? undefined : { implementation: undefined, python: undefined })
   return ready ? { implementation: String(ready.implementation ?? 'python'), python: String(ready.python ?? '') } : null
 }
 
@@ -231,6 +233,8 @@ export function kernelReply(/** @type {KernelProc | null | undefined} */ proc, /
   if (!waitingForInput(proc))
     throw refusal('budget', `${which} did not finish within its budget of ${cellFuel.toLocaleString('en-US')} fuel. The kernel keeps its state from before the cell.`)
   const frame = parseKernelFrames(proc.stdoutDelta).findLast(item => item.id === requestId && item.type !== 'progress')
+  if (!frame && proc.stdoutDeltaBytes !== undefined)
+    throw refusal('no_reply', `${which} answered with more output than a step holds (${Math.ceil(proc.stdoutDeltaBytes / 1024)} KB). Show less, or write it to a file.`)
   if (!frame) throw refusal('no_reply', 'The kernel did not answer. Its stdout may be full; restart the kernel.')
   if (frame.type === 'refused') throw refusal('kernel_refused', String(frame.message ?? 'The kernel refused the request.'))
   if (frame.type !== 'execute_reply' || !completeReply(frame)) throw refusal('invalid_reply', 'The kernel sent an invalid reply.')
