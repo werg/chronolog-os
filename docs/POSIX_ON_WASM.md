@@ -62,8 +62,8 @@ ignored ones (SIGCHLD, SIGWINCH, SIGURG, SIGCONT) and the stop signals, as there
 ## Ported packages
 
 These nixpkgs packages build for `wasm32-wasip1` with the WASI auto-porter linked against
-libchronolog-posix. `node scripts/wasi-posix-packages.mjs <dir>` runs each one with real input
-(`<dir>/<name>.wasm`) and checks its exact output. The binaries are not committed.
+libchronolog-posix. `node scripts/real-uses.mjs <converted output>...` runs each one
+with real input in an OS and checks its exact output.
 
 | Package | Check | Build changes |
 | --- | --- | --- |

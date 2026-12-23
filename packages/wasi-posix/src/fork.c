@@ -9,6 +9,9 @@
 #include <unistd.h>
 #include "internal.h"
 
+#ifdef BASIC
+pid_t fork(void) { errno = ENOSYS; return -1; }
+#else
 /* A frame saves its live locals, a few words each: this holds thousands. A deeper stack traps. */
 #define FRAME_BYTES (256 * 1024)
 static _Alignas(16) unsigned char frames[FRAME_BYTES];
@@ -26,6 +29,7 @@ __attribute__((noinline)) pid_t fork(void) {
   else __chronolog_child_none();
   return child;
 }
+#endif
 
 /* The child gets its own memory: what it changes before exec stays its own. */
 pid_t vfork(void) { return fork(); }

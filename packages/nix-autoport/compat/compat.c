@@ -8,6 +8,17 @@
 #define W __attribute__((weak))
 W int chown(const char *p, uid_t u, gid_t g) { (void)p; (void)u; (void)g; return 0; }
 W int fchown(int f, uid_t u, gid_t g) { (void)f; (void)u; (void)g; return 0; }
+/* Preview 1 has no permissions: a file can only be asked for the mode it already has (bzip2, on a copy).
+ * wasi-libc's own chmod refuses that too; the linker sends calls here (--wrap in default.nix). */
+#include <sys/stat.h>
+static int same_mode(int failed, const struct stat *st, mode_t mode) {
+  if (failed) return -1;
+  if ((st->st_mode & 07777) == (mode & 07777)) return 0;
+  errno = ENOSYS;
+  return -1;
+}
+int __wrap_chmod(const char *p, mode_t m) { struct stat st; return same_mode(stat(p, &st), &st, m); }
+int __wrap_fchmod(int f, mode_t m) { struct stat st; return same_mode(fstat(f, &st), &st, m); }
 W int lchown(const char *p, uid_t u, gid_t g) { (void)p; (void)u; (void)g; return 0; }
 W uid_t getuid(void) { return 0; }
 W uid_t geteuid(void) { return 0; }
@@ -101,4 +112,26 @@ W int sigaction(int n, const struct sigaction *a, struct sigaction *o) {
   else { prev = signal(n, SIG_DFL); if (prev == SIG_ERR) return -1; signal(n, prev); }
   if (o) { memset(o, 0, sizeof *o); o->sa_handler = prev; }
   return 0;
+}
+
+/* The runtime passes the working directory in PWD; wasi-libc otherwise starts at "/". The linker takes
+ * this from the archive for every program (-u in default.nix). */
+__attribute__((constructor)) void chronolog_compat_start(void) {
+  const char *pwd = getenv("PWD");
+  if (pwd && pwd[0] == '/') (void)!chdir(pwd);
+  errno = 0; /* as a program finds it */
+}
+
+#include <fcntl.h>
+#include <wasi/api.h>
+/* The linker sends every exit and every open here (--wrap in packages/nix-autoport/default.nix). */
+
+/* An exit status has 8 bits: exit(-1) is 255. */
+_Noreturn void __real___wasi_proc_exit(__wasi_exitcode_t status);
+_Noreturn void __wrap___wasi_proc_exit(__wasi_exitcode_t status) { __real___wasi_proc_exit(status & 0xff); }
+
+/* open(path, 0) reads: O_RDONLY is 0 elsewhere, and a bit of its own in wasi-libc, which refuses 0. */
+int __real___wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags);
+int __wrap___wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
+  return __real___wasilibc_nocwd_openat_nomode(fd, path, flags & O_ACCMODE ? flags : flags | O_RDONLY);
 }
