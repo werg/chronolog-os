@@ -30,8 +30,21 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### After 0.10.1
+### From 0.11.0 to 0.12.0
 
+0.12.0 needs Chronolog 0.3.8. Make pages and their OS anew.
+
+- `pkg build` makes a package from its Nix recipe inside the OS, each build in a process of its own.
+- Commands have processes as POSIX programs expect them (`fork`, `exec`, pipes, signals), and a signal
+  stops a command. `make` is GNU make 4.4.1. `grep`, `patch`, `zip` and `unzip` are programs of the
+  image.
+- `node` has the modules a build uses, streams, `WebAssembly` (2.0 without SIMD) and answers its
+  everyday options. `npm` gives every package the version it asks for, side by side where two differ,
+  and follows a lock file.
+- Python has `sqlite3`, `asyncio` and `subprocess`.
+- The shell has `pushd`, `alias`, `globstar`, `umask`, `printf %q`, `declare -A`, `readonly`, jobs and
+  file descriptors 3 to 9 as bash has them. `git` reads options and answers as git does.
+- A member's run may use 1,000 G of fuel, a visitor's 100 G.
 - `rg` and `fd` follow symbolic links only with `-L`, search what a `!` rule takes back although it
   is hidden, and take the options agents write (`--vimgrep`, `-p`, `-M`, `--trim`, `--stats`, `-0`,
   `--sortr path`, `--no-ignore-vcs`, `fd -HI`, `-u`, `-a`). `rg --json` has `begin`, `end`,
