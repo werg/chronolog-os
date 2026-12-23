@@ -254,6 +254,7 @@
  * @property {string} [addedBy]
  * @property {number} [addedAtMs]
  * @property {string} [sudo] the approved request a root run installed it under
+ * @property {readonly string[]} [requiredBy] the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)
  */
 /**
  * An OS topic's state.
