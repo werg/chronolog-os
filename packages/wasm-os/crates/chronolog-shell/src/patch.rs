@@ -1,4 +1,5 @@
 //! Unified diffs shared by diff, git diff, patch and git apply.
+use crate::input::Input;
 use crate::coreutils::resolve_path;
 use diffy::patch_set::{FileMode, FileOperation, ParseOptions, PatchSet};
 use std::collections::BTreeMap;
@@ -169,7 +170,7 @@ fn options(args: &[String], git: bool) -> Result<Options<'_>, String> {
     Ok(opts)
 }
 
-pub fn patch(args: &[String], cwd: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
+pub fn patch(args: &[String], cwd: &str, stdin: &Input, stderr: &mut Vec<u8>) -> i32 {
     match apply(args, cwd, stdin, false) {
         Ok(()) => 0,
         Err(e) => {
@@ -179,7 +180,7 @@ pub fn patch(args: &[String], cwd: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> 
     }
 }
 
-pub fn apply(args: &[String], cwd: &str, stdin: &[u8], git: bool) -> Result<(), String> {
+pub fn apply(args: &[String], cwd: &str, stdin: &Input, git: bool) -> Result<(), String> {
     let opts = options(args, git)?;
     let input;
     let data = match opts.input {

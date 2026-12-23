@@ -632,3 +632,176 @@ fn rg_prints_what_ripgrep_prints_and_says_what_it_could_not_search() {
     check("--pcre2 foo a", 2, "", "rg: unrecognized flag --pcre2\n");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn rg_follows_links_only_with_l_and_searches_what_a_rule_takes_back() {
+    let root = std::env::temp_dir().join(format!("chronolog-shell-rg-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in [".github", ".other", "d"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let put = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+    put(".gitignore", "!.github\n!.env.example\n");
+    for file in [".github/ci", ".other/no", ".env.example", ".env", "d/in"] {
+        put(file, "hit\r\n");
+    }
+    let link = |to: &str, name: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+    link("d", "dl");
+    link("..", "d/up");
+    let check = |args: &str, status: i32, expected: &str, told: &str| {
+        let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let got = sh.run_script(&format!("cd {} && rg {args}", root.display()), &[], &mut out, &mut err);
+        assert_eq!((got, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap()), (status, expected.into(), told.into()), "rg {args}");
+    };
+    check("-l hit", 0, ".env.example\n.github/ci\nd/in\n", "");
+    check("--sortr path -l hit", 0, "d/in\n.github/ci\n.env.example\n", "");
+    check("-L -l hit", 2, ".env.example\n.github/ci\nd/in\ndl/in\n",
+        "rg: File system loop found: ./d/up points to an ancestor ./\nrg: File system loop found: ./dl/up points to an ancestor ./\n");
+    check("-l hit dl", 0, "dl/in\n", "");
+    check("--vimgrep i d/in", 0, "d/in:1:2:hit\r\n", "");
+    check("-0 -c hit d", 0, "d/in\u{0}1\n", "");
+    check("-M3 -n hit d/in", 0, "1:[Omitted long matching line]\n", "");
+    check("-p hit d/in", 0, "\u{1b}[0m\u{1b}[32m1\u{1b}[0m:\u{1b}[0m\u{1b}[1m\u{1b}[31mhit\u{1b}[0m\r\n", "");
+    let json = |args: &str| {
+        let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+        let mut out = Vec::new();
+        sh.run_script(&format!("cd {} && rg --json {args}", root.display()), &[], &mut out, &mut Vec::new());
+        String::from_utf8(out).unwrap().lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>()
+    };
+    let events = json("hit d/in .gitignore");
+    let types: Vec<_> = events.iter().map(|event| event["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["begin", "match", "end", "summary"]);
+    assert_eq!(events[1]["data"]["absolute_offset"], 0);
+    assert_eq!(events[2]["data"]["stats"]["matches"], 1);
+    assert_eq!(events[3]["data"]["stats"]["searches_with_match"], 1);
+    let none = json("absent d/in");
+    assert_eq!((none.len(), none[0]["data"]["stats"]["searches"].as_u64()), (1, Some(0)));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn statuses_are_bytes_and_unset_parameters_end_a_command_string_with_127() {
+    assert_eq!(run("(exit 256); echo $?; (exit 300); echo $?; (exit -1); echo $?; f() { return 257; }; f; echo $?", "", 0), "0\n44\n255\n1\n");
+    assert_eq!(run("exit 300", "", 44), "");
+    assert_eq!(run("(exit abc) 2>/dev/null; echo $?", "", 0), "2\n");
+    assert_eq!(run("sh -c 'set -u; echo $nope'; echo $?; sh -c 'echo ${nope:?}'; echo $?", "", 0), "127\n127\n");
+    // With -e, in a subshell of one, and in a script that is not one, it stays 1
+    assert_eq!(run("sh -euc 'echo $nope'; echo $?", "", 0), "1\n");
+    assert_eq!(run("sh -c 'set -u; (echo $nope); echo $?'", "", 0), "1\n");
+    assert_eq!(run("echo 'set -u; echo $nope' | sh; echo $?", "", 0), "1\n");
+}
+
+#[test]
+fn a_command_gets_the_exported_variables_only() {
+    let script = r#"export A=1; B=2; sh -c 'echo "$A,$B"'; B=3; A=5 sh -c 'echo $A'; B=4 sh -c 'echo $B'; echo $B
+export B; sh -c 'echo $B'; export -n B; sh -c 'echo "[$B]"'; echo $B
+export LATER; LATER=x; sh -c 'echo $LATER'; unset LATER; LATER=y; sh -c 'echo "[$LATER]"'
+(export B; sh -c 'echo $B'); sh -c 'echo "[$B]"'; set -a; C=c; set +a; D=d; sh -c 'echo "$C,$D"'
+f() { local A=9; sh -c 'echo $A'; }; f; sh -c 'echo $A'; env | grep -c '^D='; printenv D || echo none"#;
+    assert_eq!(run(script, "", 0), "1,\n5\n4\n3\n3\n[]\n3\nx\n[]\n3\n[]\nc,\n9\n1\n0\nnone\n");
+}
+
+#[test]
+fn a_readonly_variable_keeps_its_value() {
+    assert_eq!(run("readonly R=1; (R=2) 2>/dev/null; echo $?", "", 0), "1\n");
+    assert_eq!(run("readonly R=1; R=2; echo never", "", 1), "");
+    let script = "readonly R=1; export R=2; echo $?; unset R; echo $?; read R <<< 2; echo $?; declare R=2; echo $?; for R in 2; do echo never; done; echo $?; (( R=2 )); echo $?; R=2 true; echo $? $R";
+    assert_eq!(run(script, "", 0), "1\n1\n1\n1\n1\n1\n0 1\n");
+}
+
+#[test]
+fn associative_arrays() {
+    let script = r#"declare -A m=([x]=1 [y]=2); m[z]=3; echo ${m[x]} ${#m[@]} "${!m[@]}" "${m[@]}"; [[ -v m[x] ]] && echo has
+unset "m[x]"; [[ -v m[x] ]] || echo gone; echo ${#m[@]} ${m[x]-none}; k='a b.txt'; m[$k]=1; (( m[$k]++ )); m["$k"]+=0; echo "${m[$k]}" ${#m[$k]}
+for w in b a b; do (( n[$w]++ )); done 2>/dev/null; declare -A c; for w in b a b; do (( c[$w]++ )); done; for w in "${!c[@]}"; do echo "$w=${c[$w]}"; done
+f() { local -A l=([q]=r); echo ${l[q]}; }; f; echo "[${l[q]}]"; unset m; echo ${#m[@]}"#;
+    assert_eq!(run(script, "", 0), "1 3 x y z 1 2 3\nhas\ngone\n2 none\n20 2\na=1\nb=2\nr\n[]\n0\n");
+    assert_eq!(run("declare -A m=([x]=1); set -u; echo ${m[y]}; echo never", "", 1), "");
+    assert_eq!(run("a=(1); declare -A a; echo $?", "", 0), "1\n");
+}
+
+#[test]
+fn path_finds_the_scripts_of_a_directory() {
+    let dir = TempDir::new("on-path");
+    dir.file("mytool", "#!/usr/bin/env bash\necho \"tool:$*\"\n", 0o755);
+    dir.file("ls", "#!/bin/sh\necho mine\n", 0o755);
+    dir.file("data", "#!/bin/sh\necho never\n", 0o644);
+    let d = dir.0.display().to_string();
+    let with = |path: String, script: &str| run_with(&[("PATH", &path)], script);
+    let (status, out, err) = with(format!("{d}:/usr/bin"), "mytool a b; ls; command -v mytool; which mytool; type -t mytool cd ls; data");
+    assert_eq!((status, out), (127, format!("tool:a b\nmine\n{d}/mytool\n{d}/mytool\nfile\nbuiltin\nfile\n")), "{err}");
+    // After the system's directories, its commands come first
+    let (status, out, err) = with(format!("/pkg:{d}"), "ls -d /; mytool");
+    assert_eq!((status, out.as_str()), (0, "/\ntool:\n"), "{err}");
+    let (status, out, err) = run_with(&[], &format!("PATH=\"{d}:$PATH\"; mytool x; PATH=/pkg; mytool"));
+    assert_eq!((status, out.as_str()), (127, "tool:x\n"), "{err}");
+}
+
+#[test]
+fn type_t_says_what_a_name_is() {
+    assert_eq!(run("f() { :; }; type -t f if cd ls; type -t nosuch_x; echo $?", "", 0), "function\nkeyword\nbuiltin\nfile\n1\n");
+}
+
+#[test]
+fn descriptors_from_3_on_stand_for_files() {
+    let dir = TempDir::new("descriptors");
+    let d = dir.0.display();
+    let script = format!("cd {d}; exec 3> f; echo x >&3; echo y 1>&3; exec 3>&-; exec 4< f; read -r a <&4; read -u 4 b; exec 4<&-; echo $a$b; cat f");
+    assert_eq!(run(&script, "", 0), "xy\nx\ny\n");
+    let script = format!("cd {d}; printf '1\\n2\\n3\\n' > n; while read -r a <&3; do read -r b <&3; echo \"$a-$b\"; done 3< n; {{ echo a >&6; echo b >&6; }} 6> h; cat h; exec 5< n; read -r one <&5; cat <&5");
+    assert_eq!(run(&script, "", 0), "1-2\n3-\na\nb\n2\n3\n");
+    let script = format!("cd {d}; echo kept > in; exec 3< in; echo no >&3; echo $?; exec 3<&-; read x <&3; echo $?; cat in; exec 7< missing; echo $?; exec 3> w; {{ echo z; }} >&3; echo after; cat w");
+    assert_eq!(run(&script, "", 0), "1\n1\nkept\n1\nafter\nz\n");
+}
+
+#[test]
+fn jobs_that_sleep_run_until_the_shell_has_waited_past_them() {
+    assert_eq!(run("sleep 30 & kill $!; wait $!; echo $?; jobs; timeout 0.1 sleep 5; echo $?; timeout 9 sleep 5; echo $?; timeout -s KILL 1 sleep 2; echo $?", "", 0), "143\n124\n0\n137\n");
+    let script = "sleep 3 >/dev/null & sleep 1 & jobs; sleep 2; jobs; kill -0 $!; echo $?; kill -9 %1; wait %1; echo $?";
+    assert_eq!(run(script, "", 0), "[1]-  Running                    sleep 3 &\n[2]+  Running                    sleep 1 &\n[1]+  Running                    sleep 3 &\n1\n137\n");
+    assert_eq!(run("sleep 1 & p=$!; n=0; while kill -0 $p 2>/dev/null; do sleep 0.3; (( n++ )); done; echo $n; wait $p; echo $?", "", 0), "4\n0\n");
+    // Other jobs have ended at once, and kill takes them until they are waited for
+    assert_eq!(run("(exit 7) & kill $!; echo $?; wait $!; echo $?; kill $! 2>/dev/null; echo $?; kill 99 2>/dev/null; echo $?; wait 99 2>/dev/null; echo $?", "", 0), "0\n7\n1\n1\n127\n");
+    assert_eq!(run("sleep x 2>/dev/null; echo $?; timeout y sleep 1 2>/dev/null; echo $?; kill -FOO 1 2>/dev/null; echo $?", "", 0), "1\n125\n1\n");
+}
+
+#[test]
+fn the_shell_signals_itself() {
+    assert_eq!(run("sh -c 'kill -TERM $$; echo never'; echo $?; kill -0 $$; echo $?", "", 0), "143\n0\n");
+    assert_eq!(run("trap 'echo got' TERM; kill $$; echo after $?; trap -p; trap '' HUP; kill -HUP $$; echo on", "", 0), "got\nafter 0\ntrap -- 'echo got' SIGTERM\non\n");
+    assert_eq!(run("trap 'echo bye' EXIT; kill $$", "", 143), "bye\n");
+    assert_eq!(run("trap 'echo bye' EXIT; kill -9 $$", "", 137), "");
+}
+
+#[test]
+fn pushd_popd_and_dirs() {
+    let dir = TempDir::new("dirstack");
+    let d = dir.0.display().to_string();
+    let (status, out, err) = run_with(&[("HOME", &d)], &format!("cd {d}; mkdir a b; pushd a >/dev/null; pushd ../b; pushd; popd; popd; popd; echo $?; pushd nosuch; echo $?; dirs"));
+    assert_eq!((status, out.as_str()), (0, "~/b ~/a ~\n~/a ~/b ~\n~/b ~\n~\n1\n1\n~\n"), "{err}");
+}
+
+#[test]
+fn an_alias_is_kept_and_listed() {
+    assert_eq!(run("set -e; alias ll='ls -1' g=git; alias ll; unalias ll; alias; alias ll 2>/dev/null || echo gone", "", 0), "alias ll='ls -1'\nalias g='git'\ngone\n");
+}
+
+#[test]
+fn globstar_and_umask() {
+    let dir = TempDir::new("globstar");
+    let d = dir.0.display();
+    let script = format!("cd {d}; mkdir -p a/b .h; touch x.ts a/y.ts a/b/z.ts .h/q.ts; echo **/*.ts; shopt -s globstar; echo **/*.ts; echo **; echo **/; echo a/**; shopt -q globstar && shopt -u globstar; echo **/*.ts");
+    assert_eq!(run(&script, "", 0), "a/y.ts\na/b/z.ts a/y.ts x.ts\na a/b a/b/z.ts a/y.ts x.ts\na/ a/b/\na/ a/b a/b/z.ts a/y.ts\na/y.ts\n");
+    let script = format!("cd {d}; umask 077; touch private; echo > out; mkdir -p m/n; exec 3> three; stat -c %a private out m m/n three; umask; umask -S; umask u=rwx,g=rx,o=; umask; umask 9 2>/dev/null; echo $?");
+    assert_eq!(run(&script, "", 0), "600\n600\n700\n700\n600\n0077\nu=rwx,g=,o=\n0027\n1\n");
+}
+
+#[test]
+fn printf_q_quotes_as_bash_does_and_pipestatus_has_each_status() {
+    assert_eq!(
+        run(r##"printf '%q\n' "it's a b" '' 'a$b' $'x\ny' plain-1 '~x' 'a~' 'a=~' '#c' 'a#' é '{},!' $'\t\001\e'"##, "", 0),
+        "it\\'s\\ a\\ b\n''\na\\$b\n$'x\\ny'\nplain-1\n\\~x\na~\na=\\~\n\\#c\na#\né\n\\{\\}\\,\\!\n$'\\t\\001\\E'\n"
+    );
+    assert_eq!(run("false | true; echo ${PIPESTATUS[@]}; true | false | true; echo ${#PIPESTATUS[@]} ${PIPESTATUS[1]}; false; echo $PIPESTATUS ${PIPESTATUS[5]-none}", "", 0), "1 0\n3 1\n1 none\n");
+}

@@ -142,3 +142,7 @@ Keep the outcome assertions alongside each budget so dropping work cannot pass.
 These assertions cover work amplification. Use the separate performance runs
 for elapsed time and tail latency. The client and upstream suites exercise
 their own source revisions until the shipping runtime pin is updated.
+
+## Developer sessions
+
+`npm run dev-battery` runs the shell sessions of `tests/dev-battery/cases.mjs` (shell language, text tools, git, Python, Node, C and make, SQL, jobs, a few hundred files) in Chronolog OS and in bash on the machine it runs on, and compares output and exit code. It prints time and wasm operations for each step. `--case git-daily` runs one session, `--show` prints both answers where they differ, `--json out.json` keeps all of it. The expected answer is always what Linux says; no list of known differences is kept, so it is a tool for finding work, not part of `npm test`.

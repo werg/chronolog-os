@@ -3,6 +3,7 @@
 //! The builtin answers wherever it supports what it is asked: that is faster than starting a
 //! program. Where it does not it says so with `unsupported`, before it has changed anything, and the
 //! shell drops its message and starts the installed program. Without one the message stands.
+use std::borrow::Cow;
 use std::cell::Cell;
 
 thread_local! {
@@ -34,9 +35,18 @@ pub fn program_first(cmd: &str, args: &[String]) -> bool {
     }
 }
 
+/// Whether `/pkg/<name>` is this shell under a command's name, as the OS image has `/pkg/ls` for
+/// programs that start `ls` themselves. To start it from here would be this program once more.
+pub fn is_shell_name(name: &str) -> bool {
+    std::path::Path::new("/pkg").join(name).join("bin/sh.wasm").exists()
+}
+
 /// `args` with the long options of `cmd` as the short ones that its builtin reads; one that stands
 /// for nothing here is left out. An option without an entry stays, for the builtin to refuse.
-pub fn short_options(cmd: &str, args: &[String]) -> Vec<String> {
+pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
+    if !args.iter().any(|arg| arg.starts_with("--")) {
+        return Cow::Borrowed(args);
+    }
     let known: &[(&str, &str)] = match cmd {
         "cat" => &[("number", "-n")],
         "ls" => &[("all", "-a"), ("almost-all", "-A"), ("recursive", "-R"), ("reverse", "-r"), ("human-readable", "-h"), ("directory", "-d"),
@@ -77,16 +87,12 @@ pub fn short_options(cmd: &str, args: &[String]) -> Vec<String> {
         "jq" => &[("raw-output", "-r"), ("compact-output", "-c")],
         "xargs" => &[("null", "-0"), ("no-run-if-empty", "-r"), ("max-args=", "-n"), ("max-procs=", "-P"), ("max-lines=", "-L"), ("replace=", "-I"),
             ("delimiter=", "-d")],
-        "rg" => &[("ignore-case", "-i"), ("smart-case", "-S"), ("case-sensitive", "-s"), ("fixed-strings", "-F"), ("files-with-matches", "-l"),
-            ("count", "-c"), ("line-number", "-n"), ("no-line-number", "-N"), ("only-matching", "-o"), ("word-regexp", "-w"), ("invert-match", "-v"),
-            ("quiet", "-q"), ("with-filename", "-H"), ("regexp=", "-e"), ("glob=", "-g"), ("max-count=", "-m"), ("context=", "-C"),
-            ("after-context=", "-A"), ("before-context=", "-B"), ("no-heading", ""), ("color=", "")],
         "grep" => &[("quiet", "-q"), ("silent", "-q"), ("ignore-case", "-i"), ("count", "-c"), ("line-number", "-n"), ("only-matching", "-o"),
             ("recursive", "-r"), ("extended-regexp", "-E"), ("basic-regexp", "-G"), ("perl-regexp", "-P"), ("fixed-strings", "-F"), ("invert-match", "-v"),
             ("files-with-matches", "-l"), ("files-without-match", "-L"), ("word-regexp", "-w"), ("line-regexp", "-x"), ("no-filename", "-h"),
             ("with-filename", "-H"), ("no-messages", "-s"), ("regexp=", "-e"), ("file=", "-f"), ("max-count=", "-m"), ("context=", "-C"),
             ("after-context=", "-A"), ("before-context=", "-B"), ("color", ""), ("color=", ""), ("colour=", "")],
-        _ => return args.to_vec(),
+        _ => return Cow::Borrowed(args),
     };
     let mut out = Vec::with_capacity(args.len());
     let mut args = args.iter();
@@ -111,5 +117,5 @@ pub fn short_options(cmd: &str, args: &[String]) -> Vec<String> {
         }
     }
     out.extend(args.cloned());
-    out
+    Cow::Owned(out)
 }

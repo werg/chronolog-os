@@ -116,7 +116,7 @@ impl<'a> Test<'a> {
             let operand = self.next()?;
             if !run { return Ok(false); }
             let operand = self.text(operand, stderr);
-            if first == "-v" { return Ok(self.shell.env.contains_key(&operand) || self.shell.arrays.contains_key(&operand)); }
+            if first == "-v" { return Ok(self.shell.is_set(&operand)); }
             return coreutils::test_unary(first, &operand, &self.shell.cwd);
         }
         if following.is_none() { return Ok(run && !self.text(first, stderr).is_empty()); }

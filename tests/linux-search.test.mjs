@@ -177,6 +177,11 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       // A folder ends in a slash, and each type is its own
       ['-t d deep', 0, 'src/deep/\n', ''],
       ['-t e -t f tmp', 0, '', ''],
+      // Short options written together, and the folders' paths from the root
+      ['-HItf ignored', 0, 'dist/ignored.ts\n', ''],
+      ['-u -e ts ignored', 0, 'dist/ignored.ts\n', ''],
+      ['-atd deep', 0, '/mnt/repo/src/deep/\n', ''],
+      ['-x echo deep', 2, '', "fd: unexpected argument '-x' found\n"],
     ])) {
       const got = (await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd: `fd ${args}` })).result
       assert.deepEqual([got?.exitCode, got?.stdout, got?.stderr], [exitCode, stdout, stderr], `fd ${args}`)
