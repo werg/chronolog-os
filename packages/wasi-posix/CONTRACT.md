@@ -135,7 +135,7 @@ Dispositions, masks and pending sets are per process and live in its memory.
 - `sigaction` honors `sa_mask`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART` and `SA_SIGINFO`
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
   `siginterrupt` work on the process's own state. `sigsuspend`, `sigpause` and `pause` return once a
-  handler has run; with no signal pending and no terminal to send one they fail with `EDEADLK` instead of
+  handler has run, and `sigwait` takes a signal without its handler; with no signal pending and no terminal to send one they fail with `EDEADLK` instead of
   waiting for ever. There are no real-time signal queues and no timers: `alarm` returns 0 and never fires,
   and `setitimer` with a time is `ENOSYS`.
 - `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero, and a
