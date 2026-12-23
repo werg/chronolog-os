@@ -69,8 +69,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -98,7 +98,7 @@ jobs:
         run: |
           CHRONOLOG_JIT_STATS=1 node scripts/test-strict.mjs --group replay 2>&1 | tee "$RUNNER_TEMP/replay.log"
           grep -Eq '\[JIT_STATS\] .*insns=[1-9][0-9]* ' "$RUNNER_TEMP/replay.log"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rv64-engines
           path: |
@@ -112,18 +112,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: rv64-engines
           path: packages/riscv-core
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: kernel
         with:
           path: |
@@ -144,8 +144,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user binutils-aarch64-linux-gnu
@@ -160,10 +160,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
@@ -174,7 +174,7 @@ jobs:
       - run: node scripts/test-strict.mjs --group jet
       - name: Compare shell, jq and Tree-sitter across portable, native and restarted engines
         run: node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wasi-jet-timings-${{ matrix.runner }}-${{ github.sha }}
           path: timings.json

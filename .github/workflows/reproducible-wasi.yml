@@ -87,11 +87,11 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13.5'
       - run: npm ci --ignore-scripts
@@ -102,7 +102,7 @@ jobs:
         run: |
           node packages/core/python.mjs python
           (cd python && sha256sum *.zip cpython.wasm > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: python-${{ matrix.runner }}-${{ github.sha }}
           path: |
@@ -131,14 +131,14 @@ jobs:
         with:
           name: wasi-ubuntu-22.04-${{ github.sha }}
           path: second
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13.5'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: python-ubuntu-24.04-${{ github.sha }}
           path: python
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: python-ubuntu-22.04-${{ github.sha }}
           path: python-other
@@ -147,7 +147,7 @@ jobs:
           (cd python && sha256sum --check SHA256SUMS)
           (cd python-other && sha256sum --check SHA256SUMS)
           cmp python/SHA256SUMS python-other/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: python-verified-${{ github.sha }}
           path: python
@@ -199,7 +199,7 @@ jobs:
         with:
           name: wasi-verified-${{ github.sha }}
           path: verified
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: python-verified-${{ github.sha }}
           path: python

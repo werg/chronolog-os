@@ -24,7 +24,7 @@ jobs:
       publish: ${{ steps.version.outputs.changed }}
       verify: ${{ steps.version.outputs.verify }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           fetch-depth: 0
@@ -66,10 +66,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -96,14 +96,14 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wasi-verified-${{ github.sha }}
           path: verified
@@ -141,10 +141,10 @@ jobs:
       - name: Reject a conflicting npm version before publishing to any destination
         if: github.event_name != 'workflow_dispatch' || inputs.publish
         run: node scripts/check-npm-release.mjs dist/chronolog-wasm-os-{[0-9]*,apps-*,tools-*}.tgz
-      - uses: actions/attest-build-provenance@v3
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/chronolog-wasm-os-*.tgz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist/chronolog-wasm-os-*.tgz
@@ -161,20 +161,20 @@ jobs:
       tag: ${{ steps.catalog.outputs.tag }}
       digest: ${{ steps.catalog.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
       - name: Build canonical OS catalog
         id: catalog
         run: node scripts/record-release.mjs catalog dist "$GITHUB_SHA" > os.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: os-catalog-${{ github.sha }}
           path: os.json
@@ -211,10 +211,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
@@ -266,11 +266,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
@@ -313,13 +313,13 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: os-catalog-${{ github.sha }}
       - name: Record verified OS catalog on Chronolog release log
