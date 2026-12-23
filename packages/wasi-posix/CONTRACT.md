@@ -28,6 +28,10 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
 - New declarations: `pwd.h`, `grp.h`, `netdb.h`, `net/if.h`, `sys/socket.h`, `syslog.h`, `sys/resource.h`,
   `sched.h`, `ftw.h`, `utmpx.h`, `wordexp.h`, `libintl.h`, `mntent.h`, `err.h`'s functions and others. A
   function here does what this system can do or fails with an errno ("What is missing").
+- `struct rusage` is whole; `getrusage`, `wait3` and `wait4` set what is not measured to 0. `getrusage` needs
+  `-lwasi-emulated-process-clocks`, as wasi-libc's does.
+- `libchronolog-posix-base.a` is the library without `fork` and `chmod`, whose imports older runtimes refuse.
+  A program that links an archive whole takes this one, as Python's interpreter does.
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
 - The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
@@ -101,7 +105,7 @@ the parent's descriptor table. That makes the following exact, not approximate:
   `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0), and `open` honors it. A close action for a
   descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
   glibc and musl. Spawn attributes that need sessions,
-  process groups, schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
+  another process group than its own (0), schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
 - `fork` copies the process, and the child runs to its end before the call returns in the parent.
   `vfork` is `fork`. The program needs Chronolog's `compileWasmFork` step after its link, and a

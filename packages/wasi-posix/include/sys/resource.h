@@ -9,6 +9,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* The library's own: wasi-libc's would leave most of the struct unset, whichever archive is linked first. */
+int getrusage(int, struct rusage *) __asm__("__chronolog_getrusage");
 #define PRIO_MIN (-20)
 #define PRIO_MAX 20
 #define PRIO_PROCESS 0

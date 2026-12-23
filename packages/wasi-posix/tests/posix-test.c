@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -433,6 +434,16 @@ int main(int argc, char **argv, char **envp) {
     printf("seek: stdin %s", lseek(0, 0, SEEK_CUR) < 0 && errno == ESPIPE ? "ESPIPE" : strerror(errno));
     printf(", pipe %s", lseek(ends[0], 0, SEEK_END) < 0 && errno == ESPIPE ? "ESPIPE" : strerror(errno));
     printf(", closed %s\n", lseek(77, 0, SEEK_CUR) < 0 && errno == EBADF ? "EBADF" : strerror(errno));
+    struct rusage use;
+    memset(&use, 0xff, sizeof use);
+    int self = getrusage(RUSAGE_SELF, &use);
+    printf("rusage: self=%d maxrss=%ld nivcsw=%ld", self, use.ru_maxrss, use.ru_nivcsw);
+    memset(&use, 0xff, sizeof use);
+    pid_t child;
+    char *argv[] = { "sh", "-c", "exit 3", NULL };
+    int status = 0, spawned = posix_spawnp(&child, "sh", NULL, NULL, argv, environ);
+    int reaped = wait4(child, &status, 0, &use) == child;
+    printf(" child=%d,%d,%d maxrss=%ld nivcsw=%ld\n", spawned, reaped, WEXITSTATUS(status), use.ru_maxrss, use.ru_nivcsw);
     char dir[] = "/tmp/dirXXXXXX";
     struct stat st;
     check(mkdtemp(dir) && !stat(dir, &st) && S_ISDIR(st.st_mode), "mkdtemp");

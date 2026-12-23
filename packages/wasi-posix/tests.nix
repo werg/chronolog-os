@@ -16,7 +16,7 @@ in cross.stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     cc="${cross.stdenv.cc.targetPrefix}cc -O2 -Wall -Werror -isystem ${posix}/include"
-    libs="-L${posix}/lib -lchronolog-posix"
+    libs="-L${posix}/lib -lchronolog-posix -lwasi-emulated-process-clocks"
     $cc posix-test.c $libs -o posix-test.wasm
     $cc modes-test.c $libs -o modes-test.wasm
     $cc tty-test.c $libs -o tty-test.wasm

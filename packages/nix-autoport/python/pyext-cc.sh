@@ -60,5 +60,5 @@ if [ $compile = 1 ] || [ $# = 0 ]; then
   exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}"
 fi
 # An executable: configure and meson probes, or a build-time helper the build never runs.
-exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}" -L@posix@/lib -lchronolog-posix -lunwind -lsetjmp \
+exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}" -L@posix@/lib -lchronolog-posix-base -lunwind -lsetjmp \
   -lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-mman
