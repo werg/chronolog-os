@@ -22,7 +22,9 @@
  */
 /** @typedef {Required<OperationInput> & { readonly format: 'chronolog/operation/v1' }} Operation */
 
-/** @import { JsonValue, LogBranchOutcome, LogMaterialized, OsSubmission, Submitted, TopicReader } from './shapes.mjs' */
+import { assertGoesOn, notRecorded, whenFolded } from './stopped.mjs'
+
+/** @import { JsonValue, LogBranchOutcome, LogMaterialized, LogOperation, OsApp, OsSubmission, Submitted, TopicReader } from './shapes.mjs' */
 /** @import { LogChange } from '@chronolog/peer-session' */
 /**
  * How a write folded here. An attachment that answers at once also gives each part's outcome.
@@ -30,7 +32,8 @@
  */
 /**
  * An error of a write or a read of it, with the operation it belongs to and the step it failed at.
- * @typedef {Error & { operationId?: string, phase?: string, code?: string, reason?: string, outcome?: string }} OperationError
+ * @typedef {Error & { operationId?: string, phase?: string, code?: string, reason?: string, outcome?: string,
+ *   stopped?: import('./stopped.mjs').StoppedCommand, sent?: boolean }} OperationError
  */
 
 export const OPERATION_FORMAT = 'chronolog/operation/v1'
@@ -339,6 +342,7 @@ export function operationError(error, operationId, phase) {
   const fields = { operationId: operationId ?? cause.operationId, phase: shared ? phase : cause.phase ?? phase }
   const wrap = () => Object.assign(new Error(cause.message, { cause }), fields, {
     name: cause.name, code: cause.code, reason: cause.reason, outcome: cause.outcome,
+    ...(cause.stopped && { stopped: cause.stopped, sent: cause.sent }),
   })
   if (shared) return wrap()
   try { return Object.assign(cause, fields) }
@@ -347,9 +351,11 @@ export function operationError(error, operationId, phase) {
 
 // Transports may scope or omit the caller’s ID on their handles. Keep the handle
 // itself intact, including prototype methods and any private fields.
-/** @type {WeakMap<object, string>} */
-const submittedIds = new WeakMap()
+/** @type {WeakMap<object, { app: OsApp, operationId: string, topic: string | undefined }>} */
+const submitted = new WeakMap()
 /**
+ * Submit a write. One that could only wait behind a command the page stands still at is refused
+ * (`FOLD_STOPPED`, nothing sent), and one this device cannot finish is not recorded (`OS_RUN_FAULT`).
  * @template {Submitted} R
  * @param {{ submit(submission: OsSubmission): Promise<R> }} app
  * @param {OsSubmission} submission
@@ -357,17 +363,18 @@ const submittedIds = new WeakMap()
 export async function submitOperation(app, submission) {
   const operationId = submission.operationId ?? 'os.' + globalThis.crypto.randomUUID()
   try {
+    await assertGoesOn(/** @type {OsApp} */ (/** @type {unknown} */ (app)), { operationId, updates: submission.updates })
     const op = await app.submit(submission.operationId === operationId ? submission : { ...submission, operationId })
-    if (op && typeof op === 'object' && op.operationId !== operationId) submittedIds.set(op, operationId)
+    if (op && typeof op === 'object') submitted.set(op, { app: /** @type {OsApp} */ (/** @type {unknown} */ (app)), operationId, topic: submission.updates[0]?.topic })
     return op
   } catch (error) {
-    throw operationError(error, operationId, 'submit')
+    throw operationError(await notRecorded(/** @type {OsApp} */ (/** @type {unknown} */ (app)), error, operationId), operationId, 'submit')
   }
 }
 
 /**
  * Wait for a write's outcome as folded here, or read something of it: `phase` names what, in the
- * error of a failure.
+ * error of a failure. A write the page stands still before fails with `FOLD_STOPPED` (`whenFolded`).
  * @overload
  * @param {Submitted} op
  * @returns {Promise<SettledWrite>}
@@ -387,8 +394,12 @@ export async function submitOperation(app, submission) {
  * @returns {Promise<unknown>}
  */
 export async function observeOperation(op, phase = 'materialized', read = null) {
-  try { return await (read ? read() : /** @type {Record<string, () => unknown>} */ (/** @type {unknown} */ (op))[phase]()) }
-  catch (error) { throw operationError(error, submittedIds.get(op) ?? op?.operationId, phase) }
+  const from = submitted.get(op)
+  try {
+    if (read) return await read()
+    if (from && phase === 'materialized') return await whenFolded(from.app, /** @type {LogOperation} */ (op), from.topic)
+    return await /** @type {Record<string, () => unknown>} */ (/** @type {unknown} */ (op))[phase]()
+  } catch (error) { throw operationError(error, from?.operationId ?? op?.operationId, phase) }
 }
 
 /**

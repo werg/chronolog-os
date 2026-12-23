@@ -1,969 +1,1510 @@
-//! Clean Awk-lite interpreter for `chronolog-shell`.
-//!
-//! Supports: `-F <sep>`, `-v var=val`, `BEGIN { ... }`, `END { ... }`, `/regex/ { ... }`,
-//! expression conditions (`NR > 1`, `$2 >= 10`, `$1 == "foo"`), `{ ... }`,
-//! `$0`, `$1..$NF`, `NR`, `NF`, `FS`, `OFS`, `print`, `printf`, variables, `+=`/`-=`/`++`,
-//! associative arrays `arr[key]`, and `for (k in arr)`.
-//!
-//! Programs are parsed once into a compact AST before scanning input records, and fields are
-//! tracked as byte ranges into the current record buffer to avoid per-field allocations.
-
+//! `awk`: the POSIX language without `getline` from commands and output to them, which are
+//! refused when the program is read.
+use crate::coreutils::{escapes, resolve_path, Escapes};
+use crate::format::printf;
+use crate::text::regex_of;
 use regex::Regex;
-use std::borrow::Cow;
-use std::collections::BTreeMap;
+use crate::support::unsupported;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::io::Write;
+use std::rc::Rc;
 
-#[derive(Clone, Copy)]
-enum CmpOp {
-    Eq,
-    Ne,
-    Ge,
-    Le,
-    Gt,
-    Lt,
+#[derive(Clone, Debug, PartialEq)]
+enum Token {
+    Number(f64),
+    Text(String),
+    Regex(String),
+    Name(String),
+    /// A name with its `(` right behind it: a function's call
+    Call(String),
+    Word(&'static str),
+    Op(&'static str),
+    Newline,
 }
 
-#[derive(Clone, Copy)]
-enum ArithOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
+const WORDS: [&str; 19] = ["BEGIN", "END", "function", "func", "if", "else", "while", "do", "for", "in", "break", "continue", "next", "exit", "return",
+    "delete", "print", "printf", "getline"];
+const OPS: [&str; 42] = ["**=", ">>", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "^=", "**", "==", "<=", ">=", "!=", "!~", "{", "}", "(", ")",
+    "[", "]", ";", ",", "+", "-", "*", "/", "%", "^", "!", ">", "<", "|", "?", ":", "~", "$", "=", "&"];
+
+fn tokens(source: &str) -> Result<Vec<Token>, String> {
+    let bytes = source.as_bytes();
+    let mut out: Vec<Token> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &source[i..];
+        match bytes[i] {
+            b' ' | b'\t' | b'\r' => i += 1,
+            b'\\' if rest.starts_with("\\\n") => i += 2,
+            b'\n' => {
+                out.push(Token::Newline);
+                i += 1;
+            }
+            b'#' => i += rest.find('\n').unwrap_or(rest.len()),
+            b'"' => {
+                let mut end = i + 1;
+                while end < bytes.len() && bytes[end] != b'"' { end += 1 + usize::from(bytes[end] == b'\\'); }
+                if end >= bytes.len() { return Err("unterminated string".into()); }
+                out.push(Token::Text(text_of(&source[i + 1..end])));
+                i = end + 1;
+            }
+            // Where a value ended, `/` divides
+            b'/' if !matches!(out.last(), Some(Token::Number(_) | Token::Text(_) | Token::Name(_) | Token::Regex(_) | Token::Op(")" | "]" | "$" | "++" | "--"))) => {
+                let mut end = i + 1;
+                let mut set = false;
+                while end < bytes.len() && (bytes[end] != b'/' || set) {
+                    match bytes[end] {
+                        b'\\' => end += 1,
+                        b'\n' => return Err("unterminated regular expression".into()),
+                        b'[' if !set => {
+                            set = true;
+                            // `[]...]` and `[^]...]` hold the bracket
+                            if bytes.get(end + 1) == Some(&b'^') { end += 1; }
+                            if bytes.get(end + 1) == Some(&b']') { end += 1; }
+                        }
+                        b']' => set = false,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if end >= bytes.len() { return Err("unterminated regular expression".into()); }
+                out.push(Token::Regex(source[i + 1..end].replace("\\/", "/")));
+                i = end + 1;
+            }
+            b if b.is_ascii_digit() || (b == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) => {
+                let len = number_len(rest);
+                out.push(Token::Number(rest[..len].parse().unwrap_or(0.0)));
+                i += len;
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+                let name = &rest[..len];
+                i += len;
+                out.push(match WORDS.iter().find(|w| **w == name) {
+                    Some(word) => Token::Word(word),
+                    None if bytes.get(i) == Some(&b'(') => Token::Call(name.into()),
+                    None => Token::Name(name.into()),
+                });
+            }
+            _ => {
+                let op = OPS.iter().find(|op| rest.starts_with(**op)).ok_or_else(|| format!("syntax error near {}", rest.chars().take(20).collect::<String>()))?;
+                out.push(Token::Op(match *op { "**" => "^", "**=" => "^=", op => op }));
+                i += op.len();
+            }
+        }
+    }
+    Ok(out)
 }
 
-enum VarKind {
-    Nr,
-    Nf,
-    Fs,
-    Ofs,
-    Named(String),
+fn text_of(raw: &str) -> String {
+    String::from_utf8_lossy(&escapes(&raw.replace("\\/", "/"), Escapes::Printf).0).into_owned()
 }
+
+/// How much of the start of `text` is a number.
+fn number_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| bytes[from.min(bytes.len())..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let mut at = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let whole = digits(at);
+    at += whole;
+    let mut fraction = 0;
+    if bytes.get(at) == Some(&b'.') {
+        fraction = digits(at + 1);
+        if whole + fraction > 0 { at += 1 + fraction; }
+    }
+    if whole + fraction == 0 { return 0; }
+    if matches!(bytes.get(at), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(bytes.get(at + 1), Some(b'+' | b'-')));
+        let power = digits(at + 1 + sign);
+        if power > 0 { at += 1 + sign + power; }
+    }
+    at
+}
+
+#[derive(Clone, Debug)]
+enum Value {
+    Number(f64),
+    Text(Rc<str>),
+    /// Input that looks like a number compares as one
+    Input(Rc<str>),
+    Unset,
+}
+
+impl Value {
+    fn text(text: impl Into<Rc<str>>) -> Self {
+        Value::Text(text.into())
+    }
+
+    fn number(&self) -> f64 {
+        match self {
+            Value::Number(n) => *n,
+            Value::Text(s) | Value::Input(s) => {
+                let s = s.trim_start();
+                s[..number_len(s)].parse().unwrap_or(0.0)
+            }
+            Value::Unset => 0.0,
+        }
+    }
+
+    /// Input whose whole text is a number.
+    fn numeric(&self) -> Option<f64> {
+        match self {
+            Value::Number(n) => Some(*n),
+            Value::Input(s) => {
+                let s = s.trim();
+                let len = number_len(s);
+                (len > 0 && len == s.len()).then(|| s.parse().unwrap_or(0.0))
+            }
+            Value::Unset => Some(0.0),
+            Value::Text(_) => None,
+        }
+    }
+
+    fn truth(&self) -> bool {
+        match (self, self.numeric()) {
+            (_, Some(n)) => n != 0.0,
+            (Value::Text(s) | Value::Input(s), None) => !s.is_empty(),
+            _ => false,
+        }
+    }
+}
+
+type Place = usize;
 
 enum Expr {
-    Empty,
-    StrLit(String),
-    NumLit(String, f64),
-    Var(VarKind),
-    FieldConst(usize),
-    FieldDyn(Box<Expr>),
-    ArrayGet(String, Box<Expr>),
-    Cmp(CmpOp, Box<Expr>, Box<Expr>),
-    Arith(ArithOp, Box<Expr>, Box<Expr>),
-    Concat(Vec<Expr>),
-    Length(Option<Box<Expr>>),
-    ToLower(Box<Expr>),
-    ToUpper(Box<Expr>),
+    Value(Value),
+    Regex(Regex),
+    Field(Box<Expr>),
+    Variable(Place),
+    Element(Place, Vec<Expr>),
+    In(Vec<Expr>, Place),
+    Assign(&'static str, Box<Expr>, Box<Expr>),
+    /// `++x`, `x++`: the step and whether the value is the old one
+    Step(f64, bool, Box<Expr>),
+    Not(Box<Expr>),
+    Minus(Box<Expr>),
+    Plus(Box<Expr>),
+    Binary(&'static str, Box<Expr>, Box<Expr>),
+    Concat(Box<Expr>, Box<Expr>),
+    Match(bool, Box<Expr>, Box<Expr>),
+    Choose(Box<Expr>, Box<Expr>, Box<Expr>),
+    Builtin(&'static str, Vec<Expr>),
+    Call(usize, Vec<Expr>),
+    Getline(Option<Box<Expr>>, Option<Box<Expr>>),
 }
 
-enum Lhs {
-    Var(String),
-    ArrayElem(String, Expr),
+enum Statement {
+    Expr(Expr),
+    /// Values, and a file with whether to append
+    Print(Vec<Expr>, Option<(bool, Expr)>),
+    Printf(Vec<Expr>, Option<(bool, Expr)>),
+    If(Expr, Block, Block),
+    While(Expr, Block),
+    Do(Block, Expr),
+    For(Block, Option<Expr>, Block, Block),
+    ForIn(Expr, Place, Block),
+    Break,
+    Continue,
+    Next,
+    Exit(Option<Expr>),
+    Return(Option<Expr>),
+    Delete(Place, Option<Vec<Expr>>),
 }
 
-enum Stmt {
-    ForIn { var: String, arr: String, body: Vec<Stmt> },
-    PrintLine,
-    Print(Vec<Expr>),
-    Printf(Expr, Vec<Expr>),
-    Inc(Lhs),
-    Dec(Lhs),
-    AddAssign(Lhs, Expr),
-    SubAssign(Lhs, Expr),
-    Assign(Lhs, Expr),
-}
-
-#[derive(Default)]
-struct AwkState {
-    vars: BTreeMap<String, String>,
-    arrays: BTreeMap<String, BTreeMap<String, String>>,
-    fs: String,
-    fs_regex: Option<Regex>,
-    ofs: String,
-    nr: usize,
-    field_ranges: Vec<(usize, usize)>,
-    line: String,
-}
-
-impl AwkState {
-    fn new(fs: String) -> Self {
-        let fs_regex = if fs.len() > 1 { Regex::new(&fs).ok() } else { None };
-        let mut vars = BTreeMap::new();
-        vars.insert("FS".to_string(), fs.clone());
-        vars.insert("OFS".to_string(), " ".to_string());
-        Self {
-            vars,
-            arrays: BTreeMap::new(),
-            fs,
-            fs_regex,
-            ofs: " ".to_string(),
-            nr: 0,
-            field_ranges: Vec::with_capacity(16),
-            line: String::new(),
-        }
-    }
-
-    fn set_record(&mut self, line: &str) {
-        self.nr += 1;
-        self.line.clear();
-        self.line.push_str(line);
-        self.field_ranges.clear();
-        let base = self.line.as_ptr() as usize;
-        if self.fs == " " {
-            for part in self.line.split_whitespace() {
-                let start = part.as_ptr() as usize - base;
-                self.field_ranges.push((start, start + part.len()));
-            }
-        } else if self.fs.len() == 1 {
-            let ch = self.fs.chars().next().unwrap();
-            for part in self.line.split(ch) {
-                let start = part.as_ptr() as usize - base;
-                self.field_ranges.push((start, start + part.len()));
-            }
-        } else if let Some(ref re) = self.fs_regex {
-            for part in re.split(&self.line) {
-                let start = part.as_ptr() as usize - base;
-                self.field_ranges.push((start, start + part.len()));
-            }
-        } else {
-            for part in self.line.split(&self.fs) {
-                let start = part.as_ptr() as usize - base;
-                self.field_ranges.push((start, start + part.len()));
-            }
-        }
-    }
-
-    #[inline]
-    fn get_field_str(&self, idx: usize) -> &str {
-        if idx == 0 {
-            &self.line
-        } else if let Some(&(s, e)) = self.field_ranges.get(idx - 1) {
-            &self.line[s..e]
-        } else {
-            ""
-        }
-    }
-
-    #[inline]
-    fn get_var_cow(&self, name: &str) -> Cow<'_, str> {
-        match name {
-            "NR" => Cow::Owned(self.nr.to_string()),
-            "NF" => Cow::Owned(self.field_ranges.len().to_string()),
-            "FS" => Cow::Borrowed(&self.fs),
-            "OFS" => Cow::Borrowed(&self.ofs),
-            _ => match self.vars.get(name) {
-                Some(v) => Cow::Borrowed(v.as_str()),
-                None => Cow::Borrowed(""),
-            },
-        }
-    }
-
-    fn set_var(&mut self, name: &str, val: String) {
-        match name {
-            "FS" => {
-                self.fs_regex = if val.len() > 1 { Regex::new(&val).ok() } else { None };
-                self.fs = val.clone();
-            }
-            "OFS" => self.ofs = val.clone(),
-            _ => {}
-        }
-        if let Some(slot) = self.vars.get_mut(name) {
-            *slot = val;
-        } else {
-            self.vars.insert(name.to_string(), val);
-        }
-    }
-
-    #[inline]
-    fn eval_num(&self, expr: &Expr) -> f64 {
-        match expr {
-            Expr::Empty => 0.0,
-            Expr::NumLit(_, n) => *n,
-            Expr::Var(VarKind::Nr) => self.nr as f64,
-            Expr::Var(VarKind::Nf) => self.field_ranges.len() as f64,
-            Expr::FieldConst(idx) => to_num(self.get_field_str(*idx)),
-            Expr::Arith(op, l, r) => {
-                let a = self.eval_num(l);
-                let b = self.eval_num(r);
-                match op {
-                    ArithOp::Add => a + b,
-                    ArithOp::Sub => a - b,
-                    ArithOp::Mul => a * b,
-                    ArithOp::Div => if b == 0.0 { 0.0 } else { a / b },
-                    ArithOp::Rem => if b == 0.0 { 0.0 } else { a % b },
-                }
-            }
-            Expr::Cmp(op, l, r) => if self.eval_cmp(*op, l, r) { 1.0 } else { 0.0 },
-            _ => to_num(&self.eval_expr(expr)),
-        }
-    }
-
-    #[inline]
-    fn eval_cmp(&self, op: CmpOp, l_expr: &Expr, r_expr: &Expr) -> bool {
-        let l = self.eval_expr(l_expr);
-        let r = self.eval_expr(r_expr);
-        match (l.parse::<f64>(), r.parse::<f64>()) {
-            (Ok(a), Ok(b)) => match op {
-                CmpOp::Eq => a == b,
-                CmpOp::Ne => a != b,
-                CmpOp::Ge => a >= b,
-                CmpOp::Le => a <= b,
-                CmpOp::Gt => a > b,
-                CmpOp::Lt => a < b,
-            },
-            _ => match op {
-                CmpOp::Eq => l == r,
-                CmpOp::Ne => l != r,
-                CmpOp::Ge => l >= r,
-                CmpOp::Le => l <= r,
-                CmpOp::Gt => l > r,
-                CmpOp::Lt => l < r,
-            },
-        }
-    }
-
-    #[inline]
-    fn eval_truthy(&self, expr: &Expr) -> bool {
-        match expr {
-            Expr::Cmp(op, l, r) => self.eval_cmp(*op, l, r),
-            Expr::Var(VarKind::Nr) => self.nr != 0,
-            Expr::Var(VarKind::Nf) => !self.field_ranges.is_empty(),
-            _ => {
-                let v = self.eval_expr(expr);
-                !v.is_empty() && v != "0"
-            }
-        }
-    }
-
-    fn eval_expr<'a>(&'a self, expr: &'a Expr) -> Cow<'a, str> {
-        match expr {
-            Expr::Empty => Cow::Borrowed(""),
-            Expr::StrLit(s) => Cow::Borrowed(s.as_str()),
-            Expr::NumLit(s, _) => Cow::Borrowed(s.as_str()),
-            Expr::Var(VarKind::Nr) => Cow::Owned(self.nr.to_string()),
-            Expr::Var(VarKind::Nf) => Cow::Owned(self.field_ranges.len().to_string()),
-            Expr::Var(VarKind::Fs) => Cow::Borrowed(&self.fs),
-            Expr::Var(VarKind::Ofs) => Cow::Borrowed(&self.ofs),
-            Expr::Var(VarKind::Named(name)) => match self.vars.get(name.as_str()) {
-                Some(v) => Cow::Borrowed(v.as_str()),
-                None => Cow::Borrowed(""),
-            },
-            Expr::FieldConst(idx) => Cow::Borrowed(self.get_field_str(*idx)),
-            Expr::FieldDyn(inner) => {
-                let idx = self.eval_num(inner).max(0.0) as usize;
-                Cow::Borrowed(self.get_field_str(idx))
-            }
-            Expr::ArrayGet(arr, key_expr) => {
-                let key = self.eval_expr(key_expr);
-                match self.arrays.get(arr.as_str()).and_then(|m| m.get(key.as_ref())) {
-                    Some(v) => Cow::Borrowed(v.as_str()),
-                    None => Cow::Borrowed(""),
-                }
-            }
-            Expr::Cmp(op, l, r) => {
-                if self.eval_cmp(*op, l, r) {
-                    Cow::Borrowed("1")
-                } else {
-                    Cow::Borrowed("0")
-                }
-            }
-            Expr::Arith(op, l, r) => {
-                let a = self.eval_num(l);
-                let b = self.eval_num(r);
-                let v = match op {
-                    ArithOp::Add => a + b,
-                    ArithOp::Sub => a - b,
-                    ArithOp::Mul => a * b,
-                    ArithOp::Div => if b == 0.0 { 0.0 } else { a / b },
-                    ArithOp::Rem => if b == 0.0 { 0.0 } else { a % b },
-                };
-                Cow::Owned(fmt_num(v))
-            }
-            Expr::Concat(parts) => {
-                let mut out = String::new();
-                for p in parts {
-                    out.push_str(&self.eval_expr(p));
-                }
-                Cow::Owned(out)
-            }
-            Expr::Length(inner) => {
-                let count = match inner {
-                    None => self.line.chars().count(),
-                    Some(e) => self.eval_expr(e).chars().count(),
-                };
-                Cow::Owned(count.to_string())
-            }
-            Expr::ToLower(inner) => Cow::Owned(self.eval_expr(inner).to_lowercase()),
-            Expr::ToUpper(inner) => Cow::Owned(self.eval_expr(inner).to_uppercase()),
-        }
-    }
-
-    fn exec_stmts(&mut self, stmts: &[Stmt], stdout: &mut Vec<u8>) {
-        for stmt in stmts {
-            match stmt {
-                Stmt::ForIn { var, arr, body } => {
-                    let keys: Vec<String> = self
-                        .arrays
-                        .get(arr.as_str())
-                        .map(|m| m.keys().cloned().collect())
-                        .unwrap_or_default();
-                    for k in keys {
-                        self.set_var(var, k);
-                        self.exec_stmts(body, stdout);
-                    }
-                }
-                Stmt::PrintLine => {
-                    stdout.extend_from_slice(self.line.as_bytes());
-                    stdout.push(b'\n');
-                }
-                Stmt::Print(args) => {
-                    for (idx, a) in args.iter().enumerate() {
-                        if idx > 0 {
-                            stdout.extend_from_slice(self.ofs.as_bytes());
-                        }
-                        let v = self.eval_expr(a);
-                        stdout.extend_from_slice(v.as_bytes());
-                    }
-                    stdout.push(b'\n');
-                }
-                Stmt::Printf(fmt_expr, arg_exprs) => {
-                    let fmt = self.eval_expr(fmt_expr).into_owned();
-                    let vals: Vec<String> = arg_exprs
-                        .iter()
-                        .map(|a| self.eval_expr(a).into_owned())
-                        .collect();
-                    let rendered = format_printf(&fmt, &vals);
-                    stdout.extend_from_slice(rendered.as_bytes());
-                }
-                Stmt::Inc(lhs) => {
-                    self.update_lhs_num(lhs, |cur| cur + 1.0);
-                }
-                Stmt::Dec(lhs) => {
-                    self.update_lhs_num(lhs, |cur| cur - 1.0);
-                }
-                Stmt::AddAssign(lhs, rhs_expr) => {
-                    let rhs = self.eval_num(rhs_expr);
-                    self.update_lhs_num(lhs, |cur| cur + rhs);
-                }
-                Stmt::SubAssign(lhs, rhs_expr) => {
-                    let rhs = self.eval_num(rhs_expr);
-                    self.update_lhs_num(lhs, |cur| cur - rhs);
-                }
-                Stmt::Assign(lhs, rhs_expr) => {
-                    let val = self.eval_expr(rhs_expr).into_owned();
-                    self.set_lhs(lhs, val);
-                }
-            }
-        }
-    }
-
-    fn set_lhs(&mut self, lhs: &Lhs, val: String) {
-        match lhs {
-            Lhs::ArrayElem(arr, key_expr) => {
-                let key = self.eval_expr(key_expr).into_owned();
-                if let Some(map) = self.arrays.get_mut(arr.as_str()) {
-                    map.insert(key, val);
-                } else {
-                    let mut map = BTreeMap::new();
-                    map.insert(key, val);
-                    self.arrays.insert(arr.clone(), map);
-                }
-            }
-            Lhs::Var(name) => {
-                self.set_var(name, val);
-            }
-        }
-    }
-
-    fn update_lhs_num<F: FnOnce(f64) -> f64>(&mut self, lhs: &Lhs, f: F) {
-        match lhs {
-            Lhs::ArrayElem(arr, key_expr) => {
-                let key = self.eval_expr(key_expr).into_owned();
-                let cur = self
-                    .arrays
-                    .get(arr.as_str())
-                    .and_then(|m| m.get(key.as_str()))
-                    .map_or(0.0, |s| to_num(s));
-                let next = fmt_num(f(cur));
-                if let Some(map) = self.arrays.get_mut(arr.as_str()) {
-                    map.insert(key, next);
-                } else {
-                    let mut map = BTreeMap::new();
-                    map.insert(key, next);
-                    self.arrays.insert(arr.clone(), map);
-                }
-            }
-            Lhs::Var(name) => {
-                let cur = to_num(&self.get_var_cow(name));
-                let next = fmt_num(f(cur));
-                self.set_var(name, next);
-            }
-        }
-    }
-}
+type Block = Vec<Statement>;
 
 enum Pattern {
     Begin,
     End,
     Always,
-    Regex(Regex),
-    Expr(Expr),
+    When(Expr),
+    /// From one to the other; whether it is inside is kept by the rule's number
+    Range(Expr, Expr),
 }
 
-struct Rule {
-    pattern: Pattern,
-    action: Vec<Stmt>,
+#[derive(Default)]
+struct Program {
+    rules: Vec<(Pattern, Option<Block>)>,
+    functions: Vec<(usize, Block)>,
+    globals: Vec<String>,
 }
 
-fn parse_lhs(raw: &str) -> Lhs {
-    let s = raw.trim();
-    if let Some(bracket) = s.find('[') {
-        if s.ends_with(']') {
-            let arr = s[..bracket].trim().to_string();
-            let key = parse_expr(&s[bracket + 1..s.len() - 1]);
-            return Lhs::ArrayElem(arr, key);
-        }
-    }
-    Lhs::Var(s.to_string())
+const BUILTINS: [&str; 20] = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt",
+    "int", "rand", "srand", "tolower", "toupper", "systime"];
+/// A function's own variables are numbered from here.
+const LOCAL: usize = 1 << 30;
+/// How deep functions and expressions may nest before the program is refused.
+const MAX_DEPTH: usize = 200;
+
+struct Parser {
+    tokens: Vec<Token>,
+    at: usize,
+    program: Program,
+    locals: Vec<String>,
+    functions: HashMap<String, usize>,
+    /// Inside `print`'s list `>` is a redirection
+    no_greater: bool,
+    depth: usize,
 }
 
-fn parse_expr(raw: &str) -> Expr {
-    let s = raw.trim();
-    if s.is_empty() {
-        return Expr::Empty;
+impl Parser {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.at)
     }
-    if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-        return Expr::StrLit(unescape_str(&s[1..s.len() - 1]));
+
+    fn op(&mut self, op: &str) -> bool {
+        let found = matches!(self.peek(), Some(Token::Op(o)) if *o == op);
+        self.at += usize::from(found);
+        found
     }
-    for (tok, op) in [
-        ("==", CmpOp::Eq),
-        ("!=", CmpOp::Ne),
-        (">=", CmpOp::Ge),
-        ("<=", CmpOp::Le),
-        (">", CmpOp::Gt),
-        ("<", CmpOp::Lt),
-    ] {
-        if let Some(pos) = find_top_level(s, tok) {
-            return Expr::Cmp(
-                op,
-                Box::new(parse_expr(&s[..pos])),
-                Box::new(parse_expr(&s[pos + tok.len()..])),
-            );
+
+    fn word(&mut self, word: &str) -> bool {
+        let found = matches!(self.peek(), Some(Token::Word(w)) if *w == word);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn need(&mut self, op: &str) -> Result<(), String> {
+        if self.op(op) { Ok(()) } else { Err(format!("syntax error: expected {op}, got {}", self.shown())) }
+    }
+
+    fn shown(&self) -> String {
+        match self.peek() {
+            None => "the end of the program".into(),
+            Some(Token::Newline) => "the end of the line".into(),
+            Some(Token::Number(n)) => n.to_string(),
+            Some(Token::Text(s) | Token::Regex(s) | Token::Name(s) | Token::Call(s)) => s.clone(),
+            Some(Token::Word(s) | Token::Op(s)) => s.to_string(),
         }
     }
-    if let Some(pos) = find_top_level_right(s, '+') {
-        return Expr::Arith(
-            ArithOp::Add,
-            Box::new(parse_expr(&s[..pos])),
-            Box::new(parse_expr(&s[pos + 1..])),
-        );
+
+    fn newlines(&mut self) {
+        while matches!(self.peek(), Some(Token::Newline)) { self.at += 1; }
     }
-    if let Some(pos) = find_top_level_right(s, '-') {
-        if pos > 0 {
-            return Expr::Arith(
-                ArithOp::Sub,
-                Box::new(parse_expr(&s[..pos])),
-                Box::new(parse_expr(&s[pos + 1..])),
-            );
-        }
+
+    fn ends(&mut self) {
+        while matches!(self.peek(), Some(Token::Newline | Token::Op(";"))) { self.at += 1; }
     }
-    for (ch, op) in [('*', ArithOp::Mul), ('/', ArithOp::Div), ('%', ArithOp::Rem)] {
-        if let Some(pos) = find_top_level_right(s, ch) {
-            return Expr::Arith(
-                op,
-                Box::new(parse_expr(&s[..pos])),
-                Box::new(parse_expr(&s[pos + 1..])),
-            );
-        }
+
+    fn place(&mut self, name: &str) -> Place {
+        if let Some(at) = self.locals.iter().position(|l| l == name) { return LOCAL + at; }
+        global(&mut self.program.globals, name)
     }
-    let parts = split_concat(s);
-    if parts.len() > 1 {
-        return Expr::Concat(parts.iter().map(|p| parse_expr(p)).collect());
-    }
-    if let Some(rest) = s.strip_prefix('$') {
-        let rt = rest.trim();
-        if let Ok(idx) = rt.parse::<usize>() {
-            return Expr::FieldConst(idx);
-        }
-        return Expr::FieldDyn(Box::new(parse_expr(rest)));
-    }
-    if let Some(bracket) = s.find('[') {
-        if s.ends_with(']') {
-            let arr = s[..bracket].trim();
-            if !arr.is_empty() && arr.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-                return Expr::ArrayGet(
-                    arr.to_string(),
-                    Box::new(parse_expr(&s[bracket + 1..s.len() - 1])),
-                );
+
+    fn program(&mut self) -> Result<(), String> {
+        // Functions may be called before they are defined
+        for i in 0..self.tokens.len() {
+            if matches!(self.tokens[i], Token::Word("function" | "func")) {
+                if let Some(Token::Name(name) | Token::Call(name)) = self.tokens.get(i + 1) {
+                    let next = self.functions.len();
+                    self.functions.insert(name.clone(), next);
+                }
             }
         }
+        self.ends();
+        while self.peek().is_some() {
+            if self.word("function") || self.word("func") {
+                let Some(Token::Name(_) | Token::Call(_)) = self.peek() else { return Err(format!("syntax error: expected a function's name, got {}", self.shown())) };
+                self.at += 1;
+                self.need("(")?;
+                self.locals.clear();
+                while !self.op(")") {
+                    let Some(Token::Name(name)) = self.peek().cloned() else { return Err(format!("syntax error: expected a parameter, got {}", self.shown())) };
+                    self.at += 1;
+                    self.locals.push(name);
+                    self.op(",");
+                    self.newlines();
+                }
+                self.newlines();
+                let count = self.locals.len();
+                let body = self.block()?;
+                self.program.functions.push((count, body));
+                self.locals.clear();
+            } else {
+                let pattern = if self.word("BEGIN") { Pattern::Begin } else if self.word("END") { Pattern::End } else if matches!(self.peek(), Some(Token::Op("{"))) { Pattern::Always } else {
+                    let from = self.expr()?;
+                    if self.op(",") {
+                        self.newlines();
+                        Pattern::Range(from, self.expr()?)
+                    } else { Pattern::When(from) }
+                };
+                let action = if matches!(self.peek(), Some(Token::Op("{"))) { Some(self.block()?) } else { None };
+                if action.is_none() && matches!(pattern, Pattern::Begin | Pattern::End) { return Err("syntax error: BEGIN and END need an action".into()); }
+                self.program.rules.push((pattern, action));
+            }
+            if !matches!(self.peek(), None | Some(Token::Newline | Token::Op(";"))) && !matches!(self.tokens.get(self.at - 1), Some(Token::Op("}"))) {
+                return Err(format!("syntax error near {}", self.shown()));
+            }
+            self.ends();
+        }
+        Ok(())
     }
-    if let Some(inner) = s.strip_prefix("length(").and_then(|x| x.strip_suffix(')')) {
-        let it = inner.trim();
-        return Expr::Length(if it.is_empty() { None } else { Some(Box::new(parse_expr(it))) });
+
+    fn block(&mut self) -> Result<Block, String> {
+        self.need("{")?;
+        let mut out = Vec::new();
+        self.ends();
+        while !self.op("}") {
+            if self.peek().is_none() { return Err("syntax error: expected }".into()); }
+            out.push(self.statement()?);
+            self.ends();
+        }
+        Ok(out)
     }
-    if let Some(inner) = s.strip_prefix("tolower(").and_then(|x| x.strip_suffix(')')) {
-        return Expr::ToLower(Box::new(parse_expr(inner)));
+
+    /// The body of an `if` or a loop.
+    fn body(&mut self) -> Result<Block, String> {
+        self.newlines();
+        if matches!(self.peek(), Some(Token::Op("{"))) { return self.block(); }
+        if self.op(";") { return Ok(Vec::new()); }
+        Ok(vec![self.statement()?])
     }
-    if let Some(inner) = s.strip_prefix("toupper(").and_then(|x| x.strip_suffix(')')) {
-        return Expr::ToUpper(Box::new(parse_expr(inner)));
+
+    fn statement(&mut self) -> Result<Statement, String> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH { return Err("the program nests too deeply".into()); }
+        let statement = self.one();
+        self.depth -= 1;
+        statement
     }
-    if let Ok(n) = s.parse::<f64>() {
-        return Expr::NumLit(s.to_string(), n);
+
+    fn one(&mut self) -> Result<Statement, String> {
+        if matches!(self.peek(), Some(Token::Op("{"))) {
+            return Ok(Statement::If(Expr::Value(Value::Number(1.0)), self.block()?, Vec::new()));
+        }
+        let Some(Token::Word(word)) = self.peek().cloned().filter(|t| *t != Token::Word("getline")) else { return self.simple() };
+        self.at += 1;
+        let statement = match word {
+            "if" => {
+                self.need("(")?;
+                let test = self.expr()?;
+                self.need(")")?;
+                let yes = self.body()?;
+                let before = self.at;
+                self.ends();
+                let no = if self.word("else") { self.body()? } else {
+                    self.at = before;
+                    Vec::new()
+                };
+                return Ok(Statement::If(test, yes, no));
+            }
+            "while" => {
+                self.need("(")?;
+                let test = self.expr()?;
+                self.need(")")?;
+                return Ok(Statement::While(test, self.body()?));
+            }
+            "do" => {
+                let body = self.body()?;
+                self.ends();
+                if !self.word("while") { return Err(format!("syntax error: expected while, got {}", self.shown())); }
+                self.need("(")?;
+                let test = self.expr()?;
+                self.need(")")?;
+                Statement::Do(body, test)
+            }
+            "for" => {
+                self.need("(")?;
+                if let (Some(Token::Name(name)), Some(Token::Word("in")), Some(Token::Name(array)), Some(Token::Op(")"))) =
+                    (self.tokens.get(self.at).cloned(), self.tokens.get(self.at + 1), self.tokens.get(self.at + 2).cloned(), self.tokens.get(self.at + 3))
+                {
+                    self.at += 4;
+                    let (name, array) = (self.place(&name), self.place(&array));
+                    return Ok(Statement::ForIn(Expr::Variable(name), array, self.body()?));
+                }
+                let first = if self.op(";") { Vec::new() } else {
+                    let first = self.simple()?;
+                    self.need(";")?;
+                    vec![first]
+                };
+                self.newlines();
+                let test = if self.op(";") { None } else {
+                    let test = self.expr()?;
+                    self.need(";")?;
+                    Some(test)
+                };
+                self.newlines();
+                let step = if self.op(")") { Vec::new() } else {
+                    let step = self.simple()?;
+                    self.need(")")?;
+                    vec![step]
+                };
+                return Ok(Statement::For(first, test, step, self.body()?));
+            }
+            "break" => Statement::Break,
+            "continue" => Statement::Continue,
+            "next" => Statement::Next,
+            "exit" | "return" => {
+                let value = if self.at_end() { None } else { Some(self.expr()?) };
+                if word == "exit" { Statement::Exit(value) } else { Statement::Return(value) }
+            }
+            _ => {
+                self.at -= 1;
+                self.simple()?
+            }
+        };
+        self.ended()?;
+        Ok(statement)
     }
-    match s {
-        "NR" => Expr::Var(VarKind::Nr),
-        "NF" => Expr::Var(VarKind::Nf),
-        "FS" => Expr::Var(VarKind::Fs),
-        "OFS" => Expr::Var(VarKind::Ofs),
-        _ => Expr::Var(VarKind::Named(s.to_string())),
+
+    fn at_end(&self) -> bool {
+        matches!(self.peek(), None | Some(Token::Newline | Token::Op(";" | "}" | ")" | ">" | ">>" | "|")))
+    }
+
+    fn ended(&self) -> Result<(), String> {
+        if matches!(self.peek(), None | Some(Token::Newline | Token::Op(";" | "}"))) { Ok(()) } else { Err(format!("syntax error near {}", self.shown())) }
+    }
+
+    /// A statement `for` also takes in its parentheses.
+    fn simple(&mut self) -> Result<Statement, String> {
+        if self.word("delete") {
+            let Some(Token::Name(name)) = self.peek().cloned() else { return Err("syntax error: delete needs an array".into()) };
+            self.at += 1;
+            let array = self.place(&name);
+            let keys = if self.op("[") { Some(self.list("]")?) } else { None };
+            return Ok(Statement::Delete(array, keys));
+        }
+        let prints = if self.word("print") { "print" } else if self.word("printf") { "printf" } else { return Ok(Statement::Expr(self.expr()?)) };
+        let mut values = Vec::new();
+        self.no_greater = true;
+        if !self.at_end() {
+            // `print (a, b) > file`, but `print (a)(b)` and `print (a) + 1` are expressions
+            let start = self.at;
+            let grouped = self.op("(").then(|| self.unrestricted(|p| p.list(")"))).transpose().ok().flatten().filter(|_| self.at_end());
+            values = match grouped {
+                Some(values) => values,
+                None => {
+                    self.at = start;
+                    let mut values = vec![self.expr()?];
+                    while self.op(",") {
+                        self.newlines();
+                        values.push(self.expr()?);
+                    }
+                    values
+                }
+            };
+        }
+        self.no_greater = false;
+        let append = matches!(self.peek(), Some(Token::Op(">>")));
+        let file = if self.op(">") || self.op(">>") { Some((append, self.concat()?)) } else { None };
+        if matches!(self.peek(), Some(Token::Op("|"))) { return Err("output to a command (`print | \"command\"`) is not supported".into()); }
+        if prints == "print" { return Ok(Statement::Print(values, file)); }
+        if values.is_empty() { return Err("syntax error: printf needs a format".into()); }
+        Ok(Statement::Printf(values, file))
+    }
+
+    fn list(&mut self, end: &str) -> Result<Vec<Expr>, String> {
+        let mut out = Vec::new();
+        self.newlines();
+        while !self.op(end) {
+            out.push(self.expr()?);
+            self.newlines();
+            if !self.op(",") && !matches!(self.peek(), Some(Token::Op(o)) if *o == end) { return Err(format!("syntax error near {}", self.shown())); }
+            self.newlines();
+        }
+        Ok(out)
+    }
+
+    /// Between brackets `>` compares again.
+    fn unrestricted<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::take(&mut self.no_greater);
+        let value = f(self);
+        self.no_greater = outer;
+        value
+    }
+
+    fn expr(&mut self) -> Result<Expr, String> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH { return Err("the program nests too deeply".into()); }
+        let value = self.ternary();
+        self.depth -= 1;
+        let value = value?;
+        if matches!(value, Expr::Variable(_) | Expr::Element(..) | Expr::Field(_)) {
+            for op in ["=", "+=", "-=", "*=", "/=", "%=", "^="] {
+                if self.op(op) {
+                    self.newlines();
+                    return Ok(Expr::Assign(op, Box::new(value), Box::new(self.expr()?)));
+                }
+            }
+        }
+        Ok(value)
+    }
+
+    fn ternary(&mut self) -> Result<Expr, String> {
+        let test = self.or()?;
+        if !self.op("?") { return Ok(test); }
+        self.newlines();
+        let yes = self.expr()?;
+        self.newlines();
+        self.need(":")?;
+        self.newlines();
+        Ok(Expr::Choose(Box::new(test), Box::new(yes), Box::new(self.expr()?)))
+    }
+
+    fn or(&mut self) -> Result<Expr, String> {
+        let mut value = self.and()?;
+        while self.op("||") {
+            self.newlines();
+            value = Expr::Binary("||", Box::new(value), Box::new(self.and()?));
+        }
+        Ok(value)
+    }
+
+    fn and(&mut self) -> Result<Expr, String> {
+        let mut value = self.within()?;
+        while self.op("&&") {
+            self.newlines();
+            value = Expr::Binary("&&", Box::new(value), Box::new(self.within()?));
+        }
+        Ok(value)
+    }
+
+    fn within(&mut self) -> Result<Expr, String> {
+        let mut value = self.matching()?;
+        while self.word("in") {
+            let Some(Token::Name(name)) = self.peek().cloned() else { return Err("syntax error: expected an array after in".into()) };
+            self.at += 1;
+            value = Expr::In(vec![value], self.place(&name));
+        }
+        Ok(value)
+    }
+
+    fn matching(&mut self) -> Result<Expr, String> {
+        let mut value = self.comparison()?;
+        loop {
+            let negated = matches!(self.peek(), Some(Token::Op("!~")));
+            if !self.op("~") && !self.op("!~") { return Ok(value); }
+            value = Expr::Match(negated, Box::new(value), Box::new(self.comparison()?));
+        }
+    }
+
+    fn comparison(&mut self) -> Result<Expr, String> {
+        let value = self.concat()?;
+        for op in ["<=", "<", "==", "!=", ">=", ">"] {
+            if op == ">" && self.no_greater { continue; }
+            if self.op(op) { return Ok(Expr::Binary(op, Box::new(value), Box::new(self.concat()?))); }
+        }
+        Ok(value)
+    }
+
+    fn concat(&mut self) -> Result<Expr, String> {
+        let mut value = self.sum()?;
+        while match self.peek() {
+            Some(Token::Number(_) | Token::Text(_) | Token::Regex(_) | Token::Name(_) | Token::Call(_)) => true,
+            Some(Token::Op(op)) => matches!(*op, "(" | "$" | "!" | "-" | "+" | "++" | "--"),
+            _ => false,
+        } {
+            value = Expr::Concat(Box::new(value), Box::new(self.sum()?));
+        }
+        Ok(value)
+    }
+
+    fn sum(&mut self) -> Result<Expr, String> {
+        let mut value = self.product()?;
+        while let Some(Token::Op(op @ ("+" | "-"))) = self.peek().cloned() {
+            self.at += 1;
+            value = Expr::Binary(op, Box::new(value), Box::new(self.product()?));
+        }
+        Ok(value)
+    }
+
+    fn product(&mut self) -> Result<Expr, String> {
+        let mut value = self.unary()?;
+        while let Some(Token::Op(op @ ("*" | "/" | "%"))) = self.peek().cloned() {
+            self.at += 1;
+            value = Expr::Binary(op, Box::new(value), Box::new(self.unary()?));
+        }
+        Ok(value)
+    }
+
+    fn unary(&mut self) -> Result<Expr, String> {
+        if self.op("!") { return Ok(Expr::Not(Box::new(self.unary()?))); }
+        if self.op("-") { return Ok(Expr::Minus(Box::new(self.unary()?))); }
+        if self.op("+") { return Ok(Expr::Plus(Box::new(self.unary()?))); }
+        self.power()
+    }
+
+    fn power(&mut self) -> Result<Expr, String> {
+        let base = self.postfix()?;
+        if !self.op("^") { return Ok(base); }
+        // The exponent may have a sign, and powers group from the right
+        let exponent = if self.op("-") { Expr::Minus(Box::new(self.power()?)) } else { self.power()? };
+        Ok(Expr::Binary("^", Box::new(base), Box::new(exponent)))
+    }
+
+    fn postfix(&mut self) -> Result<Expr, String> {
+        let value = self.primary()?;
+        if matches!(value, Expr::Variable(_) | Expr::Element(..) | Expr::Field(_)) {
+            if self.op("++") { return Ok(Expr::Step(1.0, true, Box::new(value))); }
+            if self.op("--") { return Ok(Expr::Step(-1.0, true, Box::new(value))); }
+        }
+        Ok(value)
+    }
+
+    fn primary(&mut self) -> Result<Expr, String> {
+        let shown = self.shown();
+        let Some(token) = self.peek().cloned() else { return Err("syntax error at the end of the program".into()) };
+        self.at += 1;
+        Ok(match token {
+            Token::Number(n) => Expr::Value(Value::Number(n)),
+            Token::Text(s) => Expr::Value(Value::text(s)),
+            Token::Regex(s) => Expr::Regex(compile(&s)?),
+            Token::Op("$") => {
+                let step = if self.op("++") { Some(1.0) } else if self.op("--") { Some(-1.0) } else { None };
+                let of = self.primary()?;
+                Expr::Field(Box::new(match step { Some(by) => Expr::Step(by, false, Box::new(of)), None => of }))
+            }
+            Token::Op(op @ ("++" | "--")) => Expr::Step(if op == "++" { 1.0 } else { -1.0 }, false, Box::new(self.primary()?)),
+            Token::Op("(") => {
+                let mut values = self.unrestricted(|p| p.list(")"))?;
+                if values.len() == 1 {
+                    // A group is a value of its own: `(x) = 1` is none, and `(x)++` neither
+                    let value = values.remove(0);
+                    return Ok(if matches!(value, Expr::Variable(_) | Expr::Element(..)) { Expr::Choose(Box::new(Expr::Value(Value::Number(1.0))), Box::new(value), Box::new(Expr::Value(Value::Unset))) } else { value });
+                }
+                if values.is_empty() || !self.word("in") { return Err("syntax error: expected one value in ( )".into()); }
+                let Some(Token::Name(name)) = self.peek().cloned() else { return Err("syntax error: expected an array after in".into()) };
+                self.at += 1;
+                Expr::In(values, self.place(&name))
+            }
+            Token::Name(name) if name == "length" => Expr::Builtin("length", Vec::new()),
+            Token::Name(name) => {
+                let place = self.place(&name);
+                if self.op("[") { Expr::Element(place, self.unrestricted(|p| p.list("]"))?) } else { Expr::Variable(place) }
+            }
+            Token::Call(name) => {
+                self.at += 1;
+                let args = self.unrestricted(|p| p.list(")"))?;
+                if let Some(at) = self.functions.get(&name) { Expr::Call(*at, args) } else if let Some(builtin) = BUILTINS.iter().find(|b| **b == name) {
+                    let least = match *builtin { "substr" | "index" | "split" | "sub" | "gsub" | "match" | "atan2" => 2, "length" | "rand" | "srand" | "systime" => 0, _ => 1 };
+                    if args.len() < least { return Err(format!("{name}: expected {least} arguments")); }
+                    if *builtin == "split" && !matches!(args[1], Expr::Variable(_)) { return Err("split: the second argument is an array".into()); }
+                    Expr::Builtin(builtin, args)
+                } else {
+                    return Err(format!("{name}: no such function"));
+                }
+            }
+            Token::Word("getline") => {
+                let to = if matches!(self.peek(), Some(Token::Name(_) | Token::Op("$"))) { Some(Box::new(self.primary()?)) } else { None };
+                let from = if self.op("<") { Some(Box::new(self.primary()?)) } else { None };
+                Expr::Getline(to, from)
+            }
+            _ => return Err(format!("syntax error near {shown}")),
+        })
     }
 }
 
-fn parse_stmts(body: &str) -> Vec<Stmt> {
+fn global(names: &mut Vec<String>, name: &str) -> Place {
+    names.iter().position(|n| n == name).unwrap_or_else(|| {
+        names.push(name.into());
+        names.len() - 1
+    })
+}
+
+fn compile(pattern: &str) -> Result<Regex, String> {
+    Regex::new(&regex_of(pattern, true)).map_err(|_| format!("invalid regular expression /{pattern}/"))
+}
+
+type Array = BTreeMap<Rc<str>, Value>;
+
+#[derive(Clone)]
+enum Cell {
+    Value(Value),
+    Array(Array),
+}
+
+enum Flow {
+    On,
+    Break,
+    Continue,
+    Next,
+    Exit,
+    Return(Value),
+}
+
+/// Why a program ends early.
+type Fault = String;
+
+/// Where the variables awk itself reads are.
+struct Special {
+    nr: Place, nf: Place, fnr: Place, fs: Place, ofs: Place, ors: Place, rs: Place, subsep: Place, filename: Place, rstart: Place, rlength: Place, convfmt: Place,
+}
+
+struct Machine<'a> {
+    program: &'a Program,
+    special: Special,
+    globals: Vec<Cell>,
+    frames: Vec<Vec<Cell>>,
+    record: Rc<str>,
+    fields: Vec<Value>,
+    split: bool,
+    /// NF or a field changed since `$0` was last put together
+    stale: bool,
+    inputs: Vec<(String, String)>,
+    /// The input that is read, how far, and the files `getline < file` reads
+    input: usize,
+    offset: usize,
+    reading: HashMap<String, (String, usize)>,
+    written: HashMap<String, Vec<u8>>,
+    regexes: HashMap<Rc<str>, Rc<Regex>>,
+    seed: u64,
+    status: i32,
+    inside: Vec<bool>,
+    cwd: &'a str,
+    out: &'a mut Vec<u8>,
+    err: &'a mut Vec<u8>,
+}
+
+fn shown(n: f64, format: &str) -> String {
+    if n == n.trunc() && n.abs() < 1e16 { return format!("{}", n as i64); }
+    if n.is_nan() { return "nan".into(); }
+    if n.is_infinite() { return if n > 0.0 { "inf" } else { "-inf" }.into(); }
     let mut out = Vec::new();
-    for raw_stmt in split_stmts(body) {
-        let stmt = raw_stmt.trim();
-        if stmt.is_empty() {
-            continue;
-        }
-        if let Some(rest) = stmt.strip_prefix("for") {
-            let rest = rest.trim();
-            if let Some(paren_end) = rest.find(')') {
-                let header = rest[1..paren_end].trim();
-                let loop_body = rest[paren_end + 1..]
-                    .trim()
-                    .trim_start_matches('{')
-                    .trim_end_matches('}');
-                if let Some((var, arr)) = header.split_once(" in ") {
-                    out.push(Stmt::ForIn {
-                        var: var.trim().to_string(),
-                        arr: arr.trim().to_string(),
-                        body: parse_stmts(loop_body),
-                    });
-                    continue;
-                }
-            }
-        }
-        if stmt == "print" {
-            out.push(Stmt::PrintLine);
-            continue;
-        }
-        if let Some(rest) = stmt.strip_prefix("print ").or_else(|| stmt.strip_prefix("print\t")) {
-            let args = split_commas(rest).iter().map(|a| parse_expr(a)).collect();
-            out.push(Stmt::Print(args));
-            continue;
-        }
-        if let Some(rest) = stmt.strip_prefix("printf ") {
-            let args = split_commas(rest);
-            if !args.is_empty() {
-                let fmt = parse_expr(&args[0]);
-                let vals = args[1..].iter().map(|a| parse_expr(a)).collect();
-                out.push(Stmt::Printf(fmt, vals));
-            }
-            continue;
-        }
-        if let Some(lhs) = stmt.strip_suffix("++") {
-            out.push(Stmt::Inc(parse_lhs(lhs)));
-            continue;
-        }
-        if let Some(lhs) = stmt.strip_suffix("--") {
-            out.push(Stmt::Dec(parse_lhs(lhs)));
-            continue;
-        }
-        if let Some(pos) = find_top_level(stmt, "+=") {
-            out.push(Stmt::AddAssign(
-                parse_lhs(&stmt[..pos]),
-                parse_expr(&stmt[pos + 2..]),
-            ));
-            continue;
-        }
-        if let Some(pos) = find_top_level(stmt, "-=") {
-            out.push(Stmt::SubAssign(
-                parse_lhs(&stmt[..pos]),
-                parse_expr(&stmt[pos + 2..]),
-            ));
-            continue;
-        }
-        if let Some(pos) = find_assign(stmt) {
-            out.push(Stmt::Assign(
-                parse_lhs(&stmt[..pos]),
-                parse_expr(&stmt[pos + 1..]),
-            ));
-        }
-    }
-    out
+    printf(&[format.to_string(), n.to_string()], &mut out, &mut Vec::new());
+    String::from_utf8_lossy(&out).into_owned()
 }
 
-fn parse_program(src: &str) -> Result<Vec<Rule>, String> {
-    let mut rules = Vec::new();
-    let bytes = src.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let pat_start = i;
-        let mut in_str = false;
-        let mut in_re = false;
-        while i < bytes.len() {
-            let c = bytes[i];
-            if c == b'"' && !in_re {
-                in_str = !in_str;
-            } else if c == b'/' && !in_str {
-                in_re = !in_re;
-            } else if c == b'{' && !in_str && !in_re {
-                break;
+impl Machine<'_> {
+    fn text(&self, value: &Value) -> Rc<str> {
+        match value {
+            Value::Text(s) | Value::Input(s) => s.clone(),
+            Value::Number(n) if *n == n.trunc() && n.abs() < 1e16 => (*n as i64).to_string().into(),
+            Value::Number(n) => {
+                let format = self.value(self.special.convfmt);
+                shown(*n, &if let Value::Text(s) = format { s } else { "%.6g".into() }).into()
             }
-            i += 1;
+            Value::Unset => "".into(),
         }
-        let pat_str = src[pat_start..i].trim();
-        let action_src = if i < bytes.len() && bytes[i] == b'{' {
-            i += 1;
-            let body_start = i;
-            let mut depth = 1usize;
-            let mut in_s = false;
-            while i < bytes.len() && depth > 0 {
-                let c = bytes[i];
-                if c == b'\\' && in_s {
-                    i += 2;
-                    continue;
+    }
+
+    fn cell(&mut self, place: Place) -> &mut Cell {
+        if place < LOCAL { return &mut self.globals[place]; }
+        let frame = self.frames.last_mut().expect("a local variable is inside a function");
+        &mut frame[place - LOCAL]
+    }
+
+    fn value(&self, place: Place) -> Value {
+        let cell = if place < LOCAL { self.globals.get(place) } else { self.frames.last().and_then(|f| f.get(place - LOCAL)) };
+        match cell { Some(Cell::Value(v)) => v.clone(), _ => Value::Unset }
+    }
+
+    fn array(&mut self, place: Place) -> Result<&mut Array, Fault> {
+        let cell = self.cell(place);
+        if matches!(cell, Cell::Value(Value::Unset)) { *cell = Cell::Array(Array::new()); }
+        match cell { Cell::Array(array) => Ok(array), Cell::Value(_) => Err("a variable is used as an array".into()) }
+    }
+
+    fn separator(&self, place: Place) -> Rc<str> {
+        self.text(&self.value(place))
+    }
+
+    fn set_record(&mut self, text: &str) {
+        self.record = text.into();
+        self.split = false;
+        self.stale = false;
+        self.fields.clear();
+    }
+
+    fn parts(&mut self, text: &str, separator: &str) -> Result<Vec<Value>, Fault> {
+        let value = |s: &str| Value::Input(s.into());
+        if text.is_empty() { return Ok(Vec::new()); }
+        if separator == " " { return Ok(text.split_ascii_whitespace().map(value).collect()); }
+        if separator.is_empty() { return Ok(text.chars().map(|c| value(&c.to_string())).collect()); }
+        if separator.chars().count() == 1 && separator != "\\" { return Ok(text.split(separator).map(value).collect()); }
+        let regex = self.regex(&separator.into())?;
+        Ok(regex.split(text).map(value).collect())
+    }
+
+    /// Split `$0` when something asks for its fields.
+    fn need_fields(&mut self) -> Result<(), Fault> {
+        if self.split { return Ok(()); }
+        self.split = true;
+        let separator = self.separator(self.special.fs);
+        let record = self.record.clone();
+        self.fields = self.parts(&record, &separator)?;
+        self.globals[self.special.nf] = Cell::Value(Value::Number(self.fields.len() as f64));
+        Ok(())
+    }
+
+    fn field(&mut self, at: usize) -> Result<Value, Fault> {
+        if at == 0 {
+            if self.stale {
+                let join = self.separator(self.special.ofs);
+                let texts: Vec<Rc<str>> = self.fields.iter().map(|f| self.text(f)).collect();
+                self.record = texts.join(&*join).into();
+                self.stale = false;
+            }
+            return Ok(Value::Input(self.record.clone()));
+        }
+        self.need_fields()?;
+        Ok(self.fields.get(at - 1).cloned().unwrap_or(Value::Unset))
+    }
+
+    fn set_field(&mut self, at: usize, value: Value) -> Result<(), Fault> {
+        const MOST: usize = 1_000_000;
+        if at == 0 {
+            let text = self.text(&value);
+            self.set_record(&text);
+            return Ok(());
+        }
+        if at > MOST { return Err(format!("${at}: too many fields")); }
+        self.need_fields()?;
+        if self.fields.len() < at { self.fields.resize(at, Value::Unset); }
+        self.fields[at - 1] = value;
+        self.globals[self.special.nf] = Cell::Value(Value::Number(self.fields.len() as f64));
+        self.stale = true;
+        Ok(())
+    }
+
+    fn regex(&mut self, pattern: &Rc<str>) -> Result<Rc<Regex>, Fault> {
+        if let Some(regex) = self.regexes.get(pattern) { return Ok(regex.clone()); }
+        let regex = Rc::new(compile(pattern)?);
+        self.regexes.insert(pattern.clone(), regex.clone());
+        Ok(regex)
+    }
+
+    /// The regular expression an operand of `~` stands for.
+    fn pattern(&mut self, expr: &Expr) -> Result<Rc<Regex>, Fault> {
+        if let Expr::Regex(regex) = expr { return Ok(Rc::new(regex.clone())); }
+        let value = self.eval(expr)?;
+        let text = self.text(&value);
+        self.regex(&text)
+    }
+
+    fn key(&mut self, keys: &[Expr]) -> Result<Rc<str>, Fault> {
+        if let [key] = keys {
+            let value = self.eval(key)?;
+            return Ok(self.text(&value));
+        }
+        let join = self.separator(self.special.subsep);
+        let mut parts = Vec::new();
+        for key in keys {
+            let value = self.eval(key)?;
+            parts.push(self.text(&value));
+        }
+        Ok(parts.join(&*join).into())
+    }
+
+    fn index(&mut self, expr: &Expr) -> Result<usize, Fault> {
+        let at = self.eval(expr)?.number();
+        if at < 0.0 { Err(format!("${at}: no such field")) } else { Ok(at as usize) }
+    }
+
+    fn set(&mut self, target: &Expr, value: Value) -> Result<(), Fault> {
+        match target {
+            Expr::Field(at) => {
+                let at = self.index(at)?;
+                self.set_field(at, value)
+            }
+            Expr::Element(array, keys) => {
+                let key = self.key(keys)?;
+                self.array(*array)?.insert(key, value);
+                Ok(())
+            }
+            Expr::Variable(place) => {
+                if *place == self.special.nf {
+                    self.need_fields()?;
+                    self.fields.resize((value.number().max(0.0) as usize).min(1_000_000), Value::Unset);
+                    self.stale = true;
                 }
-                if c == b'"' {
-                    in_s = !in_s;
-                } else if !in_s {
-                    if c == b'{' {
-                        depth += 1;
-                    } else if c == b'}' {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
+                // The record that is read is split by the FS it was read with
+                if *place == self.special.fs { self.need_fields()?; }
+                let cell = self.cell(*place);
+                if matches!(cell, Cell::Array(_)) { return Err("an array is used as a variable".into()); }
+                *cell = Cell::Value(value);
+                Ok(())
+            }
+            _ => Err("only a variable, a field or an element can be assigned".into()),
+        }
+    }
+
+    fn compare(&self, op: &str, a: &Value, b: &Value) -> bool {
+        let order = match (a.numeric(), b.numeric()) {
+            (Some(x), Some(y)) if !matches!((a, b), (Value::Unset, Value::Text(_)) | (Value::Text(_), Value::Unset)) => x.partial_cmp(&y),
+            _ => Some(self.text(a).as_ref().cmp(self.text(b).as_ref())),
+        };
+        order.is_some_and(|o| match op { "<" => o.is_lt(), "<=" => o.is_le(), "==" => o.is_eq(), "!=" => o.is_ne(), ">" => o.is_gt(), _ => o.is_ge() })
+    }
+
+    fn arithmetic(op: &str, a: f64, b: f64) -> Result<f64, Fault> {
+        Ok(match op {
+            "+" => a + b,
+            "-" => a - b,
+            "*" => a * b,
+            "/" | "%" if b == 0.0 => return Err("division by zero".into()),
+            "/" => a / b,
+            "%" => a % b,
+            _ => a.powf(b),
+        })
+    }
+
+    fn eval(&mut self, expr: &Expr) -> Result<Value, Fault> {
+        let truth = |b: bool| Value::Number(f64::from(u8::from(b)));
+        Ok(match expr {
+            Expr::Value(value) => value.clone(),
+            Expr::Regex(regex) => {
+                let record = self.field(0)?;
+                truth(regex.is_match(&self.text(&record)))
+            }
+            Expr::Field(at) => {
+                let at = self.index(at)?;
+                self.field(at)?
+            }
+            Expr::Variable(place) => {
+                if *place == self.special.nf { self.need_fields()?; }
+                self.value(*place)
+            }
+            Expr::Element(array, keys) => {
+                let key = self.key(keys)?;
+                self.array(*array)?.entry(key).or_insert(Value::Unset).clone()
+            }
+            Expr::In(keys, array) => {
+                let key = self.key(keys)?;
+                truth(self.array(*array)?.contains_key(&key))
+            }
+            Expr::Assign(op, target, value) => {
+                let mut value = self.eval(value)?;
+                if *op != "=" {
+                    let old = self.eval(target)?.number();
+                    value = Value::Number(Self::arithmetic(&op[..1], old, value.number())?);
+                }
+                self.set(target, value.clone())?;
+                value
+            }
+            Expr::Step(by, old, target) => {
+                let before = self.eval(target)?.number();
+                self.set(target, Value::Number(before + by))?;
+                Value::Number(if *old { before } else { before + by })
+            }
+            Expr::Not(value) => truth(!self.eval(value)?.truth()),
+            Expr::Minus(value) => Value::Number(-self.eval(value)?.number()),
+            Expr::Plus(value) => Value::Number(self.eval(value)?.number()),
+            Expr::Binary("&&", a, b) => truth(self.eval(a)?.truth() && self.eval(b)?.truth()),
+            Expr::Binary("||", a, b) => truth(self.eval(a)?.truth() || self.eval(b)?.truth()),
+            Expr::Binary(op, a, b) => {
+                let (a, b) = (self.eval(a)?, self.eval(b)?);
+                if op.contains(['<', '>', '=']) { truth(self.compare(op, &a, &b)) } else { Value::Number(Self::arithmetic(op, a.number(), b.number())?) }
+            }
+            Expr::Concat(a, b) => {
+                let (a, b) = (self.eval(a)?, self.eval(b)?);
+                Value::text(format!("{}{}", self.text(&a), self.text(&b)))
+            }
+            Expr::Match(negated, value, pattern) => {
+                let value = self.eval(value)?;
+                let regex = self.pattern(pattern)?;
+                truth(regex.is_match(&self.text(&value)) != *negated)
+            }
+            Expr::Choose(test, yes, no) => {
+                let branch = if self.eval(test)?.truth() { yes } else { no };
+                self.eval(branch)?
+            }
+            Expr::Builtin(name, args) => self.builtin(name, args)?,
+            Expr::Call(at, args) => self.call(*at, args)?,
+            Expr::Getline(to, from) => {
+                let line = match from {
+                    Some(from) => {
+                        let name = self.eval(from)?;
+                        let name = self.text(&name).to_string();
+                        if !self.reading.contains_key(&name) {
+                            let Ok(bytes) = fs::read(resolve_path(self.cwd, &name)) else { return Ok(Value::Number(-1.0)) };
+                            self.reading.insert(name.clone(), (String::from_utf8_lossy(&bytes).into_owned(), 0));
                         }
+                        let (text, offset) = self.reading.get_mut(&name).expect("the file was just read");
+                        next_record(text, offset, "\n")
+                    }
+                    None => self.next_input(),
+                };
+                let Some(line) = line else { return Ok(Value::Number(0.0)) };
+                match to {
+                    Some(to) => self.set(to, Value::Input(line.into()))?,
+                    None => self.set_record(&line),
+                }
+                Value::Number(1.0)
+            }
+        })
+    }
+
+    fn call(&mut self, at: usize, args: &[Expr]) -> Result<Value, Fault> {
+        let program = self.program;
+        let Some((count, body)) = program.functions.get(at) else { return Err("no such function".into()) };
+        if args.len() > *count { return Err("a function is called with too many arguments".into()); }
+        if self.frames.len() >= MAX_DEPTH { return Err("functions call each other too deeply".into()); }
+        let mut frame = Vec::with_capacity(*count);
+        for arg in args {
+            // Arrays go by reference: moved in for the call, and back after it
+            frame.push(match arg {
+                Expr::Variable(place) => match self.cell(*place) {
+                    cell @ Cell::Array(_) => std::mem::replace(cell, Cell::Array(Array::new())),
+                    Cell::Value(_) => Cell::Value(self.eval(arg)?),
+                },
+                _ => Cell::Value(self.eval(arg)?),
+            });
+        }
+        frame.resize(*count, Cell::Value(Value::Unset));
+        self.frames.push(frame);
+        let flow = self.run(body);
+        let frame = self.frames.pop().unwrap_or_default();
+        for (arg, cell) in args.iter().zip(frame) {
+            if let (Expr::Variable(place), Cell::Array(_)) = (arg, &cell) {
+                // An unset variable the function made an array is one from now on
+                if !matches!(self.cell(*place), Cell::Value(Value::Number(_) | Value::Text(_) | Value::Input(_))) { *self.cell(*place) = cell; }
+            }
+        }
+        match flow? {
+            Flow::Return(value) => Ok(value),
+            Flow::Exit => Err(String::new()),
+            _ => Ok(Value::Unset),
+        }
+    }
+
+    fn builtin(&mut self, name: &str, args: &[Expr]) -> Result<Value, Fault> {
+        if name == "length" {
+            if let Some(Expr::Variable(place)) = args.first() {
+                if let Cell::Array(array) = self.cell(*place) { return Ok(Value::Number(array.len() as f64)); }
+            }
+            let value = match args.first() { Some(arg) => self.eval(arg)?, None => self.field(0)? };
+            return Ok(Value::Number(self.text(&value).chars().count() as f64));
+        }
+        if matches!(name, "sub" | "gsub") {
+            let regex = self.pattern(&args[0])?;
+            let with = self.eval(&args[1])?;
+            let with = self.text(&with);
+            let whole = Expr::Field(Box::new(Expr::Value(Value::Number(0.0))));
+            let target = args.get(2).unwrap_or(&whole);
+            let old = self.eval(target)?;
+            let old = self.text(&old);
+            let (mut new, mut from, mut count) = (String::new(), 0, 0);
+            for found in regex.find_iter(&old) {
+                new.push_str(&old[from..found.start()]);
+                let mut chars = with.chars().peekable();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' if matches!(chars.peek(), Some('&' | '\\')) => new.extend(chars.next()),
+                        '&' => new.push_str(found.as_str()),
+                        _ => new.push(c),
                     }
                 }
-                i += 1;
+                from = found.end();
+                count += 1;
+                if name == "sub" { break; }
             }
-            let body = &src[body_start..i];
-            if i < bytes.len() {
-                i += 1;
+            if count > 0 {
+                new.push_str(&old[from..]);
+                self.set(target, Value::text(new))?;
             }
-            body
-        } else {
-            "print"
+            return Ok(Value::Number(f64::from(count)));
+        }
+        if name == "match" {
+            let text = self.eval(&args[0])?;
+            let text = self.text(&text);
+            let found = self.pattern(&args[1])?.find(&text).map(|m| (text[..m.start()].chars().count() as f64 + 1.0, m.as_str().chars().count() as f64));
+            let (start, len) = found.unwrap_or((0.0, -1.0));
+            self.globals[self.special.rstart] = Cell::Value(Value::Number(start));
+            self.globals[self.special.rlength] = Cell::Value(Value::Number(len));
+            return Ok(Value::Number(start));
+        }
+        if name == "split" {
+            let text = self.eval(&args[0])?;
+            let text = self.text(&text);
+            let parts = match args.get(2) {
+                Some(Expr::Regex(regex)) if !text.is_empty() => regex.split(&text).map(|s| Value::Input(s.into())).collect(),
+                Some(separator) => {
+                    let separator = self.eval(separator)?;
+                    let separator = self.text(&separator);
+                    self.parts(&text, &separator)?
+                }
+                None => {
+                    let separator = self.separator(self.special.fs);
+                    self.parts(&text, &separator)?
+                }
+            };
+            let Expr::Variable(place) = args[1] else { return Err("split: the second argument is an array".into()) };
+            let count = parts.len();
+            *self.array(place)? = parts.into_iter().enumerate().map(|(i, part)| ((i + 1).to_string().into(), part)).collect();
+            return Ok(Value::Number(count as f64));
+        }
+        let mut values = Vec::new();
+        for arg in args { values.push(self.eval(arg)?); }
+        let number = |i: usize| values.get(i).map_or(0.0, Value::number);
+        let text = |i: usize| values.get(i).map_or("".into(), |v| self.text(v));
+        Ok(match name {
+            "substr" => {
+                let chars: Vec<char> = text(0).chars().collect();
+                // Rounded, and cut to what there is
+                let from = number(1).round_ties_even();
+                let to = if values.len() > 2 { from + number(2).round_ties_even() } else { f64::INFINITY };
+                let from = from.max(1.0);
+                let to = to.min(chars.len() as f64 + 1.0);
+                if to > from { Value::text(chars[from as usize - 1..to as usize - 1].iter().collect::<String>()) } else { Value::text("") }
+            }
+            "index" => {
+                let (text, wanted) = (text(0), text(1));
+                Value::Number(text.find(&*wanted).map_or(0.0, |at| text[..at].chars().count() as f64 + 1.0))
+            }
+            "sprintf" => Value::text(self.formatted(&values)),
+            "tolower" => Value::text(text(0).to_lowercase()),
+            "toupper" => Value::text(text(0).to_uppercase()),
+            "sin" => Value::Number(number(0).sin()),
+            "cos" => Value::Number(number(0).cos()),
+            "atan2" => Value::Number(number(0).atan2(number(1))),
+            "exp" => Value::Number(number(0).exp()),
+            "log" => Value::Number(number(0).ln()),
+            "sqrt" => Value::Number(number(0).sqrt()),
+            "int" => Value::Number(number(0).trunc()),
+            "systime" => Value::Number(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs() as f64)),
+            "rand" => {
+                self.seed ^= self.seed << 13;
+                self.seed ^= self.seed >> 7;
+                self.seed ^= self.seed << 17;
+                Value::Number((self.seed >> 11) as f64 / (1u64 << 53) as f64)
+            }
+            _ => {
+                let seed = number(0) as i64 as u64;
+                self.seed = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+                Value::Number(0.0)
+            }
+        })
+    }
+
+    fn formatted(&self, values: &[Value]) -> String {
+        let format = self.text(&values[0]);
+        // What each conversion takes decides how its value is given; a `*` takes one as well
+        let mut args = vec![format.replace('\\', "\\\\")];
+        let mut values = values[1..].iter();
+        let mut rest = &*format;
+        while let Some(at) = rest.find('%') {
+            rest = &rest[at + 1..];
+            if let Some(after) = rest.strip_prefix('%') {
+                rest = after;
+                continue;
+            }
+            let end = rest.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(rest.len());
+            for _ in rest[..end].matches('*') { args.push((values.next().map_or(0.0, Value::number) as i64).to_string()); }
+            let value = values.next().cloned().unwrap_or(Value::Unset);
+            args.push(match rest[end..].chars().next() {
+                Some('d' | 'i' | 'o' | 'x' | 'X' | 'u') => (value.number().trunc() as i64).to_string(),
+                Some('e' | 'E' | 'f' | 'F' | 'g' | 'G') => value.number().to_string(),
+                Some('c') => match value {
+                    Value::Number(n) => char::from_u32(n as u32).unwrap_or('\u{fffd}').to_string(),
+                    _ => self.text(&value).chars().take(1).collect(),
+                },
+                _ => self.text(&value).to_string(),
+            });
+            rest = &rest[end..];
+        }
+        let mut out = Vec::new();
+        printf(&args, &mut out, &mut Vec::new());
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn write(&mut self, text: &str, file: &Option<(bool, Expr)>) -> Result<(), Fault> {
+        let Some((append, name)) = file else {
+            self.out.extend(text.bytes());
+            return Ok(());
         };
-
-        let pattern = if pat_str.is_empty() {
-            Pattern::Always
-        } else if pat_str == "BEGIN" {
-            Pattern::Begin
-        } else if pat_str == "END" {
-            Pattern::End
-        } else if pat_str.starts_with('/') && pat_str.ends_with('/') && pat_str.len() >= 2 {
-            let re = Regex::new(&pat_str[1..pat_str.len() - 1]).map_err(|e| format!("awk: bad regex: {e}"))?;
-            Pattern::Regex(re)
-        } else {
-            Pattern::Expr(parse_expr(pat_str))
-        };
-        rules.push(Rule { pattern, action: parse_stmts(action_src) });
-    }
-    Ok(rules)
-}
-
-pub fn run(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut fs_sep = " ".to_string();
-    let mut init_vars: Vec<(String, String)> = Vec::new();
-    let mut program: Option<String> = None;
-    let mut files = Vec::new();
-
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "-F" && i + 1 < args.len() {
-            fs_sep = args[i + 1].clone();
-            i += 2;
-        } else if let Some(rest) = args[i].strip_prefix("-F") {
-            fs_sep = rest.to_string();
-            i += 1;
-        } else if args[i] == "-v" && i + 1 < args.len() {
-            if let Some((k, v)) = args[i + 1].split_once('=') {
-                init_vars.push((k.to_string(), v.to_string()));
+        let name = self.eval(name)?;
+        let name = self.text(&name).to_string();
+        match name.as_str() {
+            "/dev/stdout" | "-" => self.out.extend(text.bytes()),
+            "/dev/stderr" => self.err.extend(text.bytes()),
+            "/dev/null" => {}
+            _ => {
+                if !self.written.contains_key(&name) {
+                    let before = if *append { fs::read(resolve_path(self.cwd, &name)).unwrap_or_default() } else { Vec::new() };
+                    self.written.insert(name.clone(), before);
+                }
+                self.written.get_mut(&name).expect("the file was just opened").extend(text.bytes());
             }
-            i += 2;
-        } else if program.is_none() && !args[i].starts_with('-') {
-            program = Some(args[i].clone());
-            i += 1;
-        } else {
-            files.push(args[i].clone());
-            i += 1;
         }
+        Ok(())
     }
 
-    let Some(prog_src) = program else {
-        let _ = writeln!(stderr, "awk: missing program");
-        return 2;
-    };
-    let rules = match parse_program(&prog_src) {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = writeln!(stderr, "{e}");
-            return 2;
+    fn run(&mut self, block: &[Statement]) -> Result<Flow, Fault> {
+        for statement in block {
+            match self.statement(statement)? {
+                Flow::On => {}
+                flow => return Ok(flow),
+            }
         }
-    };
-
-    let mut state = AwkState::new(fs_sep);
-    for (k, v) in init_vars {
-        state.set_var(&k, v);
+        Ok(Flow::On)
     }
 
-    for r in &rules {
-        if matches!(r.pattern, Pattern::Begin) {
-            state.exec_stmts(&r.action, stdout);
+    fn statement(&mut self, statement: &Statement) -> Result<Flow, Fault> {
+        /// What a loop does after its body; the value ends the function around it.
+        macro_rules! body {
+            ($body:expr) => {
+                match self.run($body)? {
+                    Flow::On | Flow::Continue => {}
+                    Flow::Break => break,
+                    flow => return Ok(flow),
+                }
+            };
         }
-    }
-
-    let has_record_rules = rules.iter().any(|r| !matches!(r.pattern, Pattern::Begin | Pattern::End));
-    if has_record_rules {
-        let data: Cow<'_, [u8]> = if files.is_empty() {
-            Cow::Borrowed(stdin)
-        } else {
-            let mut all = Vec::new();
-            for f in &files {
-                let p = crate::coreutils::resolve_path(cwd, f);
-                match std::fs::read(&p) {
-                    Ok(b) => all.extend_from_slice(&b),
-                    Err(e) => {
-                        let _ = writeln!(stderr, "awk: {f}: {e}");
-                        return 1;
-                    }
+        match statement {
+            Statement::Expr(expr) => { self.eval(expr)?; }
+            Statement::Print(values, file) => {
+                let join = self.separator(self.special.ofs);
+                let mut line = String::new();
+                if values.is_empty() {
+                    let record = self.field(0)?;
+                    line.push_str(&self.text(&record));
+                }
+                for (i, value) in values.iter().enumerate() {
+                    if i > 0 { line.push_str(&join); }
+                    let value = self.eval(value)?;
+                    line.push_str(&self.text(&value));
+                }
+                line.push_str(&self.separator(self.special.ors));
+                self.write(&line, file)?;
+            }
+            Statement::Printf(values, file) => {
+                let mut given = Vec::new();
+                for value in values { given.push(self.eval(value)?); }
+                let text = self.formatted(&given);
+                self.write(&text, file)?;
+            }
+            Statement::If(test, yes, no) => {
+                let branch = if self.eval(test)?.truth() { yes } else { no };
+                return self.run(branch);
+            }
+            Statement::While(test, body) => while self.eval(test)?.truth() { body!(body); },
+            Statement::Do(body, test) => loop {
+                body!(body);
+                if !self.eval(test)?.truth() { break; }
+            },
+            Statement::For(first, test, step, body) => {
+                self.run(first)?;
+                loop {
+                    if let Some(test) = test { if !self.eval(test)?.truth() { break; } }
+                    body!(body);
+                    self.run(step)?;
                 }
             }
-            Cow::Owned(all)
-        };
-        let text = String::from_utf8_lossy(&data);
-        for line in text.lines() {
-            state.set_record(line);
-            for r in &rules {
-                let matched = match &r.pattern {
+            Statement::ForIn(name, array, body) => {
+                let mut keys: Vec<Rc<str>> = self.array(*array)?.keys().cloned().collect();
+                // Numbers in their order, as a list filled by `split` is read back
+                keys.sort_by(|a, b| match (a.parse::<f64>(), b.parse::<f64>()) {
+                    (Ok(x), Ok(y)) => x.total_cmp(&y),
+                    (Ok(_), _) => std::cmp::Ordering::Less,
+                    (_, Ok(_)) => std::cmp::Ordering::Greater,
+                    _ => a.cmp(b),
+                });
+                for key in keys {
+                    if !self.array(*array)?.contains_key(&key) { continue; }
+                    self.set(name, Value::Input(key))?;
+                    body!(body);
+                }
+            }
+            Statement::Break => return Ok(Flow::Break),
+            Statement::Continue => return Ok(Flow::Continue),
+            Statement::Next => return Ok(Flow::Next),
+            Statement::Exit(code) => {
+                if let Some(code) = code { self.status = self.eval(code)?.number() as i32 & 255; }
+                return Ok(Flow::Exit);
+            }
+            Statement::Return(value) => {
+                let value = match value { Some(value) => self.eval(value)?, None => Value::Unset };
+                return Ok(Flow::Return(value));
+            }
+            Statement::Delete(array, None) => self.array(*array)?.clear(),
+            Statement::Delete(array, Some(keys)) => {
+                let key = self.key(keys)?;
+                self.array(*array)?.remove(&key);
+            }
+        }
+        Ok(Flow::On)
+    }
+
+    /// The next record of the inputs, counted in NR and FNR.
+    fn next_input(&mut self) -> Option<String> {
+        loop {
+            let separator = self.separator(self.special.rs);
+            let (name, text) = self.inputs.get(self.input)?;
+            if self.offset == 0 {
+                self.globals[self.special.filename] = Cell::Value(Value::text(name.as_str()));
+                self.globals[self.special.fnr] = Cell::Value(Value::Number(0.0));
+            }
+            if let Some(record) = next_record(text, &mut self.offset, &separator) {
+                for place in [self.special.nr, self.special.fnr] {
+                    let count = self.value(place).number() + 1.0;
+                    self.globals[place] = Cell::Value(Value::Number(count));
+                }
+                return Some(record);
+            }
+            self.input += 1;
+            self.offset = 0;
+        }
+    }
+
+    /// Run the rules of one kind; false once `exit` ran.
+    fn rules(&mut self, begin: bool) -> Result<bool, Fault> {
+        let program = self.program;
+        for (pattern, action) in &program.rules {
+            if matches!((pattern, begin), (Pattern::Begin, true) | (Pattern::End, false)) {
+                if let Some(action) = action {
+                    if matches!(self.run(action)?, Flow::Exit) { return Ok(false); }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn records(&mut self) -> Result<bool, Fault> {
+        let program = self.program;
+        while let Some(record) = self.next_input() {
+            self.set_record(&record);
+            for (i, (pattern, action)) in program.rules.iter().enumerate() {
+                let holds = match pattern {
                     Pattern::Begin | Pattern::End => false,
                     Pattern::Always => true,
-                    Pattern::Regex(re) => re.is_match(line),
-                    Pattern::Expr(expr) => state.eval_truthy(expr),
+                    Pattern::When(test) => self.eval(test)?.truth(),
+                    Pattern::Range(from, to) => {
+                        let holds = self.inside[i] || self.eval(from)?.truth();
+                        if holds { self.inside[i] = !self.eval(to)?.truth(); }
+                        holds
+                    }
                 };
-                if matched {
-                    state.exec_stmts(&r.action, stdout);
+                if !holds { continue; }
+                match action {
+                    Some(action) => match self.run(action)? {
+                        Flow::Next => break,
+                        Flow::Exit => return Ok(false),
+                        _ => {}
+                    },
+                    None => { self.statement(&Statement::Print(Vec::new(), None))?; }
                 }
             }
         }
+        Ok(true)
     }
 
-    for r in &rules {
-        if matches!(r.pattern, Pattern::End) {
-            state.exec_stmts(&r.action, stdout);
-        }
-    }
-    0
-}
-
-fn to_num(s: &str) -> f64 {
-    s.trim().parse::<f64>().unwrap_or(0.0)
-}
-
-fn fmt_num(n: f64) -> String {
-    if (n - n.trunc()).abs() < 1e-12 && n.abs() < 1e15 {
-        format!("{}", n as i64)
-    } else {
-        format!("{n}")
+    fn all(&mut self) -> Result<(), Fault> {
+        // A function that ran `exit` ends the program with an empty fault
+        let ran = |result: Result<bool, Fault>| match result { Err(e) if e.is_empty() => Ok(false), other => other };
+        let program = self.program;
+        let reads = program.rules.iter().any(|(p, _)| !matches!(p, Pattern::Begin));
+        let mut goes_on = ran(self.rules(true))?;
+        if goes_on && reads { goes_on = ran(self.records())?; }
+        // `exit` in a rule still runs END, but not in BEGIN of a program that reads nothing
+        if reads || goes_on { ran(self.rules(false))?; }
+        Ok(())
     }
 }
 
-fn unescape_str(s: &str) -> String {
-    let mut out = String::new();
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('r') => out.push('\r'),
-                Some('\\') => out.push('\\'),
-                Some('"') => out.push('"'),
-                Some(o) => {
-                    out.push('\\');
-                    out.push(o);
-                }
-                None => out.push('\\'),
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
+/// The next record of `text`, from `offset` on; an empty separator splits at blank lines.
+fn next_record(text: &str, offset: &mut usize, separator: &str) -> Option<String> {
+    let paragraphs = separator.is_empty();
+    if paragraphs { *offset += text[*offset..].bytes().take_while(|b| *b == b'\n').count(); }
+    let rest = &text[*offset..];
+    if rest.is_empty() { return None; }
+    let found = if paragraphs { rest.find("\n\n").map(|at| (at, 2)) } else if separator.chars().count() == 1 { rest.find(separator).map(|at| (at, separator.len())) } else {
+        compile(separator).ok()?.find(rest).map(|m| (m.start(), m.len()))
+    };
+    let (len, skipped) = found.unwrap_or((rest.len(), 0));
+    *offset += len + skipped;
+    let record = &rest[..len];
+    // The last line's newline ends no record of another kind
+    Some(if found.is_none() { record.strip_suffix('\n').unwrap_or(record) } else { record }.to_string())
 }
 
-fn find_top_level(s: &str, needle: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    let nb = needle.as_bytes();
-    let mut in_str = false;
-    let mut depth = 0usize;
+pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut fail = |message: &str| {
+        let _ = writeln!(stderr, "awk: {message}");
+        2
+    };
+    let mut separator = None;
+    let mut given: Vec<(String, String)> = Vec::new();
+    let mut source: Option<String> = None;
     let mut i = 0;
-    while i + nb.len() <= b.len() {
-        if b[i] == b'"' {
-            in_str = !in_str;
-        } else if !in_str {
-            if b[i] == b'(' || b[i] == b'[' { depth += 1; }
-            else if b[i] == b')' || b[i] == b']' { depth = depth.saturating_sub(1); }
-            else if depth == 0 && &b[i..i + nb.len()] == nb {
-                return Some(i);
-            }
-        }
+    while let Some(arg) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
         i += 1;
-    }
-    None
-}
-
-fn find_top_level_right(s: &str, ch: char) -> Option<usize> {
-    let b = s.as_bytes();
-    let mut in_str = false;
-    let mut depth = 0usize;
-    let mut last = None;
-    for (i, &c) in b.iter().enumerate() {
-        if c == b'"' {
-            in_str = !in_str;
-        } else if !in_str {
-            if c == b'(' || c == b'[' { depth += 1; }
-            else if c == b')' || c == b']' { depth = depth.saturating_sub(1); }
-            else if depth == 0 && c == ch as u8 {
-                last = Some(i);
-            }
-        }
-    }
-    last
-}
-
-fn find_assign(s: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    let mut in_str = false;
-    let mut depth = 0usize;
-    for i in 0..b.len() {
-        if b[i] == b'"' { in_str = !in_str; }
-        else if !in_str {
-            if b[i] == b'(' || b[i] == b'[' { depth += 1; }
-            else if b[i] == b')' || b[i] == b']' { depth = depth.saturating_sub(1); }
-            else if depth == 0 && b[i] == b'=' {
-                let prev = if i > 0 { b[i - 1] } else { 0 };
-                let next = b.get(i + 1).copied().unwrap_or(0);
-                if !matches!(prev, b'=' | b'!' | b'<' | b'>' | b'+' | b'-') && next != b'=' {
-                    return Some(i);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn split_stmts(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_str = false;
-    let mut brace_depth = 0usize;
-    for c in s.chars() {
-        if c == '"' { in_str = !in_str; cur.push(c); }
-        else if !in_str && c == '{' { brace_depth += 1; cur.push(c); }
-        else if !in_str && c == '}' { brace_depth = brace_depth.saturating_sub(1); cur.push(c); }
-        else if !in_str && brace_depth == 0 && (c == ';' || c == '\n') {
-            out.push(cur.clone());
-            cur.clear();
-        } else {
-            cur.push(c);
-        }
-    }
-    if !cur.trim().is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn split_commas(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_str = false;
-    let mut depth = 0usize;
-    for c in s.chars() {
-        if c == '"' { in_str = !in_str; cur.push(c); }
-        else if !in_str && (c == '(' || c == '[') { depth += 1; cur.push(c); }
-        else if !in_str && (c == ')' || c == ']') { depth = depth.saturating_sub(1); cur.push(c); }
-        else if !in_str && depth == 0 && c == ',' {
-            out.push(cur.clone());
-            cur.clear();
-        } else {
-            cur.push(c);
-        }
-    }
-    if !cur.trim().is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn split_concat(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_str = false;
-    let mut depth = 0usize;
-    for c in s.chars() {
-        if c == '"' { in_str = !in_str; cur.push(c); }
-        else if !in_str && (c == '(' || c == '[') { depth += 1; cur.push(c); }
-        else if !in_str && (c == ')' || c == ']') { depth = depth.saturating_sub(1); cur.push(c); }
-        else if !in_str && depth == 0 && c.is_whitespace() {
-            if !cur.is_empty() {
-                out.push(cur.clone());
-                cur.clear();
-            }
-        } else {
-            cur.push(c);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn format_printf(fmt: &str, vals: &[String]) -> String {
-    let mut out = String::new();
-    let chars: Vec<char> = fmt.chars().collect();
-    let mut i = 0;
-    let mut vi = 0;
-    while i < chars.len() {
-        if chars[i] == '%' && i + 1 < chars.len() {
+        if arg == "--" { break; }
+        let mut value = arg[2..].to_string();
+        if value.is_empty() {
+            value = args.get(i).cloned().unwrap_or_default();
             i += 1;
-            match chars[i] {
-                '%' => out.push('%'),
-                's' => {
-                    if let Some(v) = vals.get(vi) { out.push_str(v); }
-                    vi += 1;
-                }
-                'd' | 'i' => {
-                    let n = vals.get(vi).map(|v| to_num(v) as i64).unwrap_or(0);
-                    out.push_str(&n.to_string());
-                    vi += 1;
-                }
-                'f' => {
-                    let n = vals.get(vi).map(|v| to_num(v)).unwrap_or(0.0);
-                    out.push_str(&format!("{n:.2}"));
-                    vi += 1;
-                }
-                other => {
-                    out.push('%');
-                    out.push(other);
-                }
-            }
-        } else {
-            out.push(chars[i]);
         }
-        i += 1;
+        match arg.as_bytes()[1] {
+            b'F' => separator = Some(if value == "t" { "\t".into() } else { text_of(&value) }),
+            b'v' => match value.split_once('=') {
+                Some((name, value)) => given.push((name.into(), text_of(value))),
+                None => return fail(&format!("-v {value}: expected name=value")),
+            },
+            b'f' => match fs::read_to_string(resolve_path(cwd, &value)) {
+                Ok(text) => source = Some(source.map_or(text.clone(), |s| format!("{s}\n{text}"))),
+                Err(_) => return fail(&format!("{value}: No such file or directory")),
+            },
+            _ => return fail(&unsupported(format!("unsupported option {arg}"))),
+        }
     }
-    out
+    let source = match source {
+        Some(source) => source,
+        None => match args.get(i) {
+            Some(source) => {
+                i += 1;
+                source.clone()
+            }
+            None => return fail("missing program"),
+        },
+    };
+    let mut parser = match tokens(&source) {
+        Ok(tokens) => Parser { tokens, at: 0, program: Program::default(), locals: Vec::new(), functions: HashMap::new(), no_greater: false, depth: 0 },
+        Err(e) => return fail(&unsupported(e)),
+    };
+    // Also what only another awk knows
+    if let Err(e) = parser.program() { return fail(&unsupported(e)); }
+    let mut program = parser.program;
+    let mut place = |name: &str| global(&mut program.globals, name);
+    let special = Special {
+        nr: place("NR"), nf: place("NF"), fnr: place("FNR"), fs: place("FS"), ofs: place("OFS"), ors: place("ORS"), rs: place("RS"), subsep: place("SUBSEP"),
+        filename: place("FILENAME"), rstart: place("RSTART"), rlength: place("RLENGTH"), convfmt: place("CONVFMT"),
+    };
+    let environ = place("ENVIRON");
+    // `name=value` among the files sets a variable before the program reads any
+    let mut files = Vec::new();
+    for arg in args.get(i..).unwrap_or_default() {
+        match arg.split_once('=') {
+            Some((name, value)) if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => given.push((name.into(), text_of(value))),
+            _ => files.push(arg.clone()),
+        }
+    }
+    let given: Vec<(Place, String)> = given.into_iter().map(|(name, value)| (place(&name), value)).collect();
+    let mut globals = vec![Cell::Value(Value::Unset); program.globals.len()];
+    for (at, value) in [(special.fs, separator.as_deref().unwrap_or(" ")), (special.ofs, " "), (special.ors, "\n"), (special.rs, "\n"), (special.subsep, "\x1c"), (special.convfmt, "%.6g")] {
+        globals[at] = Cell::Value(Value::text(value));
+    }
+    globals[special.nr] = Cell::Value(Value::Number(0.0));
+    globals[environ] = Cell::Array(env.iter().map(|(k, v)| (k.as_str().into(), Value::Input(v.as_str().into()))).collect());
+    for (at, value) in given { globals[at] = Cell::Value(Value::Input(value.into())); }
+    let mut inputs = Vec::new();
+    let mut unread = Vec::new();
+    for file in &files {
+        let bytes = if file == "-" { Ok(stdin.to_vec()) } else { fs::read(resolve_path(cwd, file)) };
+        match bytes {
+            Ok(bytes) => inputs.push((file.clone(), String::from_utf8_lossy(&bytes).into_owned())),
+            Err(_) => { unread.push(fail(&format!("cannot open {file} (No such file or directory)"))); }
+        }
+    }
+    if files.is_empty() { inputs.push((String::new(), String::from_utf8_lossy(stdin).into_owned())); }
+    let mut machine = Machine {
+        program: &program, special, globals, frames: Vec::new(), record: "".into(), fields: Vec::new(), split: false, stale: false, inputs, input: 0, offset: 0,
+        reading: HashMap::new(), written: HashMap::new(), regexes: HashMap::new(), seed: 0x2545_f491_4f6c_dd1d, status: 0,
+        inside: vec![false; program.rules.len()], cwd, out: stdout, err: stderr,
+    };
+    let result = machine.all();
+    let status = machine.status;
+    let written = std::mem::take(&mut machine.written);
+    let mut fail = |message: &str| {
+        let _ = writeln!(stderr, "awk: {message}");
+        2
+    };
+    for (name, bytes) in written {
+        if let Err(e) = fs::write(resolve_path(cwd, &name), bytes) { return fail(&format!("{name}: {e}")); }
+    }
+    match result {
+        Err(e) => fail(&e),
+        Ok(()) if status == 0 && !unread.is_empty() => 2,
+        Ok(()) => status,
+    }
 }

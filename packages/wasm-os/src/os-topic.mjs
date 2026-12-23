@@ -58,11 +58,13 @@
 //!   newest first (a file's history, as far back as the kept results reach)
 //!
 //! A run's `result.reads` names each drive path it looked up (`/mnt/…`) with what it found there by
-//! content, or null for a path that was not there (at most 64; past that only `readsOver`).
+//! content, or null for a path that was not there (at most 64; past that only `readsOver`: how many,
+//! or true where Chronolog no longer names them).
 //! - `{ query: 'describe' }` — unified `chronolog-tool/v1` descriptor for humans and agents
 
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
+import { get as prollyGet } from 'chronolog:prolly'
 import {
   claimAccount,
   runsKept,
@@ -163,6 +165,45 @@ function wrotePaths(commands) {
   return [...paths].sort().slice(0, WROTE_KEPT)
 }
 
+/**
+ * What a run names to stage a file's mode (`chmod`, chronolog-shell's access.rs): WASI cannot change
+ * one, so the program hands it over as a topic write. No topic has this name.
+ */
+const DRIVE_MODES = '/mnt'
+
+/**
+ * The drive commands for the modes a run staged, the last for each path; null when it staged
+ * anything else there. They go after the run's files. A file that is not there at the end would
+ * refuse the whole apply (`vfs:not_found`), so what the run is seen to have left without one is dropped.
+ * A run that read too much to say what (`reads` null) is seen by the drive it started from.
+ * @param {unknown} entries @param {Array<Record<string, any>>} commands @param {ReadSet | null | undefined} reads
+ * @param {{ treeRoot?: string | null } | null | undefined} drive
+ */
+function modeCommands(entries, commands, reads, drive) {
+  /** @type {Map<string, number>} */
+  const modes = new Map()
+  for (const entry of Array.isArray(entries) ? entries : [null]) {
+    const { path, mode } = entry?.command === 'chmod' ? entry.arguments ?? {} : {}
+    if (typeof path !== 'string' || !path.startsWith('/')) return null
+    if (mode === null) modes.delete(path)
+    else if (Number.isSafeInteger(mode) && mode >= 0 && mode <= 0o7777) modes.set(path, mode)
+    else return null
+  }
+  /** @param {string} path @param {unknown} dir */
+  const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
+  /** @param {string} path */
+  const there = path => {
+    let known = reads ? !Object.hasOwn(reads, path) || reads[path] !== null
+      : typeof drive?.treeRoot === 'string' && prollyGet(drive.treeRoot, path) !== null
+    for (const { command, arguments: args } of commands) {
+      if (command === 'delete' ? within(path, args?.path) : command === 'move' && within(path, args?.from)) known = false
+      else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
+    }
+    return known
+  }
+  return [...modes].filter(([path]) => there(path)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, mode]) => ({ command: 'chmod', arguments: { path, mode } }))
+}
+
 /** How many drive paths a run's `result.reads` keeps; a run that looked up more keeps their count. */
 const READS_KEPT = 64
 
@@ -171,13 +212,14 @@ const READS_KEPT = 64
  * drive path it looked up, by its path in the OS (`/mnt/…`), with what it found there by content
  * (`{ kind, contentRef, size }`, a symlink's `target`), or null for a path that was not there. The
  * same on an executing and a trusting replica. Whole or absent: past READS_KEPT paths the run keeps
- * `readsOver` (how many) instead, so nothing reads part of a run's inputs as all of them.
+ * `readsOver` (how many) instead, so nothing reads part of a run's inputs as all of them. Past what
+ * Chronolog's read set holds, it names no path (`readSet` null), and `readsOver` is true.
  * @param {{ entries?: ReadSet | null } | null | undefined} readSet
- * @returns {{ reads?: Record<string, DriveRead | null>, readsOver?: number }}
+ * @returns {{ reads?: Record<string, DriveRead | null>, readsOver?: number | true }}
  */
 function runReads(readSet) {
   const entries = readSet && typeof readSet.entries === 'object' && readSet.entries !== null ? readSet.entries : null
-  if (entries === null) return {}
+  if (entries === null) return { readsOver: true }
   const paths = Object.keys(entries).filter(p => p.startsWith('/')).sort()
   if (paths.length > READS_KEPT) return { readsOver: paths.length }
   /** @param {ReadSet[string]} e @returns {DriveRead | null} */
@@ -553,6 +595,7 @@ function runCommand(state, input, tx, ctx) {
   const ceiling = fuelCeiling(state, ctx)
   const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
+  const drive = ctx.topic(state.drive)
   const answer = derive({
     fn,
     reads: true,
@@ -561,7 +604,7 @@ function runCommand(state, input, tx, ctx) {
       env,
       cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      ...(writes.length > 0 || sudo !== null ? { writes: sudo !== null ? [...writes, self] : writes } : {}),
+      writes: [...writes, DRIVE_MODES, ...(sudo !== null ? [self] : [])],
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
@@ -571,14 +614,18 @@ function runCommand(state, input, tx, ctx) {
       intentId: pureMode ? '0'.repeat(64) : tx.opId,
       maxFuel,
     },
-    context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
+    context: { drive, ...(!pureMode ? { accounts } : {}) },
   })
-  // With `reads: true` derive answers `{ output, reads }` (reads null when nothing was looked up)
+  // With `reads: true` derive answers `{ output, reads }` (reads null: more than a read set holds)
   const out = /** @type {DerivedRun} */ (answer.output)
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
 
   /** @type {StagedWrites['topics']} */
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
+  const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries,
+    /** @type {{ treeRoot?: string | null } | null | undefined} */ (drive))
+  if (modes === null) return { ok: false, code: 'os:invalid_mode' }
+  delete staged[DRIVE_MODES]
   let packages = state.packages
   if (sudo !== null && self && Object.hasOwn(staged, self)) {
     const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
@@ -591,7 +638,7 @@ function runCommand(state, input, tx, ctx) {
   const user = sudo !== null ? 'root' : account.user
 
   const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
-  const driveCommands = Array.isArray(out.commands) ? out.commands : []
+  const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
   // Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the fold runs `<t> applyFrom` this topic
   // right after the run, for the drive when it wrote files and for each topic it staged writes to.
   // The signed write is the run alone, so runs that write nothing else never conflict on the drive.

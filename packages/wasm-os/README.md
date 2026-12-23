@@ -30,6 +30,19 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### After 0.9.1
+
+- A step of a process that its program makes fail (`proc:wasi:…`: it crashed, its output is too
+  large) is submitted once. The process tree driver, the coprocessor and the HTTP gateway report it
+  and go on only when the process changes. Another refused step waits, from one second to five
+  minutes, twice as long each time. `explainFailure` words the reason.
+- A step whose output is too long keeps the end of it, with Chronolog 0.3.6: the process's record
+  then has `stdoutBytes`, `stderrBytes`, `stdoutDeltaBytes` and `stdoutDeltaRef`. A notebook reads a
+  long reply (a plot) from that blob, and the run ledger names it (`replyRef`) in place of a digest.
+- `upgradeOs` also binds the process tree to this package's program. Running processes keep their
+  state and go on under it with their next step. Until then an old tree shows the end of a long
+  output only, and a notebook cell with a long reply answers `kernel:no_reply`.
+
 ### From 0.9.0 to 0.9.1
 
 0.9.1 needs Chronolog 0.3.2.

@@ -1,7 +1,8 @@
 # Zero-knowledge process proofs
 
-A process proof shows that a command ran on Chronolog OS and produced its output, without
-anyone re-running it. Chronolog's zk computation system (RISC Zero zkVM 3.1, `proofs/wasi` in
+A process proof shows that Chronolog's pinned proof guest, a copy of the runtime, ran a command and
+got this output, without anyone re-running it. The copy differs from the runtime in a few known
+cases: see [What verified means](#what-verified-means). Chronolog's zk computation system (RISC Zero zkVM 3.1, `proofs/wasi` in
 Chronolog, specified in its `docs/WASI_PROCESS_PROOFS.md`) proves one `wasi-proc-v3` run: this
 module, these arguments, environment and stdin, the drive entries and topic answers it read,
 this stdout, stderr and exit code, the drive writes it staged, this fuel.
@@ -41,7 +42,7 @@ pinned translator) and proves on a per-module image. Jets are cached per module 
 limit under `--work`/`jets`. Without `--jet` the reference guest interprets the module; its
 image is the same for every module, and it is the one that proves runs with child processes.
 
-## Verifying stands in for re-running
+## Verifying
 
 `zk` is a starter package (`/pkg/zk`, `packages/wasm-os-tools/artifacts/zk.wasm`):
 
@@ -67,9 +68,32 @@ On the host, `packages/wasm-os/src/zk.mjs` offers two equivalent checks:
 - `verifyProcessProofInProcess(bundle, { trustedJetImage })` runs the pinned `zk.wasm` as a
   `wasi-proc-v3` process with the verifier behind `zk_verify`, on the default budget.
 
-A replica that receives a command's result with a proof can accept it this way instead of
-re-executing the command. Chronolog's `DerivationTable` adopts a proof as a derivation answer
-(`proofs`, basis `proven`) after checking its read set against the replica's own drive.
+### What verified means
+
+`zk verify`, `chronolog zk verify` and both functions above check the receipt: the pinned guest ran
+this module on these inputs and got this result. They do not check that the runtime gets the same
+one. It is known to differ here:
+
+| The program | Runtime | Guest, with a valid receipt |
+| --- | --- | --- |
+| imports `wasi_ext.fd_stat` or `path_stat` | runs it | `module_rejected` |
+| links dynamically (`env.dlopen`) | runs it | `module_rejected` |
+| is over the compile budget | refuses it (`wasi:module_too_complex`) | an exit |
+| traps, without the exceptions profile | throws, records nothing | `trapped` |
+| queries the log and looks at its files (`/src`, `/db`, ...) | finds them | does not find them |
+| lists `/dev` or looks at `/dev/chronolog` | finds the device | does not find it |
+| writes one piece past the 4 MiB kept of a stream | refuses the run (`wasi:output_too_large`) | an exit |
+| writes a file past the run's memory limit | refuses the write | makes it |
+| exports no memory and calls an import that needs one | throws, records nothing | can be an exit |
+| starts a 129th child after waiting for the others | a few more units of fuel | a few fewer |
+
+So read a verified `module_rejected` or `trapped` as nothing about the runtime, and a verified exit
+as the runtime's answer only for a program that does none of the above.
+
+Replicas do not take process proofs instead of running a command. Chronolog's `DerivationTable` can
+(`proofs`); it refuses the first five rows from 0.3.6 on, but cannot see the others in a proof, so no
+session hands it proofs before a guest image without them is pinned. The current state is in
+Chronolog's `docs/WASI_PROCESS_PROOFS.md`, "Adoption" and "Known false proofs".
 
 The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. A replica answers it
 when its session holds the pinned verifier: open the session with
@@ -87,9 +111,10 @@ The `posix/v1` profile: arguments, environment, working directory, time, the det
 random stream, stdin, stdout, stderr; the `/mnt` drive entries, listings and files the run read
 (bound by digest to the drive) and the drive commands it staged; `/tmp`, `/dev` and `/pkg`;
 pipes, `posix_spawn`/`waitpid` and `chronolog_proc.spawn` children within the run; recorded
-log, SQL and account reads and staged topic writes; the exit code or the rejection
-(`fuel_exhausted`, `stack_exhausted`, `trapped`, `module_rejected`), and the fuel used, which
-equals the fuel the runtime meters. CAS reads and writes, sockets, `poll_oneoff`, compression
+log, SQL and account reads and staged topic writes; the exit code, `fuel_exhausted` or
+`stack_exhausted`; and the fuel used. Output and fuel equal the runtime's except in the
+[known cases](#what-verified-means). A receipt can also say `trapped` or `module_rejected`; those
+are not covered, because the runtime may answer otherwise. CAS reads and writes, sockets, `poll_oneoff`, compression
 calls, `zk_verify` itself, Asyncify quanta and the exceptions profile are refused by the prover
 (`UNSUPPORTED_IMPORT`) rather than proved differently.
 
