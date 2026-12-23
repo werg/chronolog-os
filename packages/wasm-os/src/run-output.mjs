@@ -153,12 +153,73 @@ export function followOutput(seen, proc, stream = 'stdout') {
   return afresh(true)
 }
 
+/** @typedef {Pick<OsApp, 'content'> & Partial<Pick<OsApp, 'genesis'>>} OutputApp a session, or anything that reads content as one does */
+
+/** Whether a domain's content is sealed; an attachment's session does not say, its log does. @param {OutputApp} app @param {string | undefined} domain */
+function isSealed(app, domain) {
+  if (app.content?.visibilityFor) return app.content.visibilityFor(domain) === 'private'
+  const domains = app.genesis?.domains ?? []
+  const held = domains.find(d => d.domain === domain) ?? domains.find(d => d.isDefaultDomain) ?? domains[0]
+  return (held?.privacy?.content ?? 'public') !== 'public'
+}
+
+/** The bytes of a step whose text was cut, or null where they are not at hand. @param {OutputApp} app @param {string} ref @param {{ domain?: string, localOnly?: boolean }} options */
+async function stepBytes(app, ref, { domain, localOnly = false }) {
+  const hash = ref.slice('cas:sha256-'.length)
+  const target = isSealed(app, domain) ? /** @type {string} the types leave this form out */ (/** @type {unknown} */ ({ visibility: 'private', hash })) : hash
+  // Unreachable is as good as absent here: the process is still read, and says that some is missing.
+  return await app.content?.get(target, { maxBytes: 4 * 1024 * 1024, ...(localOnly && { localOnly }) })
+    .catch((/** @type {unknown} */ error) => console.warn('Reading what a process printed', error)) ?? null
+}
+
 /**
- * All the last write added to a process's stdout: of a step whose text was cut, from its blob.
- * @param {Pick<OsApp, 'content'>} app
+ * All a process's last cut step printed, from its blob; where that is not at hand, or nothing was
+ * cut, what the record says the last write added.
+ * @param {OutputApp} app
  * @param {Partial<Pick<import('./shapes.mjs').ProcRecord, 'stdoutDelta' | 'stdoutDeltaRef'>> | null | undefined} proc
+ * @param {{ domain?: string }} [options] the domain of the process's topic, where that is not the page's default one
  */
-export async function readStepOutput(app, proc) {
-  const bytes = proc?.stdoutDeltaRef && await app.content?.get(proc.stdoutDeltaRef.slice('cas:sha256-'.length))
+export async function readStepOutput(app, proc, { domain } = {}) {
+  const bytes = proc?.stdoutDeltaRef && await stepBytes(app, proc.stdoutDeltaRef, { domain })
   return bytes ? new TextDecoder().decode(bytes) : proc?.stdoutDelta ?? ''
+}
+
+/**
+ * What a write printed, from `end`, which its record holds, and `text`, all that its last long step
+ * printed: what an earlier step printed before it stays, and what a later one printed after it.
+ */
+function joinCut(/** @type {string} */ end, /** @type {string} */ text) {
+  let same = 0
+  while (same < end.length && same < text.length && end[end.length - 1 - same] === text[text.length - 1 - same]) same++
+  return same > 0 ? end.slice(0, end.length - same) + text : text + '\n' + end
+}
+
+/**
+ * A reader of process records: it answers `proc` with all its last write printed, where its record
+ * holds only the end (`stdoutDeltaRef`), and then without that reference. The same `proc` where
+ * nothing was cut or the blob is not at hand. It keeps the last text it read.
+ * @param {OutputApp} app
+ * @param {{ domain?: string }} [options] as for `readStepOutput`
+ */
+export function stepOutputReader(app, { domain } = {}) {
+  /** @type {{ ref: string, text: string } | null} */
+  let printed = null
+  /**
+   * @template {Partial<import('./shapes.mjs').ProcRecord>} P
+   * @param {P | null | undefined} proc @param {{ localOnly?: boolean }} [options]
+   * @returns {Promise<P | null | undefined>}
+   */
+  return async function whole(proc, { localOnly = false } = {}) {
+    const ref = proc?.stdoutDeltaRef
+    if (!proc || typeof ref !== 'string') return proc
+    if (printed?.ref !== ref) {
+      const bytes = await stepBytes(app, ref, { domain, localOnly })
+      if (!bytes) return proc
+      printed = { ref, text: new TextDecoder().decode(bytes) }
+    }
+    const { stdoutDeltaRef: _ref, stdoutDeltaBytes: _bytes, ...rest } = proc
+    const stdoutDelta = joinCut(proc.stdoutDelta ?? '', printed.text)
+    // Of a stdout cut to less than this, this is more.
+    return /** @type {P} */ (/** @type {unknown} */ ({ ...rest, stdoutDelta, ...(proc.stdoutBytes !== undefined && (proc.stdout ?? '').length < stdoutDelta.length && { stdout: stdoutDelta }) }))
+  }
 }

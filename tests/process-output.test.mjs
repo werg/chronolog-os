@@ -81,6 +81,13 @@ test('a step cut short is read from its blob', async () => {
   const app = { content: { get: async (/** @type {string} */ hash) => hash === 'a'.repeat(64) ? bytes : null } }
   assert.equal(await readStepOutput(/** @type {any} */ (app), { stdoutDelta: 'of it', stdoutDeltaRef: ref }), 'all of it')
   assert.equal(await readStepOutput(/** @type {any} */ (app), { stdoutDelta: 'short' }), 'short')
+  // An attached session does not say whether content is sealed: the domains of its log do
+  const asked = /** @type {unknown[]} */ ([])
+  const attached = { genesis: { domains: [{ domain: 'os', isDefaultDomain: true, privacy: { content: { group: 'g' } } }, { domain: 'open', privacy: { content: 'public' } }] },
+    content: { get: async (/** @type {unknown} */ target) => { asked.push(target); return bytes } } }
+  for (const domain of ['os', 'open', undefined]) await readStepOutput(/** @type {any} */ (attached), { stdoutDeltaRef: ref }, { domain })
+  const sealed = { visibility: 'private', hash: 'a'.repeat(64) }
+  assert.deepEqual(asked, [sealed, 'a'.repeat(64), sealed])
 })
 
 test('a kernel that printed more than its record keeps still answers', () => {
@@ -92,5 +99,5 @@ test('a kernel that printed more than its record keeps still answers', () => {
   assert.equal(isCleanKernelTemplate(kernel), false)
   assert.equal(kernelReply(kernel, 'r').executionCount, 9)
   assert.equal(kernelReady(/** @type {any} */ ({ ...waiting, stdout: 'booting' })), null)
-  assert.throws(() => kernelReply(/** @type {any} */ ({ ...kernel, stdoutDelta: 'AAAA"}\n', stdoutDeltaBytes: 80_000 }), 'r'), /more output than a step holds \(79 KB\)/u)
+  assert.throws(() => kernelReply(/** @type {any} */ ({ ...kernel, stdoutDelta: 'AAAA"}\n', stdoutDeltaRef: 'cas:sha256-' + 'a'.repeat(64) }), 'r'), { code: 'kernel:long_reply' })
 })
