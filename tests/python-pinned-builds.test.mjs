@@ -2,33 +2,43 @@
 // (python.json `builds`, the interpreter package's `tool.builds`). They are lazy references: no
 // closure of the image carries them, and a device fetches a build only when a run takes it. A
 // device that opens the OS and runs `python3 -c pass` takes the interpreter's build (it holds it
-// afterwards) and fetches no extension module's build. (A device that verifies builds rebuilds a
+// afterwards) and fetches no extension module's build. A Python job, which stops and resumes, takes
+// other builds of the modules it loads (`jobBuilds`), in the same way. (A device that verifies builds rebuilds a
 // pinned one and compares: Chronolog's log-oneshot-builds.test.ts.)
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { LogService, createLogIdentity } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
-import { createOs, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { createOs, osImageRoot, runOnOs, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
-import { PYTHON_IMAGE_INDEX } from './job-helpers.mjs'
+import { openJobOs, plain, PYTHON_IMAGE_INDEX } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 const index = JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8'))
 assert.ok(index.builds, 'build the Python image with its one-shot builds: node scripts/build-python-image.mjs --from <image> --wheelhouse <wheelhouse>')
 const gate = { timeout: 600_000 }
 
-/** A host holding the image whole, and a device that fetches what it reads from it. */
+/** What a host holds for every page: the image whole, and the builds it pins (of a job's, SQLite's and numpy's: there are 300 MB). */
+async function sharedImage() {
+  const store = new MemoryBytesStore()
+  const cas = new ContentAddressedStore({ store })
+  const { ref, builds: pinned } = await osImageRoot(cas)
+  const job = Object.values(index.jobBuilds.programs).filter(({ source }) => /_sqlite3|\/numpy-/u.test(source)).map(({ root }) => root)
+  assert.ok(job.length > 1 && job.every(root => pinned.includes(root)))
+  await storeImageBuilds(cas, job)
+  const builds = [...job, ...Object.values(index.builds.programs).map(({ root }) => root)]
+  const nodes = await cas.reachable([ref.slice('cas:sha256-'.length), ...builds])
+  return { ref, shared: { store, holdsWhole: async hash => nodes.has(hash) } }
+}
+
+/** A device that fetches what it reads of the image from its host. */
 async function imageOs(t) {
-  const shared = new MemoryBytesStore()
-  const hostCas = new ContentAddressedStore({ store: shared })
-  const root = await osImageRoot(hostCas)
-  const imageNodes = await hostCas.reachable([root.ref.slice('cas:sha256-'.length)])
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
-    sharedContent: { store: shared, holdsWhole: async hash => imageNodes.has(hash) } })
+  const { ref, shared } = await sharedImage()
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent: shared })
   const { app } = await createOsTestSession({ host })
   t.after(() => app.close())
-  await createOs(app, { name: 'dev', image: root.ref })
+  await createOs(app, { name: 'dev', image: ref })
   return { app }
 }
 
@@ -46,4 +56,16 @@ test('python3 -c pass takes the interpreter\'s pinned build and fetches no exten
     if (program.source.startsWith('python-wheels/') && await held(app.cas, program.root)) fetched.push(program.source)
   }
   assert.deepEqual(fetched, [])
+})
+
+test('a Python job takes the pinned build of the module it loads, and fetches no other', gate, async t => {
+  const { ref, shared } = await sharedImage()
+  const g = await openJobOs(t, () => ({}), { os: { image: ref }, shared })
+  await g.exec(['python3', '-c', 'import _sqlite3; print("SQLite", _sqlite3.sqlite_version)'], 'py')
+  const done = present(await g.settle('py'))
+  assert.equal(done.exitCode, 0, plain(done.stdout) + plain(done.stderr))
+  assert.match(plain(done.stdout), /SQLite 3\.\d+/u)
+  const taken = []
+  for (const { source, root } of Object.values(index.jobBuilds.programs)) if (await held(g.app.cas, root)) taken.push(source.split('/').at(-1))
+  assert.deepEqual(taken, ['_sqlite3.cpython-313-wasm32-wasi.so'])
 })

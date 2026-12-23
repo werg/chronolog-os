@@ -14,7 +14,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { casRef, putBlobDag, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
 import { buildToolBuilds } from '../scripts/build-tool-builds.mjs'
 import { checkToolBuilds } from '../scripts/check-wasm-os-package.mjs'
-import { storeImageToolBuilds } from '../packages/wasm-os/src/os.mjs'
+import { storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
 import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
 import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
 import { tempDir } from './temp-dir.mjs'
@@ -68,8 +68,8 @@ test('packing builds each program once per lowering, its pins name those builds,
 
   // A host stores them from the image's files, once; a device reading the root gets the build's bytes.
   const roots = Object.values(index.programs).map(p => p.root)
-  assert.deepEqual((await storeImageToolBuilds(cas, roots, { dir })).sort(), [...roots].sort())
-  assert.deepEqual(await storeImageToolBuilds(cas, roots, { dir }), [], 'a held build is not stored again')
+  assert.deepEqual((await storeImageBuilds(cas, roots, { dir })).sort(), [...roots].sort())
+  assert.deepEqual(await storeImageBuilds(cas, roots, { dir }), [], 'a held build is not stored again')
   for (const program of Object.values(index.programs)) assert.notEqual(await cas.get(program.root, 'public'), null)
 })
 
@@ -80,7 +80,7 @@ test('a program whose lowerings give the same bytes is one file, which both keys
   assert.deepEqual([Object.keys(index.programs).length, files.length], [4, 2], 'two programs, each for two lowerings')
   checkToolBuilds(dir)
   const roots = files.map(file => file.replace('.wasm', ''))
-  assert.deepEqual((await storeImageToolBuilds(newCas(), roots, { dir })).sort(), roots.sort(), 'a host finds each by its root')
+  assert.deepEqual((await storeImageBuilds(newCas(), roots, { dir })).sort(), roots.sort(), 'a host finds each by its root')
 })
 
 test('nearest refusals: a build file that is not the indexed build, a missing or extra file, and an index for other bytes pins nothing', async () => {
@@ -90,11 +90,11 @@ test('nearest refusals: a build file that is not the indexed build, a missing or
   const file = join(dir, 'artifacts', 'tool-builds', `${program.root}.wasm`)
   const original = readFileSync(file)
   writeFileSync(file, utf8('tampered build'))
-  await assert.rejects(storeImageToolBuilds(newCas(), [program.root], { dir }), { message: `TOOL_BUILD_MISMATCH:${key}` },
+  await assert.rejects(storeImageBuilds(newCas(), [program.root], { dir }), { message: `IMAGE_BUILD_MISMATCH:${key}` },
     'a build file that is not the indexed build is refused')
   assert.throws(() => checkToolBuilds(dir), /tool build drift/u)
   rmSync(file)
-  await assert.rejects(storeImageToolBuilds(newCas(), [program.root], { dir }), { message: `TOOL_BUILD_FILE_MISSING:tool-builds/${program.root}.wasm` })
+  await assert.rejects(storeImageBuilds(newCas(), [program.root], { dir }), { message: `IMAGE_BUILD_FILE_MISSING:tool-builds/${program.root}.wasm` })
   assert.throws(() => checkToolBuilds(dir), /run scripts\/build-tool-builds\.mjs/u)
   writeFileSync(file, original)
 

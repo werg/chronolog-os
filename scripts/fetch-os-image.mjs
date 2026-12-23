@@ -81,7 +81,7 @@ export function namedImageFiles(dir = IMAGE_DIR) {
     if (file) for (const path of [file, file.replace(/\.wasm$/u, '.json')]) files.set(path, null)
   }
   const python = read('python.json')
-  for (const part of python ? [python.python, ...python.libraries, python.wheelhouse, python.builds] : []) {
+  for (const part of python ? [python.python, ...python.libraries, python.wheelhouse, python.builds, python.jobBuilds] : []) {
     for (const [path, digest] of Object.entries(part?.files ?? {})) files.set(`artifacts/${part.dir}/${path}`, digest)
   }
   const tools = read('tool-builds.json')

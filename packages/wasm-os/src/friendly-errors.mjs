@@ -153,8 +153,8 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   WASM_CONTINUATION_TRANSFORM_INVALID: internal('The OS could not prepare this program to run, so it was not started.'),
   WASM_CONTINUATION_POLLS_INVALID: internal('The OS asked for a way of pausing this program that does not exist, so it was not started.'),
   TOOL_BUILDS_INDEX_INVALID: internal('The prebuilt tool index for this OS image is not valid.'),
-  TOOL_BUILD_FILE_MISSING: internal('A prebuilt tool file for this OS image is missing.'),
-  TOOL_BUILD_MISMATCH: internal('A prebuilt tool file did not match its expected checksum.'),
+  IMAGE_BUILD_FILE_MISSING: internal('A prebuilt tool file for this OS image is missing.'),
+  IMAGE_BUILD_MISMATCH: internal('A prebuilt tool file did not match its expected checksum.'),
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   // Chronolog's compile budget: one function's locals times its blocks would take the engine too long to compile.

@@ -5,12 +5,15 @@
 //   node scripts/pack-os-image.mjs [--out <dir>] [--repo werg/chronolog-os] [--no-tool-builds]
 // It first makes the coding tools' one-shot builds (scripts/build-tool-builds.mjs:
 // artifacts/tool-builds/ and tool-builds.json, which image preparation pins), so the release
-// carries them and no image preparation builds them; --no-tool-builds keeps the ones there.
+// carries them and no image preparation builds them; --no-tool-builds keeps the ones there. It also
+// makes the builds a Python job takes of the image's extension modules (scripts/build-python-job-builds.mjs),
+// those it lacks: none, or a minute of one core for each MiB of new modules, all 80 MiB of them after a
+// change of Chronolog's compiler or of the Python job's limits.
 // Writes <out>/os-image-<sha12>.tar.zst (default out: dist/) and packages/nix-autoport/image-files.json
 // (every file's sha256 and the archive's name, URL and sha256), then prints the `gh release` command
 // that publishes the archive where the index says it is. Run it after any script that writes the
 // image (scripts/nix-autoport.mjs, build-python-image.mjs, build-job-programs.mjs), upload, and
-// commit image-files.json. The archive also goes to this machine's cache, so other checkouts here can
+// commit image-files.json (and python.json, when it made builds). The archive also goes to this machine's cache, so other checkouts here can
 // fetch it before it is published.
 // The archive is made reproducibly, as the Clang one is: the same files give the same bytes.
 // Needs GNU tar and zstd.
@@ -51,6 +54,8 @@ async function main() {
   } else if (!existsSync(join(IMAGE_DIR, 'tool-builds.json'))) {
     console.log('no tool-builds.json: the image pins no tool builds, so its tools build on first use')
   }
+  const { compileJobs, refreshPythonJobBuilds } = await import('./build-python-job-builds.mjs')
+  await refreshPythonJobBuilds({ jobs: compileJobs(), log: line => console.log(line) })
   const paths = imageFiles()
   const files = Object.fromEntries(paths.map(path => [path, sha256(readFileSync(join(IMAGE_DIR, path)))]))
   const tar = execFileSync('tar', ['--format=posix', '--pax-option=delete=atime,delete=ctime', '--mtime=@0',

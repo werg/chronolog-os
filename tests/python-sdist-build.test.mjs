@@ -23,8 +23,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { PREINSTALLED_DIR, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_FUEL, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
-import { buildJobProgram, PYTHON_JOB_STACK_BYTES, pythonJobs } from '../scripts/build-job-programs.mjs'
-import { openJobOs } from './job-helpers.mjs'
+import { pythonJobs } from '../scripts/build-job-programs.mjs'
+import { interpreterJobProgram, openJobOs } from './job-helpers.mjs'
 
 const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
 assert.ok(index.python.files['include/python3.13/Python.h'], 'the image\'s Python has no C headers: build it from the dynamic interpreter')
@@ -42,7 +42,7 @@ async function buildOs(t) {
     const packages = await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' })
     assert.ok(packages.python3 && packages.cc && packages.pip && packages.wheels, Object.keys(packages).join(' '))
     const wasm = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', index.python.dir, 'bin/python3.wasm')))
-    const program = await buildJobProgram(wasm, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })
+    const program = await interpreterJobProgram(wasm)
     const descriptor = await putJobProgram(cas, program, { packages, maxFuel: PYTHON_FUEL })
     const entries = pythonJobs('unused', 'unused')
     const entry = name => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })

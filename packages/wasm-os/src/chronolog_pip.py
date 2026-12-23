@@ -183,7 +183,7 @@ def _patch_wheel(module):
     def chronolog_save(self):
         tree = linked.get(self._zip_file.filename)
         if (tree is not None and self.src_record_path in tree[1]
-                and os.path.normpath(self.dest_path) == os.path.join(tree[0], os.path.normpath(self.src_record_path))
+                and os.path.normpath(self.dest_path) == tree[0] + '/' + self.src_record_path
                 and not module.zip_item_is_executable(self._getinfo())):
             # The link put this file here, with the wheel's bytes; pip records it as installed.
             self.written = True
@@ -211,8 +211,8 @@ def _link_wheel(wheel_path, scheme):
         return None
     paths = set()
     for root, _dirs, names in os.walk(source):
-        for name in names:
-            paths.add(os.path.relpath(os.path.join(root, name), source).replace(os.sep, '/'))
+        below = root[len(source) + 1:]
+        paths.update('%s/%s' % (below, name) if below else name for name in names)
     return target, paths
 
 

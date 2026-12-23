@@ -11,6 +11,7 @@ import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
+import { buildJobProgram, PYTHON_JOB_LIMITS } from '../scripts/build-job-programs.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -40,14 +41,21 @@ export function pythonJobProgram() {
   return { ...JSON.parse(readFileSync(PYTHON_JOB_PROGRAM + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(PYTHON_JOB_PROGRAM + '.wasm')) }
 }
 
+/** The job program of the interpreter `wasm`: the image's when it was built from these bytes, or built here in minutes. */
+export async function interpreterJobProgram(/** @type {Uint8Array} */ wasm) {
+  const { source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs.python3
+  return createHash('sha256').update(wasm).digest('hex') === source ? pythonJobProgram() : buildJobProgram(wasm, PYTHON_JOB_LIMITS)
+}
+
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
  * tree admits their descriptors. `os` is the rest of createOs's options: by default a bare image
  * (`packages: {}`); `{}` binds the preinstalled image with its job builds, and `{ exceptions:
- * 'wasm-eh-v1' }` that image's exceptions profile.
+ * 'wasm-eh-v1' }` that image's exceptions profile. `shared` is what the host holds for every page
+ * (`LogService` `sharedContent`), as it holds the OS image and the builds the image pins.
  */
-export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any }} */ { os: osOptions = { packages: {} }, factFuel } = {}) {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any, shared?: NonNullable<ConstructorParameters<typeof LogService>[0]>['sharedContent'] }} */ { os: osOptions = { packages: {} }, factFuel, shared } = {}) {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { sharedContent: shared }) })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
     domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs', 'db'] }] })

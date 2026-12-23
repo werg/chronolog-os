@@ -7,7 +7,7 @@
 // module's own state. A file that is not a side module fails the import with an ImportError and the
 // REPL goes on. Replicas that execute or trust the steps reach the same processes.
 // Needs PYTHON_DYNAMIC_IMAGE (the output of `nix build .#autoport.python.image.dynamic`), the
-// Chronolog pin with demo-flagship eb5a0549 and abe05d85, the job builder ported to it, and the
+// Chronolog pin with demo-flagship eb5a0549 and abe05d85, and the
 // fixture build (tests/fixtures/python-extension/build.sh).
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,8 +15,8 @@ import { readFileSync } from 'node:fs'
 import { putPythonImage, PYTHON_ENV } from '../packages/nix-autoport/python/package.mjs'
 import { putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
-import { buildJobProgram, PYTHON_JOB_STACK_BYTES } from '../scripts/build-job-programs.mjs'
-import { openJobOs, plain } from './job-helpers.mjs'
+import { imageSlot } from '../scripts/build-python-image.mjs'
+import { interpreterJobProgram, openJobOs, plain } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
@@ -28,7 +28,7 @@ const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers',
 test('a CPython job imports a C extension written after it started, waits inside it, forks there, and both copies resume', { timeout: 1_800_000 }, async t => {
   const g = await openJobOs(t, async cas => {
     const image = await putPythonImage(cas, imageDir)
-    const program = await buildJobProgram(new Uint8Array(readFileSync(`${imageDir}/bin/python3.wasm`)), { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })
+    const program = await interpreterJobProgram(new Uint8Array(imageSlot(imageDir).files['bin/python3.wasm']))
     const descriptor = await putJobProgram(cas, program, { packages: { python3: image.ref }, maxFuel: PYTHON_FUEL })
     return { python: { descriptor, argv: [PYTHON_EXECUTABLE], env: { ...PYTHON_ENV }, maxFuel: PYTHON_FUEL } }
   })

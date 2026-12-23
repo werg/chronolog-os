@@ -24,10 +24,12 @@ import { putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.
  * @property {ImageSlot & { version: string, limits?: ProgramLimits, exceptions?: string, linking?: string, source?: { kind?: string } }} python
  * @property {(ImageSlot & { name: string, version: string })[]} libraries
  * @property {ImageSlot} [wheelhouse]
- * @property {PythonBuilds} [builds]
+ * @property {PythonBuilds} [builds] one-shot builds
+ * @property {ImageSlot & { programs: PythonBuilds['programs'] }} [jobBuilds] the extension modules' builds for a Python job
  */
 
 export const PREINSTALLED_FORMAT = 'chronolog-autoport-preinstalled/v1'
+const HEX64 = /^[0-9a-f]{64}$/u
 
 // The limits of an image command, in its package (`tool.limits`), unless its index entry sets its
 // own: the memory every command had before programs had limits of their own, and, for a program
@@ -255,7 +257,7 @@ export async function pythonInterpreterPackage(cas, { index, readFile, name = 'p
   const lib = Object.fromEntries(await mapBounded(libPaths, PAGE_CONCURRENCY, async path => /** @type {const} */ ([path.slice(4), await read(path)])))
   const entry = 'bin/python3.wasm'
   const limits = python.limits ?? PYTHON_LIMITS
-  const builds = await pythonImageBuilds(cas, { index, readFile, maxMemoryBytes: limits.maxMemoryBytes })
+  const builds = { ...await pythonImageBuilds(cas, { index, readFile, maxMemoryBytes: limits.maxMemoryBytes }), ...pythonJobPins(index) }
   return (await putPackageDag(cas, {
     name, version, runtime: 'wasi-proc-v3',
     files: { [entry]: await read(entry), ...(python.files.LICENSE && { LICENSE: await read('LICENSE') }),
@@ -270,11 +272,25 @@ export async function pythonInterpreterPackage(cas, { index, readFile, name = 'p
       env: pythonEnv(),
       // Its children (pip's compiler, subprocess) run within its fuel budget, and keep their own.
       limits: toolLimits(limits),
-      // The one-shot builds of the interpreter and the extension modules, which the pin vouches
-      // for: lazy references, fetched by a device only when a run takes one.
-      ...(builds && { builds }),
+      // The one-shot builds of the interpreter and the extension modules, and a job's of the
+      // extension modules, which the pin vouches for: lazy references, fetched by a device only when
+      // a run takes one.
+      ...(Object.keys(builds).length > 0 && { builds }),
     },
   }, 'public')).ref
+}
+
+/**
+ * The pins of the index's builds for a Python job (`jobBuilds`), by build key. Pins only: they are
+ * large, and a device takes those of the modules it imports, so a host stores them
+ * (`storeOsImageBuilds`). A key names the job's limits, so another job's modules match none.
+ * @param {PythonImageIndex} index
+ * @returns {Record<string, string>}
+ */
+function pythonJobPins(index) {
+  const programs = Object.entries(index.jobBuilds?.programs ?? {})
+  if (programs.some(([key, program]) => !HEX64.test(key) || !HEX64.test(program?.root ?? ''))) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+  return Object.fromEntries(programs.map(([key, program]) => [key, casRef(program.root)]))
 }
 
 /**
@@ -291,7 +307,7 @@ async function pythonImageBuilds(/** @type {ContentAddressedStore} */ cas, /** @
   /** @type {Record<string, string>} */
   const pinned = {}
   for (const [key, program] of Object.entries(builds.programs)) {
-    if (!/^[0-9a-f]{64}$/u.test(key) || !/^[0-9a-f]{64}$/u.test(program?.root ?? '')) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+    if (!HEX64.test(key) || !HEX64.test(program?.root ?? '')) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
     if (await cas.get(program.root, 'public') === null) {
       const bytes = await readFile(`${builds.dir}/${key}.wasm`)
       if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_MISSING:${builds.dir}/${key}.wasm`)
