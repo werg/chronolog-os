@@ -7,6 +7,7 @@ export function fileKind(bytes: Uint8Array): 'wasm' | 'elf' | 'script' | null
 
 export function wasmSections(bytes: Uint8Array): {
   sections: { id: number, name?: string }[]
+  imports: string[]
   functionNames: string[]
   usesExceptions: boolean
 }
@@ -17,6 +18,7 @@ export function rewriteStorePaths(bytes: Uint8Array, options: {
   ownPaths: readonly string[]
   carried: ReadonlySet<string>
   prefix: string
+  commands?: boolean
 }): { bytes: Uint8Array, rewritten: string[], unresolved: string[] }
 
 export function sortExecutables(binDir: string, target: string): {
