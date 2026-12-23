@@ -189,6 +189,8 @@ let
     });
     # bzip2recover prints with %Lu, which only glibc knows; musl's printf fails and it stops.
     bzip2 = prev.bzip2.overrideAttrs (o: { postPatch = (o.postPatch or "") + "\nsubstituteInPlace bzip2recover.c --replace-fail '%Lu' '%llu'\n"; });
+    # zstd starts a pool of threads for its input and output otherwise, and ends when it cannot.
+    zstd = prev.zstd.overrideAttrs (o: { cmakeFlags = (o.cmakeFlags or [ ]) ++ [ "-DZSTD_MULTITHREAD_SUPPORT=OFF" ]; });
     # Otherwise ten more copies of re2c, each with another default for --lang.
     re2c = prev.re2c.overrideAttrs (o: { configureFlags = (o.configureFlags or [ ]) ++ map (l: "--disable-${l}")
       [ "dlang" "golang" "haskell" "java" "js" "ocaml" "python" "rust" "swift" "vlang" "zig" ]; });
@@ -368,7 +370,9 @@ let
 
   # The memory in MiB that a command needs, where 64 (every OS command's) is too little for ordinary use.
   commandMemory = {
-    xz = 768;   # compressing takes 94 at the default level and 674 at -9
+    xz = 768;       # compressing takes 94 at the default level and 674 at -9
+    zstd = 768;     # 110 for 20 MB at -19
+    brotli = 768;   # 97 for 6 MB at its default level
   };
 
   convert = target: attr: let
