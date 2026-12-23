@@ -27,7 +27,9 @@ export async function checkTests(paths, /** @type {{ testNamePatterns?: any, cwd
     const label = relative(cwd, file) + ' / ' + data.name
     if (type === 'test:fail' || data.skip !== undefined || data.todo !== undefined) {
       const reason = data.details.error?.cause ?? data.details.error ?? data.skip ?? data.todo
-      if (!quiet) console.error('FAILED', label, reason)
+      // A file that ended outside its tests says only 'test failed'; how it ended says why
+      const { exitCode, signal } = /** @type {{ exitCode?: number | null, signal?: string | null }} */ (data.details.error ?? {})
+      if (!quiet) console.error('FAILED', label, reason, ...(signal ? [`killed by ${signal}`] : exitCode ? [`exit code ${exitCode}`] : []))
       failures.push({ name: data.name, file, reason })
     } else if (data.details.type === 'test' && !(resolve(cwd, data.name) === file && !data.entryFile)) {
       seen.add(file)

@@ -106,6 +106,7 @@ int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, i
 __attribute__((constructor)) static void chronolog_initial_cwd(void) {
   const char *pwd = getenv("PWD");
   if (pwd && pwd[0] == '/') chdir(pwd);
+  errno = 0; /* as a program finds it */
 }
 
 /* wasi-libc never names the program: getprogname, error() and err() would print none. The strings

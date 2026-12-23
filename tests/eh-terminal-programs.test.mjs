@@ -108,8 +108,8 @@ test('in an OS with wasm-eh-v1, the terminal runs less (pages, searches, forks a
   // trusts the signed claims hold the same file and the same processes.
   const procs = {}
   for (const pid of ['less-1', 'less-fork', 'ed-1']) procs[pid] = await g.proc(pid)
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()

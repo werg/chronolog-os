@@ -76,7 +76,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   let wheelFiles
   const g = await openJobOs(t, async cas => {
     const { packages, wasm } = await imagePackages(cas)
-    wheelFiles = decodeTreeNode((await cas.get(parseCasRef(packages['wheel-files']), 'public')).bytes).entries
+    wheelFiles = decodeTreeNode(present(await cas.get(parseCasRef(packages['wheel-files']), 'public')).bytes).entries
     // numpy and OpenBLAS need more than a job's usual 64 MiB: the memory a one-shot Python gets.
     const program = await buildJobProgram(wasm, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES, maxMemoryBytes: PYTHON_LIMITS.maxMemoryBytes })
     const descriptor = await putJobProgram(cas, program, { packages, maxFuel: CELL_FUEL })

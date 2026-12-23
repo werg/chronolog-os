@@ -1,33 +1,41 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! A source tree (nixpkgs, or any other) as a mounted package serves it: an index of names and
-//! sizes, and the files' contents in some hundred data files, of which an evaluation reads only
-//! those it needs. `source-tree.mjs` writes the format; every multi-byte number is little-endian.
+//! sizes, and the files' contents in blocks, of which an evaluation reads only those it needs.
+//! `source-tree.mjs` writes the format; every multi-byte number is little-endian.
 //!
 //! ```text
 //! source.json    what the tree is: name, narHash, store path, revision, lastModified
-//! lib/index      "CNIXSRC1", then u32 counts [dirs, entries, files, names bytes, hot data files], then
+//! lib/index      "CNIXSRC2", then u32 counts [dirs, entries, files, blocks, names bytes, blocks in lib,
+//!                parts of area 0, parts of area 1], then
 //!                dirs:    [first entry, entry count]             in walk order; 0 is the root
 //!                entries: [name offset, name length, kind, ref]  sorted by name (bytes) in a dir
-//!                files:   [data file, offset, stored length, size]
+//!                files:   [block, offset in it, size]
+//!                blocks:  [position, stored length, size]
 //!                names:   the names and symlink targets
 //! lib/narhashes  per dir: 32 bytes SHA-256 of its NAR, u64 NAR size
-//! lib/data/<n>   files' contents one after another, each deflated unless stored length == size
-//! data/<n>       the same, from the number of hot data files on
+//! lib/data       the first blocks one after another: each some files' contents, deflated together
+//! data/<a>/p<i>  the other blocks, cut into parts of PART_BYTES: part i of area a. Area 0 has the
+//!                *.nix files; a position counts through its parts, then those of area 1
+//! data/<a>/<l>.<i>  parts i << l up to (i + 1) << l of area a, one after another (l > 0)
 //! ```
 //!
 //! A run starts again whenever it reads a package file its device has not loaded. What lies under
 //! `lib` is loaded together, once; a file elsewhere alone. So `lib` has what most evaluations read,
-//! and an evaluation starts again only for each data file of rare things it needs.
+//! and an evaluation that needs a part it has not read takes twice as many around it as the time
+//! before: it starts again with the logarithm of the parts it needs. Every size of `data` is made of
+//! the same chunks, so a device fetches and keeps each once.
 
 use brix_store::{AccessorError, CanonPath, DirEntries, FileType, Hash, HashAlgo, SourceAccessor, Stat};
 use bstr::BString;
 use std::collections::HashMap;
-use std::io::Read;
+use std::fs::File;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const MAGIC: &[u8; 8] = b"CNIXSRC1";
-const HEADER: usize = 8 + 5 * 4;
+const MAGIC: &[u8; 8] = b"CNIXSRC2";
+const HEADER: usize = 8 + 8 * 4;
+const PART_BYTES: u64 = 512 * 1024;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -45,8 +53,35 @@ struct Entry {
     len: u32,
 }
 
-/// Data files kept in memory (512 KiB each): evaluation goes back and forth between them.
+/// Blocks kept in memory (64 KiB each): evaluation goes back and forth between them.
 const KEPT: usize = 48;
+
+/// The parts of one area outside `lib`.
+struct Area {
+    parts: u32,
+    /// What was opened of it: the file, its first part, and one past its last.
+    open: Vec<(File, u32, u32)>,
+}
+
+impl Area {
+    /// The open file with `part`, and its first part.
+    fn with(&mut self, dir: &std::path::Path, part: u32) -> std::io::Result<(&mut File, u32)> {
+        if !self.open.iter().any(|(_, first, end)| (*first..*end).contains(&part)) {
+            // Up to the level whose one file is the whole area.
+            let level = (self.open.len() as u32).min(self.parts.next_power_of_two().trailing_zeros());
+            let open = |level: u32| {
+                let name = if level == 0 { format!("p{part}") } else { format!("{level}.{}", part >> level) };
+                File::open(dir.join(name)).map(|file| (file, level))
+            };
+            // A tree not stored in an OS (`putSourceTree`) has the parts alone.
+            let (file, level) = open(level).or_else(|e| if e.kind() == ErrorKind::NotFound { open(0) } else { Err(e) })?;
+            let i = part >> level;
+            self.open.push((file, i << level, (i + 1) << level));
+        }
+        let (file, first, _) = self.open.iter_mut().rev().find(|(_, first, end)| (*first..*end).contains(&part)).expect("opened above");
+        Ok((file, *first))
+    }
+}
 
 pub struct PackedTree {
     root: PathBuf,
@@ -54,12 +89,16 @@ pub struct PackedTree {
     dirs: usize,
     entries: usize,
     files: usize,
+    blocks: usize,
     names: usize,
     end: usize,
-    /// The data files below this number are in `lib`.
+    /// The blocks below this number are in `lib`.
     hot: u32,
+    lib: Mutex<Option<File>>,
     nar_hashes: Mutex<Option<Arc<Vec<u8>>>>,
-    data: Mutex<HashMap<u32, (u64, Arc<Vec<u8>>)>>,
+    /// The blocks last used, by number, with when.
+    kept: Mutex<HashMap<u32, (u64, Arc<Vec<u8>>)>>,
+    areas: Mutex<[Area; 2]>,
     clock: std::sync::atomic::AtomicU64,
 }
 
@@ -81,11 +120,13 @@ impl PackedTree {
             return Err(bad());
         }
         let count = |i: usize| u32::from_le_bytes(index[8 + i * 4..12 + i * 4].try_into().expect("four bytes")) as usize;
-        let (dirs, entries, files, names) = (count(0), count(1), count(2), count(3));
-        let hot = count(4) as u32;
+        let (dirs, entries, files, blocks, names) = (count(0), count(1), count(2), count(3), count(4));
+        let hot = count(5) as u32;
+        let areas = [6, 7].map(|i| Area { parts: count(i) as u32, open: Vec::new() });
         let (d, e) = (HEADER, HEADER + dirs * 8);
         let f = e + entries * 16;
-        let n = f + files * 16;
+        let b = f + files * 12;
+        let n = b + blocks * 12;
         if dirs == 0 || n.checked_add(names) != Some(index.len()) {
             return Err(bad());
         }
@@ -96,11 +137,14 @@ impl PackedTree {
             dirs: d,
             entries: e,
             files: f,
+            blocks: b,
             names: n,
             end,
             hot,
+            lib: Mutex::new(None),
             nar_hashes: Mutex::new(None),
-            data: Mutex::new(HashMap::new()),
+            kept: Mutex::new(HashMap::new()),
+            areas: Mutex::new(areas),
             clock: Default::default(),
         })
     }
@@ -165,39 +209,72 @@ impl PackedTree {
         Some(at)
     }
 
-    fn data(&self, number: u32) -> Result<Arc<Vec<u8>>, AccessorError> {
+    /// The contents of block `number`.
+    fn block(&self, number: u32) -> Result<Arc<Vec<u8>>, AccessorError> {
         let now = self.clock.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut kept = self.data.lock().expect("one thread");
-        if let Some((used, data)) = kept.get_mut(&number) {
+        let mut kept = self.kept.lock().expect("one thread");
+        if let Some((used, block)) = kept.get_mut(&number) {
             *used = now;
-            return Ok(data.clone());
+            return Ok(block.clone());
         }
-        let dir = if number < self.hot { "lib/data" } else { "data" };
-        let path = self.root.join(dir).join(number.to_string());
-        let data = Arc::new(std::fs::read(&path).map_err(|e| io(&path, e))?);
+        let damaged = || AccessorError::Io(format!("the source tree at '{}' is damaged (block {number})", self.root.display()).into());
+        let [at, stored, size] = self.record::<3>(self.blocks, self.names, number).ok_or_else(damaged)?;
+        let mut deflated = vec![0; stored as usize];
+        if number < self.hot {
+            let path = self.root.join("lib/data");
+            let mut lib = self.lib.lock().expect("one thread");
+            if lib.is_none() {
+                *lib = Some(File::open(&path).map_err(|e| io(&path, e))?);
+            }
+            let file = lib.as_mut().expect("opened above");
+            file.seek(SeekFrom::Start(at as u64)).and_then(|_| file.read_exact(&mut deflated)).map_err(|e| io(&path, e))?;
+        } else {
+            self.parts(at as u64, &mut deflated)?;
+        }
+        let mut out = Vec::with_capacity(size as usize);
+        flate2::read::DeflateDecoder::new(&deflated[..]).take(size as u64 + 1).read_to_end(&mut out).map_err(|_| damaged())?;
+        if out.len() != size as usize {
+            return Err(damaged());
+        }
         if kept.len() >= KEPT {
             if let Some(&oldest) = kept.iter().min_by_key(|(_, (used, _))| *used).map(|(n, _)| n) {
                 kept.remove(&oldest);
             }
         }
-        kept.insert(number, (now, data.clone()));
-        Ok(data)
+        let block = Arc::new(out);
+        kept.insert(number, (now, block.clone()));
+        Ok(block)
     }
 
     fn contents(&self, file: u32) -> Result<Vec<u8>, AccessorError> {
         let damaged = || AccessorError::Io(format!("the source tree at '{}' is damaged (file {file})", self.root.display()).into());
-        let [number, offset, stored, size] = self.record::<4>(self.files, self.names, file).ok_or_else(damaged)?;
-        let data = self.data(number)?;
-        let raw = data.get(offset as usize..offset as usize + stored as usize).ok_or_else(damaged)?;
-        if stored == size {
-            return Ok(raw.to_vec());
+        let [number, offset, size] = self.record::<3>(self.files, self.blocks, file).ok_or_else(damaged)?;
+        let block = self.block(number)?;
+        Ok(block.get(offset as usize..offset as usize + size as usize).ok_or_else(damaged)?.to_vec())
+    }
+
+    /// Reads from position `at` of the parts outside `lib`: `out` lies in one, or goes on in the next.
+    fn parts(&self, at: u64, mut out: &mut [u8]) -> Result<(), AccessorError> {
+        let mut areas = self.areas.lock().expect("one thread");
+        let (mut part, mut offset) = ((at / PART_BYTES) as u32, at % PART_BYTES);
+        let mut area = 0;
+        if part >= areas[0].parts {
+            part -= areas[0].parts;
+            area = 1;
         }
-        let mut out = Vec::with_capacity(size as usize);
-        flate2::read::DeflateDecoder::new(raw).take(size as u64 + 1).read_to_end(&mut out).map_err(|_| damaged())?;
-        if out.len() != size as usize {
-            return Err(damaged());
+        let dir = self.root.join("data").join(area.to_string());
+        while !out.is_empty() {
+            let (now, rest) = out.split_at_mut(out.len().min((PART_BYTES - offset) as usize));
+            let read = areas[area].with(&dir, part).and_then(|(file, first)| {
+                file.seek(SeekFrom::Start((part - first) as u64 * PART_BYTES + offset))?;
+                file.read_exact(now)
+            });
+            read.map_err(|e| io(&dir, e))?;
+            out = rest;
+            part += 1;
+            offset = 0;
         }
-        Ok(out)
+        Ok(())
     }
 
     fn missing(&self, path: &CanonPath) -> AccessorError {
@@ -209,7 +286,7 @@ impl SourceAccessor for PackedTree {
     fn maybe_lstat(&self, path: &CanonPath) -> Result<Option<Stat>, AccessorError> {
         let Some(entry) = self.find(path) else { return Ok(None) };
         let size = match entry.kind {
-            Kind::File | Kind::Executable => self.record::<4>(self.files, self.names, entry.at).map(|r| r[3] as u64),
+            Kind::File | Kind::Executable => self.record::<3>(self.files, self.blocks, entry.at).map(|r| r[2] as u64),
             _ => None,
         };
         Ok(Some(Stat {

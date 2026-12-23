@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Build the job programs of the preinstalled image's terminal programs and of CPython, so a terminal
 // can run them as foreground jobs (os/<name> exec):
-//   node scripts/build-job-programs.mjs [--check]
+//   node scripts/build-job-programs.mjs [--check | --changed]
 // A terminal program is one that asks for its terminal: it imports `wasi_ext.tty_get` or
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
 // (TERMINAL_INTERPRETERS). compileWasmContinuation lowers exception handling, so programs built
@@ -16,6 +16,8 @@
 // its input reads through function pointers, so nearly all of it is instrumented (7 MiB -> 24 MiB
 // under `io`, built in about 2.5 minutes with 1.5 GB; PROVISIONAL for `io+fuel` until rebuilt). Writes
 // packages/nix-autoport/jobs/<file>.continuation.{wasm,json} and packages/nix-autoport/jobs.json.
+// `--changed` keeps the job programs whose command is the one they were built from: for a refreshed
+// package on the same Chronolog, whose compiler makes them. Without it all are built.
 // `--check` rebuilds in memory and fails on any difference from the committed files. Each program
 // is built in a child process of its own (`buildJobProgramIsolated`): binaryen's heap never shrinks,
 // so one instance building every program left CPython a large, fragmented heap to fail in. A
@@ -183,26 +185,28 @@ async function main() {
   const image = JSON.parse(readFileSync(join(root, 'preinstalled.json'), 'utf8'))
   const programs = {}
   const files = new Map()
-  const binaryPath = (attr, binary) => join(root, 'artifacts', attr, 'bin', binary)
-  for (const { name, attr, binary, bytes, requires } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
-    const file = `jobs/${attr}-${binary}.continuation.wasm`
+  /** @type {{ file: string, source: string }[]} */
+  const kept = process.argv.includes('--changed') ? Object.values(JSON.parse(readFileSync(join(root, 'jobs.json'), 'utf8')).programs) : []
+  const jobProgram = (/** @type {string} */ name, /** @type {string} */ file, /** @type {string} */ path, options = {}) => {
+    const bytes = readFileSync(path), source = createHash('sha256').update(bytes).digest('hex')
     if (!files.has(file)) {
       const started = Date.now()
-      const { wasm, manifest } = buildJobProgramIsolated(binaryPath(attr, binary))
+      const same = kept.some(p => p.file === file && p.source === source) && existsSync(join(root, file))
+      const { wasm, manifest } = same ? { wasm: readFileSync(join(root, file)), manifest: JSON.parse(readFileSync(join(root, file.replace(/\.wasm$/u, '.json')), 'utf8')) }
+        : buildJobProgramIsolated(path, options)
       files.set(file, { wasm, manifest })
-      console.log(`${name}: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
+      console.log(`${name}: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB ${same ? 'kept' : `in ${Date.now() - started} ms`}`)
     }
-    programs[name] = { file, source: createHash('sha256').update(bytes).digest('hex'), ...(requires ? { requires } : {}) }
+    return source
+  }
+  const binaryPath = (attr, binary) => join(root, 'artifacts', attr, 'bin', binary)
+  for (const { name, attr, binary, requires } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
+    const file = `jobs/${attr}-${binary}.continuation.wasm`
+    programs[name] = { file, source: jobProgram(name, file, binaryPath(attr, binary)), ...(requires ? { requires } : {}) }
   }
   {
-    const path = pythonInterpreter()
-    const bytes = readFileSync(path)
     const file = 'jobs/cpython-python3.continuation.wasm'
-    const started = Date.now()
-    const { wasm, manifest } = buildJobProgramIsolated(path, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })
-    files.set(file, { wasm, manifest })
-    console.log(`python3: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
-    Object.assign(programs, pythonJobs(file, createHash('sha256').update(bytes).digest('hex')))
+    Object.assign(programs, pythonJobs(file, jobProgram('python3', file, pythonInterpreter(), { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })))
   }
   const index = { format: JOBS_FORMAT, programs: Object.fromEntries(Object.entries(programs).sort(([a], [b]) => a.localeCompare(b))) }
   const total = [...files.values()].reduce((n, f) => n + f.wasm.length, 0)

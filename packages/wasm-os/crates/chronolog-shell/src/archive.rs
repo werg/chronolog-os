@@ -2,6 +2,7 @@
 //! permissions, owners, filesystem clocks or ambient paths in the output.
 use crate::coreutils::resolve_path;
 use crate::patch::{relative, target};
+use crate::support::unsupported;
 use flate2::{read::MultiGzDecoder, write::GzEncoder, Compression};
 use ruzstd::{
     decoding::StreamingDecoder,
@@ -27,7 +28,7 @@ fn read_bounded(r: impl Read) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
     r.take(LIMIT as u64 + 1).read_to_end(&mut data)?;
     if data.len() > LIMIT {
-        return Err(io::Error::other("data exceeds 8 MiB"));
+        return Err(io::Error::other(unsupported("data exceeds 8 MiB")));
     }
     Ok(data)
 }
@@ -35,7 +36,7 @@ fn read_bounded(r: impl Read) -> io::Result<Vec<u8>> {
 fn input<'a>(cwd: &str, path: &str, stdin: &'a [u8]) -> io::Result<Cow<'a, [u8]>> {
     if path == "-" {
         if stdin.len() > LIMIT {
-            return Err(io::Error::other("input exceeds 8 MiB"));
+            return Err(io::Error::other(unsupported("input exceeds 8 MiB")));
         }
         Ok(Cow::Borrowed(stdin))
     } else {
@@ -89,47 +90,67 @@ fn filter(
     } else {
         Codec::Zstd
     };
+    let ends = if codec == Codec::Gzip { ".gz" } else { ".zst" };
     let mut decompress = !matches!(cmd, "gzip" | "zstd");
-    let mut test = false;
-    let mut source = None;
+    let (mut test, mut force) = (false, false);
+    // Where it goes: beside the file, unless the command or an option says to standard output
+    let mut to_stdout = matches!(cmd, "zcat" | "zstdcat");
+    let mut keep = codec == Codec::Zstd;
     let mut dest = None;
+    let mut sources = Vec::new();
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         match arg {
-            "-o" if dest.is_none() => {
-                dest = Some(
-                    args.next()
-                        .ok_or_else(|| io::Error::other("expected output file"))?,
-                )
-            }
-            "--decompress" => decompress = true,
+            "--" => sources.extend(args.by_ref()),
+            "-o" if codec == Codec::Zstd => dest = Some(args.next().ok_or_else(|| io::Error::other("expected output file"))?),
+            "--decompress" | "--uncompress" => decompress = true,
             "--test" => test = true,
-            "--stdout" | "--keep" => (),
+            "--stdout" | "--to-stdout" => to_stdout = true,
+            "--keep" => keep = true,
+            "--rm" if codec == Codec::Zstd => keep = false,
+            "--force" => force = true,
+            "--fast" | "--best" | "--quiet" | "--no-name" => {}
             s if s.starts_with('-') && s != "-" => {
                 for flag in s[1..].chars() {
                     match flag {
-                        'c' | 'k' => (),
+                        'c' => to_stdout = true,
+                        'k' => keep = true,
                         'd' => decompress = true,
                         't' => test = true,
-                        _ => return Err(io::Error::other(format!("unsupported option -{flag}"))),
+                        'f' => force = true,
+                        'q' | '0'..='9' => {}
+                        'n' if codec == Codec::Gzip => {}
+                        _ => return Err(io::Error::other(unsupported(format!("unsupported option {s}")))),
                     }
                 }
             }
-            name if source.is_none() => source = Some(name),
-            _ => return Err(io::Error::other("expected one input file")),
+            name => sources.push(name),
         }
     }
-    let data = input(cwd, source.unwrap_or("-"), stdin)?;
-    let result = if decompress || test {
-        decode(&data, codec)?
-    } else {
-        encode(&data, codec)?
-    };
-    if !test {
-        match dest {
-            None | Some("-") => out.extend_from_slice(&result),
-            Some(path) => fs::write(resolve_path(cwd, path), result)?,
+    if sources.is_empty() { sources.push("-"); }
+    for source in sources {
+        let data = || input(cwd, source, stdin);
+        let result = |data: &[u8]| Ok::<_, io::Error>(if decompress || test { decode(data, codec)? } else { encode(data, codec)? }.into_owned());
+        if test || to_stdout || dest == Some("-") || (source == "-" && dest.is_none()) {
+            let text = result(&data()?)?;
+            if !test { out.extend(text); }
+            continue;
         }
+        let beside = match dest {
+            Some(path) => path.to_string(),
+            None if !decompress => format!("{source}{ends}"),
+            None => match source.strip_suffix(ends) {
+                Some(name) => name.to_string(),
+                None => match source.strip_suffix(".tgz") {
+                    Some(name) if codec == Codec::Gzip => format!("{name}.tar"),
+                    _ => return Err(io::Error::other(format!("{source}: unknown suffix -- ignored"))),
+                },
+            },
+        };
+        let path = resolve_path(cwd, &beside);
+        if !force && Path::new(&path).exists() { return Err(io::Error::other(format!("{beside} already exists"))); }
+        fs::write(path, result(&data()?)?)?;
+        if !keep { fs::remove_file(resolve_path(cwd, source))?; }
     }
     Ok(())
 }
@@ -180,7 +201,7 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
                     'O' => t.to_stdout = true,
                     'z' => t.codec = Codec::Gzip,
                     'v' => t.verbose = true,
-                    _ => return Err(format!("unsupported or repeated option -{flag}")),
+                    _ => return Err(unsupported(format!("unsupported or repeated option -{flag}"))),
                 }
             }
         } else {
@@ -202,13 +223,15 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
 
 fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<(), String> {
     let mut writer = tar::Builder::new(Vec::new());
+    // Where each file's header is
+    let mut headers: Vec<(usize, String)> = Vec::new();
     let archive = (t.file != "-").then(|| PathBuf::from(resolve_path(cwd, t.file)));
     let mut pending: Vec<String> = t.operands.iter().rev().map(|s| s.to_string()).collect();
     let mut count = 0;
     while let Some(name) = pending.pop() {
         count += 1;
         if count > MAX_MEMBERS {
-            return Err("too many members".into());
+            return Err(unsupported("too many members").into());
         }
         let name = name.trim_end_matches('/');
         let name = if name == "." { "." } else { relative(name, 0)? };
@@ -238,7 +261,7 @@ fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<()
                     format!("{name}/{file}")
                 });
                 if children.len() + pending.len() + count > MAX_MEMBERS {
-                    return Err("too many members".into());
+                    return Err(unsupported("too many members").into());
                 }
             }
             children.sort_unstable_by(|a, b| b.cmp(a));
@@ -247,12 +270,12 @@ fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<()
             header.set_mode(0o755);
             header.set_size(0);
             writer
-                .append_data(&mut header, name, io::empty())
+                .append_data(&mut header, format!("{name}/"), io::empty())
                 .map_err(|e| e.to_string())?;
         } else if meta.is_file() {
             let left = LIMIT.saturating_sub(writer.get_ref().len() + 1536);
             if meta.len() > left as u64 {
-                return Err("archive exceeds 8 MiB".into());
+                return Err(unsupported("archive exceeds 8 MiB").into());
             }
             header.set_entry_type(tar::EntryType::Regular);
             header.set_mode(0o644);
@@ -261,16 +284,28 @@ fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<()
             writer
                 .append_data(&mut header, name, file)
                 .map_err(|e| e.to_string())?;
+            let blocks = usize::try_from(meta.len()).map_err(|_| "invalid file size")?.div_ceil(512);
+            headers.push((writer.get_ref().len() - (blocks + 1) * 512, path.to_string_lossy().into_owned()));
         } else {
-            return Err(format!("unsupported entry {name}"));
+            return Err(unsupported(format!("unsupported entry {name}")));
         }
         if t.verbose {
-            let _ = writeln!(err, "{name}");
+            let _ = writeln!(if archive.is_some() { &mut *out } else { &mut *err }, "{name}{}", if meta.is_dir() { "/" } else { "" });
         }
     }
-    let data = writer.into_inner().map_err(|e| e.to_string())?;
+    let mut data = writer.into_inner().map_err(|e| e.to_string())?;
+    // One question for all the modes; where there is no answer they are the usual one
+    let paths: Vec<String> = headers.iter().map(|(_, path)| path.clone()).collect();
+    let modes = if paths.is_empty() { Vec::new() } else { crate::access::modes(&paths).unwrap_or_default() };
+    for ((at, _), mode) in headers.iter().zip(modes) {
+        let Some(mode) = mode.map(|mode| mode & 0o777).filter(|mode| *mode != 0o644) else { continue };
+        let mut header = tar::Header::from_byte_slice(&data[*at..*at + 512]).clone();
+        header.set_mode(mode);
+        header.set_cksum();
+        data[*at..*at + 512].copy_from_slice(header.as_bytes());
+    }
     if data.len() > LIMIT {
-        return Err("archive exceeds 8 MiB".into());
+        return Err(unsupported("archive exceeds 8 MiB").into());
     }
     let result = encode(&data, t.codec).map_err(|e| e.to_string())?;
     if let Some(path) = archive {
@@ -294,11 +329,11 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
     let mut reader = tar::Archive::new(&data[..]);
     // Validate paths/types, bounds and conflicts before extracting. Borrow
     // payload slices, avoiding a second archive-sized allocation.
-    let mut members = BTreeMap::<PathBuf, Option<&[u8]>>::new();
+    let mut members = BTreeMap::<PathBuf, Option<(&[u8], u32)>>::new();
     let mut found = vec![false; t.operands.len()];
     for (i, entry) in reader.entries().map_err(|e| e.to_string())?.enumerate() {
         if i >= MAX_MEMBERS {
-            return Err("too many members".into());
+            return Err(unsupported("too many members").into());
         }
         let entry = entry.map_err(|e| e.to_string())?;
         let raw_name = entry.path_bytes();
@@ -307,12 +342,13 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
             .trim_end_matches('/');
         let kind = entry.header().entry_type();
         if !kind.is_dir() && !kind.is_file() {
-            return Err(format!("unsupported entry: {name}"));
+            return Err(unsupported(format!("unsupported entry: {name}")));
         }
         if kind.is_dir() && name == "." {
             continue;
         }
         let name = relative(name, 0)?;
+        let mode = entry.header().mode().map_or(0o644, |mode| mode & 0o777);
         let offset = usize::try_from(entry.raw_file_position()).map_err(|_| "invalid offset")?;
         let size = usize::try_from(entry.size()).map_err(|_| "invalid file size")?;
         let end = offset.checked_add(size).ok_or("invalid file size")?;
@@ -330,7 +366,7 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
             }
         }
         if t.action == 't' {
-            let _ = writeln!(out, "{name}");
+            let _ = writeln!(out, "{name}{}", if kind.is_dir() { "/" } else { "" });
             continue;
         }
         if name.split('/').count() <= t.strip {
@@ -338,7 +374,7 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
         }
         let name = relative(name, t.strip)?;
         if t.verbose {
-            let _ = writeln!(err, "{name}");
+            let _ = writeln!(if t.to_stdout { &mut *err } else { &mut *out }, "{name}{}", if kind.is_dir() { "/" } else { "" });
         }
         if t.to_stdout {
             out.extend_from_slice(payload);
@@ -349,7 +385,7 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
             return Err(format!("type mismatch: {name}"));
         }
         if members
-            .insert(path, kind.is_file().then_some(payload))
+            .insert(path, kind.is_file().then_some((payload, mode)))
             .is_some()
         {
             return Err(format!("duplicate destination: {name}"));
@@ -368,8 +404,11 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
         }
     }
     for (path, body) in members {
-        let result = if let Some(bytes) = body {
-            fs::create_dir_all(path.parent().unwrap()).and_then(|_| fs::write(&path, bytes))
+        let result = if let Some((bytes, mode)) = body {
+            fs::create_dir_all(path.parent().unwrap()).and_then(|_| fs::write(&path, bytes)).map(|()| {
+                // Where modes cannot be changed the file is still extracted
+                if mode != 0o644 { let _ = crate::access::set_mode(&path.to_string_lossy(), mode); }
+            })
         } else {
             fs::create_dir_all(&path)
         };
@@ -399,7 +438,8 @@ pub fn run(
     };
     if let Err(e) = result {
         let _ = writeln!(err, "{cmd}: {e}");
-        return 1;
+        // What gzip only warns of
+        return if cmd != "tar" && (e.ends_with("already exists") || e.ends_with("ignored")) { 2 } else { 1 };
     }
     0
 }

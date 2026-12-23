@@ -438,10 +438,11 @@ export async function execOnOs(app, {
       return /** @type {import('./shapes.mjs').ProcTreeState | undefined} */ (preview.states?.[procs])?.procs?.[pid] ??
         /** @type {import('./shapes.mjs').ProcView | null} */ (await app.query(procs, { query: 'get', arguments: { pid } }))
     }
-    const op = /** @type {import('./shapes.mjs').LogOperation} */ (await app.submit({ domain, operationId, attest, updates }))
+    const { observeOperation, submitOperation } = await import('./operation.mjs')
+    const op = await submitOperation(app, { domain, operationId, attest, updates })
     phase = 'materialized'
     const folded = async () => {
-      const done = await op.materialized()
+      const done = await observeOperation(op)
       if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
     }
     await folded()

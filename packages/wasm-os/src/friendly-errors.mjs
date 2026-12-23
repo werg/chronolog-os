@@ -99,6 +99,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'os:write_denied': denied('You cannot change files here.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
   UNAUTHORIZED_WRITE: denied('You cannot change that part of the page.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
   'os:undeclared_write': denied('This command tried to change something it did not ask for.', 'Run it in a private terminal.'),
+  'os:invalid_mode': denied('This command tried to set permissions that do not exist.', 'Nothing changed. Use chmod with a mode such as 755 or +x.'),
   'os:refused': denied('The OS refused this command.'),
   'os:sudo_exec_unsupported': denied('A terminal program cannot run as root.', 'Run it without sudo.'),
   'os:sudo_execute_outside_run': denied('Root access applies to one approved command only.', 'Ask for approval again with sudo.'),
@@ -212,6 +213,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'proc:state_moved': conflict('The program changed before your input arrived.', 'Check the latest screen before trying again.'),
   'proc:stale': conflict('The program moved on before this step arrived.', 'Check the latest state and try again.'),
   'proc:interrupted': conflict('Stopped before finishing the step.', 'Run the command again when you are ready.'),
+  'proc:not_executable': missing('That package holds no program that can be started.', 'Check its name, or look for another with pkg search.'),
   'proc:not_found': unavailable('That program could not be found.', 'Check the process list or start it again.'),
   'proc:invalid_process_expectation': internal('The app sent an invalid check for the current program.'),
   'vfs:invalid_read_set': internal('The app sent an invalid list of files to check.'),
@@ -321,6 +323,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'kernel:interrupted': t('conflict', 'Stopped. The notebook keeps its state from before this cell.', 'Run the cell again when you are ready.'),
   'kernel:exited': unavailable('The Python kernel stopped. It keeps its state from before the cell.', 'Run the cell again, or restart the kernel.'),
   'kernel:missing': unavailable('The Python kernel is gone.', 'Restart the kernel.'),
+  'kernel:long_reply': t('limit-size', 'This cell ran, but what it printed is too long to show here.', 'Print less, or save it to a file.'),
   'kernel:no_reply': unavailable('The Python kernel did not answer.', 'Restart the kernel.'),
   'kernel:start': unavailable('The Python kernel did not start.', 'Restart the kernel.'),
   'kernel:fork': unavailable('The notebook could not be copied.', RETRY),
@@ -388,6 +391,13 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   LOG_OWNER_UNREACHABLE: network('The workspace worker did not answer in time.', 'Reload the page and try again.'),
   LOG_OWNER_CLOSED: unavailable('The workspace connection closed.', 'Reload the page to reconnect.'),
   FOLD_INTERRUPTED: unavailable('Catching up was interrupted.', 'It continues by itself.'),
+  // A `host-fault` that is no closing connection: the page stands still at one command until an update
+  // can finish it or somebody takes it back (stopped.mjs names the command and who may)
+  FOLD_STOPPED: unavailable('This page stopped at a command this device cannot finish. Changes after it wait.', 'It is tried again with every sync, and an update of the page may fix it. Someone who may moderate this page can also take that one command back.'),
+  OS_RUN_FAULT: unavailable('This device could not finish this command. Nothing was changed or recorded.', 'An update of the page may fix it. Until then, try another way to do the same.'),
+  OS_TAKE_BACK_DENIED: denied('You may not take back commands on this page.'),
+  OS_TAKE_BACK_NOT_STOPPED: conflict('This page is not stopped at that command, so there is nothing to take back.', 'Look again at what the page is stopped at.'),
+  OS_TAKE_BACK_UNCONFIRMED: invalid('Taking back a command cannot be undone, so it has to be confirmed.', 'Confirm it to go on.'),
   // A private domain's fold waiting for an older epoch key another member shares (Chronolog's
   // `key-missing` interruption): a wait, never an error.
   CONTENT_KEY_MISSING: KEY_WAIT,
@@ -450,12 +460,13 @@ export const ERROR_FAMILIES = Object.freeze(/** @type {[prefix: string, entry: F
 ]))
 
 // A code: `UPPER_SNAKE` (with an optional `_<digits>` tail) or `ns:snake[:snake]`.
-const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
+const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|proc:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
 
 /** @param {string} code @returns {{ entry: FailureEntry, exact: boolean } | null} */
 function lookup(code) {
   if (Object.hasOwn(ERROR_MESSAGES, code)) return { entry: ERROR_MESSAGES[code], exact: true }
   if (code.startsWith('os:wasi:')) return lookup(code.slice(3))
+  if (code.startsWith('proc:wasi:')) return lookup(code.slice(5))
   for (const [prefix, entry] of ERROR_FAMILIES) if (entry && code.startsWith(prefix)) return { entry, exact: false }
   return null
 }
@@ -482,7 +493,16 @@ export function failureCodes(text) {
  * @property {number} [status]
  * @property {number} [exitCode]
  * @property {string} [stderr]
+ * @property {FailureExplanation} [stopped] what a stopped page says of itself (stopped.mjs)
  */
+
+/**
+ * Whether an interruption of the fold ends without anybody doing something: what is missing comes, or
+ * the connection the read ran on closed and a new one is opened. Any other `host-fault` stays.
+ * @param {{ reason?: string, message?: string }} interruption
+ */
+export const passesByItself = ({ reason, message }) => reason !== 'host-fault' || /\b(?:CONTENT_CLOSED|CONTENT_KEY_MISSING|CONTENT_READER_REQUIRED|SESSION_CLOSED|AbortError)\b/u.test(message ?? '')
+
 /** @param {unknown} failure */
 function reasonText(failure) {
   if (failure == null) return ''
@@ -495,6 +515,8 @@ function reasonText(failure) {
   // code. An Error's message is read only for codes: its text never reaches the title. A module
   // refusal's recorded `rejection` (wasi:module_too_complex:...) says more than its class's code.
   const fields = /** @type {FailureLike} */ (failure)
+  // A kernel names the process tree's refusal beside its own code
+  if (fields.code === 'kernel:refused' && failureCodes(fields.reason).length) return /** @type {string} */ (fields.reason)
   for (const key of /** @type {const} */ (['rejectionCode', 'rejection', 'code', 'reason', 'error'])) {
     const value = fields[key]
     if (typeof value === 'string' && failureCodes(value).length) return value
@@ -524,6 +546,13 @@ function reasonText(failure) {
  */
 export function explainFailure(failure, { stderr, status } = {}) {
   const fields = /** @type {FailureLike | null | undefined} */ (failure)
+  if (fields?.stopped && fields.code === fields.stopped.code) return fields.stopped
+  // A `host-fault` that stays is explained as the stop it is, whatever codes its engine's text names
+  const said = typeof failure === 'string' ? failure : fields?.message ?? ''
+  if ((fields?.reason === 'host-fault' || said.startsWith('FOLD_INTERRUPTED: host fault')) && !fields?.stopped && fields?.code !== 'OS_RUN_FAULT' &&
+      !passesByItself({ reason: 'host-fault', message: said })) {
+    return { code: 'FOLD_STOPPED', codes: failureCodes(said), ...ERROR_MESSAGES.FOLD_STOPPED, details: said.slice(0, 300) }
+  }
   const limit = explainLimit({ status: status ?? fields?.status ?? fields?.exitCode, stderr: stderr ?? fields?.stderr })
   if (limit) return limit
   const text = reasonText(failure)

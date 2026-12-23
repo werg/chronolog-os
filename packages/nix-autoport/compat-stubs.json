@@ -1,9 +1,11 @@
 {
   "alarm": "no timer; returns 0",
+  "chmod": "succeeds for the mode the file already has, else ENOSYS; Preview 1 has no permissions",
   "chown": "succeeds without effect; Preview 1 has no ownership",
   "endgrent": "no group database",
   "endmntent": "no mount table",
   "endpwent": "no user database",
+  "fchmod": "succeeds for the mode the file already has, else ENOSYS; Preview 1 has no permissions",
   "fchown": "succeeds without effect; Preview 1 has no ownership",
   "flockfile": "single-threaded; no lock",
   "funlockfile": "single-threaded; no lock",

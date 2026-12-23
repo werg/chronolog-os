@@ -41,7 +41,7 @@ fn compare(
             s if !positional && s.len() > 1 && s.starts_with('-') => {
                 for byte in s[1..].bytes() {
                     if cmd != "comm" || !(b'1'..=b'3').contains(&byte) {
-                        return Err(format!("unsupported option {s}"));
+                        return Err(crate::support::unsupported(format!("unsupported option {s}")));
                     }
                     hide[(byte - b'1') as usize] = true;
                 }
@@ -61,7 +61,7 @@ fn compare(
         } else {
             fs::read(resolve_path(cwd, file))
                 .map(Cow::Owned)
-                .map_err(|e| format!("{file}: {e}"))
+                .map_err(|e| format!("{file}: {}", crate::coreutils::reason(&e)))
         }
     };
     let left = load(files[0])?;
@@ -82,8 +82,13 @@ fn compare(
             return Ok(1);
         }
         if left.len() != right.len() {
-            let shorter = usize::from(left.len() > right.len());
-            let _ = writeln!(err, "cmp: EOF on {}", files[shorter]);
+            let (name, data) = if left.len() > right.len() { (files[1], &right) } else { (files[0], &left) };
+            let lines = data.iter().filter(|&&b| b == b'\n').count();
+            let _ = match data.last() {
+                None => writeln!(err, "cmp: EOF on '{name}' which is empty"),
+                Some(b'\n') => writeln!(err, "cmp: EOF on '{name}' after byte {}, line {lines}", data.len()),
+                Some(_) => writeln!(err, "cmp: EOF on '{name}' after byte {}, in line {}", data.len(), lines + 1),
+            };
             return Ok(1);
         }
         return Ok(0);

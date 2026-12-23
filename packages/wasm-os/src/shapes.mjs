@@ -38,7 +38,7 @@
 /**
  * The parts of the log under a session the OS helpers use, each checked before use.
  * @typedef {Partial<Pick<LogSession, 'authority' | 'identity' | 'domains' | 'domainOfTopic' | 'bindTopic' | 'bindTopics' |
- *   'fetchContent' | 'nextAuthorTime' | 'publishAttestations'>> & { genesis?: Session['genesis'] }} OsLog
+ *   'fetchContent' | 'nextAuthorTime' | 'publishAttestations' | 'interruptedFolds' | 'knownFact'>> & { genesis?: Session['genesis'] }} OsLog
  */
 /**
  * The application an OS helper reads, runs and writes on. A `Session` is one. So is a `LogBranch` (it
@@ -46,9 +46,12 @@
  * optional here is checked before it is used.
  * @typedef {TopicReader & { submit(submission: OsSubmission): Promise<Submitted> } &
  *   Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isReader' |
+ *     'members' | 'operations' | 'status' |
  *     'onChange' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
- *   { session?: OsLog, content?: Pick<Session['content'], 'get'>, simulate?: Session['simulate'] | LogBranch['simulate'],
- *     scopeOperationId?(operationId: string): string }} OsApp `scopeOperationId`: how an attachment's store names a local id
+ *   { session?: OsLog, content?: Pick<Session['content'], 'get'> & Partial<Pick<Session['content'], 'visibilityFor'>>, simulate?: Session['simulate'] | LogBranch['simulate'],
+ *     scopeOperationId?(operationId: string): string, stoppedCommands?(): Promise<readonly import('./stopped.mjs').StoppedCommand[]> }} OsApp
+ *   `scopeOperationId`: how an attachment's store names a local id. `stoppedCommands`: asks the session
+ *   an attachment is served from, which holds the command the page stopped at, to describe it
  */
 
 // ---- Content and packages ------------------------------------------------------------------------
@@ -203,10 +206,14 @@
  * @property {ProcStep[]} stepHistory
  * @property {PendingContinuation | null} pendingContinuation what the next step must name (its fence)
  * @property {ProcInboxItem[]} inbox
- * @property {string} stdout
- * @property {string} stdoutDelta what the write `deltaOp` added
+ * @property {string} stdout all it printed, or the end of it: then `stdoutBytes` is the whole length (run-output.mjs `followOutput`)
+ * @property {number} [stdoutBytes]
+ * @property {string} stdoutDelta what the write `deltaOp` added, or the end of it: then `stdoutDeltaBytes` is the whole length
+ * @property {number} [stdoutDeltaBytes]
+ * @property {CasRef} [stdoutDeltaRef] and this the bytes, of its last step that was cut (`readStepOutput`)
  * @property {string} [deltaOp]
  * @property {string} stderr
+ * @property {number} [stderrBytes]
  * @property {ProcFrame | null} frame
  * @property {unknown} resultValue
  * @property {number | null} exitCode
@@ -304,6 +311,7 @@
  * What a run found at a drive path it looked up, by content.
  * @typedef {{ kind: string, contentRef: CasRef | null, size: number, target?: string }} DriveRead
  */
+/** @typedef {{ stdout?: { ref: CasRef, size: number }, stderr?: { ref: CasRef, size: number } }} BinaryOutput the bytes are under `ref`: `app.content.get(ref.slice('cas:sha256-'.length))` */
 /**
  * What a command left when it ended. `exitCode` is null for a job, which goes on as a process.
  * @typedef {object} RunResult
@@ -312,11 +320,12 @@
  * @property {string} stderr
  * @property {CasRef} [stdoutRef] a stream too large to keep inline, as a blob
  * @property {CasRef} [stderrRef]
+ * @property {BinaryOutput} [binary] the streams that are not text: `stdout` / `stderr` then say so
  * @property {string} cwd
  * @property {string} user
  * @property {RunUsage | null} usage
  * @property {Record<string, DriveRead | null>} [reads] the drive paths it looked up
- * @property {number} [readsOver] how many, when they were too many to keep
+ * @property {number | true} [readsOver] how many, when they were too many to keep; true: too many to count
  * @property {{ topic: string, pid: string }} [job] the process an `exec` started
  */
 /**

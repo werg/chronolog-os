@@ -30,28 +30,28 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### From 0.9.0 to 0.9.1
+### From 0.9.1 to 0.10.0
 
-0.9.1 needs Chronolog 0.3.2.
+0.10.0 needs Chronolog 0.3.6.
 
-- `osTopicSource`, `accountsSource`, `servicesSource` and `stagedTopicSource` are gone from the
-  browser functions: the package carries its reducers, without comments, and Node and browsers store
-  the same bytes.
-- `HttpJournal` has `keys()`. A gateway deletes a request's row once its delivery is final, if its
-  app has `operations`. Without them it keeps every row.
-- A response the log refused as late is delivered again. Before, it was lost.
-
-### From 0.8 to 0.9
-
-0.9 needs Chronolog 0.3. A run's record is now its write's `result`, which the topic keeps. Upgrade
-a page and its OS together: publish a checkpoint with the old version, republish the page, call
-`upgradeOs`, then reload open tabs.
-
-- Until `upgradeOs`, runs on the old OS answer `os:not_settled`. Runs from before it are no longer listed.
-- A tab on the old version cannot query an upgraded OS until it is reloaded.
-- A device that replays the log from its genesis refuses a sudo-approved root run made on 0.8.6 to
-  0.8.8, so what it installed is missing there. A device that starts from a checkpoint keeps it.
-
+- A step of a process that its program makes fail (`proc:wasi:…`: it crashed, its output is too
+  large) is submitted once. The process tree driver, the coprocessor and the HTTP gateway report it
+  and go on only when the process changes. Another refused step waits, from one second to five
+  minutes, twice as long each time. `explainFailure` words the reason.
+- A step whose output is too long keeps the end of it, with Chronolog 0.3.6: the process's record
+  then has `stdoutBytes`, `stderrBytes`, `stdoutDeltaBytes` and `stdoutDeltaRef`. A notebook reads a
+  long reply (a plot) from that blob, and the run ledger names it (`replyRef`) in place of a digest.
+  Follow such a process with `followOutput`, and read a long step with `stepOutputReader`
+  (`@chronolog/wasm-os/run-output`).
+- `upgradeOs` also binds the process tree to this package's program. Running processes keep their
+  state and go on under it with their next step. Until then an old tree shows the end of a long
+  output only, and a notebook cell with a long reply answers `kernel:no_reply`.
+- `rg` and `fd` choose files and answer as the real tools do: ignored and hidden files stay out of a
+  search, a path that does not exist and an option they do not know are errors (exit status 2), and
+  line numbers need `-n`. A search of a single file names it only with `-H`.
+- `bc`, `dc` and `re2c` are in the image of an OS created with `exceptions: 'wasm-eh-v1'` only.
+- `pkg add figlet` installs one of the converted nixpkgs packages, and `pkg add nix` a `nix` command
+  that evaluates and runs packages inside the sandbox.
 
 Install only the companions you need. Existing `readStarterPackageBytes`,
 `installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`

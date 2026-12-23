@@ -38,7 +38,9 @@ const sourceDirs = process.env.CHRONOLOG_CARGO_VENDOR
   : readdirSync(registry).sort().map(dir => resolve(registry, dir))
 const remaps = [...sourceDirs.map(dir => `--remap-path-prefix=${dir}=/cargo/src`), `--remap-path-prefix=${cwd}=/workspace`]
 const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: remaps.join('\x1f'), SOURCE_DATE_EPOCH: '1' }
-execFileSync('cargo', ['build', '--release', ...flags], { cwd, env, stdio: 'inherit' })
+// Cargo gives a dependency the features of every crate built with it, so each crate is built by
+// itself: a tool's bytes are the same whatever else is asked for.
+for (const crate of crates) execFileSync('cargo', ['build', '--release', '--locked', '--target', target, '-p', crate], { cwd, env, stdio: 'inherit' })
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 // The pinned Binaryen JS entry embeds its Wasm. Hash it and the entire recipe

@@ -457,3 +457,178 @@ fn sh_refuses_what_it_cannot_run() {
         assert_eq!(run_both(command, "echo from stdin"), (code, String::new(), says.into()), "{command}");
     }
 }
+
+/// Each script's output is what bash and dash print.
+fn table(cases: &[(&str, &str)]) {
+    for (script, expected) in cases {
+        let (_, out, err) = run_both(script, "");
+        assert_eq!(out, *expected, "{script}\n{err}");
+    }
+}
+
+#[test]
+fn unquoted_expansions_are_split_and_quoted_ones_are_not() {
+    table(&[
+        ("x='a  b'; printf '<%s>' $x \"$x\"", "<a><b><a  b>"),
+        ("printf '<%s>' $none \"$none\" ''", "<><>"),
+        ("e=; set -- $e $none; echo $#", "0\n"),
+        ("for i in $(printf 'one\\ntwo three\\n'); do echo \"[$i]\"; done", "[one]\n[two]\n[three]\n"),
+        ("set -- 'a b' ''; for i in \"$@\"; do printf '<%s>' \"$i\"; done; for i in $@; do printf '[%s]' \"$i\"; done", "<a b><>[a][b]"),
+        ("set -- 1 2 3; printf '<%s>' \"a$@b\" \"$*\"; IFS=,; printf '<%s>' \"$*\"", "<a1><2><3b><1 2 3><1,2,3>"),
+        ("set --; set -- \"$@\"; echo $#; set -- \"x$@\"; echo $#", "0\n1\n"),
+        ("IFS=:; x='a::b: c'; printf '<%s>' $x", "<a><><b>< c>"),
+        ("IFS=' :'; x=' a : b '; printf '<%s>' $x", "<a><b>"),
+        ("x='a b'; y=$x; case $x in 'a b') echo \"$y\";; esac", "a b\n"),
+        ("f=/a/b.tar.gz; echo ${f##*/} ${f%.*} ${f%%.*} ${#f} ${none:-x y} \"${none:-x  y}\"", "b.tar.gz /a/b.tar /a/b 11 x y x  y\n"),
+        ("p='*.'; f=a.b; echo ${f#$p} ${f#\"$p\"}", "b a.b\n"),
+    ]);
+    // What expansion refuses ends the script
+    assert_eq!(run_both("set -u; echo \"${x:-d}\"; echo $x; echo no", "").1, "d\n");
+    let (code, out, err) = run_both("echo ${x:?is gone}; echo no", "");
+    assert!(code != 0 && out.is_empty() && err.contains("x: is gone"), "{code} {out} {err}");
+    let (code, out, err) = run_both("echo $((1 / 0)); echo no", "");
+    assert!(code != 0 && out.is_empty() && err.contains("division by 0"), "{code} {out} {err}");
+}
+
+#[test]
+fn break_and_continue_leave_as_many_loops_as_they_say() {
+    table(&[
+        ("for i in 1 2 3 4; do [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done", "1\n3\n"),
+        ("for i in 1 2; do for j in a b; do [ $j = b ] && continue 2; echo $i$j; done; echo no; done", "1a\n2a\n"),
+        ("for i in 1 2; do while :; do until false; do break 3; done; echo no; done; echo no; done; echo out", "out\n"),
+        ("i=0; until [ $i -ge 3 ]; do i=$((i+1)); done; echo $i", "3\n"),
+        ("i=0; while [ $i -lt 10500 ]; do i=$((i+1)); done; echo $i", "10500\n"),
+        // More levels than there are leaves them all; a loop of a function's caller is not its own
+        ("for i in 1 2; do break 9; done; echo $i", "1\n"),
+        ("f() { break; echo after; }; for i in 1 2; do f; done", "after\nafter\n"),
+        ("for i in 1 2; do (break); echo $i; done", "1\n2\n"),
+    ]);
+    let (code, out, err) = run_both("for i in 1 2; do break 0; done; echo no", "");
+    assert!(code != 0 && out.is_empty() && err.contains("break"), "{code} {out} {err}");
+}
+
+#[test]
+fn a_script_runs_when_it_is_executable() {
+    let dir = TempDir::new("scripts");
+    let plain = dir.file("plain", "echo \"$0 $#\"; exit 4\n", 0o644);
+    let bash = dir.file("bash", "#!/usr/bin/env bash\nfor a; do echo \"<$a>\"; done\n", 0o755);
+    let strict = dir.file("strict", "#!/bin/sh -e\nfalse\necho no\n", 0o755);
+    let lost = dir.file("lost", "#!/no/such/program\n", 0o755);
+    let (code, out, err) = run_both(&format!("{plain} a"), "");
+    assert_eq!((code, out.as_str()), (126, ""), "{err}");
+    assert!(err.contains("Permission denied"), "{err}");
+    assert_eq!(run_both(&format!("chmod +x {plain}; {plain} a 'b c'"), ""), (4, format!("{plain} 2\n"), String::new()));
+    assert_eq!(run_both(&format!("{bash} 'a b' c"), "").1, "<a b>\n<c>\n");
+    assert_eq!(run_both(&strict, "").0, 1);
+    assert_eq!(run_both(&lost, "").0, 127);
+    assert_eq!(run_both(&format!("chmod 600 {bash}; {bash}"), "").0, 126);
+}
+
+#[test]
+fn chmod_takes_numbers_and_letters() {
+    let dir = TempDir::new("modes");
+    let file = dir.file("f", "x", 0o644);
+    for (mode, shown) in [("+x", "755"), ("u=rw,go=", "600"), ("g+w,o+r", "624"), ("a-w", "404"), ("u+X", "404"), ("750", "750"), ("o=g", "755"), ("go-rwx", "700")] {
+        assert_eq!(run_both(&format!("chmod {mode} {file}; stat -c %a {file}"), "").1, format!("{shown}\n"), "{mode}");
+    }
+    for bad in ["zz", "888", "+q", "u"] {
+        assert_eq!(run_both(&format!("chmod {bad} {file}"), "").0, 1, "{bad}");
+    }
+    assert_eq!(run(&format!("stat -c %a {file}; ls -l {file} | cut -c1-10"), "", 0), "700\n-rwx------\n");
+}
+
+#[test]
+fn rg_leaves_out_what_gitignore_and_hidden_names_say_and_globs_overrule_them() {
+    let root = std::env::temp_dir().join(format!("chronolog-shell-rg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let put = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    put(".gitignore", "outside.ts\n");
+    put("repo/.gitignore", "dist/\n*.log \n!keep.log\n/build/*\n");
+    put("repo/.git/HEAD", "hit");
+    put("repo/sub/.gitignore", "*.tmp\n");
+    put("repo/vendor/.git/HEAD", "hit");
+    let files = [
+        ".h.ts", "a.ts", "build/o.ts", "dist/d.ts", "keep.log", "outside.ts", "src/a.ts",
+        "src/deep/é.ts", "src/x.js", "sub/s.ts", "sub/s.tmp", "sub/t.log", "vendor/v.log", "x.log",
+    ];
+    for file in files {
+        put(&format!("repo/{file}"), "hit\n");
+    }
+    let found = |dir: &str, args: &str| {
+        let script = format!("cd {}/{dir} && rg -l hit {args}", root.display());
+        let mut out = run(&script, "", 0);
+        out.pop();
+        out.replace('\n', " ")
+    };
+    let cases = [
+        // Ignored and hidden files; a negated rule; a repository inside keeps to its own rules
+        ("repo", "", "a.ts keep.log outside.ts src/a.ts src/deep/é.ts src/x.js sub/s.ts vendor/v.log"),
+        // A subfolder obeys its parents up to the repository, and nothing above it
+        ("repo/sub", "", "s.ts"),
+        ("repo", "sub", "sub/s.ts"),
+        ("repo/build", ". ../a.ts", "../a.ts"),
+        // A named file or ignored folder is searched
+        ("repo", "x.log dist", "x.log dist/d.ts"),
+        ("repo", "-g 'src/**/*.ts'", "src/a.ts src/deep/é.ts"),
+        ("repo", "-g 'src/*.{ts,js}' ./src", "./src/a.ts ./src/x.js"),
+        ("repo", "-g '!src' -g '!*.log'", "a.ts outside.ts sub/s.ts"),
+        ("repo", "-g '*.ts' -g '!src/' -g '!sub'", ".h.ts a.ts build/o.ts outside.ts"),
+        ("repo", "-g '*.log'", "keep.log sub/t.log vendor/v.log x.log"),
+    ];
+    for (dir, args, expected) in cases {
+        assert_eq!(found(dir, args), expected, "rg {args} in {dir}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn rg_prints_what_ripgrep_prints_and_says_what_it_could_not_search() {
+    let root = std::env::temp_dir().join(format!("chronolog-shell-rg-output-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("d/.git")).unwrap();
+    let put = |path: &str, data: &[u8]| std::fs::write(root.join(path), data).unwrap();
+    put("a", b"foo\nbar\nfoo foo\n");
+    put("d/b", b"foo\n");
+    put("d/.git/c", b"foo\n");
+    put("d/early", b"foo\0\nfoo\n");
+    // The NUL is in the second piece read, after a match in the first
+    put("d/late", format!("foo\n{}\0\n", "pad\n".repeat(20000)).as_bytes());
+    let check = |args: &str, status: i32, expected: &str, told: &str| {
+        let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+        let (mut out, mut err) = (vec![], vec![]);
+        let code = sh.run_script(&format!("cd {} && rg {args}", root.display()), b"", &mut out, &mut err);
+        let got = (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned());
+        assert_eq!(got, (status, expected.to_string(), told.to_string()), "rg {args}");
+    };
+    let gone = "rg: nope: IO error for operation on nope: No such file or directory (os error 2)\n";
+    let late = "d/late: WARNING: stopped searching binary file after match (found \"\\0\" byte around offset 80004)\n";
+    check("foo a", 0, "foo\nfoo foo\n", "");
+    check("-H -n foo a", 0, "a:1:foo\na:3:foo foo\n", "");
+    check("-c -o foo a", 0, "3\n", "");
+    check("foo a nope", 2, "a:foo\na:foo foo\n", gone);
+    check("foo nope", 2, "", gone);
+    check("-q foo a nope", 0, "", "");
+    check("foo d", 0, &format!("d/b:foo\nd/late:foo\n{late}"), "");
+    check("-c foo d", 0, "d/b:1\n", "");
+    check("foo d/early", 0, "binary file matches (found \"\\0\" byte around offset 3)\n", "");
+    check("-l --hidden foo d", 0, "d/.git/c\nd/b\nd/late\n", "");
+    check("-n -C1 bar a d/b", 0, "a-1-foo\na:2:bar\na-3-foo foo\n", "");
+    // Types, the ignore levels, several lines at once, replacing and headings
+    put("d/.gitignore", b"*.md\n");
+    put("d/e.md", b"foo\n");
+    put("d/.h.rs", b"foo\n");
+    check("-l -t rust foo d", 0, "d/.h.rs\n", "");
+    check("-l -T rust foo d", 0, "d/b\nd/late\n", "");
+    check("-l -u foo d", 0, "d/b\nd/e.md\nd/late\n", "");
+    check("-c -uuu foo d/.h.rs d/early", 0, "d/.h.rs:1\nd/early:2\n", "");
+    check("-t nope foo", 2, "", "rg: unrecognized file type: nope\n");
+    check("-U -n 'bar\\nfoo' a", 0, "2:bar\n3:foo foo\n", "");
+    check("-o -r '<$1>' 'f(o+)' a", 0, "<oo>\n<oo>\n<oo>\n", "");
+    check("--heading -x foo a d/b", 0, "a\nfoo\n\nd/b\nfoo\n", "");
+    check("--pcre2 foo a", 2, "", "rg: unrecognized flag --pcre2\n");
+    std::fs::remove_dir_all(&root).unwrap();
+}

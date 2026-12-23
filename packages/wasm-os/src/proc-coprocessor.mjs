@@ -15,6 +15,11 @@
 //   - In `mode: 'auto'` (default), the active stepper runs continuously at 0 ms overhead while
 //     caring peers provide instant failover. In `mode: 'relay'`, after stepping step `k`, a
 //     peer yields a brief `relayHandOffMs` baton so another peer can claim step `k+1`.
+//   - A refused step is reported once. One its program makes fail always (`proc:wasi:…`) is not
+//     submitted again until the process moves; another waits, twice as long each time
+//     (step-refusals.mjs).
+
+import { stepBasis, stepRefusals } from './step-refusals.mjs'
 
 const PID_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u
 /** @import { ProcHttpRequest, ProcRecord, ProcView } from './shapes.mjs' */
@@ -87,15 +92,19 @@ export function processLiveStatus(proc, { deviceKey = null } = {}) {
  * @property {(topic: string, payload: unknown) => unknown} send
  * @property {(options: { topics: readonly string[], signal: AbortSignal }) => AsyncIterable<{ payload?: unknown }>} subscribe
  */
-/** @typedef {{ event: 'peer-stepping' | 'settled' | 'budget' | 'stepped', pid: string, step: number | null | undefined, status?: string, stepsTaken?: number, by?: string, peerId?: string }} CoprocessorEvent */
+/**
+ * `refused`: the step was refused, for `reason` (`explainFailure` words it), and is submitted again
+ * at `retryAtMs`, or with null only once the process moves.
+ */
+/** @typedef {{ event: 'peer-stepping' | 'settled' | 'budget' | 'stepped' | 'refused', pid: string, step: number | null | undefined, status?: string, stepsTaken?: number, by?: string, peerId?: string, reason?: string, retryAtMs?: number | null }} CoprocessorEvent */
 /**
  * @template {SteppedProc} [P=ProcRecord]
  * @typedef {object} CoprocessorTick
- * @property {'busy' | 'stopped' | 'settled' | 'budget' | 'deferred' | 'handoff' | 'stepped' | 'converged'} action
+ * @property {'busy' | 'stopped' | 'settled' | 'budget' | 'deferred' | 'handoff' | 'stepped' | 'converged' | 'refused'} action
  * @property {P | null} [proc]
  * @property {string} [by] with `deferred`: who holds the lease
  * @property {number} [step]
- * @property {number} [waitMs]
+ * @property {number} [waitMs] with `refused`: `Infinity` when only a change of the process helps
  * @property {boolean} [stepped]
  * @property {number} [stepsTaken]
  */
@@ -120,7 +129,7 @@ export function processLiveStatus(proc, { deviceKey = null } = {}) {
  * @property {(error: CodedError | undefined) => boolean} [isStaleError]
  * @property {(error: CodedError | undefined) => boolean} [isAbortedError]
  */
-/** @typedef {Error & { code?: string }} CodedError */
+/** @typedef {Error & { code?: string, reason?: string }} CodedError */
 /**
  * @template {SteppedProc} [P=ProcRecord]
  * @typedef {object} ProcessCoprocessor
@@ -174,6 +183,7 @@ export function createProcessCoprocessor({
   let remoteLease = null
   /** @type {ReturnType<typeof setTimeout> | null} */
   let wakeTimer = null
+  const refusals = stepRefusals({ now })
   const abortController = new AbortController()
 
   function clearWake() {
@@ -268,6 +278,12 @@ export function createProcessCoprocessor({
       schedule(waitMs)
       return { action: 'deferred', by: remoteLease.by, step: proc.step, waitMs }
     }
+    const basis = stepBasis(proc)
+    const until = refusals.waits(pid, basis)
+    if (until !== null) {
+      if (until !== Infinity) schedule(until - t)
+      return { action: 'refused', step: proc.step, waitMs: until - t }
+    }
     if (mode === 'relay' && lastSteppedStep !== null && lastSteppedStep === proc.step - 1 && !remoteLease) {
       lastSteppedStep = null
       broadcast({ status: 'handoff', step: proc.step })
@@ -291,11 +307,16 @@ export function createProcessCoprocessor({
       if (stopped) return { action: 'stopped' }
       broadcast({ status: 'idle', step: claimedStep })
       const failure = /** @type {CodedError} */ (error)
-      if (isStaleError(failure)) {
-        if (!stopped) schedule(0)
+      if (isAbortedError(failure)) return { action: 'stopped' }
+      const moved = isStaleError(failure)
+      const retryAt = refusals.note(pid, basis, failure, { moved })
+      if (moved) {
+        schedule(retryAt - now())
         return { action: 'converged', step: claimedStep }
       }
-      if (isAbortedError(failure)) return { action: 'stopped' }
+      if (retryAt !== Infinity) schedule(retryAt - now())
+      status({ event: 'refused', pid, step: claimedStep, reason: String(failure?.reason ?? failure?.code ?? failure?.message ?? ''),
+        retryAtMs: retryAt === Infinity ? null : retryAt })
       throw error
     }
   }

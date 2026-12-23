@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "type": "module",
   "license": "MIT",
   "description": "Chronolog-native Wasm OS reducers, host and browser helpers, and a deterministic Rust shell for wasi-proc-v3",
@@ -129,6 +129,18 @@
       "types": "./types/install-built.d.mts",
       "default": "./src/install-built.mjs"
     },
+    "./stopped": {
+      "types": "./types/stopped.d.mts",
+      "default": "./src/stopped.mjs"
+    },
+    "./step-refusals": {
+      "types": "./types/step-refusals.d.mts",
+      "default": "./src/step-refusals.mjs"
+    },
+    "./run-output": {
+      "types": "./types/run-output.d.mts",
+      "default": "./src/run-output.mjs"
+    },
     "./operation": {
       "types": "./types/operation.d.mts",
       "default": "./src/operation.mjs"
@@ -198,7 +210,7 @@
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
-    "@chronolog/peer-session": ">=0.3.2",
+    "@chronolog/peer-session": ">=0.3.6",
     "binaryen": "123.0.0"
   },
   "peerDependenciesMeta": {

@@ -76,7 +76,7 @@
             "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 3797953
+            "max": 5148760
           },
           "cbor.decode.bytes": {
             "max": 1508587
@@ -90,7 +90,7 @@
         },
         "store": {
           "putBytes": {
-            "max": 811865
+            "max": 1099831
           }
         },
         "hostStore": {
@@ -116,10 +116,10 @@
             "max": 4
           },
           "sha256Sync.bytes": {
-            "max": 929400
+            "max": 1230192
           },
           "cbor.decode.bytes": {
-            "max": 4486947
+            "max": 6073725
           },
           "vm.reduce": {
             "max": 3
@@ -135,7 +135,7 @@
         },
         "hostStore": {
           "putBytes": {
-            "max": 813091
+            "max": 1113619
           }
         }
       }
@@ -161,7 +161,7 @@
             "max": 1282
           },
           "cbor.decode.bytes": {
-            "max": 8168
+            "max": 11129
           },
           "vm.reduce": {
             "max": 2
@@ -188,7 +188,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 69703
+          "max": 84292
         }
       },
       "counters": {
@@ -203,7 +203,7 @@
             "max": 1748
           },
           "cbor.decode.bytes": {
-            "max": 8187
+            "max": 11125
           },
           "vm.reduce": {
             "max": 2
@@ -230,7 +230,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 109063
+          "max": 149534
         }
       },
       "counters": {
@@ -245,7 +245,7 @@
             "max": 1322
           },
           "cbor.decode.bytes": {
-            "max": 8208
+            "max": 11168
           },
           "vm.reduce": {
             "max": 2
@@ -290,7 +290,7 @@
             "max": 72973
           },
           "cbor.decode.bytes": {
-            "max": 21884
+            "max": 24865
           },
           "vm.reduce": {
             "max": 3
@@ -819,10 +819,10 @@
             "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 15267001
+            "max": 17714356
           },
           "cbor.decode.bytes": {
-            "max": 6267097
+            "max": 7469999
           },
           "vm.reduce": {
             "max": 3
@@ -833,7 +833,7 @@
         },
         "store": {
           "putBytes": {
-            "max": 2255975
+            "max": 2761172
           }
         },
         "hostStore": {
@@ -859,20 +859,20 @@
             "max": 7
           },
           "sha256Sync.bytes": {
-            "max": 4383489
+            "max": 5751309
           },
           "cbor.decode.bytes": {
-            "max": 4250988
+            "max": 5376334
           }
         },
         "store": {
           "putBytes": {
-            "max": 869890
+            "max": 1119732
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 913010
+            "max": 1162706
           }
         }
       }

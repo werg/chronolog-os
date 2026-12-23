@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Packs a source tree (nixpkgs at one revision) for the `nix` command: an index of every name, and
-// the contents in data files of about 512 KiB. A run mounts the package at /pkg/<name> and loads its
-// `lib` (the index and the files most evaluations read) at once and the other data files it touches
-// one by one, so a device fetches a few MB of a 200 MB tree. src/source.rs describes the format.
+// the contents in data files. A run mounts the package at /pkg/<name> and loads its `lib` (the index
+// and the files most evaluations read) at once and parts of the rest as it touches them, so a device
+// fetches a few MB of a 200 MB tree. src/source.rs describes the format; index.mjs stores it.
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 
 export const SOURCE_FORMAT = 'chronolog-nix-source/v1'
-const DATA_BYTES = 512 * 1024
+/** Files are deflated together, in blocks of this much or of one larger file. */
+const BLOCK_BYTES = 64 * 1024
+/** A data file outside `lib`: whole CAS chunks, so that `putSourceTree` joins them without a copy. */
+export const PART_BYTES = 512 * 1024
 const FILE = 0, EXECUTABLE = 1, SYMLINK = 2, DIR = 3
 
 /** @typedef {{ name: Buffer, kind: number, path: string, dir: number, target: Buffer | null }} Entry */
@@ -106,36 +109,62 @@ export function packSourceTree(root, { name = 'source', rev, lastModified, hot =
     const at = order.get(e.path)
     if ((e.kind === FILE || e.kind === EXECUTABLE) && at !== undefined) early.set(e.dir, Math.min(at, early.get(e.dir) ?? at))
   }
-  const sequence = files.map((_, i) => i).sort((a, b) => (early.get(a) ?? Infinity) - (early.get(b) ?? Infinity) || a - b)
+  const hotFiles = [...early].sort(([a, i], [b, j]) => i - j || a - b).map(([file]) => file)
+  const rest = files.map((_, i) => i).filter(i => !early.has(i))
+  // Expressions apart from what they build from: an evaluation that needs one needs more of them.
+  const isNix = (/** @type {number} */ i) => files[i].path.endsWith('.nix')
+  const areas = [rest.filter(isNix), rest.filter(i => !isNix(i))]
 
   /** @type {Record<string, Uint8Array>} */
   const out = {}
-  const fileTable = Buffer.alloc(files.length * 16)
-  /** @type {Uint8Array[]} */
-  let parts = []
-  let held = 0, data = 0
-  /** The data files below this number are hot. */
-  let hotData = Infinity
-  const flush = () => {
-    if (parts.length === 0) return
-    out[`${data < hotData ? 'lib/' : ''}data/${data}`] = Buffer.concat(parts)
-    data++
-    parts = []
-    held = 0
+  const fileTable = Buffer.alloc(files.length * 12)
+  /** @type {{ at: number, stored: number, size: number }[]} */
+  const blocks = []
+  /** The contents of `list` in blocks one after another; none lies in two parts that fits in one. */
+  const pack = (/** @type {readonly number[]} */ list, /** @type {number} */ start, /** @type {number} */ part) => {
+    /** @type {Uint8Array[]} */
+    const packed = []
+    /** @type {Uint8Array[]} */
+    let held = []
+    let at = start, size = 0
+    const close = () => {
+      if (held.length === 0) return
+      const stored = deflateRawSync(Buffer.concat(held), { level: 9 })
+      const left = part - at % part
+      if (stored.length > left && stored.length <= part) {
+        packed.push(Buffer.alloc(left))
+        at += left
+      }
+      blocks.push({ at, stored: stored.length, size })
+      packed.push(stored)
+      at += stored.length
+      held = []
+      size = 0
+    }
+    for (const i of list) {
+      const contents = readFileSync(join(root, files[i].path))
+      if (size + contents.length > BLOCK_BYTES) close()
+      for (const [k, value] of [blocks.length, size, contents.length].entries()) fileTable.writeUInt32LE(value, i * 12 + k * 4)
+      held.push(contents)
+      size += contents.length
+    }
+    close()
+    return Buffer.concat(packed)
   }
-  for (const [k, i] of sequence.entries()) {
-    // The last hot file ends its data file, so `lib` holds no others.
-    if (k === early.size) { flush(); hotData = data }
-    const contents = readFileSync(join(root, files[i].path))
-    const deflated = deflateRawSync(contents, { level: 9 })
-    const stored = deflated.length < contents.length ? deflated : contents
-    if (held > 0 && held + stored.length > DATA_BYTES) flush()
-    for (const [k, value] of [data, held, stored.length, contents.length].entries()) fileTable.writeUInt32LE(value, i * 16 + k * 4)
-    parts.push(stored)
-    held += stored.length
-  }
-  flush()
-  hotData = Math.min(hotData, data)
+  if (hotFiles.length > 0) out['lib/data'] = pack(hotFiles, 0, Infinity)
+  const hotBlocks = blocks.length
+  let end = 0
+  const partCounts = areas.map((area, k) => {
+    const data = pack(area, end, PART_BYTES)
+    const count = Math.ceil(data.length / PART_BYTES)
+    for (let i = 0; i < count; i++) {
+      const part = Buffer.alloc(PART_BYTES)
+      data.copy(part, 0, i * PART_BYTES)
+      out[`data/${k}/p${i}`] = part
+    }
+    end += count * PART_BYTES
+    return count
+  })
 
   /** @type {Map<string, number>} */
   const known = new Map()
@@ -167,10 +196,12 @@ export function packSourceTree(root, { name = 'source', rev, lastModified, hot =
       entryTable.writeUInt32LE(e.target === null ? e.dir : nameAt(e.target), at + 12)
     }
   }
-  const header = Buffer.alloc(28)
-  header.write('CNIXSRC1', 'latin1')
-  for (const [k, value] of [dirs.length, first, files.length, namesLength, hotData].entries()) header.writeUInt32LE(value, 8 + k * 4)
-  out['lib/index'] = Buffer.concat([header, dirTable, entryTable, fileTable, ...names])
+  const header = Buffer.alloc(40)
+  header.write('CNIXSRC2', 'latin1')
+  for (const [k, value] of [dirs.length, first, files.length, blocks.length, namesLength, hotBlocks, ...partCounts].entries()) header.writeUInt32LE(value, 8 + k * 4)
+  const blockTable = Buffer.alloc(blocks.length * 12)
+  for (const [i, { at, stored, size }] of blocks.entries()) for (const [k, value] of [at, stored, size].entries()) blockTable.writeUInt32LE(value, i * 12 + k * 4)
+  out['lib/index'] = Buffer.concat([header, dirTable, entryTable, fileTable, blockTable, ...names])
   out['lib/narhashes'] = Buffer.concat(narHashes.map(({ hash, size }) => {
     const length = Buffer.alloc(8)
     length.writeBigUInt64LE(BigInt(size))

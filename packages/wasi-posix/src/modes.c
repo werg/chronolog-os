@@ -10,6 +10,11 @@
 #include <wasi/libc-find-relpath.h>
 #include "internal.h"
 
+#ifdef BASIC
+#define __chronolog_ext_path_chmod(fd, path, len, mode) ((void)(len), ENOSYS)
+#define __chronolog_ext_fd_chmod(fd, mode) ENOSYS
+#endif
+
 #define W __attribute__((weak))
 
 static int fail(int error) { errno = error; return -1; }
@@ -44,4 +49,6 @@ W int fchmod(int fd, mode_t mode) {
 }
 
 /* What open calls for a file it created (open.c), present in a program that changes modes. */
+#ifndef BASIC
 void __chronolog_created_mode(int fd, mode_t mode) { __chronolog_ext_fd_chmod(fd, mode); }
+#endif

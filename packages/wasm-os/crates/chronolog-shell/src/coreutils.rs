@@ -5,16 +5,16 @@
 
 use chronolog_proc_sdk::{lookup_users, UserLookup};
 use crate::access;
+pub use crate::format::{escapes, Escapes};
+pub use crate::glob::Glob;
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
-use regex::{Regex, RegexBuilder};
-use serde_json::Value;
+use crate::support::unsupported;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn resolve_path(cwd: &str, p: &str) -> String {
     let raw = if p.starts_with('/') {
@@ -52,9 +52,10 @@ pub fn try_run(
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
 ) -> Option<i32> {
+    let args = &crate::support::short_options(cmd, args);
     let rc = match cmd {
         "echo" => cmd_echo(args, stdout),
-        "printf" => cmd_printf(args, stdout, stderr),
+        "printf" => crate::format::printf(args, stdout, stderr),
         "pwd" => {
             let _ = writeln!(stdout, "{cwd}");
             0
@@ -76,26 +77,27 @@ pub fn try_run(
             cmd_ls(&next, cwd, stdout, stderr)
         }
         "help" => cmd_help(env, stdout),
-        "mkdir" => cmd_mkdir(args, cwd, stderr),
-        "rm" => cmd_rm(args, cwd, stderr),
-        "rmdir" => cmd_rmdir(args, cwd, stderr),
+        "mkdir" => cmd_mkdir(args, cwd, stdout, stderr),
+        "rm" => cmd_rm(args, cwd, stdout, stderr),
+        "rmdir" => cmd_rmdir(args, cwd, stdout, stderr),
         "touch" => cmd_touch(args, cwd, stderr),
-        "cp" => cmd_cp(args, cwd, stderr),
-        "mv" => cmd_mv(args, cwd, stderr),
-        "head" => cmd_head(args, cwd, stdin, stdout, stderr),
-        "tail" => cmd_tail(args, cwd, stdin, stdout, stderr),
+        "cp" => cmd_cp(args, cwd, stdout, stderr),
+        "mv" => cmd_mv(args, cwd, stdout, stderr),
+        "head" => crate::text::ends(cmd, args, cwd, stdin, stdout, stderr),
+        "tail" => crate::text::ends(cmd, args, cwd, stdin, stdout, stderr),
         "wc" => cmd_wc(args, cwd, stdin, stdout, stderr),
-        "grep" => cmd_grep(args, cwd, stdin, stdout, stderr),
-        "rg" => cmd_rg(args, cwd, stdin, stdout, stderr),
-        "awk" => crate::awk::run(args, cwd, stdin, stdout, stderr),
-        "sort" => cmd_sort(args, cwd, stdin, stdout, stderr),
-        "uniq" => cmd_uniq(args, cwd, stdin, stdout, stderr),
-        "tr" => cmd_tr(args, stdin, stdout, stderr),
-        "cut" => cmd_cut(args, cwd, stdin, stdout, stderr),
+        "grep" => crate::text::grep(args, cwd, stdin, stdout, stderr),
+        "rg" => crate::text::rg(args, cwd, stdin, stdout, stderr),
+        "awk" => crate::awk::run(args, cwd, env, stdin, stdout, stderr),
+        "sort" => crate::text::sort(args, cwd, stdin, stdout, stderr),
+        "uniq" => crate::text::uniq(args, cwd, stdin, stdout, stderr),
+        "tr" => crate::text::tr(args, stdin, stdout, stderr),
+        "paste" => crate::text::paste(args, cwd, stdin, stdout, stderr),
+        "tac" | "nl" => crate::text::lines(cmd, args, cwd, stdin, stdout, stderr),
+        "cut" => crate::text::cut(args, cwd, stdin, stdout, stderr),
         "tee" => cmd_tee(args, cwd, stdin, stdout, stderr),
-        "find" => cmd_find(args, cwd, stdout, stderr),
         "stat" => cmd_stat(args, cwd, stdout, stderr),
-        "uname" => cmd_uname(args, stdout),
+        "uname" => cmd_uname(args, stdout, stderr),
         "whoami" => {
             let _ = writeln!(stdout, "{}", current_user(identity).0);
             0
@@ -118,72 +120,27 @@ pub fn try_run(
         "tar" | "gzip" | "gunzip" | "zcat" | "zstd" | "unzstd" | "zstdcat" =>
             crate::archive::run(cmd, args, cwd, stdin, stdout, stderr),
         "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
-        "realpath" => {
-            let missing = args.first().is_some_and(|a| a == "-m");
-            let mut status = 0;
-            let names = &args[usize::from(missing)..];
-            if names.is_empty() {
-                let _ = writeln!(stderr, "realpath: missing operand");
-                status = 1;
-            }
-            for name in names {
-                let path = resolve_path(cwd, name);
-                if missing || Path::new(&path).exists() {
-                    let _ = writeln!(stdout, "{path}");
-                } else {
-                    let _ = writeln!(stderr, "realpath: {name}: no such file or directory");
-                    status = 1;
-                }
-            }
-            status
-        }
+        "realpath" => cmd_realpath(args, cwd, stdout, stderr),
         "diff" => cmd_diff(args, cwd, stdin, stdout, stderr),
         "patch" => crate::patch::patch(args, cwd, stdin, stderr),
-        "sha256sum" => cmd_hashsum(true, args, cwd, stdin, stdout, stderr),
-        "sha1sum" => cmd_hashsum(false, args, cwd, stdin, stdout, stderr),
+        "sha256sum" | "sha1sum" => cmd_hashsum(cmd, args, cwd, stdin, stdout, stderr),
         "base64" => cmd_base64(args, cwd, stdin, stdout, stderr),
         "sleep" => 0, // cposix/v1: logical no-op inside single-shot reducer
         "basename" => cmd_basename(args, stdout, stderr),
         "dirname" => cmd_dirname(args, stdout, stderr),
-        "seq" => cmd_seq(args, stdout, stderr),
+        "seq" => crate::text::seq(args, stdout, stderr),
         "rev" => cmd_rev(args, cwd, stdin, stdout, stderr),
-        "sed" => cmd_sed(args, cwd, stdin, stdout, stderr),
-        "jq" => cmd_jq(args, cwd, stdin, stdout, stderr),
-        "date" => cmd_date(stdout),
+        "sed" => crate::sed::run(args, cwd, stdin, stdout, stderr),
+        "jq" => crate::jq::run(args, cwd, stdin, stdout, stderr),
+        "date" => crate::text::date(args, stdout, stderr),
         "which" => cmd_which(args, env, stdout),
         "chmod" => cmd_chmod(args, cwd, stderr),
-        "ln" => cmd_ln(args, cwd, stderr),
+        "ln" => cmd_ln(args, cwd, stdout, stderr),
         "file" => cmd_file(args, cwd, stdout, stderr),
         "dd" => cmd_dd(args, cwd, stdin, stdout, stderr),
         _ => return None,
     };
     Some(rc)
-}
-
-fn unescape(s: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            i += 1;
-            match bytes[i] {
-                b'n' => out.push(b'\n'),
-                b't' => out.push(b'\t'),
-                b'r' => out.push(b'\r'),
-                b'\\' => out.push(b'\\'),
-                b'0' => out.push(0),
-                other => {
-                    out.push(b'\\');
-                    out.push(other);
-                }
-            }
-        } else {
-            out.push(bytes[i]);
-        }
-        i += 1;
-    }
-    out
 }
 
 fn cmd_echo(args: &[String], stdout: &mut Vec<u8>) -> i32 {
@@ -200,6 +157,10 @@ fn cmd_echo(args: &[String], stdout: &mut Vec<u8>) -> i32 {
                 interpret_esc = true;
                 idx += 1;
             }
+            "-E" => {
+                interpret_esc = false;
+                idx += 1;
+            }
             "-ne" | "-en" => {
                 newline = false;
                 interpret_esc = true;
@@ -213,7 +174,9 @@ fn cmd_echo(args: &[String], stdout: &mut Vec<u8>) -> i32 {
             stdout.push(b' ');
         }
         if interpret_esc {
-            stdout.extend_from_slice(&unescape(arg));
+            let (text, stop) = escapes(arg, Escapes::Echo);
+            stdout.extend(text);
+            if stop { return 0; }
         } else {
             stdout.extend_from_slice(arg.as_bytes());
         }
@@ -224,84 +187,7 @@ fn cmd_echo(args: &[String], stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
-fn cmd_printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    if args.is_empty() {
-        let _ = writeln!(stderr, "printf: usage: printf format [arguments]");
-        return 2;
-    }
-    let fmt = args[0].as_bytes();
-    let mut arg_idx = 1;
-    let mut last_arg = arg_idx;
-    let mut i = 0;
-    while i < fmt.len() {
-        if fmt[i] == b'\\' && i + 1 < fmt.len() {
-            i += 1;
-            match fmt[i] {
-                b'n' => stdout.push(b'\n'),
-                b't' => stdout.push(b'\t'),
-                b'r' => stdout.push(b'\r'),
-                b'\\' => stdout.push(b'\\'),
-                b'0'..=b'7' => {
-                    let mut val: u8 = 0;
-                    let mut digits = 0;
-                    let start_zero = fmt[i] == b'0';
-                    if start_zero {
-                        i += 1;
-                    }
-                    while i < fmt.len() && digits < 3 && (b'0'..=b'7').contains(&fmt[i]) {
-                        val = val.wrapping_mul(8).wrapping_add(fmt[i] - b'0');
-                        i += 1;
-                        digits += 1;
-                    }
-                    stdout.push(val);
-                    continue;
-                }
-                other => {
-                    stdout.push(b'\\');
-                    stdout.push(other);
-                }
-            }
-            i += 1;
-        } else if fmt[i] == b'%' && i + 1 < fmt.len() {
-            i += 1;
-            match fmt[i] {
-                b'%' => stdout.push(b'%'),
-                b's' => {
-                    if let Some(a) = args.get(arg_idx) {
-                        stdout.extend_from_slice(a.as_bytes());
-                    }
-                    arg_idx += 1;
-                }
-                b'd' | b'i' => {
-                    let n: i64 = args.get(arg_idx).and_then(|s| s.parse().ok()).unwrap_or(0);
-                    let _ = write!(stdout, "{n}");
-                    arg_idx += 1;
-                }
-                b'x' => {
-                    let n: u64 = args.get(arg_idx).and_then(|s| s.parse().ok()).unwrap_or(0);
-                    let _ = write!(stdout, "{n:x}");
-                    arg_idx += 1;
-                }
-                other => {
-                    stdout.push(b'%');
-                    stdout.push(other);
-                }
-            }
-            i += 1;
-        } else {
-            stdout.push(fmt[i]);
-            i += 1;
-        }
-        // POSIX printf reuses the format until all arguments are consumed.
-        if i == fmt.len() && arg_idx != last_arg && arg_idx < args.len() {
-            i = 0;
-            last_arg = arg_idx;
-        }
-    }
-    0
-}
-
-fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a [u8], stderr: &mut Vec<u8>, cmd: &str) -> Result<Cow<'a, [u8]>, i32> {
+pub fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a [u8], stderr: &mut Vec<u8>, cmd: &str) -> Result<Cow<'a, [u8]>, i32> {
     if files.is_empty() {
         return Ok(Cow::Borrowed(stdin));
     }
@@ -314,7 +200,7 @@ fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a [u8], stderr: &mut Ve
             match fs::read(&p) {
                 Ok(b) => out.extend_from_slice(&b),
                 Err(e) => {
-                    let _ = writeln!(stderr, "{cmd}: {f}: {e}");
+                    let _ = writeln!(stderr, "{cmd}: {f}: {}", if Path::new(&p).is_dir() { "Is a directory".into() } else { reason(&e) });
                     return Err(1);
                 }
             }
@@ -374,210 +260,282 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>, i
     }
 }
 
-fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut number = false;
-    let mut files = Vec::new();
-    for a in args {
-        if a == "-n" {
-            number = true;
-        } else {
-            files.push(a.clone());
-        }
-    }
-    if !number && files.is_empty() {
-        stdout.extend_from_slice(stdin);
-        return 0;
-    }
-    if !number {
-        for f in &files {
-            if f == "-" {
-                stdout.extend_from_slice(stdin);
-            } else {
-                let p = resolve_path(cwd, f);
-                if let Some(v) = read_virtual_file(&p, cwd, env, identity) {
-                    stdout.extend_from_slice(&v);
-                } else {
-                    match fs::read(&p) {
-                        Ok(b) => stdout.extend_from_slice(&b),
-                        Err(e) => {
-                            let _ = writeln!(stderr, "cat: {f}: {e}");
-                            return 1;
-                        }
-                    }
-                }
-            }
-        }
-        return 0;
-    }
-    let data: Cow<'_, [u8]> = if files.is_empty() {
-        Cow::Borrowed(stdin)
-    } else {
-        let mut out = Vec::new();
-        for f in &files {
-            if f == "-" {
-                out.extend_from_slice(stdin);
-            } else {
-                let p = resolve_path(cwd, f);
-                if let Some(v) = read_virtual_file(&p, cwd, env, identity) {
-                    out.extend_from_slice(&v);
-                } else {
-                    match fs::read(&p) {
-                        Ok(b) => out.extend_from_slice(&b),
-                        Err(e) => {
-                            let _ = writeln!(stderr, "cat: {f}: {e}");
-                            return 1;
-                        }
-                    }
-                }
-            }
-        }
-        Cow::Owned(out)
-    };
-    for (idx, line) in String::from_utf8_lossy(&data).lines().enumerate() {
-        let _ = writeln!(stdout, "{:6}\t{line}", idx + 1);
-    }
-    0
+/// The options and operands of a builtin; writes what it does not support.
+pub struct Given<'a> {
+    found: Vec<(char, &'a str)>,
+    pub names: Vec<String>,
 }
 
-fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut show_all = false;
-    let mut long = false;
-    let mut paths = Vec::new();
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            for ch in a[1..].chars() {
-                match ch {
-                    'a' | 'A' => show_all = true,
-                    'l' => long = true,
-                    '1' => {}
-                    _ => {}
-                }
+impl<'a> Given<'a> {
+    /// `flags` are the letters that stand alone, `values` those that take a value.
+    pub fn read(cmd: &str, args: &'a [String], flags: &str, values: &str, stderr: &mut Vec<u8>) -> Option<Self> {
+        match crate::text::options(args, flags, values) {
+            Ok((found, names)) => Some(Given { found, names }),
+            Err(e) => {
+                let _ = writeln!(stderr, "{cmd}: {e}");
+                None
             }
-        } else {
-            paths.push(a.clone());
         }
     }
-    if paths.is_empty() {
-        paths.push(".".to_string());
+
+    pub fn has(&self, flag: char) -> bool {
+        self.found.iter().any(|(c, _)| *c == flag)
     }
-    let multi = paths.len() > 1;
+
+    fn value(&self, flag: char) -> Option<&'a str> {
+        self.found.iter().rev().find(|(c, _)| *c == flag).map(|(_, v)| *v)
+    }
+}
+
+/// Why it failed, in the words other systems use.
+pub fn reason(e: &std::io::Error) -> String {
+    let text = e.to_string();
+    text.split(" (os error").next().unwrap_or(&text).to_string()
+}
+
+fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(mut given) = Given::read("cat", args, "nu", "", stderr) else { return 1 };
     let mut rc = 0;
-    for (idx, raw) in paths.iter().enumerate() {
-        let abs = resolve_path(cwd, raw);
-        let Ok(md) = fs::metadata(&abs) else {
-            let _ = writeln!(stderr, "ls: cannot access '{raw}': No such file or directory");
-            rc = 2;
-            continue;
-        };
-        if !md.is_dir() {
-            if long {
-                let _ = writeln!(stdout, "-rw-r--r-- 1 chronolog chronolog {:>8} {raw}", md.len());
-            } else {
-                let _ = writeln!(stdout, "{raw}");
-            }
+    let mut numbered = Vec::new();
+    if given.names.is_empty() { given.names.push("-".into()); }
+    let number = given.has('n');
+    let out = if number { &mut numbered } else { &mut *stdout };
+    for f in &given.names {
+        if f == "-" {
+            out.extend_from_slice(stdin);
             continue;
         }
-        if multi {
-            if idx > 0 {
-                let _ = writeln!(stdout);
-            }
-            let _ = writeln!(stdout, "{raw}:");
-        }
-        let Ok(rd) = fs::read_dir(&abs) else {
-            let _ = writeln!(stderr, "ls: cannot open directory '{raw}'");
-            rc = 2;
+        let p = resolve_path(cwd, f);
+        if let Some(v) = read_virtual_file(&p, cwd, env, identity) {
+            out.extend_from_slice(&v);
             continue;
-        };
-        let mut items: Vec<(String, bool, u64)> = Vec::new();
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !show_all && name.starts_with('.') {
-                continue;
-            }
-            let (is_dir, len) = if long {
-                let child_path = if abs == "/" { format!("/{name}") } else { format!("{abs}/{name}") };
-                fs::metadata(&child_path)
-                    .map(|m| (m.is_dir(), m.len()))
-                    .unwrap_or((false, 0))
-            } else {
-                (false, 0)
-            };
-            items.push((name, is_dir, len));
         }
-        items.sort_by(|a, b| a.0.cmp(&b.0));
-        for (name, is_dir, len) in items {
-            if long {
-                let mode = if is_dir { "drwxr-xr-x" } else { "-rw-r--r--" };
-                let _ = writeln!(stdout, "{mode} 1 chronolog chronolog {len:>8} {name}");
-            } else {
-                let _ = writeln!(stdout, "{name}");
+        match fs::read(&p) {
+            Ok(b) => out.extend_from_slice(&b),
+            Err(_) if Path::new(&p).is_dir() => {
+                let _ = writeln!(stderr, "cat: {f}: Is a directory");
+                rc = 1;
             }
+            Err(e) => {
+                let _ = writeln!(stderr, "cat: {f}: {}", reason(&e));
+                rc = 1;
+            }
+        }
+    }
+    if number {
+        for (i, line) in numbered.split_inclusive(|b| *b == b'\n').enumerate() {
+            let _ = write!(stdout, "{:6}\t", i + 1);
+            stdout.extend_from_slice(line);
         }
     }
     rc
 }
 
-fn cmd_mkdir(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let mut parents = false;
-    let mut dirs = Vec::new();
-    for a in args {
-        if a == "-p" {
-            parents = true;
-        } else if !a.starts_with('-') {
-            dirs.push(a.clone());
+/// `1.5K`: rounded up, with one digit after the point below ten.
+fn human(size: u64) -> String {
+    if size < 1024 { return size.to_string(); }
+    let (mut unit, mut n) = (0, size as f64);
+    while n >= 1024.0 && unit < 6 {
+        n /= 1024.0;
+        unit += 1;
+    }
+    let tenths = (n * 10.0).ceil() / 10.0;
+    let text = if tenths < 10.0 { format!("{tenths:.1}") } else { format!("{:.0}", n.ceil()) };
+    format!("{text}{}", ["", "K", "M", "G", "T", "P", "E"][unit])
+}
+
+fn seconds(meta: &fs::Metadata) -> std::time::Duration {
+    meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default()
+}
+
+fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("ls", args, "aAldtSrRFph1", "", stderr) else { return 2 };
+    let has = |flag: char| given.has(flag);
+    let mut names = given.names.clone();
+    if names.is_empty() { names.push(".".into()); }
+    type Entry = (String, String, fs::Metadata);
+    let sort = |items: &mut Vec<Entry>| {
+        items.sort_by(|a, b| a.0.cmp(&b.0));
+        if has('t') { items.sort_by_key(|i| std::cmp::Reverse(i.2.modified().ok())); }
+        if has('S') { items.sort_by_key(|i| std::cmp::Reverse(i.2.len())); }
+        if has('r') { items.reverse(); }
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let show = |items: &[Entry], total: bool, stdout: &mut Vec<u8>| {
+        // Where the modes cannot be read they are the usual ones
+        let modes = if has('l') || has('F') { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()).unwrap_or_default() } else { Vec::new() };
+        let size = |meta: &fs::Metadata| if has('h') { human(meta.len()) } else { meta.len().to_string() };
+        let width = items.iter().map(|i| size(&i.2).len()).max().unwrap_or(0);
+        if has('l') && total {
+            let halves: u64 = items.iter().map(|i| i.2.len().div_ceil(512)).sum();
+            let _ = writeln!(stdout, "total {}", if has('h') { human(halves * 512) } else { halves.div_ceil(2).to_string() });
+        }
+        for (i, (name, _, meta)) in items.iter().enumerate() {
+            let mode = modes.get(i).copied().flatten().unwrap_or(if meta.is_dir() { 0o755 } else { 0o644 });
+            let mark = if meta.is_dir() && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
+            if has('l') {
+                let kind = if meta.is_dir() { 'd' } else { '-' };
+                let at = seconds(meta).as_secs() as i64;
+                // Half a year back the year says more than the hour
+                let format = if at > now - 15_778_476 && at <= now { "%b %e %R" } else { "%b %e  %Y" };
+                let _ = writeln!(stdout, "{kind}{} 1 chronolog chronolog {:>width$} {} {name}{mark}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0));
+            } else {
+                let _ = writeln!(stdout, "{name}{mark}");
+            }
+        }
+    };
+    let mut rc = 0;
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    let several = names.len() > 1;
+    for name in names {
+        let path = resolve_path(cwd, &name);
+        match fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() && !has('d') => dirs.push((name, path, meta)),
+            Ok(meta) => files.push((name, path, meta)),
+            Err(_) => {
+                let _ = writeln!(stderr, "ls: cannot access '{name}': No such file or directory");
+                rc = 2;
+            }
         }
     }
+    sort(&mut files);
+    sort(&mut dirs);
+    show(&files, false, stdout);
+    let mut first = files.is_empty();
+    let mut next = 0;
+    while next < dirs.len() {
+        let (name, path, own) = dirs[next].clone();
+        next += 1;
+        if several || has('R') {
+            if !std::mem::take(&mut first) { let _ = writeln!(stdout); }
+            let _ = writeln!(stdout, "{name}:");
+        }
+        let Ok(entries) = fs::read_dir(&path) else {
+            let _ = writeln!(stderr, "ls: cannot open directory '{name}'");
+            rc = 2;
+            continue;
+        };
+        let mut items = Vec::new();
+        if has('a') {
+            let above = path.trim_end_matches('/').rsplit_once('/').map_or("/", |(dir, _)| if dir.is_empty() { "/" } else { dir }).to_string();
+            let meta = fs::metadata(&above).unwrap_or_else(|_| own.clone());
+            items.extend([(".".to_string(), path.clone(), own), ("..".to_string(), above, meta)]);
+        }
+        for entry in entries.flatten() {
+            let child = entry.file_name().to_string_lossy().into_owned();
+            if child.starts_with('.') && !has('a') && !has('A') { continue; }
+            let at = format!("{}/{child}", path.trim_end_matches('/'));
+            // A link that leads nowhere is still an entry
+            let Ok(meta) = fs::metadata(&at).or_else(|_| fs::symlink_metadata(&at)) else { continue };
+            items.push((child, at, meta));
+        }
+        sort(&mut items);
+        show(&items, true, stdout);
+        if has('R') {
+            let below = items.into_iter().filter(|(child, at, _)| child != "." && child != ".." && fs::symlink_metadata(at).is_ok_and(|m| m.is_dir()));
+            dirs.splice(next..next, below.map(|(child, at, meta)| (format!("{}/{child}", name.trim_end_matches('/')), at, meta)));
+        }
+    }
+    rc
+}
+
+fn cmd_mkdir(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("mkdir", args, "pv", "m", stderr) else { return 1 };
+    let mode = match given.value('m').map(|spec| (spec, new_mode(spec, 0o777, true))) {
+        Some((spec, None)) => {
+            let _ = writeln!(stderr, "mkdir: invalid mode '{spec}'");
+            return 1;
+        }
+        found => found.and_then(|(_, mode)| mode),
+    };
+    if given.names.is_empty() {
+        let _ = writeln!(stderr, "mkdir: missing operand");
+        return 1;
+    }
     let mut rc = 0;
-    for d in dirs {
-        let abs = resolve_path(cwd, &d);
-        let r = if parents { fs::create_dir_all(&abs) } else { fs::create_dir(&abs) };
-        if let Err(e) = r {
-            let _ = writeln!(stderr, "mkdir: cannot create directory '{d}': {e}");
-            rc = 1;
+    for d in &given.names {
+        let abs = resolve_path(cwd, d);
+        // With -p, every directory on the way
+        let mut missing: Vec<&str> = Vec::new();
+        if given.has('p') {
+            let mut shown = d.trim_end_matches('/');
+            while !shown.is_empty() && !Path::new(&resolve_path(cwd, shown)).exists() {
+                missing.push(shown);
+                shown = shown.rsplit_once('/').map_or("", |(dir, _)| dir.trim_end_matches('/'));
+            }
+        } else {
+            missing.push(d);
+        }
+        let made = if given.has('p') { fs::create_dir_all(&abs) } else { fs::create_dir(&abs) };
+        match made {
+            Ok(()) => {
+                if given.has('v') {
+                    for name in missing.iter().rev() { let _ = writeln!(stdout, "mkdir: created directory '{name}'"); }
+                }
+                if let Some(mode) = mode.filter(|_| !missing.is_empty()) {
+                    if let Err(e) = access::set_mode(&abs, mode) {
+                        let _ = writeln!(stderr, "mkdir: cannot set permissions of '{d}': {e}");
+                        rc = 1;
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "mkdir: cannot create directory '{d}': {}", reason(&e));
+                rc = 1;
+            }
         }
     }
     rc
 }
 
 fn remove_recursive(path: &str) -> std::io::Result<()> {
-    let md = fs::metadata(path)?;
-    if md.is_dir() {
-        for entry in fs::read_dir(path)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let child = if path == "/" { format!("/{name}") } else { format!("{path}/{name}") };
-            remove_recursive(&child)?;
-        }
-        fs::remove_dir(path)
-    } else {
-        fs::remove_file(path)
-    }
+    remove_shown(path, path, &mut None)
 }
 
-fn cmd_rm(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let mut recursive = false;
-    let mut force = false;
-    let mut targets = Vec::new();
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            for c in a[1..].chars() {
-                match c {
-                    'r' | 'R' => recursive = true,
-                    'f' => force = true,
-                    _ => {}
-                }
-            }
-        } else {
-            targets.push(a.clone());
+/// Remove `path` with all below it, telling each as `rm -v` does.
+fn remove_shown(path: &str, name: &str, told: &mut Option<&mut Vec<u8>>) -> std::io::Result<()> {
+    // A link goes, not what it leads to
+    let is_dir = fs::symlink_metadata(path)?.is_dir();
+    if is_dir {
+        for entry in fs::read_dir(path)? {
+            let child = entry?.file_name().to_string_lossy().into_owned();
+            let below = |base: &str| format!("{}/{child}", base.trim_end_matches('/'));
+            remove_shown(&below(path), &below(name), told)?;
         }
+        fs::remove_dir(path)?;
+    } else {
+        fs::remove_file(path)?;
     }
+    if let Some(out) = told { let _ = writeln!(out, "removed {}'{name}'", if is_dir { "directory " } else { "" }); }
+    Ok(())
+}
+
+fn cmd_rm(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("rm", args, "rRfdv", "", stderr) else { return 1 };
+    let (recursive, force) = (given.has('r') || given.has('R'), given.has('f'));
+    if given.names.is_empty() && !force {
+        let _ = writeln!(stderr, "rm: missing operand");
+        return 1;
+    }
+    let mut told = given.has('v').then_some(stdout);
     let mut rc = 0;
-    for t in targets {
-        let abs = resolve_path(cwd, &t);
-        let r = if recursive { remove_recursive(&abs) } else { fs::remove_file(&abs) };
-        if let Err(e) = r {
-            if !force {
-                let _ = writeln!(stderr, "rm: cannot remove '{t}': {e}");
+    for t in &given.names {
+        let abs = resolve_path(cwd, t);
+        let is_dir = fs::symlink_metadata(&abs).is_ok_and(|m| m.is_dir());
+        if is_dir && !recursive && !given.has('d') {
+            let _ = writeln!(stderr, "rm: cannot remove '{t}': Is a directory");
+            rc = 1;
+            continue;
+        }
+        let removed = if is_dir && !recursive {
+            fs::remove_dir(&abs).map(|()| if let Some(out) = &mut told { let _ = writeln!(out, "removed directory '{t}'"); })
+        } else {
+            remove_shown(&abs, t, &mut told)
+        };
+        access::forget(&abs);
+        if let Err(e) = removed {
+            if !force || e.kind() != std::io::ErrorKind::NotFound {
+                let _ = writeln!(stderr, "rm: cannot remove '{t}': {}", reason(&e));
                 rc = 1;
             }
         }
@@ -585,1174 +543,595 @@ fn cmd_rm(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
     rc
 }
 
-fn cmd_rmdir(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_rmdir(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("rmdir", args, "pv", "", stderr) else { return 1 };
     let mut rc = 0;
-    for a in args {
-        if a.starts_with('-') {
-            continue;
+    for a in &given.names {
+        let mut name = a.trim_end_matches('/');
+        while !name.is_empty() {
+            if given.has('v') { let _ = writeln!(stdout, "rmdir: removing directory, '{name}'"); }
+            if let Err(e) = fs::remove_dir(resolve_path(cwd, name)) {
+                let _ = writeln!(stderr, "rmdir: failed to remove '{name}': {}", reason(&e));
+                rc = 1;
+                break;
+            }
+            name = if given.has('p') { name.rsplit_once('/').map_or("", |(dir, _)| dir) } else { "" };
         }
+    }
+    rc
+}
+
+/// WASI has no call here that sets a file's time, so one that exists stays as it is.
+fn cmd_touch(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("touch", args, "cam", "", stderr) else { return 1 };
+    let mut rc = 0;
+    for a in &given.names {
         let abs = resolve_path(cwd, a);
-        if let Err(e) = fs::remove_dir(&abs) {
-            let _ = writeln!(stderr, "rmdir: failed to remove '{a}': {e}");
+        if Path::new(&abs).exists() || given.has('c') { continue; }
+        if let Err(e) = fs::write(&abs, b"") {
+            let _ = writeln!(stderr, "touch: cannot touch '{a}': {}", reason(&e));
             rc = 1;
         }
     }
     rc
 }
 
-fn cmd_touch(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let mut rc = 0;
-    for a in args {
-        if a.starts_with('-') {
-            continue;
-        }
-        let abs = resolve_path(cwd, a);
-        if !Path::new(&abs).exists() {
-            if let Err(e) = fs::write(&abs, b"") {
-                let _ = writeln!(stderr, "touch: cannot touch '{a}': {e}");
-                rc = 1;
-            }
-        }
-    }
-    rc
-}
-
-fn copy_recursive(src: &str, dst: &str) -> std::io::Result<()> {
+/// With `keep`, what is there already stays as it is.
+fn copy_recursive(src: &str, dst: &str, keep: bool) -> std::io::Result<()> {
     let md = fs::metadata(src)?;
     if md.is_dir() {
         fs::create_dir_all(dst)?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            copy_recursive(&format!("{src}/{name}"), &format!("{dst}/{name}"))?;
+            copy_recursive(&format!("{src}/{name}"), &format!("{dst}/{name}"), keep)?;
         }
         Ok(())
+    } else if keep && Path::new(dst).exists() {
+        Ok(())
     } else {
-        let data = fs::read(src)?;
-        fs::write(dst, &data)
+        copy_file(src, dst)
     }
 }
 
-fn cmd_cp(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let mut recursive = false;
-    let mut paths = Vec::new();
-    for a in args {
-        if a == "-r" || a == "-R" || a == "-a" {
-            recursive = true;
-        } else if !a.starts_with('-') {
-            paths.push(a.clone());
-        }
-    }
-    if paths.len() < 2 {
-        let _ = writeln!(stderr, "cp: missing file operand");
-        return 1;
-    }
-    let dst_raw = paths.pop().unwrap();
-    let dst_abs = resolve_path(cwd, &dst_raw);
-    let dst_is_dir = fs::metadata(&dst_abs).map(|m| m.is_dir()).unwrap_or(false);
+/// The copy of a program or script is executable when that is, where modes can be changed.
+fn copy_file(src: &str, dst: &str) -> std::io::Result<()> {
+    let data = fs::read(src)?;
+    fs::write(dst, &data)?;
+    let _ = access::copied(src, dst, &data);
+    Ok(())
+}
+
+/// Where `cp`, `mv` and `ln` put each source, with the names they show: into the directory that
+/// `-t` or the last operand names, or at that operand.
+fn destinations(cmd: &str, given: &Given, cwd: &str, stderr: &mut Vec<u8>) -> Option<Vec<(String, String)>> {
+    let mut names = given.names.clone();
+    let mut fail = |message: String| {
+        let _ = writeln!(stderr, "{cmd}: {message}");
+        None
+    };
+    let to = match given.value('t') {
+        Some(dir) => dir.to_string(),
+        None if names.is_empty() => return fail("missing file operand".into()),
+        None if names.len() == 1 && cmd == "ln" => ".".into(),
+        None if names.len() == 1 => return fail(format!("missing destination file operand after '{}'", names[0])),
+        None => names.pop().unwrap_or_default(),
+    };
+    let is_dir = !given.has('T') && Path::new(&resolve_path(cwd, &to)).is_dir();
+    if !is_dir && (names.len() > 1 || given.value('t').is_some()) { return fail(format!("target '{to}' is not a directory")); }
+    Some(names.into_iter().map(|from| {
+        // `cp -r a/. b` copies what is in `a`
+        let inside = from == "." || from.ends_with("/.");
+        let base = from.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+        let at = if is_dir && !inside { format!("{}/{base}", to.trim_end_matches('/')) } else { to.clone() };
+        (from, at)
+    }).collect())
+}
+
+fn cmd_cp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("cp", args, "rRafpnvT", "t", stderr) else { return 1 };
+    let recursive = given.has('r') || given.has('R') || given.has('a');
+    let Some(pairs) = destinations("cp", &given, cwd, stderr) else { return 1 };
     let mut rc = 0;
-    for src_raw in paths {
-        let src_abs = resolve_path(cwd, &src_raw);
-        let target = if dst_is_dir {
-            let base = src_abs.rsplit('/').next().unwrap_or(&src_raw);
-            format!("{dst_abs}/{base}")
-        } else {
-            dst_abs.clone()
-        };
-        let r = if recursive {
-            copy_recursive(&src_abs, &target)
-        } else {
-            fs::read(&src_abs).and_then(|b| fs::write(&target, &b))
-        };
-        if let Err(e) = r {
-            let _ = writeln!(stderr, "cp: {src_raw} -> {dst_raw}: {e}");
+    for (from, to) in pairs {
+        let (src, dst) = (resolve_path(cwd, &from), resolve_path(cwd, &to));
+        let mut fail = |message: String| {
+            let _ = writeln!(stderr, "cp: {message}");
             rc = 1;
-        }
-    }
-    rc
-}
-
-fn cmd_mv(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let paths: Vec<String> = args.iter().filter(|a| !a.starts_with('-')).cloned().collect();
-    if paths.len() < 2 {
-        let _ = writeln!(stderr, "mv: missing file operand");
-        return 1;
-    }
-    let dst_raw = &paths[paths.len() - 1];
-    let dst_abs = resolve_path(cwd, dst_raw);
-    let dst_is_dir = fs::metadata(&dst_abs).map(|m| m.is_dir()).unwrap_or(false);
-    let mut rc = 0;
-    for src_raw in &paths[..paths.len() - 1] {
-        let src_abs = resolve_path(cwd, src_raw);
-        let target = if dst_is_dir {
-            let base = src_abs.rsplit('/').next().unwrap_or(src_raw);
-            format!("{dst_abs}/{base}")
-        } else {
-            dst_abs.clone()
         };
-        if fs::rename(&src_abs, &target).is_err() {
-            if let Err(e) = copy_recursive(&src_abs, &target).and_then(|()| remove_recursive(&src_abs)) {
-                let _ = writeln!(stderr, "mv: {src_raw} -> {dst_raw}: {e}");
-                rc = 1;
-            }
+        let Ok(meta) = fs::metadata(&src) else {
+            fail(format!("cannot stat '{from}': No such file or directory"));
+            continue;
+        };
+        if meta.is_dir() && !recursive {
+            fail(format!("-r not specified; omitting directory '{from}'"));
+            continue;
+        }
+        if src == dst && !meta.is_dir() {
+            fail(format!("'{from}' and '{to}' are the same file"));
+            continue;
+        }
+        if meta.is_dir() && format!("{dst}/").starts_with(&format!("{}/", src.trim_end_matches('/'))) {
+            fail(format!("cannot copy a directory, '{from}', into itself, '{to}'"));
+            continue;
+        }
+        if given.has('n') && Path::new(&dst).exists() && !meta.is_dir() { continue; }
+        if let Err(e) = copy_recursive(&src, &dst, given.has('n')) {
+            fail(format!("cannot copy '{from}' to '{to}': {}", reason(&e)));
+        } else if given.has('v') {
+            let _ = writeln!(stdout, "'{from}' -> '{to}'");
         }
     }
     rc
 }
 
-fn parse_n_flag(args: &[String], default: usize) -> (usize, Vec<String>) {
-    let mut n = default;
-    let mut files = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "-n" && i + 1 < args.len() {
-            n = args[i + 1].parse().unwrap_or(default);
-            i += 2;
-        } else if let Some(rest) = args[i].strip_prefix("-n") {
-            n = rest.parse().unwrap_or(default);
-            i += 1;
-        } else if let Some(rest) = args[i].strip_prefix('-') {
-            if let Ok(parsed) = rest.parse::<usize>() {
-                n = parsed;
-            }
-            i += 1;
-        } else {
-            files.push(args[i].clone());
-            i += 1;
+fn cmd_mv(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("mv", args, "fnvT", "t", stderr) else { return 1 };
+    let Some(pairs) = destinations("mv", &given, cwd, stderr) else { return 1 };
+    let mut rc = 0;
+    for (from, to) in pairs {
+        let (src, dst) = (resolve_path(cwd, &from), resolve_path(cwd, &to));
+        let mut fail = |message: String| {
+            let _ = writeln!(stderr, "mv: {message}");
+            rc = 1;
+        };
+        let Ok(meta) = fs::symlink_metadata(&src) else {
+            fail(format!("cannot stat '{from}': No such file or directory"));
+            continue;
+        };
+        if src == dst {
+            fail(format!("'{from}' and '{to}' are the same file"));
+            continue;
         }
-    }
-    (n, files)
-}
-
-fn cmd_head(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (n, files) = parse_n_flag(args, 10);
-    let data = match read_inputs(&files, cwd, stdin, stderr, "head") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    if n == 0 {
-        return 0;
-    }
-    let mut end = data.len();
-    let mut seen = 0usize;
-    for (idx, &b) in data.iter().enumerate() {
-        if b == b'\n' {
-            seen += 1;
-            if seen == n {
-                end = idx + 1;
-                break;
-            }
+        if meta.is_dir() && dst.starts_with(&format!("{src}/")) {
+            fail(format!("cannot move '{from}' to a subdirectory of itself, '{to}'"));
+            continue;
         }
-    }
-    for line in String::from_utf8_lossy(&data[..end]).lines().take(n) {
-        stdout.extend_from_slice(line.as_bytes());
-        stdout.push(b'\n');
-    }
-    0
-}
-
-fn cmd_tail(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (n, files) = parse_n_flag(args, 10);
-    let data = match read_inputs(&files, cwd, stdin, stderr, "tail") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    if n == 0 || data.is_empty() {
-        return 0;
-    }
-    // Strip one optional trailing newline (matches str::lines() behavior), then find n lines from end.
-    let trimmed = data.strip_suffix(b"\n").unwrap_or(&data);
-    let mut start = 0usize;
-    let mut count = 0usize;
-    for idx in (0..trimmed.len()).rev() {
-        if trimmed[idx] == b'\n' {
-            count += 1;
-            if count == n {
-                start = idx + 1;
-                break;
-            }
+        if given.has('n') && Path::new(&dst).exists() { continue; }
+        if fs::rename(&src, &dst).is_ok() {
+            access::moved(&src, &dst);
+        } else if let Err(e) = copy_recursive(&src, &dst, false).and_then(|()| remove_recursive(&src)) {
+            fail(format!("cannot move '{from}' to '{to}': {}", reason(&e)));
+            continue;
         }
+        if given.has('v') { let _ = writeln!(stdout, "renamed '{from}' -> '{to}'"); }
     }
-    for line in String::from_utf8_lossy(&data[start..]).lines() {
-        stdout.extend_from_slice(line.as_bytes());
-        stdout.push(b'\n');
-    }
-    0
+    rc
 }
 
 fn cmd_wc(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (mut show_l, mut show_w, mut show_c) = (false, false, false);
-    let mut files = Vec::new();
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            for c in a[1..].chars() {
-                match c {
-                    'l' => show_l = true,
-                    'w' => show_w = true,
-                    'c' | 'm' => show_c = true,
-                    _ => {}
-                }
-            }
-        } else {
-            files.push(a.clone());
-        }
-    }
-    if !show_l && !show_w && !show_c {
-        show_l = true;
-        show_w = true;
-        show_c = true;
-    }
-    let format_counts = |l: usize, w: usize, c: usize, label: Option<&str>| {
-        let mut parts = Vec::new();
-        if show_l { parts.push(l.to_string()); }
-        if show_w { parts.push(w.to_string()); }
-        if show_c { parts.push(c.to_string()); }
-        match label {
-            Some(name) => format!("{} {name}", parts.join(" ")),
-            None => parts.join(" "),
-        }
+    let Some(given) = Given::read("wc", args, "lwmc", "", stderr) else { return 1 };
+    let files = &given.names;
+    let shown: Vec<usize> = match "lwmc".chars().enumerate().filter(|(_, c)| given.has(*c)).map(|(i, _)| i).collect::<Vec<_>>() {
+        none if none.is_empty() => vec![0, 1, 3],
+        some => some,
     };
-    let count_bytes = |data: &[u8]| {
-        let l = data.iter().filter(|&&b| b == b'\n').count();
-        let w = String::from_utf8_lossy(data).split_whitespace().count();
-        let c = data.len();
-        (l, w, c)
+    // Several numbers stand in columns, as wide as the largest needs
+    let known: u64 = files.iter().filter_map(|f| fs::metadata(resolve_path(cwd, f)).ok()).map(|m| m.len()).sum();
+    let width = if shown.len() == 1 && files.len() < 2 { 1 } else if files.is_empty() || files.iter().any(|f| f == "-") { 7 } else { known.to_string().len() };
+    let mut line = |counts: [usize; 4], label: Option<&str>| {
+        let mut parts: Vec<String> = shown.iter().map(|i| format!("{:>width$}", counts[*i])).collect();
+        parts.extend(label.map(str::to_string));
+        let _ = writeln!(stdout, "{}", parts.join(" "));
+    };
+    let count = |data: &[u8]| {
+        let text = String::from_utf8_lossy(data);
+        [data.iter().filter(|&&b| b == b'\n').count(), text.split_whitespace().count(), text.chars().count(), data.len()]
     };
     if files.is_empty() {
-        let (l, w, c) = count_bytes(stdin);
-        let _ = writeln!(stdout, "{}", format_counts(l, w, c, None));
+        line(count(stdin), None);
         return 0;
     }
-    let (mut tot_l, mut tot_w, mut tot_c) = (0usize, 0usize, 0usize);
+    let mut total = [0; 4];
     let mut rc = 0;
-    for f in &files {
-        let data = if f == "-" {
-            stdin.to_vec()
-        } else {
-            let p = resolve_path(cwd, f);
-            match std::fs::read(&p) {
-                Ok(b) => b,
+    for f in files {
+        let counts = if f == "-" { count(stdin) } else {
+            match fs::read(resolve_path(cwd, f)) {
+                Ok(data) => count(&data),
                 Err(e) => {
-                    let _ = writeln!(stderr, "wc: {f}: {e}");
+                    let _ = writeln!(stderr, "wc: {f}: {}", reason(&e));
                     rc = 1;
                     continue;
                 }
             }
         };
-        let (l, w, c) = count_bytes(&data);
-        tot_l += l;
-        tot_w += w;
-        tot_c += c;
-        let _ = writeln!(stdout, "{}", format_counts(l, w, c, Some(f)));
+        for (sum, n) in total.iter_mut().zip(counts) { *sum += n; }
+        line(counts, Some(f));
     }
-    if files.len() > 1 {
-        let _ = writeln!(stdout, "{}", format_counts(tot_l, tot_w, tot_c, Some("total")));
-    }
+    if files.len() > 1 { line(total, Some("total")); }
     rc
 }
 
-enum GrepMatcher<'a> {
-    Regex(Regex),
-    FixedExact(&'a str),
-    FixedAsciiCI(Vec<u8>),
-    FixedUnicodeCI(String),
-}
-
-impl<'a> GrepMatcher<'a> {
-    fn build(pattern: &'a str, fixed: bool, ignore_case: bool, stderr: &mut Vec<u8>) -> Result<Self, i32> {
-        if !fixed {
-            match RegexBuilder::new(pattern).case_insensitive(ignore_case).build() {
-                Ok(r) => Ok(Self::Regex(r)),
-                Err(e) => {
-                    let _ = writeln!(stderr, "grep: invalid regex '{pattern}': {e}");
-                    Err(2)
-                }
-            }
-        } else if !ignore_case {
-            Ok(Self::FixedExact(pattern))
-        } else if pattern.is_ascii() {
-            Ok(Self::FixedAsciiCI(pattern.as_bytes().iter().map(u8::to_ascii_lowercase).collect()))
-        } else {
-            Ok(Self::FixedUnicodeCI(pattern.to_lowercase()))
-        }
-    }
-
-    #[inline]
-    fn is_match(&self, line: &str) -> bool {
-        match self {
-            Self::Regex(r) => r.is_match(line),
-            Self::FixedExact(pat) => line.contains(pat),
-            Self::FixedAsciiCI(needle) => {
-                if needle.is_empty() {
-                    return true;
-                }
-                let hay = line.as_bytes();
-                if hay.len() < needle.len() {
-                    return false;
-                }
-                let first = needle[0];
-                let limit = hay.len() - needle.len();
-                let mut i = 0;
-                while i <= limit {
-                    if hay[i].to_ascii_lowercase() == first
-                        && hay[i..i + needle.len()].eq_ignore_ascii_case(needle)
-                    {
-                        return true;
-                    }
-                    i += 1;
-                }
-                false
-            }
-            Self::FixedUnicodeCI(pat_lower) => line.to_lowercase().contains(pat_lower),
-        }
-    }
-}
-
-fn grep_search_bytes(
-    data: &[u8],
-    prefix: Option<&str>,
-    pattern: &str,
-    matcher: &GrepMatcher<'_>,
-    invert: bool,
-    count_only: bool,
-    line_num: bool,
-    only_matching: bool,
-    files_with_matches: bool,
-    quiet: bool,
-    stdout: &mut Vec<u8>,
-) -> usize {
-    let text = String::from_utf8_lossy(data);
-    let mut matched = 0usize;
-    for (idx, line) in text.lines().enumerate() {
-        let hit = matcher.is_match(line);
-        let ok = if invert { !hit } else { hit };
-        if ok {
-            matched += 1;
-            if files_with_matches {
-                if !quiet {
-                    if let Some(p) = prefix {
-                        let _ = writeln!(stdout, "{p}");
-                    }
-                }
-                return matched;
-            }
-            if !quiet && !count_only {
-                if only_matching {
-                    if let GrepMatcher::Regex(r) = matcher {
-                        for m in r.find_iter(line) {
-                            if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
-                            if line_num { let _ = write!(stdout, "{}:", idx + 1); }
-                            let _ = writeln!(stdout, "{}", m.as_str());
-                        }
-                    } else {
-                        if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
-                        if line_num { let _ = write!(stdout, "{}:", idx + 1); }
-                        let _ = writeln!(stdout, "{pattern}");
-                    }
-                } else {
-                    if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
-                    if line_num { let _ = write!(stdout, "{}:", idx + 1); }
-                    let _ = writeln!(stdout, "{line}");
-                }
-            }
-        }
-    }
-    if count_only && !quiet {
-        if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
-        let _ = writeln!(stdout, "{matched}");
-    }
-    matched
-}
-
-fn collect_search_files(display: &str, abs: &str, skip_git: bool, out: &mut Vec<(String, String)>) {
-    let Ok(md) = fs::metadata(abs) else { return };
-    if md.is_dir() {
-        if let Ok(rd) = fs::read_dir(abs) {
-            let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-            names.sort();
-            for n in names {
-                if skip_git && n == ".git" { continue; }
-                let nd = if display == "." { n.clone() } else if display == "/" { format!("/{n}") } else { format!("{display}/{n}") };
-                let na = if abs == "/" { format!("/{n}") } else { format!("{abs}/{n}") };
-                collect_search_files(&nd, &na, skip_git, out);
-            }
-        }
-    } else {
-        out.push((display.to_string(), abs.to_string()));
-    }
-}
-
-fn cmd_grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut ignore_case = false;
-    let mut invert = false;
-    let mut count_only = false;
-    let mut line_num = false;
-    let mut quiet = false;
-    let mut fixed = false;
-    let mut only_matching = false;
-    let mut files_with_matches = false;
-    let mut recursive = false;
-    let mut positional = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if a == "-e" && i + 1 < args.len() {
-            positional.insert(0, args[i + 1].clone());
-            i += 2;
-            continue;
-        }
-        if a.starts_with('-') && a.len() > 1 {
-            for c in a[1..].chars() {
-                match c {
-                    'i' => ignore_case = true,
-                    'v' => invert = true,
-                    'c' => count_only = true,
-                    'n' => line_num = true,
-                    'q' => quiet = true,
-                    'F' => fixed = true,
-                    'E' => fixed = false,
-                    'o' => only_matching = true,
-                    'l' => files_with_matches = true,
-                    'r' | 'R' => recursive = true,
-                    _ => {}
-                }
-            }
-        } else {
-            positional.push(a.clone());
-        }
-        i += 1;
-    }
-    if positional.is_empty() {
-        let _ = writeln!(stderr, "grep: missing pattern");
-        return 2;
-    }
-    let pattern = positional.remove(0);
-    let matcher = match GrepMatcher::build(&pattern, fixed, ignore_case, stderr) {
-        Ok(m) => m,
-        Err(rc) => return rc,
-    };
-    if positional.is_empty() && !recursive {
-        let n = grep_search_bytes(stdin, None, &pattern, &matcher, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout);
-        return if n > 0 { 0 } else { 1 };
-    }
-    let targets = if positional.is_empty() { vec![".".to_string()] } else { positional };
-    let mut files: Vec<(String, String)> = Vec::new();
-    for t in &targets {
-        let abs = resolve_path(cwd, t);
-        if recursive {
-            collect_search_files(t, &abs, false, &mut files);
-        } else {
-            files.push((t.clone(), abs));
-        }
-    }
-    let multi = files.len() > 1 || recursive;
-    let mut total = 0usize;
-    for (disp, abs) in files {
-        match fs::read(&abs) {
-            Ok(bytes) => {
-                let pfx = if multi || files_with_matches { Some(disp.as_str()) } else { None };
-                total += grep_search_bytes(&bytes, pfx, &pattern, &matcher, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout);
-            }
-            Err(e) => {
-                let _ = writeln!(stderr, "grep: {disp}: {e}");
-                return 2;
-            }
-        }
-    }
-    if total > 0 { 0 } else { 1 }
-}
-
-fn cmd_rg(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut ignore_case = false;
-    let mut fixed = false;
-    let mut files_only = false;
-    let mut count_only = false;
-    let mut positional = Vec::new();
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            for c in a[1..].chars() {
-                match c {
-                    'i' => ignore_case = true,
-                    'F' => fixed = true,
-                    'l' => files_only = true,
-                    'c' => count_only = true,
-                    _ => {}
-                }
-            }
-        } else {
-            positional.push(a.clone());
-        }
-    }
-    if positional.is_empty() {
-        let _ = writeln!(stderr, "rg: missing pattern");
-        return 2;
-    }
-    let pattern = positional.remove(0);
-    let matcher = match GrepMatcher::build(&pattern, fixed, ignore_case, stderr) {
-        Ok(m) => m,
-        Err(rc) => return rc,
-    };
-    if positional.is_empty() && !stdin.is_empty() {
-        let n = grep_search_bytes(stdin, None, &pattern, &matcher, false, count_only, true, false, files_only, false, stdout);
-        return if n > 0 { 0 } else { 1 };
-    }
-    let roots = if positional.is_empty() { vec![".".to_string()] } else { positional };
-    let mut files = Vec::new();
-    for r in roots {
-        let abs = resolve_path(cwd, &r);
-        collect_search_files(&r, &abs, true, &mut files);
-    }
-    let mut total = 0usize;
-    for (disp, abs) in files {
-        if let Ok(bytes) = fs::read(&abs) {
-            total += grep_search_bytes(&bytes, Some(&disp), &pattern, &matcher, false, count_only, true, false, files_only, false, stdout);
-        }
-    }
-    if total > 0 { 0 } else { 1 }
-}
-
-fn cmd_sort(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut reverse = false;
-    let mut numeric = false;
-    let mut unique = false;
-    let mut files = Vec::new();
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            for c in a[1..].chars() {
-                match c {
-                    'r' => reverse = true,
-                    'n' => numeric = true,
-                    'u' => unique = true,
-                    _ => {}
-                }
-            }
-        } else {
-            files.push(a.clone());
-        }
-    }
-    let data = match read_inputs(&files, cwd, stdin, stderr, "sort") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    let text = String::from_utf8_lossy(&data);
-    let mut lines: Vec<&str> = text.lines().collect();
-    if numeric {
-        let mut keyed: Vec<(f64, &str)> = lines
-            .into_iter()
-            .map(|l| (l.trim().parse::<f64>().unwrap_or(0.0), l))
-            .collect();
-        keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(b.1)));
-        lines = keyed.into_iter().map(|(_, l)| l).collect();
-    } else {
-        lines.sort();
-    }
-    if reverse {
-        lines.reverse();
-    }
-    if unique {
-        lines.dedup();
-    }
-    for l in lines {
-        stdout.extend_from_slice(l.as_bytes());
-        stdout.push(b'\n');
-    }
-    0
-}
-
-fn cmd_uniq(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut count = false;
-    let mut files = Vec::new();
-    for a in args {
-        if a == "-c" {
-            count = true;
-        } else if !a.starts_with('-') {
-            files.push(a.clone());
-        }
-    }
-    let data = match read_inputs(&files, cwd, stdin, stderr, "uniq") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    let text = String::from_utf8_lossy(&data);
-    let mut prev: Option<&str> = None;
-    let mut run_len = 0usize;
-    let flush = |out: &mut Vec<u8>, p: Option<&str>, n: usize| {
-        if let Some(line) = p {
-            if count {
-                let _ = writeln!(out, "{n:>7} {line}");
-            } else {
-                let _ = writeln!(out, "{line}");
-            }
-        }
-    };
-    for line in text.lines() {
-        if prev == Some(line) {
-            run_len += 1;
-        } else {
-            flush(stdout, prev, run_len);
-            prev = Some(line);
-            run_len = 1;
-        }
-    }
-    flush(stdout, prev, run_len);
-    0
-}
-
-fn expand_tr_set(s: &str) -> Vec<char> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if i + 2 < chars.len() && chars[i + 1] == '-' {
-            let start = chars[i] as u32;
-            let end = chars[i + 2] as u32;
-            if start <= end {
-                for c in start..=end {
-                    if let Some(ch) = char::from_u32(c) {
-                        out.push(ch);
-                    }
-                }
-            }
-            i += 3;
-        } else {
-            out.push(chars[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-fn cmd_tr(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut delete = false;
-    let mut sets = Vec::new();
-    for a in args {
-        if a == "-d" {
-            delete = true;
-        } else {
-            sets.push(a.clone());
-        }
-    }
-    if sets.is_empty() {
-        let _ = writeln!(stderr, "tr: missing operand");
-        return 1;
-    }
-    let s1 = expand_tr_set(&sets[0]);
-    if delete {
-        if s1.iter().all(|c| c.is_ascii()) && stdin.is_ascii() {
-            let mut del = [false; 128];
-            for c in s1 {
-                del[c as usize] = true;
-            }
-            stdout.reserve(stdin.len());
-            for &b in stdin {
-                if !del[b as usize] {
-                    stdout.push(b);
-                }
-            }
-            return 0;
-        }
-        let text = String::from_utf8_lossy(stdin);
-        let del: BTreeSet<char> = s1.into_iter().collect();
-        let mut buf = [0u8; 4];
-        for ch in text.chars() {
-            if !del.contains(&ch) {
-                stdout.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-            }
-        }
-        return 0;
-    }
-    let s2 = sets.get(1).map(|s| expand_tr_set(s)).unwrap_or_default();
-    if s2.is_empty() {
-        stdout.extend_from_slice(stdin);
-        return 0;
-    }
-    if s1.iter().all(|c| c.is_ascii()) && s2.iter().all(|c| c.is_ascii()) && stdin.is_ascii() {
-        let mut lut: [u8; 128] = std::array::from_fn(|i| i as u8);
-        let last = *s2.last().unwrap() as u8;
-        // Iterate in reverse so first occurrence in s1 wins (matching iter().position())
-        for (idx, &c) in s1.iter().enumerate().rev() {
-            lut[c as usize] = s2.get(idx).map_or(last, |&r| r as u8);
-        }
-        stdout.reserve(stdin.len());
-        for &b in stdin {
-            stdout.push(lut[b as usize]);
-        }
-        return 0;
-    }
-    let text = String::from_utf8_lossy(stdin);
-    let mut buf = [0u8; 4];
-    for ch in text.chars() {
-        let out_ch = if let Some(pos) = s1.iter().position(|&c| c == ch) {
-            s2.get(pos).copied().unwrap_or(*s2.last().unwrap())
-        } else {
-            ch
-        };
-        stdout.extend_from_slice(out_ch.encode_utf8(&mut buf).as_bytes());
-    }
-    0
-}
-
-fn cmd_cut(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut delim = '\t';
-    let mut fields: Vec<usize> = Vec::new();
-    let mut files = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "-d" && i + 1 < args.len() {
-            delim = args[i + 1].chars().next().unwrap_or('\t');
-            i += 2;
-        } else if let Some(rest) = args[i].strip_prefix("-d") {
-            delim = rest.chars().next().unwrap_or('\t');
-            i += 1;
-        } else if args[i] == "-f" && i + 1 < args.len() {
-            for p in args[i + 1].split(',') {
-                if let Ok(n) = p.parse::<usize>() {
-                    if n > 0 { fields.push(n - 1); }
-                }
-            }
-            i += 2;
-        } else if let Some(rest) = args[i].strip_prefix("-f") {
-            for p in rest.split(',') {
-                if let Ok(n) = p.parse::<usize>() {
-                    if n > 0 { fields.push(n - 1); }
-                }
-            }
-            i += 1;
-        } else {
-            files.push(args[i].clone());
-            i += 1;
-        }
-    }
-    let data = match read_inputs(&files, cwd, stdin, stderr, "cut") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    let mut delim_buf = [0u8; 4];
-    let delim_bytes = delim.encode_utf8(&mut delim_buf).as_bytes();
-    let mut parts: Vec<&str> = Vec::new();
-    for line in String::from_utf8_lossy(&data).lines() {
-        parts.clear();
-        parts.extend(line.split(delim));
-        let mut first = true;
-        for &idx in &fields {
-            if let Some(val) = parts.get(idx) {
-                if !first {
-                    stdout.extend_from_slice(delim_bytes);
-                }
-                first = false;
-                stdout.extend_from_slice(val.as_bytes());
-            }
-        }
-        stdout.push(b'\n');
-    }
-    0
-}
-
 fn cmd_tee(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut append = false;
-    let mut files = Vec::new();
-    for a in args {
-        if a == "-a" {
-            append = true;
-        } else {
-            files.push(a.clone());
-        }
-    }
+    let Some(given) = Given::read("tee", args, "ai", "", stderr) else { return 1 };
     stdout.extend_from_slice(stdin);
     let mut rc = 0;
-    for f in files {
-        let abs = resolve_path(cwd, &f);
-        let r = if append {
-            fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&abs)
-                .and_then(|mut file| file.write_all(stdin))
+    for f in &given.names {
+        let abs = resolve_path(cwd, f);
+        let r = if given.has('a') {
+            fs::OpenOptions::new().create(true).append(true).open(&abs).and_then(|mut file| file.write_all(stdin))
         } else {
             fs::write(&abs, stdin)
         };
         if let Err(e) = r {
-            let _ = writeln!(stderr, "tee: {f}: {e}");
+            let _ = writeln!(stderr, "tee: {f}: {}", reason(&e));
             rc = 1;
         }
     }
     rc
 }
 
-pub fn glob_match(pattern: &str, text: &str) -> bool {
-    if pattern.is_ascii() && text.is_ascii() {
-        let p = pattern.as_bytes();
-        let t = text.as_bytes();
-        let (mut pi, mut ti) = (0, 0);
-        let (mut star_p, mut star_t) = (None, 0);
-        while ti < t.len() {
-            if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
-                pi += 1;
-                ti += 1;
-            } else if pi < p.len() && p[pi] == b'*' {
-                star_p = Some(pi);
-                star_t = ti;
-                pi += 1;
-            } else if let Some(sp) = star_p {
-                pi = sp + 1;
-                star_t += 1;
-                ti = star_t;
-            } else {
-                return false;
-            }
-        }
-        while pi < p.len() && p[pi] == b'*' {
-            pi += 1;
-        }
-        return pi == p.len();
-    }
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0, 0);
-    let (mut star_p, mut star_t) = (None, 0);
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_p = Some(pi);
-            star_t = ti;
-            pi += 1;
-        } else if let Some(sp) = star_p {
-            pi = sp + 1;
-            star_t += 1;
-            ti = star_t;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-fn walk_find(
-    display_path: &str,
-    abs_path: &str,
-    name_pat: Option<&str>,
-    want_type: Option<char>,
-    stdout: &mut Vec<u8>,
-) {
-    let Ok(md) = fs::metadata(abs_path) else { return };
-    let is_dir = md.is_dir();
-    let type_ok = match want_type {
-        Some('d') => is_dir,
-        Some('f') => !is_dir,
-        _ => true,
-    };
-    let base = display_path.rsplit('/').next().unwrap_or(display_path);
-    let name_ok = match name_pat {
-        Some(pat) => glob_match(pat, base),
-        None => true,
-    };
-    if type_ok && name_ok {
-        let _ = writeln!(stdout, "{display_path}");
-    }
-    if is_dir {
-        if let Ok(rd) = fs::read_dir(abs_path) {
-            let mut names: Vec<String> = rd
-                .flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            for n in names {
-                let next_disp = if display_path == "/" {
-                    format!("/{n}")
-                } else {
-                    format!("{display_path}/{n}")
-                };
-                let next_abs = if abs_path == "/" {
-                    format!("/{n}")
-                } else {
-                    format!("{abs_path}/{n}")
-                };
-                walk_find(&next_disp, &next_abs, name_pat, want_type, stdout);
-            }
-        }
-    }
-}
-
-fn cmd_find(args: &[String], cwd: &str, stdout: &mut Vec<u8>, _stderr: &mut Vec<u8>) -> i32 {
-    let mut start = ".".to_string();
-    let mut name_pat: Option<String> = None;
-    let mut want_type: Option<char> = None;
-    let mut i = 0;
-    if i < args.len() && !args[i].starts_with('-') {
-        start = args[i].clone();
-        i += 1;
-    }
-    while i < args.len() {
-        match args[i].as_str() {
-            "-name" if i + 1 < args.len() => {
-                name_pat = Some(args[i + 1].clone());
-                i += 2;
-            }
-            "-type" if i + 1 < args.len() => {
-                want_type = args[i + 1].chars().next();
-                i += 2;
-            }
-            _ => i += 1,
-        }
-    }
-    let abs = resolve_path(cwd, &start);
-    walk_find(&start, &abs, name_pat.as_deref(), want_type, stdout);
-    0
-}
-
+/// `stat [-c format]`, with the format's `%n`, `%s`, `%a`, `%A`, `%F` and `%Y`.
 fn cmd_stat(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("stat", args, "L", "c", stderr) else { return 1 };
+    let (format, files) = (given.value('c'), &given.names);
+    let mut letters = format.unwrap_or_default().split('%').skip(1).map(|part| part.chars().next());
+    if let Some(Some(letter)) = letters.find(|c| c.is_some_and(|c| !"nsaAFY".contains(c))) {
+        let _ = writeln!(stderr, "stat: {}", unsupported(format!("unsupported format %{letter}")));
+        return 1;
+    }
     let mut rc = 0;
-    for a in args {
-        if a.starts_with('-') { continue; }
-        let abs = resolve_path(cwd, a);
-        match fs::metadata(&abs) {
-            Ok(md) => {
-                let kind = if md.is_dir() { "directory" } else { "regular file" };
-                let _ = writeln!(stdout, "  File: {a}\n  Size: {}\tType: {kind}", md.len());
-            }
-            Err(e) => {
-                let _ = writeln!(stderr, "stat: cannot stat '{a}': {e}");
+    for name in files {
+        let path = resolve_path(cwd, name);
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(_) => {
+                let _ = writeln!(stderr, "stat: cannot stat '{name}': No such file or directory");
                 rc = 1;
+                continue;
             }
+        };
+        let kind = if meta.is_dir() { "directory" } else if meta.len() == 0 { "regular empty file" } else { "regular file" };
+        let Some(format) = format else {
+            let _ = writeln!(stdout, "  File: {name}\n  Size: {}\tType: {kind}", meta.len());
+            continue;
+        };
+        let mode = if format.contains(['a', 'A']) {
+            match access::modes(std::slice::from_ref(&path)) {
+                Ok(modes) => modes[0].unwrap_or(0),
+                Err(e) => {
+                    let _ = writeln!(stderr, "stat: {name}: cannot read its permissions: {e}");
+                    return 1;
+                }
+            }
+        } else { 0 };
+        let mut chars = format.chars();
+        while let Some(c) = chars.next() {
+            if c != '%' {
+                let _ = write!(stdout, "{c}");
+                continue;
+            }
+            let _ = match chars.next() {
+                Some('n') => write!(stdout, "{name}"),
+                Some('s') => write!(stdout, "{}", meta.len()),
+                Some('a') => write!(stdout, "{mode:o}"),
+                Some('A') => write!(stdout, "{}{}", if meta.is_dir() { 'd' } else { '-' }, mode_text(mode)),
+                Some('F') => write!(stdout, "{kind}"),
+                Some('Y') => write!(stdout, "{}", meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())),
+                Some(other) => write!(stdout, "%{other}"),
+                None => write!(stdout, "%"),
+            };
         }
+        stdout.push(b'\n');
     }
     rc
 }
 
-fn cmd_uname(args: &[String], stdout: &mut Vec<u8>) -> i32 {
-    let all = args.iter().any(|a| a == "-a");
-    if all {
-        let _ = writeln!(stdout, "ChronologOS chronolog-wasm 1.0.0 cposix/v1 wasm32-wasip1");
-    } else {
-        let _ = writeln!(stdout, "ChronologOS");
-    }
+/// `rwxr-xr-x`
+fn mode_text(mode: u32) -> String {
+    (0..9).map(|bit| if mode >> (8 - bit) & 1 == 1 { ['r', 'w', 'x'][bit % 3] } else { '-' }).collect()
+}
+
+fn cmd_uname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("uname", args, "asnrvm", "", stderr) else { return 1 };
+    let known = [('s', "ChronologOS"), ('n', "chronolog-wasm"), ('r', "1.0.0"), ('v', "cposix/v1"), ('m', "wasm32-wasip1")];
+    let shown: Vec<&str> = known.iter().filter(|(c, _)| given.has('a') || given.has(*c) || (given.found.is_empty() && *c == 's')).map(|(_, text)| *text).collect();
+    let _ = writeln!(stdout, "{}", shown.join(" "));
     0
 }
 
+/// `test`'s and `[[`'s operators on one word.
+pub fn test_unary(op: &str, value: &str, cwd: &str) -> Result<bool, String> {
+    let path = || resolve_path(cwd, value);
+    let is = |check: fn(&fs::Metadata) -> bool| !value.is_empty() && fs::metadata(path()).is_ok_and(|m| check(&m));
+    Ok(match op {
+        "-z" => value.is_empty(),
+        "-n" => !value.is_empty(),
+        "-e" | "-a" => is(|_| true),
+        "-f" => is(|m| m.is_file()),
+        "-d" => is(|m| m.is_dir()),
+        "-s" => is(|m| m.len() > 0),
+        "-L" | "-h" => fs::symlink_metadata(path()).is_ok_and(|m| m.is_symlink()),
+        // No pipes, sockets, devices or terminal
+        "-p" | "-S" | "-b" | "-c" | "-t" | "-g" | "-u" | "-k" => false,
+        "-r" | "-w" | "-x" => {
+            let wanted = match op {
+                "-r" => access::READ,
+                "-w" => access::WRITE,
+                _ => access::EXECUTE,
+            };
+            !value.is_empty() && access::access(&path()).map_err(|e| format!("{value}: cannot read its permissions: {e}"))? & wanted != 0
+        }
+        _ => return Err(format!("{op}: unary operator expected")),
+    })
+}
+
+/// The operators between two words, but for `[[`'s patterns.
+pub fn test_binary(a: &str, op: &str, b: &str, cwd: &str) -> Result<bool, String> {
+    let changed = |name: &str| fs::metadata(resolve_path(cwd, name)).and_then(|m| m.modified()).ok();
+    Ok(match op {
+        "=" | "==" => a == b,
+        "!=" => a != b,
+        "<" => a < b,
+        ">" => a > b,
+        // A file that is not there is older than any
+        "-nt" => changed(a) > changed(b),
+        "-ot" => changed(a) < changed(b),
+        "-ef" => resolve_path(cwd, a) == resolve_path(cwd, b),
+        "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {
+            let number = |s: &str| s.trim().parse::<i64>().map_err(|_| format!("{s}: integer expected"));
+            compare(op, number(a)?, number(b)?)
+        }
+        _ => return Err(format!("{op}: binary operator expected")),
+    })
+}
+
+pub fn compare(op: &str, a: i64, b: i64) -> bool {
+    match op {
+        "-eq" => a == b,
+        "-ne" => a != b,
+        "-lt" => a < b,
+        "-le" => a <= b,
+        "-gt" => a > b,
+        _ => a >= b,
+    }
+}
+
 fn cmd_test(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let mut slice = args;
-    if cmd == "[" {
-        if slice.last().map(String::as_str) != Some("]") {
+    let args = match (cmd, args.split_last()) {
+        ("[", Some((last, args))) if last == "]" => args,
+        ("[", _) => {
             let _ = writeln!(stderr, "[: missing ']'");
             return 2;
         }
-        slice = &slice[..slice.len() - 1];
+        _ => args,
+    };
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match test(&words, cwd) {
+        Ok(result) => i32::from(!result),
+        Err(e) => {
+            let _ = writeln!(stderr, "{cmd}: {e}");
+            2
+        }
     }
-    if slice.is_empty() {
-        return 1;
+}
+
+/// How many words there are decides what they mean, as POSIX has it; `-a`, `-o` and parentheses
+/// only count where nothing else fits.
+fn test(words: &[&str], cwd: &str) -> Result<bool, String> {
+    const BINARY: [&str; 14] = ["=", "==", "!=", "<", ">", "-nt", "-ot", "-ef", "-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
+    match words {
+        [] => return Ok(false),
+        [one] => return Ok(!one.is_empty()),
+        ["!", one] => return Ok(one.is_empty()),
+        [op, value] => return test_unary(op, value, cwd),
+        [a, op, b] if BINARY.contains(op) => return test_binary(a, op, b, cwd),
+        ["!", rest @ ..] if rest.len() < 4 => return Ok(!test(rest, cwd)?),
+        _ => {}
     }
-    if slice[0] == "!" {
-        return match cmd_test("test", &slice[1..], cwd, stderr) {
-            0 => 1,
-            1 => 0,
-            error => error,
-        };
-    }
-    if slice.len() == 1 {
-        return if !slice[0].is_empty() { 0 } else { 1 };
-    }
-    if slice.len() == 2 {
-        let op = slice[0].as_str();
-        let val = &slice[1];
-        let ok = match op {
-            "-z" => val.is_empty(),
-            "-n" => !val.is_empty(),
-            "-e" => fs::metadata(resolve_path(cwd, val)).is_ok(),
-            "-f" => fs::metadata(resolve_path(cwd, val)).map(|m| m.is_file()).unwrap_or(false),
-            "-d" => fs::metadata(resolve_path(cwd, val)).map(|m| m.is_dir()).unwrap_or(false),
-            "-s" => fs::metadata(resolve_path(cwd, val)).map(|m| m.len() > 0).unwrap_or(false),
-            "-r" | "-w" | "-x" => {
-                let wanted = match op {
-                    "-r" => access::READ,
-                    "-w" => access::WRITE,
-                    _ => access::EXECUTE,
-                };
-                match access::access(&resolve_path(cwd, val)) {
-                    Ok(bits) => bits & wanted != 0,
-                    Err(e) => {
-                        let _ = writeln!(stderr, "{cmd}: {val}: cannot read its permissions: {e}");
-                        return 2;
-                    }
+    for (op, or) in [("-o", true), ("-a", false)] {
+        let mut depth = 0;
+        for (i, word) in words.iter().enumerate() {
+            match *word {
+                "(" => depth += 1,
+                ")" => depth -= 1,
+                // Not the word an operator compares
+                word if word == op && depth == 0 && i > 0 && i + 1 < words.len() && !BINARY.contains(&words[i - 1]) => {
+                    let (left, right) = (test(&words[..i], cwd)?, test(&words[i + 1..], cwd)?);
+                    return Ok(if or { left || right } else { left && right });
                 }
+                _ => {}
             }
-            _ => false,
-        };
-        return if ok { 0 } else { 1 };
+        }
     }
-    if slice.len() == 3 {
-        let (a, op, b) = (&slice[0], slice[1].as_str(), &slice[2]);
-        let ok = match op {
-            "=" | "==" => a == b,
-            "!=" => a != b,
-            "-eq" => a.parse::<i64>().ok() == b.parse::<i64>().ok(),
-            "-ne" => a.parse::<i64>().ok() != b.parse::<i64>().ok(),
-            "-lt" => a.parse::<i64>().unwrap_or(0) < b.parse::<i64>().unwrap_or(0),
-            "-le" => a.parse::<i64>().unwrap_or(0) <= b.parse::<i64>().unwrap_or(0),
-            "-gt" => a.parse::<i64>().unwrap_or(0) > b.parse::<i64>().unwrap_or(0),
-            "-ge" => a.parse::<i64>().unwrap_or(0) >= b.parse::<i64>().unwrap_or(0),
-            _ => false,
-        };
-        return if ok { 0 } else { 1 };
+    match words {
+        ["!", rest @ ..] => Ok(!test(rest, cwd)?),
+        ["(", rest @ .., ")"] => test(rest, cwd),
+        [_, op, _] => Err(format!("{op}: binary operator expected")),
+        _ => Err("too many arguments".into()),
     }
-    2
 }
 
 fn cmd_diff(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut files = Vec::new();
-    let mut opts = true;
-    for arg in args {
-        match arg.as_str() {
-            "--" if opts => opts = false,
-            "-u" | "--unified" if opts => continue,
-            flag if opts && flag.starts_with('-') && flag != "-" => {
-                let _ = writeln!(stderr, "diff: unsupported option {flag}");
-                return 2;
-            }
-            path => files.push(path),
-        }
-    }
-    let [old, new] = files.as_slice() else {
-        let _ = writeln!(stderr, "usage: diff [-u] [--] old new");
+    let Some(given) = Given::read("diff", args, "uqs", "U", stderr) else { return 2 };
+    let [old, new] = given.names.as_slice() else {
+        let _ = writeln!(stderr, "diff: expected two files");
         return 2;
     };
-    let mut read = |path: &str| {
-        if path == "-" {
-            return Some(stdin.to_vec());
-        }
-        fs::read(resolve_path(cwd, path)).map_err(|e| {
-            let _ = writeln!(stderr, "diff: {path}: {e}");
+    let Some(context) = given.value('U').map_or(Some(3), |n| n.parse().ok()) else {
+        let _ = writeln!(stderr, "diff: invalid context length");
+        return 2;
+    };
+    if [old, new].iter().any(|name| Path::new(&resolve_path(cwd, name)).is_dir()) {
+        let _ = writeln!(stderr, "diff: {}", unsupported("directories cannot be compared"));
+        return 2;
+    }
+    let mut read = |name: &str| {
+        if name == "-" { return Some((stdin.to_vec(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default())); }
+        let path = resolve_path(cwd, name);
+        fs::read(&path).and_then(|data| Ok((data, seconds(&fs::metadata(&path)?)))).map_err(|e| {
+            let _ = writeln!(stderr, "diff: {name}: {}", reason(&e));
         }).ok()
     };
-    let Some(a) = read(old) else { return 2; };
-    let Some(b) = read(new) else { return 2; };
-    if a == b { return 0; }
-    crate::patch::diff(old, new, &a, &b, stdout);
+    let (a, b) = (read(old), read(new));
+    let (Some((a, a_at)), Some((b, b_at))) = (a, b) else { return 2 };
+    if a == b {
+        if given.has('s') { let _ = writeln!(stdout, "Files {old} and {new} are identical"); }
+        return 0;
+    }
+    if given.has('q') {
+        let _ = writeln!(stdout, "Files {old} and {new} differ");
+        return 1;
+    }
+    if a.contains(&0) || b.contains(&0) {
+        let _ = writeln!(stdout, "Binary files {old} and {new} differ");
+        return 1;
+    }
+    if given.has('u') || given.has('U') {
+        let label = |name: &str, at: std::time::Duration| format!("{name}\t{}", crate::text::date_text("%F %T.%N %z", at.as_secs() as i64, at.subsec_nanos()));
+        crate::patch::unified(&label(old, a_at), &label(new, b_at), &a, &b, context, stdout);
+    } else {
+        crate::patch::normal(&a, &b, stdout);
+    }
     1
 }
 
-fn cmd_hashsum(is_sha256: bool, args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let files: Vec<String> = args.iter().filter(|a| !a.starts_with('-')).cloned().collect();
-    if files.is_empty() {
-        let hex = if is_sha256 { sdk::sha256_hex(stdin) } else { sdk::sha1_hex(stdin) };
-        let _ = writeln!(stdout, "{hex}  -");
-        return 0;
-    }
+fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(mut given) = Given::read(cmd, args, "cbtqS", "", stderr) else { return 1 };
+    let hash = |data: &[u8]| if cmd == "sha256sum" { sdk::sha256_hex(data) } else { sdk::sha1_hex(data) };
+    let read = |name: &str| if name == "-" { Ok(stdin.to_vec()) } else { fs::read(resolve_path(cwd, name)) };
+    if given.names.is_empty() { given.names.push("-".into()); }
     let mut rc = 0;
-    for f in files {
-        let abs = resolve_path(cwd, &f);
-        match fs::read(&abs) {
-            Ok(bytes) => {
-                let hex = if is_sha256 { sdk::sha256_hex(&bytes) } else { sdk::sha1_hex(&bytes) };
-                let _ = writeln!(stdout, "{hex}  {f}");
+    if !given.has('c') {
+        for f in &given.names {
+            match read(f) {
+                Ok(bytes) => { let _ = writeln!(stdout, "{} {}{f}", hash(&bytes), if given.has('b') { '*' } else { ' ' }); }
+                Err(e) => {
+                    let _ = writeln!(stderr, "{cmd}: {f}: {}", reason(&e));
+                    rc = 1;
+                }
             }
+        }
+        return rc;
+    }
+    let digits = if cmd == "sha256sum" { 64 } else { 40 };
+    for list in &given.names {
+        let text = match read(list) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(e) => {
-                let _ = writeln!(stderr, "hashsum: {f}: {e}");
+                let _ = writeln!(stderr, "{cmd}: {list}: {}", reason(&e));
                 rc = 1;
+                continue;
             }
+        };
+        let (mut read_any, mut malformed, mut unread, mut wrong) = (false, 0, 0, 0);
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let entry = line.split_once(' ').filter(|(sum, _)| sum.len() == digits && sum.bytes().all(|b| b.is_ascii_hexdigit()));
+            let Some((sum, name)) = entry.and_then(|(sum, name)| Some((sum, name.strip_prefix([' ', '*'])?))) else {
+                malformed += 1;
+                continue;
+            };
+            read_any = true;
+            let result = match read(name) {
+                Ok(bytes) if hash(&bytes).eq_ignore_ascii_case(sum) => "OK",
+                Ok(_) => {
+                    wrong += 1;
+                    "FAILED"
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "{cmd}: {name}: {}", reason(&e));
+                    unread += 1;
+                    "FAILED open or read"
+                }
+            };
+            if !given.has('S') && !(given.has('q') && result == "OK") { let _ = writeln!(stdout, "{name}: {result}"); }
+        }
+        if !read_any {
+            let _ = writeln!(stderr, "{cmd}: {list}: no properly formatted checksum lines found");
+            rc = 1;
+            continue;
+        }
+        if wrong + unread > 0 { rc = 1; }
+        if given.has('S') { continue; }
+        for (n, one, many) in [(malformed, "line is improperly formatted", "lines are improperly formatted"),
+            (unread, "listed file could not be read", "listed files could not be read"), (wrong, "computed checksum did NOT match", "computed checksums did NOT match")] {
+            if n > 0 { let _ = writeln!(stderr, "{cmd}: WARNING: {n} {}", if n == 1 { one } else { many }); }
         }
     }
     rc
 }
 
 fn cmd_base64(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut decode = false;
-    let mut files = Vec::new();
-    for a in args {
-        if a == "-d" || a == "--decode" {
-            decode = true;
-        } else if !a.starts_with('-') {
-            files.push(a.clone());
-        }
-    }
-    let data = match read_inputs(&files, cwd, stdin, stderr, "base64") {
+    let Some(given) = Given::read("base64", args, "di", "w", stderr) else { return 1 };
+    let Some(width) = given.value('w').map_or(Some(76), |n| n.parse::<usize>().ok()) else {
+        let _ = writeln!(stderr, "base64: invalid wrap size");
+        return 1;
+    };
+    let data = match read_inputs(&given.names, cwd, stdin, stderr, "base64") {
         Ok(b) => b,
         Err(rc) => return rc,
     };
-    if decode {
-        match sdk::b64_decode(&String::from_utf8_lossy(&data)) {
-            Ok(raw) => {
-                stdout.extend_from_slice(&raw);
-                0
-            }
-            Err(e) => {
-                let _ = writeln!(stderr, "base64: {e}");
-                1
+    if !given.has('d') {
+        let text = sdk::b64_encode(&data);
+        if width == 0 {
+            stdout.extend(text.bytes());
+        } else {
+            for line in text.as_bytes().chunks(width) {
+                stdout.extend_from_slice(line);
+                stdout.push(b'\n');
             }
         }
-    } else {
-        let _ = writeln!(stdout, "{}", sdk::b64_encode(&data));
-        0
+        return 0;
+    }
+    let mut text = String::from_utf8_lossy(&data).into_owned();
+    if given.has('i') { text.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')); }
+    match sdk::b64_decode(&text) {
+        Ok(raw) => {
+            stdout.extend_from_slice(&raw);
+            0
+        }
+        Err(_) => {
+            let _ = writeln!(stderr, "base64: invalid input");
+            1
+        }
     }
 }
 
 fn cmd_basename(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(path) = args.first() else {
-        let _ = writeln!(stderr, "basename: missing operand");
-        return 1;
-    };
-    let trimmed = path.trim_end_matches('/');
-    let mut base = trimmed.rsplit('/').next().unwrap_or(trimmed);
-    if let Some(suf) = args.get(1) {
-        if let Some(stripped) = base.strip_suffix(suf.as_str()) {
-            base = stripped;
+    let Some(given) = Given::read("basename", args, "a", "s", stderr) else { return 1 };
+    let (names, suffix) = match (given.names.as_slice(), given.value('s')) {
+        ([], _) => {
+            let _ = writeln!(stderr, "basename: missing operand");
+            return 1;
         }
+        (names, Some(suffix)) => (names, suffix),
+        (names, None) if given.has('a') => (names, ""),
+        ([_], None) => (&given.names[..], ""),
+        ([_, suffix], None) => (&given.names[..1], suffix.as_str()),
+        ([_, _, extra, ..], None) => {
+            let _ = writeln!(stderr, "basename: extra operand '{extra}'");
+            return 1;
+        }
+    };
+    for path in names {
+        let trimmed = path.trim_end_matches('/');
+        let base = if trimmed.is_empty() && !path.is_empty() { "/" } else { trimmed.rsplit('/').next().unwrap_or(trimmed) };
+        let _ = writeln!(stdout, "{}", base.strip_suffix(suffix).filter(|rest| !rest.is_empty()).unwrap_or(base));
     }
-    let _ = writeln!(stdout, "{base}");
     0
 }
 
 fn cmd_dirname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(path) = args.first() else {
+    let Some(given) = Given::read("dirname", args, "", "", stderr) else { return 1 };
+    if given.names.is_empty() {
         let _ = writeln!(stderr, "dirname: missing operand");
         return 1;
-    };
-    let trimmed = path.trim_end_matches('/');
-    let dir = match trimmed.rfind('/') {
-        Some(0) => "/",
-        Some(i) => &trimmed[..i],
-        None => ".",
-    };
-    let _ = writeln!(stdout, "{dir}");
-    0
-}
-
-fn cmd_seq(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (start, step, end): (i64, i64, i64) = match args.len() {
-        1 => (1, 1, args[0].parse().unwrap_or(0)),
-        2 => (args[0].parse().unwrap_or(1), 1, args[1].parse().unwrap_or(0)),
-        3 => (
-            args[0].parse().unwrap_or(1),
-            args[1].parse().unwrap_or(1),
-            args[2].parse().unwrap_or(0),
-        ),
-        _ => {
-            let _ = writeln!(stderr, "seq: usage: seq [first [incr]] last");
-            return 1;
-        }
-    };
-    if step == 0 {
-        return 1;
     }
-    let mut cur = start;
-    let mut count = 0;
-    while (step > 0 && cur <= end) || (step < 0 && cur >= end) {
-        let _ = writeln!(stdout, "{cur}");
-        cur += step;
-        count += 1;
-        if count > 100_000 {
-            break;
-        }
+    for path in &given.names {
+        let trimmed = path.trim_end_matches('/');
+        let dir = match trimmed.rfind('/') {
+            _ if trimmed.is_empty() && !path.is_empty() => "/",
+            Some(at) => Some(trimmed[..at].trim_end_matches('/')).filter(|dir| !dir.is_empty()).unwrap_or("/"),
+            None => ".",
+        };
+        let _ = writeln!(stdout, "{dir}");
     }
     0
 }
 
 fn cmd_rev(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let data = match read_inputs(args, cwd, stdin, stderr, "rev") {
+    let Some(given) = Given::read("rev", args, "", "", stderr) else { return 1 };
+    let data = match read_inputs(&given.names, cwd, stdin, stderr, "rev") {
         Ok(b) => b,
         Err(rc) => return rc,
     };
@@ -1760,136 +1139,6 @@ fn cmd_rev(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
         let rev: String = line.chars().rev().collect();
         let _ = writeln!(stdout, "{rev}");
     }
-    0
-}
-
-fn cmd_sed(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut expr = None;
-    let mut files = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "-e" && i + 1 < args.len() {
-            expr = Some(args[i + 1].clone());
-            i += 2;
-        } else if expr.is_none() && !args[i].starts_with('-') {
-            expr = Some(args[i].clone());
-            i += 1;
-        } else {
-            files.push(args[i].clone());
-            i += 1;
-        }
-    }
-    let Some(script) = expr else {
-        let _ = writeln!(stderr, "sed: missing expression");
-        return 1;
-    };
-    let data = match read_inputs(&files, cwd, stdin, stderr, "sed") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    let text = String::from_utf8_lossy(&data);
-    if let Some(rest) = script.strip_prefix('s') {
-        let Some(delim) = rest.chars().next() else { return 1 };
-        let parts: Vec<&str> = rest[delim.len_utf8()..].split(delim).collect();
-        if parts.len() >= 2 {
-            let from = parts[0];
-            let to = parts[1];
-            let flags = parts.get(2).copied().unwrap_or("");
-            let global = flags.contains('g');
-            let icase = flags.contains('i');
-            let re = RegexBuilder::new(from).case_insensitive(icase).build().ok();
-            for line in text.lines() {
-                let replaced = if let Some(ref r) = re {
-                    if global {
-                        r.replace_all(line, to).into_owned()
-                    } else {
-                        r.replace(line, to).into_owned()
-                    }
-                } else if global {
-                    line.replace(from, to)
-                } else {
-                    line.replacen(from, to, 1)
-                };
-                let _ = writeln!(stdout, "{replaced}");
-            }
-            return 0;
-        }
-    }
-    stdout.extend_from_slice(&data);
-    0
-}
-
-fn cmd_jq(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut raw = false;
-    let mut filter = ".".to_string();
-    let mut files = Vec::new();
-    let mut got_filter = false;
-    for a in args {
-        if a == "-r" || a == "--raw-output" {
-            raw = true;
-        } else if !got_filter && !a.starts_with('-') {
-            filter = a.clone();
-            got_filter = true;
-        } else if !a.starts_with('-') {
-            files.push(a.clone());
-        }
-    }
-    let data = match read_inputs(&files, cwd, stdin, stderr, "jq") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    let val: Value = match serde_json::from_slice(&data) {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = writeln!(stderr, "jq: parse error: {e}");
-            return 4;
-        }
-    };
-    // Simple dot-path / chained index selector (e.g. `.`, `.foo.bar`, `.rows[0][1]`, `.items[0].name`)
-    let mut cur = &val;
-    let trimmed = filter.trim();
-    if trimmed != "." {
-        for part in trimmed.trim_start_matches('.').split('.') {
-            if part.is_empty() { continue; }
-            let mut rem = part;
-            if let Some(bracket) = rem.find('[') {
-                let key = &rem[..bracket];
-                if !key.is_empty() {
-                    cur = cur.get(key).unwrap_or(&Value::Null);
-                }
-                rem = &rem[bracket..];
-                while let Some(rest) = rem.strip_prefix('[') {
-                    if let Some(end) = rest.find(']') {
-                        let idx_str = &rest[..end];
-                        if let Ok(idx) = idx_str.parse::<usize>() {
-                            cur = cur.get(idx).unwrap_or(&Value::Null);
-                        }
-                        rem = &rest[end + 1..];
-                    } else {
-                        break;
-                    }
-                }
-            } else {
-                cur = cur.get(part).unwrap_or(&Value::Null);
-            }
-        }
-    }
-    if raw {
-        if let Some(s) = cur.as_str() {
-            let _ = writeln!(stdout, "{s}");
-            return 0;
-        }
-    }
-    let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(cur).unwrap_or_default());
-    0
-}
-
-fn cmd_date(stdout: &mut Vec<u8>) -> i32 {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let _ = writeln!(stdout, "{secs}");
     0
 }
 
@@ -1912,7 +1161,8 @@ fn list_users(identity: &ProcessIdentity) -> Vec<(String, i32)> {
 }
 
 fn cmd_id(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let account = if let Some(operand) = args.iter().find(|arg| !arg.starts_with('-')) {
+    let Some(given) = Given::read("id", args, "ugGn", "", stderr) else { return 1 };
+    let account = if let Some(operand) = given.names.first() {
         if matches!(operand.as_str(), "root" | "0") {
             Some(("root".into(), 0))
         } else {
@@ -1927,15 +1177,17 @@ fn cmd_id(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, std
         return 1;
     };
     let (gid, group) = if uid == 0 { (0, "root") } else { (1000, "users") };
-    if args.iter().any(|a| a == "-u") {
-        let _ = writeln!(stdout, "{uid}");
-    } else if args.iter().any(|a| a == "-un") {
-        let _ = writeln!(stdout, "{user}");
-    } else if args.iter().any(|a| a == "-g") {
-        let _ = writeln!(stdout, "{gid}");
-    } else {
-        let _ = writeln!(stdout, "uid={uid}({user}) gid={gid}({group}) groups={gid}({group})");
-    }
+    let _ = match (given.has('u'), given.has('g') || given.has('G'), given.has('n')) {
+        (true, _, false) => writeln!(stdout, "{uid}"),
+        (true, _, true) => writeln!(stdout, "{user}"),
+        (_, true, false) => writeln!(stdout, "{gid}"),
+        (_, true, true) => writeln!(stdout, "{group}"),
+        (_, _, true) => {
+            let _ = writeln!(stderr, "id: -n needs -u, -g or -G");
+            return 1;
+        }
+        _ => writeln!(stdout, "uid={uid}({user}) gid={gid}({group}) groups={gid}({group})"),
+    };
     0
 }
 
@@ -1947,160 +1199,263 @@ fn cmd_who(identity: &ProcessIdentity, stdout: &mut Vec<u8>) -> i32 {
 }
 
 fn cmd_mktemp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let is_dir = args.iter().any(|a| a == "-d");
-    let template = args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
-    let base_dir = if let Some(t) = template {
-        if t.contains('/') {
-            let abs = resolve_path(cwd, t);
-            abs.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_else(|| "/tmp".to_string())
-        } else {
-            "/tmp".to_string()
-        }
-    } else {
-        "/tmp".to_string()
+    let Some(given) = Given::read("mktemp", args, "dqut", "p", stderr) else { return 1 };
+    let template = given.names.first().map_or("tmp.XXXXXXXXXX", String::as_str);
+    let stem = template.trim_end_matches('X');
+    if template.len() - stem.len() < 3 {
+        let _ = writeln!(stderr, "mktemp: {}", unsupported(format!("too few X's in template '{template}'")));
+        return 1;
+    }
+    // A template is a path from here, but without one or with -p or -t it is a name in that directory
+    let dir = match given.value('p') {
+        Some(dir) => resolve_path(cwd, dir),
+        None if given.names.is_empty() || given.has('t') => "/tmp".into(),
+        None => cwd.to_string(),
     };
-    let prefix = template
-        .and_then(|t| t.rsplit('/').next())
-        .map(|s| s.trim_end_matches('X'))
-        .filter(|s| !s.is_empty())
-        .unwrap_or("tmp.");
+    let relative = given.value('p').is_none() && !given.names.is_empty() && !given.has('t') && !stem.starts_with('/');
     for n in 1..=9999u32 {
-        let path = format!("{base_dir}/{prefix}{n:04}");
-        if Path::new(&path).exists() {
-            continue;
-        }
-        let res = if is_dir {
-            fs::create_dir_all(&path)
-        } else {
-            fs::write(&path, b"")
-        };
-        match res {
+        let path = resolve_path(&dir, &format!("{stem}{n:04}"));
+        if Path::new(&path).exists() { continue; }
+        let made = if given.has('u') { Ok(()) } else if given.has('d') { fs::create_dir(&path) } else { fs::write(&path, b"") };
+        return match made {
             Ok(()) => {
-                let _ = writeln!(stdout, "{path}");
-                return 0;
+                let _ = if relative { writeln!(stdout, "{stem}{n:04}") } else { writeln!(stdout, "{path}") };
+                0
             }
             Err(e) => {
-                let _ = writeln!(stderr, "mktemp: {path}: {e}");
-                return 1;
+                if !given.has('q') { let _ = writeln!(stderr, "mktemp: {path}: {}", reason(&e)); }
+                1
             }
-        }
+        };
     }
     let _ = writeln!(stderr, "mktemp: could not create temp entry");
     1
 }
 
 fn cmd_readlink(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let canon = args.iter().any(|a| a == "-f");
-    let targets: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-    if targets.is_empty() {
+    let Some(given) = Given::read("readlink", args, "femn", "", stderr) else { return 1 };
+    if given.names.is_empty() {
         let _ = writeln!(stderr, "readlink: missing operand");
         return 1;
     }
     let mut rc = 0;
-    for t in targets {
+    let end = if given.has('n') && given.names.len() == 1 { "" } else { "\n" };
+    for t in &given.names {
         let abs = resolve_path(cwd, t);
-        if canon {
-            let _ = writeln!(stdout, "{abs}");
-        } else if let Ok(dest) = fs::read_link(&abs) {
-            let _ = writeln!(stdout, "{}", dest.display());
+        let shown = if given.has('m') || (given.has('f') && above_exists(&abs)) || (given.has('e') && Path::new(&abs).exists()) {
+            Some(abs)
+        } else if given.has('f') || given.has('e') {
+            None
         } else {
+            fs::read_link(&abs).ok().map(|to| to.display().to_string())
+        };
+        match shown {
+            Some(path) => { let _ = write!(stdout, "{path}{end}"); }
+            None => rc = 1,
+        }
+    }
+    rc
+}
+
+/// Whether the directory that `path` is in exists.
+fn above_exists(path: &str) -> bool {
+    Path::new(path).parent().is_none_or(Path::exists)
+}
+
+fn cmd_realpath(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("realpath", args, "ems", "", stderr) else { return 1 };
+    if given.names.is_empty() {
+        let _ = writeln!(stderr, "realpath: missing operand");
+        return 1;
+    }
+    let mut rc = 0;
+    for name in &given.names {
+        let path = resolve_path(cwd, name);
+        if given.has('m') || Path::new(&path).exists() || (!given.has('e') && above_exists(&path)) {
+            let _ = writeln!(stdout, "{path}");
+        } else {
+            let _ = writeln!(stderr, "realpath: {name}: No such file or directory");
             rc = 1;
         }
     }
     rc
 }
 
-fn cmd_chmod(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let mut force = false;
-    let mut mode_seen = false;
-    let mut paths = Vec::new();
-    for a in args {
-        if !mode_seen && a.starts_with('-') && a.len() > 1 && !a.chars().skip(1).all(|c| matches!(c, 'r' | 'w' | 'x' | 'X' | 's' | 't' | 'u' | 'g' | 'o' | 'a')) {
-            if a == "-f" || a == "--silent" || a == "--quiet" {
-                force = true;
-            }
-            continue;
-        }
-        if !mode_seen {
-            mode_seen = true;
-            continue;
-        }
-        paths.push(a);
+/// `chmod`'s new mode for a file that has `old`; None when `spec` is no mode.
+fn new_mode(spec: &str, old: u32, is_dir: bool) -> Option<u32> {
+    if spec.starts_with(|c: char| c.is_ascii_digit()) {
+        return u32::from_str_radix(spec, 8).ok().filter(|mode| *mode <= 0o7777);
     }
-    if !mode_seen || paths.is_empty() {
+    /// What `+w` alone leaves out.
+    const UMASK: u32 = 0o022;
+    let mut mode = old;
+    for clause in spec.split(',') {
+        let who_len = clause.bytes().take_while(|b| b"ugoa".contains(b)).count();
+        let (who, mut rest) = clause.split_at(who_len);
+        let mut mask = 0;
+        for c in who.chars() {
+            mask |= match c { 'u' => 0o4700, 'g' => 0o2070, 'o' => 0o1007, _ => 0o7777 };
+        }
+        if who.is_empty() { mask = 0o7777 & !UMASK; }
+        if rest.is_empty() { return None; }
+        while let Some(op) = rest.chars().next() {
+            if !matches!(op, '+' | '-' | '=') { return None; }
+            rest = &rest[1..];
+            let len = rest.bytes().take_while(|b| !b"+-=".contains(b)).count();
+            let mut bits = 0;
+            for c in rest[..len].chars() {
+                bits |= match c {
+                    'r' => 0o444,
+                    'w' => 0o222,
+                    'x' => 0o111,
+                    'X' if is_dir || mode & 0o111 != 0 => 0o111,
+                    'X' => 0,
+                    's' => 0o6000,
+                    't' => 0o1000,
+                    'u' => (mode >> 6 & 7) * 0o111,
+                    'g' => (mode >> 3 & 7) * 0o111,
+                    'o' => (mode & 7) * 0o111,
+                    _ => return None,
+                };
+            }
+            rest = &rest[len..];
+            bits &= mask;
+            mode = match op {
+                '+' => mode | bits,
+                '-' => mode & !bits,
+                _ => mode & !(if who.is_empty() { 0o777 } else { mask & 0o777 }) | bits,
+            };
+        }
+    }
+    Some(mode)
+}
+
+fn cmd_chmod(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+    let (mut recursive, mut quiet) = (false, false);
+    let mut spec: Option<&str> = None;
+    let mut names: Vec<String> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "-R" | "--recursive" => recursive = true,
+            "-f" | "--silent" | "--quiet" => quiet = true,
+            "--" => {}
+            "-v" | "-c" => {
+                let _ = writeln!(stderr, "chmod: {}", unsupported(format!("unsupported option {arg}")));
+                return 1;
+            }
+            _ if arg.starts_with("--") => {
+                let _ = writeln!(stderr, "chmod: {}", unsupported(format!("unsupported option {arg}")));
+                return 1;
+            }
+            _ if spec.is_none() => spec = Some(arg),
+            _ => names.push(arg.clone()),
+        }
+    }
+    let Some(spec) = spec.filter(|_| !names.is_empty()) else {
         let _ = writeln!(stderr, "chmod: missing operand");
+        return 1;
+    };
+    if new_mode(spec, 0, false).is_none() {
+        let _ = writeln!(stderr, "chmod: invalid mode: '{spec}'");
         return 1;
     }
     let mut rc = 0;
-    for p in paths {
-        let full = resolve_path(cwd, p);
-        if !Path::new(&full).exists() {
-            if !force {
-                let _ = writeln!(stderr, "chmod: cannot access '{p}': No such file or directory");
+    let mut files: Vec<(String, String)> = Vec::new();
+    for name in names {
+        let path = resolve_path(cwd, &name);
+        if !Path::new(&path).exists() {
+            if !quiet { let _ = writeln!(stderr, "chmod: cannot access '{name}': No such file or directory"); }
+            rc = 1;
+            continue;
+        }
+        if recursive { below(&name, &path, &mut files); }
+        files.push((name, path));
+    }
+    // Octal says all of it; only the letters need the mode that was
+    let old = if spec.starts_with(|c: char| c.is_ascii_digit()) { Ok(vec![Some(0); files.len()]) } else {
+        access::modes(&files.iter().map(|(_, path)| path.clone()).collect::<Vec<_>>())
+    };
+    let old = match old {
+        Ok(old) => old,
+        Err(e) => {
+            let _ = writeln!(stderr, "chmod: cannot read the modes: {e}");
+            return 1;
+        }
+    };
+    let mut all_kept = true;
+    for ((name, path), old) in files.iter().zip(old) {
+        let mode = new_mode(spec, old.unwrap_or(0), Path::new(path).is_dir()).unwrap_or(0);
+        match access::set_mode(path, mode) {
+            Ok(kept) => all_kept &= kept,
+            Err(e) => {
+                if !quiet { let _ = writeln!(stderr, "chmod: changing permissions of '{name}': {e}"); }
                 rc = 1;
             }
+        }
+    }
+    if !all_kept && !quiet {
+        let _ = writeln!(stderr, "chmod: the new permissions last until this terminal program ends; run chmod as a command of its own to keep them");
+    }
+    rc
+}
+
+/// Everything in the directory `path`, shown as in `name`; not what links lead to.
+fn below(name: &str, path: &str, out: &mut Vec<(String, String)>) {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) { return; }
+    let Ok(entries) = fs::read_dir(path) else { return };
+    let mut children: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    children.sort();
+    for child in children {
+        let (name, path) = (format!("{}/{child}", name.trim_end_matches('/')), format!("{}/{child}", path.trim_end_matches('/')));
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink()) { continue; }
+        below(&name, &path, out);
+        out.push((name, path));
+    }
+}
+
+/// A link becomes a copy: the runtime keeps no links that a program makes.
+fn cmd_ln(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("ln", args, "sfnvT", "t", stderr) else { return 1 };
+    let Some(pairs) = destinations("ln", &given, cwd, stderr) else { return 1 };
+    let mut rc = 0;
+    for (from, to) in pairs {
+        let dst = resolve_path(cwd, &to);
+        // What a symbolic link names is found from where the link is
+        let src = if given.has('s') { resolve_path(dst.rsplit_once('/').map_or("/", |(dir, _)| if dir.is_empty() { "/" } else { dir }), &from) } else { resolve_path(cwd, &from) };
+        let mut fail = |message: String| {
+            let _ = writeln!(stderr, "ln: {message}");
+            rc = 1;
+        };
+        match fs::metadata(&src) {
+            Err(_) => {
+                fail(if given.has('s') { format!("target '{from}' does not exist, and links to nothing cannot be made here") } else { format!("failed to access '{from}': No such file or directory") });
+                continue;
+            }
+            Ok(meta) if meta.is_dir() => {
+                fail(if given.has('s') { format!("'{from}' is a directory, and links to directories cannot be made here") } else { format!("{from}: hard link not allowed for directory") });
+                continue;
+            }
+            Ok(_) => {}
+        }
+        if src != dst && Path::new(&dst).exists() {
+            if !given.has('f') {
+                fail(format!("failed to create {} '{to}': File exists", if given.has('s') { "symbolic link" } else { "hard link" }));
+                continue;
+            }
+            let _ = fs::remove_file(&dst);
+        }
+        if let Err(e) = copy_file(&src, &dst) {
+            fail(format!("failed to create '{to}': {}", reason(&e)));
+        } else if given.has('v') {
+            let _ = writeln!(stdout, "'{to}' {} '{from}'", if given.has('s') { "->" } else { "=>" });
         }
     }
     rc
 }
 
-fn cmd_ln(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let mut force = false;
-    let mut symbolic = false;
-    let mut pos = Vec::new();
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 && pos.is_empty() {
-            for ch in a.chars().skip(1) {
-                match ch {
-                    'f' => force = true,
-                    's' => symbolic = true,
-                    'n' | 'v' => {}
-                    _ => {}
-                }
-            }
-        } else {
-            pos.push(a);
-        }
-    }
-    if pos.len() < 2 {
-        let _ = writeln!(stderr, "ln: missing file operand");
-        return 1;
-    }
-    let src = resolve_path(cwd, pos[0]);
-    let dst_raw = resolve_path(cwd, pos[1]);
-    let dst = if Path::new(&dst_raw).is_dir() {
-        let base = Path::new(&src).file_name().and_then(|s| s.to_str()).unwrap_or("link");
-        format!("{}/{}", dst_raw.trim_end_matches('/'), base)
-    } else {
-        dst_raw
-    };
-    if Path::new(&dst).exists() {
-        if !force {
-            let _ = writeln!(stderr, "ln: failed to create link '{}': File exists", pos[1]);
-            return 1;
-        }
-        let _ = fs::remove_file(&dst);
-    }
-    if !Path::new(&src).exists() {
-        if symbolic {
-            // Dangling symbolic target in WASI VFS: record empty placeholder only if target missing fails cleanly.
-            let _ = writeln!(stderr, "ln: target '{}' does not exist", pos[0]);
-        } else {
-            let _ = writeln!(stderr, "ln: failed to access '{}': No such file or directory", pos[0]);
-        }
-        return 1;
-    }
-    match fs::read(&src).and_then(|bytes| fs::write(&dst, bytes)) {
-        Ok(()) => 0,
-        Err(e) => {
-            let _ = writeln!(stderr, "ln: {e}");
-            1
-        }
-    }
-}
-
 fn cmd_file(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let Some(given) = Given::read("file", args, "b", "", stderr) else { return 1 };
+    let paths = &given.names;
     if paths.is_empty() {
         let _ = writeln!(stderr, "Usage: file <path>...");
         return 1;
@@ -2154,7 +1509,7 @@ fn cmd_file(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u
         } else {
             "data"
         };
-        let _ = writeln!(stdout, "{p}: {desc}");
+        let _ = if given.has('b') { writeln!(stdout, "{desc}") } else { writeln!(stdout, "{p}: {desc}") };
     }
     rc
 }
@@ -2197,8 +1552,9 @@ fn cmd_dd(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
             "skip" => { let Some(n) = parse_dd_size(v) else { return 1; }; skip = n; }
             "seek" => { let Some(n) = parse_dd_size(v) else { return 1; }; seek = n; }
             "status" => status_none = v == "none" || v == "noxfer",
-            "conv" | "iflag" | "oflag" => {}
-            _ => { let _ = writeln!(stderr, "dd: unrecognized operand '{a}'"); return 1; }
+            "conv" if v.split(',').all(|c| matches!(c, "fsync" | "fdatasync")) => {}
+            "iflag" if v == "fullblock" => {}
+            _ => { let _ = writeln!(stderr, "dd: {}", unsupported(format!("unsupported operand {a}"))); return 1; }
         }
     }
     let want = count.and_then(|c| c.checked_mul(ibs));
@@ -2278,39 +1634,37 @@ fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
-fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
-    let builtins = [
-        "echo", "printf", "pwd", "true", "false", "cat", "ls", "ll", "la", "help", "mkdir", "rm", "rmdir", "touch",
-        "cp", "mv", "head", "tail", "wc", "grep", "rg", "awk", "xargs", "sort", "uniq", "tr",
-        "cut", "tee", "find", "stat", "uname", "whoami", "id", "groups", "who", "w", "mktemp",
-        "readlink", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
-        "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
-        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat", "which", "chronolog", "pkg", "sudo", "git",
-        "chmod", "ln", "file", "dd", "timeout",
-        "cd", "export", "unset", "set", "exit", "eval", "return", "local", "source", ".", "shift",
-        "read", "trap", "kill", ":",
-    ];
-    let py_tools = ["pip", "pip3", "pytest"];
-    let native_tools = ["npm", "npx", "curl", "wget", "make", "unzip", "zip"];
-    let dynamic_pkgs: BTreeMap<String, String> = env
+/// Where a command comes from: its path in `/pkg`, or `builtin:<name>`.
+pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
+    const BUILTINS: &str = "echo printf pwd true false cat ls ll la help mkdir rm rmdir touch cp mv head tail wc grep rg awk \
+        xargs sort uniq tr cut paste tac nl expr tee find stat uname whoami id groups who w mktemp readlink env test [ cmp comm realpath diff \
+        patch sha256sum sha1sum base64 sleep basename dirname seq rev sed jq date tar gzip gunzip zcat zstd unzstd zstdcat \
+        which chronolog pkg sudo git chmod ln file dd timeout sh bash dash ash cd export unset set exit eval return local source . \
+        shift read trap kill : break continue getopts command type let wait mapfile readarray shopt exec umask hash readonly \
+        declare typeset";
+    let packages: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
         .unwrap_or_default();
-    let has_py = dynamic_pkgs.contains_key("python3") || Path::new("/pkg/python3").exists();
-    let has_tools = dynamic_pkgs.contains_key("chronolog-tools") || Path::new("/pkg/chronolog-tools").exists();
+    let has = |package: &str| packages.contains_key(package) || Path::new(&format!("/pkg/{package}")).exists();
+    let package = name.strip_prefix("/pkg/").unwrap_or(name);
+    if has(package) {
+        Some(format!("/pkg/{package}"))
+    } else if ["npm", "npx", "curl", "wget", "make", "unzip", "zip"].contains(&package) && has("chronolog-tools") {
+        Some(format!("/pkg/chronolog-tools/{package}"))
+    } else if ["pip", "pip3", "pytest"].contains(&package) && has("python3") {
+        Some(format!("/pkg/python3/{package}"))
+    } else {
+        BUILTINS.split_whitespace().any(|b| b == name).then(|| format!("builtin:{name}"))
+    }
+}
+
+fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let mut rc = 0;
-    for a in args {
-        let pkg_name = a.strip_prefix("/pkg/").unwrap_or(a);
-        if dynamic_pkgs.contains_key(pkg_name) || Path::new(&format!("/pkg/{pkg_name}")).exists() {
-            let _ = writeln!(stdout, "/pkg/{pkg_name}");
-        } else if has_tools && native_tools.contains(&pkg_name) {
-            let _ = writeln!(stdout, "/pkg/chronolog-tools/{pkg_name}");
-        } else if has_py && py_tools.contains(&pkg_name) {
-            let _ = writeln!(stdout, "/pkg/python3/{pkg_name}");
-        } else if builtins.contains(&a.as_str()) {
-            let _ = writeln!(stdout, "builtin:{a}");
-        } else {
-            rc = 1;
+    for name in args.iter().filter(|a| *a != "-a") {
+        match locate(name, env) {
+            Some(at) => { let _ = writeln!(stdout, "{at}"); }
+            None => rc = 1,
         }
     }
     rc
