@@ -15,6 +15,7 @@ mod arith;
 mod builtins;
 mod cond;
 mod expand;
+mod fds;
 mod find;
 mod lookup;
 mod syntax;
@@ -92,6 +93,7 @@ pub struct Shell {
     assocs: Rc<BTreeMap<String, BTreeMap<String, String>>>,
     attributes: Rc<vars::Attributes>,
     allexport: bool,
+    descriptors: Rc<fds::Descriptors>,
     dynamic_packages: Rc<BTreeMap<String, String>>,
     dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
@@ -150,6 +152,7 @@ impl Shell {
             assocs: Rc::default(),
             attributes: Rc::default(),
             allexport: false,
+            descriptors: Rc::default(),
             dynamic_packages,
             dynamic_packages_raw,
             exit_requested: None,
@@ -188,6 +191,7 @@ impl Shell {
             assocs: Rc::default(),
             attributes: Rc::default(),
             allexport: false,
+            descriptors: Rc::clone(&self.descriptors),
             dynamic_packages: Rc::clone(&self.dynamic_packages),
             dynamic_packages_raw: self.dynamic_packages_raw.clone(),
             exit_requested: None,
@@ -592,6 +596,9 @@ impl Shell {
     ) -> i32 {
         let compound = syntax::compound_len(stage);
         let (block, tail) = stage.split_at(compound);
+        if tail.iter().any(fds::redirects_descriptors) {
+            return self.exec_with_descriptors(stage, compound, stdin, stdout, stderr);
+        }
         let mut process_files = syntax::ProcessFiles::default();
         let mut stage = Cow::Borrowed(tail);
         if tail.iter().any(|t| matches!(t, Token::Process(_))) {
@@ -1572,6 +1579,8 @@ fn redirecting_exec(tokens: &[Token], start: usize) -> Option<usize> {
         match token {
             Token::ErrToOut | Token::OutToErr | Token::Heredoc { .. } => {}
             Token::Word(_) | Token::Semi | Token::Pipe | Token::AndIf | Token::OrIf | Token::Background => return None,
+            // These are kept by `exec` itself
+            Token::OpenFd { .. } | Token::DupFd { .. } => return None,
             // The file's name
             _ => { words.next(); }
         }
@@ -1666,6 +1675,10 @@ pub enum Token {
     RedirBothAppend,
     ErrToOut,
     OutToErr,
+    /// `3> file`, `3>> file` and `3< file`
+    OpenFd { fd: u8, reads: bool, append: bool },
+    /// `>&3`, `2>&3`, `<&3`, and `3>&-`, which has no `from`
+    DupFd { fd: u8, from: Option<u8> },
     Heredoc { body: String, expand: bool },
     HereString,
 }
@@ -1736,6 +1749,11 @@ fn tokenize(input: &str) -> Vec<Token> {
                 tokens.push(Token::Pipe);
                 i += 1;
             }
+            continue;
+        }
+        if let Some((token, len)) = descriptor_redirection(&bytes[i..]) {
+            tokens.push(token);
+            i += len;
             continue;
         }
         if input[i..].starts_with("&>>") {
@@ -1868,6 +1886,28 @@ fn tokenize(input: &str) -> Vec<Token> {
         tokens.push(Token::Word(input[start..i].to_string()));
     }
     tokens
+}
+
+/// A redirection of a descriptor from 3 on that `bytes` begins with, and its length.
+fn descriptor_redirection(bytes: &[u8]) -> Option<(Token, usize)> {
+    let number = bytes.first().filter(|b| b.is_ascii_digit()).map(|b| b - b'0');
+    let at = usize::from(number.is_some());
+    let reads = match bytes.get(at)? {
+        b'<' => true,
+        b'>' => false,
+        _ => return None,
+    };
+    let fd = number.unwrap_or(u8::from(!reads));
+    if bytes.get(at + 1) == Some(&b'&') {
+        return match bytes.get(at + 2)? {
+            b'-' if fd > 2 => Some((Token::DupFd { fd, from: None }, at + 3)),
+            from @ b'3'..=b'9' => Some((Token::DupFd { fd, from: Some(from - b'0') }, at + 3)),
+            _ => None,
+        };
+    }
+    let append = !reads && bytes.get(at + 1) == Some(&b'>');
+    if fd < 3 || matches!(bytes.get(at + 1), Some(b'<' | b'(')) { return None; }
+    Some((Token::OpenFd { fd, reads, append }, at + 1 + usize::from(append)))
 }
 
 /// The `]]` that ends the test that begins at `i`.
