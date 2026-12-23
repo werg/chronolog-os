@@ -173,6 +173,7 @@ dependencies = [
  "ruzstd",
  "serde_json",
  "tar",
+ "wat",
 ]
 
 [[package]]
