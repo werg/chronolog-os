@@ -200,16 +200,12 @@ function joinCut(/** @type {string} */ end, /** @type {string} */ text) {
  * nothing was cut or the blob is not at hand. It keeps the last text it read.
  * @param {OutputApp} app
  * @param {{ domain?: string }} [options] as for `readStepOutput`
+ * @returns {<P extends Partial<import('./shapes.mjs').ProcRecord>>(proc: P | null | undefined, options?: { localOnly?: boolean }) => Promise<P | null | undefined>}
  */
 export function stepOutputReader(app, { domain } = {}) {
   /** @type {{ ref: string, text: string } | null} */
   let printed = null
-  /**
-   * @template {Partial<import('./shapes.mjs').ProcRecord>} P
-   * @param {P | null | undefined} proc @param {{ localOnly?: boolean }} [options]
-   * @returns {Promise<P | null | undefined>}
-   */
-  return async function whole(proc, { localOnly = false } = {}) {
+  return async (proc, { localOnly = false } = {}) => {
     const ref = proc?.stdoutDeltaRef
     if (!proc || typeof ref !== 'string') return proc
     if (printed?.ref !== ref) {
@@ -220,6 +216,6 @@ export function stepOutputReader(app, { domain } = {}) {
     const { stdoutDeltaRef: _ref, stdoutDeltaBytes: _bytes, ...rest } = proc
     const stdoutDelta = joinCut(proc.stdoutDelta ?? '', printed.text)
     // Of a stdout cut to less than this, this is more.
-    return /** @type {P} */ (/** @type {unknown} */ ({ ...rest, stdoutDelta, ...(proc.stdoutBytes !== undefined && (proc.stdout ?? '').length < stdoutDelta.length && { stdout: stdoutDelta }) }))
+    return /** @type {typeof proc} */ (/** @type {unknown} */ ({ ...rest, stdoutDelta, ...(proc.stdoutBytes !== undefined && (proc.stdout ?? '').length < stdoutDelta.length && { stdout: stdoutDelta }) }))
   }
 }
