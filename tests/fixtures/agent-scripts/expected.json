@@ -1,0 +1,94 @@
+{
+  "a-build-script-with-functions-colours-and-a-summary": {
+    "exitCode": 0,
+    "stdout": "[info] built 3 files into dist\nmain.js\nutil.js\nwith-space.js\nconst name = \"with space\"\n"
+  },
+  "a-log-report-from-while-read-and-case": {
+    "exitCode": 0,
+    "stdout": "10:00:03 failed: disk full\n10:00:05 failed: timeout\nerrors=2 warnings=1 other=2\n2\n2 errors in 5 lines\nINFO 2\nERROR 2\nWARN 1\n"
+  },
+  "a-cleanup-trap-and-a-temporary-directory": {
+    "exitCode": 1,
+    "stdout": "written\nnot found\ncleanup 1\n"
+  },
+  "option-parsing-with-a-while-loop-and-shift": {
+    "exitCode": 0,
+    "stdout": "verbose=1 out=x.txt names=3\n- a b\n- c\n- -d\nverbose=0 out=y names=0\nstatus 2\nUsage:\n"
+  },
+  "getopts-in-a-function": {
+    "exitCode": 0,
+    "stdout": "level=3 file=my file rest=one two\nlevel=0 file= rest=x\nbad option -z\nstatus 1\n-l needs a value\nstatus 1\n"
+  },
+  "renaming-files-with-parameter-expansion": {
+    "exitCode": 0,
+    "stdout": "IMG_001.JPG (JPG) -> img_001.jpg\nIMG_002.JPG (JPG) -> img_002.jpg\nholiday pic.jpeg (jpeg) -> holiday_pic.jpg\nholiday_pic.jpg\nimg_001.jpg\nimg_002.jpg\nnotes.txt\nlibfoo.so.1.2 /usr/local/lib /usr/local/lib/libfoo 28 local /usr/local/LIB/libfoo.so.1.2 /usr/local/LIB/LIBfoo.so.1.2\ndefault set\n"
+  },
+  "find-with-exec-and-xargs": {
+    "exitCode": 0,
+    "stdout": "proj/src/a.ts\nproj/src/deep/b c.ts\nproj/docs/readme.md:0\nproj/src/a.ts:1\nproj/src/deep/b c.ts:2\nproj/src/deep/b c.ts\nmd: readme.md\nproj/src/a.ts:1 => one\nproj/src/deep/b c.ts:2 => two\nproj/src/deep/b c.ts:3 => three\n0\n"
+  },
+  "here-documents-with-and-without-expansion": {
+    "exitCode": 0,
+    "stdout": "{\n  \"name\": \"World\",\n  \"major\": 1,\n  \"path\": \"$HOME\",\n  \"sum\": 5,\n  \"date\": \"today\"\n}\nargs: 2 first: x y\nexecutable\nindented World\n"
+  },
+  "retry-loops-until-and-arithmetic": {
+    "exitCode": 0,
+    "stdout": "attempt 1 of 5, wait 2s\nattempt 2 of 5, wait 4s\nattempt 3 of 5, wait 8s\ntotal=30 average=6 hex=ff round=4\n1 2 4 3 \n"
+  },
+  "arrays-and-joining": {
+    "exitCode": 0,
+    "stdout": "4 files, last e.md, first a.txt\n0:a.txt\n1:b c.txt\n2:d.md\n3:e.md\nd.md,e.md\n<x><y z><w>\nsecond line 2\n3 three one\n3 a.txt d.md e.md\n"
+  },
+  "strict-mode-and-expected-failures": {
+    "exitCode": 1,
+    "stdout": "failed as expected: 1\nfailed as expected: 7\nvalue=''\nrc=5\ncat failed\nfallback\npipefail works\nsubshell goes on\ngot one\n"
+  },
+  "editing-a-config-in-place": {
+    "exitCode": 0,
+    "stdout": "HOST=localhost\nPORT=8080\nDEBUG=false\nURL=http://x/y?z=1\nlocalhost:8080 http://x/y?z=1\nHOST   = localhost\nPORT   = 8080\nDEBUG=false\nURL=http://x/y?z=1\n"
+  },
+  "a-table-from-csv": {
+    "exitCode": 0,
+    "stdout": "Ann  | 31|Oslo\nBob  | 25|Rome\nCy   | 44|Oslo\nOslo 2\nRome 1\navg 33.3, oldest Cy\nBob Ann Cy\ncities: Oslo Rome\n"
+  },
+  "a-generated-script-its-status-and-its-output": {
+    "exitCode": 0,
+    "stdout": "before chmod: 126\npass ok1\npass ok2\nstatus 0\nstatus 3\npass ok1\nfail bad\nstderr: fail bad\nno longer executable\n"
+  },
+  "polling-background-jobs-and-wait": {
+    "exitCode": 0,
+    "stdout": "failed=2\nwork 0\nwork 1\nwork 2\nready after 1\nerr\nout\n"
+  },
+  "string-checks": {
+    "exitCode": 0,
+    "stdout": "1.2.3: major 1 pre none\nv10.0.1-rc.1: major 10 pre -rc.1\n1.2: no\nx: no\nhello, world | HELLO, WORLD | World | Hello\nmatch\nboth\n[padded text]\na+b+c+d\nk1 is v1\nk2 is v2\nnumbers and strings differ\n"
+  },
+  "word-splitting-as-a-list-variable": {
+    "exitCode": 0,
+    "stdout": "[alpha]\n[beta]\n[gamma]\nalpha\nbeta\n3\n1\n0\n1\n3\n/bin:/usr/bin::/sbin\n</bin>\n</usr/bin>\n<>\n</sbin>\n*.none\n2\nx y z\nz\n"
+  },
+  "diffing-checksums-and-exit-codes": {
+    "exitCode": 0,
+    "stdout": "differ (1)\nidentical\n-b\n+B\n+d\n880553fca8fc\nsame sum\ncommon: a c\n7\n1\n4\n1970-01-02 1\n"
+  },
+  "comparing-files": {
+    "exitCode": 0,
+    "stdout": "2c2\n< b\n---\n> B\n4a5\n> e\nstatus 1\n2c2\n< B\n---\n> b\n5d4\n< e\nFiles x and y differ\nFiles x and x are identical\n@@ -1,4 +1,5 @@\n a\n-b\n+B\n c\n d\n+e\n--- x\n+++ y\n@@ -1,4 +1,5 @@\n a\n-b\n+B\n c\n d\n+e\n0a1\n> 0\n3d3\n< 3\n5a6,7\n> five\n> six\n8,9c10,11\n< 8\n< 9\n---\n> NINE\n> TEN\n\\ No newline at end of file\n1d0\n< 0\n3a3\n> 3\n6,7d5\n< five\n< six\n10,11c8,9\n< NINE\n< TEN\n\\ No newline at end of file\n---\n> 8\n> 9\n0a1,9\n> 1\n> 2\n> 3\n> 4\n> 5\n> 6\n> 7\n> 8\n> 9\n1,9d0\n< 1\n< 2\n< 3\n< 4\n< 5\n< 6\n< 7\n< 8\n< 9\nf g differ: byte 3, line 1\n1\na\n\t\tb\n\tc\n\t\td\nb\nd\n"
+  },
+  "making-copying-moving-and-removing": {
+    "exitCode": 0,
+    "stdout": "mkdir: created directory 'a'\nmkdir: created directory 'a/b'\nmkdir: created directory 'a/b/c'\n1\n700 directory\nd\ne\n1\n2\n'a' -> 'c'\nrenamed 'c' -> 'k'\n'a' -> 'd/a'\n'b' -> 'd/b'\na\nb\n.h\nf\nt\n.h\nf\ns\nt\n1\n1\n1\n1\n0\nremoved 's/.h'\nremoved 's/f'\nremoved 's/t/g'\nremoved directory 's'\nremoved directory 's/t'\nremoved 'a'\nremoved directory 'em'\n1\n2\n1\na\nb\nnew\n"
+  },
+  "options-of-the-text-tools": {
+    "exitCode": 0,
+    "stdout": "a 10\nb 2\n  c 1\n  c 1\nb 2\na 10\ny a\nx  b\na:3\nb:1\nx\ny\n      2 x\n      1 y\nb,c\nd\na,c\na;c\na\n     1\ta\n     2\t\n     3\tb\n1,2,3\n==> f <==\nb\na\n==> standard input <==\na\nb\nheo\nab\n14 f\n 2  3 14 16 f\n 2  3 16 f\n 2  3 16 f\n 4  6 32 total\n     1\théllo wörld\n     2\tx\nhéllo wörld\nx\nhéllo wörld\nx\n1\ns/src/b.js\ns/src/c.min.js\ns/node_modules/a.js\ns/src/b.js\n1:foo\n1\nx a\nx b\nx c\na\nb\nx\nhéllo wörld\n5\n"
+  },
+  "archives-checksums-and-encodings": {
+    "exitCode": 0,
+    "stdout": "f.gz\ng\nhello\nf\ng\nf\nf.gz\ng\n2\nhello\nf.gz\ng\n2\nt/\nt/p\nt/r\n755 t/r\n644 t/p\nt/\nt/p\nt/r\np\nr\n5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  g\n3bb2abb69ebb27fbfe63c7639624c6ec5e331b841a5bc8c3ebc10b9285e90877  t/p\ng: OK\nt/p: OK\ng: FAILED\nt/p: OK\n1\ng: FAILED\n1\n9063a9f0e032b6239403b719cbbba56ac4e4e45f  -\nMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw\nMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNw==\nYWJj\nabc\n1\n"
+  },
+  "names-paths-and-listings": {
+    "exitCode": 0,
+    "stdout": "c\na\nb\ny\nw\n/\n.txt\n/a\n/\nd\n/\na\n./foo\nfile\n1\n/tmp/abc\no\nnone\n1\n1\n.\n..\n.h\nd\n.h\nd\n4\n-rw-r--r-- 1 3\nd/\nf*\nd\nd\n1.5K\n1\nx\n{\"z\":{\"b\":[1,2,{\"c\":\"x\"}]},\"d e\":true}\ntrue\nnull\n{\n  \"z\": {\n    \"b\": [\n      1,\n      2,\n      {\n        \"c\": \"x\"\n      }\n    ]\n  },\n  \"d e\": true\n}\n"
+  }
+}

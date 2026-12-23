@@ -99,6 +99,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'os:write_denied': denied('You cannot change files here.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
   UNAUTHORIZED_WRITE: denied('You cannot change that part of the page.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
   'os:undeclared_write': denied('This command tried to change something it did not ask for.', 'Run it in a private terminal.'),
+  'os:invalid_mode': denied('This command tried to set permissions that do not exist.', 'Nothing changed. Use chmod with a mode such as 755 or +x.'),
   'os:refused': denied('The OS refused this command.'),
   'os:sudo_exec_unsupported': denied('A terminal program cannot run as root.', 'Run it without sudo.'),
   'os:sudo_execute_outside_run': denied('Root access applies to one approved command only.', 'Ask for approval again with sudo.'),

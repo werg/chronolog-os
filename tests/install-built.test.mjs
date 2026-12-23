@@ -159,13 +159,13 @@ test('a command named c++ installs and runs, and the shell runs a program file b
     const ran = await sh(cmd)
     assert.deepEqual([ran.stdout, ran.stderr, ran.exitCode], ['hi', '', 3], cmd)
   }
-  // The nearest refusals: no such file (127), a file that is not Wasm and a directory (126).
+  // The nearest refusals: no such file (127), a file that is not executable and a directory (126).
   const missing = await sh('/mnt/bin/none; echo "status=$?"')
   assert.equal(missing.stdout, 'status=127\n')
   assert.match(missing.stderr, /\/mnt\/bin\/none: No such file or directory/u)
   const text = await sh('printf "#!/bin/sh\\n" > /mnt/bin/script && /mnt/bin/script; echo "status=$?"')
   assert.equal(text.stdout, 'status=126\n')
-  assert.match(text.stderr, /\/mnt\/bin\/script: cannot execute: not a Wasm program/u)
+  assert.match(text.stderr, /\/mnt\/bin\/script: Permission denied/u)
   const dir = await sh('cd /mnt && ./bin; echo "status=$?"')
   assert.equal(dir.stdout, 'status=126\n')
 })
