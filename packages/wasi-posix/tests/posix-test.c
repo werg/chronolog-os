@@ -428,6 +428,11 @@ int main(int argc, char **argv, char **envp) {
     struct flock lock = {.l_type = F_WRLCK};
     printf("lock: %d %s", fcntl(fd, F_SETLK, &lock), errno == ENOSYS ? "ENOSYS" : strerror(errno));
     printf(", holder=%s\n", fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type == F_UNLCK ? "none" : "?");
+    int ends[2];
+    pipe(ends);
+    printf("seek: stdin %s", lseek(0, 0, SEEK_CUR) < 0 && errno == ESPIPE ? "ESPIPE" : strerror(errno));
+    printf(", pipe %s", lseek(ends[0], 0, SEEK_END) < 0 && errno == ESPIPE ? "ESPIPE" : strerror(errno));
+    printf(", closed %s\n", lseek(77, 0, SEEK_CUR) < 0 && errno == EBADF ? "EBADF" : strerror(errno));
     char dir[] = "/tmp/dirXXXXXX";
     struct stat st;
     check(mkdtemp(dir) && !stat(dir, &st) && S_ISDIR(st.st_mode), "mkdtemp");
