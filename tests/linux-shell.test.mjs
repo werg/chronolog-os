@@ -127,4 +127,9 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.equal(await run('tar -xOf bundle.tar.zst a/first'), 'a\n')
   assert.equal(await run('tar cf - tree | tar -xOf - tree/a/first'), 'a\n')
   await run('tar -xf -', 'bad data', 1)
+
+  // A hard link is a copy, and says so
+  const linked = (await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd: 'ln tree/second twin && cat twin' })).result
+  assert.deepEqual([linked?.exitCode, linked?.stdout, linked?.stderr],
+    [0, 'b\n', "ln: warning: the file system has no hard links, so 'twin' is a copy of 'tree/second'\n"])
 })

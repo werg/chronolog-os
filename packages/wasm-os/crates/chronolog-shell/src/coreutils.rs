@@ -1446,8 +1446,14 @@ fn cmd_ln(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
         }
         if let Err(e) = copy_file(&src, &dst) {
             fail(format!("failed to create '{to}': {}", reason(&e)));
-        } else if given.has('v') {
-            let _ = writeln!(stdout, "'{to}' {} '{from}'", if given.has('s') { "->" } else { "=>" });
+        } else {
+            // Who asked for a second name of one file is told that there are two files now
+            if !given.has('s') {
+                let _ = writeln!(stderr, "ln: warning: the file system has no hard links, so '{to}' is a copy of '{from}'");
+            }
+            if given.has('v') {
+                let _ = writeln!(stdout, "'{to}' {} '{from}'", if given.has('s') { "->" } else { "=>" });
+            }
         }
     }
     rc
