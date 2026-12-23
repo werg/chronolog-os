@@ -116,10 +116,10 @@ export function checkToolBuilds(dir = imageRoot) {
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
   const out = join(dir, 'artifacts', index.dir)
   const present = existsSync(out) ? readdirSync(out).sort() : []
-  assert.deepEqual(present, Object.keys(index.programs).map(key => `${key}.wasm`).sort(),
+  assert.deepEqual(present, [...new Set(Object.values(index.programs).map(program => `${program.root}.wasm`))].sort(),
     'the tool builds in artifacts/ are not the ones tool-builds.json lists: run scripts/build-tool-builds.mjs (or fetch the image) before packing')
   for (const [key, program] of Object.entries(index.programs)) {
-    assert.equal(readFileSync(join(out, `${key}.wasm`)).byteLength, program.bytes, `tool build drift: ${key}`)
+    assert.equal(readFileSync(join(out, `${program.root}.wasm`)).byteLength, program.bytes, `tool build drift: ${key}`)
   }
 }
 

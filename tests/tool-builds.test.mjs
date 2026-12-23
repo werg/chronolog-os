@@ -63,11 +63,11 @@ test('packing builds each program once per lowering; preparing pins those builds
   assert.deepEqual(sources.map(s => s.name), ['clang/bin/cc.wasm', 'clang/bin/llvm.wasm'], 'no coding tools outside the preinstalled image')
   const index = await buildToolBuilds({ dir, sources, build })
   assert.deepEqual(calls, ['none', 'static', 'none', 'static'])
-  assert.deepEqual(readdirSync(join(dir, 'artifacts', 'tool-builds')).sort(), Object.keys(index.programs).map(k => `${k}.wasm`).sort(),
+  assert.deepEqual(readdirSync(join(dir, 'artifacts', 'tool-builds')).sort(), Object.values(index.programs).map(p => `${p.root}.wasm`).sort(),
     'the builds written are the ones indexed, and an earlier one is gone')
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'tool-builds.json'), 'utf8')), index)
   for (const [key, program] of Object.entries(index.programs)) {
-    const bytes = new Uint8Array(readFileSync(join(dir, 'artifacts', 'tool-builds', `${key}.wasm`)))
+    const bytes = new Uint8Array(readFileSync(join(dir, 'artifacts', 'tool-builds', `${program.root}.wasm`)))
     assert.equal(program.root, (await putBlobDag(newCas(), bytes, 'public')).hash, `${key}: its root is its bytes' blob root`)
     assert.equal(program.bytes, bytes.byteLength)
     assert.equal(key, wasiProcV3BuildKey(present(program.sourceHash), { maxMemoryBytes: CLANG_LIMITS.maxMemoryBytes, lowering: present(program.lowering) }))
@@ -93,18 +93,28 @@ test('packing builds each program once per lowering; preparing pins those builds
   for (const program of Object.values(index.programs)) assert.notEqual(await cas.get(program.root, 'public'), null)
 })
 
+test('a program whose lowerings give the same bytes is one file, which both keys pin', async () => {
+  const dir = image('same')
+  const index = await buildToolBuilds({ dir, sources: await imageToolBuildSources({ dir }), build: bytes => utf8(`built:${sha256(bytes)}`) })
+  const files = readdirSync(join(dir, 'artifacts', 'tool-builds'))
+  assert.deepEqual([Object.keys(index.programs).length, files.length], [4, 2], 'two programs, each for two lowerings')
+  checkToolBuilds(dir)
+  const roots = files.map(file => file.replace('.wasm', ''))
+  assert.deepEqual((await storeImageToolBuilds(newCas(), roots, { dir })).sort(), roots.sort(), 'a host finds each by its root')
+})
+
 test('nearest refusals: a build file that is not the indexed build, a missing or extra file, and an index for other bytes pins nothing', async () => {
   const dir = image('refused')
   const index = await buildToolBuilds({ dir, sources: await imageToolBuildSources({ dir }), build: stand().build })
   const [key, program] = Object.entries(index.programs)[0]
-  const file = join(dir, 'artifacts', 'tool-builds', `${key}.wasm`)
+  const file = join(dir, 'artifacts', 'tool-builds', `${program.root}.wasm`)
   const original = readFileSync(file)
   writeFileSync(file, utf8('tampered build'))
   await assert.rejects(storeImageToolBuilds(newCas(), [program.root], { dir }), { message: `TOOL_BUILD_MISMATCH:${key}` },
     'a build file that is not the indexed build is refused')
   assert.throws(() => checkToolBuilds(dir), /tool build drift/u)
   rmSync(file)
-  await assert.rejects(storeImageToolBuilds(newCas(), [program.root], { dir }), { message: `TOOL_BUILD_FILE_MISSING:tool-builds/${key}.wasm` })
+  await assert.rejects(storeImageToolBuilds(newCas(), [program.root], { dir }), { message: `TOOL_BUILD_FILE_MISSING:tool-builds/${program.root}.wasm` })
   assert.throws(() => checkToolBuilds(dir), /run scripts\/build-tool-builds\.mjs/u)
   writeFileSync(file, original)
   writeFileSync(join(dir, 'artifacts', 'tool-builds', 'extra.wasm'), utf8('x'))
