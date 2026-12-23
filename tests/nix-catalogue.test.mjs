@@ -11,7 +11,7 @@ import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { applyEnv as applyLock } from '../packages/wasm-os/src/converge.mjs'
 import { applyEnv, ENV_MANIFEST_FORMAT, lockEnv } from '../packages/wasm-os/src/env.mjs'
-import { buildNixCatalogue, catalogueEntry } from '../packages/wasm-os/src/nix/catalogue.mjs'
+import { buildNixCatalogue, catalogueEntry, ownArchive } from '../packages/wasm-os/src/nix/catalogue.mjs'
 import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
 import { resolveNixPackage } from '../packages/wasm-os/src/nix/resolve.mjs'
 import { lockNixCatalogue, putNixCatalogueMount, readNixCatalogueRoot, searchNixPackages } from '../packages/wasm-os/src/nix-catalogue.mjs'
@@ -34,7 +34,7 @@ async function smallCatalogue(cas, attrs = ['figlet', 'dos2unix', 'gawk']) {
   for (const attr of attrs) {
     const { narHash } = index.packages.find(p => p.attr === attr)
     const pkg = await packageOutput(cas, resolve(PREINSTALLED_DIR, 'artifacts', attr), { build: { drvPath: '', outPath: '', narHash } })
-    packages.push({ ...catalogueEntry(pkg, { description: `The ${attr} of the test`, homepage: null, license: ['MIT'] }), attr: 'test-' + attr })
+    packages.push({ ...catalogueEntry(pkg, { description: `The ${attr} of the test`, homepage: null, license: ['MIT'], program: attr, drvPath: `/nix/store/${'0'.repeat(32)}-${attr}.drv` }), attr: 'test-' + attr })
   }
   return buildNixCatalogue(cas, { packages, converter: { flake: 'github:werg/chronolog-os', rev: REV }, release: () => 'https://example.invalid' })
 }
@@ -115,6 +115,26 @@ test('a package is fetched alone, once, over a range or a whole reply, and refus
   server.closeAllConnections()
   server.close()
   await assert.rejects(provideNixPackages(store(), source, refs, { cacheDir: null }), /NIX_CATALOGUE_UNAVAILABLE:test-figlet/u)
+})
+
+test('a package with a release of its own is fetched from there, and refused when its bytes differ', async t => {
+  const built = store()
+  const { catalogue: { packages: [dos2unix, { objects: _, ...figlet }] } } = await smallCatalogue(built, ['figlet', 'dos2unix'])
+  const { pkg, archive } = await ownArchive(built, figlet, 'https://example.invalid/figlet')
+  const { catalogue, archive: rest } = await buildNixCatalogue(built, { packages: [dos2unix, pkg], converter: { flake: 'github:werg/chronolog-os', rev: REV }, release: () => 'https://example.invalid/rest' })
+  /** @type {Record<string, Uint8Array>} */
+  const served = { [catalogue.archive.url]: rest, [`https://example.invalid/figlet/${pkg.objects?.archive?.name}`]: archive }
+  /** @type {string[]} */
+  const asked = []
+  const fetchFn = /** @type {typeof fetch} */ (async url => { asked.push(String(url)); return new Response(Buffer.from(served[String(url)])) })
+  const source = { dir: null, catalogue }, options = { fetchFn, cacheDir: null }
+  await provideNixPackages(store(), source, figlet.commands.map(c => c.ref), options)
+  assert.deepEqual(asked.splice(0), Object.keys(served).slice(1))
+  const whole = store()
+  assert.equal((await storeNixCatalogue(whole, { source, ...options })).root, catalogue.root)
+  assert.deepEqual(new Set(asked), new Set(Object.keys(served)), 'a host stores both')
+  served[Object.keys(served)[1]] = archive.map(byte => byte ^ 1)
+  await assert.rejects(provideNixPackages(store(), source, figlet.commands.map(c => c.ref), options), /NIX_CATALOGUE_DIGEST_MISMATCH:test-figlet/u)
 })
 
 test('nixpkgs:<attr> in a manifest mounts every command of the package, and clashes are named', async t => {
@@ -209,6 +229,24 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   assert.match((await sh('pkg add test-figlet')).stdout, /already installed/u)
   assert.equal((await sh('pkg remove test-figlet')).exitCode, 0)
   assert.deepEqual((await bob.query('sudo', { query: 'recent', arguments: {} }))[0].argv.slice(0, 3), ['chronolog', 'pkg', 'remove'])
+})
+
+test('an approved run without the packages is refused by a host that lacks them, and needs nothing from one that has them', { timeout: 120_000 }, async t => {
+  const { source } = await catalogueFiles(t)
+  const shared = new MemoryBytesStore()
+  const { holdsWhole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source, cacheDir: null })
+  const figlet = parseCasRef(source.catalogue.packages[1].commands[1].ref)
+  for (const content of [undefined, { store: shared, holdsWhole }]) {
+    const [app] = await openRoom(t, ['ann'], content)
+    await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue: await putNixCatalogueMount(app.cas, source.catalogue) } })
+    await bindOsServices(app, { name: 'dev', mail: null })
+    await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
+    assert.equal((await runOnOs(app, { name: 'dev', cmd: 'pkg add test-figlet', writes: ['sudo'] })).result?.exitCode, 0)
+    const [{ id }] = await app.query('sudo', { query: 'recent', arguments: {} })
+    assert.deepEqual(await runApproved(app, { id }), content ? { outcome: 'accepted', code: null } : { outcome: 'rejected', code: 'CONTENT_UNAVAILABLE' })
+    assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages), content ? ['chkfont', 'figlet'] : [])
+    assert.equal(await app.cas.get(figlet, 'public'), null, 'this device never had them')
+  }
 })
 
 test('`pkg remove` asks the room to remove also what came only with a package', { timeout: 120_000 }, async t => {
