@@ -176,7 +176,7 @@ let
     # them, would be built and tested here.
     overlays = [ (final: prev: lib.optionalAttrs (prev.stdenv.hostPlatform.isLinux && prev.stdenv.targetPlatform.isWasm)
       { inherit (native) meson elfutils doxygen graphviz; }) ];
-    crossOverlays = [ (prune keep) (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix { bin = if hasFork then "/bin" else "/pkg"; });
+    crossOverlays = [ (prune keep) (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix { inherit hasFork; bin = if hasFork then "/bin" else "/pkg"; });
   };
 
   # Build-option choices (never source patches) for libraries many commands need. Each turns off a

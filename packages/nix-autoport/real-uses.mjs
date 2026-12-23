@@ -227,7 +227,7 @@ printf 'all: bad\n\t@echo not reached;\nbad: ; @echo $(patsubst %%.c,%%.o,a.c b.
   ],
   less: [
     { does: 'copies when its output is no terminal', stdout: 'page one\npage two\n', sh: sh`printf 'page one\npage two\n' > p; /bin/less p` },
-    { does: 'pages, searches and quits in the terminal', before: 'seq 200 > /mnt/p.txt', argv: ['less', 'p.txt'], keys: [' ', '/150\r', 'q'], shows: [/\b1 2 3\b[^]*\b23\b/u, /\b40\b/u, /\b150 151\b/u] },
+    { does: 'pages, searches and quits in the terminal', before: 'seq 200 > /mnt/p.txt', argv: ['less', 'p.txt'], keys: [' ', '/150\r', 'q'], shows: [/\b1\s+2\s+3\b[^]*\b23\b/u, /\b40\b/u, /\b150\s+151\b/u] },
   ],
   lhasa: [
     { does: 'lists, tests and extracts an archive', stdout: '17 100.0%\n17 100.0%\nrc=0\nfrom the archive\n',
@@ -330,7 +330,7 @@ echo '/*!re2c [ */' > b.re; /bin/re2c b.re 2>/dev/null; echo rc=$?` },
       sh: sh`printf 'tool(1)\n\n# NAME\n\ntool - does *it*\n\n# OPTIONS\n\n*-x*\n\tFast.\n' | SOURCE_DATE_EPOCH=0 /bin/scdoc; echo bad | /bin/scdoc > out 2>/dev/null; echo rc=$?` },
   ],
   sl: [
-    { does: 'drives a train across the terminal', argv: ['sl', '-l'], keys: [], exitCode: 1, shows: [/\|\|.*\|\|/u, /O=+O/u] },
+    { does: 'drives a train across the terminal', argv: ['sl', '-l'], keys: [], exitCode: 1, shows: [/\(O\) __ ___/u] },
   ],
   sqlite: [
     { does: 'keeps a database in a file, imports CSV and rolls back', stdout: '3|7.5|a,b,c\nok\n[{"n":"b","j":"{\\"v\\":\\"2.5\\"}"},\n{"n":"c","j":"{\\"v\\":4}"}]\nrc=1\n',

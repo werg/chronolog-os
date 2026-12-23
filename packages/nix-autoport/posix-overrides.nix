@@ -2,8 +2,8 @@
 # Build choices for the wasi-posix target (libchronolog-posix linked). Platform-wide choices come
 # first; the per-package entries are the ones no generic rule covers, each with its reason. They
 # came out of porting these packages by hand (Track G) and are the only per-package rules.
-# `bin`: where the runtime has its commands.
-{ bin }: final: prev: {
+# `bin`: where the runtime has its commands. `hasFork`: whether it has fork.
+{ bin, hasFork }: final: prev: {
   # diff3 has the shell run "diff", and the shell's own diff has fewer options than this package's.
   diffutils = prev.diffutils.overrideAttrs (o: { makeFlags = (o.makeFlags or [ ]) ++ [ "gdiff=${bin}/diff" ]; });
 
@@ -14,8 +14,16 @@
       "--without-cxx-binding" "--without-tests" "--without-ada" ];
   });
 
-  # gawk: extensions need dlopen.
-  gawk = prev.gawk.overrideAttrs (o: { configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-extensions" ]; });
+  # gawk: extensions need dlopen. Without fork its pipes and system() go through popen and system, as on
+  # VMS and MinGW; a two-way pipe (|&) then fails with ENOSYS.
+  gawk = prev.gawk.overrideAttrs (o: {
+    configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-extensions" ];
+  } // final.lib.optionalAttrs (!hasFork) {
+    postPatch = (o.postPatch or "") + ''
+      sed -i 's/^#if defined(VMS) || defined(__MINGW32__)$/#if defined(VMS) || defined(__MINGW32__) || defined(__wasi__)/' builtin.c io.c
+    '';
+    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DPIPES_SIMULATED" ]; };
+  });
 
   # lua: the POSIX platform (popen, WEXITSTATUS) instead of linux, which wants dlopen, or generic.
   lua5_1 = prev.lua5_1.overrideAttrs (o: { makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags; });
