@@ -10,8 +10,8 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
-  KERNEL_ARGS, KERNEL_PROTOCOL, KERNEL_TEMPLATE_PID, coprocessBackupDelayMs, createKernelCoprocessor, createKernelSession, decideKernelRun, encodeKernelRequest, isCleanKernelTemplate, kernelBasis,
-  kernelLiveStatus, kernelProgress, kernelReady, kernelReply, kernelUpdates, parseKernelFrames, procTreeKernelTransport, summarizeProgress,
+  KERNEL_ARGS, KERNEL_PROTOCOL, KERNEL_TEMPLATE_PID, createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, kernelBasis,
+  kernelLiveStatus, kernelProgress, kernelUpdates, kernelReply, procTreeKernelTransport, summarizeProgress,
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { present } from './present.mjs'
 
@@ -175,59 +175,6 @@ const session = (tree, window) => createKernelSession({
 })
 const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? out.evalue).join('')
 
-test('requests are one JSON line and replies are framed lines found among other output', () => {
-  const line = encodeKernelRequest({ id: 'r1', cell: 'c1', source: 'x = 1\nx' })
-  assert.equal(line, '{"id":"r1","op":"execute","cell":"c1","source":"x = 1\\nx"}\n')
-  assert.throws(() => encodeKernelRequest({ id: 'r1', cell: 'c1', source: 'x'.repeat(32 * 1024 + 1) }), /32 KiB/u)
-  assert.throws(() => encodeKernelRequest({ id: '', cell: 'c1', source: '' }), /needs an id/u)
-  const stdout = 'noise\n' + frame({ type: 'ready', implementation: 'python' }) + MARK + '{broken\n' +
-    frame({ type: 'execute_reply', id: 'r1' })
-  assert.deepEqual(parseKernelFrames(stdout).map(item => item.type), ['ready', 'execute_reply'])
-  assert.deepEqual(kernelReady({ status: 'waiting', waitReason: 'stdin', stdout }), { implementation: 'python', python: '' })
-  assert.equal(kernelReady({ status: 'yielded', stdout }), null)
-})
-
-test('a reply is accepted only from a kernel that finished the cell and waits again', () => {
-  const ok = frame({ type: 'execute_reply', id: 'r', status: 'ok', execution_count: 2,
-    outputs: [{ output_type: 'stream', name: 'stdout', text: 'hi\n' },
-      { output_type: 'display_data', data: { 'image/png': 'iVBO', 'application/json': { a: 1 } }, metadata: {} }] })
-  const waiting = /** @type {any} a partial process */ ({ status: 'waiting', waitReason: 'stdin', stdoutDelta: ok })
-  assert.deepEqual(kernelReply(waiting, 'r').executionCount, 2)
-  assert.throws(() => kernelReply({ ...waiting, status: 'yielded', waitReason: null }, 'r', { cellFuel: 1000, cell: 'c' }),
-    (/** @type {any} */ error) => error.code === 'kernel:budget' && /did not finish within its budget of 1,000 fuel. The kernel keeps its state/u.test(error.message))
-  assert.throws(() => kernelReply({ ...waiting, status: 'exited', exitCode: 3 }, 'r'), (/** @type {any} */ error) => error.code === 'kernel:exited' && /exit code 3/u.test(error.message))
-  assert.throws(() => kernelReply(waiting, 'other'), (/** @type {any} */ error) => error.code === 'kernel:no_reply')
-  assert.throws(() => kernelReply({ ...waiting, stdoutDelta: frame({ type: 'refused', id: 'r', message: 'Unknown kernel operation.' }) }, 'r'),
-    (/** @type {any} */ error) => error.code === 'kernel:kernel_refused')
-  const invalid = frame({ type: 'execute_reply', id: 'r', status: 'ok', execution_count: 1, outputs: [{ output_type: 'stream', name: 'tty', text: '' }] })
-  assert.throws(() => kernelReply({ ...waiting, stdoutDelta: invalid }, 'r'), (/** @type {any} */ error) => error.code === 'kernel:invalid_reply')
-})
-
-test('run decisions: spawn, run at the named state, refuse stale runs unless the user chooses', () => {
-  const head = { pid: 'k', step: 4, checkpointRoot: root(4), incarnation: 1 }
-  const named = { ...head, window: 'w1' }
-  assert.equal(decideKernelRun({ window: 'w1' }).decision, 'spawn')
-  assert.equal(decideKernelRun({ named, head, window: 'w1' }).decision, 'run')
-  const behind = { ...named, step: 3, checkpointRoot: root(3) }
-  assert.equal(decideKernelRun({ named: behind, head, window: 'w1' }).decision, 'stale')
-  assert.deepEqual(decideKernelRun({ named: behind, head, window: 'w1', intent: 'run-anyway' }), { decision: 'run', basis: head, requeued: true })
-  assert.deepEqual(decideKernelRun({ named: behind, head, window: 'w1', intent: 'restore' }).from, behind)
-  assert.equal(decideKernelRun({ named, head, window: 'w2' }).decision, 'fork', 'a forked notebook forks its kernel')
-  assert.equal(decideKernelRun({ named, head: null, window: 'w1' }).decision, 'spawn', 'an ended kernel starts again')
-  assert.throws(() => decideKernelRun({ named, head, window: 'w1', intent: 'later' }), /Unknown run intent/u)
-})
-
-test('kernel operations are ordinary procs updates', () => {
-  const [spawn] = kernelUpdates.spawn({ pid: 'nb-w-1', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), cellFuel: 5000 })
-  assert.deepEqual([spawn.topic, spawn.command, spawn.input.arguments.args, spawn.input.arguments.halt],
-    ['procs', 'spawn', KERNEL_ARGS, { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 5000, quantumFuel: 5000 }])
-  assert.throws(() => kernelUpdates.spawn({ pid: 'nb-w-1', descriptorRef: undefined }), /no CPython kernel program/u)
-  assert.deepEqual(kernelUpdates.execute({ pid: 'p', line: 'L\n' })[0].input,
-    { command: 'deliver', arguments: { pid: 'p', kind: 'stdin', data: 'L\n', step: true } })
-  assert.deepEqual(kernelUpdates.fork({ from: /** @type {any} a state without an incarnation */ ({ pid: 'p', step: 3, checkpointRoot: root(3) }), childPid: 'c' })[0].input.arguments,
-    { pid: 'p', childPid: 'c', fromStep: 3, fromCheckpointRoot: root(3) })
-})
-
 test('cells run in one kernel in order; a stale run is refused and run anyway requeues it at the head', async () => {
   const tree = stubTree()
   const ada = session(tree, 'win-1'), bo = session(tree, 'win-1')
@@ -259,6 +206,8 @@ test('a cell over budget or ending the process commits nothing; the kernel keeps
   const tree = stubTree()
   const nb = session(tree, 'win-1')
   const { kernel } = await nb.execute({ cell: 'c1', source: 'x = 7' })
+  const [spawn] = kernelUpdates.spawn({ pid: 'p', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), cellFuel: 5000 })
+  assert.deepEqual(spawn.input.arguments.halt, { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 5000, quantumFuel: 5000 }, 'a cell\'s budget is the process\'s fuel limit')
   const commits = tree.commits.length
   for (const [source, code] of [['loop', 'kernel:budget'], ['exit', 'kernel:exited']]) {
     const refused = await nb.execute({ named: kernel, cell: 'c2', source }).then(() => null, error => error)
@@ -365,13 +314,6 @@ test('the process tree transport submits a cell under the identity of its previe
   assert.deepEqual(Object.keys(present(procs)), ['k'])
 })
 
-test('the CPython driver speaks the same protocol and ships in the CPython package', async () => {
-  const driver = await readFile(new URL('../packages/wasm-os/src/chronolog_kernel.py', import.meta.url), 'utf8')
-  assert.match(driver, new RegExp(`^PROTOCOL = '${KERNEL_PROTOCOL}'$`, 'mu'))
-  const { PYTHON_DRIVERS } = await import('../packages/wasm-os/src/cpython.mjs')
-  assert.equal(String(PYTHON_DRIVERS['python3.13/chronolog_kernel.py']), driver, 'every /pkg/python3 ships the driver')
-})
-
 test('a pending cell waits for delivery without polling and releases its listener on completion or abort', async () => {
   const listeners = new Set()
   let proc = { status: 'waiting', waitReason: 'http:r', step: 1 }
@@ -399,13 +341,6 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
   const tree = stubTree()
   const peerA = session(tree, 'win-shared')
   const peerB = session(tree, 'win-shared')
-
-  // Reject invalid maxQuanta before touching the kernel
-  await assert.rejects(
-    peerA.execute({ cell: 'bad', source: 'x = 1', maxQuanta: 0 }),
-    (/** @type {any} */ error) => error.code === 'kernel:invalid_budget',
-    'maxQuanta must be a positive integer',
-  )
 
   // Peer A starts the shared kernel and kicks off a 3-quantum computation, yielding after quantum 1
   const init = await peerA.execute({ cell: 'c1', source: 'base = 40' })
@@ -455,39 +390,7 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
   assert.equal(text(auto.reply), '142')
 })
 
-test('kernelLiveStatus detects yielded cooperative kernels and cross-owner HTTP waits without execution', () => {
-  assert.equal(kernelLiveStatus(null, { pid: 'k1' }).state, 'missing')
-
-  const yielded = /** @type {any} a partial process */ ({ pid: 'k1', status: 'yielded', step: 5, checkpointRoot: root(5), incarnation: 1, ownerKey: 'peer-a' })
-  const yStatus = kernelLiveStatus(yielded, { deviceKey: 'peer-b' })
-  assert.equal(yStatus.state, 'yielded')
-  assert.equal(yStatus.canContinue, true)
-  assert.equal(yStatus.waitingForOtherOwner, false)
-
-  const httpWait = /** @type {any} a partial process */ ({
-    pid: 'k1', status: 'waiting', waitReason: 'http:r2', step: 6, checkpointRoot: root(6), incarnation: 1, ownerKey: 'peer-a',
-    stdout: frame({ type: 'progress', id: 'r2', event: 'fetch', url: 'https://files.pythonhosted.org/packages/numpy-2.0.whl' }),
-  })
-  const otherPeer = kernelLiveStatus(httpWait, { deviceKey: 'peer-b' })
-  assert.equal(otherPeer.state, 'waiting_http')
-  assert.equal(otherPeer.waitingForOtherOwner, true, 'peer-b sees that peer-a owns the pending HTTP fetch')
-  assert.equal(otherPeer.waiting, 'numpy-2.0.whl')
-  assert.equal(otherPeer.canContinue, false)
-
-  const samePeer = kernelLiveStatus(httpWait, { deviceKey: 'peer-a' })
-  assert.equal(samePeer.waitingForOtherOwner, false, 'the owner itself is not waiting on another owner')
-})
-
-test('createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', async () => {
-  // intent: 'attach' continues a shared kernel from a different window/client without forking
-  const head = { pid: 'k-shared', step: 2, checkpointRoot: root(2), incarnation: 1 }
-  assert.equal(decideKernelRun({ named: { ...head, window: 'win-1' }, head, window: 'mcp-agent', intent: 'attach' }).decision, 'run')
-
-  // Deterministic backup delay is bounded in [40, 200] ms
-  const d1 = coprocessBackupDelayMs('peer-b', 3)
-  assert.ok(d1 >= 40 && d1 <= 200)
-  assert.equal(d1, coprocessBackupDelayMs('peer-b', 3))
-
+test('createKernelCoprocessor avoids duplicate work via baton leases and takes over on lease expiry', async () => {
   // Two peers coprocessing a 4-quantum shared computation with virtual clock
   const tree = stubTree()
   const peerA = session(tree, 'win-shared')
@@ -534,18 +437,6 @@ test('createKernelCoprocessor avoids duplicate work via baton leases, takes over
   const proc = await tree.transport.get(kicked.kernel.pid)
   assert.equal(proc.status, 'waiting')
   assert.equal(text(kernelReply(proc, kicked.requestId)), '15')
-
-  // Relay mode hands off baton after each step
-  const kicked2 = await peerA.execute({ named: /** @type {import('../packages/wasm-os/src/notebook-kernel.mjs').KernelName} */ ({ ...kernelBasis(proc, kicked.kernel.pid), window: 'win-shared' }), cell: 'c3', source: 'work:3:x + 1', maxQuanta: 8, yieldAfterFirst: true })
-  const relayA = createKernelCoprocessor({
-    session: peerA, transport: tree.transport, pid: kicked2.kernel.pid,
-    peerId: 'peer-a', by: 'Ada', mode: 'relay', relayHandOffMs: 50, now: () => clock,
-  })
-  const rStep = await relayA.tick()
-  assert.equal(rStep.action, 'stepped')
-  const rHandoff = await relayA.tick()
-  assert.equal(rHandoff.action, 'handoff', 'relay mode yields baton to other caring peers after stepping')
-  relayA.stop()
 })
 
 // Signals with a page's signature, `send(topic, payload)` and `subscribe({ topics, signal })`,

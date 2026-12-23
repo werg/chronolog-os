@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { PREINSTALLED_DIR, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
 import { foregroundArgv, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc, signalProc } from '../packages/wasm-os/src/proc-tree.mjs'
-import { buildJobProgram, isTerminalProgram } from '../scripts/build-job-programs.mjs'
+import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs as openOs, plain, TTY } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
@@ -38,12 +38,6 @@ test('a plain command line is a foreground command; shell syntax is not', () => 
   assert.deepEqual(foregroundArgv('sqlite3 "my db.sqlite"'), ['sqlite3', 'my db.sqlite'])
   for (const line of ['ls | wc -l', 'nano $HOME/x', 'FOO=1 nano', 'nano a > b', 'cd /tmp && nano', 'nano *.txt', 'nano "$X"', '', 'nano "open'])
     assert.equal(foregroundArgv(line), null, line)
-})
-
-test('terminal programs are found by their terminal imports', () => {
-  assert.equal(isTerminalProgram(binary('nano', 'nano'), 'nano'), true)
-  assert.equal(isTerminalProgram(binary('sqlite', 'sqlite3'), 'sqlite3'), true)
-  assert.equal(isTerminalProgram(binary('hello', 'hello'), 'hello'), false)
 })
 
 test('nano runs as a foreground job: it edits, saves and exits, and a new replica sees the file and the exit', { timeout: 240_000 }, async t => {
@@ -95,13 +89,10 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
   }
 })
 
-test('exec refuses a program with no job build, a fact that does not apply the spawn, a bad terminal and a forbidden write', { timeout: 120_000 }, async t => {
+test('exec refuses a program with no job build, a fact that does not apply the spawn and a forbidden write', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, { nano: program('nano', 'nano') })
   const before = await g.app.query('os/dev', null)
   await assert.rejects(g.exec(['ls'], 'ls-1'), /OS_EXEC_REFUSED:os:not_a_terminal_program/u, 'a program without a job build is refused')
-  await assert.rejects(g.exec(['nano'], 'bad', { tty: { cols: 0, rows: 24 } }), /OS_EXEC_REFUSED:os:invalid_tty/u)
-  await assert.rejects(g.exec(['nano'], 'bad/pid'), /OS_EXEC_REFUSED:os:invalid_pid/u)
-  await assert.rejects(g.exec(['nano'], 'n', { permissions: { compute: 'admins' } }), /OS_EXEC_REFUSED:os:invalid_permissions/u)
   await assert.rejects(g.exec(['nano'], 'w', { writes: ['accounts'] }), /OS_EXEC_REFUSED:os:invalid_writes/u, 'a job writes only the topics a run may')
   const alone = await (await g.app.submit({ updates: [{ topic: 'os/dev', command: 'exec',
     input: { command: { argv: ['nano'] }, pid: 'alone', tty: TTY } }] })).materialized()

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Temporary directories a process owns, removed on every way out: the one way tests, scripts,
-// benches and fixtures make a temporary directory (`npm run verify:inventory` fails on a raw
-// `mkdtemp(join(tmpdir(), …))` anywhere else; scripts/check-temp-dirs.mjs).
+// benches and fixtures make a temporary directory.
 //
 // `ownedTempDir(prefix)` makes `<TMPDIR>/<prefix><pid>-XXXXXX` and removes it when the process
 // exits: normally, through process.exit, from an uncaught error, or on SIGINT, SIGTERM or SIGHUP

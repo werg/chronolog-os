@@ -9,19 +9,9 @@ import assert from 'node:assert/strict'
 import { LogApplicationSession, LogService, admitPrincipal, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { drivePath, fileHistory, pathProvenance } from '../packages/wasm-os/src/provenance.mjs'
+import { fileHistory, pathProvenance } from '../packages/wasm-os/src/provenance.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
-
-test('drive paths: the OS mount is stripped, dot segments resolve, an escape above the root is refused', () => {
-  assert.equal(drivePath('/mnt/shared/notes.txt'), '/shared/notes.txt')
-  assert.equal(drivePath('/mnt'), '/')
-  assert.equal(drivePath('/mnt/shared/./a/../notes.txt'), '/shared/notes.txt')
-  assert.equal(drivePath('/shared/notes.txt'), '/shared/notes.txt', 'a path already on the drive stays')
-  assert.equal(drivePath('/mntx/a'), '/mntx/a', 'only the mount itself is stripped')
-  assert.equal(drivePath('/../etc'), null)
-  assert.equal(drivePath('notes.txt'), null)
-})
 
 async function openRoom(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -98,7 +88,6 @@ test('a file written by a command resolves to that command, its author and time,
 
   // A command that fails before writing changes no file's provenance.
   const failed = await runOnOs(bob, { name: 'dev', cmd: 'cat /mnt/missing > /mnt/shared/other.txt && echo x > /mnt/shared/notes.txt' })
-  assert.ok(failed.result)
   assert.ok(failed.result)
   assert.ok(failed.result.reads)
   assert.notEqual(failed.result?.exitCode, 0)

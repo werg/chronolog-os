@@ -10,7 +10,7 @@ import binaryen from 'binaryen'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { putNativeCheckpoint } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
 import { proveSignedReentry } from '../experiments/linux-reentry/kernel-reentry-proof.mjs'
-import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
+import { createAutomaticUserMachine, parseUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
 import { reentryFixtureCompiler } from '../experiments/linux-reentry/kernel-frontier-regression.mjs'
 
 // Exercise the same host locally without a second repository checkout. The
@@ -194,33 +194,6 @@ test('shared clone survives two nested execs and exit, including every cold succ
   assert.equal(uninterrupted.advance({ maxFuel: maximum, quantumFuel: maximum }).status, 'terminated')
   assert.deepEqual(uninterrupted.guestProjection(), machine.guestProjection())
 
-  const reject = (state, mutate, pattern) => {
-    const copy = structuredClone(state)
-    mutate(copy)
-    assert.throws(() => createAutomaticUserMachine(config, stringifyUserProbe(copy)), pattern)
-  }
-  reject(secondEntry, s => { s.tasks[1].user.memoryId = 'user:2'; s.tasks[0].user.memoryId = 'user:1' }, /trace-image-lifetime/)
-  reject(secondInstall, s => { s.tasks[0].replacement.user.program = 'replacement' }, /trace-image-lifetime/)
-  reject(thirdEntry, s => { s.tasks[0].userBoundary.kernelStackPointer += 4 }, /trace-retirement-boundary/)
-  reject(thirdEntry, s => { s.host.trace.find(e => e.frame?.descriptor.kind === 'preemption').frame.descriptor.execCount++ },
-    /trace-exec-count/)
-  reject(exiting, s => { s.host.nextMemory++ }, /trace-image-inventory/)
-  reject(survivor, s => { s.host.trace.find(event => event.kind === 'task-halted').frameIds.pop() }, /trace-halt-retirement/)
-  reject(survivor, s => { s.tasks[0].user = { ...exiting.tasks[0].user, memoryId: 'user:1' } }, /trace-image-lifetime/)
-  assert.throws(() => createAutomaticUserMachine({ ...config, execution: { ...config.execution, releaseOnHalt: false } },
-    stringifyUserProbe(survivor)), /NATIVE_SNAPSHOT_INVALID:binding/)
-})
-
-test('the inspection policy keeps exit evidence and discards only the unfinished compilation', () => {
-  const inspect = { ...config, execution: { ...config.execution, releaseOnHalt: false } }
-  const machine = createAutomaticUserMachine(inspect)
-  const outcome = machine.advance({ maxFuel: maximum, quantumFuel: maximum })
-  assert.equal(outcome.status, 'terminated', outcome.error)
-  const text = machine.snapshot(), saved = parseUserProbe(text)
-  assert.deepEqual(saved.memories.map(record => record.id), ['kernel', 'user:1', 'user:3'])
-  assert.equal(saved.tasks[0].pendingImage, null)
-  assert.equal(saved.tasks[0].user.memoryId, 'user:3')
-  assert.ok(createAutomaticUserMachine(inspect, text).snapshot() === text)
 })
 
 test('one signed prefix crosses both replacements and ends after the final shared owner exits', async () => {

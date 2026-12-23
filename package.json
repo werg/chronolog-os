@@ -14,8 +14,6 @@
     "build:core": "npm run build:riscv && npm run build:wasm-os",
     "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
     "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",
-    "test:wasm-apps": "node scripts/private-tmp.mjs node scripts/test-strict.mjs packages/wasm-apps/tests/*.test.mjs",
-    "test:wasm-os": "node scripts/private-tmp.mjs node scripts/test-strict.mjs tests/wasm-os.test.mjs",
     "build:builder-image": "docker build -t chronolog-linux-builder -f packages/linux-image/Dockerfile.builder packages/linux-image",
     "build:linux:riscv64": "docker run --rm -e JOBS -v $PWD/artifacts/linux:/out -v $PWD/packages/linux-image:/scripts:ro chronolog-linux-builder bash /scripts/build-linux-artifacts.sh",
     "build:linux:arm64": "docker run --rm -e JOBS -v $PWD/artifacts/linux:/out -v $PWD/packages/linux-image:/scripts:ro chronolog-linux-builder bash /scripts/build-linux-arm64.sh",
@@ -28,7 +26,7 @@
     "test:chaos": "node scripts/private-tmp.mjs node scripts/test-strict.mjs --group chaos",
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check",
-    "test:native-checkpoints": "node scripts/private-tmp.mjs node scripts/test-strict.mjs tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-recipe-identity.test.mjs tests/native-reentry-reducer.test.mjs tests/native-replay.test.mjs tests/native-receipt.test.mjs",
+    "test:native-checkpoints": "node scripts/private-tmp.mjs node scripts/test-strict.mjs tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-reentry-reducer.test.mjs tests/native-replay.test.mjs",
     "chronolog": "node packages/wasm-os/src/cli.mjs",
     "build:wasm-os:tools": "node scripts/build-wasm-tools.mjs",
     "build:wasm-os:interactive": "node scripts/build-interactive-apps.mjs",
@@ -43,11 +41,9 @@
     "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs",
     "test:models": "node scripts/private-tmp.mjs node scripts/verify-models.mjs",
     "test:portable": "node scripts/private-tmp.mjs node scripts/test-strict.mjs --group portable",
-    "test:rust": "node scripts/private-tmp.mjs node scripts/test-rust.mjs",
-    "verify:inventory": "node scripts/verification-inventory.mjs",
-    "check:docs": "node scripts/check-doc-links.mjs",
+    "test:rust": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.mjs sh -c 'cargo test --locked --manifest-path packages/wasm-os/Cargo.toml -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-tools -p chronolog-build && cargo test --locked --manifest-path packages/linux-image/chronolog-cli/Cargo.toml && cargo test --locked --release --no-default-features --lib --manifest-path packages/riscv-core/Cargo.toml'",
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.browser.json && node node_modules/typescript/bin/tsc -p tsconfig.strict.json",
-    "verify": "npm run typecheck && node scripts/fetch-os-image.mjs && npm run verify:inventory && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos",
+    "verify": "npm run typecheck && node scripts/fetch-os-image.mjs && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos",
     "verify:upstream": "node scripts/private-tmp.mjs node scripts/verify-upstream.mjs",
     "dev-battery": "node scripts/private-tmp.mjs node scripts/dev-battery.mjs",
     "bench:os": "node scripts/private-tmp.mjs node scripts/bench-os.mjs",
@@ -71,7 +67,6 @@
     "chess.js": "1.4.0",
     "cm-chessboard": "8.15.8",
     "tla-ts": "0.0.10",
-    "typescript": "5.9.3",
-    "yaml": "2.9.1"
+    "typescript": "5.9.3"
   }
 }

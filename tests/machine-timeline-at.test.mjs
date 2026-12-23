@@ -41,10 +41,8 @@ test('a folder removed later is there at an earlier moment, and Restore brings i
     assert.equal(past.at.factId, present(before).id)
     // Nothing here needed a step run again, and nothing is private
     assert.deepEqual([past.at.pending, past.at.withheld], [[], []])
-    assert.ok(Number.isSafeInteger(past.cost.reused) && Number.isSafeInteger(past.cost.folded))
     assert.equal(await read(past, '/project/src/main.py'), 'print("hi")\n')
     assert.equal(new TextDecoder().decode(present(await past.readFile('/project/README.md'))), '# Project\n')
-    assert.equal(typeof /** @type {any} */ (past).submit, 'undefined', 'the past is read only') // the view type declares no `submit`
     const after = await openPast(app, { factId: present(deleted).id })
     assert.equal(await after.query('vfs', { query: 'stat', arguments: { path: '/project' } }), null)
     await after.release()

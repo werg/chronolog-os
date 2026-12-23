@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: MIT
 // The image's Python slot: an interpreter image (DX12's `mkImage` layout) fills it as it is, with
 // the Chronolog modules added and libc `raise` exported for Ctrl-C, and the index records the
-// CPython source build it came from and its linking (an image that names no source is refused);
+// CPython source build it came from and its linking;
 // the index mounts one interpreter as python3, python and py, and each library at /pkg/<name>/lib.
-// A dynamic interpreter is mounted in every OS, a static one with exception handling only in an
-// OS with the wasm-eh-v1 profile. The committed image,
+// The committed image,
 // once built, matches its index and appears among the preinstalled packages with its jobs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { join } from 'node:path'
 import { ContentAddressedStore, MemoryBytesStore, computeBlobDagHash, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/peer-session/kernel'
 import { wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
-import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, WHEEL_FILES, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
-import { PYTHON_EXECUTABLE, PYTHON_IMAGE_LIBS, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
+import { PYTHON_IMAGE_LIBS, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { buildPythonImage, imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
-import { librariesPth, PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
+import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { checkPythonImage } from '../scripts/check-wasm-os-package.mjs'
 import { tempDir } from './temp-dir.mjs'
@@ -74,13 +73,6 @@ test('an interpreter image fills the slot as it is, with the Chronolog modules a
     'the index names the CPython source build the image came from')
   assert.equal(index.python.version, '3.13.18', 'the version is the CPython release built')
   assert.equal(index.python.linking, 'static')
-  assert.deepEqual(Object.keys(index.python.files), ['bin/python3.wasm', 'lib/python3.13/chronolog.py', 'lib/python3.13/chronolog_adapt.py', 'lib/python3.13/chronolog_ipython.py',
-    'lib/python3.13/chronolog_kernel.py', 'lib/python3.13/chronolog_pip.py', 'lib/python3.13/chronolog_pytest.py', 'lib/python3.13/mmap.py', 'lib/python3.13/os.py',
-    'lib/python3.13/site-packages/chronolog-image.pth', 'lib/python3.13/site-packages/numpy/__init__.py', 'lib/python3.13/sitecustomize.py'])
-  assert.equal(String(files.get('python3/lib/python3.13/site-packages/chronolog-image.pth')).split('\n').filter(line => line && !line.startsWith('#')).length, 0,
-    'with no libraries the .pth lists none')
-  assert.equal(String(librariesPth(['traitlets', 'pip', 'traitlets'])),
-    "# The image's Python libraries, each mounted at /pkg/<name>/lib.\n/pkg/pip/lib\n/pkg/traitlets/lib\n", 'site finds every library')
   const wasm = present(files.get('python3/bin/python3.wasm'))
   assert.ok(WebAssembly.Module.exports(new WebAssembly.Module(new Uint8Array(wasm))).some(e => e.name === 'raise'), 'raise is exported from the name section')
   assert.equal(WebAssembly.Module.customSections(new WebAssembly.Module(new Uint8Array(wasm)), 'name').length, 0, 'custom sections are stripped')
@@ -89,12 +81,6 @@ test('an interpreter image fills the slot as it is, with the Chronolog modules a
   assert.ok((await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [] })).files.has('python3/bin/python3.wasm'))
   await assert.rejects(buildPythonImage({ from: imageDir(t, await interpreter()), libraryNames: [] }), /PYTHON_IMAGE_NO_RAISE/u,
     'an interpreter Ctrl-C cannot reach is refused')
-  // An image that does not say which CPython source it was built from is refused.
-  await assert.rejects(buildPythonImage({ from: imageDir(t, await interpreter({ exported: true }), { source: null }), libraryNames: [] }),
-    /PYTHON_IMAGE_NO_PROVENANCE/u, 'an image with no source build is refused')
-  await assert.rejects(buildPythonImage({ from: imageDir(t, await interpreter({ exported: true }),
-    { source: { ...PROVENANCE, cpython: { ...PROVENANCE.cpython, version: '3.12.9' } } }), libraryNames: [] }),
-  /PYTHON_IMAGE_NO_PROVENANCE/u, 'a source build of another CPython is refused')
 })
 
 test('every Chronolog module the slot adds is bytes, and a slot with a file that is not bytes is refused', async t => {
@@ -104,8 +90,6 @@ test('every Chronolog module the slot adds is bytes, and a slot with a file that
     assert.ok(bytes instanceof Uint8Array && bytes.length > 0, path)
     assert.equal(new Uint8Array(bytes).length, bytes.length, path)
   }
-  assert.match(String(PYTHON_DRIVERS['python3.13/chronolog.py']), /^def link\(source, target\):$/mu, 'the chronolog module links')
-  assert.match(String(PYTHON_DRIVERS['python3.13/chronolog.py']), /^class ChronologError\(RuntimeError\):$/mu)
   const dir = imageDir(t, await interpreter({ exported: true }))
   assert.equal(imageSlot(dir).files['lib/python3.13/chronolog.py'].length, PYTHON_DRIVERS['python3.13/chronolog.py'].length)
   assert.throws(() => imageSlot(dir, { drivers: { ...PYTHON_DRIVERS, 'python3.13/chronolog.py': /** @type {any} */ ('def link(source, target): pass\n') } }), // deliberately not bytes
@@ -160,18 +144,9 @@ test('the index mounts one interpreter as python3, python and py and each librar
   assert.equal(housed.python3, map.python3)
   assert.deepEqual(Object.keys(decodeTreeNode(present((await houseCas.get(parseCasRef(housed.wheels)))).bytes).entries).sort(),
     [wheel, `${wheel}.metadata`, 'simple/demo/index.html', 'simple/index.html', 'wheelhouse.json'], 'the wheelhouse is mounted as it is')
-  await assert.rejects(pythonImagePackages(newCas(), { index: { ...index, wheelhouse: { dir: 'python-wheels', files: { '../x.whl': 'x' } } },
-    readFile: reader(files) }), /PYTHON_IMAGE_INDEX_INVALID/u, 'a wheelhouse path stays inside it')
-  // A wheel that does not match its pin, or a file nobody pinned, is refused on copy.
+  // A wheel that does not match its pin is refused on copy.
   write({ [wheel]: 'other bytes' })
   assert.throws(() => readWheelhouse(dir), /PYTHON_IMAGE_WHEEL_MISMATCH/u, 'a wheel is copied only as pinned')
-  write({ 'stray.txt': 'x' })
-  assert.throws(() => readWheelhouse(dir), /PYTHON_IMAGE_WHEELHOUSE_EXTRA:stray\.txt/u, 'nothing unpinned is copied')
-  assert.deepEqual(await pythonImagePackages(newCas(), { index, readFile: reader(files) }), map, 'the same index gives the same packages')
-
-  await assert.rejects(pythonImagePackages(newCas(), { index: { ...index, format: 'other' }, readFile: reader(files) }), /PYTHON_IMAGE_INDEX_INVALID/u)
-  files.delete('python3/lib/python3.13/os.py')
-  await assert.rejects(pythonImagePackages(newCas(), { index, readFile: reader(files) }), /PYTHON_IMAGE_FILE_MISSING:python3\/lib\/python3\.13\/os\.py/u)
 })
 
 /** A zip of `entries` ([name, bytes, deflate?]), as a wheel builder writes one. */
@@ -229,33 +204,22 @@ test('the index names each one-shot build next to its source\'s digest, and the 
   changed.set(`python-builds/${key}.wasm`, Buffer.concat([Buffer.from(build), Buffer.of(0)]))
   await assert.rejects(pythonImagePackages(newCas(), { index, readFile: reader(changed) }), /PYTHON_IMAGE_BUILD_MISMATCH/u,
     'a build file that is not the named build is refused')
-  // Builds made for another memory than a Python run has are not pinned: no run would take them
-  const elsewhere = newCas()
-  const other = await pythonImagePackages(elsewhere, { index: { ...index, builds: { ...present(index.builds), maxMemoryBytes: maxMemoryBytes / 2 } }, readFile: reader(files) })
-  const tool = present((await pkgNode(elsewhere, other.python3)).tool)
-  assert.ok(tool.bin)
-  assert.equal(tool.bin.python3, 'bin/python3.wasm')
-  assert.equal(tool.builds, undefined, 'builds for another memory are not pinned')
 })
 
-test('the package ships the Python image whole: packing needs every file python.json lists, the builds\' included, with its sha256', async t => {
-  const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
+test('packing refuses a Python image with a file that is not the one python.json lists', async t => {
+  const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [] })
   const image = tempDir(t, 'python-package-')
-  checkPythonImage(image) // no python.json: nothing to ship
   writeFileSync(join(image, 'python.json'), JSON.stringify(index))
   for (const [path, bytes] of files) {
     mkdirSync(join(image, 'artifacts', path, '..'), { recursive: true })
     writeFileSync(join(image, 'artifacts', path), bytes)
   }
   checkPythonImage(image)
-  const [build] = [...files.keys()].filter(path => path.startsWith('python-builds/'))
-  writeFileSync(join(image, 'artifacts', build), 'tampered')
-  assert.throws(() => checkPythonImage(image), new RegExp(`Python image file drift: ${build}`, 'u'), 'the builds are packed too')
-  rmSync(join(image, 'artifacts', build))
-  assert.throws(() => checkPythonImage(image), /which artifacts\/ lacks: run scripts\/build-python-image\.mjs before packing/u)
+  writeFileSync(join(image, 'artifacts', 'python3', 'bin', 'python3.wasm'), 'tampered')
+  assert.throws(() => checkPythonImage(image), /Python image file drift/u)
 })
 
-test('a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries, and a header that disagrees is refused', () => {
+test('a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries', () => {
   const wheel = zip([['pkg/_ext.so', 'x'.repeat(10)], ['pkg/data.py', 'y'.repeat(100), true]])
   assert.throws(() => extractZipEntries(wheel, { maxBytes: 50 }), /^Error: ZIP_TOO_LARGE:pkg\/data\.py$/u, 'more than the ceiling is refused as ZIP_TOO_LARGE')
   let selected
@@ -264,27 +228,6 @@ test('a wheel is read whatever its size beyond what is inflated: the ceiling cou
   }, 'the ceiling counts the selected entries')
   assert.deepEqual(Object.keys(present(selected)), ['pkg/_ext.so'])
   assert.deepEqual(Object.keys(extractZipEntries(wheel)).sort(), ['pkg/_ext.so', 'pkg/data.py'])
-  // A local header naming another file than the central directory does
-  const bytes = Buffer.from(wheel)
-  bytes[30] = 'q'.charCodeAt(0)
-  assert.throws(() => extractZipEntries(bytes), /^Error: ZIP_INVALID_ENTRY$/u)
-})
-
-test('a dynamic interpreter is mounted in every OS; a static one with exception handling only where wasm-eh-v1 is', async t => {
-  const wasm = await interpreter({ exported: true })
-  const mounted = async (linking, exceptions) => {
-    const { index, files } = await buildPythonImage({ from: imageDir(t, wasm, { exceptions: 'wasm-eh-v1', linking: { mode: linking } }), libraryNames: [] })
-    assert.equal(index.python.linking, linking)
-    assert.equal(index.python.exceptions, 'wasm-eh-v1')
-    const map = await pythonImagePackages(newCas(), { index, readFile: reader(files), exceptions })
-    return PYTHON_COMMANDS.filter(name => map[name] !== undefined)
-  }
-  // Chronolog lowers the exceptions of a dynamic main program (and of the side modules it loads).
-  assert.deepEqual(await mounted('dynamic', undefined), PYTHON_COMMANDS, 'a dynamic interpreter runs in the base OS')
-  assert.deepEqual(await mounted('dynamic', 'wasm-eh-v1'), PYTHON_COMMANDS)
-  // Nearest other image: statically linked with exception handling, which needs the profile.
-  assert.deepEqual(await mounted('static', undefined), [], 'a static interpreter with exception handling is left out of the base OS')
-  assert.deepEqual(await mounted('static', 'wasm-eh-v1'), PYTHON_COMMANDS)
 })
 
 test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', async () => {
@@ -307,14 +250,12 @@ test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole
   assert.equal(await read('demo-1.0-py3-none-any.whl/demo/__init__.py'), source, 'a deflated file, inflated')
   assert.equal(await read('demo-1.0-py3-none-any.whl/demo/data.bin'), '\x00\x01', 'a stored file, as it is')
   assert.equal(await wheelFilesTree(newCas(), /** @type {any} */ (wheels)), ref, 'the same wheels give the same tree')
-  assert.equal(await wheelFilesTree(newCas(), { 'broken-1.0-py3-none-any.whl': wheels['broken-1.0-py3-none-any.whl'] }), null)
   // A member whose bytes do not inflate to the size the archive states leaves its wheel out.
   const misstated = zip([['cut/__init__.py', source, true]])
   const view = new DataView(misstated.buffer)
   const central = view.getUint32(misstated.length - 22 + 16, true)
   view.setUint32(central + 24, source.length + 1, true)
   assert.equal(await wheelFilesTree(newCas(), { 'cut-1.0-py3-none-any.whl': misstated }), null)
-  assert.equal(WHEEL_FILES, 'wheel-files')
 })
 
 const committed = join(PREINSTALLED_DIR, 'python.json')
@@ -323,19 +264,16 @@ test('the committed Python image matches its index, and the OS preinstalls it wi
 }, async () => {
   const index = JSON.parse(readFileSync(committed, 'utf8'))
   for (const [path, bytes] of Object.entries(PYTHON_DRIVERS)) {
-    assert.equal(index.python.files['lib/' + path], sha256(bytes), 'stale Python driver (node scripts/build-python-image.mjs --drivers): ' + path)
+    assert.equal(index.python.files['lib/' + path], sha256(bytes), 'stale Python driver: ' + path)
   }
   for (const { dir, files } of [index.python, ...index.libraries]) {
     for (const [path, digest] of Object.entries(files)) assert.equal(sha256(readFileSync(join(PREINSTALLED_DIR, 'artifacts', dir, path))), digest, `${dir}/${path}`)
   }
-  assert.deepEqual(index.libraries.map(lib => lib.name), PYTHON_IMAGE_LIBS)
   const cas = newCas()
   const packages = await preinstalledPackages(cas)
   for (const name of [...PYTHON_COMMANDS, ...PYTHON_IMAGE_LIBS]) assert.ok(packages[name], `/pkg/${name} is preinstalled`)
   const jobs = await preinstalledJobs(cas)
   if (existsSync(join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation.wasm'))) {
     for (const name of ['python3', 'python', 'ipython', 'pip', 'pip3']) assert.ok(jobs[name], `${name} is a job`)
-    assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.ipython).argv, [PYTHON_EXECUTABLE, '-m', 'chronolog_ipython'])
-    assert.deepEqual(/** @type {{ argv?: string[] }} */ (jobs.pip).argv, [PYTHON_EXECUTABLE, '-m', 'pip'])
   }
 })

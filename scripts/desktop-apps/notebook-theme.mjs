@@ -2,8 +2,7 @@
 // The Notebook's code colours. CodeMirror's default highlight style is made for a light page: its
 // purples and blues are dark-on-dark in the dark scheme, and several are under 4.5:1 on the light
 // editor too (axe-core's color-contrast, WCAG 1.4.3, flagged 92 tokens). Each role here has a light
-// and a dark colour, each at least 4.5:1 on both editor backgrounds (--panel and --bg; checked by
-// tests/notebook-a11y.test.mjs), written as CSS variables the highlight style paints with.
+// and a dark colour, each at least 4.5:1 on both editor backgrounds (--panel and --bg), written as CSS variables the highlight style paints with.
 
 /** role: [light, dark] */
 export const SYNTAX = {

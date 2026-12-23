@@ -28,7 +28,7 @@ try {
   for (const path of Object.keys(image?.files ?? {})) {
     cpSync(join(IMAGE_DIR, path), join(work, 'packages/nix-autoport', path))
   }
-  // The conflict marker check uses the Git index. Index just the copied inputs,
+  // Some tests list the checkout through Git. Index just the copied inputs,
   // before the comparison build creates any dependencies or generated files.
   execFileSync('git', ['init', '-q'], { cwd: work })
   execFileSync('git', ['--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'],

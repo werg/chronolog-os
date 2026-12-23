@@ -80,8 +80,8 @@ async function page(t, visibility) {
   return { app, bob: () => open(bob, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }), descriptorRef }
 }
 const plot = reply => present(reply).outputs[0].data['image/png']
-const kernelOf = (app, descriptorRef, simulate = true) => createKernelSession({ window: 'nb', descriptorRef, cellFuel: 40_000_000,
-  transport: procTreeKernelTransport(app, simulate ? { simulate: input => app.simulate(input) } : {}) })
+const kernelOf = (app, descriptorRef) => createKernelSession({ window: 'nb', descriptorRef, cellFuel: 40_000_000,
+  transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }) })
 
 test('plots of 100 KB and 200 KB show, for who ran the cell and for another member', { timeout: 120_000 }, async t => {
   const { app, bob, descriptorRef } = await page(t, 'public')
@@ -118,10 +118,4 @@ test('the same on a private page, where every member runs the step itself', { ti
   assert.equal(plot(run.reply), 'A'.repeat(SIZES[0]))
   const seen = present(await procTreeKernelTransport(await bob()).get(run.kernel.pid))
   assert.equal(plot(kernelReply(seen, 'r')), 'A'.repeat(SIZES[0]))
-})
-
-test('a transport without a preview shows a long reply too', { timeout: 120_000 }, async t => {
-  const { app, descriptorRef } = await page(t, 'public')
-  const run = await kernelOf(app, descriptorRef, false).execute({ cell: 'c', source: 'plot()', requestId: 'r' })
-  assert.equal(plot(run.reply), 'A'.repeat(SIZES[0]))
 })

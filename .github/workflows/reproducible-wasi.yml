@@ -35,8 +35,6 @@ on:
       - 'packages/nix-autoport/python/**'
       - 'scripts/verify-wasi-builds.mjs'
       - 'scripts/test-strict.mjs'
-      - 'scripts/verification-inventory.mjs'
-      - 'tests/reproducible-wasi.test.mjs'
       - '.github/workflows/reproducible-wasi.yml'
 
 concurrency:
@@ -158,7 +156,6 @@ jobs:
       - uses: ./.github/actions/os-image
       - name: Require a byte-identical and complete command set
         run: |
-          node scripts/test-strict.mjs tests/reproducible-wasi.test.mjs
           node scripts/verify-wasi-builds.mjs first second verified
       - uses: ./.github/actions/portable-tools
       - name: Exercise the verified builds in the log

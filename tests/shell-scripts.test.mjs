@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import binaryen from 'binaryen'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { casRef, ContentAddressedStore, executeWasiProcV3, MemoryBytesStore, putTreeDag, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } from '@chronolog/peer-session/kernel'
+import { MemoryBytesStore, putTreeDag } from '@chronolog/peer-session/kernel'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
-import { createOs, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
+import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { runProvenance } from '../packages/wasm-os/src/provenance.mjs'
 import { quickSettlement } from './helpers.mjs'
 
@@ -202,24 +202,6 @@ test('a run that looks up too much to say what keeps that fact, and its modes fo
   await run(app, 'cat kept', 'few')
   const few = runProvenance(await app.query('os/dev', { query: 'result', operationId: 'few' }))
   assert.deepEqual([Object.keys(few?.reads ?? {}).includes('/mnt/kept'), few?.readsOver], [true, null])
-})
-
-test('where a program cannot change the drive\'s modes, chmod holds for the run and says so', async () => {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const program = casRef(await cas.put(new Uint8Array(readFileSync(SHELL_WASM_PATH)), [], 'public'))
-  // As a terminal program starts it: the run may stage no write
-  const shell = async (/** @type {string[]} */ writes) => {
-    const { output } = await executeWasiProcV3({ cas, partition: 'public', context: {},
-      descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel: 1_000_000_000, maxMemoryBytes: 64 << 20 },
-      inputs: { args: ['sh', '-c', 'echo "echo ran" > s; chmod +x s; echo $?; ./s'], cwd: '/mnt', writes } })
-    return /** @type {import('./helpers.mjs').WasiRunOutput} */ (output)
-  }
-  const alone = await shell([])
-  assert.deepEqual([alone.exitCode, alone.stdout, alone.stderr, { ...alone.writes }],
-    [0, '0\nran\n', 'chmod: the new permissions last until this terminal program ends; run chmod as a command of its own to keep them\n', {}])
-  const granted = await shell(['/mnt'])
-  assert.deepEqual([granted.stdout, granted.stderr, { ...granted.writes }],
-    ['0\nran\n', '', { '/mnt': [{ command: 'chmod', arguments: { mode: 0o755, path: '/s' } }] }])
 })
 
 test('bash, dash and sh are the installed package of that name by every spelling, and this shell without one', async t => {

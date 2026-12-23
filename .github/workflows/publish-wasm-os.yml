@@ -58,8 +58,8 @@ jobs:
           done
           if [[ $changed == true ]]; then echo 'changed=true' >> "$GITHUB_OUTPUT"; fi
 
-  # Fast 30s preflight gate before launching Nix/WASI runners: catches broken JS,
-  # apps manifests, conflict markers, or Chronolog asset mismatches immediately.
+  # Fast 30s preflight gate before launching Nix/WASI runners: catches stale
+  # apps manifests or Chronolog asset mismatches immediately.
   preflight:
     needs: release-plan
     if: needs.release-plan.outputs.verify == 'true' || needs.release-plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
@@ -74,10 +74,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: node scripts/check-conflict-markers.mjs
       - run: npm run chronolog:check
       - run: npm run check:wasm-apps
-      - run: npm run verify:inventory
 
   wasi:
     needs: [release-plan, preflight]

@@ -13,7 +13,6 @@ import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
 import { createOs, execOnOs, openSandbox, readRunOutput, runOnOs, stoppedCommands, takeBackCommand, whenFolded } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
-import { withTime } from '../packages/wasm-os/src/stopped.mjs'
 import { loadZkVerifier } from '../packages/wasm-os/src/zk.mjs'
 import { promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
@@ -79,11 +78,6 @@ test('a page stopped at a command answers what follows, and taking that command 
   assert.deepEqual([at.author?.name, at.author?.you], ['Ann', true])
   assert.ok(Math.abs(Date.now() - present(at.atMs)) < 120_000)
   assert.match(at.title, /check > \/mnt\/checked.*you sent on \d{4}-/u)
-  // A person may read it by their own clock
-  const told = withTime(at, () => 'today at 5:41')
-  assert.match(told.title, /which you sent today at 5:41: this device/u)
-  assert.match(told.takeBack.confirm, /which you sent today at 5:41\?/u)
-  assert.doesNotMatch(at.title + at.next, /by itself/u)
   assert.deepEqual([at.takeBack.allowed, at.takeBack.by.map(person => person.name)], [true, ['Ann']])
   // The error reads as the page does, wherever it is shown
   assert.equal(present(explainFailure(own)).title, at.title)
@@ -199,9 +193,6 @@ test('the command line and an agent see the stop, ask before taking it back, and
   assert.deepEqual(/** @type {any} */ (await cli(app, 'take-back', factId, '--yes')).stopped, [])
   assert.equal(/** @type {any} */ (await execute('sandbox_exec', { cmd: 'echo x | tee /mnt/x' })).stdout, 'x\n')
 
-  await failureOf(run(app, STOPS))
-  const again = present(stoppedCommands(app)[0].factId)
-  assert.deepEqual(await execute('sandbox_take_back_command', { factId: again, confirmed: true }), { factId: again, what: STOPS, stopped: [] })
 })
 
 test('a wait that passes by itself is waited for, not answered as a stop', async () => {

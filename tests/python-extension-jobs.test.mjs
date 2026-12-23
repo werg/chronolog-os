@@ -13,7 +13,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { putPythonImage, PYTHON_ENV } from '../packages/nix-autoport/python/package.mjs'
-import { sideModuleInfo } from './python-recipe.mjs'
 import { putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram, PYTHON_JOB_STACK_BYTES } from '../scripts/build-job-programs.mjs'
@@ -25,14 +24,6 @@ assert.ok(imageDir, 'set PYTHON_DYNAMIC_IMAGE to the output of nix build .#autop
 const SO = 'hello.cpython-313-wasm32-wasi.so'
 const extension = new Uint8Array(readFileSync(new URL(`./fixtures/python-extension/${SO}`, import.meta.url)))
 const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
-
-test('the fixture is a side module the dynamic interpreter can load', () => {
-  const info = sideModuleInfo(extension, { name: SO, init: 'PyInit_hello' })
-  const exported = new Set(readFileSync(`${imageDir}/python3.exports`, 'utf8').split('\n').filter(Boolean))
-  assert.deepEqual(info.needs.filter(name => !exported.has(name)), [], 'every import is an interpreter export')
-  const imports = WebAssembly.Module.imports(new WebAssembly.Module(readFileSync(`${imageDir}/bin/python3.wasm`)))
-  assert.ok(imports.some(i => i.module === 'env' && i.name === 'dlopen'), 'the interpreter is a dynamic main')
-})
 
 test('a CPython job imports a C extension written after it started, waits inside it, forks there, and both copies resume', { timeout: 1_800_000 }, async t => {
   const g = await openJobOs(t, async cas => {

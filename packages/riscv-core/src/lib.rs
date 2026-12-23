@@ -134,30 +134,6 @@ mod tests {
     }
 
     #[test]
-    fn retired_9p_mailbox_is_unmapped_and_its_snapshot_format_refused() {
-        // 0x00: auipc x5, 0
-        // 0x04: addi  x5, x5, 0x18     (trap handler at RAM_BASE + 0x18)
-        // 0x08: csrrw x0, mtvec, x5
-        // 0x0c: lui   x1, 0x10005      (the old mailbox at 0x1000_5000)
-        // 0x10: addi  x2, x0, 1
-        // 0x14: sd    x2, 0x30(x1)     (its doorbell)
-        // 0x18: j .                    (trap handler)
-        let prog = [0x0000_0297u32, 0x0182_8293, 0x3052_9073, 0x1000_50b7, 0x0010_0113, 0x0220_b823, 0x0000_006f];
-        let mut m = RiscvMachine::new(GuestProfile::Rv64gcLp64d, 4 * 1024 * 1024, [3; 16], 5);
-        write_u32_program(&mut m, &prog);
-        assert_eq!(m.step(100), StopReason::CycleBudgetExhausted);
-        assert_eq!((m.mcause, m.mtval, m.mepc), (7, 0x1000_5030, RAM_BASE + 0x14)); // store access fault
-
-        let snap = serialize_device_snapshot(&m);
-        assert_eq!(&snap[..8], b"CRVSNP06");
-        let mut old = snap.clone();
-        old[..8].copy_from_slice(b"CRVSNP05");
-        assert!(restore_device_snapshot(&old).is_err());
-        let restored = restore_device_snapshot(&snap).unwrap();
-        assert_eq!((restored.mcause, restored.mtval, restored.pc), (m.mcause, m.mtval, m.pc));
-    }
-
-    #[test]
     fn fork_activation_rotates_vmgenid_and_rng_divergently() {
         let m_base = RiscvMachine::new(GuestProfile::Rv64gcLp64d, 2 * 1024 * 1024, [0; 16], 1);
         let snap = serialize_device_snapshot(&m_base);

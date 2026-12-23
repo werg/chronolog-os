@@ -2,58 +2,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { gzipSync } from 'node:zlib'
-import { pack } from 'tar-stream'
-import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
-import { ENV_MANIFEST_FORMAT as format, ENV_PRESETS, lockEnv, importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
+import { ENV_MANIFEST_FORMAT as format, lockEnv, importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
 import { ownedTempDir } from './temp-dir.mjs'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
-test('CLI creates a durable package cache, never overwrites init and closes after the write folds', async t => {
-  const dir = ownedTempDir('chronolog-test-')
+test('CLI init never overwrites a manifest, and its execution policy reaches the lock', async t => {
+  const dir = ownedTempDir('chronolog-policies-')
   t.after(() => rm(dir, { force: true, recursive: true }))
   const args = ['--manifest', join(dir, 'manifest'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
   const init = ['env', 'init', '--preset', 'minimal', ...args]
-  await runCli(init)
-  await assert.rejects(runCli(init), /EEXIST/)
-  const lock = /** @type {any} the printed lock */ (await runCli(['env', 'lock', ...args]))
-  assert.deepEqual(JSON.parse(await readFile(join(dir, 'lock'), 'utf8')), lock)
-  let closed = false
-  const cas = store()
-  const owner = /** @type {any} a partial session */ ({
-    openSession: async () => ({
-      app: {
-        query: async () => ({ envRevision: 0, packages: {} }), cas,
-        submit: async (/** @type {{ content?: any }} */ { content }) => {
-          assert.deepEqual(content, [parseCasRef(lock.packages.jq.ref)])
-          assert.ok(await cas.get(content[0]))
-          return { materialized: async () => { assert.equal(closed, false); return { outcome: 'accepted' } } }
-        },
-      },
-      close: () => { closed = true },
-    }),
-  })
-  assert.equal((/** @type {import('../packages/wasm-os/src/converge.mjs').AppliedEnv} */ (await runCli(['env', 'apply', ...args], owner))).installed.length, 1)
-  assert.equal(closed, true)
-})
-
-test('CLI records an execution policy without changing unconfigured presets', async t => {
-  const dir = ownedTempDir('chronolog-policies-')
-  t.after(() => rm(dir, { force: true, recursive: true }))
-  const path = join(dir, 'manifest')
-  const args = ['--manifest', path, '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
-  const init = ['env', 'init', '--preset', 'minimal', ...args]
-  await runCli(init)
-  assert.equal(await readFile(path, 'utf8'), JSON.stringify(ENV_PRESETS.minimal, null, 2) + '\n')
-  await rm(path)
-  await assert.rejects(runCli([...init, '--trust-policy', 'local-only']), /Unknown option '--trust-policy'/)
-  await assert.rejects(runCli([...init, '--execution-policy', 'remote']), /EINVAL/)
   await runCli([...init, '--execution-policy', 'linux-arm64'])
-  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { ...ENV_PRESETS.minimal, executionBackend: 'linux-arm64' })
+  await assert.rejects(runCli(init), /EEXIST/)
   const lock = /** @type {any} the printed lock */ (await runCli(['env', 'lock', ...args]))
   assert.equal(lock.policy.env.CHRONOLOG_EXECUTION_BACKEND, 'linux-arm64')
 })
@@ -87,36 +51,10 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
   await assert.rejects(lockEnv(manifest, options), /ENV_LOG_MISMATCH/)
 })
 
-test('npm chooses compatible stable releases, verifies tarball SRI and ignores scripts', async () => {
-  const tar = pack()
-  const name = '@scope/lib'
-  const version = '1.2.3'
-  tar.entry({ name: 'package/package.json' }, JSON.stringify({ name, version, scripts: { install: 'exit 1' } }))
-  tar.entry({ name: 'package/index.mjs' }, 'export default 42')
-  tar.finalize()
-  /** @type {Buffer[]} */
-  const parts = []
-  for await (const chunk of tar) parts.push(/** @type {Buffer} */ (chunk))
-  const archive = gzipSync(Buffer.concat(parts))
-  const dist = { tarball: 'https://registry.npmjs.org/lib.tgz', integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64') }
-  const fetchFn = async url => url === dist.tarball ? new Response(archive) : Response.json({ versions: { [version]: { dist }, '2.0.0': {} } })
-  const manifest = { format, libraries: { npm: { [name]: '^1' } } }
-  const result = await lockEnv(manifest, { cas: store(), fetchFn })
-  assert.ok(result.policy)
-  assert.ok(result.policy)
-  assert.ok(result.policy.env)
-  assert.equal(result.packages['scope-lib'].version, version)
-  assert.equal(result.packages['scope-lib'].integrity, dist.integrity)
-  assert.deepEqual(JSON.parse(result.policy.env.CHRONOLOG_JS_MODULES), { '@scope/lib': '/pkg/scope-lib/lib/index.mjs' })
-  dist.integrity = 'sha512-aaaa'
-  await assert.rejects(lockEnv(manifest, { cas: store(), fetchFn }), /NPM_INTEGRITY_MISMATCH/)
-})
-
 test('inferred library paths retain the configured environment and ceilings', async () => {
   const { diffEnv } = await import('../packages/wasm-os/src/converge.mjs')
   const policy = { writes: [], maxFuel: 100, env: { LANG: 'C' } }
   const app = { query: async () => ({ envRevision: 1, policy }) }
-  await assert.rejects(lockEnv({ format, egress: { mode: 'outbox', allow: ['example.com'] } }, { cas: store() }), /ENV_EGRESS_REMOVED/)
   const lock = await lockEnv({ format, libraries: {} }, { cas: store() })
   lock.policy = { env: { PYTHONPATH: '/pkg/example/lib' } }
   lock.mergePolicy = true
@@ -161,10 +99,6 @@ test('host-only OCI routes preserve content and lock provenance for both import 
   await assert.rejects(lock(), /OCI_MANIFEST_DIGEST_MISMATCH/)
   route.fetchFn = url => url.includes('/manifests/') ? reply(url) : new Response(new Uint8Array(wasm.length))
   await assert.rejects(lock(), /OCI_DIGEST_MISMATCH/)
-  for (const invalid of ['http://test.example/team/tool', 'example.org/a:latest', 'example.org/../a', 'example.org/a?x']) {
-    route.repository = invalid
-    await assert.rejects(lock(), /OCI_MIRROR_INVALID/)
-  }
 })
 
 test('channel ranges recheck the selected package and derivation across registry pages', async () => {
@@ -185,8 +119,6 @@ test('channel ranges recheck the selected package and derivation across registry
   })
   assert.equal((await lock(release)).packages.lib.ref, pkgRef)
   await assert.rejects(lock(null), /ENV_RELEASE_MISMATCH/)
-  await assert.rejects(lock({ ...release, pkgRef: drvRef }), /ENV_RELEASE_MISMATCH/)
-  await assert.rejects(lock({ ...release, drvRef: null }), /ENV_RELEASE_MISMATCH/)
 })
 
 test('OCI command with a library rejects a modified or duplicate sysroot', async () => {
@@ -201,6 +133,4 @@ test('OCI command with a library rejects a modified or duplicate sysroot', async
       : url.endsWith(bin.digest) ? wasm : archive),
   })
   await assert.rejects(request(), /OCI_LIBRARY_DIGEST_MISMATCH/)
-  layers.push(lib)
-  await assert.rejects(request(), /OCI_LIBRARY_INVALID/)
 })

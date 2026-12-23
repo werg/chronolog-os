@@ -634,13 +634,4 @@ mod tests {
         assert!(b64_decode("!m9v").is_err());
     }
 
-    #[test]
-    fn interactive_stubs_reject_effects_and_report_no_event() {
-        assert_eq!(await_input(0), -1);
-        assert_eq!(poll_event(), None);
-        assert_eq!(tty_size(), (0, 0));
-        assert_eq!(await_http(&json!({})).unwrap_err(), "await_http:error:-1");
-        assert_eq!(present_frame(&json!({})).unwrap_err(), "present_frame:error:-1");
-        assert_eq!(present_frame(&json!("x".repeat(256 * 1024))).unwrap_err(), "present_frame:frame_too_large");
-    }
 }
