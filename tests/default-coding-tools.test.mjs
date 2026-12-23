@@ -118,7 +118,7 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, make, npm), d
   assert.equal(core.result?.exitCode, 0, core.result?.stderr)
   assert.match(core.result.stdout, /JSON data/u)
   assert.match(core.result.stdout, /\b2048\b/u)
-  assert.match(core.result.stdout, /ok - mul\+crypto\+http/u)
+  assert.match(core.result.stdout, /✔ mul\+crypto\+http/u)
   assert.match(core.result.stdout, /\/pkg\/node/u)
   assert.match(core.result.stdout, /\/pkg\/chronolog-tools\/npm/u)
   assert.match(core.result.stdout, /builtin:dd/u)
@@ -331,4 +331,67 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
   assert.match(r3.result.stdout, />>>>>>> side/u)
   assert.match(r3.result.stdout, new RegExp(mergeSha, 'u'))
   assert.match(r3.result.stdout, /Deleted tag 'v1\.0'/u)
+})
+
+// Each expected output is what Node 24 prints for the same program.
+test('node answers as Node 24 does: inspect, the event loop, require and child_process, node:fs/promises, stdin and node --test', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, { creator, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const app = await LogApplicationSession.open({
+    genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } },
+  })
+  t.after(() => app.close())
+  await app.sync()
+  const std = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  await app.sync()
+  await createOs(app, { name: 'dev', packages: {} })
+  await installStarterPackages(app, { name: 'dev', packages: ['node'] })
+
+  const sh = async (/** @type {string} */ cmd) => {
+    const { result } = await runOnOs(app, { name: 'dev', cmd, cwd: '/mnt' })
+    return { stdout: present(result).stdout, stderr: present(result).stderr, exitCode: present(result).exitCode }
+  }
+  const prints = async (/** @type {string} */ cmd, /** @type {string[]} */ lines) => {
+    const got = await sh(cmd)
+    assert.equal(got.stdout, lines.join('\n') + '\n', got.stderr)
+  }
+
+  await prints(`node -p '[..."aab"].reduce((m, c) => (m[c] = (m[c] ?? 0) + 1, m), {})'`, ['{ a: 2, b: 1 }'])
+  await prints(`node -e 'class Box { x = 1 }; const c = {}; c.self = c; console.log(Object.groupBy([1,2,3], n => n % 2 ? "odd" : "even"), new Map([["a", 1]]), new Box(), { f() {}, d: { e: { g: {} } } }, c); console.log([true,false,true,false,true,false,true])'`, [
+    `[Object: null prototype] { odd: [ 1, 3 ], even: [ 2 ] } Map(1) { 'a' => 1 } Box { x: 1 } { f: [Function: f], d: { e: { g: {} } } } <ref *1> { self: [Circular *1] }`,
+    '[', '  true, false,', '  true, false,', '  true, false,', '  true', ']'])
+  await prints(`node -e 'setImmediate(() => console.log("immediate")); setTimeout(() => console.log("timer"), 5); Promise.resolve().then(() => console.log("micro")); process.nextTick(() => console.log("tick")); console.log("sync")'`,
+    ['sync', 'tick', 'micro', 'immediate', 'timer'])
+  await prints(`echo '{"a":1}' | node -e 'let s = ""; process.stdin.on("data", d => s += d).on("end", () => console.log(JSON.parse(s).a + 1))'`, ['2'])
+  await prints(`node -e 'console.log(Buffer.from("hé").toString("base64"), new URL("/b?x=1", "https://h.test/a").href, structuredClone({ d: 1 }), require("crypto").createHash("sha1").update("abc").digest("hex").slice(0, 8))'`,
+    ['aMOp https://h.test/b?x=1 { d: 1 } a9993e36'])
+
+  await prints(`cat > c.cjs <<'E'
+const { EventEmitter } = require('events'); const util = require('util')
+const e = new EventEmitter(); e.once('x', v => console.log('got', v)); e.emit('x', 1); console.log(e.emit('x', 2), util.format('%s %d %j', 'a', 1.5, { b: 2 }))
+module.exports = { q: 1 }
+E
+node c.cjs; node -e 'console.log(require("./c.cjs").q)'; node -e 'const {execSync, spawnSync} = require("child_process"); console.log(execSync("echo sub").toString().trim(), spawnSync("sh", ["-c", "echo out; exit 5"]).status, execSync("tr a-z A-Z", { input: "in", encoding: "utf8" }))'`,
+    ['got 1', 'false a 1.5 {"b":2}', 'got 1', 'false a 1.5 {"b":2}', '1', 'sub 5 IN'])
+
+  await prints(`cat > app.mjs <<'E'
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
+await mkdir('data/x', { recursive: true }); await writeFile('data/x/a.json', JSON.stringify({ n: [1, 2] }))
+console.log(JSON.parse(await readFile('data/x/a.json', 'utf8')), await readdir('data'), process.argv.slice(2))
+await readFile('missing').catch(error => console.log(error.code))
+process.exitCode = 4
+E
+node app.mjs one 'two three'; echo $?`, ['{ n: [ 1, 2 ] } [ \'x\' ] [ \'one\', \'two three\' ]', 'ENOENT', '4'])
+
+  const failed = await sh(`mkdir -p suite/test && cd suite && echo "import test from 'node:test'; test('good', () => {})" > test/good.test.mjs && node --test >/dev/null; echo $?; echo "import test from 'node:test'; test('bad', () => { throw new Error('x') }); test('later', () => {})" > test/bad.test.mjs; node --test; echo $?`)
+  assert.match(failed.stdout, /^0\n✖ bad \(/u, failed.stderr)
+  assert.match(failed.stdout, /\n✔ later \([\s\S]*\nℹ tests 3\n[\s\S]*ℹ pass 2\nℹ fail 1\n[\s\S]*✖ failing tests:[\s\S]*\n1\n$/u)
+
+  const thrown = await sh(`node -e 'throw new TypeError("bad thing")'`)
+  assert.equal(thrown.exitCode, 1)
+  assert.match(thrown.stderr, /^TypeError: bad thing\n/u)
+  assert.equal((await sh(`node -e 'Promise.reject(new Error("unhandled"))'`)).exitCode, 1)
+  assert.equal((await sh(`node -e 'process.exit(9)'`)).exitCode, 9)
 })

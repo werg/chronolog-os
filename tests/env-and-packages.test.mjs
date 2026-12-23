@@ -190,7 +190,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     const rSqlInit = await runOnOs(app, {
       name: 'dev',
       writes: ['db'],
-      cmd: `js -e 'chronolog.exec("CREATE TABLE kv(k TEXT, v INT)"); chronolog.exec("INSERT INTO kv VALUES (?, ?)", JSON.stringify(["score", 42])); console.log(process.env.CHRONOLOG_JS_ENGINE, fs.readFileSync("/pkg/js/lib/hello.txt"), chronolog.sha256("abc").slice(0,8))'`,
+      cmd: `js -e 'chronolog.exec("CREATE TABLE kv(k TEXT, v INT)"); chronolog.exec("INSERT INTO kv VALUES (?, ?)", JSON.stringify(["score", 42])); console.log(process.env.CHRONOLOG_JS_ENGINE, fs.readFileSync("/pkg/js/lib/hello.txt", "utf8"), chronolog.sha256("abc").slice(0,8))'`,
     })
     assert.equal(rSqlInit.result?.exitCode, 0, rSqlInit.result?.stderr)
     assert.equal(rSqlInit.result?.stdout.trim(), 'quickjs-ng-0.18.0 from-cas-libroot-v1 ba7816bf')

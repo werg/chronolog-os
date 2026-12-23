@@ -62,7 +62,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 ## Wasm runtimes and tools
 
 - **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
-- **`js.wasm`** (717 KiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node-compat shim and native `chronolog.*` bindings.
+- **`js.wasm`** (1.2 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and native `chronolog.*` bindings.
 - **`jq.wasm`** (949 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (551 KiB) & **`fd.wasm`** (530 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
 - **`tendril-build.wasm`** (2.3 MiB): Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner.
