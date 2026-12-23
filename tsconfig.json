@@ -7,7 +7,7 @@
     "rootDirs": ["packages/vm/src/machine-host", "packages/wasm-os/src"],
     "tsBuildInfoFile": ".cache/typecheck/node.tsbuildinfo"
   },
-  "include": ["scripts", "tests", "packages", "experiments", "types/*.d.ts"],
+  "include": ["scripts", "tests", "packages", "experiments", "verification", "types/*.d.ts"],
   "exclude": [
     "**/node_modules", "**/artifacts", "**/target", "**/build", "**/dist",
     "scripts/desktop-apps/*-view.mjs", "scripts/desktop-apps/emport/page.mjs",

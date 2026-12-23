@@ -39,10 +39,11 @@
     "desktop-apps:build": "node scripts/build-desktop-apps.mjs",
     "build:wasm-os:sqlite": "node scripts/build-sqlite-wasi.mjs",
     "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs",
+    "test:models": "node scripts/private-tmp.mjs node scripts/verify-models.mjs",
     "test:portable": "node scripts/private-tmp.mjs node scripts/test-strict.mjs --group portable",
     "test:rust": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.mjs sh -c 'cargo test --locked --manifest-path packages/wasm-os/Cargo.toml -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-tools -p chronolog-build && cargo test --locked --manifest-path packages/linux-image/chronolog-cli/Cargo.toml && cargo test --locked --release --no-default-features --lib --manifest-path packages/riscv-core/Cargo.toml'",
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.browser.json && node node_modules/typescript/bin/tsc -p tsconfig.strict.json",
-    "verify": "npm run typecheck && node scripts/fetch-os-image.mjs && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:portable && npm run test:chaos",
+    "verify": "npm run typecheck && node scripts/fetch-os-image.mjs && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos",
     "verify:upstream": "node scripts/private-tmp.mjs node scripts/verify-upstream.mjs",
     "bench:os": "node scripts/private-tmp.mjs node scripts/bench-os.mjs",
     "bench:os:check": "node scripts/private-tmp.mjs node scripts/bench-os.mjs --check default"
@@ -64,6 +65,7 @@
     "binaryen": "123.0.0",
     "chess.js": "1.4.0",
     "cm-chessboard": "8.15.8",
+    "tla-ts": "0.0.10",
     "typescript": "5.9.3"
   }
 }

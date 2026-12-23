@@ -6,7 +6,7 @@ Read [the verification guide](docs/VERIFICATION.md) before changing behavior. Id
 
 1. Reproduce a bug before fixing it. Add a regression test with a concrete expected outcome. For a new behavior, test a successful operation and the nearest rejected or interrupted operation.
 2. Run `npm ci --ignore-scripts` on Node 24 and `npm test`. Run `npm run test:rust` for Rust changes.
-3. Follow the guide for each affected variant. When changing a guard, charge, receipt or cancellation rule, add a test that fails without the change.
+3. Follow the guide for each affected variant. For a transition change, update the bounded model or explain why its state space is unchanged. When changing a guard, charge, receipt or cancellation rule, add a test that fails without the change.
 4. Compare retained and restored execution, warm and cold reads, and trusting and executing replicas where applicable. Use a stable operation ID across retries. Compare final outcomes after reopening.
 5. Keep checks strict. Provision missing artifacts or run the corresponding workflow. A skipped test, empty suite, compile error, timeout or missing artifact gives no positive evidence. Preserve any failing seed, first mismatching digest and run link.
 6. Say which checks you ran and what they returned. Name anything that failed, was skipped or is still running.
