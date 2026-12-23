@@ -322,6 +322,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'kernel:interrupted': t('conflict', 'Stopped. The notebook keeps its state from before this cell.', 'Run the cell again when you are ready.'),
   'kernel:exited': unavailable('The Python kernel stopped. It keeps its state from before the cell.', 'Run the cell again, or restart the kernel.'),
   'kernel:missing': unavailable('The Python kernel is gone.', 'Restart the kernel.'),
+  'kernel:long_reply': t('limit-size', 'This cell ran, but what it printed is too long to show here.', 'Print less, or save it to a file.'),
   'kernel:no_reply': unavailable('The Python kernel did not answer.', 'Restart the kernel.'),
   'kernel:start': unavailable('The Python kernel did not start.', 'Restart the kernel.'),
   'kernel:fork': unavailable('The notebook could not be copied.', RETRY),
@@ -458,12 +459,13 @@ export const ERROR_FAMILIES = Object.freeze(/** @type {[prefix: string, entry: F
 ]))
 
 // A code: `UPPER_SNAKE` (with an optional `_<digits>` tail) or `ns:snake[:snake]`.
-const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
+const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|proc:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
 
 /** @param {string} code @returns {{ entry: FailureEntry, exact: boolean } | null} */
 function lookup(code) {
   if (Object.hasOwn(ERROR_MESSAGES, code)) return { entry: ERROR_MESSAGES[code], exact: true }
   if (code.startsWith('os:wasi:')) return lookup(code.slice(3))
+  if (code.startsWith('proc:wasi:')) return lookup(code.slice(5))
   for (const [prefix, entry] of ERROR_FAMILIES) if (entry && code.startsWith(prefix)) return { entry, exact: false }
   return null
 }
@@ -512,6 +514,8 @@ function reasonText(failure) {
   // code. An Error's message is read only for codes: its text never reaches the title. A module
   // refusal's recorded `rejection` (wasi:module_too_complex:...) says more than its class's code.
   const fields = /** @type {FailureLike} */ (failure)
+  // A kernel names the process tree's refusal beside its own code
+  if (fields.code === 'kernel:refused' && failureCodes(fields.reason).length) return /** @type {string} */ (fields.reason)
   for (const key of /** @type {const} */ (['rejectionCode', 'rejection', 'code', 'reason', 'error'])) {
     const value = fields[key]
     if (typeof value === 'string' && failureCodes(value).length) return value

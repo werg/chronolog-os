@@ -15,6 +15,7 @@ import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, 
 import { submitAuthorTime } from './author-time.mjs'
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
+import { stepRefusals } from './step-refusals.mjs'
 
 export { httpRequestOrigin } from './http-policy.mjs'
 
@@ -428,6 +429,10 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
   /** @type {Promise<string[]> | null} */
   let scanning = null
   let dirty = false
+  /** Refused deliveries, by job. */
+  const refusals = stepRefusals()
+  /** The scan that delivers the next of them. @type {{ at: number, timer: ReturnType<typeof setTimeout> | undefined }} */
+  let again = { at: Infinity, timer: undefined }
   if (branch) forksOf.set(journal, (forksOf.get(journal) ?? 0) + 1)
 
   // Act on this device's fold, like any write: the delivery is done when it folds here. A later
@@ -605,9 +610,24 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
 
   function launch(/** @type {string} */ key, /** @type {() => Promise<unknown>} */ run) {
     if (running.has(key)) return
+    // A receipt the process refuses goes in again after a wait, or never where its program fails on it
+    // (step-refusals.mjs): the refusal itself changes the log, and so scans again.
+    const until = refusals.waits(key, '')
+    if (until !== null) return void scanAgainAt(until)
     running.set(key, run().catch(error => {
+      if (String(/** @type {{ reason?: unknown } | null} */ (error)?.reason ?? '').startsWith('proc:')) scanAgainAt(refusals.note(key, '', error))
       report(error, key)
     }).finally(() => running.delete(key)))
+  }
+
+  function scanAgainAt(/** @type {number} */ until) {
+    if (!unsubscribe || until >= again.at) return
+    clearTimeout(again.timer)
+    again = { at: until, timer: setTimeout(() => {
+      again = { at: Infinity, timer: undefined }
+      if (unsubscribe) scheduleScan()
+    }, Math.max(0, until - Date.now())) }
+    again.timer?.unref?.()
   }
 
   async function scan() {
@@ -632,6 +652,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
         launch(key, () => fileJob(id, row))
       }
     }
+    refusals.keep(new Set(jobs))
     return jobs
   }
 
@@ -664,6 +685,8 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     stop() {
       unsubscribe?.()
       unsubscribe = null
+      clearTimeout(again.timer)
+      again = { at: Infinity, timer: undefined }
       if (branch && !controller.signal.aborted) forksOf.set(journal, (forksOf.get(journal) ?? 1) - 1)
       controller.abort()
     },

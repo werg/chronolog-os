@@ -29,6 +29,8 @@ export const KERNEL_RUNS_KEPT = 128
  * @property {string} [reply] digest of the reply's outputs, once printed
  * @property {number | null} [count]
  * @property {'ok' | 'error'} [status]
+ * @property {string} [replyRef] in place of those three, for a reply too long for the process's record: the blob
+ *   of what the kernel printed (`stdoutDeltaRef`), which a reducer cannot read
  */
 /** @typedef {(text: string) => string} Sha256Hex */
 
@@ -115,13 +117,19 @@ export function noteKernelRuns(proc, tx, payload, sha256) {
       changed = true
     }
   }
-  if (runs.some(run => run.reply === undefined) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
+  const open = (/** @type {KernelRun} */ run) => run.reply === undefined && run.replyRef === undefined
+  if (runs.some(open) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
     for (const frame of lines(proc.stdoutDelta, FRAME_MARK)) {
       if (frame.type !== 'execute_reply' || !Array.isArray(frame.outputs)) continue
-      const at = runs.findIndex(run => run.id === frame.id && run.reply === undefined)
+      const at = runs.findIndex(run => run.id === frame.id && open(run))
       if (at < 0) continue
       runs = runs.map((run, i) => i === at ? { ...run, reply: sha256(replyText(frame.outputs)),
         count: Number.isSafeInteger(frame.execution_count) ? /** @type {number} */ (frame.execution_count) : null, status: /** @type {'ok' | 'error'} */ (frame.status === 'ok' ? 'ok' : 'error') } : run)
+      changed = true
+    }
+    const ref = proc.stdoutDeltaRef
+    if (ref !== undefined && proc.status === 'waiting' && (proc.waitReason === 'stdin' || proc.waitReason === 'input') && runs.some(open)) {
+      runs = runs.map(run => open(run) ? { ...run, replyRef: ref } : run)
       changed = true
     }
   }
