@@ -7,7 +7,7 @@
 // its refs: one fact, nothing uploaded or fetched from elsewhere. Node reads the objects from the
 // release the index names. Either way every object is checked against its hash.
 import { casRef, decodeTreeNode, parseCasRef, putTreeDag, readBlobDag } from '@chronolog/peer-session/kernel'
-import { assertRuntimeProvides } from './wasi-ext.mjs'
+import { assertRuntimeProvides, unavailableHere } from './wasi-ext.mjs'
 
 /** @import { Cas, CasRef } from './shapes.mjs' */
 /** @import { EnvLock, LockedPackage } from './env.mjs' */
@@ -182,10 +182,17 @@ export async function readNixCatalogueRoot(cas, root) {
   return checkList(JSON.parse(new TextDecoder().decode(node.bytes)))
 }
 
+/** As a field of a listed package. @param {readonly string[] | undefined} imports @returns {{ unavailable?: string }} */
+export function unavailable(imports) {
+  const why = unavailableHere(imports)
+  return why ? { unavailable: why } : {}
+}
+
 /**
  * The list the terminal's `pkg` reads, as a tree mounted at /pkg/catalogue: what each package is, its
  * commands and their refs, and the catalogue's root, which the log's host must hold for `pkg add`
- * (else whoever performs the approved run provides the packages: root-run.mjs).
+ * (else whoever performs the approved run provides the packages: root-run.mjs). A package this runtime,
+ * the one the image is made for, cannot start says so in `unavailable`: the shell cannot ask it.
  * @param {Cas} cas
  * @param {NixCatalogue} catalogue
  * @param {{ image?: Readonly<Record<string, CasRef>>, exceptions?: string }} [os] the packages the OS image
@@ -194,7 +201,7 @@ export async function readNixCatalogueRoot(cas, root) {
  */
 export async function putNixCatalogueMount(cas, catalogue, { image = {}, exceptions } = {}) {
   const list = { format: NIX_CATALOGUE_FORMAT, root: catalogue.root, exceptions: exceptions ?? null,
-    packages: catalogue.packages.map(({ attr, version, description, imports, commands }) => ({ attr, version, description, ...(imports ? { imports } : {}),
+    packages: catalogue.packages.map(({ attr, version, description, imports, commands }) => ({ attr, version, description, ...(imports ? { imports } : {}), ...unavailable(imports),
       commands: commands.map(c => ({ name: c.name, ref: c.ref, ...(c.exceptions ? { exceptions: c.exceptions } : {}),
         ...(image[c.name] === c.ref ? { image: true } : {}) })) })) }
   return (await putTreeDag(cas, { 'packages.json': JSON.stringify(list) }, 'public')).ref

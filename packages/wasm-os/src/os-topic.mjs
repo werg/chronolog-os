@@ -9,7 +9,8 @@
 //! - `account { name }`
 //! - `installPackage { name, ref, description?, schema? }` (hot-install a CAS Wasm tool; zero reboots!)
 //! - `removePackage { name }`
-//! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`
+//! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`: each package is
+//!   `{ ref, description?, schema?, requiredBy? }`, the last why it is there (package-needs.mjs)
 //! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive? }`
 //! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
@@ -120,13 +121,18 @@ const FORBIDDEN_WRITE_TOPIC = (/** @type {string} */ t) => t === 'vfs' || t === 
 // A package or command name, as the kernel accepts it: `c++` and `clang++` are names.
 const PKG_NAME_RE = /^[A-Za-z0-9._+-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
-const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
+const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
   'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'SUDO_USER', 'SUDO_UID'])
 /** @param {unknown} name @returns {name is string} */
 const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 /** @param {unknown} v @returns {v is Record<string, unknown>} */
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
+/** In `requiredBy`: somebody asked for the package itself (package-needs.mjs). */
+const ASKED = '*'
+const MAX_REQUIRED_BY = 512
+/** Why a package is installed (package-needs.mjs): names of packages, and ASKED. @param {unknown} v @returns {v is string[]} */
+const isRequiredBy = v => Array.isArray(v) && v.length > 0 && v.length <= MAX_REQUIRED_BY && v.every(by => by === ASKED || isMount(by))
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
 const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes'])
 const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
@@ -246,10 +252,15 @@ function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
   return true
 }
 
-/** @param {{ ref: CasRef, description?: unknown, schema?: unknown, job?: unknown }} input @param {RunTx} tx @param {{ sudo?: string }} [extra] @returns {OsPackage} */
-function packageEntry(input, tx, extra = {}) {
+/**
+ * A package somebody installs by itself. What needs the one it replaces needs it too.
+ * @param {{ ref: CasRef, description?: unknown, schema?: unknown, job?: unknown }} input @param {OsPackage | undefined} prior
+ * @param {RunTx} tx @param {{ sudo?: string }} [extra] @returns {OsPackage}
+ */
+function packageEntry(input, prior, tx, extra = {}) {
   return {
     ref: input.ref,
+    ...(prior?.requiredBy ? { requiredBy: [...new Set([ASKED, ...prior.requiredBy])].sort() } : {}),
     ...(typeof input.description === 'string' ? { description: input.description } : {}),
     ...(input.schema && typeof input.schema === 'object' ? { schema: /** @type {JsonObject} */ (input.schema) } : {}),
     ...(typeof input.job === 'string' ? { job: input.job } : {}),
@@ -276,7 +287,7 @@ function applyRootPackages(packages, writes, tx, sudo) {
       if (Object.keys(args).some(k => !['name', 'ref', 'description'].includes(k)) ||
           typeof args.ref !== 'string' || !CAS_REF_RE.test(args.ref) ||
           (args.description !== undefined && typeof args.description !== 'string')) return { ok: false, code: 'os:invalid_package_ref' }
-      next[args.name] = packageEntry({ ...args, ref: args.ref }, tx, { sudo })
+      next[args.name] = packageEntry({ ...args, ref: args.ref }, next[args.name], tx, { sudo })
     } else if (write.command === 'removePackage') {
       if (Object.keys(args).length !== 1 || !Object.hasOwn(next, args.name)) return { ok: false, code: 'os:unknown_package' }
       delete next[args.name]
@@ -309,10 +320,12 @@ function applyEnvironment(state, input, tx, ctx) {
   const addedBy = signerPrincipal(tx)
   for (const [name, item] of Object.entries(add)) {
     if (!isObject(item) || typeof item.ref !== 'string' || !CAS_REF_RE.test(item.ref)) return { ok: false, code: 'os:invalid_package_ref' }
+    if (item.requiredBy !== undefined && !isRequiredBy(item.requiredBy)) return { ok: false, code: 'os:invalid_required_by' }
     packages[name] = {
       ref: item.ref, addedBy, addedAtMs: tx.authorTimestampMs,
       ...(typeof item.description === 'string' ? { description: item.description } : {}),
       ...(isObject(item.schema) ? { schema: /** @type {JsonObject} */ (item.schema) } : {}),
+      ...(item.requiredBy !== undefined ? { requiredBy: item.requiredBy } : {}),
     }
   }
   for (const name of remove) delete packages[name]
@@ -348,6 +361,8 @@ function applyEnvironment(state, input, tx, ctx) {
 /** @param {OsState} state @param {CommandEnvOptions} options */
 function commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }) {
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
+  // Why packages are there, for `pkg remove`; nothing for those only asked for
+  const needs = Object.fromEntries(Object.entries(state.packages ?? {}).filter(([, p]) => p?.requiredBy).map(([name, p]) => [name, p.requiredBy]))
   /** @type {Record<string, string>} */
   const env = pure
     ? {
@@ -363,6 +378,7 @@ function commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo
         ...(sudo !== null
           ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: /** @type {string} */ (self) }
           : { USER: account.user, UID: String(account.uid), HOME: `/mnt/home/${account.user}` }),
+        ...(Object.keys(needs).length ? { CHRONOLOG_PACKAGE_NEEDS: JSON.stringify(needs) } : {}),
         CHRONOLOG_PRINCIPAL: principal,
         CHRONOLOG_IDENTITY: identityKind(tx),
         PWD: cwd,
@@ -663,7 +679,7 @@ export default {
       if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
       // A job build runs only if the process tree also lists its descriptor (an admin binding).
       if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
-      const packages = { ...(state.packages || {}), [input.name]: packageEntry({ ...input, ref: input.ref }, tx) }
+      const packages = { ...(state.packages || {}), [input.name]: packageEntry({ ...input, ref: input.ref }, state.packages?.[input.name], tx) }
       return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
     }
 
@@ -716,7 +732,7 @@ export default {
     }
     if (q?.query === 'environment') {
       return { packages: state.packages, policy: state.policy ?? {}, drive: state.drive,
-        migration: state.migration ?? null, envRevision: state.envRevision ?? 0 }
+        migration: state.migration ?? null, envRevision: state.envRevision ?? 0, keepsRequiredBy: true }
     }
     if (q && typeof q === 'object' && q.query === 'result') {
       const kept = /** @type {KeptRun[]} */ (runsKept(ctx))
