@@ -18,10 +18,11 @@ const dir = tempDir(test, 'pip-builds-')
 const compiler = join(dir, 'cc')
 writeFileSync(compiler, '')
 writeFileSync(join(dir, 'chronolog_pip.py'), SOURCE)
+writeFileSync(join(dir, 'Python.h'), '')
 
 // Load the module, take away `missing`, configure pip as its import would, and report.
 const PROBE = `
-import json, os, sys
+import json, os, sys, sysconfig
 sys.path.insert(0, sys.argv[1])
 for key in list(os.environ):
     if key.startswith('PIP_') or key in ('CC', 'CXX', 'LDSHARED', 'LDCXXSHARED', 'AR', 'CFLAGS', 'SOURCE_DATE_EPOCH'):
@@ -29,6 +30,7 @@ for key in list(os.environ):
 os.environ['PIP_FIND_LINKS'] = '/nowhere'   # so patch() does not list the wheelhouse (no pip here)
 os.environ.update(json.loads(sys.argv[3]))
 import chronolog_pip as pip
+sysconfig.get_path = lambda name: sys.argv[1]   # C headers, which the host's Python may lack
 pip.COMPILER = sys.argv[2]
 missing = sys.argv[4]
 if missing == 'compiler':
