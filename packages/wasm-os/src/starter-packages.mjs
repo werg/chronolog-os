@@ -87,7 +87,7 @@ export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterP
     name: 'chronolog-tools',
     version: '0.1.0',
     wasmPath: toolArtifact('chronolog-tools.wasm'),
-    description: 'Directly-compiled Rust WASI multicall developer suite (curl, wget, npm, npx, make, zip, unzip, HTTPS Git) over /dev/chronolog',
+    description: 'Directly-compiled Rust WASI multicall developer suite (curl, wget, npm, npx, zip, unzip, HTTPS Git) over /dev/chronolog',
   }),
   filter: Object.freeze({
     name: 'filter',

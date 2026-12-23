@@ -1215,7 +1215,7 @@ impl Shell {
         // 4. The program of a package
         if let Some(rc) = self.run_package(cmd, args, stdin, stdout, stderr) { return rc; }
         // Directly-compiled Rust WASI multicall binary (/pkg/chronolog-tools)
-        if matches!(cmd, "npm" | "npx" | "curl" | "wget" | "make" | "unzip" | "zip") {
+        if matches!(cmd, "npm" | "npx" | "curl" | "wget" | "unzip" | "zip") {
             let mut tool_args = Vec::with_capacity(args.len() + 1);
             tool_args.push(cmd.to_string());
             tool_args.extend_from_slice(args);

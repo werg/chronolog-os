@@ -1,5 +1,4 @@
 mod http;
-mod make;
 mod npm;
 mod zip;
 
@@ -27,11 +26,10 @@ fn main() {
         "git-https" => http::run_git_https(rest, &cwd),
         "zip" => zip::run_zip(rest, &cwd),
         "unzip" => zip::run_unzip(rest, &cwd),
-        "make" => make::run_make(rest, &cwd),
         "npm" => npm::run_npm(rest, &cwd),
         "npx" => npm::run_npx(rest, &cwd),
         _ => {
-            eprintln!("Usage: chronolog-tools <curl|wget|npm|npx|make|zip|unzip|git-https> [args...]");
+            eprintln!("Usage: chronolog-tools <curl|wget|npm|npx|zip|unzip|git-https> [args...]");
             2
         }
     };
@@ -102,22 +100,6 @@ mod tests {
         zip::create_zip(&evil, &[("../escape.txt".to_string(), b"nope".to_vec())]).unwrap();
         assert_eq!(zip::run_unzip(&["-q".into(), "-d".into(), dest.to_string_lossy().into(), evil.to_string_lossy().into()], &dir), 1);
         assert!(!dir.join("escape.txt").exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn make_parses_vars_phony_and_auto_vars() {
-        let dir = temp_dir("make");
-        fs::write(dir.join("Makefile"), "MSG := ok\n.PHONY: all\nall: out.txt\nout.txt: in.txt\n\t@echo $(MSG) > $@\n").unwrap();
-        fs::write(dir.join("in.txt"), b"seed\n").unwrap();
-        let mut ran = Vec::new();
-        let rc = make::run_make_with(&[], &dir, |cmd, d| {
-            ran.push(cmd.to_string());
-            fs::write(d.join("out.txt"), b"ok\n").unwrap();
-            Ok(0)
-        });
-        assert_eq!(rc, 0);
-        assert_eq!(ran, vec!["echo ok > out.txt"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

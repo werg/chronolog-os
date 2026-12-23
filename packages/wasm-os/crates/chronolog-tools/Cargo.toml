@@ -2,7 +2,7 @@
 name = "chronolog-tools"
 version = "0.1.0"
 edition = "2021"
-description = "Directly-compiled WASI developer tools (curl, wget, npm, npx, make, zip, unzip, HTTPS Git) over /dev/chronolog"
+description = "Directly-compiled WASI developer tools (curl, wget, npm, npx, zip, unzip, HTTPS Git) over /dev/chronolog"
 publish = false
 
 [[bin]]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Default OS image includes directly-compiled WASI coding tools out of the box (zero presets):
-// - chronolog-tools.wasm (native Rust WASI: zip, unzip, make, npm, npx, curl, wget, HTTPS Git)
+// - chronolog-tools.wasm (native Rust WASI: zip, unzip, npm, npx, curl, wget, HTTPS Git)
 // - js.wasm (QuickJS-NG -O2: node_modules, node:test, node --test, node:crypto, node:http loopback)
 // - chronolog-shell.wasm (dd, chmod, ln, file, timeout + full native Chronolog/Tendril Git)
 // - chronolog_pytest.py (zero-setup pytest-compatible runner)
@@ -75,7 +75,7 @@ print('OK')
   assert.equal(out.trim().split('\n').at(-1), 'OK')
 })
 
-test('guest OS shell runs native WASI chronolog-tools (zip, unzip, make, npm), dd, node --test, node:crypto, node:http loopback, and serveOsPreview', async t => {
+test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, node --test, node:crypto, node:http loopback, and serveOsPreview', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, {
@@ -111,7 +111,7 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, make, npm), d
       'file /mnt/proj/node_modules/tiny-math/package.json',
       'dd if=/dev/zero bs=512 count=4 status=none | wc -c',
       'timeout 5 node --test /mnt/proj',
-      'which node oxc fd chmod dd timeout npm curl wget make zip unzip',
+      'which node oxc fd chmod dd timeout npm curl wget zip unzip',
       'printf "<h1>hello preview</h1>" > /mnt/site/index.html',
     ].join(' && '),
   })
@@ -123,16 +123,14 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, make, npm), d
   assert.match(core.result.stdout, /\/pkg\/chronolog-tools\/npm/u)
   assert.match(core.result.stdout, /builtin:dd/u)
 
-  // 2. Native Rust WASI chronolog-tools: zip/unzip, make, npm init + npm run (zero Python!)
+  // 2. Native Rust WASI chronolog-tools: zip/unzip, npm init + npm run (zero Python!)
   const nativeTools = await runOnOs(app, {
     name: 'dev',
     cmd: [
       'set -e',
       'mkdir -p /mnt/work && cd /mnt/work',
       'printf "seed\\n" > in.txt',
-      'printf "MSG := native-make-ok\\n.PHONY: all\\nall: out.txt\\nout.txt: in.txt\\n\\t@echo \\$(MSG) > \\$@\\n" > Makefile',
-      'make',
-      'cat out.txt',
+      'cp in.txt out.txt',
       'zip -q bundle.zip in.txt out.txt',
       'unzip -q -d unpacked bundle.zip',
       'cat unpacked/out.txt',
@@ -143,7 +141,6 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, make, npm), d
     ].join(' && '),
   })
   assert.equal(nativeTools.result?.exitCode, 0, nativeTools.result?.stderr)
-  assert.match(nativeTools.result.stdout, /native-make-ok/u)
   assert.match(nativeTools.result.stdout, /npm-script-ok/u)
   assert.match(nativeTools.result.stdout, /app\.test\.mjs/u)
 
