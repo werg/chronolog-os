@@ -570,7 +570,7 @@ get(hash) {
 const raw = casGet(hash)
 if (typeof raw !== 'string') return null
 const parsed = JSON.parse(raw)
-return typeof parsed?.bytesHex === 'string' ? hexToBytes(parsed.bytesHex) : null
+return typeof parsed?.bytesHex === 'string' ? { bytes: hexToBytes(parsed.bytesHex), links: parsed.links } : null
 },
 
 
@@ -1019,9 +1019,9 @@ if (path === '/chronolog/source/blob') {
 if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
 const hash = typeof req.hash === 'string' ? req.hash : ''
 if (!HEX64_RE.test(hash)) return refusal('source:invalid_hash', 'hash must be 64 lowercase hex characters')
-const bytes = this.cas.get(hash)
-if (bytes === null) return refusal('source:blob_not_found', \`blob \${hash} not found\`)
-return reply({ ok: true, bytesB64: base64Encode(bytes) })
+const node = this.cas.get(hash)
+if (node === null) return refusal('source:blob_not_found', \`blob \${hash} not found\`)
+return reply({ ok: true, bytesB64: base64Encode(node.bytes), links: node.links })
 }
 if (path === '/chronolog/source/put-blob') {
 if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
