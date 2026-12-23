@@ -1,6 +1,6 @@
 {
   "format": "chronolog-autoport-preinstalled/v1",
-  "bytes": 24591214,
+  "bytes": 26259162,
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
   "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
   "packages": [
@@ -1753,6 +1753,102 @@
           "exceptions": null,
           "sha256": "989820c10548967d18f7a8a272b48eb009dfd1b4092ad1673025b94a0565cea4",
           "bytes": 434302
+        }
+      ]
+    },
+    {
+      "attr": "gnugrep",
+      "target": "wasi-posix",
+      "pname": "gnugrep",
+      "version": "3.12",
+      "primary": "grep",
+      "narHash": "sha256-I7Ay7aF2mD8Z1HtsXKHYnq7LU6Nl/Ofh7LagEs8jVjw=",
+      "data": [],
+      "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
+      "commands": [
+        {
+          "name": "grep",
+          "exceptions": null,
+          "sha256": "0f0e5b1ee2a1c4fc8457e3bac69e535926546f27f679c9552b40c1749d69d6ff",
+          "bytes": 562198
+        }
+      ]
+    },
+    {
+      "attr": "gnupatch",
+      "target": "wasi-posix",
+      "pname": "patch",
+      "version": "2.8.1",
+      "primary": "patch",
+      "narHash": "sha256-xTLnTx8Uv7VkIEQGeA8Tr6Whi0DDrTjcUD9K+nsT9gk=",
+      "data": [],
+      "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
+      "commands": [
+        {
+          "name": "patch",
+          "exceptions": null,
+          "sha256": "e8180be9992830116a4678ed3a37da6a4d6d3dd82dc2729c84ca094bc677a5a1",
+          "bytes": 170590
+        }
+      ]
+    },
+    {
+      "attr": "zip",
+      "target": "wasi-posix",
+      "pname": "zip",
+      "version": "3.0",
+      "primary": "zip",
+      "narHash": "sha256-wWidTw+N9MIum6YATGGX9h+5jtd19ZaNAUCs7x0QeTk=",
+      "data": [],
+      "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
+      "commands": [
+        {
+          "name": "zip",
+          "exceptions": null,
+          "sha256": "35edec9ba73984db216c6d7bf4b60c5a859b4b386afa0978399bf28a2bed2272",
+          "bytes": 252670
+        },
+        {
+          "name": "zipcloak",
+          "exceptions": null,
+          "sha256": "4255f88a9ce63bbe0a6c87ca8d8bc72d013c19a08d3980922994e884f9ed1ad4",
+          "bytes": 115649
+        },
+        {
+          "name": "zipnote",
+          "exceptions": null,
+          "sha256": "546dcbde29a91ffb88d11df113ea2627ef739bc49688ef43e13f7d9906ac064f",
+          "bytes": 103108
+        },
+        {
+          "name": "zipsplit",
+          "exceptions": null,
+          "sha256": "f41a883ea1a017e065d1d3e8d7dc23bc9ab12363f58e707ae339bb4a5bd51b42",
+          "bytes": 105567
+        }
+      ]
+    },
+    {
+      "attr": "unzip",
+      "target": "wasi-posix",
+      "pname": "unzip",
+      "version": "6.0",
+      "primary": "unzip",
+      "narHash": "sha256-okqTQilkPD1yjZcNswtjIYaPfcnjqEQxjKREe1ABJHs=",
+      "data": [],
+      "overlaySha256": "0fd88ecc0e3881366521027d0c9204db3eaee9f0d3922329fb9d74b7fe0da46b",
+      "commands": [
+        {
+          "name": "unzip",
+          "exceptions": null,
+          "sha256": "41d0c66b34655d033d7808943960b3fc9dec6dcfb9f32d3c8021785ea5fc11ec",
+          "bytes": 205266
+        },
+        {
+          "name": "funzip",
+          "exceptions": null,
+          "sha256": "94c8bc9f459d11820254c08314490c6656b7e33f521d28307721a0c789d9bcf1",
+          "bytes": 52817
         }
       ]
     },

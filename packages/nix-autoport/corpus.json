@@ -20,7 +20,7 @@
   "diffutils",
   "findutils",
   "coreutils",
-  "patch",
+  "gnupatch",
   "gnutar",
   "gnumake",
   "pv",
