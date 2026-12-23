@@ -125,7 +125,7 @@ export function searchNixPackages(catalogue, query = '') {
 /**
  * The lock entries of `pkg`: one for each command, by the name it mounts under. `catalogue` names the
  * root its objects are under, so a host that holds that root needs nothing more (`applyEnv` `hostRoots`).
- * @param {NixCatalogue} catalogue
+ * @param {Pick<NixCatalogue, 'root'>} catalogue
  * @param {CataloguePackage} pkg
  * @returns {Record<string, LockedPackage>}
  */
@@ -143,7 +143,8 @@ export function nixCatalogueEntries(catalogue, pkg) {
 /**
  * An environment lock of catalogue packages alone, for a page: apply it with converge.mjs
  * `applyEnv(app, { lock, hostRoots: [catalogue.root] })` where the page's host holds the catalogue.
- * @param {NixCatalogue} catalogue
+ * The list a root names (`readNixCatalogueRoot`) with that root is enough.
+ * @param {CatalogueList & Pick<NixCatalogue, 'root'>} catalogue
  * @param {readonly string[]} attrs
  * @returns {EnvLock}
  */
