@@ -1,14 +1,26 @@
 //! State scoped to one interpreter. There is no ambient POSIX signal queue
 //! in WASI. The shell can send itself INT at a deterministic command boundary.
 use super::{tokenize, Shell, Token};
+use crate::coreutils;
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::fs;
+use std::io::{ErrorKind, Write};
 use std::rc::Rc;
 
 pub(super) fn identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
     matches!(bytes.next(), Some(b'_' | b'a'..=b'z' | b'A'..=b'Z'))
         && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
+}
+
+/// The `set -o` name of a one-letter option.
+fn flag_name(letter: char) -> Option<&'static str> {
+    Some(match letter {
+        'e' => "errexit",
+        'u' => "nounset",
+        'x' => "xtrace",
+        _ => return None,
+    })
 }
 
 impl Shell {
@@ -111,6 +123,96 @@ impl Shell {
         self.exit_requested.unwrap_or(0)
     }
 
+    /// Turn a `set -o` option on or off; false when there is no such option.
+    fn set_option(&mut self, name: &str, enabled: bool) -> bool {
+        match name {
+            "errexit" => self.errexit = enabled,
+            "nounset" => self.nounset = enabled,
+            "pipefail" => self.pipefail = enabled,
+            "xtrace" => self.xtrace = enabled,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Run this new shell as `sh args...` does: `sh [options] [script [args...]]`,
+    /// `sh [options] -c commands [name [args...]]`, or commands from `stdin` (also `-s [args...]`).
+    /// `self.arg0` is the name it was started by.
+    pub fn invoke(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let (mut commands, mut from_stdin) = (false, false);
+        let mut i = 0;
+        while let Some(arg) = args.get(i).map(String::as_str) {
+            if arg == "--" || arg == "-" {
+                i += 1;
+                break;
+            }
+            let enabled = arg.starts_with('-');
+            if arg.len() < 2 || !(enabled || arg.starts_with('+')) {
+                break;
+            }
+            i += 1;
+            // There are no startup files to read or skip
+            if matches!(arg, "--login" | "--noprofile" | "--norc") {
+                continue;
+            }
+            for ch in arg[1..].chars() {
+                let known = match ch {
+                    'c' if enabled => { commands = true; true }
+                    's' if enabled => { from_stdin = true; true }
+                    'l' if enabled => true,
+                    'o' => {
+                        i += 1;
+                        args.get(i - 1).is_some_and(|name| self.set_option(name, enabled))
+                    }
+                    _ => flag_name(ch).is_some_and(|name| self.set_option(name, enabled)),
+                };
+                if !known {
+                    let name = if ch == 'o' { args.get(i - 1).map_or("", String::as_str) } else { "" };
+                    let _ = match (arg.starts_with("--"), ch) {
+                        (true, _) => writeln!(stderr, "sh: {arg}: invalid option"),
+                        (_, 'o') => writeln!(stderr, "sh: {}o {name}: invalid option name", &arg[..1]),
+                        _ => writeln!(stderr, "sh: {}{ch}: invalid option", &arg[..1]),
+                    };
+                    return 2;
+                }
+            }
+        }
+        let operands = args.get(i..).unwrap_or_default();
+        if commands {
+            let Some(script) = operands.first() else {
+                let _ = writeln!(stderr, "sh: -c: option requires an argument");
+                return 2;
+            };
+            if let Some(name) = operands.get(1) { self.arg0 = name.clone(); }
+            self.pos_args = operands.get(2..).unwrap_or_default().to_vec();
+            return self.run_script(script, stdin, stdout, stderr);
+        }
+        let Some(file) = operands.first().filter(|_| !from_stdin) else {
+            self.pos_args = operands.to_vec();
+            return self.run_script(&String::from_utf8_lossy(stdin), &[], stdout, stderr);
+        };
+        let path = coreutils::resolve_path(&self.cwd, file);
+        if fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let _ = writeln!(stderr, "sh: {file}: Is a directory");
+            return 126;
+        }
+        match fs::read_to_string(&path) {
+            Ok(script) => {
+                self.arg0 = file.clone();
+                self.pos_args = operands[1..].to_vec();
+                self.run_script(&script, stdin, stdout, stderr)
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let _ = writeln!(stderr, "sh: {file}: No such file or directory");
+                127
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "sh: {file}: {e}");
+                126
+            }
+        }
+    }
+
     pub(super) fn options(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
         let mut opts = args.iter().map(String::as_str);
         while let Some(opt) = opts.next() {
@@ -127,20 +229,10 @@ impl Shell {
                 break;
             }
             for ch in opt[1..].chars() {
-                let name = match ch {
-                    'e' => "errexit",
-                    'u' => "nounset",
-                    'o' => opts.next().unwrap_or(""),
-                    _ => opt,
-                };
-                match name {
-                    "errexit" => self.errexit = enabled,
-                    "nounset" => self.nounset = enabled,
-                    "pipefail" => self.pipefail = enabled,
-                    _ => {
-                        let _ = writeln!(stderr, "set: invalid option {name}");
-                        return 2;
-                    }
+                let name = if ch == 'o' { opts.next().unwrap_or("") } else { flag_name(ch).unwrap_or(opt) };
+                if !self.set_option(name, enabled) {
+                    let _ = writeln!(stderr, "set: invalid option {name}");
+                    return 2;
                 }
             }
         }
