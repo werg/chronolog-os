@@ -2,31 +2,12 @@
 
 mod ignore;
 
-use ignore::{glob_to_regex, walk_root, WalkOptions};
+use ignore::{parse_gitignore_rule, walk_root, GlobRule, WalkOptions};
 use regex::{Regex, RegexBuilder};
 use serde_json::json;
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
-
-struct GlobFilter {
-    negated: bool,
-    re: Regex,
-}
-
-fn matches_globs(globs: &[GlobFilter], rel_path: &str) -> bool {
-    if globs.is_empty() {
-        return true;
-    }
-    let has_pos = globs.iter().any(|g| !g.negated);
-    let mut matched = !has_pos;
-    for g in globs {
-        if g.re.is_match(rel_path) {
-            matched = !g.negated;
-        }
-    }
-    matched
-}
 
 fn search_bytes(
     re: &Regex,
@@ -152,7 +133,7 @@ fn main() {
     let mut before: usize = 0;
     let mut after: usize = 0;
     let mut max_depth: Option<usize> = None;
-    let mut globs: Vec<GlobFilter> = Vec::new();
+    let mut globs: Vec<GlobRule> = Vec::new();
     let mut pattern: Option<String> = None;
     let mut paths: Vec<String> = Vec::new();
 
@@ -191,14 +172,11 @@ fn main() {
                 }
                 "-g" | "--glob" if i + 1 < args.len() => {
                     i += 1;
-                    let raw = &args[i];
-                    let (negated, pat) = match raw.strip_prefix('!') {
-                        Some(rest) => (true, rest),
-                        None => (false, raw.as_str()),
+                    let Some(glob) = parse_gitignore_rule(&args[i]) else {
+                        eprintln!("rg: error parsing glob '{}'", args[i]);
+                        std::process::exit(2);
                     };
-                    if let Some(re) = glob_to_regex(pat, pat.starts_with('/')) {
-                        globs.push(GlobFilter { negated, re });
-                    }
+                    globs.push(glob);
                 }
                 "-C" | "--context" if i + 1 < args.len() => {
                     i += 1;
@@ -255,6 +233,7 @@ fn main() {
         hidden,
         no_ignore,
         max_depth,
+        globs,
     };
     let mut stdout = io::stdout().lock();
 
@@ -265,7 +244,7 @@ fn main() {
         let mut count = 0;
         for root in &paths {
             for ent in walk_root(root, &walk_opts) {
-                if !ent.is_dir && matches_globs(&globs, &ent.rel_path) {
+                if !ent.is_dir {
                     let _ = writeln!(stdout, "{}", ent.display_path);
                     count += 1;
                 }
@@ -318,7 +297,7 @@ fn main() {
     let mut files = Vec::new();
     for root in &paths {
         for ent in walk_root(root, &walk_opts) {
-            if !ent.is_dir && matches_globs(&globs, &ent.rel_path) {
+            if !ent.is_dir {
                 files.push(ent);
             }
         }

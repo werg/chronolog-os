@@ -1,5 +1,6 @@
 //! The text tools scripts are built from: grep, sort, uniq, cut, tr, head, tail and date.
 use crate::coreutils::{escapes, read_inputs, resolve_path, Escapes};
+use crate::ignore::{parse_gitignore_rule, walk, WalkOptions};
 use regex::{Regex, RegexBuilder};
 use crate::support::unsupported;
 use std::cmp::Ordering;
@@ -182,8 +183,6 @@ impl Grep {
 
 /// The files below a directory that a search reads.
 struct Choice {
-    /// Leave out `.git`.
-    git: bool,
     include: Vec<crate::glob::Glob>,
     exclude: Vec<crate::glob::Glob>,
     /// Directories.
@@ -202,7 +201,7 @@ impl Choice {
         let Ok(entries) = fs::read_dir(path) else { return };
         let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
-        for name in names.iter().filter(|n| !self.git || *n != ".git") {
+        for name in &names {
             let below = |base: &str| format!("{}/{name}", base.trim_end_matches('/'));
             let path = below(path);
             if any(&self.skipped, name) && fs::metadata(&path).is_ok_and(|m| m.is_dir()) { continue; }
@@ -268,7 +267,7 @@ pub fn grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
         return i32::from(search.search(stdin, None, &regex, stdout) == 0);
     }
     if operands.is_empty() { operands.push(".".into()); }
-    let choice = Choice { git: false, include, exclude, skipped };
+    let choice = Choice { include, exclude, skipped };
     let mut files = Vec::new();
     let mut rc = 0;
     let mut names = operands.len() > 1 || recursive;
@@ -333,10 +332,20 @@ pub fn rg(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
         return i32::from(search.search(stdin, None, &regex, stdout) == 0);
     }
     if operands.is_empty() { operands.push(".".into()); }
-    let globs = |not: bool| values('g').filter(|g| g.starts_with('!') == not).map(|g| crate::glob::Glob::new(g.trim_start_matches('!'))).collect();
-    let choice = Choice { git: true, include: globs(false), exclude: globs(true), skipped: globs(true) };
+    let mut globs = Vec::new();
+    for glob in values('g') {
+        let Some(rule) = parse_gitignore_rule(glob) else {
+            let _ = writeln!(stderr, "rg: error parsing glob '{glob}'");
+            return 2;
+        };
+        globs.push(rule);
+    }
+    let choice = WalkOptions { hidden: false, no_ignore: false, max_depth: None, globs };
     let mut files = Vec::new();
-    for root in operands { choice.search(&root, &resolve_path(cwd, &root), &mut files); }
+    for root in operands {
+        let found = walk(&resolve_path(cwd, &root), &root, cwd, &choice);
+        files.extend(found.into_iter().filter(|e| !e.is_dir).map(|e| (e.display_path, e.abs_path)));
+    }
     let mut total = 0;
     for (name, path) in files {
         if let Ok(bytes) = fs::read(&path) {

@@ -111,6 +111,7 @@ fn main() {
         hidden,
         no_ignore,
         max_depth,
+        globs: Vec::new(),
     };
     let mut stdout = io::stdout().lock();
     let mut json_entries = Vec::new();
