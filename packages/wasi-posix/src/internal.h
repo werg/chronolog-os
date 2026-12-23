@@ -40,6 +40,10 @@ int __chronolog_child_take(int pid);   /* pid > 0: 1 if it was ours; pid <= 0: a
 int __chronolog_child_known(int pid);
 void __chronolog_child_none(void);   /* a forked child has none of its parent's children */
 
+/* The one account (identity.c). */
+unsigned __chronolog_uid(void);
+#define CHRONOLOG_GID 1000u
+
 /* Run pending signal handlers. Returns 1 if a handler ran that does not restart calls. */
 int __chronolog_signals_dispatch(void);
 /* The descriptor is the terminal and waits (no O_NONBLOCK): EAGAIN means "suspended, retry". */

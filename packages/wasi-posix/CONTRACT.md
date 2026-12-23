@@ -179,7 +179,8 @@ wasi-libc's `L_tmpnam` (20). The working directory comes from `PWD` at startup, 
 
 ## Accounts and network
 
-There is one account, user and group 0, named by `LOGNAME` or `USER` with the home directory `HOME`.
+There is one account, an ordinary user: user ID `UID` from the environment (1001 without it), group
+1000. It owns every file (`stat`), and is named by `LOGNAME` or `USER` with the home directory `HOME`.
 `getpwnam`, `getpwuid`, `getgrnam` and `getgrgid` find it and nobody else; with neither variable set
 they find nobody. `chown` to that account succeeds and to another is `EPERM`, as are `setuid` and the
 rest. There is no network: `socket` is `ENOSYS`, `getaddrinfo` fails with `EAI_SYSTEM`, and

@@ -168,8 +168,9 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
     sigset_t empty;
     sigemptyset(&empty);
     /* Children start with default dispositions and an empty mask; there are no sessions,
-     * process groups, user IDs or schedulers to set. */
-    if (flags & (POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return ENOTSUP;
+     * user IDs or schedulers to set. A child's process group is its own, which is what group 0 asks for. */
+    if (flags & POSIX_SPAWN_SETPGROUP && attr->__pgrp) return ENOTSUP;
+    if (flags & (POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return ENOTSUP;
     if (flags & POSIX_SPAWN_SETSIGMASK && memcmp(&attr->__mask, &empty, sizeof empty)) return ENOTSUP;
   }
   struct buffer args = {0}, env = {0};
