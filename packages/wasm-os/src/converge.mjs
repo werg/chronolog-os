@@ -195,7 +195,6 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false, remove
   /** @type {EnvUpdate[]} */
   const updates = [{ topic, command: 'applyEnv', input }]
   const add = (/** @type {string} */ topic, /** @type {string} */ command, /** @type {Record<string, unknown>} */ args) => updates.push({ topic, command, input: { command, arguments: args } })
-  if (input.seeds) add(current.drive, 'applyFrom', { topic })
   if (lock.sql && current.migration !== sqlMigId) {
     input.migration = sqlMigId
     add('db', 'migrate', { statements: lock.sql })
@@ -218,14 +217,15 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false, remove
       ...(spec.capabilities !== undefined ? { capabilities: spec.capabilities } : {}),
       permissions: spec.permissions ?? {}, argv: spec.argv ?? [pid], env: spec.env ?? {}, runFirstQuantum: false })
   }
-  const changed = keys(expected).length > 0 || input.policy !== undefined || updates.length > 1
+  const changed = keys(expected).length > 0 || input.policy !== undefined || input.seeds !== undefined || updates.length > 1
   const task = changed ? operation({
     scope: app.applicationId ?? topic, id: operationId, basis: current.envRevision,
     intent: { updates }, reads: { [topic]: String(current.envRevision),
       ...Object.fromEntries(keys(expected).map(name => [topic + '/pkg/' + name, expected[name]])),
       ...Object.fromEntries(keys(seeds).map(path => [current.drive + ':' + path.slice(4), null])),
     },
-    writes: [...new Set(updates.map(update => update.topic))],
+    // The drive takes the seeds from this topic, in the same write
+    writes: [...new Set([...updates.map(update => update.topic), ...(input.seeds ? [current.drive] : [])])],
   }) : null
   return { osName, changed, packages, remove, updates: /** @type {{ updates: EnvUpdate[] } | undefined} */ (task?.intent)?.updates ?? [], task }
 }

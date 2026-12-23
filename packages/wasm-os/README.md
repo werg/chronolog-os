@@ -30,6 +30,34 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### wasm-os 0.10.1 and wasm-os-tools 0.7.1
+
+`npm install` and `npx` work again. In `@chronolog/wasm-os-tools` 0.6.2 and 0.7.0 every `npm
+install` failed with `chronolog:invalid_request` and fetched nothing, so `npx` had nothing to run:
+`npm` sent an `Accept` header, which an OS HTTP request cannot carry. Version ranges with parts left
+out or combined (`^2.1`, `~1`, `1.x`, `>=1 <3`, `1 - 2`, `a || b`) now find their version,
+prereleases count as they do in npm, and `latest` wins when the range takes it. A range that leaves
+`latest` out needs the package's listing. If that is larger than the 8 MiB an OS response holds
+(`typescript@^5`, `next@^15`), the versions come from npm's download counts at
+`https://api.npmjs.org`, which name every version fetched in the last week. That is a second address
+for the owner to approve; it is in `HTTP_EGRESS_PRESETS.npm` and `dev-registries`. Without it `npm`
+ends with `NPM_LISTING_TOO_LARGE`, and one version named in full (`typescript@5.9.3`) installs.
+Update the package and create the OS image again. As before, the OS's `node` loads ES modules only,
+so `npx` runs tools written as ES modules and not CommonJS ones.
+
+### From 0.10.0 to 0.11.0
+
+0.11.0 needs Chronolog 0.3.7. Make pages and their OS anew.
+
+- What a program writes is saved by the topic that ran it, in the same write. An app no longer signs
+  that part: a write that carries it as well is refused (`os:applies_itself`, `proc:applies_itself`,
+  `vm:applies_itself`).
+- A text of any length can be pasted into a program. `deliverToProc` sends a long `stdin` in several
+  writes, each once the program has room, and `createTypedInput`
+  (`@chronolog/wasm-os/typed-input`) does the same for a terminal. `signal` (an `AbortSignal`) stops
+  it, and the error names the text that was not delivered (`unsent`).
+- Process proofs are off until Chronolog pins a new proof guest: `zk verify` refuses every receipt.
+
 ### From 0.9.1 to 0.10.0
 
 0.10.0 needs Chronolog 0.3.6.
@@ -172,8 +200,8 @@ Set either service topic to `null` to omit it. The CLI accepts
   administrator-only. The quorum comes from the requester's page; a reducer
   cannot count who is present. A requester alone, or one who reports a single
   person present, approves their own request unless `minQuorum` is higher.
-- **Processes:** `bindProcTree` binds the standard proc-tree component with a
-  same-fact `applyFrom` adapter. Declare `writes: ['procs']` for shell `proc send`
+- **Processes:** `bindProcTree` binds the standard proc-tree component with an
+  adapter for what a shell stages. Declare `writes: ['procs']` for shell `proc send`
   and `proc signal`. The component applies deliveries/signals as the original
   signer and enforces the process's permissions. `writers` requires a member
   writer; use `anyone` if the process should accept guest input. Stage the
@@ -194,7 +222,11 @@ Set either service topic to `null` to omit it. The CLI accepts
   turns ^C, ^\ and ^Z into signals. A program that exports its libc `raise`
   takes them where it waits: the read is interrupted (EINTR) after `raise` ran
   its handler, so ^C is KeyboardInterrupt in CPython. Each input gets the whole budget, so a
-  runaway input is refused and the process keeps its last checkpoint. A
+  runaway input is refused and the process keeps its last checkpoint. A long
+  text (a paste) goes in pieces, since a process takes only so much at once:
+  `deliverToProc` does it for a `stdin`, `createTypedInput`
+  (`@chronolog/wasm-os/typed-input`) for a terminal, where later keys follow the
+  text and Ctrl-C drops the rest. A
   `jobs` entry `{ descriptor, argv, env, maxFuel }` is a launcher: `argv` replaces
   the command name and `env` goes under the account's. A job descriptor pins
   the image's `/pkg` mounts; the spawn adds the packages installed since.
@@ -206,8 +238,8 @@ Set either service topic to `null` to omit it. The CLI accepts
 All staged actions apply through the target topic's `applyFrom` in the same
 write, or roll back with the rest of the operation. A `run` returns the topics
 it wrote as derived applies (the drive when it wrote files, each topic it
-staged writes to), so its signed write is the run alone; a part the caller
-signs (`<t> applyFrom os/<name>`) takes that topic's place. `writes` is what a
+staged writes to), so its signed write is the run alone; signing one of them as
+well is refused (`os:applies_itself`). `writes` is what a
 run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
 `sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are

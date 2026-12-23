@@ -6,7 +6,7 @@
 //! (recorded in the command's read set); every push stages a `chronolog/source` `push` command that
 //! applies atomically with the VM command in the same fact (`writes: ['source']`).
 
-use crate::{fail, rpc_json, Res};
+use crate::{content_list, fail, rpc_json, Res};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -15,8 +15,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-const SOURCE_TREE_FORMAT: &str = "chronolog-source-tree/v1";
-const SOURCE_TREE_MEDIA_TYPE: &str = "application/vnd.chronolog.source-tree+json";
+const SOURCE_TREE_FORMAT: &str = "chronolog-source-tree/v2";
 
 // --- base64 ----------------------------------------------------------------------------------
 
@@ -292,10 +291,39 @@ fn source_query(topic: &str, query: Value) -> Res<Value> {
     Ok(ans["value"].clone())
 }
 
-fn source_get_blob(hash: &str) -> Res<Vec<u8>> {
+/// A node's bytes and the hashes it links.
+fn source_get_node(hash: &str) -> Res<(Vec<u8>, Vec<String>)> {
     let (ans, _) = rpc_json("source/blob", &json!({ "hash": hash }))?;
     let b64 = ans["bytesB64"].as_str().ok_or_else(|| fail("source:bad_blob", "missing bytesB64"))?;
-    b64_decode(b64)
+    let links = ans["links"].as_array().ok_or_else(|| fail("source:bad_blob", "missing links"))?;
+    Ok((b64_decode(b64)?, links.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()))
+}
+
+fn source_get_blob(hash: &str) -> Res<Vec<u8>> {
+    Ok(source_get_node(hash)?.0)
+}
+
+/// The text of the directory `tree_ref`, a content list, and all that the list links.
+fn source_get_tree(tree_ref: &Value) -> Res<(Vec<u8>, HashSet<String>)> {
+    let bad = || fail("source:bad_tree", "the directory is no content list");
+    let root = content_list::hash_of(tree_ref).ok_or_else(bad)?;
+    let mut linked = HashSet::new();
+    let mut text = None;
+    let mut nodes = vec![root.to_string()];
+    while let Some(hash) = nodes.pop() {
+        let (bytes, links) = source_get_node(&hash)?;
+        let node = content_list::parse(&bytes).ok_or_else(bad)?;
+        linked.extend(links);
+        if hash == root {
+            text = node.text;
+        }
+        if !node.groups.iter().all(|group| linked.contains(group)) {
+            return Err(bad());
+        }
+        nodes.extend(node.groups);
+    }
+    let (_, text) = text.filter(|(_, hash)| linked.contains(hash)).ok_or_else(bad)?;
+    Ok((source_get_blob(&text)?, linked))
 }
 
 fn source_put_blob(bytes: &[u8], links: &[String]) -> Res<String> {
@@ -314,8 +342,8 @@ fn fetch_source_tree(
     if seen_trees.contains(expected_sha) {
         return Ok(());
     }
-    let cas_hash = tree_ref["hash"].as_str().ok_or_else(|| fail("source:bad_tree_ref", "treeRef missing hash"))?;
-    let raw_json = source_get_blob(cas_hash)?;
+    let (raw_json, linked) = source_get_tree(tree_ref)?;
+    let lost = |name: &str| fail("source:bad_tree", format!("the directory names {name}, which its list does not link"));
     let parsed: Value = serde_json::from_slice(&raw_json).map_err(|_| fail("source:bad_tree", "tree is not JSON"))?;
     if parsed["format"].as_str() != Some(SOURCE_TREE_FORMAT) {
         return Err(fail("source:bad_tree", "unexpected source tree format"));
@@ -332,9 +360,15 @@ fn fetch_source_tree(
         let sha = arr[2].as_str().ok_or_else(|| fail("source:bad_tree", "bad sha"))?.to_string();
         let child_ref = &arr[3];
         if mode == "40000" {
+            if !content_list::hash_of(child_ref).is_some_and(|hash| linked.contains(hash)) {
+                return Err(lost(&name));
+            }
             fetch_source_tree(objects_dir, &sha, child_ref, seen_trees)?;
         } else if mode != "160000" {
             let child_hash = child_ref["hash"].as_str().ok_or_else(|| fail("source:bad_blob_ref", "blob ref missing hash"))?;
+            if !linked.contains(child_hash) {
+                return Err(lost(&name));
+            }
             let blob_bytes = source_get_blob(child_hash)?;
             let got = write_loose_object(objects_dir, "blob", &blob_bytes)?;
             if got != sha {
@@ -457,9 +491,10 @@ impl CatFile {
     }
 }
 
+#[derive(Clone)]
 struct StoredTree {
-    cas_hash: String,
-    json_bytes: usize,
+    /// The root node of the directory's content list.
+    list: String,
     files: u64,
     total_bytes: u64,
 }
@@ -471,12 +506,7 @@ fn upload_tree(
     blob_cache: &mut HashMap<String, (String, usize)>,
 ) -> Res<StoredTree> {
     if let Some(cached) = tree_cache.get(tree_sha) {
-        return Ok(StoredTree {
-            cas_hash: cached.cas_hash.clone(),
-            json_bytes: cached.json_bytes,
-            files: cached.files,
-            total_bytes: cached.total_bytes,
-        });
+        return Ok(cached.clone());
     }
     let (kind, body) = cat.read_object(tree_sha)?;
     if kind != "tree" {
@@ -491,17 +521,10 @@ fn upload_tree(
     for e in entries {
         if e.mode == "40000" {
             let sub = upload_tree(cat, &e.sha, tree_cache, blob_cache)?;
-            links.push(sub.cas_hash.clone());
+            links.push(sub.list.clone());
             files += sub.files;
             total_bytes += sub.total_bytes;
-            let ref_obj = json!({
-                "profile": "chronolog-blob-v2",
-                "visibility": "public",
-                "hash": sub.cas_hash,
-                "bytes": sub.json_bytes,
-                "mediaType": SOURCE_TREE_MEDIA_TYPE,
-            });
-            json_entries.push(json!([e.name, e.mode, e.sha, ref_obj]));
+            json_entries.push(json!([e.name, e.mode, e.sha, content_list::cas_ref(&sub.list)]));
         } else if e.mode == "160000" {
             json_entries.push(json!([e.name, e.mode, e.sha, Value::Null]));
         } else {
@@ -529,22 +552,10 @@ fn upload_tree(
     }
     let doc = json!({ "format": SOURCE_TREE_FORMAT, "entries": json_entries });
     let doc_bytes = doc.to_string().into_bytes();
-    let cas_hash = source_put_blob(&doc_bytes, &links)?;
-    let stored = StoredTree {
-        cas_hash: cas_hash.clone(),
-        json_bytes: doc_bytes.len(),
-        files,
-        total_bytes,
-    };
-    tree_cache.insert(
-        tree_sha.to_string(),
-        StoredTree {
-            cas_hash,
-            json_bytes: doc_bytes.len(),
-            files,
-            total_bytes,
-        },
-    );
+    let text = source_put_blob(&doc_bytes, &[])?;
+    let list = content_list::store(&json!(content_list::cas_ref(&text)).to_string(), &text, &links, &mut source_put_blob)?;
+    let stored = StoredTree { list, files, total_bytes };
+    tree_cache.insert(tree_sha.to_string(), stored.clone());
     Ok(stored)
 }
 
@@ -653,16 +664,9 @@ fn do_push_spec(topic: &str, spec: &str, remote_refs: &HashMap<String, String>) 
         commit_items.push(json!({
             "sha": sha,
             "raw": b64_encode(&raw),
-            "treeHash": stored.cas_hash,
             "files": stored.files,
             "bytes": stored.total_bytes,
-            "treeRef": {
-                "profile": "chronolog-blob-v2",
-                "visibility": "public",
-                "hash": stored.cas_hash,
-                "bytes": stored.json_bytes,
-                "mediaType": SOURCE_TREE_MEDIA_TYPE,
-            },
+            "treeRef": content_list::cas_ref(&stored.list),
         }));
     }
 

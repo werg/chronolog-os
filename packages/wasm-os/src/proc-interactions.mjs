@@ -68,8 +68,8 @@ export function fileGuard(entry) {
   return { version, ...(opId != null && { opId }), ...(pageRoot != null && { pageRoot }) }
 }
 
-// applyFrom consumes the process's actual writes and ignores its own basedOnReads.
-// Guard those paths (including missing files) in the same atomic operation.
+// The drive takes the process's actual writes right after the step, and ignores their own basedOnReads.
+// Guard those paths (including missing files) in the same operation, before the step.
 /** @param {readonly StagedCommand[]} commands @param {DriveReads | null | undefined} expected @param {DriveReads | null | undefined} reads @returns {CommandUpdate} */
 export function guardSave(commands, expected, reads) {
   if (!expected || !reads) throw processRefusal('vfs:stale_read')
@@ -142,7 +142,6 @@ export function checkedInteraction(pid, proc, updates, topic = 'procs') {
   const { write } = steps.at(-1).expect
   if (write !== undefined) {
     if (!isCanonicalVfsPath(write) || proc.fileGuard?.path !== write) throw processRefusal('proc:file_changed')
-    guarded.push({ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })
   }
   return guarded
 }
@@ -212,13 +211,12 @@ export async function prepareProcessSubmission({
           state?.staged || state?.driveOutput?.commands?.length) throw processRefusal('proc:effect_boundary')
     }
     const commands = stateIn(preview)?.driveOutput?.commands
-    if (commands?.length) {
-      const apply = { topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }
-      const guards = conditional ? [guardSave(commands, expectedReads, reads)] : []
-      submission.updates = [...submission.updates, ...guards, apply]
+    // A save that lands only on the files the person saw: they are checked before the program writes
+    if (conditional && commands?.length) {
+      submission.updates = [guardSave(commands, expectedReads, reads), ...submission.updates]
       preview = await run()
       assertPreview(preview, submission.updates.length)
-      if (conditional && JSON.stringify(commands) !== JSON.stringify(stateIn(preview)?.driveOutput?.commands)) {
+      if (JSON.stringify(commands) !== JSON.stringify(stateIn(preview)?.driveOutput?.commands)) {
         throw processRefusal('vfs:stale_read')
       }
     }
@@ -300,10 +298,8 @@ export function validProcSubmission(task, processTopic) {
     updates.every(({ topic, command, input }, index) => {
       if (input?.command !== command) return false
       if (topic === 'vfs') {
-        if (command === 'applyFrom') return index === updates.length - 1 && input.arguments?.topic === processTopic
         const basedOnReads = /** @type {Record<string, unknown> | undefined} */ (input.arguments?.basedOnReads)
-        if (index < 1 || index !== updates.length - 2 || updates.at(-1)?.command !== 'applyFrom' ||
-            !basedOnReads || !Object.keys(basedOnReads).length || !Object.keys(basedOnReads).every(isCanonicalVfsPath)) return false
+        if (index !== 0 || updates.length < 2 || !basedOnReads || !Object.keys(basedOnReads).length || !Object.keys(basedOnReads).every(isCanonicalVfsPath)) return false
         return command === 'assertReads' && Object.keys(basedOnReads).every(path => {
           for (let parent = path.slice(0, path.lastIndexOf('/')); parent; parent = parent.slice(0, parent.lastIndexOf('/'))) {
             if (!Object.hasOwn(basedOnReads, parent)) return false

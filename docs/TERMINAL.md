@@ -111,8 +111,7 @@ The process topic supports this for other clients through `protectFile` at
 launch and one `interact` update containing `pid`, `expectedProcess`, `inputAfter`
 and an ordered `steps` array of 1–16 `{data, expect}` pairs. Each delivery
 runs the guest under normal metering. The reducer checks the starting process,
-fresh output fields, requested wait or exit state and declared write. A write
-requires the matching drive's `applyFrom` immediately afterward. A different
+fresh output fields, requested wait or exit state and declared write. A different
 prompt, destination change or unexpected effect rejects the whole operation.
 The file guard covers the destination and its ancestors. A sibling file edit
 can proceed independently.

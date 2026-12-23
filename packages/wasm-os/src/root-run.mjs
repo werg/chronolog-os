@@ -61,7 +61,6 @@ export async function runApproved(app, { id, name = 'dev', domain = 'os', sudo, 
   if (!request) throw new Error('SUDO_REQUEST_UNKNOWN:' + id)
   // Submitting now would spend the operation id on a refusal
   if (request.status === 'voting') return { outcome: 'waiting', code: request.status }
-  const { drive } = /** @type {{ drive: string }} */ (await app.query(topic, { query: 'environment' }))
   const installs = requestedPackages(request.argv)
   await assertStarts(app, config?.derive?.descriptors?.[0], installs)
   if (provide && installs.length) await provide(installs)
@@ -69,7 +68,6 @@ export async function runApproved(app, { id, name = 'dev', domain = 'os', sudo, 
   // the host then refuses it (CONTENT_UNAVAILABLE) unless it holds them or this device sends them.
   const op = await submitOperation(app, { domain, operationId, content: installs.map(parseCasRef), updates: [
     { topic, command: 'run', input: { command: { argv: request.argv, cwd: request.cwd } } },
-    { topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
     { topic: votes, command: 'execute', input: { command: 'execute', arguments: { id } } },
   ] })
   let done = await observeOperation(op)

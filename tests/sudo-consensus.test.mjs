@@ -53,13 +53,12 @@ function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, v
     assert.equal(act(account, 'request', { argv, cwd: '/mnt', quorum }, extra), 'ok')
     return Object.values(state.requests).at(-1).id
   }
-  // The fact a requester's tab submits: [os/dev run, vfs applyFrom, sudo execute]. `row` is the
+  // The fact a requester's tab submits: [os/dev run, sudo execute]. `row` is the
   // OS topic's record of that run, as a granted root run answers it.
   const execute = (account, id, /** @type {{ row?: Record<string, any>, at?: any, opId?: string, updates?: any, index?: any }} */ { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index } = {}) => {
     const root = { opId, principal: account, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
     ran = root
-    updates ??= [{ topic: 'os/dev', input: { command: root.command } }, { topic: 'vfs', input: { command: 'applyFrom' } },
-      { topic: 'sudo', input: { command: 'execute', arguments: { id } } }]
+    updates ??= [{ topic: 'os/dev', input: { command: root.command } }, { topic: 'sudo', input: { command: 'execute', arguments: { id } } }]
     return act(account, 'execute', { id }, { opId, operationId: opId, at, tx: { updates, updateIndex: index ?? updates.length - 1 } })
   }
   return { act, request, execute, get: id => state.requests[id] }
@@ -207,7 +206,6 @@ async function settle(app, updates, operationId = `op.${globalThis.crypto.random
 // The fact the requester's tab submits once the vote passes.
 const rootRun = (app, request, { argv = request.argv, cwd = request.cwd, id = request.id } = {}, operationId) => settle(app, [
   { topic: 'os/dev', command: 'run', input: { command: { argv, cwd } } },
-  update('vfs', 'applyFrom', { topic: 'os/dev' }),
   update('sudo', 'execute', { id }),
 ], operationId)
 
@@ -303,7 +301,7 @@ test('a denied or expired request never runs as root, and shell votes are signed
   const shellVote = await vote(cat, denied.id, 'no')
   assert.equal(shellVote.result?.exitCode, 0, shellVote.code)
   assert.equal(shellVote.result.stdout, 'sudo: your no vote is cast when this command commits\n')
-  assert.equal((await vote(cat, denied.id, 'yes')).code, 'sudo:already_voted', 'one ballot per account, also from the shell')
+  assert.equal((await vote(cat, denied.id, 'yes')).code, 'sudo:already_voted: topic sudo', 'one ballot per account, also from the shell')
   assert.equal((await vote(admin, denied.id, 'no')).result?.exitCode, 0)
   await bob.sync()
   const settled = await bob.query('sudo', { query: 'get', arguments: { id: denied.id } })

@@ -254,7 +254,6 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
         { data: '\r', expect: { status: 'exited', write: path } },
       ],
     }),
-    update('vfs', 'applyFrom', { topic: 'procs' }),
   ]
   const save = 'Save modified buffer?'
   const spec = { domain: 'os', updates: steps(save, '/note.txt'), operationId: 'save.once', attest: true, authorTimeMs: Date.now() }
@@ -265,8 +264,6 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
     const bad = await g.app.simulate({ ...spec, updates, operationId: 'bad.' + i })
     assert.ok(bad.outcomes.some(o => o.reason === 'proc:prompt_changed'), 'unexpected transition must be refused ' + i)
   }
-  const noDrive = await g.app.simulate({ ...spec, operationId: 'missing.drive', updates: spec.updates.slice(0, 1) })
-  assert.equal(noDrive.outcomes[0].reason, 'proc:write_unapplied', 'the file write must be applied in the same fact')
   const long = steps(save, '/note.txt')
   const sequence = long[0].input.arguments.steps
   sequence.unshift(...Array(13).fill(sequence[0]))
@@ -288,7 +285,7 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   const again = await g.exec(['nano', 'note.txt'], 'stale', { protectFile: '/note.txt' })
   await g.writeFile('/note.txt', 'peer')
   const stale = steps(save, '/note.txt')
-  for (const u of stale.slice(0, -1)) u.input.arguments.pid = 'stale'
+  for (const u of stale) u.input.arguments.pid = 'stale'
   stale[0].input.arguments.expectedProcess = { incarnation: again.incarnation, stateRoot: again.stateRoot }
   stale[0].input.arguments.inputAfter = again.lastInput ?? null
   const conflict = await (await g.app.submit({ ...spec, authorTimeMs: Date.now(), operationId: "stale.save", updates: stale })).materialized()

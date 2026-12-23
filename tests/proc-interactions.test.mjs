@@ -29,6 +29,7 @@ test('interactions and saves guard process basis, file protection, and reject st
     { opKind: 'interaction', steps: [{ data: '\x18y\r', expect: { status: 'exited', write: '/shared/note.txt' } }] },
   ], 'proc-tree/p1')
   const checked = checkedInteraction('p1', proc, updates, 'proc-tree/p1')
+  assert.equal(checked.length, 1, 'the tree names the drive that takes the file')
   assert.equal(checked[0].input.arguments.inputAfter, 'in-1')
   assert.deepEqual(checked[0].input.arguments.expectedProcess, { stateRoot: proc.stateRoot, incarnation: 'inc-1' })
 

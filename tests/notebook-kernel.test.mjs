@@ -298,24 +298,20 @@ test('a cell that waits for its owner\'s HTTP receipt is committed, and the deli
   await assert.rejects(plain.execute({ named: ready.kernel, cell: 'c2', source: 'fetch:n' }), (/** @type {any} */ error) => error.code === 'kernel:http')
 })
 
-test('the process tree transport applies the files a cell writes in the cell\'s own fact', async () => {
+test('the process tree transport submits a cell under the identity of its preview', async () => {
   const submitted = []
   const proc = /** @type {any} a partial process */ ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 })
   const app = {
     async query(topic, /** @type {{ arguments?: any }} */ { arguments: { pid } }) { return { ...proc, pid } },
     async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
-  const staged = { procs: { k: proc }, drive: 'files', driveOutput: { opId: 'o', commands: [{ command: 'writeFile', arguments: { path: '/shared/x' } }] } }
+  const staged = { procs: { k: proc } }
   const transport = procTreeKernelTransport(/** @type {any} a partial fake */ (app), { simulate: async () => ({ operationId: 'kernel.file', authorTimeMs: 12345, outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
   const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
-  assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver'], ['files', 'applyFrom']],
-    'the drive the process tree names applies the staged files')
+  assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver']], 'the process tree names the drive that takes its files')
   assert.equal(submitted[0].operationId, 'kernel.file')
   assert.equal(submitted[0].authorTimeMs, 12345)
   assert.deepEqual(Object.keys(present(procs)), ['k'])
-  const quiet = procTreeKernelTransport(/** @type {any} a partial fake */ (app), { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: proc } } } }) })
-  await quiet.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
-  assert.deepEqual(submitted[1].updates.map(u => u.command), ['deliver'], 'a cell without files applies none')
 })
 
 test('a pending cell waits for delivery without polling and releases its listener on completion or abort', async () => {

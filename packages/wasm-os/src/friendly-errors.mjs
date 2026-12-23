@@ -78,9 +78,12 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'wasi:output_limit': output,
   'wasi:output_too_large': output,
   'wasi:input_limit': input,
+  'wasi:too_many_queries': t('limit-size', 'This program looked up too many different things in one go, so it was stopped.', 'Let it work on fewer files or rows at once.'),
   'kernel:source_limit': t('limit-size', 'This cell is too long.', 'Split it into several cells.'),
   'proc:spawn_limit': t('limit-size', 'This program started too many processes.', 'Stop some jobs and try again.'),
   'proc:inbox_full': t('limit-size', 'This program has too much input waiting.', 'Wait for it to catch up, or press Ctrl-C to stop it.'),
+  'proc:input_waiting': t('pending', 'The program has not read all of your input yet.', 'The rest follows when it does. Press Ctrl-C to drop it.'),
+  'proc:input_unread': t('limit-size', 'The program ended before it read all of your input.', 'The rest was not sent.'),
   'chronolog:too_many_writes': t('limit-size', 'This command tried to change too many things at once.', 'Split the work into smaller steps.'),
   // writeTree's file list (a blob the OS's pip link writes) did not parse: a bug, not the visitor's input.
   'vfs:invalid_tree': internal('The files could not be written because their list was not valid.'),
@@ -215,6 +218,9 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'proc:not_found': unavailable('That program could not be found.', 'Check the process list or start it again.'),
   'proc:invalid_process_expectation': internal('The app sent an invalid check for the current program.'),
   'vfs:invalid_read_set': internal('The app sent an invalid list of files to check.'),
+  'os:applies_itself': internal('The app asked for this command’s files to be saved twice, so nothing was done.'),
+  'proc:applies_itself': internal('The app asked for this program’s files to be saved twice, so nothing was done.'),
+  'vm:applies_itself': internal('The app asked for this machine’s files to be saved twice, so nothing was done.'),
   'proc:state_diverged': conflict('This program’s state changed on another device.', 'Look at its current state and try again.'),
   'proc:terminated': conflict('That program has already ended.', 'Start it again.'),
   'proc:already_terminated': conflict('That program has already ended.', 'Start it again.'),
@@ -771,8 +777,9 @@ export function explainMissingModule(text, { wheels = [], notebook = false } = {
 
 /** Curated owner-approval HTTP egress origin presets for common agent coding workflows. */
 export const HTTP_EGRESS_PRESETS = Object.freeze({
-  'dev-registries': Object.freeze(['https://registry.npmjs.org', 'https://pypi.org', 'https://files.pythonhosted.org', 'https://github.com', 'https://codeload.github.com']),
-  npm: Object.freeze(['https://registry.npmjs.org']),
+  'dev-registries': Object.freeze(['https://registry.npmjs.org', 'https://api.npmjs.org', 'https://pypi.org', 'https://files.pythonhosted.org', 'https://github.com', 'https://codeload.github.com']),
+  // The second one names the versions of a package whose listing in the first is too large to record
+  npm: Object.freeze(['https://registry.npmjs.org', 'https://api.npmjs.org']),
   pypi: Object.freeze(['https://pypi.org', 'https://files.pythonhosted.org']),
   github: Object.freeze(['https://github.com', 'https://api.github.com', 'https://codeload.github.com']),
 })
