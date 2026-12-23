@@ -85,7 +85,7 @@ export function namedImageFiles(dir = IMAGE_DIR) {
     for (const [path, digest] of Object.entries(part?.files ?? {})) files.set(`artifacts/${part.dir}/${path}`, digest)
   }
   const tools = read('tool-builds.json')
-  for (const key of Object.keys(tools?.programs ?? {})) files.set(`artifacts/${tools.dir}/${key}.wasm`, null)
+  for (const { root } of Object.values(tools?.programs ?? {})) files.set(`artifacts/${tools.dir}/${root}.wasm`, null)
   return files
 }
 

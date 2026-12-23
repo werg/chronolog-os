@@ -253,7 +253,8 @@ function extractZipEntries(zipBytes) {
 // The one-shot builds (lowered and metered, `wasiProcV3Build`) of the image's large coding tools
 // and of Clang are made once, when the image is packed (scripts/build-tool-builds.mjs), never at
 // image preparation. tool-builds.json (committed) names each by its build key with its root; its
-// files (artifacts/tool-builds/) travel with the image's other files. Preparation only pins them
+// files (artifacts/tool-builds/<root>.wasm: one where a program has the same bytes for two lowerings,
+// as every one without Wasm exceptions has) travel with the image's other files. Preparation only pins them
 // (`tool.builds`), so it neither lowers nor stores a build. A host stores them
 // (`storeOsImageBuilds`) and serves them as roots of their own (`osImageRoot` `builds`), and a
 // device's first run of a tool fetches the build it takes instead of making it; it builds one
@@ -542,8 +543,8 @@ export async function storeImageToolBuilds(cas, roots, { dir = PREINSTALLED_DIR 
   for (const build of roots) {
     const key = keyOf.get(build)
     if (key === undefined || await cas.get(build, 'public') !== null) continue
-    const path = resolve(dir, 'artifacts', index.dir, `${key}.wasm`)
-    if (!existsSync(path)) throw new Error(`TOOL_BUILD_FILE_MISSING:${index.dir}/${key}.wasm`)
+    const path = resolve(dir, 'artifacts', index.dir, `${build}.wasm`)
+    if (!existsSync(path)) throw new Error(`TOOL_BUILD_FILE_MISSING:${index.dir}/${build}.wasm`)
     if ((await putBlobDag(cas, new Uint8Array(readFileSync(path)), 'public')).hash !== build) throw new Error(`TOOL_BUILD_MISMATCH:${key}`)
     stored.push(build)
   }
