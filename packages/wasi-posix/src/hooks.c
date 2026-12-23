@@ -20,6 +20,8 @@ int32_t __chronolog_real_fd_read(int32_t, int32_t, int32_t, int32_t) PREVIEW1(fd
 int32_t __chronolog_real_fd_write(int32_t, int32_t, int32_t, int32_t) PREVIEW1(fd_write);
 int32_t __chronolog_real_poll_oneoff(int32_t, int32_t, int32_t, int32_t) PREVIEW1(poll_oneoff);
 int32_t __chronolog_real_fd_close(int32_t) PREVIEW1(fd_close);
+int32_t __chronolog_real_fd_seek(int32_t, int64_t, int32_t, int32_t) PREVIEW1(fd_seek);
+int32_t __chronolog_real_fd_tell(int32_t, int32_t) PREVIEW1(fd_tell);
 void __chronolog_cloexec_set(int fd, int on);
 
 int __chronolog_waits_on_terminal(int fd) {
@@ -42,6 +44,21 @@ int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int
   int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
   if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
   return rc;
+}
+
+/* The runtime calls a stream (standard input, a pipe, the terminal) a bad descriptor for seeking.
+ * POSIX says ESPIPE for one that is open, and programs such as grep then read on. */
+static int32_t seek_error(int32_t fd, int32_t rc) {
+  __wasi_fdstat_t st;
+  return rc == __WASI_ERRNO_BADF && !__wasi_fd_fdstat_get(fd, &st) ? __WASI_ERRNO_SPIPE : rc;
+}
+
+int32_t __imported_wasi_snapshot_preview1_fd_seek(int32_t fd, int64_t offset, int32_t whence, int32_t at) {
+  return seek_error(fd, __chronolog_real_fd_seek(fd, offset, whence, at));
+}
+
+int32_t __imported_wasi_snapshot_preview1_fd_tell(int32_t fd, int32_t at) {
+  return seek_error(fd, __chronolog_real_fd_tell(fd, at));
 }
 
 /* A closed descriptor forgets its close-on-exec mark, so a later spawn does not close it again. */
@@ -89,4 +106,22 @@ int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, i
 __attribute__((constructor)) static void chronolog_initial_cwd(void) {
   const char *pwd = getenv("PWD");
   if (pwd && pwd[0] == '/') chdir(pwd);
+}
+
+/* wasi-libc never names the program: getprogname, error() and err() would print none. The strings
+ * are weak references, present only in a program that uses one of those. */
+extern __attribute__((weak)) char *__progname, *__progname_full;
+__attribute__((constructor)) static void chronolog_program_name(void) {
+  static char name[256];
+  size_t count, size;
+  if ((!&__progname && !&__progname_full) || __wasi_args_sizes_get(&count, &size) || !count) return;
+  uint8_t **argv = malloc((count + 1) * sizeof *argv), *text = malloc(size);
+  if (argv && text && !__wasi_args_get(argv, text)) {
+    strncpy(name, (char *)argv[0], sizeof name - 1);
+    char *slash = strrchr(name, '/');
+    if (&__progname) __progname = slash ? slash + 1 : name;
+    if (&__progname_full) __progname_full = name;
+  }
+  free(argv);
+  free(text);
 }

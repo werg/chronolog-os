@@ -12,7 +12,7 @@ import { putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.
 /** @import { ProgramLimits } from './wasi-package.mjs' */
 /** @typedef {(path: string) => Uint8Array | Promise<Uint8Array>} ImageReader the bytes of a path below the artifacts directory */
 /** @typedef {((deflated: Uint8Array, size: number) => Uint8Array | ArrayBuffer) | null} InflateRaw */
-/** @typedef {{ name: string, aliasOf?: string, exceptions?: string, limits?: ProgramLimits }} PreinstalledCommand */
+/** @typedef {{ name: string, aliasOf?: string, exceptions?: string | null, limits?: ProgramLimits }} PreinstalledCommand */
 /** @typedef {{ attr: string, pname: string, version: string, data?: string[], commands: PreinstalledCommand[] }} PreinstalledPackage */
 /** @typedef {{ format: string, packages: PreinstalledPackage[] }} PreinstalledIndex `preinstalled.json` */
 /** @typedef {{ dir: string, files: Record<string, string>, source?: { kind?: string } & Record<string, unknown> }} ImageSlot files: path below `dir` -> sha256 */
@@ -97,6 +97,47 @@ async function withCasBatch(cas, fn) {
 }
 
 /**
+ * Store one package converted from nixpkgs: a `chronolog-pkg/v1` for each of its commands that
+ * `include` accepts (all of them by default), sharing the data tree and, for an alias, the program.
+ * The one way a conversion becomes packages, so the OS image, the catalogue (nix-catalogue.mjs) and
+ * a conversion on this machine give a command the same ref. `read(path)` returns a file of the
+ * package: `share/...` (`pkg.data`) and `bin/<command>`.
+ * @param {ContentAddressedStore} cas
+ * @param {PreinstalledPackage} pkg
+ * @param {ImageReader} read
+ * @param {(command: PreinstalledCommand) => boolean} [include]
+ * @returns {Promise<{ commands: Record<string, string>, libRoot: string | null }>} the ref of each command
+ */
+export async function putConvertedPackage(cas, pkg, read, include = () => true) {
+  const wanted = pkg.commands.filter(include)
+  /** @type {Record<string, string>} */
+  const commands = {}
+  if (!wanted.length) return { commands, libRoot: null }
+  /** @type {string | null} */
+  let libRoot = null
+  if (pkg.data?.length) {
+    const loaded = await mapBounded(pkg.data, PAGE_CONCURRENCY, async path => /** @type {const} */ ([path, await read(path)]))
+    libRoot = (await putTreeDag(cas, Object.fromEntries(loaded), 'public')).ref
+  }
+  /** @type {Map<string, { ref: string, limits: ProgramLimits }>} */
+  const programs = new Map()
+  for (const command of wanted) {
+    const file = command.aliasOf ?? command.name
+    if (!programs.has(file)) {
+      const bytes = await read(`bin/${file}`)
+      programs.set(file, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
+    }
+    const { ref, limits } = /** @type {{ ref: string, limits: ProgramLimits }} */ (programs.get(file)) // set above
+    commands[command.name] = (await putWasiToolPackage(cas, {
+      name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot,
+      description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
+      limits: command.limits !== undefined ? toolLimits(command.limits) : limits,
+    })).ref
+  }
+  return { commands, libRoot }
+}
+
+/**
  * Store the indexed commands in `cas` and return `{ command: pkgRef }`. `readFile(path)` returns the
  * bytes of `<attr>/<path>` below the artifacts directory. Commands needing the `wasm-eh-v1`
  * exception profile are included only for an OS created with it. The first package in the index to
@@ -117,28 +158,9 @@ export async function imagePackages(cas, { index, readFile, exceptions } = /** @
         if (!(bytes instanceof Uint8Array)) throw new Error(`PREINSTALLED_FILE_MISSING:${pkg.attr}/${path}`)
         return bytes
       }
-      /** @type {string | null} */
-      let libRoot = null
-      if (pkg.data?.length) {
-        const loaded = await mapBounded(pkg.data, PAGE_CONCURRENCY, async path => /** @type {const} */ ([path, await read(path)]))
-        libRoot = (await putTreeDag(store, Object.fromEntries(loaded), 'public')).ref
-      }
-      /** @type {Map<string, { ref: string, limits: ProgramLimits }>} */
-      const blobs = new Map()
-      for (const command of pkg.commands) {
-        if (Object.hasOwn(map, command.name) || (command.exceptions === 'wasm-eh-v1' && !eh)) continue
-        const file = command.aliasOf ?? command.name
-        if (!blobs.has(file)) {
-          const bytes = await read(`bin/${file}`)
-          blobs.set(file, { ref: casRef((await putBlobDag(store, bytes, 'public')).hash), limits: commandLimits(bytes) })
-        }
-        const { ref, limits } = /** @type {{ ref: string, limits: ProgramLimits }} */ (blobs.get(file)) // set above
-        map[command.name] = (await putWasiToolPackage(store, {
-          name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot,
-          description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
-          limits: command.limits !== undefined ? toolLimits(command.limits) : limits,
-        })).ref
-      }
+      const stored = await putConvertedPackage(store, pkg, read,
+        command => !Object.hasOwn(map, command.name) && (command.exceptions !== 'wasm-eh-v1' || eh))
+      Object.assign(map, stored.commands)
     }
     return map
   })

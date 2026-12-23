@@ -1026,9 +1026,9 @@ impl Shell {
         if cmd == "chronolog" {
             return chronolog_cli::run(args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
         }
-        if cmd == "sudo" {
+        if cmd == "sudo" || cmd == "pkg" {
             let mut argv = Vec::with_capacity(args.len() + 1);
-            argv.push("sudo".to_string());
+            argv.push(cmd.to_string());
             argv.extend_from_slice(args);
             return chronolog_cli::run(&argv, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
         }

@@ -12,12 +12,15 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { check, checkMany, VERDICTS } from '../packages/nix-autoport/check.mjs'
-import { dataFiles, packageOutput } from '../packages/nix-autoport/convert.mjs'
-import { convertOne, pool, smokeRows, smokeRv64Rows } from '../packages/nix-autoport/pipeline.mjs'
+import { smokeRv64Rows } from '../packages/nix-autoport/smoke-rv64.mjs'
+import { dataFiles, packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
+import { convertOne, pool, smokeRows } from '../packages/wasm-os/src/nix/pipeline.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const AUTOPORT = join(ROOT, 'packages/nix-autoport')
 const json = value => JSON.stringify(value, null, 2) + '\n'
+/** The eval-only verdict first; a pinned target without a source scan goes straight to its build. */
+const predicted = (scan, target = /** @type {string | undefined} */ (undefined)) => !scan && target !== undefined ? null : attr => check(attr, { cwd: ROOT, scan })
 
 function category(row) {
   if (row.target === null) {
@@ -76,7 +79,7 @@ async function main(argv) {
   } else if (command === 'convert') {
     if (attrs.length < 1) throw new Error('usage: convert <attr>...')
     const rows = await pool(attrs, Number(values.jobs), attr =>
-      convertOne(attr, { cwd: ROOT, target: values.target ?? null, rebuild: values.rebuild, scan: !values['no-scan'], log }))
+      convertOne(attr, { cwd: ROOT, target: values.target ?? null, rebuild: values.rebuild, predict: predicted(!values['no-scan'], values.target), log }))
     const wasmRows = rows.filter(r => r.validation?.ok && r.target !== 'rv64')
     const rv64Rows = rows.filter(r => r.validation?.ok && r.target === 'rv64')
     if (wasmRows.length && !values['no-smoke']) await smokeRows(wasmRows)
@@ -106,7 +109,7 @@ async function main(argv) {
     const rows = await pool(list, Number(values.jobs), async (attr, i) => {
       if (done.has(attr)) return { ...done.get(attr), built: done.get(attr).build }
       log(`[${i + 1}/${list.length}] ${attr}`)
-      const row = await convertOne(attr, { cwd: ROOT, target: values.target ?? 'wasi', log })
+      const row = await convertOne(attr, { cwd: ROOT, target: values.target ?? 'wasi', predict: predicted(true), log })
       if (row.build?.ok === false && row.build.failure.kind === 'eval' && !values['all-wasi']) row.target = null
       appendFileSync(journal, JSON.stringify({ ...row, built: undefined, output: row.output }) + '\n')
       return row
@@ -169,7 +172,7 @@ async function preinstall(jobsCount = 1) {
   const jobs = ['wasi', 'wasi-posix'].flatMap(target => (curated[target] ?? []).map(attr => ({ attr, target })))
   const dup = jobs.find((j, i) => jobs.findIndex(k => k.attr === j.attr) !== i)
   if (dup) throw new Error(`AUTOPORT_PREINSTALL_DUPLICATE:${dup.attr}`)
-  const rows = await pool(jobs, Math.max(1, jobsCount), ({ attr, target }, i) => { log(`[${i + 1}/${jobs.length}] ${target}.${attr}`); return convertOne(attr, { cwd: ROOT, target, scan: false, log }) })
+  const rows = await pool(jobs, Math.max(1, jobsCount), ({ attr, target }, i) => { log(`[${i + 1}/${jobs.length}] ${target}.${attr}`); return convertOne(attr, { cwd: ROOT, target, log }) })
   await smokeRows(rows)
   const dir = join(AUTOPORT, 'artifacts')
   rmSync(dir, { recursive: true, force: true })

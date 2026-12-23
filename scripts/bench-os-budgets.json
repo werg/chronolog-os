@@ -61,7 +61,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49808
+          "max": 49815
         }
       },
       "counters": {
@@ -76,7 +76,7 @@
             "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 3385605
+            "max": 3417643
           },
           "cbor.decode.bytes": {
             "max": 1508587
@@ -119,7 +119,7 @@
             "max": 929400
           },
           "cbor.decode.bytes": {
-            "max": 3974675
+            "max": 4036186
           },
           "vm.reduce": {
             "max": 3
@@ -146,7 +146,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49808
+          "max": 49815
         }
       },
       "counters": {
@@ -188,7 +188,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 63364
+          "max": 63372
         }
       },
       "counters": {
@@ -230,7 +230,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 99177
+          "max": 99207
         }
       },
       "counters": {
@@ -272,7 +272,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 59695
+          "max": 59702
         }
       },
       "counters": {
@@ -317,7 +317,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 5938739
+          "max": 5938754
         }
       },
       "counters": {
@@ -804,7 +804,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49808
+          "max": 49815
         }
       },
       "counters": {

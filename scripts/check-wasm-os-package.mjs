@@ -243,7 +243,7 @@ function checkPackages(destination) {
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
         files.map(file => `artifacts/${file}`).sort(), pack.name)
       assert.ok(!pack.files.some(f => /specialty|\.node$|(?<!\/wcc)\.lib\.zip$/u.test(f.path)))
-      if (pack.name === '@chronolog/wasm-os') assert.ok(pack.unpackedSize < 3 * 1024 * 1024, 'core tarball must stay below 3 MiB unpacked')
+      if (pack.name === '@chronolog/wasm-os') assert.ok(pack.unpackedSize < 3.25 * 1024 * 1024, 'core tarball must stay below 3.25 MiB unpacked')
       for (const file of files) if (file.endsWith('.wasm')) {
         const bytes = execFileSync('tar', ['-xOzf', join(cwd, pack.filename), `package/artifacts/${file}`], { maxBuffer: 32 * 1024 * 1024 })
         assertCleanWasm(bytes, file)

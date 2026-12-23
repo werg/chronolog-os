@@ -260,7 +260,8 @@ for (const { name, setup, query, mutate, original, changed, recovery, error, exi
     query: 'SELECT x + 1 FROM valueset;\n', mutate: 'UPDATE valueset SET x=99;\n',
     original: /42/u, changed: /100/u, recovery: 'SELECT * FROM missing;\n', error: /sqlite3: no such table: missing/u, exit: '.quit\n', prompt: /sqlite> /u },
 ]) {
-  test(`${name} interactive REPL preserves state, recovers from errors and forks`, { timeout: 240_000 }, async t => {
+  // Compiling sqlite3 to a pausable program is nearly all of this: 5 minutes on a busy machine
+  test(`${name} interactive REPL preserves state, recovers from errors and forks`, { timeout: 900_000 }, async t => {
     const program = await compileReplProgram(name)
     const g = await openGuests(t, [[name, program]])
     const sqlite = name === 'sqlite3'

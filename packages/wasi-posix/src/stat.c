@@ -34,6 +34,8 @@ static int unpack(int rc, const struct file_info *info, struct stat *st) {
   st->st_dev = fs.dev;
   st->st_ino = fs.ino;
   st->st_nlink = fs.nlink;
+  st->st_uid = __chronolog_uid();
+  st->st_gid = CHRONOLOG_GID;
   st->st_size = (off_t)fs.size;
   st->st_atim = timespec_of(fs.atim);
   st->st_mtim = timespec_of(fs.mtim);

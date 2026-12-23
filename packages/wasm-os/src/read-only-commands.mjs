@@ -16,6 +16,7 @@ export default Object.freeze({
   /** Programs that only read with one of these subcommands. */
   subcommands: Object.freeze({
     git: Object.freeze(['status', 'log', 'diff', 'show', 'blame', 'ls-files', 'rev-parse', 'describe', 'shortlog', 'grep']),
+    pkg: Object.freeze(['list', 'ls', 'search', 'info']),
   }),
   /** `find` reads unless given one of these. */
   findWrites: Object.freeze(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls']),

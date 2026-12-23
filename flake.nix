@@ -94,8 +94,8 @@
         # nix build .#autoport.wasi.hello / .#autoport.rv64.jq (see docs/NIX_DERIVATION_ARCHITECTURE.md)
         autoport = let
           pkgs = forSystem system;
-          spec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
-          rustWasi = pkgs.rust-bin.stable.${spec.channel}.minimal.override {
+          # The compiler version nixpkgs builds its crates with, prebuilt with the WASI target.
+          rustWasi = pkgs.rust-bin.stable.${pkgs.rustc.version}.minimal.override {
             targets = [ "wasm32-wasip1" ];
           };
         in import ./packages/nix-autoport {

@@ -22,7 +22,16 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   and a `sigset_t` with a bit per signal (`__typedef_sigset_t.h`, musl's layout). `signal.h`,
   `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` `sys/stat.h` and `sys/ioctl.h` add declarations and include
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
-- The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec) and `fstat` (pipes).
+- The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec), `fstat` (pipes), and `open`,
+  `openat` and `creat` (creation modes, `O_CLOEXEC`). It also calls a `main` with `envp`, for which
+  wasi-libc traps.
+- New declarations: `pwd.h`, `grp.h`, `netdb.h`, `net/if.h`, `sys/socket.h`, `syslog.h`, `sys/resource.h`,
+  `sched.h`, `ftw.h`, `utmpx.h`, `wordexp.h`, `libintl.h`, `mntent.h`, `err.h`'s functions and others. A
+  function here does what this system can do or fails with an errno ("What is missing").
+- `struct rusage` is whole; `getrusage`, `wait3` and `wait4` set what is not measured to 0. `getrusage` needs
+  `-lwasi-emulated-process-clocks`, as wasi-libc's does.
+- `libchronolog-posix-base.a` is the library without `fork` and `chmod`, whose imports older runtimes refuse.
+  A program that links an archive whole takes this one, as Python's interpreter does.
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
 - The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
@@ -43,6 +52,7 @@ A module that uses the library imports these functions, which the package's ABI 
 | `wasi_ext.pipe`, `wasi_ext.dup2` | `pipe`, `pipe2`, `dup`, `dup2`, `dup3`, `fcntl(F_DUPFD)` |
 | `wasi_ext.posix_spawn`, `wasi_ext.waitpid` | `posix_spawn*`, `wait*`, `popen`, `system`, `exec*` |
 | `wasi_ext.fd_stat`, `wasi_ext.path_stat` | `fstat`, `stat`, `lstat`, `fstatat`, `access`, `faccessat` |
+| `wasi_ext.path_chmod`, `wasi_ext.fd_chmod` | `chmod`, `fchmod`, `fchmodat` |
 | `wasi_ext.proc_ids` | `getpid`, `getppid`, `kill` |
 | `wasi_ext.sig_next` | the read and poll hooks (signal delivery), so nearly every program |
 | `wasi_ext.tty_get`, `wasi_ext.tty_set` | `tcgetattr`, `tcsetattr`, `ioctl`, `ttyname` |
@@ -70,9 +80,11 @@ Preview 1 `poll_oneoff` and `clock_time_get` come with the read hook.
 A child runs to completion inside `posix_spawn`, on the parent's remaining fuel, with a copy of
 the parent's descriptor table. That makes the following exact, not approximate:
 
-- `waitpid` returns the child's status at once. `WNOHANG` finds no running child, and stop or
+- `waitpid` returns the child's status at once. `WNOHANG` finds no running child (but see waiting
+  children below), and stop or
   continue reports never occur. `waitpid(-1)`/`wait` reap children in spawn order; a PID that is
-  not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children: past that
+  not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children (4096 under
+  `posix-processes-v1`): past that
   `posix_spawn` (and `popen`, `system`) fails with `EAGAIN` before the child runs, so no child is
   ever dropped from `wait`.
 - A pipe holds up to 4 MiB, so a child can write its whole output before the parent reads it.
@@ -90,13 +102,22 @@ the parent's descriptor table. That makes the following exact, not approximate:
   order; `addchdir_np` sets the child's starting directory, which must exist and be a directory
   when the spawn runs (else `ENOENT` or `ENOTDIR`, as the child's chdir would fail). Close-on-exec descriptors
   (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child.
-  `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0); `open` ignores it. A close action for a
+  `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0), and `open` honors it. A close action for a
   descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
   glibc and musl. Spawn attributes that need sessions,
-  process groups, schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
+  another process group than its own (0), schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
-- `fork` and `vfork` are not provided: a forked child would have to run concurrently with its
-  parent, and wasi-proc-v3 children run to completion inside the spawn call.
+- `fork` copies the process, and the child runs to its end before the call returns in the parent.
+  `vfork` is `fork`. The program needs Chronolog's `compileWasmFork` step after its link, and a
+  one-shot run whose descriptor has `processes: 'posix-processes-v1'`; else both fail with `ENOSYS`.
+- In such a run a child that would wait for bytes this process has yet to write to a pipe is undone,
+  and runs again from its start when this process waits for it, waits for a pipe itself, or ends.
+  `waitpid` with `WNOHANG` answers 0 until then. Waiting for a child that waits for this process is
+  `EDEADLK`. A pipe holds 64 MiB there, and its ends wait unless `O_NONBLOCK` is set.
+- A file that starts with `#!` runs its interpreter with the line's one argument, the script's path
+  and the script's arguments, as the kernel does. Another file that is not Wasm is `ENOEXEC`.
+- A child's arguments, and its environment, may take 2 MiB each. Other runs than the above refuse
+  more than 64 KiB (`EINVAL`).
 
 ## Signals
 
@@ -118,8 +139,10 @@ Dispositions, masks and pending sets are per process and live in its memory.
   the process survives. The default action ends the process with status 141.
 - `sigaction` honors `sa_mask`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART` and `SA_SIGINFO`
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
-  `siginterrupt` work on the process's own state. There are no timers (`alarm`, `setitimer`),
-  real-time signal queues or `sigsuspend`.
+  `siginterrupt` work on the process's own state. `sigsuspend`, `sigpause` and `pause` return once a
+  handler has run, and `sigwait` takes a signal without its handler; with no signal pending and no terminal to send one they fail with `EDEADLK` instead of
+  waiting for ever. There are no real-time signal queues and no timers: `alarm` returns 0 and never fires,
+  and `setitimer` with a time is `ENOSYS`.
 - `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero, and a
   handler left by `siglongjmp` counts as ended (host signals keep arriving however often a
   handler jumps back to a prompt). A handler left by a plain `longjmp` counts as ended once
@@ -159,6 +182,22 @@ the account running the command), else fails with `ENXIO`. `tmpnam` names a file
 wasi-libc's `L_tmpnam` (20). The working directory comes from `PWD` at startup, and
 `posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.
 
+## Accounts and network
+
+There is one account, an ordinary user: user ID `UID` from the environment (1001 without it), group
+1000. It owns every file (`stat`), and is named by `LOGNAME` or `USER` with the home directory `HOME`.
+`getpwnam`, `getpwuid`, `getgrnam` and `getgrgid` find it and nobody else; with neither variable set
+they find nobody. `chown` to that account succeeds and to another is `EPERM`, as are `setuid` and the
+rest. There is no network: `socket` is `ENOSYS`, `getaddrinfo` fails with `EAI_SYSTEM`, and
+`gethostbyname` and `getservbyname` find nothing.
+
+## What is missing
+
+These compile, link and fail, so a program can report it: file and record locks (`flock`, `lockf`,
+`F_SETLK`: `ENOSYS`; `F_GETLK` reports no holder), FIFOs and device nodes (`mkfifo`, `mknod`),
+`sigaltstack`, pseudo-terminals and `wordexp`. `pthread_create` fails with `ENOTSUP`, so a C++
+`std::thread` throws `std::system_error`; mutexes and condition variables work within the one thread.
+
 ## File permissions
 
 Both stat imports write a 64-byte Preview 1 filestat followed by a little-endian
@@ -166,6 +205,12 @@ Both stat imports write a 64-byte Preview 1 filestat followed by a little-endian
 descriptor on a writable file reports the same mode as the path. Immutable mounts
 clear write bits. When a node has no stored mode, regular files default to 0644,
 directories to 0755, symbolic links to 0777 and devices to 0666.
+
+`chmod` and its variants set the nine permission bits (`wasi_ext.path_chmod`, `fd_chmod`: runs with
+`processes: 'posix-processes-v1'`). In a run without modes they succeed only for the mode a file already
+has. The set-user-ID, set-group-ID and sticky bits are `ENOSYS`. `open` gives a file it creates the mode
+asked for less the `umask` (022 at start) in a program that also uses `chmod` or `fchmod`, and 0644 in
+any other, which therefore needs no runtime with modes; `-Wl,-u,fchmod` links it in. `mkdir` ignores its mode.
 
 The guest has one simulated identity. Access queries check the requested bits
 across the permission classes. They do not grant rights or change ownership.
