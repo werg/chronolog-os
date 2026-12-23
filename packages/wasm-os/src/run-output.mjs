@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: what a run printed, whatever way the OS recorded it.
+// Browser-safe: what a run or a process printed, whatever way it was recorded.
 
 /** @import { OsApp, RunResult } from './shapes.mjs' */
 
@@ -37,4 +37,128 @@ export async function readRunOutput(app, result) {
     }
   }
   return { ...result, ...streams, ...(binary.stdout || binary.stderr ? { binary } : {}) }
+}
+
+// ---- A process's output ----
+// A process record holds all the process printed, until that no longer fits: then only the end of it,
+// with the whole length beside it (`stdoutBytes`), and of a step too long by itself also only the end,
+// with its bytes as a blob (`stdoutDeltaRef`). The text of the next step then does not start with the
+// text of the one before, so what is new is told from the lengths.
+
+/** Where output is missing, as a reader sees it. */
+export const OUTPUT_NOT_KEPT = '… earlier output not kept'
+/** Of a text followed for long, what is kept, once it is twice as long. */
+const FOLLOWED_TEXT = 262_144
+// So many characters in common show that one text goes on from the other
+const SURE = 1024
+
+/** @typedef {'stdout' | 'stderr'} Stream */
+/** @typedef {Partial<Pick<import('./shapes.mjs').ProcRecord, 'stdout' | 'stderr' | 'stdoutBytes' | 'stderrBytes'>> & { tty?: { raw?: boolean } | null }} Printed */
+
+/** The UTF-8 length of a character: 3 for half of a surrogate pair, as U+FFFD. @param {number} code */
+const charBytes = code => code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+/** @param {string} text */
+function utf8Length(text) {
+  let bytes = 0
+  for (const char of text) bytes += charBytes(/** @type {number} */ (char.codePointAt(0)))
+  return bytes
+}
+/** `text` without its last `bytes` of UTF-8 (at least), or null where it is not that long. @param {string} text @param {number} bytes */
+function withoutLast(text, bytes) {
+  let at = text.length
+  while (bytes > 0) {
+    if (at === 0) return null
+    at -= at > 1 && /** @type {number} */ (text.codePointAt(at - 2)) > 0xffff ? 2 : 1
+    bytes -= charBytes(/** @type {number} */ (text.codePointAt(at)))
+  }
+  return text.slice(0, at)
+}
+/** How much of the start of `after` is the end of `before`. @param {string} before @param {string} after */
+function overlap(before, after) {
+  const back = new Int32Array(after.length)
+  const step = (/** @type {number} */ k, /** @type {number} */ code) => {
+    while (k > 0 && (k === after.length || after.charCodeAt(k) !== code)) k = back[k - 1]
+    return after.charCodeAt(k) === code ? k + 1 : k
+  }
+  for (let i = 1, k = 0; i < after.length; i++) back[i] = k = step(k, after.charCodeAt(i))
+  let k = 0
+  for (let i = Math.max(0, before.length - after.length); i < before.length; i++) k = step(k, before.charCodeAt(i))
+  return k
+}
+
+/**
+ * A text that is only the end of a longer one, without the rest of a terminal control sequence it may
+ * begin inside of, which a terminal would show as characters.
+ * @param {string} text
+ */
+export function cleanStart(text) {
+  // The end of a title or another string (BEL or ST ends it), then of a cursor, colour or character set sequence
+  return text.replace(/^[^\x07\x1b\n]{0,4096}(?:\x07|\x1b\\)/u, '')
+    .replace(/^(?:\[[0-9;:<=>?]*[ -/]*[@-~]|[0-9;:<=>?]+[ -/]*[@-~]|[()][0-9A-Z])/u, '')
+}
+
+/** How long a stream is, for telling two records apart. @param {Printed | null | undefined} proc @param {Stream} [stream] */
+export const outputLength = (proc, stream = 'stdout') => proc?.[/** @type {const} */ (`${stream}Bytes`)] ?? proc?.[stream]?.length ?? 0
+
+/**
+ * What a reader saw of a process's stream (`followOutput`).
+ * @typedef {object} FollowedOutput
+ * @property {string} text what to show: all that was read so far, a line saying so where some of it is missing.
+ *   It goes on from the text before, without `dropped`, unless `restart`
+ * @property {string} added what the process printed since, as recorded
+ * @property {boolean} restart another history: a fork, or an earlier step
+ * @property {boolean} missing output from before `added` was not kept
+ * @property {number} dropped how many characters went from the start of the text shown before, which only grows otherwise
+ * @property {string} at the stream in the record read last
+ * @property {number} bytes its length
+ * @property {boolean} cut whether that record held only the end of it
+ */
+
+/**
+ * Follow what a process prints from one record of it to a later one, whichever steps were between.
+ * Pass what the last call answered, or null at first.
+ * @param {FollowedOutput | null} seen
+ * @param {Printed | null | undefined} proc
+ * @param {Stream} [stream]
+ * @returns {FollowedOutput}
+ */
+export function followOutput(seen, proc, stream = 'stdout') {
+  const at = proc?.[stream] ?? '', whole = proc?.[/** @type {const} */ (`${stream}Bytes`)]
+  if (seen && at === seen.at && (whole ?? seen.bytes) === seen.bytes) return { ...seen, added: '', restart: false, missing: false, dropped: 0 }
+  const bytes = whole ?? utf8Length(at), cut = whole !== undefined
+  // A line of ours would move what a full-screen program draws
+  const note = proc?.tty?.raw ? '' : `${OUTPUT_NOT_KEPT}\r\n`
+  const now = (/** @type {string} */ text, /** @type {string} */ added, { restart = false, missing = false } = {}) => {
+    const from = !restart && text.length > 2 * FOLLOWED_TEXT ? text.length - FOLLOWED_TEXT : 0
+    const kept = from ? cleanStart(text.slice(from)) : text
+    return { text: kept, added, restart, missing, dropped: text.length - kept.length, at, bytes, cut }
+  }
+  const afresh = (/** @type {boolean} */ restart) => now(cut ? note + cleanStart(at) : at, at, { restart, missing: cut })
+  if (!seen) return afresh(false)
+  if (!cut && at.startsWith(seen.at) && seen.text.endsWith(seen.at)) return now(seen.text + at.slice(seen.at.length), at.slice(seen.at.length))
+  // A record may hold all of it again after one that did not: what else a step wrote counts too
+  if (!cut && !seen.cut) return afresh(true)
+
+  const grown = bytes - seen.bytes
+  const goesOn = (/** @type {number} */ from) => now(seen.text + at.slice(from), at.slice(from))
+  const old = grown < 0 ? null : withoutLast(at, grown)
+  if (old !== null && (seen.at.endsWith(old) || old.endsWith(seen.at))) return goesOn(old.length)
+  // An earlier step: what a preview showed and nobody recorded, or a rewind
+  const back = grown < 0 ? withoutLast(seen.text, -grown) : null
+  if (back?.endsWith(at)) return now(back, '', { restart: true })
+  // Bytes that are no text count for more than they are: then the texts themselves tell
+  const same = overlap(seen.at, at)
+  if (same > 0 && same >= Math.min(SURE, seen.at.length)) return goesOn(same)
+  if (grown >= 0 && old === null) return now(`${seen.text}${note && `\r\n${note}`}${cleanStart(at)}`, at, { missing: true })
+  return afresh(true)
+}
+
+/**
+ * All the last write added to a process's stdout: of a step whose text was cut, from its blob.
+ * @param {Pick<OsApp, 'content'>} app
+ * @param {Partial<Pick<import('./shapes.mjs').ProcRecord, 'stdoutDelta' | 'stdoutDeltaRef'>> | null | undefined} proc
+ */
+export async function readStepOutput(app, proc) {
+  const bytes = proc?.stdoutDeltaRef && await app.content?.get(proc.stdoutDeltaRef.slice('cas:sha256-'.length))
+  return bytes ? new TextDecoder().decode(bytes) : proc?.stdoutDelta ?? ''
 }

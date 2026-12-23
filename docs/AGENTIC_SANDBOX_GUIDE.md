@@ -496,6 +496,11 @@ Output that is not text reads as "64 bytes of binary output" with its size and r
 `result.binary`. Send it to a file to keep it. `readRunOutput(app, result)` reads the same for a result
 taken from the OS topic.
 
+A process that goes on printing keeps all its output in its record until that is too long. From then on
+`stdout` and `stderr` hold only the end of it, and `stdoutBytes` and `stderrBytes` the whole length.
+Follow it with `followOutput(seen, proc)` from `@chronolog/wasm-os/run-output`: it answers what is new
+since the record you read before, and says where output is missing. Do not compare the texts yourself.
+
 Pass `latency: true` when creating a sandbox to include `latency` in diagnostics.
 Each operation label has `calls`, `failures`, `totalMs` and `maxMs`. Times include
 nested operations, so adding labels together can double count work. Forks
