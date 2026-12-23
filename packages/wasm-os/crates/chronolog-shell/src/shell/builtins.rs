@@ -34,6 +34,7 @@ impl Shell {
         child.exit_trap = None;
         child.interrupt_trap = self.interrupt_trap.clone().filter(String::is_empty);
         child.substitution_status = None;
+        child.command_string = false;
         child
     }
 
@@ -194,6 +195,7 @@ impl Shell {
             };
             if let Some(name) = operands.get(1) { self.arg0 = name.clone(); }
             self.pos_args = operands.get(2..).unwrap_or_default().to_vec();
+            self.command_string = true;
             return self.run_script(script, stdin, stdout, stderr);
         }
         let Some(file) = operands.first().filter(|_| !from_stdin) else {

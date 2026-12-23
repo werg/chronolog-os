@@ -327,6 +327,11 @@ impl Shell {
         self.exit_requested.get_or_insert(status);
     }
 
+    /// A parameter that must be set is not.
+    fn unset_parameter(&mut self, message: &str, stderr: &mut Vec<u8>) {
+        self.fail(if self.command_string { 127 } else { 1 }, message, stderr);
+    }
+
     /// The first character of IFS joins `$*`.
     fn joiner(&self) -> String {
         self.env.get("IFS").map_or(" ".into(), |ifs| ifs.chars().take(1).collect())
@@ -405,7 +410,7 @@ impl Shell {
             let n = match &value {
                 Value::List { items, .. } => items.len(),
                 Value::One(v) => {
-                    if v.is_none() && self.nounset { return self.fail(1, &format!("{name}: unbound variable"), stderr) }
+                    if v.is_none() && self.nounset { return self.unset_parameter(&format!("{name}: unbound variable"), stderr) }
                     v.as_deref().unwrap_or("").chars().count()
                 }
             };
@@ -435,14 +440,14 @@ impl Shell {
                 ('?', false) => {
                     let text = self.expand_single(word, stdin, stderr);
                     let text = if text.is_empty() { "parameter not set" } else { &text };
-                    return self.fail(1, &format!("{name}: {text}"), stderr);
+                    return self.unset_parameter(&format!("{name}: {text}"), stderr);
                 }
                 _ => {}
             }
             return self.emit_value(value, quoted, none, out);
         }
         if matches!(value, Value::One(None)) && self.nounset {
-            return self.fail(1, &format!("{name}: unbound variable"), stderr);
+            return self.unset_parameter(&format!("{name}: unbound variable"), stderr);
         }
         let value = if op.is_empty() { value } else {
             match self.modify(name, value, op, stdin, stderr) {
