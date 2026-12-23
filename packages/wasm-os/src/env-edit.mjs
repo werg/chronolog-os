@@ -200,7 +200,7 @@ export async function searchPackages(query, { fetchFn } = {}) {
   const { catalogue } = await loadNixCatalogue({ fetchFn })
   const words = query.toLowerCase().split(/\s+/u).filter(Boolean)
   return [
-    ...searchNixPackages(catalogue, query).map(p => ({ spec: 'nixpkgs:' + p.attr, version: p.version, description: p.description, commands: p.commands.map(c => c.name), ...unavailable(p.imports) })),
+    ...searchNixPackages(catalogue, query).map(p => ({ spec: 'nixpkgs:' + p.attr, version: p.version, description: p.description, commands: p.commands.filter(c => !c.tree).map(c => c.name), ...unavailable(p.imports) })),
     ...Object.entries(STARTER_PACKAGES).filter(([name, info]) => words.every(word => name.includes(word) || (info.description ?? '').toLowerCase().includes(word)))
       .map(([name, info]) => ({ spec: 'starter:' + name, version: info.version ?? null, description: info.description ?? '', commands: [name] })),
   ]

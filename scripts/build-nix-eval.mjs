@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Builds what an OS needs for its `nix` command into packages/nix-eval/artifacts: nix.wasm, and the
-// nixpkgs revision flake.lock pins, packed (packages/nix-eval/source-tree.mjs). Needs Nix.
+// nixpkgs revision flake.lock pins, packed (packages/nix-eval/source-tree.mjs), and the program's source
+// to publish with it. Needs Nix.
 //
-//   node scripts/build-nix-eval.mjs [--wasm FILE]   FILE instead of building .#nix-eval
+//   node scripts/build-nix-eval.mjs [--wasm FILE]   FILE instead of building .#nix-eval; it has no source here
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { NIX_ARTIFACTS } from '../packages/nix-eval/index.mjs'
+import { gzipSync } from 'node:zlib'
+import { NIX_ARTIFACTS, NIX_SOURCE_FILE } from '../packages/nix-eval/index.mjs'
 import { packSourceTree } from '../packages/nix-eval/source-tree.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-// The files these need are stored together: a run that needs others starts again for each data file
-// that has them (src/source.rs), so the list has the usual tools, languages and what they build on.
+// The files these need are loaded together, once; a run that needs others starts again some times
+// (src/source.rs). So the list has the usual tools, languages and what they build on.
 const USUAL = `hello git python3 firefox nodejs go rustc cargo gcc clang cmake meson ninja gnumake autoconf automake
   libtool pkg-config curl wget jq ripgrep fd bat fzf tmux vim neovim emacs openssl sqlite postgresql redis nginx php
   ruby perl lua ffmpeg imagemagick graphviz pandoc jdk maven gdb valgrind strace zsh fish bash coreutils gnused gawk
@@ -50,7 +52,18 @@ function filesRead(wasm, dir, work) {
 const given = process.argv.indexOf('--wasm')
 mkdirSync(NIX_ARTIFACTS, { recursive: true })
 const wasm = join(NIX_ARTIFACTS, 'nix.wasm')
-copyFileSync(given >= 0 ? resolve(process.argv[given + 1]) : join(nix('build', '--no-link', '--print-out-paths', '--max-jobs', '1', '.#nix-eval'), 'nix.wasm'), wasm)
+rmSync(wasm, { force: true }) // the store's files are read-only, and so are their copies
+const sourceFile = join(NIX_ARTIFACTS, NIX_SOURCE_FILE)
+rmSync(sourceFile, { force: true })
+if (given >= 0) copyFileSync(resolve(process.argv[given + 1]), wasm)
+else {
+  const built = nix('build', '--no-link', '--print-out-paths', '--max-jobs', '1', '--cores', '4', '.#nix-eval')
+  copyFileSync(join(built, 'nix.wasm'), wasm)
+  // The same source gives the same bytes.
+  const tar = execFileSync('tar', ['--create', '--sort=name', '--mtime=@1', '--owner=0', '--group=0', '--numeric-owner', '--mode=u+w', '--directory', realpathSync(join(built, 'source')),
+    '--transform', 's,^\\.,chronolog-nix-source,', '.'], { maxBuffer: 1 << 30 })
+  writeFileSync(sourceFile, gzipSync(tar, { level: 9 }))
+}
 
 const { locked } = JSON.parse(readFileSync(join(root, 'flake.lock'), 'utf8')).nodes.nixpkgs
 const { narHash, rev, lastModified } = locked

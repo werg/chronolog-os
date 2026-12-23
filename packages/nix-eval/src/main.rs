@@ -3,9 +3,11 @@
 //! instantiates; it says plainly where its work ends, and hands the derivations over as a plan.
 
 mod args;
+mod catalogue;
 mod host;
 mod memo;
 mod plan;
+mod process;
 mod session;
 mod source;
 
@@ -15,7 +17,7 @@ use std::io::Write;
 /// What a command ends with: output is written as it goes.
 pub type Outcome<T> = Result<T, Failure>;
 
-/// A command that did not succeed, with its exit status and what to say.
+/// A command that did not succeed, with its exit status and what is left to say.
 #[derive(Debug)]
 pub struct Failure {
     pub status: i32,
@@ -52,10 +54,12 @@ nix: evaluate Nix expressions and nixpkgs inside this sandbox (evaluator: brix, 
   nix derivation show nixpkgs#hello       the derivation as JSON (-r: with all it depends on)
   nix build nixpkgs#hello --dry-run       what would be built, and what the catalogue has
   nix build nixpkgs#hello --plan FILE     the derivations and sources a builder needs, as one file
-  nix shell nixpkgs#ripgrep               how to get a converted package here
-  nix profile install nixpkgs#ripgrep
+  nix run nixpkgs#figlet -- hi            run a package that was converted to WebAssembly
+  nix shell nixpkgs#lua5_4 -c lua x.lua   run a command with such packages here
+  nix profile install nixpkgs#figlet      add one to this OS (also: nix profile list, remove)
 
 An installable is nixpkgs#ATTR, ./DIR#ATTR (a flake on the drive), or an attribute with -f/--expr.
+Converted packages are those `pkg search` finds. Adding one asks the people present, as `pkg add` does.
 Options: --system S (default x86_64-linux), -I NAME=PATH, --arg N EXPR, --argstr N S, --show-trace, --stats.
 Evaluation downloads and builds nothing.
 ";
@@ -70,7 +74,9 @@ fn main() {
             Ok(()) => 0,
             Err(failure) => {
                 let mut stderr = std::io::stderr().lock();
-                let _ = stderr.write_all(&failure.message).and_then(|()| stderr.write_all(b"\n"));
+                if !failure.message.is_empty() {
+                    let _ = stderr.write_all(&failure.message).and_then(|()| stderr.write_all(b"\n"));
+                }
                 failure.status
             }
         }
@@ -90,13 +96,22 @@ fn run(argv: &[String]) -> Outcome<()> {
     match program {
         "nix-instantiate" => return session::instantiate(Args::parse(rest)?),
         "nix-build" => return session::legacy_build(Args::parse(rest)?),
+        // The source tree's package has this program too, for whoever types its name.
+        "nixpkgs" => return Err(Failure::usage("nixpkgs is the source tree nix reads, not a command. Try: nix eval nixpkgs#hello.drvPath")),
         _ => {}
     }
-    if rest.iter().any(|a| a == "--version") {
+    let (words, mut args) = split_command(rest);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    // What follows is another program's.
+    let theirs = match words.as_slice() {
+        ["run"] => args.iter().position(|a| a == "--"),
+        ["shell"] => args.iter().position(|a| a == "-c" || a == "--command"),
+        _ => None,
+    };
+    let theirs = theirs.map(|at| args.split_off(at).split_off(1));
+    if args.iter().any(|a| a == "--version") {
         return print(b"nix (Chronolog OS, brix) 2.35.3\n");
     }
-    let (words, args) = split_command(rest);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words.as_slice() {
         [] | ["help", ..] => print(HELP.as_bytes()),
         _ if args.iter().any(|a| a == "--help" || a == "-h") => print(HELP.as_bytes()),
@@ -104,9 +119,9 @@ fn run(argv: &[String]) -> Outcome<()> {
         ["instantiate"] => session::instantiate(Args::parse(&args)?),
         ["derivation", "show"] | ["show-derivation"] => session::derivation_show(Args::parse(&args)?),
         ["build"] => session::build(Args::parse(&args)?),
-        ["shell"] | ["profile", "install"] | ["profile", "add"] | ["run"] => {
-            session::obtain(&words.join(" "), Args::parse(&args)?)
-        }
+        ["run" | "shell"] => catalogue::obtain(words[0], Args::parse(&args)?, theirs),
+        ["profile", "install" | "add"] => catalogue::obtain("profile install", Args::parse(&args)?, None),
+        ["profile", action @ ("list" | "remove")] => catalogue::profile(action, Args::parse(&args)?),
         ["develop"] => Err(Failure::usage(
             "nix develop needs a built stdenv, which this OS does not have. `nix eval .#devShells.x86_64-linux.default.drvPath` \
              evaluates the shell, and `nix shell nixpkgs#TOOL` or `pkg search` finds converted tools for it.",

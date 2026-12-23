@@ -17,7 +17,8 @@ export const NIX_CATALOGUE_FORMAT = 'chronolog-nix-catalogue/v1'
 export const NIX_CATALOGUE_MOUNT = 'catalogue'
 
 /**
- * One command: `ref` is its package (`chronolog-pkg/v1`), `sha256` and `bytes` its program's.
+ * One command: `ref` is its package (`chronolog-pkg/v1`), `sha256` and `bytes` its program's. With
+ * `tree` it is no command but files its package's commands read, installed with them.
  * @typedef {object} CatalogueCommand
  * @property {string} name
  * @property {CasRef} ref
@@ -25,9 +26,10 @@ export const NIX_CATALOGUE_MOUNT = 'catalogue'
  * @property {number} bytes
  * @property {'wasm-eh-v1'} [exceptions] it runs only in an OS created with this exceptions profile
  * @property {string} [aliasOf]
+ * @property {true} [tree]
  */
 /**
- * One converted nixpkgs attribute.
+ * One converted nixpkgs attribute; or, without `drvPath`, a program of this OS's own (`nix`).
  * @typedef {object} CataloguePackage
  * @property {string} attr
  * @property {string} pname
@@ -37,13 +39,16 @@ export const NIX_CATALOGUE_MOUNT = 'catalogue'
  * @property {string[]} license SPDX ids where nixpkgs has them
  * @property {'wasi' | 'wasi-posix'} target
  * @property {string} primary its main command
+ * @property {string} [program] what `nix run` starts: `meta.mainProgram`, else the pname
  * @property {string} nixpkgsRev
- * @property {string} overlaySha256 the converter's overlay
- * @property {string} narHash of the Nix output
+ * @property {string} [drvPath] the derivation of nixpkgs for x86_64-linux it was converted from, by which `nix` knows it
+ * @property {string} [overlaySha256] the converter's overlay
+ * @property {string} [narHash] of the Nix output
  * @property {string[]} [imports] what its commands need of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
  * @property {{ ref: CasRef, files: number, bytes: number } | null} data its data tree, at /pkg/<command>/lib
  * @property {CatalogueCommand[]} commands
- * @property {{ offset: number, bytes: number, sha256: string }} [objects] its objects in the archive
+ * @property {{ offset: number, bytes: number, sha256: string, archive?: { name: string, url: string } }} [objects] its objects in
+ *   the catalogue's archive, or in one of its own that holds nothing else
  */
 /** @typedef {{ format: string, packages: CataloguePackage[] }} CatalogueList what the root node holds */
 /**
@@ -56,6 +61,7 @@ export const NIX_CATALOGUE_MOUNT = 'catalogue'
  */
 
 const HEX64 = /^[0-9a-f]{64}$/u
+const DRV_PATH = /^\/nix\/store\/[0-9a-z]{32}-[A-Za-z0-9+._?=-]+\.drv$/u
 /** @param {unknown} v @returns {v is Record<string, unknown>} */
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const text = (/** @type {unknown} */ v) => typeof v === 'string' && v !== ''
@@ -64,13 +70,15 @@ const isRef = (/** @type {unknown} */ v) => { try { parseCasRef(/** @type {strin
 
 /** @param {unknown} v @returns {v is CataloguePackage} */
 function validPackage(v) {
-  return object(v) && ['attr', 'pname', 'version', 'primary', 'nixpkgsRev', 'overlaySha256', 'narHash'].every(key => text(v[key])) &&
+  return object(v) && ['attr', 'pname', 'version', 'primary', 'nixpkgsRev'].every(key => text(v[key])) &&
+    (v.drvPath === undefined || (DRV_PATH.test(String(v.drvPath)) && ['program', 'overlaySha256', 'narHash'].every(key => text(v[key])))) &&
     typeof v.description === 'string' && Array.isArray(v.license) && (v.target === 'wasi' || v.target === 'wasi-posix') &&
     (v.imports === undefined || (Array.isArray(v.imports) && v.imports.every(text))) &&
     (v.data === null || (object(v.data) && isRef(v.data.ref))) &&
     Array.isArray(v.commands) && v.commands.length > 0 && v.commands.every(c => object(c) && text(c.name) && isRef(c.ref) &&
-      HEX64.test(String(c.sha256)) && size(c.bytes) && (c.exceptions === undefined || c.exceptions === 'wasm-eh-v1')) &&
-    (v.objects === undefined || (object(v.objects) && size(v.objects.offset) && size(v.objects.bytes) && HEX64.test(String(v.objects.sha256))))
+      HEX64.test(String(c.sha256)) && size(c.bytes) && (c.tree === undefined || c.tree === true) && (c.exceptions === undefined || c.exceptions === 'wasm-eh-v1')) &&
+    (v.objects === undefined || (object(v.objects) && size(v.objects.offset) && size(v.objects.bytes) && HEX64.test(String(v.objects.sha256)) &&
+      (v.objects.archive === undefined || (object(v.objects.archive) && v.objects.offset === 0 && text(v.objects.archive.name) && text(v.objects.archive.url)))))
 }
 
 /** @param {unknown} value @returns {CatalogueList} */
@@ -135,7 +143,7 @@ export function nixCatalogueEntries(catalogue, pkg) {
     ref: command.ref, source: 'nixpkgs:' + pkg.attr, version: pkg.version, description: pkg.description,
     sha256: command.sha256, ...(command.exceptions ? { exceptions: command.exceptions } : {}),
     ...(pkg.imports ? { imports: pkg.imports } : {}),
-    nix: { nixpkgsRev: pkg.nixpkgsRev, target: pkg.target, overlaySha256: pkg.overlaySha256, narHash: pkg.narHash },
+    nix: { nixpkgsRev: pkg.nixpkgsRev, target: pkg.target, ...(pkg.overlaySha256 ? { overlaySha256: pkg.overlaySha256 } : {}), ...(pkg.narHash ? { narHash: pkg.narHash } : {}) },
     catalogue: catalogue.root,
   }]))
 }
@@ -189,10 +197,10 @@ export function unavailable(imports) {
 }
 
 /**
- * The list the terminal's `pkg` reads, as a tree mounted at /pkg/catalogue: what each package is, its
- * commands and their refs, and the catalogue's root, which the log's host must hold for `pkg add`
- * (else whoever performs the approved run provides the packages: root-run.mjs). A package this runtime,
- * the one the image is made for, cannot start says so in `unavailable`: the shell cannot ask it.
+ * The list the terminal's `pkg` and `nix` read, as a tree mounted at /pkg/catalogue: what each package is, the
+ * derivation it was converted from, its commands and their refs, and the catalogue's root, which the log's host
+ * must hold for `pkg add` (else whoever performs the approved run provides the packages: root-run.mjs). A package
+ * this runtime, the one the image is made for, cannot start says so in `unavailable`: the shell cannot ask it.
  * @param {Cas} cas
  * @param {NixCatalogue} catalogue
  * @param {{ image?: Readonly<Record<string, CasRef>>, exceptions?: string }} [os] the packages the OS image
@@ -201,8 +209,9 @@ export function unavailable(imports) {
  */
 export async function putNixCatalogueMount(cas, catalogue, { image = {}, exceptions } = {}) {
   const list = { format: NIX_CATALOGUE_FORMAT, root: catalogue.root, exceptions: exceptions ?? null,
-    packages: catalogue.packages.map(({ attr, version, description, imports, commands }) => ({ attr, version, description, ...(imports ? { imports } : {}), ...unavailable(imports),
-      commands: commands.map(c => ({ name: c.name, ref: c.ref, ...(c.exceptions ? { exceptions: c.exceptions } : {}),
+    packages: catalogue.packages.map(({ attr, version, description, imports, program, nixpkgsRev, drvPath, commands }) => ({ attr, version, description,
+      ...(imports ? { imports } : {}), ...unavailable(imports), ...(drvPath ? { program, nixpkgsRev, drvPath } : {}),
+      commands: commands.map(c => ({ name: c.name, ref: c.ref, ...(c.tree ? { tree: true } : {}), ...(c.exceptions ? { exceptions: c.exceptions } : {}),
         ...(image[c.name] === c.ref ? { image: true } : {}) })) })) }
   return (await putTreeDag(cas, { 'packages.json': JSON.stringify(list) }, 'public')).ref
 }

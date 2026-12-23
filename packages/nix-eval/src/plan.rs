@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! What evaluation hands over: derivations as JSON, the plan a builder executes, and the converted
-//! packages this OS has or can add in place of building.
+//! What evaluation hands over: derivations as JSON, and the plan a builder executes.
 
-use crate::args::Args;
+use crate::catalogue;
 use crate::host::Source;
 use crate::session::Session;
 use crate::{print, Failure, Outcome};
 use brix_store::{Derivation, DerivationOutput, HashFormat, StoreDir, StoreObject, StorePath, VirtualStore};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// The version of the JSON `nix derivation show` prints.
 const DERIVATION_JSON_VERSION: u32 = 4;
 pub const PLAN_FORMAT: &str = "chronolog-nix-plan/v1";
-/// The OS image's list of converted packages (packages/wasm-os/src/nix-catalogue.mjs).
-const CATALOGUE: &str = "/pkg/catalogue/packages.json";
 
 fn text(bytes: &[u8]) -> Outcome<&str> {
     std::str::from_utf8(bytes).map_err(|_| Failure::new("the derivation holds a string that is not UTF-8, which JSON cannot"))
@@ -181,61 +177,6 @@ fn plan(s: &Session<'_>, roots: &[StorePath], order: &[StorePath]) -> Outcome<Ve
     Ok(out)
 }
 
-/// A package of the catalogue: converted from nixpkgs to run here.
-struct Converted {
-    attr: String,
-    version: String,
-    commands: Vec<String>,
-    /// Commands that need exceptions, which this OS was made without.
-    refused: bool,
-}
-
-impl Converted {
-    fn mounted(&self) -> bool {
-        self.commands.iter().all(|c| Path::new("/pkg").join(c).exists())
-    }
-
-    /// One line on how to run it here, and whether it can be now.
-    fn advice(&self) -> (String, bool) {
-        let commands = self.commands.join(", ");
-        if self.refused {
-            (format!("{} {} is converted for this OS, but {commands} needs an OS made with WebAssembly exceptions", self.attr, self.version), false)
-        } else if self.mounted() {
-            (format!("{} {} is here already, converted to WebAssembly: run {commands}", self.attr, self.version), true)
-        } else {
-            (format!("{} {} is converted to WebAssembly: `pkg add {}` installs {commands}", self.attr, self.version, self.attr), false)
-        }
-    }
-}
-
-/// The catalogue, or `None` in an OS without one.
-fn catalogue() -> Option<Vec<Converted>> {
-    let list: Value = serde_json::from_slice(&std::fs::read(CATALOGUE).ok()?).ok()?;
-    let profile = list["exceptions"].as_str();
-    let field = |v: &Value, key: &str| v[key].as_str().map(str::to_owned);
-    list["packages"]
-        .as_array()?
-        .iter()
-        .map(|p| {
-            let commands = p["commands"].as_array()?;
-            Some(Converted {
-                attr: field(p, "attr")?,
-                version: field(p, "version")?,
-                refused: commands.iter().any(|c| c["exceptions"].is_string() && c["exceptions"].as_str() != profile),
-                commands: commands.iter().map(|c| field(c, "name")).collect::<Option<_>>()?,
-            })
-        })
-        .collect()
-}
-
-/// The attribute a user named, when it is one of nixpkgs.
-fn nixpkgs_attr(name: &str) -> Option<&str> {
-    let attr = name.strip_prefix("nixpkgs#").or_else(|| name.strip_prefix("flake:nixpkgs#"))?;
-    let attr = attr.split('^').next().unwrap_or(attr);
-    let attr = attr.strip_prefix("legacyPackages.").and_then(|a| a.split_once('.')).map_or(attr, |(_, a)| a);
-    (!attr.is_empty()).then_some(attr)
-}
-
 pub fn build(s: &mut Session<'_>, wanted: &[(String, StorePath)]) -> Outcome<()> {
     let dir = StoreDir::default();
     let roots: Vec<StorePath> = wanted.iter().map(|(_, drv)| drv.clone()).collect();
@@ -249,22 +190,15 @@ pub fn build(s: &mut Session<'_>, wanted: &[(String, StorePath)]) -> Outcome<()>
         eprintln!("{file}: {} derivations and their sources, for a builder ({} bytes)", order.len(), bytes.len());
         return Ok(());
     }
-    let converted = catalogue();
+    let converted = catalogue::read().unwrap_or_default();
     let mut missing = Vec::new();
     for (name, drv) in wanted {
-        let version = s.ev.services().virtual_store().derivation(drv).and_then(|d| d.env.get(&b"version"[..]).cloned());
-        let found = converted.iter().flatten().find(|c| {
-            nixpkgs_attr(name) == Some(c.attr.as_str()) && version.as_ref().is_none_or(|v| v == c.version.as_str())
-        });
-        match found {
-            Some(found) => {
-                let (advice, here) = found.advice();
-                eprintln!("{advice}");
-                if !here {
-                    missing.push(name);
-                }
-            }
-            None => missing.push(name),
+        let found = converted.iter().find(|c| c.drv_path == dir.display(drv).to_string());
+        if let Some(found) = found {
+            eprintln!("{}", found.advice());
+        }
+        if !found.is_some_and(|c| c.installed()) {
+            missing.push(name);
         }
     }
     if s.args.dry_run {
@@ -285,40 +219,4 @@ pub fn build(s: &mut Session<'_>, wanted: &[(String, StorePath)]) -> Outcome<()>
         order.len(),
         s.system,
     )))
-}
-
-/// `nix shell`, `nix run`, `nix profile install`: a converted package, never a build.
-pub fn obtain(command: &str, args: &Args) -> Outcome<()> {
-    if args.operands.is_empty() {
-        return Err(Failure::usage(format!("nix {command} needs a package, such as nixpkgs#ripgrep")));
-    }
-    let Some(converted) = catalogue() else {
-        return Err(Failure::new(format!(
-            "nix {command} takes packages from the catalogue of nixpkgs packages converted to WebAssembly, which this OS has \
-             not mounted ({CATALOGUE})"
-        )));
-    };
-    // `nix run PACKAGE -- ARG…`: the rest are the program's.
-    let packages = if command == "run" { &args.operands[..1] } else { &args.operands[..] };
-    let mut all_here = true;
-    for name in packages {
-        let attr = nixpkgs_attr(name).ok_or_else(|| {
-            Failure::new(format!("'{name}': nix {command} takes converted packages of nixpkgs only (nixpkgs#NAME); it builds nothing"))
-        })?;
-        match converted.iter().find(|c| c.attr == attr) {
-            Some(found) => {
-                let (advice, here) = found.advice();
-                println!("{advice}");
-                all_here &= here;
-            }
-            None => {
-                return Err(Failure::new(format!(
-                    "nixpkgs#{attr} has not been converted to WebAssembly, so it cannot run here. `pkg search {attr}` looks for \
-                     another; `nix derivation show nixpkgs#{attr}` evaluates it"
-                )));
-            }
-        }
-    }
-    // What was asked for is not here yet: installing takes the approval `pkg add` asks for.
-    if all_here { Ok(()) } else { Err(Failure::new("not installed yet: adding a package to this OS needs approval, which the command above asks for")) }
 }
