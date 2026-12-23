@@ -480,6 +480,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
     'mail:invalid_message', 'caller-supplied mail identity must be rejected')
   assert.equal((await submitUpdates(anonApp, [update(sudoTopic, 'request', { argv: ['fake'], cwd: '/mnt', requestedBy: 'alice' })])).rejectionCode,
     'sudo:invalid_request', 'caller-supplied requester identity must be rejected')
+  await app.sync()
   const cold = await openPeer(t, fixture, creator)
   assert.deepEqual(await cold.query(sudoTopic, null), await app.query(sudoTopic, null))
   assert.deepEqual(await cold.query('mail', null), await app.query('mail', null))

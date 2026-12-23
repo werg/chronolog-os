@@ -126,9 +126,9 @@ test("a cell's outputs compare with its run's digest: an honest run matches, sto
 test('the ledger stays bounded, and a reply another write printed is not taken for this run', () => {
   let proc = { pid: 'p', stdout: '' }
   for (let i = 0; i <= KERNEL_RUNS_KEPT; i++) {
-    proc = noteKernelRuns(proc, { opId: 'o' + i, author: ADA }, { action: 'deliver', kind: 'stdin', data: encodeKernelRequest({ id: 'r', cell: 'c', source: '' }) }, sha256)
+    proc = noteKernelRuns(proc, { opId: 'o' + i, author: ADA }, { action: 'deliver', kind: 'stdin', data: encodeKernelRequest({ id: 'r' + i, cell: 'c', source: '' }) }, sha256)
   }
   assert.equal(proc.kernelRuns.length, KERNEL_RUNS_KEPT)
-  const stale = { ...proc, deltaOp: 'other', stdoutDelta: frame({ type: 'execute_reply', id: 'r', outputs: [] }) }
+  const stale = { ...proc, deltaOp: 'other', stdoutDelta: frame({ type: 'execute_reply', id: 'r' + KERNEL_RUNS_KEPT, outputs: [] }) }
   assert.equal(noteKernelRuns(stale, { opId: 'o-next', author: BO }, { action: 'step' }, sha256), stale)
 })

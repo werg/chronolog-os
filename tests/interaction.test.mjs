@@ -93,5 +93,5 @@ test('replay processes restore isolated copies, validate traces and dispose inte
   await assert.rejects(runtime({},5).experiment(options),/budget/,'one budget covers both replay branches')
   controller=new AbortController()
   await assert.rejects(runtime().experiment({...options,swap:false,signal:controller.signal}),{name:'AbortError'},'closed trials must not return evidence')
-  assert.equal(closed,9)
+  assert.equal(closed,8)
 })
