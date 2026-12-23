@@ -8,7 +8,11 @@ WARN = -Wall -Wextra -Werror -Wno-unused-parameter
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: build/libchronolog-posix.a
+# The library, and its base: without the files that import what only the newest runtime has (fork.c,
+# modes.c), for a program that links an archive whole (Python's interpreter).
+LIBS = build/libchronolog-posix.a build/libchronolog-posix-base.a
+
+all: $(LIBS)
 
 build/%.o: src/%.c src/internal.h $(wildcard include/*.h include/*/*.h)
 	@mkdir -p build
@@ -21,9 +25,13 @@ build/libchronolog-posix.a: $(OBJS)
 	rm -f $@
 	$(AR) rcs $@ $(OBJS)
 
-install: build/libchronolog-posix.a
+build/libchronolog-posix-base.a: $(OBJS)
+	rm -f $@
+	$(AR) rcs $@ $(filter-out build/fork.o build/modes.o,$(OBJS))
+
+install: $(LIBS)
 	mkdir -p $(PREFIX)/lib $(PREFIX)/include
-	cp build/libchronolog-posix.a $(PREFIX)/lib/
+	cp $(LIBS) $(PREFIX)/lib/
 	cp -r include/. $(PREFIX)/include/
 
 clean:

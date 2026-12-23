@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+# Python's interface over libchronolog-posix, read by configure after upstream's
+# config.site-wasm32-wasi. The library defines most of Unix, much of it as the error a program
+# expects; Python would offer all that it finds as os, socket, signal and grp functions, and every
+# wheel is compiled against the resulting pyconfig.h. So what the interpreter takes from the library
+# is chosen here: remove a name to add it to Python, which changes the interpreter and its wheels.
+ac_cv_func_pipe=yes
+
+for name in \
+  alarm bind bind_textdomain_codeset chown chroot connect fchown fchownat flock futimes \
+  gai_strerror getaddrinfo getegid geteuid getgid getgrent getgrgid getgrgid_r getgrnam_r \
+  getgrouplist getgroups gethostbyaddr gethostbyname getitimer getloadavg getlogin_r getnameinfo \
+  getpeername getpriority getprotobyname getpwent getpwnam_r getpwuid getpwuid_r getrandom \
+  getresgid getresuid getservbyname getservbyport getsid getsockname getuid grantpt hstrerror \
+  initgroups lchown listen lockf lutimes madvise nice pause posix_openpt ptsname recvfrom \
+  sched_get_priority_max sched_setaffinity sched_setparam sched_setscheduler sendto setegid seteuid \
+  setgid setgroups sethostname setitimer setpgid setpgrp setpriority setregid setresgid setresuid \
+  setreuid setsid setsockopt setuid sigaltstack sigrelse sigwait socket socketpair sync tempnam \
+  tmpfile umask unlockpt wait3 wait4
+do eval "ac_cv_func_$name=no"; done
+for name in grp libintl netdb net_if syslog sys_sysmacros; do eval "ac_cv_header_${name}_h=no"; done
+ac_cv_device_macros=no
+ac_cv_struct_addrinfo=no
+ac_cv_member_struct_passwd_pw_gecos=no
+ac_cv_member_struct_passwd_pw_passwd=no
+unset name

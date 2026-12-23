@@ -115,7 +115,7 @@ export function exportedArchives(sdk, posixLibDir, zlibDir = null) {
     ...['libc++.a', 'libc++abi.a', 'libunwind.a'].map(a => join(sysroot, 'eh', a)),
     join(sdk, 'lib', 'clang', CLANG_MAJOR, 'lib', 'wasm32-unknown-wasip1', 'libclang_rt.builtins.a'),
     ...(zlibDir !== null ? [join(zlibDir, 'libz.a')] : []),
-    join(posixLibDir, 'libchronolog-posix.a'),
+    join(posixLibDir, 'libchronolog-posix-base.a'),
   ]
 }
 const CLANG_MAJOR = '23'
@@ -192,7 +192,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
   let exported = null
   if (dynamic) {
     const posixLibDir = words(v.LIBS).filter(w => w.startsWith('-L')).map(w => w.slice(2))
-      .find(d => existsSync(join(d, 'libchronolog-posix.a')))
+      .find(d => existsSync(join(d, 'libchronolog-posix-base.a')))
     if (posixLibDir === undefined) throw new Error('IMAGE_NO_POSIX_LIB')
     const zlibDir = words(v.MODLIBS).filter(w => w.startsWith('-L')).map(w => w.slice(2))
       .find(d => existsSync(join(d, 'libz.a'))) ?? null
