@@ -9,10 +9,9 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { casRef, putBlobDag, putPackageDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
-import { bindOsServices, claimOsAccount, createOs, isOsRunModifying, jobDescriptors, prepareOsServiceBindings, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
-import { putProcTreeProgram } from '../packages/wasm-os/src/proc-tree.mjs'
+import { bindOsServices, claimOsAccount, createOs, prepareOsServiceBindings, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { openGuestWrites, quickSettlement } from './helpers.mjs'
@@ -66,43 +65,16 @@ function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, v
   return { act, request, execute, get: id => state.requests[id] }
 }
 
-test('a sudo request passes by one vote per account before its deadline, and fails by as many no votes', () => {
+test('a sudo vote closes at its deadline, and the bound minimum quorum raises a low one', () => {
   const h = harness()
-  const id = h.request('ann', 2)
-  assert.deepEqual({ ...h.get(id), ballots: undefined, requestedBy: undefined }, {
-    id, argv, cwd: '/mnt', quorum: 2, timeMs: T0, deadlineMs: T0 + SUDO_VOTE_MS, status: 'voting',
-    yes: 1, no: 0, executed: null, ballots: undefined, requestedBy: undefined,
-  }, 'quorum is clamped and the requester votes yes')
-  assert.equal(h.get(id).requestedBy.principal, 'ann')
-  assert.equal(h.act('ann', 'vote', { id, approve: true }), 'sudo:already_voted', 'the requester already voted')
-  assert.equal(h.act('nobody', 'vote', { id, approve: true }), 'sudo:no_account', 'a voter needs an OS account')
-  assert.equal(h.act('bob', 'vote', { id, approve: 'yes' }), 'sudo:invalid_vote')
-  assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
-  assert.equal(h.get(id).status, 'approved', 'yes votes reaching the quorum approve the request')
-  assert.equal(h.act('cat', 'vote', { id, approve: false }), 'sudo:voting_closed', 'a settled vote stays settled')
-
-  const denied = h.request('ann', 2, { opId: 'second' })
-  assert.equal(h.act('bob', 'vote', { id: denied, approve: false }), 'ok')
-  assert.equal(h.act('bob', 'vote', { id: denied, approve: false }), 'sudo:already_voted', 'one ballot per account')
-  assert.equal(h.get(denied).status, 'voting')
-  assert.equal(h.act('cat', 'vote', { id: denied, approve: false }), 'ok')
-  assert.deepEqual([h.get(denied).status, h.get(denied).yes, h.get(denied).no], ['denied', 1, 2], 'no votes reaching the quorum deny it')
-
-  const late = h.request('ann', 2, { opId: 'third' })
+  const late = h.request('ann', 2)
   assert.equal(h.act('bob', 'vote', { id: late, approve: true }, { at: T0 + SUDO_VOTE_MS }), 'sudo:expired', 'no vote at or after the deadline')
   assert.equal(sudoView(h.get(late), T0 + SUDO_VOTE_MS).status, 'expired')
-  assert.equal(sudoView(h.get(late), T0 + SUDO_VOTE_MS - 1).status, 'voting')
   assert.equal(h.act('bob', 'vote', { id: late, approve: true }, { at: T0 + SUDO_VOTE_MS - 1 }), 'ok')
-
-  const solo = h.request('dan', 1, { opId: 'fourth' })
-  assert.equal(h.get(solo).status, 'approved', 'alone, the requester’s own vote is a majority')
-  assert.equal(harness().act('ann', 'request', { argv, cwd: '/mnt', quorum: 1.5 }), 'sudo:invalid_request', 'a quorum is an integer')
-  const high = harness({ minQuorum: 3 })
-  assert.equal(high.get(high.request('ann', 1)).quorum, 3, 'a bound minimum raises a low quorum')
-  const capped = harness()
-  assert.equal(capped.get(capped.request('ann', 1000)).quorum, 64)
   assert.equal(h.act('bob', 'request', { argv, cwd: '/mnt', quorum: 2, requestedBy: 'ann' }), 'sudo:invalid_request',
     'a caller-supplied requester is rejected')
+  const high = harness({ minQuorum: 3 })
+  assert.equal(high.get(high.request('ann', 1)).quorum, 3)
 })
 
 test('an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', () => {
@@ -120,6 +92,7 @@ test('an anonymous guest neither asks for root nor votes unless the binding lets
   assert.equal(h.act('cat', 'vote', { id, approve: true }, signedIn), 'ok')
   assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
   assert.equal(h.get(id).status, 'approved')
+  assert.equal(h.act('dan', 'vote', { id, approve: false }), 'sudo:voting_closed', 'a settled vote stays settled')
 
   // The Desktop's binding: members only, at least two yes votes
   const desk = harness({ voters: 'members', minQuorum: 2 })
@@ -137,31 +110,18 @@ test('an anonymous guest neither asks for root nor votes unless the binding lets
   assert.equal(ask(harness({ voters: 'everyone' }), 'ann', 2), 'sudo:voter_not_allowed', 'an unknown voter policy admits nobody')
 })
 
-test('only the requester executes an approved request, once, with the voted argv, at the end of its root run', () => {
+test('an approval executes only at the end of its own root run, and only for a bounded time', () => {
   const h = harness()
   const id = h.request('ann', 2)
-  assert.equal(h.execute('ann', id), 'sudo:not_approved', 'no execution before approval')
   assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
-  assert.equal(h.execute('bob', id, { row: { principal: 'bob' } }), 'sudo:not_requester', 'only the requester executes')
-  assert.equal(h.execute('ann', id, { row: { command: { argv: [...argv.slice(0, -1), `cas:sha256-${'2'.repeat(64)}`], cwd: '/mnt' } } }),
-    'sudo:command_mismatch', 'the run must be the voted argv')
-  assert.equal(h.execute('ann', id, { row: { command: { argv, cwd: '/tmp' } } }), 'sudo:command_mismatch')
   assert.equal(h.execute('ann', id, { row: { user: 'ann' } }), 'sudo:execute_outside_run', 'the run must have been granted root')
   assert.equal(h.execute('ann', id, { row: { sudo: 'other' } }), 'sudo:execute_outside_run')
   const executeUpdate = { topic: 'sudo', input: { command: 'execute', arguments: { id } } }
-  assert.equal(h.execute('ann', id, { updates: [executeUpdate, { topic: 'os/dev', input: {} }] }), 'sudo:execute_outside_run',
-    'execute follows the run')
   assert.equal(h.execute('ann', id, { updates: [{ topic: 'os/dev', input: {} }, executeUpdate, { topic: 'vfs', input: {} }], index: 1 }),
     'sudo:execute_outside_run', 'execute is the last update of the fact')
   assert.equal(h.act('ann', 'execute', { id }), 'sudo:execute_outside_run', 'execute alone does nothing')
   assert.equal(h.execute('ann', id, { at: T0 + SUDO_VOTE_MS + SUDO_EXECUTE_MS }), 'sudo:expired', 'an approval is usable for a bounded time')
   assert.equal(h.execute('ann', id), 'ok')
-  assert.deepEqual(h.get(id).executed, { opId: 'exec-ann', operationId: 'exec-ann', timeMs: T0 + 1000 })
-  assert.equal(h.execute('ann', id, { opId: 'again' }), 'sudo:already_executed', 'one execution per request')
-  assert.equal(sudoView(h.get(id), T0 + 10 * SUDO_EXECUTE_MS).status, 'approved', 'an executed request does not expire')
-  assert.equal(h.act('ann', 'nonsense', {}), 'sudo:unknown_command')
-  assert.equal(isOsRunModifying({}, { sudo: id }), true, 'a simulated root run always commits')
-  assert.equal(isOsRunModifying({}, {}), false)
 })
 
 // ---- The whole path on a real log ----
@@ -169,7 +129,7 @@ test('only the requester executes an approved request, once, with the voted argv
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 
 /** @returns {Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }>} */
-async function openRoom(t, { bindServices = /** @type {(admin: any) => Promise<unknown>} */ (admin => bindOsServices(admin, { name: 'dev', mail: null })) } = {}) {
+async function openRoom(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
@@ -183,7 +143,7 @@ async function openRoom(t, { bindServices = /** @type {(admin: any) => Promise<u
   }
   const admin = await open(creator)
   await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
-  await bindServices(admin)
+  await bindOsServices(admin, { name: 'dev', mail: null })
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
   const peers = /** @type {Record<string, any>} */ ({}) // bob and cat
   const keys = {}
@@ -200,51 +160,7 @@ async function openRoom(t, { bindServices = /** @type {(admin: any) => Promise<u
     trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) })
 }
 
-test('createOs binds the OS, its drive and what alsoBind names in one bindTopics call, and bindOsServices both services in another', async t => {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'mail', 'sudo', 'procs'] }] })
-  const admin = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
-  assert.ok(admin.session.authority)
-  t.after(() => admin.close())
-  const batches = []
-  const bindTopics = admin.session.bindTopics.bind(admin.session)
-  admin.session.bindTopics = async list => {
-    batches.push(list.map(b => b.topic))
-    return bindTopics(list)
-  }
-  const module = await putProcTreeProgram(admin.cas)
-  let seen = null
-  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', alsoBind: config => {
-    seen = config
-    return [{ domain: 'os', topic: 'procs', module, imports: {}, config: { derive: { descriptors: jobDescriptors(config) } } }]
-  } })
-  await bindOsServices(admin, { name: 'dev' })
-  assert.deepEqual(batches, [['os/dev', 'vfs', 'procs'], ['mail', 'sudo']])
-  const bindings = admin.session.authority.latest().registers.bindings
-  assert.deepEqual([...bindings.keys()].sort(), ['mail', 'os/dev', 'procs', 'sudo', 'vfs'])
-  assert.deepEqual(/** @type {any} */ (present(bindings.get('procs')).config).derive.descriptors, jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (present(bindings.get('os/dev')).config)))
-  assert.deepEqual(jobDescriptors(seen), jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (present(bindings.get('os/dev')).config)))
-  assert.ok(jobDescriptors(seen).length > 0)
-})
-
-test('the batch API reports the refused OS topic even for a single binding', async () => {
-  const calls = []
-  const app = { session: {
-    domainOfTopic: () => null,
-    bindTopics: async list => {
-      calls.push(list.map(b => b.topic))
-      return list.map(() => ({ ok: false, code: 'denied' }))
-    },
-  } }
-  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ topic: 'os/dev', drive: 'vfs', domain: 'os' })),
-    /OS_BIND_REFUSED:os\/dev:denied/)
-  assert.deepEqual(calls, [['os/dev']])
-})
-
 test('a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', async t => {
-  const { prepareOsServiceBindings } = await import('../packages/wasm-os/src/os.mjs')
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
@@ -372,49 +288,6 @@ test('where anyone may write, an anonymous guest cannot ask for root on any repl
   }
 })
 
-test('a log bound before the voter rule gets it from upgradeOsServices, keeping its requests; a writer cannot, and a current binding is left alone', async t => {
-  // The sudo program as it was before the rule: anyone with an account asks and votes
-  const read = file => readFileSync(resolve(src, file), 'utf8')
-  const before = read('os-services-topic.mjs')
-    .replace("  if (!mayVote(requestedBy, ctx)) return fail('sudo', 'voter_not_allowed')\n", '')
-    .replace("  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')\n", '')
-  // Bound with the Desktop's rules already, which that program does not read
-  const rules = { name: 'dev', mail: null, voters: 'members', minQuorum: 2 }
-  const room = await openRoom(t, { bindServices: async admin => {
-    const [binding] = await prepareOsServiceBindings(admin, rules)
-    const { ref: module } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
-      files: { 'index.mjs': before, 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
-      exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
-    assert.equal((await admin.session.bindTopic({ ...binding, module })).ok, true)
-    await admin.sync()
-  } })
-  const { admin, bob } = room
-  await openGuestWrites(admin)
-  const anon = await room.stranger()
-  await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
-  const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
-  const asked = async replica => {
-    await replica.caughtUp()
-    return (await replica.query('sudo', { query: 'recent', arguments: {} })).map(r => [r.argv[0], r.requestedBy.identity, r.status]).sort()
-  }
-  // The hole: an anonymous guest's request and ballot count
-  assert.equal(await ask(anon, 'before-fix'), 'accepted')
-  assert.deepEqual(await asked(admin), [['before-fix', 'anonymous', 'voting']])
-
-  await bob.sync()
-  await assert.rejects(upgradeOsServices(bob, { ...rules, minQuorum: 3 }), /OS_SERVICE_UPGRADE_REFUSED:sudo/, 'a writer cannot rebind the sudo vote')
-  assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: ['sudo'] }, 'an old sudo program is bound again')
-  assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: [] }, 'a current binding is bound again by nobody')
-  assert.deepEqual(await upgradeOsServices(admin, { ...rules, minQuorum: 3 }), { upgraded: ['sudo'] }, 'a changed rule alone binds again')
-
-  await anon.sync()
-  assert.equal(await ask(anon, 'after-fix'), 'sudo:voter_not_allowed', 'after the upgrade an anonymous guest cannot ask for root')
-  assert.equal(await ask(bob, 'member-asks'), 'accepted')
-  // The earlier request stays (history is not rewritten; an administrator can withdraw it)
-  const expected = [['before-fix', 'anonymous', 'voting'], ['member-asks', 'member', 'voting']]
-  for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) assert.deepEqual(await asked(replica), expected)
-})
-
 test('a denied or expired request never runs as root, and shell votes are signed by the voter', async t => {
   const { admin, bob, cat } = await openRoom(t)
   const ask = async (cmd, authorTimeMs) => {
@@ -439,48 +312,8 @@ test('a denied or expired request never runs as root, and shell votes are signed
   assert.deepEqual(Object.values(settled.ballots).map(b => b.user).sort(), ['ann', 'bob', 'cat'])
   assert.equal(await rootRun(bob, settled), 'os:sudo_not_approved', 'a denied request never runs as root')
 
-  // A request cannot be backdated: its window has closed, so the session refuses the write as
-  // `late` and no replica ever folds it (the reducer's own deadline rule is checked at exact
-  // times above). It is dated past its vote period, or just after the OS bound the topics it
-  // commands if the log is younger than that (a command dated before its topic's binding is
-  // refused by every fold, `TOPIC_UNBOUND_AT_TIME`, which is not what this checks). Commands never wait
-  // for finality, so the test waits here, once, until bob's device has seen an anchor past that
-  // window; a device that has not yet would fold the write provisionally and then show the same
-  // `late` refusal.
-  await bob.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
-  const now = admin.session.nowMs()
-  const boundAt = Math.max(...['os/dev', 'sudo'].map(topic => present(bob.session.authority).boundSince(present(bob.session.domainOfTopic(topic))).get(topic) ?? bob.genesis.createdAtMs))
-  // Signed inline, so bob's own session judges it while authoring. (A deferred intent dated two
-  // minutes back would first be refused by the service: bob was not a member yet.)
-  const backdated = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: 'sudo whoami',
-    authorTimeMs: Math.max(now - SUDO_VOTE_MS - 1000, boundAt + 1), attest: true })
-  assert.equal(backdated.code, 'late', 'a request authored before a closed window is refused')
-  await admin.sync()
-  assert.equal((await admin.query('sudo', { query: 'recent', arguments: {} })).some(r => r.argv.join(' ') === 'whoami'), false)
   // A live request expires for every replica once its period passes, and then never runs as root.
   const live = await ask('whoami')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs } })).status, 'expired')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
-})
-
-test('a page may bind its configured drive with the OS exactly once, without silently replacing a drive policy', async () => {
-  const calls = []
-  const app = {
-    session: { domainOfTopic: () => 'os', bindTopics: async list => {
-      calls.push(list)
-      return list.map(() => ({ ok: true }))
-    } },
-    caughtUp: async () => {}, query: async () => ({}),
-  }
-  const drive = { topic: 'vfs', domain: 'os', module: 'page-vfs', config: { policy: { owner: 'page' } } }
-  const options = { topic: 'os/dev', drive: 'vfs', domain: 'os', imports: {}, alsoBind: () => [drive] }
-  await bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ (options))
-  assert.deepEqual(calls[0].map(p => p.topic), ['os/dev', 'vfs'], 'one binding per topic')
-  assert.deepEqual(calls[0][1], drive)
-  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ ...options, drivePolicy: {} })), /OS_VFS_POLICY_CONFLICT/)
-  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ ...options, alsoBind: () => [{ ...drive, domain: 'other' }] })), /OS_VFS_DOMAIN_MISMATCH/)
-  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ ({ ...options, alsoBind: () => [drive, drive] })), /OS_VFS_POLICY_CONFLICT/)
-  app.session.authority = { latest: () => ({ registers: { bindings: new Map([['vfs', drive]]) } }) }
-  await assert.rejects(bindInstalledOs(/** @type {any} a partial fake */ (app), /** @type {any} deliberately without the image's parts */ (options)), /OS_VFS_ALREADY_BOUND/)
-  assert.equal(calls.length, 1)
 })

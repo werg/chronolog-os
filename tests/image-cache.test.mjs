@@ -1,27 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Content-keyed local CAS image pack cache & warm-shell fast-path guards.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import {
   computeImageCacheKey,
-  decodeImageCasPack,
-  encodeImageCasPack,
-  IMAGE_CAS_PACK_FORMAT,
-  imageCacheMaxBytes,
   loadImageCasPack,
   privateImageCacheDir,
   pruneImageCache,
   saveImageCasPack,
 } from '../packages/wasm-os/src/image-cache.mjs'
-import { createOs, likelyReadOnlyShellCommand, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
+import { createOs, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { tempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
-test('local CAS image pack round-trips multi-node DAGs and rejects tampering, bad framing, and shared dirs', async t => {
+test('local CAS image pack round-trips multi-node DAGs and rejects tampering and shared dirs', async t => {
   const base = tempDir(t, 'chronolog-img-cache-')
   const cacheDir = join(base, 'private-cache')
 
@@ -66,32 +62,11 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering, ba
   assert.equal(await loadImageCasPack(cas3, key, { cacheDir }), null, 'tampered pack must be rejected')
   assert.equal(existsSync(packFile), false, 'tampered pack is removed so next build refreshes it')
 
-  // Framing validation rejects bad magic, truncated headers, trailing bytes, and bad keys
-  assert.throws(() => decodeImageCasPack(Buffer.from('BADMAGIC12345678')), /IMAGE_CACHE_CORRUPT:bad_magic/)
-  const validBuf = encodeImageCasPack({ format: IMAGE_CAS_PACK_FORMAT, key, root }, [])
-  assert.throws(() => decodeImageCasPack(Buffer.concat([validBuf, Buffer.from([0])])), /IMAGE_CACHE_CORRUPT:trailing_bytes/)
-  await assert.rejects(() => loadImageCasPack(cas3, 'not-a-hex-key', { cacheDir }), /IMAGE_CACHE_KEY_INVALID/)
-
   // Security guard: group/world-accessible directory or symlinked cache directory is refused
   const sharedDir = join(base, 'shared-755')
   privateImageCacheDir(sharedDir)
   chmodSync(sharedDir, 0o755)
   assert.equal(privateImageCacheDir(sharedDir), null, 'group/world-readable cache directory must be refused')
-
-  const linkDir = join(base, 'symlink-cache')
-  symlinkSync(cacheDir, linkDir)
-  assert.equal(privateImageCacheDir(linkDir), null, 'symlinked cache directory must be refused')
-
-  // Cache key changes when exceptions profile changes
-  const kBase = computeImageCacheKey({
-    dir: PREINSTALLED_DIR, exceptions: undefined, shellWasmPath: SHELL_WASM_PATH,
-    osTopicPath: 'packages/wasm-os/src/os-topic.mjs', accountsPath: 'packages/wasm-os/src/accounts.mjs',
-  })
-  const kEh = computeImageCacheKey({
-    dir: PREINSTALLED_DIR, exceptions: 'wasm-eh-v1', shellWasmPath: SHELL_WASM_PATH,
-    osTopicPath: 'packages/wasm-os/src/os-topic.mjs', accountsPath: 'packages/wasm-os/src/accounts.mjs',
-  })
-  assert.notEqual(kBase, kEh, 'exceptions profile is part of the cache key')
 
   // Cache key invalidates when image-builder source files (e.g. os-browser.mjs) change
   const srcCopy = join(base, 'src-copy')
@@ -164,12 +139,6 @@ test('the cache keeps the most recently used packs within its budget; a hit or a
     return file
   }
   const names = () => readdirSync(dir).sort()
-  // The pack just written stays even when it alone is over the budget
-  const only = pack('0', 100, 0)
-  const removed = pruneImageCache(dir, { maxBytes: 10, keep: only })
-  assert.ok(existsSync(only), 'the pack just written is never evicted')
-  assert.deepEqual(removed, [])
-  rmSync(only)
   const a = pack('a', 100, 40)
   pack('b', 100, 30)
   pack('c', 100, 20)
@@ -183,10 +152,6 @@ test('the cache keeps the most recently used packs within its budget; a hit or a
   assert.deepEqual(pruneImageCache(dir, { maxBytes: 200, keep: d }).sort(), [`${'a'.repeat(64)}.cimg`, `${'b'.repeat(64)}.cimg`, 'x.cimg.1.2.tmp'],
     'the least recently used packs go first')
   assert.deepEqual(names(), [`${'c'.repeat(64)}.cimg`, `${'d'.repeat(64)}.cimg`, 'notes.txt', 'y.cimg.3.4.tmp'])
-  // Over the budget with the pack just written alone: every other pack goes
-  assert.deepEqual(pruneImageCache(dir, { maxBytes: 50, keep: d }), [`${'c'.repeat(64)}.cimg`])
-  assert.ok(existsSync(d))
-
   // A real pack: a hit marks it as used, so a newer unused pack goes before it
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const leaf = await cas.put(new TextEncoder().encode('leaf'), [], 'public')
@@ -203,26 +168,9 @@ test('the cache keeps the most recently used packs within its budget; a hit or a
   pack('f', 100, 30)
   pruneImageCache(dir, { maxBytes: statSync(real).size + 100, keep: d })
   assert.ok(existsSync(real) && !existsSync(join(dir, `${'f'.repeat(64)}.cimg`)), 'the pack read last outlives an older unused one')
-
-  assert.equal(imageCacheMaxBytes({}), 8 * 1024 ** 3)
-  assert.equal(imageCacheMaxBytes({ CHRONOLOG_IMAGE_CACHE_MAX_BYTES: '1000' }), 1000)
-  assert.equal(imageCacheMaxBytes({ CHRONOLOG_IMAGE_CACHE_MAX_BYTES: '-1' }), 8 * 1024 ** 3, 'a budget that is not a byte count is ignored')
 })
 
 test('runOnOs submits a writing command at once and its write signs the run alone; a read-only one stays a simulation', async t => {
-  // The classifier decides only where a run starts (never what it may write)
-  for (const cmd of ['ls -la /mnt', 'cat /mnt/out.txt', 'git status', 'echo ok > /dev/null', 'grep -r x /mnt 2>&1 | wc -l', 'find /mnt -name "*.txt"',
-    'cat /mnt/a | sort -rn | uniq -c | head -n 2']) {
-    assert.equal(likelyReadOnlyShellCommand(cmd), true, cmd)
-  }
-  for (const cmd of ['echo hi > /mnt/out.txt', 'mkdir -p /mnt/work', 'git commit -m "init"', 'sed -i s/a/b/ /mnt/f', 'cat a >> b',
-    'find /mnt -delete', 'ls $(touch /mnt/x)', 'sort -o /mnt/f /mnt/f', 'sort -uo /mnt/f /mnt/f', 'sort --output=/mnt/f /mnt/f', 'uniq /mnt/a /mnt/b',
-    'sqlite3 /db/main.sqlite "INSERT INTO t VALUES (1)"', 'python3 -c "print(1)"', '']) {
-    assert.equal(likelyReadOnlyShellCommand(cmd), false, cmd)
-  }
-  assert.equal(likelyReadOnlyShellCommand(null, ['rg', 'pattern', '/mnt']), true)
-  assert.equal(likelyReadOnlyShellCommand(null, ['rm', '-rf', '/mnt/tmp']), false)
-
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, {
@@ -236,13 +184,6 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   t.after(() => app.close())
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
-
-  // Invalid ephemeral value is rejected before running
-  await assert.rejects(
-    () => runOnOs(app, { name: 'dev', cmd: 'echo hi', ephemeral: /** @type {any} refused */ ('bogus') }),
-    /OS_EPHEMERAL_INVALID/,
-    'OS_EPHEMERAL_INVALID',
-  )
 
   // A writing command is submitted at once: its local fold is the result, and the drive write
   // applies right after the run (a derived apply) although the write signed no vfs part

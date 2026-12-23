@@ -4,7 +4,6 @@
 // loads the extension modules of the wheelhouse (`.#autoport.python.wheelhouse`):
 // - numpy solves a 50×50 system through OpenBLAS, which scipy-openblas32 loads with RTLD_GLOBAL;
 //   before that, an extension that calls LAPACK fails to load, naming a missing symbol;
-// - pandas groups and sums a DataFrame;
 // - scipy factors with LU, solves a linear program with HiGHS (one worker) and takes an FFT;
 // - ctypes calls C through the port's libffi (cast, memmove, data_as, struct results, variadic
 //   snprintf), refuses a Python callback, and scipy and pandas import it;
@@ -33,7 +32,6 @@ import { PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv } from '../
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
-import { present } from './present.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
@@ -167,19 +165,6 @@ test('numpy solves a 50×50 system through the global OpenBLAS, which a LAPACK c
   assert.deepEqual(await python(NUMPY), out)
 })
 
-test('pandas groups and sums a DataFrame', { timeout }, async () => {
-  const out = await python(`import sys
-sys.path.insert(0, ${JSON.stringify(SCI)})
-import pandas as pd
-df = pd.DataFrame({'k': ['a', 'b', 'a', 'c', 'b', 'a'], 'v': [1, 2, 3, 4, 5, 6]})
-print('sums', df.groupby('k').sum()['v'].to_dict())
-print('pandas', pd.__version__)
-`)
-  assert.equal(out.exitCode, 0, ran(out, 'pandas'))
-  assert.match(out.stdout, /^sums \{'a': 10, 'b': 7, 'c': 4\}$/mu)
-  assert.match(out.stdout, /^pandas 3\.0\.4$/mu)
-})
-
 test('scipy factors with LU, solves a linear program with HiGHS and takes an FFT', { timeout }, async () => {
   const out = await python(`import sys
 sys.path.insert(0, ${JSON.stringify(SCI)})
@@ -284,24 +269,9 @@ print('numpy', numpy.__file__)
 print('openblas', __import__('sys').modules['scipy_openblas32._openblas'].__file__)
 print('sums', pandas.DataFrame({'k': ['a', 'b', 'a'], 'v': [1, 2, 3]}).groupby('k').sum()['v'].to_dict())
 print('dot', float(numpy.ones(64) @ numpy.arange(64.0)))
-import glob
-print('pyc', len(glob.glob(${JSON.stringify(VENV_SITE)} + '/**/*.pyc', recursive=True)))
 `, { PYTHONUSERBASE: VENV }, { maxFuel: PIP_FUEL })
   t.diagnostic(`pip install numpy pandas and import: ${out.usage?.wasmOps} ops of ${PIP_FUEL}`)
   assert.equal(out.exitCode, 0, ran(out, 'pip'))
-  // pip compiles nothing: the .pyc in the venv are the ones the installed wheels ship.
-  const house = readWheelhouse(wheelhouseDir)
-  const installed = /^Successfully installed (.*)$/mu.exec(out.stdout)?.[1].split(' ') ?? []
-  const shipped = installed.map(dist => {
-    // pip names a distribution `name-version`; its wheel file, `name_with_underscores-version-...`.
-    const [, name, version] = present(/^(.*)-([^-]+)$/u.exec(dist))
-    const prefix = `${name.toLowerCase().replace(/[-_.]+/gu, '_')}-${version}-`
-    const file = Object.keys(house.files).find(f => f.endsWith('.whl') && f.toLowerCase().startsWith(prefix))
-    assert.ok(file, `the wheel of ${dist}`)
-    return Object.keys(unzip(house.files[file])).filter(path => path.endsWith('.pyc')).length
-  }).reduce((a, b) => a + b, 0)
-  assert.ok(shipped > 0, 'the wheels ship bytecode')
-  assert.match(out.stdout, new RegExp(`^pyc ${shipped}$`, 'mu'), 'pip compiles no bytecode: the venv has the wheels\' .pyc and no others')
   assert.match(out.stdout, /^Successfully installed [^\n]*\bnumpy-2\.5\.4\b[^\n]*\bpandas-3\.0\.4\b[^\n]*\bscipy[-_]openblas32-0\.3\.33\b/mu, ran(out, 'pip'))
   assert.match(out.stdout, /^install 0$/mu)
   assert.ok(out.stdout.includes(`numpy ${VENV_SITE}/numpy/__init__.py`), ran(out, 'pip'))

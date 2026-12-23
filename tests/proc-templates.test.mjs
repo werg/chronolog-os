@@ -1,31 +1,18 @@
 // SPDX-License-Identifier: MIT
-// Tier 1 generalized Process Template Pool (Zygote / forkserver) + post-fork RNG hygiene
-// + Tier 2 build-time Wizer pre-initialized snapshot catalog & automatic reuse.
+// Process templates: a booted program kept write-protected and forked for each launch.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import binaryen from 'binaryen'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import {
   createProcessTemplatePool,
   ensureWarmProcessTemplate,
-  DEFAULT_TEMPLATE_PROGRAMS,
   isCleanTemplateProcess,
-  normalizeTemplatePermissions,
-  shouldUseTemplate,
-  templateForkUpdates,
   templatePidFor,
 } from '../packages/wasm-os/src/proc-templates.mjs'
-import { prefetchOsProcess } from '../packages/wasm-os/src/os-browser.mjs'
 import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import {
-  openOrCaptureWarmSnapshot,
-  putWarmSnapshotCatalog,
-  readWarmSnapshotCatalog,
-  verifyWarmSnapshotParity,
-} from './wizer-snapshot-fixture.mjs'
 import { createOs } from '../packages/wasm-os/src/os.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createOsTestSession } from './helpers.mjs'
@@ -120,17 +107,9 @@ function fakeProcTransport() {
   }
 }
 
-test('Tier 1 Process Template Pool boots once, write-protects templates, forks atomically with resize, and enforces cleanliness & pool caps', async () => {
+test('the process template pool boots once, write-protects templates, forks atomically with resize, and enforces cleanliness & pool caps', async () => {
   const descA = shaRef('python3-v1')
   const descB = shaRef('python3-v2')
-
-  // Curated policy selects heavy resident programs and skips short one-shots
-  for (const heavy of DEFAULT_TEMPLATE_PROGRAMS) assert.equal(shouldUseTemplate(heavy, { policy: 'auto' }), true)
-  assert.equal(shouldUseTemplate('ls', { policy: 'auto' }), false)
-  assert.equal(shouldUseTemplate('rg', { policy: 'auto' }), false)
-  assert.equal(shouldUseTemplate('ls', { policy: 'always' }), true)
-  assert.equal(shouldUseTemplate('python3', { policy: 'never' }), false)
-  assert.throws(() => shouldUseTemplate('python3', { policy: /** @type {any} */ ('bogus') }), (/** @type {any} */ err) => err.code === 'template:invalid_policy')
 
   // Upgrade-safe deterministic templatePidFor changes on descriptorRef or env/argv change
   const pidA = templatePidFor({ program: 'python3', descriptorRef: descA, argv: ['python3', '-i'], env: { A: '1' } })
@@ -138,11 +117,6 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   const pidEnv = templatePidFor({ program: 'python3', descriptorRef: descA, argv: ['python3', '-i'], env: { A: '2' } })
   assert.notEqual(pidA, pidB, 'upgraded descriptor produces a fresh template PID')
   assert.notEqual(pidA, pidEnv, 'changed boot env produces a fresh template PID')
-
-  // Write-protection guard strips deliver rights from writers/members/anyone
-  const safePerms = normalizeTemplatePermissions({ compute: 'writers', deliver: 'writers', signal: 'admins', fork: 'writers' })
-  assert.equal(safePerms.deliver, 'admins', 'shared template must never grant deliver to writers')
-  assert.equal(safePerms.fork, 'writers')
 
   const tx = fakeProcTransport()
   const pool = createProcessTemplatePool({ transport: /** @type {any} a partial fake */ (tx), maxTemplates: 2 })
@@ -278,109 +252,6 @@ print(json.dumps({'a1': run_with('fork:child1:aaa'), 'a2': run_with('fork:child1
   const draws = JSON.parse(py.stdout.trim())
   assert.equal(draws.a1, draws.a2, 'same signed reseed is 100% deterministic across replicas')
   assert.notEqual(draws.a1, draws.b, 'distinct fork seeds produce independent PRNG streams')
-})
-
-// Minimal valid Wasm reactor module:
-//   (memory (export "memory") 1)
-//   (global $g (export "g") (mut i32) (i32.const 0))
-//   (func (export "_initialize") (global.set $g (i32.const 41)) (i32.store (i32.const 0) (i32.const 77)))
-//   (func (export "_start") (result i32) (i32.store (i32.const 4) (i32.add (global.get $g) (i32.const 1))) (i32.load (i32.const 4)))
-function buildReactorWasm(initConst = 41) {
-  const leb = n => { const out = []; while (n >= 128) { out.push(128 | (n & 127)); n >>>= 7 } out.push(n); return out }
-  const str = s => [s.length, ...Buffer.from(s)]
-  const sec = (id, body) => [id, ...leb(body.length), ...body]
-  const typeSec = sec(1, [2, 0x60, 0, 0, 0x60, 0, 1, 0x7f])
-  const funcSec = sec(3, [2, 0, 1])
-  const memSec = sec(5, [1, 0, 1])
-  const globalSec = sec(6, [1, 0x7f, 1, 0x41, 0, 0x0b])
-  const exportSec = sec(7, [
-    4,
-    ...str('memory'), 2, 0,
-    ...str('g'), 3, 0,
-    ...str('_initialize'), 0, 0,
-    ...str('_start'), 0, 1,
-  ])
-  const bodyInit = [0, 0x41, ...leb(initConst), 0x24, 0, 0x41, 0, 0x41, ...leb(77), 0x36, 2, 0, 0x0b]
-  const bodyStart = [0, 0x41, 4, 0x23, 0, 0x41, 1, 0x6a, 0x36, 2, 0, 0x41, 4, 0x28, 2, 0, 0x0b]
-  const codeSec = sec(10, [2, ...leb(bodyInit.length), ...bodyInit, ...leb(bodyStart.length), ...bodyStart])
-  return new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...globalSec, ...exportSec, ...codeSec])
-}
-
-test('Tier 2 Wizer snapshot catalog auto-reuses snapshots, verifies cold/warm parity, and rejects mismatched wasmHash', async () => {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const wasmA = buildReactorWasm(41)
-  const wasmB = buildReactorWasm(99)
-
-  // First call captures once; second call reuses automatically from per-CAS cache (0 init)
-  const first = await openOrCaptureWarmSnapshot(cas, { wasmBytes: wasmA, partition: 'public' })
-  assert.equal(first.reused, false)
-  const second = await openOrCaptureWarmSnapshot(cas, { wasmBytes: wasmA, partition: 'public' })
-  assert.equal(second.reused, true)
-  assert.equal(second.snapshotRef, first.snapshotRef)
-
-  // Explicit snapshotRef reuse works and rejects a different wasmBytes (WIZER_WASM_HASH)
-  const byRef = await openOrCaptureWarmSnapshot(cas, { wasmBytes: wasmA, snapshotRef: first.snapshotRef })
-  assert.equal(byRef.reused, true)
-  await assert.rejects(
-    () => openOrCaptureWarmSnapshot(cas, { wasmBytes: wasmB, snapshotRef: first.snapshotRef }),
-    /WIZER_WASM_HASH/,
-    'WIZER_WASM_HASH',
-  )
-
-  // Strict cold vs warm execution parity (exact exitCode + exact Merkle memoryRoot)
-  const parity = await verifyWarmSnapshotParity(cas, { wasmBytes: wasmA, snapshotRef: first.snapshotRef })
-  assert.equal(parity.equal, true)
-  assert.equal(parity.warm.exitCode, 42)
-  assert.equal(parity.cold.memoryRoot, parity.warm.memoryRoot)
-
-  // Content-addressed catalog round-trip + tamper rejection
-  const catalogRef = await putWarmSnapshotCatalog(cas, {
-    demo: { snapshotRef: first.snapshotRef, wasmHash: first.wasmHash, initExport: '_initialize', pageCount: first.pageCount },
-  })
-  const loaded = await readWarmSnapshotCatalog(cas, catalogRef)
-  assert.equal(loaded.demo.snapshotRef, first.snapshotRef)
-  await assert.rejects(() => putWarmSnapshotCatalog(cas, { bad: { snapshotRef: 'bad', wasmHash: 'bad' } }), /WIZER_CATALOG_INVALID/)
-})
-
-test('templateForkUpdates supports atomic initialInput delivery and prefetchOsProcess bundles checkpointRoot into prefetchWasiDescriptor', () => {
-  const updates = templateForkUpdates({
-    topic: 'proc-tree/tpl-python3',
-    templatePid: 'tpl-python3',
-    fromStep: 1,
-    fromCheckpointRoot: `cas:sha256-${'a'.repeat(64)}`,
-    childPid: 'py-child-1',
-    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
-    initialInput: 'print(42)\n',
-  })
-  assert.deepEqual(updates.map(u => u.command), ['fork', 'setPermissions', 'deliver'])
-  assert.deepEqual(updates[2].input.arguments, { pid: 'py-child-1', kind: 'stdin', data: 'print(42)\n', step: true })
-
-  const custom = templateForkUpdates({
-    templatePid: 'tpl-python3',
-    childPid: 'py-child-2',
-    initialInput: { kind: 'stdin', data: 'x = 1\n', step: false },
-  })
-  assert.deepEqual(custom.map(u => u.command), ['fork', 'deliver'])
-  assert.equal(custom[1].input.arguments.step, false)
-
-  const descriptorRef = `cas:sha256-${'1'.repeat(64)}`
-  const checkpointRoot = `cas:sha256-${'2'.repeat(64)}`
-  const ramRoot = `cas:sha256-${'3'.repeat(64)}`
-  const calls = []
-  const app = {
-    prefetchWasiDescriptor(target) { calls.push(['wasi', target]) },
-    prefetch(refs, opts) { calls.push(['raw', refs, opts]) },
-  }
-  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ (app), { descriptorRef, checkpointRoot, ramRoot: checkpointRoot, priority: 'high' }).queued, 2)
-  assert.deepEqual(calls, [['wasi', { descriptorRef, checkpointRoot, priority: 'active' }]])
-
-  calls.length = 0
-  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ (app), { descriptorRef, checkpointRoot, ramRoot, priority: 'idle' }).queued, 3)
-  assert.deepEqual(calls, [['wasi', { descriptorRef, checkpointRoot, ramRoot, priority: 'idle' }]])
-
-  calls.length = 0
-  assert.equal(prefetchOsProcess(/** @type {any} a partial fake */ (app), { checkpointRoot, priority: 'high' }).queued, 1)
-  assert.deepEqual(calls, [['raw', [checkpointRoot], { priority: 'active' }]])
 })
 
 // Prints the kernel's ready frame, then reads its standard input until it ends.

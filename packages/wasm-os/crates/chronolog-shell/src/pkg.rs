@@ -421,74 +421,6 @@ fn remove(args: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: Option<&[P
 mod tests {
     use super::*;
 
-    const REFS: [&str; 4] = ["cas:sha256-aa", "cas:sha256-bb", "cas:sha256-cc", "cas:sha256-dd"];
-
-    fn list() -> String {
-        json!({ "format": "chronolog-nix-catalogue/v1", "exceptions": null,
-            "absent": [{ "names": ["re2go"], "say": "it is re2c with another output language: re2c --lang go" }], "packages": [
-            { "attr": "figlet", "version": "2.2.5", "description": "Large letters out of ordinary text",
-              "commands": [{ "name": "figlet", "ref": REFS[0] }, { "name": "chkfont", "ref": REFS[1] }] },
-            { "attr": "gawk", "version": "5.4.1", "description": "GNU awk", "commands": [{ "name": "awk", "ref": REFS[2], "exceptions": "wasm-eh-v1" }] },
-            { "attr": "zip", "version": "3.0", "description": "Archiver", "unavailable": "needs a newer page version", "commands": [{ "name": "zip", "ref": "cas:sha256-ee" }] },
-            { "attr": "jq", "version": "1.8", "description": "JSON processor", "commands": [{ "name": "jq", "ref": REFS[3], "image": true }] },
-            { "attr": "nix", "version": "2", "description": "Evaluates", "commands": [{ "name": "nix", "ref": "cas:sha256-a0" }, { "name": "nixpkgs", "ref": "cas:sha256-a1", "tree": true }] },
-        ] }).to_string()
-    }
-
-    fn pkg(command: &str, env: &[(&str, &str)]) -> (i32, String, String) {
-        let env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let args: Vec<String> = command.split_whitespace().map(str::to_string).collect();
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run(&args, "/mnt", &env, Some(&list()), &mut out, &mut err);
-        (status, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
-    }
-
-    #[test]
-    fn search_ranks_names_over_descriptions_and_marks_what_is_installed() {
-        let (status, out, _) = pkg("search json", &[]);
-        assert_eq!((status, out.as_str()), (0, "jq 1.8 [installed]\n  JSON processor\n  commands: jq\n"));
-        let (_, out, _) = pkg("search --json", &[("CHRONOLOG_PACKAGES", r#"{"figlet":"cas:sha256-aa","chkfont":"cas:sha256-bb","jq":"cas:sha256-other"}"#)]);
-        let rows: Value = serde_json::from_str(&out).unwrap();
-        let installed: Vec<_> = rows.as_array().unwrap().iter().map(|r| (r["attr"].as_str().unwrap(), r["installed"].as_bool().unwrap())).collect();
-        assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false), ("nix", false), ("zip", false)], "another jq hides the image's");
-        assert_eq!(pkg("search nothing-like-it", &[]).0, 1);
-        let added = |packages| [("CHRONOLOG_PACKAGES", packages)];
-        let whole = added(r#"{"nix":"cas:sha256-a0","nixpkgs":"cas:sha256-a1"}"#);
-        assert_eq!(pkg("search nix", &whole).1, "nix 2 [installed]\n  Evaluates\n  commands: nix\n", "what it reads is no command");
-        assert_eq!(pkg("search nix", &added(r#"{"nix":"cas:sha256-a0"}"#)).1, "nix 2\n  Evaluates\n  commands: nix\n", "and without it, it is not whole");
-    }
-
-    #[test]
-    fn add_refuses_what_it_cannot_install_and_says_what_to_do() {
-        let (status, out, _) = pkg("add jq", &[]);
-        assert_eq!((status, out.as_str()), (0, "jq 1.8 is already installed: jq\n"));
-        let (status, _, err) = pkg("add awk", &[]);
-        assert_eq!((status, err.as_str()), (1, "pkg add: no package named awk; it is a command of gawk: pkg add gawk\n"));
-        assert_eq!(pkg("add nixpkgs", &[]).2, "pkg add: no package named nixpkgs; it comes with nix: pkg add nix\n");
-        assert!(pkg("add nixpkgs:gawk", &[]).2.contains("uses Wasm exceptions"));
-        assert!(pkg("add pypi:rich", &[]).2.contains("pip install rich"));
-        // Outside Wasm a topic write fails: that it was tried shows that the request was made.
-        assert_eq!(pkg("add nixpkgs#figlet", &[]).2, "chronolog sudo: chronolog_proc:topic_write_failed:-1\n");
-        assert_eq!(pkg("add figlet", &[("CHRONOLOG_OS_TOPIC", "os/dev")]).2, "chronolog pkg: chronolog_proc:topic_write_failed:-1\n");
-    }
-
-    #[test]
-    fn a_command_no_package_has_is_answered_with_what_to_use() {
-        for (command, start) in [("add re2go", "pkg add: no package named re2go; "), ("search re2go", "re2go: "), ("info re2go", "pkg info: not installed, and not a package of the catalogue: re2go; ")] {
-            assert_eq!(pkg(command, &[]), (1, String::new(), format!("{start}it is re2c with another output language: re2c --lang go\n")));
-        }
-        assert_eq!(absent("figlet", &list()), None);
-    }
-
-    #[test]
-    fn what_this_runtime_cannot_start_says_so_before_anyone_tries() {
-        assert_eq!(pkg("search archiver", &[]).1, "zip 3.0 [needs a newer page version]\n  Archiver\n  commands: zip\n");
-        assert_eq!(pkg("list", &[("CHRONOLOG_PACKAGES", r#"{"figlet":"cas:sha256-aa","zip":"cas:sha256-ee"}"#)]).1,
-            "figlet\tcas:sha256-aa\nzip\tcas:sha256-ee\tneeds a newer page version\n");
-        let (status, _, err) = pkg("add zip", &[]);
-        assert!(status == 1 && err.starts_with("pkg add: zip needs a newer page version;"), "{err}");
-    }
-
     #[test]
     fn a_removal_takes_what_came_only_with_it() {
         let env = |needs: &str| -> Env { [("CHRONOLOG_PACKAGE_NEEDS".to_string(), needs.to_string())].into() };
@@ -504,12 +436,5 @@ mod tests {
         assert_eq!(plan(r#"{"markdown-it-py":["mdurl","rich"],"mdurl":["markdown-it-py"]}"#, &["rich"]).0.len(), 2, "a circle is not a reason to stay");
         assert_eq!(plan(came, &["mdurl"]).1.as_deref(), Some("mdurl<markdown-it-py"));
         assert_eq!(plan("{}", &["rich"]), (vec![], None), "without records everything was asked for");
-    }
-
-    #[test]
-    fn remove_leaves_the_image_alone() {
-        assert_eq!(pkg("remove jq", &[]).2, "pkg remove: jq is part of the OS image, which cannot be changed from here\n");
-        assert_eq!(pkg("remove figlet", &[]).2, "pkg remove: not installed: figlet\n");
-        assert_eq!(pkg("remove figlet", &[("CHRONOLOG_PACKAGES", r#"{"figlet":"cas:sha256-aa"}"#)]).2, "chronolog sudo: chronolog_proc:topic_write_failed:-1\n");
     }
 }

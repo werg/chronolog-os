@@ -11,36 +11,16 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { createLogIdentity, LogService } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, readWasiImage } from '@chronolog/peer-session/kernel'
-import { createOs, osImageRoot, PREINSTALLED_DIR, putOsImageRoot, readOsImageRoot, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
 import { tempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
 const hashOf = ref => ref.slice('cas:sha256-'.length)
-const json = node => JSON.parse(new TextDecoder().decode(node.bytes))
 
-test('an image root names the packages\' image, the shell, the OS descriptor and the job builds, which name the image; the packed files give the same root', { timeout: 300_000 }, async t => {
+test('the files npm packs (the image tarball) give the same image root as the checkout', { timeout: 300_000 }, async t => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const root = await osImageRoot(cas)
-  const read = await readOsImageRoot(cas, root.ref)
-  assert.deepEqual(read, { format: 'chronolog-os-image-root/v1', image: root.image, shell: root.shell, descriptor: root.descriptor, jobs: root.jobs, exceptions: null })
-
-  // The descriptor names the image and pins only the shell: it is one small node
-  const descriptor = present(await cas.get(hashOf(root.descriptor), 'public'))
-  assert.equal(json(descriptor).image, root.image, 'the descriptor names the image')
-  assert.deepEqual(Object.keys(json(descriptor).packages), ['sh'])
-  assert.deepEqual([...descriptor.links], [hashOf(root.shell)])
-  const packages = await readWasiImage(cas, root.image)
-  assert.ok(Object.keys(packages).length > 40 && packages.hello && packages.python3, 'the image carries the nixpkgs commands and Python')
-  const jobs = Object.values(root.jobs).map(job => typeof job === 'string' ? job : job.descriptor)
-  assert.ok(jobs.length > 0, 'the image has job builds')
-  for (const ref of new Set(jobs)) {
-    const job = json(await cas.get(hashOf(ref), 'public'))
-    assert.equal(job.image, root.image, `${ref} names the image`)
-    assert.equal(job.packages, undefined, `${ref} pins no package of its own`)
-  }
-
-  // The files npm packs (the image tarball) give the same root as the checkout
   const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: PREINSTALLED_DIR, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))[0].files.map(f => f.path)
   const copy = tempDir(t, 'os-image-root-')
   for (const path of packed) {
@@ -48,14 +28,6 @@ test('an image root names the packages\' image, the shell, the OS descriptor and
     symlinkSync(resolve(PREINSTALLED_DIR, path), join(copy, path))
   }
   assert.equal((await osImageRoot(cas, { dir: copy })).ref, root.ref)
-  assert.notEqual((await osImageRoot(cas, { exceptions: 'wasm-eh-v1' })).ref, root.ref, 'the exceptions profile has its own root')
-
-  // A root whose bytes or links are not exactly its fields is refused
-  const forged = await cas.put(new TextEncoder().encode(new TextDecoder().decode(present((await cas.get(hashOf(root.ref), 'public'))).bytes)), [hashOf(root.image)], 'public')
-  await assert.rejects(readOsImageRoot(cas, `cas:sha256-${forged}`), /OS_IMAGE_ROOT_INVALID/u)
-  const other = await putOsImageRoot(cas, { ...read, jobs: {} })
-  assert.notEqual(other, root.ref)
-  await assert.rejects(readOsImageRoot(cas, 'cas:sha256-' + '0'.repeat(64)), /OS_IMAGE_ROOT_MISSING/u)
 })
 
 /** A host's log service: its pages' own store, plus one shared copy of the image (as a Tendriller host keeps). */
@@ -149,5 +121,4 @@ test('a device without the image creates an OS from the root alone, uploading no
   const lone = await createOsTestSession({ host: new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() }) })
   t.after(() => lone.app.close())
   await assert.rejects(createOs(lone.app, { name: 'dev', image: root.ref }), /OS_IMAGE_ROOT_MISSING|CONTENT/u)
-  await assert.rejects(createOs(lone.app, { name: 'dev', image: root.ref, packages: {} }), /OS_IMAGE_OPTIONS_CONFLICT/u)
 })

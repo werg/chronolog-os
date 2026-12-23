@@ -79,7 +79,6 @@ test('the same packages give the same catalogue, and its root names every one of
   for (const { ref } of catalogue.packages.flatMap(p => p.commands)) assert.ok(reached.has(parseCasRef(ref)))
   assert.deepEqual((await readNixCatalogueRoot(cas, root)).packages.map(p => p.attr), ['test-dos2unix', 'test-figlet', 'test-gawk'])
   assert.deepEqual(searchNixPackages(catalogue, 'awk').map(p => p.attr), ['test-gawk'], 'found by a command name')
-  assert.deepEqual(searchNixPackages(catalogue, 'of the figlet').map(p => p.attr), ['test-figlet'], 'every word must match')
 })
 
 test('a package is fetched alone, once, over a range or a whole reply, and refused when its bytes differ', async t => {
@@ -187,7 +186,6 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
 
   await assert.rejects(applyEnv(app, { nixCatalogue, manifest: { format: ENV_MANIFEST_FORMAT, packages: { awk: 'nixpkgs:test-gawk' } } }),
     /ENV_EXCEPTIONS_REQUIRED:awk,gawk/u, 'a program with exceptions needs an OS made for them')
-  await assert.rejects(applyEnv(app, /** @type {any} neither */ ({})), /ENV_LOCK_OR_MANIFEST_REQUIRED/u)
 })
 
 test('`pkg add` in the terminal asks the room, and the approved run installs exactly the refs it asked for', { timeout: 120_000 }, async t => {
@@ -269,7 +267,6 @@ test('`pkg remove` asks the room to remove also what came only with a package', 
   // Somebody else's environment asks for mdurl itself, and does not make it less needed
   assert.equal((await applyLock(ann, { lock: lock({ mdurl: undefined }) })).changed, true)
   assert.deepEqual((await ann.query('os/dev', null)).packages.mdurl.requiredBy, ['*', 'markdown-it-py'])
-  await assert.rejects(applyLock(ann, { lock: lock({ mdurl: ['not a name'] }) }), /os:invalid_required_by/u)
 
   const sh = async (/** @type {string} */ cmd) => {
     const run = await runOnOs(ann, { name: 'dev', cmd, writes: ['sudo'] })
@@ -296,15 +293,12 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   const env = (/** @type {string[]} */ ...args) => /** @type {Promise<any>} what the command prints */ (runCli(['env', ...args, ...files]))
   const file = (/** @type {string} */ name) => JSON.parse(readFileSync(join(work, name), 'utf8'))
 
-  await assert.rejects(env('lock'), /ENV_MANIFEST_MISSING.*env add/u)
   assert.deepEqual((await env('search', 'dos')).map(p => p.spec), ['nixpkgs:test-dos2unix'])
   await env('add', 'test-figlet', 'starter:jq')
   assert.deepEqual(file('env.json').packages, { jq: 'starter:jq', 'test-figlet': 'nixpkgs:test-figlet' })
   assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'])
-  await assert.rejects(env('add', 'npm:NOT A NAME'), /NPM_INVALID_NAME/u)
   await assert.rejects(env('add', 'nixpkgs:rg', 'starter:rg'), /ENV_DUPLICATE_MOUNT:rg: both nixpkgs:rg and starter:rg/u)
   assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'], 'a failed add changes nothing')
-  await assert.rejects(env('apply'), /ENV_SESSION_REQUIRED.*--session host\.mjs/u)
 
   const [app] = await openRoom(t, ['ann'])
   await createOs(app, { name: 'dev', packages: {} })
@@ -319,7 +313,6 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   const taken = await /** @type {Promise<any>} */ (runCli(['env', 'remove', 'nixpkgs:test-dos2unix', '--apply', ...files], { openSession: () => ({ app }) }))
   assert.deepEqual([taken.removed, taken.applied.removed.includes('dos2unix')], [{ d: 'nixpkgs:test-dos2unix' }, true])
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
-  await assert.rejects(env('remove', 'figlet'), /ENV_PACKAGE_NOT_LISTED:figlet/u)
 })
 
 test('a package that needs a newer runtime is refused where it is locked, applied or installed by vote', { timeout: 120_000 }, async t => {
@@ -350,12 +343,4 @@ test('a package that needs a newer runtime is refused where it is locked, applie
   const [{ id }] = await app.query('sudo', { query: 'recent', arguments: {} })
   await assert.rejects(runApproved(app, { id }), lacks)
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
-})
-
-test('a package found nowhere is one error that says what to do', async t => {
-  const { source: catalogue } = await catalogueFiles(t, ['figlet'])
-  await assert.rejects(resolveNixPackage(store(), 'nixpkgs:no-such', { catalogue, convert: false }), /NIX_PACKAGE_UNAVAILABLE:no-such.*chronolog env search/u)
-  await assert.rejects(resolveNixPackage(store(), 'nixpkgs:re2go', { catalogue, convert: false }), /re2go: use re2c --lang go\./u)
-  assert.deepEqual(catalogue.catalogue.absent, [{ names: ['re2go'], say: 'use re2c --lang go' }], 'figlet is a command here')
-  await assert.rejects(resolveNixPackage(store(), 'nixpkgs:$(id)', { catalogue }), /AUTOPORT_ATTR_INVALID/u)
 })

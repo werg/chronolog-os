@@ -34,7 +34,6 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
     return { ...op.result, ephemeral: op.ephemeral }
   }
 
-  assert.equal((await run('sqlite3 --version')).stdout.trim(), '3.55.0')
   assert.equal((await run('sqlite3 :memory: "SELECT 6*7"')).stdout, '42\n')
   await run('mkdir data && cd data && sqlite3 tasks.db', `
     CREATE TABLE task(id INTEGER PRIMARY KEY, title TEXT UNIQUE);

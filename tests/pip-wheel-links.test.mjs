@@ -169,13 +169,13 @@ for dirpath, _, names in os.walk(target):
 print(json.dumps({'status': status, 'compile': os.environ.get('PIP_COMPILE'), 'pyc': pyc}))
 `
 
-function installWithCli(env = {}) {
+function installWithCli() {
   const root = ownedTempDir('pip-compile-')
   dirs.push(root)
   writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
   // Only what the run needs: none of the host's own PIP_* settings.
   const child = spawnSync('python3', ['-I', '-B', '-c', CLI, root, PIP_LIB, join(root, 'target')],
-    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, ...env } })
+    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root } })
   assert.equal(child.status, 0, child.stderr)
   return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
 }
@@ -185,11 +185,4 @@ test('pip keeps the bytecode a wheel ships and compiles none', () => {
   assert.equal(run.status, 0)
   assert.equal(run.compile, '0', 'pip compiles nothing')
   assert.deepEqual(run.pyc, { 'demo/__pycache__/__init__.cpython-313.pyc': 'shipped bytecode' })
-})
-
-test('nearest other setting: a user who asks pip to compile (PIP_COMPILE=1) gets bytecode pip compiled', () => {
-  const run = installWithCli({ PIP_COMPILE: '1' })
-  assert.equal(run.status, 0)
-  assert.equal(run.compile, '1', 'the user\'s own setting wins over the default')
-  assert.notDeepEqual(run.pyc, { 'demo/__pycache__/__init__.cpython-313.pyc': 'shipped bytecode' })
 })

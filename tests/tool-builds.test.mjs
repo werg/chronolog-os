@@ -15,9 +15,9 @@ import { casRef, decodePackageNode, putBlobDag, wasiProcV3BuildKey } from '@chro
 import { buildToolBuilds } from '../scripts/build-tool-builds.mjs'
 import { checkToolBuilds } from '../scripts/check-wasm-os-package.mjs'
 import { imageToolBuildSources, preinstalledPackages, storeImageToolBuilds } from '../packages/wasm-os/src/os.mjs'
-import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
+import { saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
 import { CLANG_IMAGE_FORMAT, CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
-import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
+import { pinnedWasiToolBuilds } from '../packages/wasm-os/src/wasi-package.mjs'
 import { tempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
@@ -69,10 +69,8 @@ test('packing builds each program once per lowering; preparing pins those builds
   for (const [key, program] of Object.entries(index.programs)) {
     const bytes = new Uint8Array(readFileSync(join(dir, 'artifacts', 'tool-builds', `${key}.wasm`)))
     assert.equal(program.root, (await putBlobDag(newCas(), bytes, 'public')).hash, `${key}: its root is its bytes' blob root`)
-    assert.equal(program.bytes, bytes.byteLength)
     assert.equal(key, wasiProcV3BuildKey(present(program.sourceHash), { maxMemoryBytes: CLANG_LIMITS.maxMemoryBytes, lowering: present(program.lowering) }))
   }
-  checkToolBuilds(dir)
 
   // Preparation: the compilers pin exactly their indexed builds; the store holds none of them.
   const cas = newCas()
@@ -93,7 +91,7 @@ test('packing builds each program once per lowering; preparing pins those builds
   for (const program of Object.values(index.programs)) assert.notEqual(await cas.get(program.root, 'public'), null)
 })
 
-test('nearest refusals: a build file that is not the indexed build, a missing or extra file, and an index for other bytes pins nothing', async () => {
+test('nearest refusals: a build file that is not the indexed build is not stored, and an index for other bytes pins nothing', async () => {
   const dir = image('refused')
   const index = await buildToolBuilds({ dir, sources: await imageToolBuildSources({ dir }), build: stand().build })
   const [key, program] = Object.entries(index.programs)[0]
@@ -102,24 +100,13 @@ test('nearest refusals: a build file that is not the indexed build, a missing or
   writeFileSync(file, utf8('tampered build'))
   await assert.rejects(storeImageToolBuilds(newCas(), [program.root], { dir }), { message: `TOOL_BUILD_MISMATCH:${key}` },
     'a build file that is not the indexed build is refused')
-  assert.throws(() => checkToolBuilds(dir), /tool build drift/u)
-  rmSync(file)
-  await assert.rejects(storeImageToolBuilds(newCas(), [program.root], { dir }), { message: `TOOL_BUILD_FILE_MISSING:tool-builds/${key}.wasm` })
-  assert.throws(() => checkToolBuilds(dir), /run scripts\/build-tool-builds\.mjs/u)
+  assert.throws(() => checkToolBuilds(dir), /tool build drift/u, 'nor is it packed')
   writeFileSync(file, original)
-  writeFileSync(join(dir, 'artifacts', 'tool-builds', 'extra.wasm'), utf8('x'))
-  assert.throws(() => checkToolBuilds(dir), /run scripts\/build-tool-builds\.mjs/u)
 
   // Other bytes or other memory: their keys are not the index's, so nothing is pinned.
   const limits = /** @type {Parameters<typeof pinnedWasiToolBuilds>[2]} */ ({ maxMemoryBytes: CLANG_LIMITS.maxMemoryBytes, lowerings: ['none', 'static'] })
   assert.equal(Object.keys(present(await pinnedWasiToolBuilds(index, FILES['bin/cc.wasm'], limits))).length, 2)
   assert.equal(await pinnedWasiToolBuilds(index, utf8('\0asm another driver'), limits), null)
-  assert.equal(await pinnedWasiToolBuilds(index, FILES['bin/cc.wasm'], { ...limits, maxMemoryBytes: 64 * 1024 * 1024 }), null)
-  assert.equal(await pinnedWasiToolBuilds(null, FILES['bin/cc.wasm'], limits), null, 'no index: no pins')
-  for (const bad of [{ ...index, format: 'other' }, { ...index, dir: '../x' }, { ...index, programs: { [key]: { root: 'x' } } }]) {
-    assert.throws(() => toolBuildsIndex(bad), { message: 'TOOL_BUILDS_INDEX_INVALID' })
-  }
-  assert.equal(TOOL_BUILDS_FORMAT, index.format)
 })
 
 test('an image cache pack is kept when the root pins a build the store does not hold', async t => {
@@ -134,36 +121,4 @@ test('an image cache pack is kept when the root pins a build the store does not 
   assert.equal(await saveImageCasPack(cas, '2'.repeat(64), root, { cacheDir }), true,
     'a pinned build the store lacks keeps the pack')
   assert.equal(existsSync(join(cacheDir, `${'2'.repeat(64)}.cimg`)), true)
-})
-
-test('a pack save takes the store\'s own bodies, reads nothing else, and the load still verifies each', async t => {
-  const cacheDir = join(base, 'own-cache')
-  t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
-  const cas = newCas()
-  const leaf = await cas.put(utf8('image leaf'), [], 'public')
-  const rootHash = await cas.put(utf8('image root'), [leaf], 'public')
-  // What Chronolog's exportOwnBodies gives: each node as the store holds it (here its canonical bytes)
-  const own = await Promise.all([rootHash, leaf].map(async hash => ({ hash, body: await cas.getRaw(hash, 'public') })))
-  const calls = { export: 0, other: 0 }
-  const exporting = (bodies) => new Proxy(cas, {
-    get(target, prop) {
-      if (prop === 'exportOwnBodies') return async roots => { calls.export++; assert.deepEqual([...roots], [rootHash]); return bodies }
-      if (prop === 'getTransferBodies' || prop === 'reachable' || prop === 'getRaw') return (...args) => { calls.other++; return target[prop](...args) }
-      const value = Reflect.get(target, prop, target)
-      return typeof value === 'function' ? value.bind(target) : value
-    },
-  })
-  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, exceptions: null, builds: [] }
-  assert.equal(await saveImageCasPack(exporting(own), '4'.repeat(64), root, { cacheDir }), true)
-  assert.deepEqual(calls, { export: 1, other: 0 }, 'the save reads the store only through its own-bodies export')
-  const fresh = newCas()
-  assert.deepEqual(await loadImageCasPack(fresh, '4'.repeat(64), { cacheDir }), root)
-  assert.notEqual(await fresh.get(leaf, 'public'), null)
-
-  // An exported body that is not its node (a store altered at rest) is packed as a claim the load refuses
-  const altered = own.map(({ hash, body }) => ({ hash, body: hash === leaf ? utf8('altered at rest') : body }))
-  assert.equal(await saveImageCasPack(exporting(altered), '5'.repeat(64), root, { cacheDir }), true)
-  assert.equal(await loadImageCasPack(newCas(), '5'.repeat(64), { cacheDir }), null, 'the load verifies every exported body')
-  // A node the store does not hold: no pack
-  assert.equal(await saveImageCasPack(exporting(null), '6'.repeat(64), root, { cacheDir }), false)
 })

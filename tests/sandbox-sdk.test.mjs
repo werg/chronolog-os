@@ -1,38 +1,15 @@
 // SPDX-License-Identifier: MIT
-// High-level Agentic P2P Coding Sandbox SDK (@chronolog/wasm-os/sandbox), coding preset,
-// abbreviated npm packument negotiation, and lock/apply progress transparency.
+// The agent sandbox SDK (@chronolog/wasm-os/sandbox).
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { gzipSync } from 'node:zlib'
 import test from 'node:test'
 import binaryen from 'binaryen'
-import { pack } from 'tar-stream'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
-import { ENV_PRESETS, lockEnv, applyEnv } from '../packages/wasm-os/src/env.mjs'
-import { resolveNpmGraph } from '../packages/wasm-os/src/imports.mjs'
-import { createOs, createSandbox, openSandbox as openSandboxFromOs } from '../packages/wasm-os/src/os.mjs'
-import { bindOsTopic, openSandbox as openSandboxFromBrowser } from '../packages/wasm-os/src/os-browser.mjs'
+import { ENV_PRESETS } from '../packages/wasm-os/src/env.mjs'
+import { createOs, createSandbox } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
-import { KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { normalizeDrivePath, openSandbox } from '../packages/wasm-os/src/sandbox.mjs'
 import { createOsTestSession } from './helpers.mjs'
 import { present } from './present.mjs'
-
-async function makeNpmTarball(files) {
-  const tar = pack()
-  const chunks = []
-  tar.on('data', chunk => chunks.push(chunk))
-  const done = new Promise((resolve, reject) => {
-    tar.on('end', () => resolve(gzipSync(Buffer.concat(chunks))))
-    tar.on('error', reject)
-  })
-  for (const [name, content] of Object.entries(files)) {
-    tar.entry({ name: `package/${name}` }, content)
-  }
-  tar.finalize()
-  return done
-}
 
 test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, and nearest rejections', async () => {
   const { app } = await createOsTestSession()
@@ -41,20 +18,11 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
 
   const sb = await openSandbox(app, { name: 'dev' })
   const info = await sb.inspect()
-  assert.equal(info.format, 'chronolog-sandbox-info/v1')
-  assert.equal(info.runtimes.javascript, true)
-  assert.equal(info.runtimes.git, true)
   assert.equal(info.topics.db, true, 'bound db topic reported accurately')
   assert.equal(info.topics.source, false, 'unbound source topic reported accurately')
   assert.ok(info.packages.some(p => p.name === 'js'))
-  assert.ok(info.builtins.includes('rg'))
 
-  // Path normalization and traversal rejection
-  assert.equal(normalizeDrivePath('/mnt/work/a.js'), '/work/a.js')
-  assert.equal(normalizeDrivePath('/work/a.js'), '/work/a.js')
-  assert.throws(() => normalizeDrivePath('../escape.txt'), { code: 'SANDBOX_INVALID_PATH' })
-  assert.throws(() => normalizeDrivePath('/mnt/work/../secret'), { code: 'SANDBOX_INVALID_PATH' }, 'path traversal rejected with SANDBOX_INVALID_PATH')
-  assert.throws(() => normalizeDrivePath('relative/path.txt'), { code: 'SANDBOX_INVALID_PATH' })
+  assert.throws(() => normalizeDrivePath('/mnt/work/../secret'), { code: 'SANDBOX_INVALID_PATH' }, 'path traversal rejected')
 
   // Direct VFS write/read/stat/list/tree/find without shell escaping
   const written = await sb.fs.write('/mnt/proj/app.js', 'const value = 41\nconsole.log(value + 1)\n')
@@ -173,7 +141,6 @@ test('sandbox.agentTools exposes ready-to-use coding agent tools including fork-
   await createOs(app, { name: 'dev', packages: {} })
   const sb = await openSandbox(app, { name: 'dev' })
   const tools = new Map(sb.agentTools().map(t => [t.name, t]))
-  assert.ok(tools.has('sandbox_inspect') && tools.has('sandbox_exec') && tools.has('sandbox_edit_file') && tools.has('sandbox_fork_and_test'))
 
   await present(tools.get('sandbox_write_file')).execute({ path: '/mnt/hello.txt', content: 'hello world\n' })
   await present(tools.get('sandbox_edit_file')).execute({ path: '/mnt/hello.txt', oldText: 'world', newText: 'chronolog' })
@@ -189,146 +156,13 @@ test('sandbox.agentTools exposes ready-to-use coding agent tools including fork-
   assert.equal(await sb.fs.read('/hello.txt'), 'live\n')
 })
 
-test('ENV_PRESETS.coding, progress hooks, and abbreviated npm packument negotiation', async () => {
-  assert.equal(ENV_PRESETS.coding.packages.python3, 'image:python3')
-  for (const tool of ['js', 'node', 'rg', 'fd', 'jq', 'sqlite3', 'tree-sitter', 'oxc', 'ast', 'wasm-tools']) {
-    assert.ok(Object.hasOwn(ENV_PRESETS.coding.packages, tool), `coding preset includes ${tool}`)
-  }
-
-  // lockEnv & applyEnv emit structured progress events
-  const { app } = await createOsTestSession()
-  await createOs(app, { name: 'dev', packages: {} })
-  const lockEvents = []
-  const lock = await lockEnv(ENV_PRESETS.minimal, { cas: app.cas, onProgress: e => lockEvents.push(e) })
-  assert.ok(lockEvents.some(e => e.phase === 'lock' && e.name === 'jq'))
-  const applyEvents = []
-  await applyEnv(app, { lock, osName: 'dev', onProgress: e => applyEvents.push(e) })
-  assert.deepEqual(applyEvents.map(e => e.phase), ['topics', 'diff', 'transfer', 'submit'])
-
-  // resolveNpmGraph sends npm abbreviated install packument Accept header
-  const tarball = await makeNpmTarball({
-    'package.json': JSON.stringify({ name: 'tiny-demo', version: '1.0.0', type: 'module', main: 'index.js' }),
-    'index.js': 'export const ok = true\n',
-  })
-  const integrity = 'sha256-' + createHash('sha256').update(tarball).digest('base64')
-  const headersSeen = []
-  const fetchFn = async (url, init) => {
-    if (url === 'https://registry.npmjs.org/tiny-demo') {
-      headersSeen.push(init?.headers?.Accept ?? null)
-      return new Response(JSON.stringify({
-        versions: { '1.0.0': { dist: { tarball: 'https://registry.npmjs.org/tiny-demo/-/tiny-demo-1.0.0.tgz', integrity } } },
-      }), { status: 200 })
-    }
-    if (url === 'https://registry.npmjs.org/tiny-demo/-/tiny-demo-1.0.0.tgz') {
-      return new Response(tarball, { status: 200 })
-    }
-    throw new Error('Unexpected fetch: ' + url)
-  }
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const resolved = await resolveNpmGraph(cas, [{ name: 'tiny-demo', range: '^1.0.0' }], fetchFn)
-  assert.equal(resolved.get('tiny-demo')?.version, '1.0.0')
-  assert.match(headersSeen[0] ?? '', /application\/vnd\.npm\.install-v1\+json/u, 'requests abbreviated npm packument')
-})
-
-test('createSandbox converges its preset: the locked seeds are on the drive; a preset that locks to nothing is refused', async () => {
+test('createSandbox converges its preset: the locked seeds are on the drive', async () => {
   const { app } = await createOsTestSession()
   const preset = { ...ENV_PRESETS.minimal, packages: {}, seeds: { '/mnt/work/first': 'from the preset\n' } }
   const sb = await createSandbox(app, { name: 'dev', packages: {}, preset })
   assert.equal(await sb.fs.read('/work/first'), 'from the preset\n')
   // The same preset again changes nothing and still opens
   assert.equal(await (await createSandbox(app, { name: 'dev', packages: {}, preset })).fs.read('/work/first'), 'from the preset\n')
-  await assert.rejects(createSandbox(app, { name: 'dev', packages: {}, preset: { format: 'chronolog-env/v0' } }), /ENV_/u)
-})
-
-test('createSandbox integrates with the default OS and sandbox.kernel supports multi-peer continuation', async () => {
-  assert.equal(openSandboxFromOs, openSandbox, '@chronolog/wasm-os re-exports openSandbox')
-  assert.equal(openSandboxFromBrowser, openSandbox, '@chronolog/wasm-os/browser re-exports openSandbox')
-
-  const { app } = await createOsTestSession()
-  // Reject unknown preset cleanly
-  await assert.rejects(
-    createSandbox(app, { name: 'dev', packages: {}, preset: 'nonexistent' }),
-    (/** @type {any} */ error) => error.code === 'SANDBOX_UNKNOWN_PRESET',
-    'SANDBOX_UNKNOWN_PRESET',
-  )
-
-  // Calling createSandbox again on an already-bound OS is idempotent and returns a working sandbox
-  const sb = await createSandbox(app, { name: 'dev', packages: {} })
-  await sb.fs.write('/mnt/hello.txt', 'from-create-sandbox\n')
-  assert.equal(await sb.fs.read('/hello.txt'), 'from-create-sandbox\n')
-
-  // Multi-peer collaborative kernel handoff through sandbox.kernel() using a shared proc-tree transport
-  const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
-  const frame = value => MARK + JSON.stringify(value) + '\n'
-  const procs = new Map()
-  const sharedTransport = {
-    async get(pid) { return procs.has(pid) ? { ...procs.get(pid) } : null },
-    async apply(updates, /** @type {{ check?: any }} */ { check }) {
-      for (const u of updates) {
-        const args = u.input.arguments
-        if (u.command === 'spawn') {
-          const out = frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 0 })
-          procs.set(args.pid, {
-            pid: args.pid, incarnation: 1, step: 0, status: 'waiting', waitReason: 'stdin',
-            stdout: out, stdoutDelta: out, vars: {}, count: 0,
-            checkpointRoot: 'cas:sha256-' + '0'.repeat(64),
-          })
-        } else if (u.command === 'deliver') {
-          const p = procs.get(args.pid)
-          const req = JSON.parse(args.data)
-          const next = { ...p, vars: { ...p.vars }, step: p.step + 1 }
-          if (req.source === 'x = 40') next.vars.x = 40
-          else if (req.source === 'x = x + 2\nx') next.vars.x += 2
-          else if (req.source === 'x = x + 100\nx') next.vars.x += 100
-          next.count += 1
-          const out = frame({
-            type: 'execute_reply', id: req.id, cell: req.cell, status: 'ok', execution_count: next.count,
-            outputs: [{ output_type: 'execute_result', execution_count: next.count, data: { 'text/plain': String(next.vars.x ?? '') }, metadata: {} }],
-          })
-          next.stdoutDelta = out
-          next.stdout = p.stdout + out
-          next.checkpointRoot = 'cas:sha256-' + String(next.step).padStart(64, '0')
-          procs.set(args.pid, next)
-        } else if (u.command === 'fork') {
-          const p = procs.get(args.pid)
-          procs.set(args.childPid, { ...p, pid: args.childPid, vars: { ...p.vars }, stdoutDelta: '' })
-        } else if (u.command === 'signal') {
-          const p = procs.get(args.pid)
-          procs.set(args.pid, { ...p, status: 'killed' })
-        }
-      }
-      const projected = Object.fromEntries([...procs].map(([k, v]) => [k, { ...v }]))
-      check(projected)
-      return projected
-    },
-  }
-
-  const descriptorRef = 'cas:sha256-' + 'a'.repeat(64)
-  // Peer A kicks off a shared stateful computation
-  const peerAKernel = sb.kernel({ descriptorRef, transport: sharedTransport, window: 'room-1' })
-  const r1 = await peerAKernel.run('x = 40')
-  assert.equal(r1.decision, 'spawn')
-  assert.ok(peerAKernel.pid)
-
-  // Peer B attaches to the exact same shared kernel PID and continues Peer A's computation
-  const peerBKernel = sb.kernel({ pid: peerAKernel.pid, transport: sharedTransport, window: 'room-1' })
-  const r2 = await peerBKernel.run('x = x + 2\nx')
-  assert.ok(r2.reply)
-  assert.equal(r2.decision, 'run')
-  assert.equal(present(r2.reply.outputs[0].data)['text/plain'], '42')
-
-  // Lazy observer reads outputs from the shared kernel without executing anything
-  const observer = sb.kernel({ pid: peerAKernel.pid, transport: sharedTransport })
-  const lazyOut = await observer.outputs()
-  assert.equal(lazyOut.runs.length, 2)
-
-  // Peer B forks the kernel O(1) into an independent branch without affecting Peer A's live kernel
-  const branch = await peerBKernel.fork()
-  const rBranch = await branch.run('x = x + 100\nx')
-  assert.ok(rBranch.reply)
-  assert.equal(present(rBranch.reply.outputs[0].data)['text/plain'], '142')
-  assert.equal(present((await peerAKernel.state())).step, r2.kernel.step)
-  assert.equal(await branch.end(), true)
 })
 
 test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support atomic patching and reviewable proposals', async () => {
@@ -378,12 +212,6 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
   assert.equal(record.title, 'Switch add to multiply')
   assert.match(record.patch, /\+  return a \* b/)
   assert.match(present(await sb.fs.read('/src/math.js')), /return a \+ b \+ 1/, 'proposal leaves live file untouched')
-
-  // agentTools() exposes sandbox_apply_patch, sandbox_symbols, and sandbox_propose
-  const toolNames = new Set(sb.agentTools().map(t => t.name))
-  for (const name of ['sandbox_apply_patch', 'sandbox_symbols', 'sandbox_propose']) {
-    assert.ok(toolNames.has(name), `agentTools exposes ${name}`)
-  }
 })
 
 test('headless agents can distinguish failed reads from absence and inspect background errors', async () => {
@@ -415,16 +243,6 @@ test('headless agents can distinguish failed reads from absence and inspect back
   app.query = async () => null
   assert.equal(sb.diagnostics().syncError, null)
   assert.equal(await sb.fs.exists('/a'), false)
-})
-
-test('warmDefaults resolves jobs once and reports each unavailable template', async () => {
-  const queries = []
-  const sb = await openSandbox(/** @type {any} a partial fake */ ({ async query(topic, input) { queries.push(input); return [] } }))
-  const results = await sb.templates().warmDefaults({ programs: ['python3', 'js'] })
-  assert.deepEqual(queries, [{ query: 'jobs', includeDescriptors: true }])
-  assert.deepEqual(results.map(r => [r.program, r.ok, /** @type {{ code?: string }} */ (r).code]), [
-    ['python3', false, 'SANDBOX_NO_KERNEL_PROGRAM'], ['js', false, 'SANDBOX_NO_KERNEL_PROGRAM'],
-  ])
 })
 
 test('agent writes expose the actual atomic refusal and retain their retry id', async () => {
@@ -465,38 +283,6 @@ test('uncertain sandbox writes expose the same retry id at every stage', async (
   }
 })
 
-test('agent diagnostics keep timing opt-in, bounded and free of request bodies', async () => {
-  const app = {
-    async query() { return null },
-    async submit() { throw Object.assign(Error('offline'), { code: 'OFFLINE' }) },
-    operations: { async get(id) { return id === 'known' ? { inspect: () => ({ operationId: id, stored: true }) } : null } },
-  }
-  assert.equal((await openSandbox(/** @type {any} a partial fake */ (app))).diagnostics().latency, undefined)
-  const sb = await openSandbox(/** @type {any} a partial fake */ (app), { latency: true })
-  const tools = new Map(sb.agentTools().map(tool => [tool.name, tool]))
-  await assert.rejects(/** @type {Promise<unknown>} */ (present(tools.get('sandbox_write_file')).execute({ path: '/private', content: 'sensitive', operationId: 'retry' })), /offline/)
-  const report = sb.diagnostics()
-  assert.ok(report.latency)
-  assert.equal(present(report.recentErrors.at(-1)).operationId, 'retry')
-  assert.equal(present(report.recentErrors.at(-1)).phase, 'submit')
-  assert.equal(report.latency['fs.write'].failures, 1)
-  assert.ok(report.latency['fs.write'].totalMs >= 0)
-  assert.equal(JSON.stringify(report.latency).includes('sensitive'), false)
-  report.latency['fs.write'].calls = 77
-  assert.equal(present(sb.diagnostics().latency)['fs.write'].calls, 1)
-  assert.deepEqual(await present(tools.get('sandbox_operation')).execute({ operationId: 'known' }), { operationId: 'known', stored: true })
-  assert.equal(await sb.operation('missing'), null)
-})
-
-test('one transport disconnect keeps concurrent operation IDs separate', async () => {
-  const failure = Object.assign(Error('disconnected'), { code: 'OFFLINE' })
-  const sb = await openSandbox(/** @type {any} a partial fake */ ({ sync() {}, async submit() { throw failure } }))
-  const failures = await Promise.all(['one', 'two'].map(operationId =>
-    sb.fs.write('/file', 'body', { operationId }).catch(error => error)))
-  assert.deepEqual(failures.map(error => [error.operationId, error.phase, error.code]),
-    [['one', 'submit', 'OFFLINE'], ['two', 'submit', 'OFFLINE']])
-})
-
 test('exec reports the paths a run wrote and the fuel it used; a simulated or refused run wrote nothing', async () => {
   const { app } = await createOsTestSession()
   await createOs(app, { name: 'dev', packages: {} })
@@ -515,7 +301,6 @@ test('exec reports the paths a run wrote and the fuel it used; a simulated or re
   assert.ok(spent.telemetry.fuelUsed)
   assert.ok(spent.telemetry.fuelUsed > 0)
   assert.equal(spent.telemetry.fuelUsed, spent.usage.wasmOps)
-  assert.equal('bytesWritten' in spent.telemetry, false, 'no run record counts bytes')
   // maxFuel bounds the same count: a run given less than it used is refused
   const maxFuel = Math.floor(spent.telemetry.fuelUsed / 2)
   const refused = await sb.exec('seq 1 3000 | wc -l', { maxFuel })

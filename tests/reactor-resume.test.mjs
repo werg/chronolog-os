@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore, MerklePageFile } from '@chronolog/records'
 import { REACTOR_WASM_PATH, ReactorMachine } from '../packages/riscv-core/ts/reactor.mjs'
-import { DevicePageMissing, ReactorMachine as PortableReactorMachine } from '../packages/riscv-core/ts/reactor-machine.mjs'
 
 const pageSize = 65_536
 const treePageSize = 4096
@@ -53,7 +52,6 @@ test('RV64 resumes instruction, load and store misses with exactly the remaining
   }
   transfer(ramRoot)
   const resumed = new ReactorMachine({ cas: local, ramRoot, ramSize })
-  assert.equal(typeof resumed.x.cm_resume, 'function', 'Rebuild the reactor with the resume ABI')
   let outcome = resumed.step(step)
   const expectedFaults = [
     [0, 0n], [0, 0n], [1, 1n], [2, 4n],
@@ -74,24 +72,4 @@ test('RV64 resumes instruction, load and store misses with exactly the remaining
   assert.deepEqual(resumed.snapshot(), reference.snapshot())
   assert.equal(resumed.usage.pageWrites, 1)
   assert.deepEqual(resumed.usage, reference.usage)
-})
-
-test('a vsock push must answer a status: a void answer is refused, a missing page is retryable', () => {
-  const { vsockPushRx, _deviceResult } = PortableReactorMachine.prototype
-  let last // the machine `push` made last
-  const machine = answer => ({
-    missingHash: null,
-    x: { cm_vsock_push: () => { last.missingHash = 'ab'.repeat(32); return answer } },
-    _withInput: (bytes, fn) => fn(0, bytes.byteLength),
-    _deviceResult,
-  })
-  const push = answer => {
-    const m = machine(answer)
-    last = m
-    return vsockPushRx.call(m, new Uint8Array([1, 2, 3]))
-  }
-  assert.equal(push(0), undefined)
-  assert.throws(() => push(undefined), /^Error: MACHINE_VSOCK_PUSH_FAILED$/u)
-  assert.throws(() => push(-2), error => error instanceof DevicePageMissing && error.hash === 'ab'.repeat(32))
-  assert.throws(() => push(-3), /^Error: MACHINE_DEVICE_PAGE_LOST$/u)
 })

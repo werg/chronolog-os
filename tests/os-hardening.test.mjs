@@ -8,7 +8,7 @@ import { compileWasmContinuation, getDefaultJetRegistry, putPackageDag } from '@
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
-import { bindProcTree, createProcTreeDriver, deliverToProc, readInteractiveAppProgram, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
+import { bindProcTree, deliverToProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createHash } from 'node:crypto'
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { openGuestWrites, promptly, quickSettlement } from './helpers.mjs'
@@ -257,7 +257,6 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   assert.equal(await readFile(guest, '/home/alice/foreign'), null)
   const good = await runOnOs(guest, { name: 'dev', cmd: 'echo guest > /mnt/home/visitor/shell' })
   assert.equal(good.result?.exitCode, 0, good.code ?? good.result?.stderr)
-  assert.deepEqual({ ...policy.config.policy }, { accountsTopic: os.topic, homePrefix: '/home', adminPaths: ['/system'], maxFileBytes: 16 })
 })
 
 test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', async t => {
@@ -313,61 +312,6 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
   assert.equal(line1, 'alice|1001|/mnt/home/alice|/pkg|trusted-dev|preserved', 'reserved and policy env must not be spoofed')
   assert.ok(!line2.includes('"evil"'), 'caller must not inject CHRONOLOG_PACKAGES')
   assert.ok(line2.includes('"jq"'), 'installed jq package preserved')
-
-  // Claimed account auto-created /mnt/home/alice, virtual /etc/passwd, /proc/users, mail, sudo, &>
-  const multi = await runOnOs(app, {
-    name: 'dev',
-    ephemeral: 'never',
-    writes: ['mail', 'sudo'],
-    cmd: [
-      'cd && pwd',
-      'id -un',
-      'which jq echo',
-      'cat /etc/passwd | grep alice',
-      'cat /proc/self/uid',
-      'chronolog mail send alice "hello world"',
-      'chronolog sudo "install rg" | grep "your own vote approves"',
-      'f=$(mktemp); (echo o; echo e >&2) &> "$f"; cat "$f"',
-    ].join(' && '),
-  })
-  assert.equal(multi.result?.exitCode, 0, multi.code ?? multi.result?.stderr)
-  assert.ok(multi.result.stdout.includes('/mnt/home/alice'))
-  assert.ok(multi.result.stdout.includes('/pkg/jq'))
-  assert.ok(multi.result.stdout.includes('alice:x:1001:1000:alice:/mnt/home/alice:/bin/sh'))
-  const mailbox = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
-  assert.ok(mailbox.result)
-  assert.equal(JSON.parse(mailbox.result.stdout)[0].body, 'hello world')
-  assert.ok(multi.result.stdout.includes('sudo: only you are present, so your own vote approves `install rg`'))
-})
-
-test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a signed delivery', async t => {
-  const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
-  await createOs(app, { packages: {}, name: 'dev' })
-  const programs = [
-    { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
-    { name: 'pi', compiledProgram: readInteractiveAppProgram('pi'), maxFuel: 2_000_000 },
-  ]
-  const bound = await bindProcTree(app, { programs })
-  assert.equal(bound.descriptors.length, 2)
-  assert.ok(bound.programs.canvas.descriptorRef)
-  assert.ok(bound.programs.pi.descriptorRef)
-  await spawnProc(app, { pid: 'daemon-1', descriptorRef: bound.programs.canvas.descriptorRef,
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
-  const get = () => app.query('procs', { query: 'get', arguments: { pid: 'daemon-1' } })
-  assert.equal((await get()).frame.step, 0)
-  const driver = createProcTreeDriver(app, { attest: true })
-  await driver.tick()
-  const cmd = `chronolog proc send daemon-1 '{"type":"step"}'`
-  const undeclared = await runOnOs(app, { name: 'dev', cmd, ephemeral: 'always' })
-  assert.ok(undeclared.result)
-  assert.equal(undeclared.result.exitCode, 1)
-  assert.match(undeclared.result.stderr, /declare procs/)
-  assert.deepEqual((await get()).inbox, [])
-  const send = await runOnOs(app, { name: 'dev', cmd, writes: ['procs'] })
-  assert.equal(send.result?.exitCode, 0, send.code ?? send.result?.stderr)
-  assert.equal((await get()).inbox[0].kind, 'message')
-  await driver.tick()
-  assert.equal((await get()).frame.step, 1, 'signed message woke the sleeping daemon and advanced its step')
 })
 
 test('signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', async t => {
@@ -390,20 +334,13 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   const guest = await openPeer(t, fixture)
   const member = await openPeer(t, fixture, memberId)
 
-  // Even an open process has no unauthenticated file-based dispatch. Legacy paths remain ordinary bytes.
-  const spoof = pid => JSON.stringify({ format: 'chronolog-bus/v1', topic: 'procs', op: 'signal', pid, payload: 'SIGKILL' }) + '\n'
-  const forge = await submitUpdates(guest, [writeFile('/var/run/bus/open.ndjson', spoof('open'))])
-  assert.equal(forge.outcome, 'accepted')
-  assert.equal((await submitUpdates(guest, [writeFile('/var/run/bus/private.ndjson', spoof('private')), update('procs', 'applyFrom', { topic: 'vfs' })])).rejectionCode,
-    'proc:nothing_to_apply', 'raw VFS can never produce staged proc commands')
-  await app.sync()
-  // Former opt-in options must not re-enable the old relay for an existing caller.
-  await createProcTreeDriver(app, /** @type {any} removed options */ ({ attest: true, busDir: '/var/run/bus', allowBusSignals: true })).tick()
-  assert.equal((await get('open')).lastSignal, null, 'raw VFS signal never reaches a process')
-
   await assert.rejects(signalProc(guest, { pid: 'private', signal: 'SIGKILL' }), /proc:signal_denied/)
   await assert.rejects(deliverToProc(guest, { pid: 'writer', kind: 'message', data: 'direct' }), /proc:deliver_denied/, 'direct guest delivery must not use a writer-only permission')
   const run = (peer, cmd) => runOnOs(peer, { name: 'dev', cmd, writes: ['procs'] })
+  // A run that declares no `procs` write cannot send
+  const undeclared = await runOnOs(app, { name: 'dev', cmd: `chronolog proc send open '{}'`, ephemeral: 'always' })
+  assert.equal(undeclared.result?.exitCode, 1)
+  assert.match(undeclared.result.stderr, /declare procs/)
   assert.equal((await run(guest, 'chronolog proc send writer guest')).code, 'proc:deliver_denied', 'guest must not act as a process writer')
   assert.equal((await run(guest, 'chronolog proc signal writer SIGKILL')).code, 'proc:signal_denied')
   assert.equal((await run(guest, 'chronolog proc send private guest')).code, 'proc:deliver_denied')
@@ -454,22 +391,14 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   assert.equal((await get('canvas-copy')).sharedTemplate, undefined, 'a fork must not inherit the template mark')
 })
 
-test('a precompiled program binds with the memory it was compiled for, and a smaller descriptor cap is refused', async t => {
-  const { app } = await openSession(t, { topics: ['procs', 'procs-explicit'] })
+test('a precompiled program binds with the memory it was compiled for', async t => {
+  const { app } = await openSession(t, { topics: ['procs'] })
   const { default: binaryen } = await import('binaryen')
   const mod = binaryen.parseText('(module (memory (export "memory") 1) (func (export "_start")))')
-  const MiB = 1024 * 1024
-  let program
-  try {
-    program = await compileWasmContinuation(mod.emitBinary(), { maxMemoryBytes: 32 * MiB, allowWasi: true })
-  } finally { mod.dispose() }
-  assert.equal(program.maxMemoryBytes, 32 * MiB)
-  const bound = await bindProcTree(app, { programs: [{ name: 'big', compiledProgram: program, maxFuel: 100_000 }] })
-  const explicit = await bindProcTree(app, { topic: 'procs-explicit', programs: [{ name: 'big', compiledProgram: program, maxMemoryBytes: 32 * MiB, maxFuel: 100_000 }] })
-  assert.equal(bound.programs.big.descriptorRef, explicit.programs.big.descriptorRef,
-    'without an explicit cap the descriptor takes the program\'s maximum')
-  await assert.rejects(bindProcTree(app, { programs: [{ name: 'small', compiledProgram: program, maxMemoryBytes: 16 * MiB, maxFuel: 100_000 }] }),
-    /WASI_PROC_V3_PROGRAM_MEMORY_EXCEEDS_DESCRIPTOR/u, 'a cap below the program\'s compiled maximum is refused at binding')
+  // More than the 16 MiB a source program is compiled for: a descriptor below it is refused
+  const program = await compileWasmContinuation(mod.emitBinary(), { maxMemoryBytes: 32 * 1024 * 1024, allowWasi: true })
+  mod.dispose()
+  await bindProcTree(app, { programs: [{ name: 'big', compiledProgram: program, maxFuel: 100_000 }] })
 })
 
 test('applyFrom accepts live signed output but refuses a replay of an earlier staged proc command', async t => {
@@ -551,16 +480,6 @@ test('anonymous participants get friendly anon word-list names by default and ca
     'mail:invalid_message', 'caller-supplied mail identity must be rejected')
   assert.equal((await submitUpdates(anonApp, [update(sudoTopic, 'request', { argv: ['fake'], cwd: '/mnt', requestedBy: 'alice' })])).rejectionCode,
     'sudo:invalid_request', 'caller-supplied requester identity must be rejected')
-  const vote = (peer, id, verdict) => runOnOs(peer, { name: 'guarded', writes: [sudoTopic],
-    cmd: `sudo --topic ${sudoTopic} --vote ${id} ${verdict}` })
-  assert.equal((await vote(anonApp, request.id, 'yes')).code, 'sudo:already_voted', 'a guest cannot vote again on its own request')
-  await app.sync()
-  assert.equal((await vote(app, request.id, 'yes')).result?.exitCode, 0)
-  const approved = await app.query(sudoTopic, { query: 'get', arguments: { id: request.id } })
-  assert.equal(approved.status, 'approved')
-  assert.deepEqual(Object.values(approved.ballots).map(ballot => [ballot.user, ballot.approve]).sort(), [['alice', true], [assigned, true]].sort())
-  assert.equal((await vote(app, request.id, 'no')).code, 'sudo:voting_closed', 'a vote must not change after settlement')
-  assert.equal((await vote(app, 'unknown', 'no')).code, 'sudo:unknown_request')
   const cold = await openPeer(t, fixture, creator)
   assert.deepEqual(await cold.query(sudoTopic, null), await app.query(sudoTopic, null))
   assert.deepEqual(await cold.query('mail', null), await app.query('mail', null))

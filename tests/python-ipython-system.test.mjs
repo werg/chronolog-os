@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // IPython's `!cmd` on Chronolog OS runs the command through subprocess (IPython's own uses pexpect,
-// which needs a pty and fork): the output joins the cell's, and `_exit_code` is its status. NEEDS
-// THE DX12 CPYTHON BUILD, whose subprocess spawns children (libchronolog-posix); with an
-// interpreter that cannot spawn, the test skips and is no evidence.
+// which needs a pty and fork): the output joins the cell's, and `_exit_code` is its status. Needs the
+// image's CPython, whose subprocess spawns children (libchronolog-posix).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -17,7 +16,7 @@ import { present } from './present.mjs'
 const needs = (!existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first') ||
   (!existsSync(`${PREINSTALLED_DIR}/python.json`) && 'build the Python image: node scripts/build-python-image.mjs')
 
-test('!cmd in IPython runs through subprocess: its output joins the cell and _exit_code is its status (needs the DX12 CPython)', {
+test('!cmd in IPython runs through subprocess: its output joins the cell and _exit_code is its status', {
   skip: needs, timeout: 600_000,
 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -38,13 +37,6 @@ test('!cmd in IPython runs through subprocess: its output joins the cell and _ex
     assert.equal(result?.exitCode, 0, result?.stderr)
     return result.stdout
   }
-  const spawns = await python(`import subprocess
-try:
-    print(subprocess.run(['sh', '-c', 'exit 0']).returncode)
-except OSError as error:
-    print('cannot spawn', error)`)
-  if (!/^0$/mu.test(spawns)) return t.skip('this CPython cannot spawn processes; needs the DX12 build (libchronolog-posix)')
-
   const out = JSON.parse(present((await python(`import chronolog_ipython as ipy, json
 ran = ipy.execute('n = 6\\n!echo value {n * 7}')
 status = ipy.execute('_exit_code')

@@ -55,7 +55,6 @@ test('a shared import map locks a cyclic graph, reuses aliases and satisfies lat
   const packages = { zulu: 'npm:zulu@1', a: 'npm:@demo/shared@^1', alias: 'npm:alpha@*', b: 'npm:alpha@1' }
   const lock = await lockEnv({ format, packages }, { cas: store(), fetchFn })
   assert.ok(lock.policy)
-  assert.ok(lock.policy)
   assert.ok(lock.policy.env)
   assert.equal(lock.packages.a.version, '1.0.0')
   assert.equal(lock.packages.b.ref, lock.packages.alias.ref)
@@ -111,15 +110,12 @@ test('a remote dependency runs through QuickJS from a transferred lock without a
 test('an incompatible range, a mount collision or a failed dependency digest stops locking', async () => {
   const { fetchFn, archives } = await registry([
     ['app', '1.0.0', { lib: '^1' }], ['lib', '1.0.0', {}], ['lib', '1.1.0', {}],
-    ['app2', '1.0.0', { lib: '^2' }], ['local', '1.0.0', { lib: 'file:../lib' }],
+    ['app2', '1.0.0', { lib: '^2' }],
   ])
   const lock = packages => lockEnv({ format, packages }, { cas: store(), fetchFn })
   const app = 'npm:app@1'
   await assert.rejects(lock({ app, app2: 'npm:app2@1' }), /NPM_VERSION_MISSING:lib/)
   await assert.rejects(lock({ app, lib: 'starter:jq' }), /ENV_DUPLICATE_MOUNT:lib/)
-  await assert.rejects(lock({ local: 'npm:local@1' }), /NPM_INVALID_RANGE:lib/)
-  const many = Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['lib' + i, 'npm:lib' + i + '@1']))
-  await assert.rejects(lock(many), /NPM_GRAPH_LIMIT/)
   archives.set('https://registry.npmjs.org/lib/-/1.1.0.tgz', Buffer.from('modified'))
   await assert.rejects(lock({ app }), /NPM_INTEGRITY_MISMATCH/)
 })

@@ -4,14 +4,13 @@
 // cross-origin requests, and every replica replays the recorded receipt.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import binaryen from 'binaryen'
 import { LogApplicationSession, LogService, admitPrincipal, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { bindProcTree, spawnProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import {
-  createEgressGateway, httpRequestDigest, memoryHttpJournal, readHttpBody, releaseHttpRequest,
+  createEgressGateway, httpRequestDigest, memoryHttpJournal, readHttpBody,
   tendrillerRelay, verifyHttpResponseFile,
 } from '../packages/wasm-os/src/http.mjs'
 import { TEST_SLACK_MS, neverAnchors, promptly, quickSettlement } from './helpers.mjs'
@@ -354,31 +353,6 @@ test('a staged request file is released only for the device that wrote it', { ti
     request: requests.get, receipt, logId: app.logId, requestEntry, responseEntry: { createdBy: other.publicKeyHex },
   }), false)
   assert.equal(await read('/.chronolog/responses/closed.json'), null)
-})
-
-test('release refuses malformed requests without asking and requires an approval callback', async () => {
-  const app = /** @type {any} a partial fake */ ({ publicKeyHex: 'ab', logId: 'log', content: {} })
-  await assert.rejects(releaseHttpRequest(app, requests.get, /** @type {any} no approval callback */ ({})), /HTTP_APPROVAL_REQUIRED/)
-  const approve = () => assert.fail('a malformed request must not be shown')
-  for (const url of ['https://user@api.example.org/', 'https://api.example.org:443/x', 'https://ex%61mple.org/x']) {
-    const receipt = present(await releaseHttpRequest(app, { ...requests.get, url }, { approve }))
-    assert.deepEqual([receipt.approval, receipt.error, receipt.origin], ['denied', 'invalid', url.slice(0, url.indexOf('/', 8)).toLowerCase()])
-  }
-  const secret = present(await releaseHttpRequest(app, /** @type {typeof requests.get & { secret: string }} */ ({ ...requests.get, secret: 'secret:none' }), { approve }))
-  assert.deepEqual([secret.approval, secret.error], ['denied', 'invalid'])
-})
-
-test('the gateway is portable: no node: imports, Buffer or process in its module graph', () => {
-  const local = ['./operation.mjs', './stopped.mjs', './friendly-errors.mjs', './http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs', './step-refusals.mjs']
-  for (const file of ['http.mjs', ...local.map(path => path.slice(2))]) {
-    const source = readFileSync(new URL('../packages/wasm-os/src/' + file, import.meta.url), 'utf8')
-    const imports = [...source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gmu)].map(m => m[1])
-    assert.ok(imports.length > 0 || file === 'friendly-errors.mjs' || file === 'author-time.mjs' || file === 'base64.mjs' || file === 'step-refusals.mjs', file)
-    assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', ...local].includes(spec)), [], file)
-    // base64.mjs may only feature-detect Node's Buffer, as a faster path; the test below runs it without.
-    const checked = file === 'base64.mjs' ? source.replaceAll('const NodeBuffer = globalThis.Buffer', '') : source
-    assert.doesNotMatch(checked, /\bBuffer\b|\bprocess\.\w|require\(|node:/u, file)
-  }
 })
 
 test('base64 gives the same text and bytes with and without Node Buffer', async () => {

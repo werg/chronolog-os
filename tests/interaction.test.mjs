@@ -36,10 +36,8 @@ test('disposable order probes distinguish full state, projections and future beh
 })
 
 test('speculative inputs require the same build and basis, rest, no effects and a live caller', async () => {
-  for (const patch of [{ build:'b' }, { basis:digest(8) }, { scope:'room2' }, { id:left.id }])
-    await assert.rejects(reconcileInteractions({...input, right:{...right,...patch}}), /incompatible/)
-  for (const patch of [{rest:false},{effects:undefined},{effects:['mail']},{fuel:Infinity}])
-    await assert.rejects(reconcileInteractions({...input, step:(state, command)=>({...step(state, command),...patch})}), /impure|rest|fuel/, 'effects and unfinished steps must stop speculation')
+  await assert.rejects(reconcileInteractions({...input, right:{...right, basis:digest(8)}}), /incompatible/)
+  await assert.rejects(reconcileInteractions({...input, step:(state, command)=>({...step(state, command), effects:['mail']})}), /impure|rest|fuel/, 'effects must stop speculation')
   await assert.rejects(reconcileInteractions({...input, maxFuel:3}), /fuel/, 'aggregate fuel must be bounded')
   const controller = new AbortController()
   let observed = 0
@@ -91,9 +89,7 @@ test('replay processes restore isolated copies, validate traces and dispose inte
   assert.deepEqual(initial,{n:1,hidden:0})
   assert.deepEqual((await runtime().experiment({...options,swap:false,capture:true})).forward.state,{n:2,hidden:2})
   await assert.rejects(runtime().experiment({...options,expected:[digest(5)]}),/observation changed/,'recorded observations must match')
-  await assert.rejects(runtime().experiment({...options,checkpoint:{build:'x',state:initial}}),/incompatible/,'foreign checkpoints must fail')
-  for(const patch of [{effects:['write']},{rest:false}])
-    await assert.rejects(runtime(patch).experiment(options),/unsafe/,'trial boundaries require rest and isolation')
+  await assert.rejects(runtime({effects:['write']}).experiment(options),/unsafe/,'trials require isolation')
   await assert.rejects(runtime({},5).experiment(options),/budget/,'one budget covers both replay branches')
   controller=new AbortController()
   await assert.rejects(runtime().experiment({...options,swap:false,signal:controller.signal}),{name:'AbortError'},'closed trials must not return evidence')

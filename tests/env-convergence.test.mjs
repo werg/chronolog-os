@@ -65,7 +65,6 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.deepEqual(watcher.capabilities, { vfsAllow: ['/mnt/work'], topicWrites: [], fuelBudget: 50000 })
   const changed = structuredClone(lock)
   assert.ok(changed.daemons)
-  assert.ok(changed.daemons)
   assert.ok(changed.daemons.watcher.capabilities)
   changed.daemons.watcher.capabilities.vfsAllow = ['/mnt']
   await assert.rejects(diffEnv(app, { lock: changed }), /ENV_DAEMON_CONFLICT/)
@@ -117,12 +116,7 @@ test('environment operations preserve complete mount records and require a signe
     },
   }
   const options = { lock: { ...base, policy: { maxFuel: 42 } }, operationId: 'edit-policy' }
-  const { task } = await diffEnv(app, options)
-  assert.equal(present(task).reads['os/dev'], '7')
-  assert.deepEqual(present(task).writes, ['os/dev'])
   await assert.rejects(applyEnv(app, options), /ENV_WRITE_REQUIRED/, 'a preview must never acknowledge installation')
   app.submit = async () => ({ materialized: async () => ({ outcome:'accepted', conflictRecorded:true }) })
   await assert.rejects(applyEnv(app, options), /ENV_APPLY_CONFLICT/, 'a conflict fact must never acknowledge installation')
-  const signal = AbortSignal.abort(Error('interrupted'))
-  await assert.rejects(applyEnv(app, { ...options, signal }), /interrupted/)
 })

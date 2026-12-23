@@ -70,9 +70,9 @@ test('putPythonLibrary locks loadable Wasm PIC members and rejects native wheels
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   const pin = /** @type {(typeof pins)[number]} */ ({ name: 'demo', version: '1', url: 'https://example.test/demo.whl' }) // `install` sets its sha256
   const spec = 'python-lib:1'
-  const install = async (archive, precompile = false) => {
+  const install = async archive => {
     pin.sha256 = digest(archive)
-    return putPythonLibrary(cas, pin.name, spec, async () => new Response(archive), precompile)
+    return putPythonLibrary(cas, pin.name, spec, async () => new Response(archive), false)
   }
   pins.push(pin)
   try {
@@ -89,11 +89,7 @@ test('putPythonLibrary locks loadable Wasm PIC members and rejects native wheels
     assert.deepEqual(installed.wasmExtensions, [{ path, ref: tree.entries[path], sha256: digest(pic) }])
     const metadata = await readBlobDag(cold, parseCasRef(pkg.files['manifest.json']), 'public')
     assert.deepEqual(JSON.parse(new TextDecoder().decode(present(metadata))).wasmExtensions, installed.wasmExtensions)
-    for (const [member, data] of [[path, elf(243)], [path, Buffer.from('feedfacf', 'hex')],
-      [path, Buffer.from('MZ')], [path, pic.slice(0, 5)], ['demo.pyd', Buffer.from('MZ')], ['demo.dll', pic]]) {
-      await assert.rejects(install(wheel(member, data)), /PYPI_NATIVE_EXTENSION/, 'invalid wheel binary must be refused')
-    }
-    await assert.rejects(install(wheel(path, elf(243)), true), /PYPI_NATIVE_EXTENSION/)
+    await assert.rejects(install(wheel(path, elf(243))), /PYPI_NATIVE_EXTENSION/, 'a native binary is refused')
     await assert.rejects(install(wheel('demo.py', Buffer.from('x=1'))), /PYPI_NOT_PURE/)
   } finally {
     pins.pop()

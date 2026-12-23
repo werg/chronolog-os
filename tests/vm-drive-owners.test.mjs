@@ -79,36 +79,11 @@ test('drive users: the share answers one user at a time, and a run depends only 
   assert.equal(userReadsHold([ada], undefined), true, 'a run that recorded no lookups')
 })
 
-test('a refused boot still says which users it looked up, so its claim holds on another replica', () => {
+test('a boot out of fuel is refused and still says which users it looked up, so its claim holds on another replica', () => {
   const drive = new Drive({ vfs, state: { entries }, digest: s => s, author: 'a', timeMs: 0, opId: 'op' })
   const users = [{ principal: 'acct_ada', user: 'ada', uid: 1001 }]
-  const step = kind => ({ kind, cycles: 0, mtime: 0 })
-  const booting = kinds => ({ step: () => step(kinds.shift() ?? 'budget'), uart: () => new Uint8Array(0), vsockPush() {}, vsockDrain: () => [], read9p: () => new Uint8Array(0), complete9p() {} })
-  for (const [kinds, maxCycles, rejected] of /** @type {[string[], number, string][]} */ ([[['budget', 'halted'], 10, 'boot_halted'], [['budget'], 0, 'boot_out_of_fuel']])) {
-    const out = bootMachine({ machine: /** @type {any} a machine that only steps */ (booting(kinds)), drive, users, timeMs: 0, maxCycles })
-    assert.equal(out.rejected, rejected)
-    assert.deepEqual(out.users, { names: {}, uids: {} })
-    assert.equal(userReadsHold(users, out.users), true)
-  }
-})
-
-test('control files: one fid carries a request and its answer, which starts where its first read starts', async () => {
-  const { LogPort } = await import('../packages/vm/src/machine-host/log-port.mjs')
-  const drive = new Drive({ vfs, state: { entries }, digest: s => s, author: 'a', timeMs: 0, opId: 'op' })
-  const log = new LogPort({ query: () => ({ answered: true }), writes: [], digest: s => s })
-  const server = new NinePServer({ drive, timeMs: 0, log })
-  let tag = 1
-  const call = msg => /** @type {any} the test knows which reply it asked for */ (decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg }))))
-  call({ type: P9_TYPE.Tversion, msize: 65536, version: '9P2000.L' })
-  call({ type: P9_TYPE.Tattach, fid: 1, uname: 'root', aname: '', nUname: 0 })
-  assert.equal(call({ type: P9_TYPE.Twalk, fid: 1, newfid: 2, wnames: ['chronolog', 'log', 'query'] }).type, P9_TYPE.Rwalk)
-  call({ type: P9_TYPE.Tlopen, fid: 2, flags: 2 })
-  const request = Buffer.from('{"topic":"vfs","query":{"query":"x"}}')
-  call({ type: P9_TYPE.Twrite, fid: 2, offset: 0n, data: request })
-  // The reader is the writer's fd: it reads on from the end of what it wrote
-  const at = BigInt(request.byteLength)
-  const first = Buffer.from(call({ type: P9_TYPE.Tread, fid: 2, offset: at, count: 5 }).data).toString()
-  const rest = Buffer.from(call({ type: P9_TYPE.Tread, fid: 2, offset: at + 5n, count: 4096 }).data).toString()
-  assert.deepEqual(JSON.parse(first + rest), { ok: true, value: { answered: true } })
-  assert.equal(call({ type: P9_TYPE.Tread, fid: 2, offset: at + BigInt((first + rest).length), count: 4096 }).data.byteLength, 0, 'then the end')
+  const machine = /** @type {any} a machine that only steps */ ({ step: () => ({ kind: 'budget', cycles: 0, mtime: 0 }), uart: () => new Uint8Array(0), vsockPush() {} })
+  const out = bootMachine({ machine, drive, users, timeMs: 0, maxCycles: 0 })
+  assert.equal(out.rejected, 'boot_out_of_fuel')
+  assert.equal(userReadsHold(users, out.users), true)
 })

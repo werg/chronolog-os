@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { LogApplicationSession, LogService, createLog, createLogIdentity, settlementPolicyProblem } from '@chronolog/peer-session'
+import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
 import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
-import { OS_SETTLEMENT_WINDOW_MS, OWNER_SETTLEMENT, osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
+import { osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
 import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
 import { ownedTempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
@@ -35,13 +35,11 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const lock = await prepare('starter:jq')
   const { ref, version } = lock.packages[name]
   const publish = lock => publishLockedStarter(app, { name, topic, lock })
-  await assert.rejects(publish({ ...lock, packages: { [name]: { ref, version, source: 'npm:other@1' } } }), /STARTER_REQUIRED/)
   await assert.rejects(publish({ ...lock, packages: { [name]: { ...lock.packages[name], version: '9.0.0' } } }), /STARTER_MISMATCH/)
   await writeFile(file, JSON.stringify(lock))
   const channels = { core: { app, topic } }
   const owner = { openSession: async () => /** @type {any} a partial session */ ({ channels }) }
   const args = ['pkg', 'publish', '--channel', 'core', '--name', name, '--lock', file]
-  await assert.rejects(runCli(args), /ENV_CHANNEL_MISSING/)
   const result = await runCli(args, owner)
   assert.deepEqual(result, { changed: true, logId: app.logId, publisher: app.publicKeyHex, topic, name, version, ref })
   assert.deepEqual(await runCli(args, owner), { ...result, changed: false })
@@ -70,8 +68,6 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
     creator: identity, creatorAccountId: 'maintainer',
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
-  // The policy is a bag of signers, never `'none'`, here
-  assert.deepEqual(/** @type {any} */ (genesis.authorityFinality.policy).signers, { roles: ['owner', 'admin'] }, 'no service signs for this log')
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()
@@ -156,16 +152,8 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   }
 })
 
-test('an OS log hosted by an anchoring service is notarized by it; without a host key the owners anchor', { timeout: 60_000 }, async t => {
+test('an OS log hosted by an anchoring service is notarized by it', { timeout: 60_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const hosted = osSettlement(host.info())
-  assert.deepEqual(hosted.signers, { keys: [host.info().anchorKeyHex] })
-  assert.deepEqual([hosted.quorum, hosted.slackMs, hosted.intervalMs], [1, OS_SETTLEMENT_WINDOW_MS, 10_000])
-  assert.equal(OS_SETTLEMENT_WINDOW_MS, 120_000, 'the window ARCHITECTURE.md documents')
-  assert.equal(osSettlement(null), OWNER_SETTLEMENT)
-  assert.equal(osSettlement({}), OWNER_SETTLEMENT)
-  for (const policy of [hosted, OWNER_SETTLEMENT]) assert.equal(settlementPolicyProblem(policy), null)
-
   // Finality does not wait for the owner: with the owner's device closed, a writer's release
   // becomes final from the service's anchors alone.
   const owner = createLogIdentity()

@@ -28,8 +28,8 @@ const REPL_FUEL = 1_500_000_000
  * An OS whose python and ipython are the image's CPython jobs. A job runs in slices (os-topic
  * JOB_SLICE_FUEL): `exec` and `send` here run them until the job waits or exits, as the terminal
  * that shows it does. `screen` is what the input wrote to stdout, then to stderr. CPython writes
- * its banner, prompts and tracebacks to stderr, which a terminal shows; a process's stderr is not
- * on its terminal yet (the Desktop shows stdout), which the first REPL test holds to.
+ * its banner, prompts and tracebacks to stderr, which a terminal shows; the first REPL test holds
+ * the banner to stdout, which the Desktop shows.
  */
 async function pythonOs(t, { fuel = REPL_FUEL } = {}) {
   const program = pythonJobProgram()
@@ -57,19 +57,12 @@ async function pythonOs(t, { fuel = REPL_FUEL } = {}) {
   }
 }
 
-test('the terminal shows CPython\'s banner and prompt (needs a process\'s stderr on its terminal, DX24w)', gate, async t => {
-  const g = await pythonOs(t)
-  const started = await g.exec(['python'], 'py')
-  assert.deepEqual([started.status, started.waitReason], ['waiting', 'stdin'], JSON.stringify(started).slice(-1500))
-  assert.match(plain(started.stdout), BANNER, 'what the Desktop\'s terminal shows')
-})
-
 test('python is a CPython REPL whose state survives a fork at its prompt, and the branches diverge', gate, async t => {
   const g = await pythonOs(t)
   const started = await g.exec(['python'], 'py')
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
   assert.equal(started.waitReason, 'stdin')
-  assert.match(plain(started.screen), BANNER)
+  assert.match(plain(started.stdout), BANNER, 'what the Desktop\'s terminal shows')
   await g.send('py', 'x = 6 * 7\r')
   const fork = present(await forkProc(g.app, { pid: 'py', childPid: 'py-fork' }))
   assert.equal(fork.status, 'waiting')

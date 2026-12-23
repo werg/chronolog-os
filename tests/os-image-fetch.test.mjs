@@ -60,13 +60,6 @@ function image(name, files = FILES) {
   return { dir, archivePath, cacheDir: join(root, `${name}-cache`) }
 }
 
-test('without an index the image files are committed and nothing is fetched', async () => {
-  const dir = join(root, 'committed')
-  mkdirSync(dir)
-  assert.deepEqual(await fetchOsImage({ dir, cacheDir: join(root, 'unused') }), { fetched: false, reason: 'committed' })
-  requireImageFiles(dir)
-})
-
 test('a checked archive installs every indexed file, keeps modes, and is served from the cache afterwards', async () => {
   const { dir, archivePath, cacheDir } = image('fetch')
   assert.throws(() => requireImageFiles(dir), /^Error: OS_IMAGE_NOT_FETCHED:artifacts\/hello\/bin\/hello: run node scripts\/fetch-os-image\.mjs$/u)

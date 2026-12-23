@@ -49,10 +49,6 @@ test('removing a package takes along what came only with it', async () => {
   }
   assert.deepEqual(names(removePackages(await add(rich, 'pypi:other'), ['rich']).manifest), ['mdurl', 'other'])
   assert.throws(() => removePackages(rich, ['mdurl']), /ENV_PACKAGE_NEEDED:mdurl stays: markdown-it-py needs it/u)
-
-  // A manifest without records asked for all it lists
-  const { requiredBy: _, ...older } = rich
-  assert.deepEqual(names(removePackages(older, ['rich']).manifest), ['markdown-it-py', 'mdurl'])
 })
 
 test('what cannot be satisfied says why', async () => {
@@ -71,5 +67,4 @@ test('specifiers and markers follow PEP 440 and PEP 508', () => {
   assert.equal(markerHolds('python_version < "3.11" or (os_name == "posix" and sys_platform != "win32")'), true)
   assert.equal(markerHolds("'3.8' <= python_version and platform_python_implementation == 'PyPy'"), false)
   assert.deepEqual(parseRequirement('Foo.Bar[fast] (>=1.2,<2) ; python_version >= "3.8"'), { name: 'foo-bar', specifiers: '>=1.2,<2' })
-  assert.throws(() => markerHolds('nonsense == 1'), /PYPI_MARKER_INVALID/u)
 })

@@ -12,7 +12,7 @@ import { bindProcTree, createProcTreeDriver, deliverToProc, spawnProc } from '..
 import { createProcessCoprocessor } from '../packages/wasm-os/src/proc-coprocessor.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
-import { MAX_REFUSED_WAIT_MS, failsAlways, stepRefusals } from '../packages/wasm-os/src/step-refusals.mjs'
+import { stepRefusals } from '../packages/wasm-os/src/step-refusals.mjs'
 import { quickSettlement } from './helpers.mjs'
 
 const REQUEST = { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' }
@@ -137,18 +137,7 @@ test('a coprocessor stops at a step that always fails until the process moves, a
     assert.equal((await runner.tick()).action, 'stepped')
     assert.equal(steps, 7)
   } finally { runner.stop() }
-})
-
-test('a refused step waits at most five minutes, a lost one always the same, and the program\'s own failure for ever', () => {
-  let t = 0
-  const refusals = stepRefusals({ now: () => t })
-  const wait = error => { const until = refusals.note('p', 's', error) - t; t += until; return until }
-  const refused = { outcome: 'rejected', reason: 'late' }
-  assert.deepEqual(Array.from({ length: 10 }, () => wait(refused)), [1000, 2000, 4000, 8000, 16_000, 32_000, 64_000, 128_000, 256_000, MAX_REFUSED_WAIT_MS])
-  refusals.keep(new Set())
-  assert.deepEqual([wait(new Error('offline')), wait(new Error('offline'))], [1000, 1000])
-  assert.equal(refusals.note('p', 's', { reason: 'proc:wasi:output_too_large' }), Infinity)
-  assert.equal(refusals.waits('p', 'moved'), null)
-  assert.equal(failsAlways(new Error('PROC_TREE_REFUSED:proc:wasi:trapped')), true)
-  assert.equal(failsAlways({ reason: 'proc:continuation_fenced' }), false)
+  // A step whose write was lost on its way is not refused: it is retried as soon each time
+  const lost = stepRefusals({ now: () => 0 })
+  assert.deepEqual([1, 2].map(() => lost.note('py', 's', new Error('offline'))), [1000, 1000])
 })

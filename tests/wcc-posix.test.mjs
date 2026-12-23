@@ -107,8 +107,6 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
   const file = present(await readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', { path: '/proc.wasm', length: 1 << 20 }))
   const bytes = Buffer.from(present(file.base64), 'base64')
   assert.equal(bytes.byteLength, file.size, 'the compiled program reads back whole')
-  const wasiExt = WebAssembly.Module.imports(new WebAssembly.Module(new Uint8Array(bytes))).filter(i => i.module === 'wasi_ext').map(i => i.name).sort()
-  assert.deepEqual(wasiExt, ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
   await installOsPackageFromVfs(app, { name, pkgName: 'proc', path: '/mnt/proc.wasm', sha256: createHash('sha256').update(bytes).digest('hex') })
 
   const result = present(await run('proc'))

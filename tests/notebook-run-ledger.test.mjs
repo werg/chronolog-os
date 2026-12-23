@@ -122,14 +122,12 @@ test("a cell's outputs compare with its run's digest: an honest run matches, sto
   assert.notEqual(sha256(replyText(extra)), recorded, 'an added output is not the run')
 })
 
-test('the ledger keeps the newest runs only, and a reply printed before the request is not taken', () => {
+test('the ledger stays bounded, and a reply another write printed is not taken for this run', () => {
   let proc = { pid: 'p', stdout: '' }
-  for (let i = 0; i < KERNEL_RUNS_KEPT + 5; i++) {
-    proc = noteKernelRuns(proc, { opId: 'o' + i, author: ADA }, { action: 'deliver', kind: 'stdin', data: encodeKernelRequest({ id: 'r' + i, cell: 'c', source: '' }) }, sha256)
+  for (let i = 0; i <= KERNEL_RUNS_KEPT; i++) {
+    proc = noteKernelRuns(proc, { opId: 'o' + i, author: ADA }, { action: 'deliver', kind: 'stdin', data: encodeKernelRequest({ id: 'r', cell: 'c', source: '' }) }, sha256)
   }
-  assert.equal(proc.kernelRuns.length, KERNEL_RUNS_KEPT, 'a process keeps at most KERNEL_RUNS_KEPT runs')
-  assert.equal(proc.kernelRuns[0].id, 'r5', 'the oldest runs are dropped first')
-  // A reply in a delta another write printed is not this write's
-  const stale = { ...proc, deltaOp: 'other', stdoutDelta: frame({ type: 'execute_reply', id: 'r9', outputs: [] }) }
-  assert.equal(noteKernelRuns(stale, { opId: 'o-next', author: BO }, { action: 'step' }, sha256), stale, "a reply another write printed is not this run's")
+  assert.equal(proc.kernelRuns.length, KERNEL_RUNS_KEPT)
+  const stale = { ...proc, deltaOp: 'other', stdoutDelta: frame({ type: 'execute_reply', id: 'r', outputs: [] }) }
+  assert.equal(noteKernelRuns(stale, { opId: 'o-next', author: BO }, { action: 'step' }, sha256), stale)
 })

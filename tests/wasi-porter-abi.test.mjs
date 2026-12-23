@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import binaryen from 'binaryen'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
-import { validateWasiAbi, wasiPackageFiles } from '../scripts/validate-wasi-abi.mjs'
+import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
 import { assertCleanWasm } from '../scripts/check-wasm-os-package.mjs'
+import { expectedFiles, verifyWasiBuilds } from '../scripts/verify-wasi-builds.mjs'
 import { tempDir } from './temp-dir.mjs'
 
 function guest(/** @type {{ host?: any, name?: any, start?: string, memory?: string }} */ { host, name, start = '_start', memory = 'memory' } = {}) {
@@ -32,22 +33,9 @@ test('wasi-proc-v3 requires both exports and rejects unknown host capabilities',
   const extension = guest({ host: 'chronolog_proc', name: 'await_input' })
   assert.throws(() => validateWasiAbi(extension, ['chronolog_proc.poll_event']), /Forbidden/)
   validateWasiAbi(extension, ['chronolog_proc.await_input'])
-})
-
-test('wasi_ext imports require an explicit grant for the exact module and function', () => {
   const pipe = guest({ host: 'wasi_ext', name: 'pipe' })
   assert.throws(() => validateWasiAbi(pipe), /Forbidden host import: wasi_ext\.pipe/, 'wasi_ext must default to denied')
-  assert.throws(() => validateWasiAbi(pipe, ['chronolog_proc.pipe', 'wasi_ext.dup2']), /Forbidden host import/)
   validateWasiAbi(pipe, ['wasi_ext.pipe'])
-})
-
-test('packaged starter commands must pass the same ABI gate as ported tools', () => {
-  assertCleanWasm(valid, 'jq.wasm')
-  assertCleanWasm(guest({ host: 'chronolog_proc', name: 'sha256' }), 'js.wasm')
-  assert.throws(() => assertCleanWasm(guest({ host: 'env', name: 'run' }), 'jq.wasm'), /Forbidden host import/,
-    'packaged command cannot bypass ABI validation')
-  assert.throws(() => assertCleanWasm(guest({ host: 'chronolog_proc', name: 'unknown' }), 'js.wasm'), /Forbidden/)
-  assert.throws(() => assertCleanWasm(guest({ start: 'main' }), 'chronolog-shell.wasm'), /_start/)
 })
 
 test('package, derivation and read-only library match the canonical CAS DAG and verify after reopening', async t => {
@@ -76,13 +64,7 @@ test('package, derivation and read-only library match the canonical CAS DAG and 
   assert.deepEqual(read(pkg.wasm.entry), valid)
   assert.equal(drv.format, 'chronolog-drv/v1')
   assert.equal(drv.outputSha256, sha256(valid))
-  const { drvHash, outputSha256, ...recipe } = drv
-  assert.equal(drvHash, sha256(JSON.stringify(recipe)))
-  const other = JSON.parse(String((await wasiPackageFiles(guest(), recipe))['drv.json']))
-  assert.equal(other.drvHash, drvHash)
-  assert.notEqual(other.outputSha256, outputSha256)
   const files = ['bin/tool.wasm', 'drv.json', 'lib/nested/data', 'pkg.json']
-  assert.equal(read('SHA256SUMS').toString(), files.map(file => `${sha256(read(file))}  ${file}\n`).join(''))
   const verified = cli('--verify', out)
   assert.equal(verified.status, 0, verified.stderr)
   for (const file of [...files, 'SHA256SUMS']) {
@@ -92,4 +74,22 @@ test('package, derivation and read-only library match the canonical CAS DAG and 
     assert.equal(cli('--verify', out).status, 1, 'accepted changed ' + file)
     writeFileSync(join(out, file), original)
   }
+})
+
+test('a release needs two identical builds of commands that import only what the OS binds', t => {
+  const dir = tempDir(t, 'wasi-repro-')
+  const [a, b, out] = ['a', 'b', 'verified'].map(name => join(dir, name))
+  for (const side of [a, b]) {
+    mkdirSync(side)
+    for (const name of expectedFiles) writeFileSync(join(side, name), valid)
+  }
+  const ungranted = guest({ host: 'env', name: 'run' })
+  assert.throws(() => assertCleanWasm(ungranted, 'jq.wasm'), /Forbidden host import/)
+  writeFileSync(join(b, 'jq.wasm'), guest())
+  assert.throws(() => verifyWasiBuilds(a, b, out), /Non-reproducible output jq\.wasm/)
+  for (const side of [a, b]) writeFileSync(join(side, 'jq.wasm'), guest({ host: 'wasi_ext', name: 'mmap' }))
+  assert.throws(() => verifyWasiBuilds(a, b, out), /Unexpected command ABI in jq\.wasm/)
+  assert.equal(existsSync(out), false, 'a refused set publishes nothing')
+  for (const side of [a, b]) writeFileSync(join(side, 'jq.wasm'), valid)
+  verifyWasiBuilds(a, b, out)
 })

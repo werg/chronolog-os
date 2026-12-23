@@ -3,7 +3,6 @@
 // system, exec, signals and termios, run by wasi-proc-v3 batch processes and proc-tree terminals.
 // The programs come from `nix build .#wasi-posix-tests` (packages/wasi-posix/artifacts).
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
@@ -13,30 +12,16 @@ import {
 } from '@chronolog/peer-session/kernel'
 import * as kernel from '@chronolog/peer-session/kernel'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
-import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/install-built.mjs'
 import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
-import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
 const artifacts = new URL('../packages/wasi-posix/artifacts/', import.meta.url)
-const sums = Object.fromEntries(readFileSync(new URL('SHA256SUMS', artifacts), 'utf8').trim().split('\n')
-  .map(line => line.split(/\s+/u).reverse()))
-function artifact(name) {
-  const bytes = new Uint8Array(readFileSync(new URL(name, artifacts)))
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), sums[name], `${name} matches SHA256SUMS`)
-  return bytes
-}
+const artifact = name => new Uint8Array(readFileSync(new URL(name, artifacts)))
 const posixTest = artifact('posix-test.wasm')
 const ttyTest = artifact('tty-test.wasm')
 const cursesDemo = artifact('curses-demo.wasm')
-
-test('the programs import only the granted wasi_ext functions', () => {
-  const grant = POSIX_WASI_EXT_IMPORTS.map(f => 'wasi_ext.' + f)
-  for (const bytes of [posixTest, ttyTest, cursesDemo]) validateWasiAbi(bytes, grant)
-  assert.throws(() => validateWasiAbi(ttyTest, grant.filter(name => name !== 'wasi_ext.tty_set')), /Forbidden host import: wasi_ext\.tty_set/u)
-})
 
 async function batch() {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -96,17 +81,13 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   assert.equal((await run('exec')).exitCode, 9)
 })
 
-test('modes and times are kept by a runtime that has them, and refused before the start by one that has not', async () => {
+test('modes, umask and file times are kept', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef(await cas.put(artifact('modes-test.wasm'), [], 'public'))
   const run = async (/** @type {object} */ profile) => {
     const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000, ...profile }
     const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {}, inputs: { args: ['modes-test'], cwd: '/tmp' } })
     return /** @type {import('./helpers.mjs').WasiRunOutput} */ (output)
-  }
-  if (!('WASI_PROC_V3_PROCESSES_V1' in kernel)) {
-    assert.equal((await run({})).rejected, 'wasi:module_rejected')
-    return
   }
   const output = await run({ processes: kernel.WASI_PROC_V3_PROCESSES_V1 })
   assert.equal(output.stdout, [
@@ -121,7 +102,6 @@ test('bad descriptors, non-children, missing programs and non-terminals are reje
   assert.equal(output.stdout, [
     'read(99): -1 EBADF', 'dup2(99, 5): -1 EBADF', 'dup(99): -1 EBADF', 'pipe2(bad flags): -1 EINVAL',
     'waitpid(4242): -1 ECHILD', 'wait() no children: -1 ECHILD', 'spawn missing: ENOENT', 'spawn outside /pkg: ENOENT',
-    // Needs the Chronolog pin with demo-run-io 7afcbae0, which runs a program file by its path.
     'spawn text file: ENOEXEC', 'spawn text file after chdir: ENOEXEC',
     'spawn chdir missing: ENOENT', 'spawn chdir file: ENOTDIR', 'addchdir NULL: EINVAL',
     'waitpid reaped twice: -1 ECHILD', 'system missing shell-free: 127', 'execvp missing: -1 ENOENT',

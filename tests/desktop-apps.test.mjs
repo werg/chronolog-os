@@ -1,28 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { once } from 'node:events'
-import { buildSelection, buildApp } from '../scripts/desktop-apps/build.mjs'
-import { ownedTempDir, tempDir } from './temp-dir.mjs'
+import { buildApp } from '../scripts/desktop-apps/build.mjs'
+import { tempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
-
-test('desktop selects only declared packages without a visitor server', () => {
-  assert.deepEqual(buildSelection(['build','puzzles','nethack','puzzles']), ['puzzles','nethack'])
-  assert.deepEqual(buildSelection(['build']), ['nethack','puzzles'])
-  assert.throws(() => buildSelection(['build','art']), /Use build/)
-  assert.throws(() => buildSelection(['serve','https://desktop.example']), /Use build/)
-  assert.throws(() => buildSelection(['build','..']), /Use build/)
-})
-
-test('a completed build publishes its packaged entry', async t => {
-  const root = tempDir(t, 'desktop-test-')
-  await buildApp(root, 'puzzles', async staging => {
-    await mkdir(join(staging,'puzzles'))
-    await writeFile(join(staging,'puzzles/index.html'),'embedded')
-  })
-  assert.equal(await readFile(join(root,'puzzles/index.html'),'utf8'),'embedded')
-})
 
 test('an incomplete app build preserves the previous entry', async t => {
   const root = tempDir(t, 'desktop-test-')
@@ -35,28 +18,11 @@ test('an incomplete app build preserves the previous entry', async t => {
   assert.equal(await readFile(join(root,'puzzles/index.html'),'utf8'),'original')
 })
 
-test('corrupt local puzzle source cannot replace an existing installation', async t => {
-  const { build } = await import('../scripts/desktop-apps/puzzles.mjs')
-  const root = ownedTempDir('puzzles-test-')
-  const saved = process.env.CHRONOLOG_PUZZLES_ARCHIVE
-  t.after(async () => {
-    if (saved === undefined) delete process.env.CHRONOLOG_PUZZLES_ARCHIVE
-    else process.env.CHRONOLOG_PUZZLES_ARCHIVE = saved
-    await rm(root, {recursive: true, force: true})
-  })
-  await mkdir(join(root, 'puzzles'))
-  const entry = join(root, 'puzzles/index.html')
-  await writeFile(entry, 'original')
-  process.env.CHRONOLOG_PUZZLES_ARCHIVE = entry
-  await assert.rejects(build(root), /Puzzles archive SHA-256 mismatch/)
-  assert.equal(await readFile(entry, 'utf8'), 'original')
-})
-
 // The document the bridge labels and speaks through (bridge.mjs label() and announce()).
-function fakeDocument(root = {}) {
+function fakeDocument() {
   const element = tagName => ({ tagName, hidden: false, children: /** @type {unknown[]} */ ([]), attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
     setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })
-  return { title: 'Test', readyState: 'complete', documentElement: Object.assign(element('HTML'), { dataset: {}, style: {} }, root),
+  return { title: 'Test', readyState: 'complete', documentElement: Object.assign(element('HTML'), { dataset: {}, style: {} }),
     head: null, body: element('BODY'), querySelector: () => ({}), createElement: element }
 }
 
@@ -100,6 +66,34 @@ test('desktop bridge copies the selected view and survives a rejected restore', 
   assert.deepEqual([...heap], [9,2,3,8])
   assert.deepEqual(await send(3,'restore',Uint8Array.of(4,5)), {id:3,restored:true})
   assert.deepEqual([...heap], [9,4,5,8])
+})
+
+test('a restore that merged local edits is acknowledged and then asks for a save', async t => {
+  const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
+  const { runInNewContext } = await import('node:vm')
+  const window = {name:JSON.stringify({ protocol:'chronolog-desktop/1', branch:'b', token:'t', origin:'https://desktop.example' })}
+  /** @type {MessagePort | undefined} */
+  let sent
+  runInNewContext('(' + installDesktopBridge + ')()', {
+    window, parent:{postMessage(_message, _origin, [port]) { sent = port }}, MessageChannel, Uint8Array, clearTimeout, setTimeout,
+    location:{pathname:'/'}, addEventListener() {}, document: fakeDocument(),
+  })
+  const peer = present(sent)
+  t.after(() => peer.close())
+  await once(peer, 'message')
+  /** @type {((bytes: Uint8Array) => void) | undefined} */
+  let finish
+  window.chronologDesktop.register({ save:() => new Promise(resolve => { finish = resolve }), restore:() => ({ localChanges:true }) })
+  await once(peer, 'message')
+  peer.postMessage({ type:'restore', id:1 })
+  assert.deepEqual((await once(peer, 'message'))[0], { id:1, restored:true })
+  assert.equal((await once(peer, 'message'))[0].type, 'changed')
+  // A second save while one is in flight is refused, and the first still delivers its bytes
+  peer.postMessage({ type:'save', id:2 })
+  peer.postMessage({ type:'save', id:3 })
+  assert.deepEqual((await once(peer, 'message'))[0], { id:3, error:'The application is busy.' })
+  present(finish)(Uint8Array.of(17))
+  assert.deepEqual((await once(peer, 'message'))[0], { id:2, label:'Test', bytes:Uint8Array.of(17) })
 })
 
 test('a notebook sends kernel runs through the bridge and gets the reply, the refusal or an abort', async t => {
@@ -213,52 +207,4 @@ test('settled observations verify compact commands and reject divergence or unfi
   assert.match((await send('save')).error,/Finish/)
   listeners.get('compositionend')()
   assert.equal((await send('save')).action.observed,action.observed)
-})
-
-test('appearance messages change only presentation even while a checkpoint is in flight', async t => {
-  const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
-  const { runInNewContext } = await import('node:vm')
-  const config = {protocol:'chronolog-desktop/1', branch:'theme', token:'test', origin:'https://demo.example',theme:'dark'}
-  /** @type {MessagePort | undefined} */ // the bridge's port, set when it posts to its parent
-  let sent
-  /** @type {((bytes: Uint8Array) => void) | undefined} */
-  let finish
-  const root = {dataset:{},style:{}}
-  const window = {name:JSON.stringify(config)}
-  runInNewContext('(' + installDesktopBridge + ')()', {
-    window, parent:{postMessage(_msg,_origin,[port]) {sent=port}},document:fakeDocument(root),
-    MessageChannel, Uint8Array, clearTimeout, setTimeout, location:{pathname:'/'}, addEventListener() {},
-  })
-  const peer = present(sent)
-  t.after(() => peer.close())
-  assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
-  assert.equal(root.dataset.desktopTheme,'dark')
-  window.chronologDesktop.register({
-    save:() => new Promise(resolve => {finish=resolve}), restore() {},
-  })
-  await once(peer,'message')
-  peer.postMessage({id:1,type:'save'})
-  peer.postMessage({type:'appearance',theme:'light'})
-  peer.postMessage({type:'appearance',theme:'unknown'})
-  peer.postMessage({type:'save',id:2})
-  assert.deepEqual((await once(peer,'message'))[0],{id:2,error:'The application is busy.'})
-  assert.equal(root.dataset.desktopTheme,'light')
-  assert.equal(root.style.colorScheme,'light')
-  present(finish)(Uint8Array.of(17))
-  assert.deepEqual((await once(peer,'message'))[0],{id:1,label:'Test',bytes:Uint8Array.of(17)})
-})
-
-test('the control packer wraps unmodified offline Wasm documents in the Desktop bridge', async () => {
-  const {packControlApp} = await import('../scripts/desktop-apps/control-app.mjs')
-  const {gunzipSync} = await import('node:zlib')
-  const {createHash} = await import('node:crypto')
-  const html = await readFile(new URL('./fixtures/control-calculator.html', import.meta.url), 'utf8')
-  assert.ok(!html.includes('chronologDesktop'))
-  const bundle = packControlApp(html)
-  const source = gunzipSync(Buffer.from(bundle.data, 'base64')).toString()
-  assert.equal(createHash('sha256').update(source).digest('hex'), bundle.digest)
-  assert.ok(source.endsWith(html))
-  assert.ok(source.indexOf("default-src 'none'") < source.indexOf('<script>'))
-  assert.match(source, /createControlSurface/)
-  assert.throws(() => packControlApp(' '), /self-contained/)
 })

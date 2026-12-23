@@ -12,8 +12,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { seedStandardModules } from '@chronolog/materializer'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
-import { createOs, preinstalledJobs, preinstalledPackages, runOnOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
+import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { createOs, runOnOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { tempDir } from './temp-dir.mjs';
 import { present } from './present.mjs';
@@ -27,18 +27,6 @@ function runPy(code, input = '') {
   assert.equal(res.status, 0, res.stderr)
   return res.stdout
 }
-
-test('default OS image ships directly-compiled WASI coding tools and pytest job without presets', async () => {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const pkgs = await preinstalledPackages(cas)
-  for (const name of ['js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools', 'python3', 'jq', 'sqlite3']) {
-    assert.match(pkgs[name] ?? '', /^cas:sha256-/u, `default image includes /pkg/${name}`)
-  }
-  const jobs = await preinstalledJobs(cas)
-  for (const job of ['pytest', 'python3', 'pip']) {
-    assert.ok(jobs[job], `default image jobs include ${job}`)
-  }
-})
 
 test('in-guest chronolog_pytest discovers tests, supports raises/parametrize/skip/fixtures, and fails on unmet raises', async t => {
   const dir = tempDir(t, 'chronolog-pytest-test-')

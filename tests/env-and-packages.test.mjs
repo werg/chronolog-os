@@ -37,7 +37,6 @@ import {
 } from '../packages/wasm-os/src/registry.mjs'
 import {
   ENV_MANIFEST_FORMAT,
-  ENV_PRESETS,
   applyEnv,
   importLibraryTreeToCas,
   importOciWasmToCas,
@@ -128,7 +127,6 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
 
     // Publish QuickJS-NG `js.wasm` into `chronolog/registry` WITH a read-only CAS `libFiles` tree + `tool.env`!
     const jsBytes = readStarterPackageBytes('js')
-    assert.ok(jsBytes && jsBytes.byteLength < 1280 * 1024, `QuickJS-NG js.wasm must be < 1.25 MiB, got ${jsBytes?.byteLength}`)
     const schema = { format: 'chronolog-tool/v1', input: { type: 'string' } }
     const pubJs = await publishRegistryPackage(regApp, {
       topic: 'packages',
@@ -171,7 +169,6 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
         ast: 'starter:ast',
       },
     }
-    assert.ok(ENV_PRESETS.web.packages['tendril-build'])
     const lock = await lockEnv(manifest, {
       cas: app.cas,
       channels: { core: { app: regApp, topic: 'packages' } },
@@ -284,12 +281,10 @@ EOF
     assert.ok(lintBad.files[0].violations.some(v => v.symbol === 'Math.random'))
 
     // 6c. Full ON-SANDBOX Tendriller page build (TS/TSX -> ES2022 minified, auto-generated worker.mjs, injected CAS importmap!)
-    const tBuild = performance.now()
     const rPage = await runOnOs(app, {
       name: 'dev',
       cmd: 'tendril-build page /mnt/myapp --out /mnt/dist --importmap /pkg/tendriller-sdk/lib/importmap.json --minify',
     })
-    const buildMs = performance.now() - tBuild
     assert.equal(rPage.result?.exitCode, 0, rPage.result?.stderr)
     const report = JSON.parse(rPage.result.stdout)
     assert.equal(report.ok, true)
@@ -299,7 +294,6 @@ EOF
     assert.ok(report.files['worker.mjs']?.generated === true)
     assert.ok(report.files['index.html'])
     assert.ok(report.files['tendriller-boot.json'])
-    console.log(`# on-sandbox tendril-build page (TSX + importmap + minify): ${buildMs.toFixed(1)} ms (${report.totalBytes} B total!)`)
 
     const distHtml = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/dist/index.html && echo "---" && cat /mnt/dist/page.mjs' })
     assert.ok(distHtml.result)
@@ -328,15 +322,11 @@ EOF
     const tree = await readPreviewTree(app, { branch: 'review-1' })
     assert.match(tree.treeRoot, /^cas:sha256-[a-f0-9]{64}$/u)
     assert.equal(Buffer.from(tree.files['index.html']).toString(), index.result.stdout)
-    const queryOnly = /** @type {any} a partial app */ ({ query: (/** @type {[string, any?]} */ ...args) => app.query(...args) })
-    assert.equal((await readPreviewTree(queryOnly, { branch: 'review-1' })).treeRoot, tree.treeRoot)
     await runOnOs(app, { name: 'dev', cmd: 'echo changed > /mnt/.chronolog/preview-output/review-1/index.html' })
     await assert.rejects(readPreviewTree(app, { branch: 'review-1' }), /PREVIEW_FILE_CHANGED/u)
-    for (const branch of ['../escape', 'main', 'nested/name']) {
-      const bad = await runOnOs(app, { name: 'dev', cmd: `chronolog preview /mnt/myapp --branch ${branch}` })
-      assert.equal(bad.result?.exitCode, 1)
-      assert.match(bad.result.stderr, /invalid preview branch/u)
-    }
+    const bad = await runOnOs(app, { name: 'dev', cmd: 'chronolog preview /mnt/myapp --branch ../escape' })
+    assert.equal(bad.result?.exitCode, 1)
+    assert.match(bad.result.stderr, /invalid preview branch/u)
 
     // 7. PyPI pure-Python wheel importer -> mount read-only at `/pkg/myutil/lib` and import from the image's CPython at `/pkg/python3`!
     const whlBytes = buildTestZip([

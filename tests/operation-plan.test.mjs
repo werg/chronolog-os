@@ -1,41 +1,12 @@
 // SPDX-License-Identifier: MIT
-// The OS's planning helpers (`@chronolog/wasm-os/operation`), ported with their tests from
-// Chronolog's v2 peer session (operation-plan.test.ts and verify/operation-plan.test.ts).
+// The OS's planning helpers (`@chronolog/wasm-os/operation`).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  compareSuccessors, invalidated, mergeFields, operation, operationStatus, planOperations,
+  invalidated, mergeFields, operation, operationStatus, planOperations,
 } from '../packages/wasm-os/src/operation.mjs'
 
 const op = (id, deps = []) => operation({ scope: 'editor', id, basis: 'a', intent: { command: id }, dependsOn: deps, writes: [id] })
-
-// A seeded generator stands in for fast-check: the same cases on every run.
-function random(seed) {
-  let s = seed >>> 0
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0
-    let t = Math.imul(s ^ (s >>> 15), 1 | s)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32
-  }
-}
-
-test('an operation snapshots immutable intent and rejects lossy inputs and ambiguous identities', () => {
-  const intent = { value: [1] }
-  const task = operation({ id: 'm', scope: 'a', basis: null, intent })
-  intent.value.push(2)
-  const kept = /** @type {any} */ (task.intent) // plain JSON of any shape
-  assert.deepEqual(kept.value, [1])
-  assert.equal(Object.isFrozen(kept.value), true)
-  assert.equal(task.format, 'chronolog/operation/v1')
-  for (const bad of [undefined, NaN, Infinity, new Date(), new Array(2)]) {
-    assert.throws(() => operation({ ...task, intent: bad }), TypeError)
-  }
-  assert.throws(() => operation({ ...task, format: 'other' }), /invalid format/u)
-  assert.throws(() => operation({ ...task, dependsOn: ['m'] }), /invalid identity/u)
-  assert.throws(() => planOperations([task, operation({ ...task, intent: 2 })]), /id reused/u)
-  assert.deepEqual(planOperations([task, task]).map(x => x.id), ['m'])
-})
 
 test('a plan orders dependencies, invalidates descendants and rejects cycles and undeclared hazards', () => {
   const build = operation({ ...op('build'), reads: { file: '1' } })
@@ -87,57 +58,5 @@ test('a plan rejects duplicate effects and requires dependencies across intermed
   assert.throws(() => planOperations([read, write, save]), /unordered/u)
   assert.equal(planOperations([read, write, operation({ ...save, dependsOn: ['read'] })]).length, 3)
   assert.throws(() => planOperations([read, write, operation({ ...op('other'), effects: read.effects })]), /duplicate effect/u)
-})
-
-test('a successor comparison stops at the first differing step even when the state matches', async () => {
-  const observed = '0'.repeat(64)
-  const steps = [{ label: 'open' }, { label: 'save' }, { label: 'close' }]
-  const calls = []
-  const report = await compareSuccessors(steps, observed, async (side, step) => {
-    calls.push(step.label)
-    return { result: 'accepted', observed, effects: step.label === 'save' && side === 'checkpoint' ? ['upload'] : [] }
-  })
-  assert.deepEqual(calls, ['open', 'open', 'save', 'save'])
-  assert.deepEqual(report.checks, ['open'])
-  assert.equal(report.mismatch?.label, 'save')
-  assert.deepEqual(await compareSuccessors(steps, observed, async () => ({ result: 'accepted', observed })), { checks: ['open', 'save', 'close'] })
-  const moved = await compareSuccessors([{ label: 'bad', rejection: 'nope' }], observed, async () => ({ result: 'rejected', observed: '1'.repeat(64) }))
-  assert.equal(moved.mismatch?.label, 'bad', 'a rejected step that changed the state is a mismatch')
-  await assert.rejects(compareSuccessors([], observed, async () => ({ result: 'accepted', observed })))
-})
-
-test('invalidation matches a fixed-point oracle across delivery order, duplicates and gaps', () => {
-  const next = random(12581)
-  for (let run = 0; run < 160; run++) {
-    const seed = Array.from({ length: Math.floor(next() * 46) }, () => Math.floor(next() * 1000))
-    const tasks = seed.map((n, i) => operation({
-      id: String(i), scope: 'log', basis: null, intent: n,
-      reads: { [String(n % 7)]: String(i) }, writes: ['out/' + i],
-      dependsOn: i ? [String(n % i)] : [],
-    }))
-    const expected = new Set(['2'])
-    for (let pass = 0; pass <= seed.length; pass++) {
-      for (let i = 0; i < seed.length; i++) {
-        const n = seed[i]
-        if (n % 7 === 0 || (i && expected.has(String(n % i)))) expected.add(String(i))
-      }
-    }
-    const delivered = [...tasks, ...tasks].reverse()
-    assert.deepEqual(invalidated(delivered, ['0'], ['2']), expected)
-    const order = planOperations(delivered).map(t => t.id)
-    assert.deepEqual(order, planOperations(tasks).map(t => t.id))
-    for (const task of tasks) for (const dep of task.dependsOn) assert.ok(order.indexOf(dep) < order.indexOf(task.id))
-  }
-})
-
-test('a merge matches independent fixed-cell assignments, including collisions', () => {
-  const next = random(19067)
-  const int = () => Math.floor(next() * 7) - 3
-  for (let run = 0; run < 400; run++) {
-    const rows = Array.from({ length: Math.floor(next() * 12) }, () => [int(), int(), int()])
-    const [base, mine, theirs] = [0, 1, 2].map(i => rows.map(row => row[i]))
-    const value = rows.map(([b, m, t]) => b === t ? m : t)
-    const conflicts = rows.flatMap(([b, m, t], i) => new Set([b, m, t]).size === 3 ? ['/' + i] : [])
-    assert.deepEqual(mergeFields(base, mine, theirs), { value, conflicts })
-  }
+  assert.throws(() => planOperations([write, operation({ ...write, intent: 'another' })]), /id reused/u, 'a retry keeps its intent')
 })

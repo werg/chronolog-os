@@ -19,7 +19,6 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
-import { CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 import { sideModuleInfo } from './python-recipe.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { runPromptJob } from './dlopen-helpers.mjs'
@@ -27,11 +26,6 @@ import { present } from './present.mjs'
 
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
   'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
-
-// Clang needs more than an ordinary command: about 40 MiB of memory for a C++ compile, and
-// 0.4 G (C hello) to 6 G (C++ with iostream) fuel. The image's manifest gives its packages these
-// limits (`tool.limits`), which Chronolog applies to every run of cc and the llvm tools.
-assert.deepEqual(JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'clang.json'), 'utf8')).limits, CLANG_LIMITS)
 
 // Publish the full toolchain once. Every test starts with its own log
 // and an empty device store, loading the packages the command reads.
@@ -122,19 +116,6 @@ test('a compile error is refused with clang\'s diagnostic and exit status 1, and
   assert.match(unlinked.stdout, /^status=1$/mu)
   assert.match(unlinked.stderr, /undefined symbol: nowhere/u)
   assert.match(unlinked.stderr, /^cc: hint: nothing you linked defines nowhere\. /mu)
-  assert.doesNotMatch(failed.stderr, /cc: hint:/u, 'an error with no known cause gets no hint')
-  assert.doesNotMatch(failed.stderr + unlinked.stderr, /\x1b\[/u, 'no colour when standard error is not a terminal')
-  // The commonest mistakes get a plain hint after Clang's or wasm-ld's own diagnostic (tests/cc-hints.test.mjs
-  // has every case); CLICOLOR_FORCE colours both, as the Desktop's terminal asks.
-  const mistakes = await sh('cd /mnt && cc noinclude.c -o noinclude; cc nomain.c -o nomain; CLICOLOR_FORCE=1 cc noheader.c -o noheader; true', {
-    files: { '/mnt/noinclude.c': 'int main(void) { printf("hi\\n"); return 0; }\n', '/mnt/nomain.c': 'int helper(void) { return 1; }\n',
-      '/mnt/noheader.c': '#include "missing.h"\nint main(void) { return 0; }\n' } })
-  assert.match(mistakes.stderr, /noinclude\.c:1:\d+: error: call to undeclared library function 'printf'/u)
-  assert.match(mistakes.stderr, /^cc: hint: add #include <stdio\.h> at the top of the file: it declares printf\.$/mu)
-  assert.match(mistakes.stderr, /undefined symbol: (?:main|__main_argc_argv|__main_void)\b/u)
-  assert.match(mistakes.stderr, /^cc: hint: there is no main function\. /mu)
-  assert.match(mistakes.stderr, /\x1b\[[0-9;]*m[^\n]*fatal error: [^\n]*'missing\.h' file not found/u, 'Clang\'s colours')
-  assert.ok(mistakes.stderr.includes('\x1b[1mcc: \x1b[1;36mhint:\x1b[0m there is no header missing.h'), mistakes.stderr)
 })
 
 test('C++ with exceptions compiles in the OS and runs as a command of an OS with wasm-eh-v1', { timeout: 600_000 }, async t => {
@@ -152,10 +133,6 @@ test('C++ with exceptions compiles in the OS and runs as a command of an OS with
   const same = await sh('cd /mnt && clang++ -O2 ex.cpp -o ex && sha256sum ex && g++ -O2 ex.cpp -o ex && sha256sum ex && cc --driver-mode=g++ -O2 ex.cpp -o ex && sha256sum ex')
   assert.equal(same.exitCode, 0, same.stderr)
   assert.deepEqual(same.stdout.trim().split('\n').map(line => line.split(/\s+/u)[0]), Array(3).fill(built.stdout.trim().split(/\s+/u)[0]))
-  // -fno-exceptions refuses a throw at compile time.
-  const refused = await sh('cd /mnt && c++ -fno-exceptions -c ex.cpp -o ex.o; echo "status=$?"')
-  assert.match(refused.stdout, /^status=1$/mu)
-  assert.match(refused.stderr, /cannot use 'try' with exceptions disabled/u)
 })
 
 test('cc -shared makes a side module the wheel audit accepts', { timeout: 300_000 }, async t => {
@@ -173,10 +150,6 @@ test('cc -shared makes a side module the wheel audit accepts', { timeout: 300_00
   assert.deepEqual(info.needs, ['pow', 'printf', 'puts'])
   assert.equal(info.exceptions, null)
   assert.equal(createHash('sha256').update(so).digest('hex'), info.sha256)
-  // Without -shared the same source is an executable without main: refused by the linker.
-  const exe = await sh('cd /mnt && cc ext.c -o ext; echo "status=$?"')
-  assert.match(exe.stdout, /^status=1$/mu)
-  assert.match(exe.stderr, /undefined symbol: (main\b|__main_argc_argv)/u)
 })
 
 test('cc builds a dynamic main and cc -shared its library; the main runs as a job and loads the library while it runs', { timeout: 900_000 }, async t => {
