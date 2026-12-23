@@ -248,10 +248,34 @@ let
   rustFeatures = {
     ripgrep = { default = true; features = [ ]; };   # pcre2: -P says it is not available
     fd = { default = false; features = [ "completions" ]; };   # use-jemalloc
-    # git (libgit2) and paging (starts a process)
-    bat = { default = false; features = [ "bugreport" "build-assets" "clap" "etcetera" "regex-onig" "wild" ]; };
     eza = { default = false; features = [ ]; };   # git (libgit2)
   };
+  # fd's unix/windows switches have no third case: the kinds of file WASI's directories name are
+  # file, directory, symlink and character device, and --one-file-system stays unavailable. It prints
+  # from a second thread while the first one walks; here it walks, then prints.
+  rustSource.fd = ''
+    cat >> src/filesystem.rs <<'RUST'
+
+    #[cfg(target_os = "wasi")]
+    mod wasi {
+        use std::fs::FileType;
+        pub fn is_char_device(ft: FileType) -> bool { !(ft.is_file() || ft.is_dir() || ft.is_symlink()) }
+        pub fn is_block_device(_: FileType) -> bool { false }
+        pub fn is_socket(_: FileType) -> bool { false }
+        pub fn is_pipe(_: FileType) -> bool { false }
+    }
+    #[cfg(target_os = "wasi")]
+    pub use self::wasi::*;
+    RUST
+    substituteInPlace src/main.rs --replace-fail "opts.one_file_system" "false"
+    substituteInPlace src/walk.rs --replace-fail "SendError, Sender, bounded}" "SendError, Sender, unbounded}" \
+      --replace-fail "bounded(2 * config.threads)" "unbounded()" \
+      --replace-fail "let receiver = scope.spawn(|| self.receive(rx));" "" \
+      --replace-fail "receiver.join().unwrap()" "self.receive(rx)" \
+      --replace-fail "scope.spawn(|| exec::job(" "(exec::job(" \
+      --replace-fail "handle.join().unwrap()" "handle" \
+      --replace-fail "thread::scope(|scope|" "thread::scope(|_|"
+  '';
   rustWasiDrv = attr:
     let
       d = lib.getAttrFromPath (lib.splitString "." attr) native;
@@ -277,6 +301,7 @@ let
       patches = d.patches or [];
       postPatch = ''
         bash ${./rust/crates.sh} "$cargoDepsCopy"
+        ${rustSource.${attr} or ""}
       '';
       nativeBuildInputs = [ rustWasi native.rustPlatform.cargoSetupHook ];
       dontConfigure = true;
