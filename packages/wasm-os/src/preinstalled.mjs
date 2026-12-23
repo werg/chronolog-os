@@ -35,7 +35,7 @@ export const PREINSTALLED_FORMAT = 'chronolog-autoport-preinstalled/v1'
 // inputs. A program that can start others (it imports posix_spawn: awk's system(), sed's `e`, less's
 // shell escape) gets no fuel budget, because its children run within its budget: they keep their own.
 export const COMMAND_MEMORY_BYTES = 64 * 1024 * 1024
-export const LEAF_COMMAND_FUEL = 4_000_000_000
+export const LEAF_COMMAND_FUEL = 100_000_000_000
 const SPAWN_IMPORTS = new Set(['wasi_ext.posix_spawn', 'chronolog_proc.spawn'])
 
 /** The limits the image gives a command whose program is `bytes` (see COMMAND_MEMORY_BYTES). */

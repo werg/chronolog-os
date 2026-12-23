@@ -31,11 +31,11 @@ export const CLANG_IMAGE_FORMAT = 'chronolog-os-clang-image/v1'
 export const CC_COMMANDS = Object.freeze(['cc', 'gcc', 'clang', 'c++', 'g++', 'clang++', 'ld'])
 export const LLVM_COMMANDS = Object.freeze(['llvm', 'wasm-ld', 'ar', 'ranlib', 'nm', 'objdump', 'objcopy', 'strip', 'size', 'readelf'])
 // What a compile may use, far above an ordinary command's 64 MiB: a C++ compile with iostream
-// takes about 6 G fuel, an -O2 compile of a 2,000-line C file 5 G, and Clang grows its memory to
+// takes about 6 G fuel, an -O2 compile of a 2,000-line C file 5 G, an amalgamated C library tens of G, and Clang grows its memory to
 // about 40 MiB on those (more on larger sources). The index (clang.json) records them as `limits`,
 // and both packages carry them (`tool.limits`), so every run of cc, of the llvm tools it starts and
 // of cc started by make or pip gets them, within the OS descriptor's caps.
-export const CLANG_LIMITS = Object.freeze({ maxFuel: 20_000_000_000, maxMemoryBytes: 256 * 1024 * 1024 })
+export const CLANG_LIMITS = Object.freeze({ maxFuel: 200_000_000_000, maxMemoryBytes: 256 * 1024 * 1024 })
 
 // The packed toolchain (artifacts/clang/) is not committed: it is over 150 MB. It ships as one
 // reproducible archive (a tar.zst of artifacts/clang/), fetched and checked by

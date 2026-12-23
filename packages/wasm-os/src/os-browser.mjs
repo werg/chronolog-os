@@ -16,6 +16,7 @@ import {
   putWasiProcV3Descriptor,
   seedStandardModules,
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
+  WASI_PROC_V3_PROCESSES_V1,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
@@ -273,6 +274,8 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
     packages: { ...packages, sh: shell },
     ...(image !== null ? { image } : {}),
     ...(exceptions !== undefined ? { exceptions: WASI_PROC_V3_EXCEPTIONS_V1 } : {}), // the one it may be
+    // fork, waiting children, file modes and times: what `configure` and `make` need
+    processes: WASI_PROC_V3_PROCESSES_V1,
     queriesLog: true,
     maxMemoryBytes,
     maxFuel,
@@ -845,6 +848,8 @@ export async function runOnOs(app, options = /** @type {RunOnOsOptions} */ ({}))
  * @property {'auto' | 'always' | 'never'} [ephemeral]
  * @property {boolean | 'deferred'} [attest]
  * @property {boolean} [wait]
+ * @property {AbortSignal} [signal] stops a command that runs before it is recorded: in a fork, as a simulation and with
+ *   `attest: true`. Such a run leaves the page's thread for a worker, when the session has a run lane.
  */
 /** @param {OsApp} app @param {RunOnOsOptions} options @returns {Promise<OsRun>} */
 async function runCommand(app, {
@@ -875,6 +880,7 @@ async function runCommand(app, {
   // settlement window (offline, 'deferred' does the same).
   attest = 'deferred',
   wait = true,
+  signal,
 } = /** @type {RunOnOsOptions} */ ({})) {
   const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
   if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
@@ -898,8 +904,9 @@ async function runCommand(app, {
   // The run is the write's one signed part: the OS applies the drive and every topic the run
   // staged writes to right after it (derived applies), so its signed write set is exact.
   const updates = [{ topic, command: 'run', input: runInput }]
+  const stoppable = signal === undefined ? {} : { signal }
   if (typeof app.sync !== 'function') {
-    const preview = await submitOperation(app, { operationId: id, updates })
+    const preview = await submitOperation(app, { operationId: id, updates, ...stoppable })
     if (!preview.accepted) {
       return { operationId: id, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
     }
@@ -912,7 +919,7 @@ async function runCommand(app, {
   if (simulateFirst && app.simulate) {
     const skipAccountCount = ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
     const before = skipAccountCount ? null : /** @type {{ count: number } | null} */ (await app.query(topic, { query: 'accountCount' }))
-    const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
+    const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs, ...stoppable })
       .catch(async error => { throw await notRecorded(app, error, id) })
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = /** @type {OsState | undefined} */ (sim.states?.[topic]), ran = /** @type {RunRecord | undefined} */ (sim.outcomes?.[0]?.result)
@@ -928,7 +935,7 @@ async function runCommand(app, {
     }
     // It wrote after all: submitted under the simulation's id and time, so it reuses that run
   }
-  const op = await submitOperation(app, { domain, operationId: id, authorTimeMs: submitAtMs, attest, updates })
+  const op = await submitOperation(app, { domain, operationId: id, authorTimeMs: submitAtMs, attest, updates, ...stoppable })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {

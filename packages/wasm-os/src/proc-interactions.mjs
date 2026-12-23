@@ -77,7 +77,7 @@ export function guardSave(commands, expected, reads) {
   const basedOnReads = {}
   for (const staged of commands) {
     const { command } = staged, args = staged.arguments
-    const paths = /** @type {string[]} */ (command === 'move' ? [args.from, args.to] : GUARDED_VFS_COMMANDS.has(command) ? [args.path] : []) // each checked below
+    const paths = /** @type {string[]} */ (command === 'move' ? [args.from, args.to] : command === 'utimes' ? Object.keys(/** @type {object} */ (args.times ?? {})) : GUARDED_VFS_COMMANDS.has(command) ? [args.path] : []) // each checked below
     if (!paths.length) throw processRefusal('vfs:unsupported_draft_write')
     for (let path of paths) {
       if (!isCanonicalVfsPath(path) || (['delete', 'move'].includes(command) && expected[path]?.kind === 'dir')) {
