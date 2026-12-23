@@ -786,7 +786,7 @@ export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
 
-const DEFAULT_MAX_FUEL = 40_000_000_000
+const DEFAULT_MAX_FUEL = 100_000_000_000
 
 
 
