@@ -65,7 +65,7 @@ import { putWasiToolPackage } from './registry.mjs'
  * @property {string} [exceptions] the exceptions profile the OS must be created with to run it
  * @property {string[]} [imports] what its program needs of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
  * @property {string} [catalogue] the catalogue root that holds it (nix-catalogue.mjs)
- * @property {string[]} [requiredBy] the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)
+ * @property {readonly string[]} [requiredBy] the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)
  */
 /**
  * A `chronolog.lock.json`, as `lockEnv` writes it.
