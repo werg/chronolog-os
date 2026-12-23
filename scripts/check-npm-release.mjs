@@ -1,12 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Check the candidate before any destination receives this version.
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { gunzipSync } from 'node:zlib'
+import { extract } from 'tar-stream'
+
+/** The file `name` of the gzipped tar `bytes`, as text. */
+async function member(bytes, name) {
+  const tar = extract()
+  tar.end(gunzipSync(bytes))
+  for await (const entry of tar) {
+    if (entry.header.name !== name) { entry.resume(); continue }
+    /** @type {Uint8Array[]} */
+    const parts = []
+    for await (const part of entry) parts.push(/** @type {Uint8Array} */ (part))
+    return Buffer.concat(parts).toString()
+  }
+  throw new Error('Not in the archive: ' + name)
+}
 
 export async function checkNpmRelease(archive, fetchFn = fetch) {
-  const manifest = execFileSync('tar', ['-xOzf', archive, 'package/package.json'], { encoding: 'utf8' })
+  const manifest = await member(readFileSync(archive), 'package/package.json')
   const { name, version } = JSON.parse(manifest)
   if (!/^@chronolog\/wasm-os(?:-apps|-tools)?$/u.test(name) || typeof version !== 'string' ||
       !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(version)) throw new Error('Invalid Wasm OS release identity')

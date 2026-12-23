@@ -393,7 +393,8 @@ cell and returns its outputs as MIME bundles. IPython needs about 4 billion
 fuel to start. For just the standard library use `"python3": "image:python3"`
 alone under `packages`.
 
-The optional `--precompile` needs CPython 3.13 on the build host. An OS
+The optional `--precompile` compiles the libraries' bytecode with the image's
+own CPython; it needs no Python on the build host. An OS
 gives a member's run up to 1,000 billion fuel by default, a visitor's 100
 billion, and either 1 GiB of memory. Who a run belongs to is in its
 signature, so every device applies the same limit. A number set for the OS
@@ -422,7 +423,7 @@ node --test tests/cpython.test.mjs
 ```
 
 It needs the image (the `@chronolog/wasm-os-nixpkgs` package or a checkout's
-`packages/nix-autoport`), CPython 3.13 on the host and either network access
+`packages/nix-autoport`) and either network access
 to PyPI or `CHRONOLOG_WHEEL_CACHE` set to a directory of the pinned archives.
 
 The tests run pytest in the guest, apply a lock twice, and read back a CSV

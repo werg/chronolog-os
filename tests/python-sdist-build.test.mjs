@@ -17,7 +17,7 @@
 // - the Chronolog pin with demo-flagship eb5a0549 and abe05d85 (jobs of an interpreter with
 //   exceptions, dlopen in resident processes) and the job builder ported to it.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { imagePython } from './image-python.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -108,14 +108,14 @@ test('nearest refusal: a project whose C does not compile fails with Clang\'s di
     'PyMODINIT_FUNC PyInit_broken(void) { greet(); return PyModule_Create(&m); }\n'
   // Exercise the same sdist path as mmh3. Building a directory in place would
   // require changing timestamps on the shared drive, which it refuses.
-  const archive = execFileSync('python3', ['-c', `
-import io, sys, zipfile
+  const archive = Buffer.from(await imagePython(`
+import base64, io, sys, zipfile
 out = io.BytesIO()
 with zipfile.ZipFile(out, 'w') as archive:
     for name, text in zip(('pyproject.toml', 'broken.c'), sys.argv[1:]):
         archive.writestr(zipfile.ZipInfo('broken-1.0/' + name), text)
-sys.stdout.buffer.write(out.getvalue())
-`, project, source])
+print(base64.b64encode(out.getvalue()).decode())
+`, { args: [project, source] }), 'base64')
   await g.put('/src/broken-1.0.zip', archive)
   const failed = await g.run(['pip', 'install', '--no-index', '--find-links', '/pkg/wheels', '/mnt/src/broken-1.0.zip'], 'pip-broken')
   assert.equal(failed.exitCode, 1)

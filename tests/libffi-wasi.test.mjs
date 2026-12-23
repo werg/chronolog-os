@@ -1,55 +1,59 @@
 // SPDX-License-Identifier: MIT
 // libffi for wasm32-wasip1 (packages/nix-autoport/python/libffi), the library CPython's _ctypes
-// calls C through. Its checks (libffi/ffi-test.c) run as a wasi-proc-v3 process, built from the
-// sources with the pinned wasi-sdk (WASI_SDK, or the flake's): each call through ffi_call equals
-// the direct call, and the port refuses what it cannot call.
+// calls C through. Its checks (libffi/ffi-test.c) are built from the sources and run in the OS:
+// the image's Python writes dispatch.c and the image's Clang compiles (clang.json,
+// scripts/fetch-clang-image.mjs). Each call through ffi_call equals the direct call, and the port
+// refuses what it cannot call.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } from '@chronolog/peer-session/kernel'
-import { ownedTempDir } from './temp-dir.mjs'
+import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
+import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { quickSettlement } from './helpers.mjs'
 
-const root = new URL('..', import.meta.url).pathname
-const source = join(root, 'packages/nix-autoport/python/libffi')
+assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
+  'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
 
-/** @returns {Promise<any>} the run's output, open JSON read by field */
-async function run(bytes) {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const ref = casRef(await cas.put(bytes, [], 'public'))
-  /** @type {{ output: any }} */ // open JSON, read by field
-  const { output } = await executeWasiProcV3({ cas, partition: 'public', context: {}, inputs: { args: ['ffi-test'], env: {}, cwd: '/tmp' },
-    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program: ref, packages: {},
-      maxMemoryBytes: 16 << 20, maxFuel: 2_000_000_000 } })
-  assert.equal(output.rejected, undefined, `ffi-test ran: ${output.rejected}`)
-  return output
+const SOURCES = ['ffi.h', 'ffi_wasm.h', 'ffi.c', 'gen-dispatch.py', 'ffi-test.c']
+
+/** An OS with the image's Python and Clang. */
+async function openOs(t) {
+  const store = new MemoryBytesStore()
+  const cas = new ContentAddressedStore({ store })
+  const image = (await osImageRoot(cas, { exceptions: 'wasm-eh-v1' })).ref
+  const held = await cas.reachable([image.slice('cas:sha256-'.length)])
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
+    sharedContent: { store, holdsWhole: async hash => held.has(hash) } })
+  const identity = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false } })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  await app.sync()
+  await createOs(app, { name: 'dev', image, exceptions: 'wasm-eh-v1' })
+  return async (cmd, stdin) => {
+    const run = await runOnOs(app, { name: 'dev', cmd, ...(stdin !== undefined && { stdin }) })
+    assert.ok(run.result, run.code)
+    assert.equal(run.result.exitCode, 0, run.result.stderr || run.result.stdout)
+    return run.result.stdout
+  }
 }
 
-test('built from the sources with the pinned wasi-sdk, each call through ffi_call equals the direct call', async () => {
-  const sdk = process.env.WASI_SDK ?? execFileSync('nix', ['eval', '--raw', `${root}#autoport.python.sdk.outPath`], { encoding: 'utf8' }).trim()
-  assert.ok(existsSync(join(sdk, 'bin/clang')), `wasi-sdk at ${sdk}: nix build .#autoport.python.sdk, or set WASI_SDK`)
-  const work = ownedTempDir('libffi-')
-  try {
-    // The commands of packages/nix-autoport/python/libffi.nix.
-    const src = join(work, 'src'), lib = join(work, 'lib'), include = join(work, 'include')
-    for (const dir of [src, lib, include]) mkdirSync(dir)
-    for (const file of ['ffi.h', 'ffi_wasm.h', 'ffi.c', 'gen-dispatch.py']) copyFileSync(join(source, file), join(src, file))
-    const generated = spawnSync('python3', ['-I', 'gen-dispatch.py'], { cwd: src, encoding: 'utf8', maxBuffer: 16 << 20 })
-    assert.equal(generated.status, 0, generated.stderr)
-    writeFileSync(join(src, 'dispatch.c'), generated.stdout)
-    const cc = [join(sdk, 'bin/clang'), '--target=wasm32-wasip1', '-O2', '-g0', '-Wall', '-Wextra', '-Werror']
-    const compile = args => execFileSync(cc[0], [...cc.slice(1), ...args], { cwd: src, stdio: ['ignore', 'ignore', 'inherit'] })
-    for (const name of ['ffi', 'dispatch']) compile([`-ffile-prefix-map=${src}=/src`, '-I.', '-c', `${name}.c`, '-o', `${name}.o`])
-    execFileSync(join(sdk, 'bin/llvm-ar'), ['rcsD', join(lib, 'libffi.a'), 'ffi.o', 'dispatch.o'], { cwd: src })
-    copyFileSync(join(src, 'ffi.h'), join(include, 'ffi.h'))
-    // npm adds wasm-opt to PATH. Clang otherwise runs it only when present.
-    compile(['--no-wasm-opt', `-I${include}`, join(source, 'ffi-test.c'), `-L${lib}`, '-lffi', '-o', join(work, 'ffi-test.wasm')])
-    const built = new Uint8Array(readFileSync(join(work, 'ffi-test.wasm')))
-    const output = await run(built)
-    assert.equal(output.exitCode, 0, output.stdout)
-    assert.match(output.stdout, /\n[1-9]\d* checks, 0 failed\n$/u)
-  } finally {
-    rmSync(work, { recursive: true, force: true })
+test('built from the sources with the OS\'s Python and Clang, each call through ffi_call equals the direct call', { timeout: 900_000 }, async t => {
+  const sh = await openOs(t)
+  await sh('mkdir -p /mnt/ffi')
+  for (const file of SOURCES) {
+    await sh(`cat > /mnt/ffi/${file}`, readFileSync(new URL(`../packages/nix-autoport/python/libffi/${file}`, import.meta.url), 'utf8'))
   }
+  // The commands of packages/nix-autoport/python/libffi.nix.
+  const output = await sh(['cd /mnt/ffi', 'python3 -I gen-dispatch.py > dispatch.c',
+    'cc -O2 -g0 -Wall -Wextra -Werror -I. -c ffi.c -o ffi.o', 'cc -O2 -g0 -Wall -Wextra -Werror -I. -c dispatch.c -o dispatch.o',
+    'ar rcs libffi.a ffi.o dispatch.o', 'cc -O2 -g0 -Wall -Wextra -Werror -I. ffi-test.c -L. -lffi -o ffi-test', './ffi-test'].join(' && '))
+  assert.match(output, /\n[1-9]\d* checks, 0 failed\n$/u)
 })

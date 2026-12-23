@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The installer opens only immutable files from this checked-in dependency set.
 // It never executes a Python installer, build backend or setup script.
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
@@ -81,45 +80,38 @@ async function pureSource(bytes, pin) {
   return files
 }
 
-const compile = String.raw`
-import base64, importlib.util as util, json, marshal, struct, sys
-if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 13):
-    raise RuntimeError("expected CPython 3.13")
-data = json.load(sys.stdin)
-files = {}
-for path, encoded in sorted(data["files"].items()):
-    raw = base64.b64decode(encoded)
-    code = compile(raw, "/pkg/" + data["name"] + "/lib/" + path, "exec", dont_inherit=True)
-    header = util.MAGIC_NUMBER + struct.pack("<I", 1) + util.source_hash(raw)
-    files[util.cache_from_source(path)] = base64.b64encode(header + marshal.dumps(code)).decode()
-json.dump({"compiler": sys.version.split()[0], "files": files}, sys.stdout)
-`
-
 /**
- * The bytecode of Python sources as the package `name` mounts them below /pkg/<name>/lib: one
- * hash-based, unchecked .pyc each, by path, compiled by the builder's python3.13.
- * @param {string} name
- * @param {Record<string, Uint8Array>} sources by path below lib/
+ * The bytecode of the Python sources that packages mount below /pkg/<name>/lib: one hash-based,
+ * unchecked .pyc each, by package and path, compiled by the image's CPython (`interpreter`: another).
+ * @param {Record<string, Record<string, Uint8Array>>} packages sources by path below lib/, by package name
+ * @param {import('./python-node.mjs').PythonInterpreter} [interpreter]
+ * @returns {Promise<Record<string, FileBytes>>}
  */
-export function pythonBytecode(name, sources) {
-  const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', compile], {
-    input: JSON.stringify({ name, files: Object.fromEntries(Object.entries(sources).map(([path, data]) => [path, Buffer.from(data).toString('base64')])) }),
-    maxBuffer: 64 * 1024 * 1024, timeout: 120_000,
-  })
-  if (child.status !== 0) throw new Error('PYTHON_PRECOMPILE_FAILED:' + name + ':' + (child.error?.message ?? child.stderr.toString()))
-  const made = /** @type {{ compiler: string, files: Record<string, string> }} */ (JSON.parse(child.stdout.toString()))
-  return { compiler: made.compiler, files: Object.fromEntries(Object.entries(made.files).map(([path, data]) => [path, Buffer.from(data, 'base64')])) }
+export async function pythonBytecode(packages, interpreter) {
+  const { compilePython } = await import('./python-node.mjs')
+  // __pycache__/<stem>.cpython-313.pyc beside the source, as the interpreter looks for it
+  const cached = (/** @type {string} */ path) => path.replace(/([^/]*)\.py$/u, '__pycache__/$1.cpython-313.pyc')
+  const wanted = Object.entries(packages).flatMap(([name, sources]) =>
+    Object.entries(sources).map(([path, source]) => ({ name, path, source, mounted: '/pkg/' + name + '/lib/' + path })))
+  const made = await compilePython(Object.fromEntries(wanted.map(item => [item.mounted, item.source])), interpreter)
+  /** @type {Record<string, FileBytes>} */
+  const files = Object.fromEntries(Object.keys(packages).map(name => [name, {}]))
+  for (const { name, path, mounted } of wanted) files[name][cached(path)] = made[mounted]
+  return files
 }
 
+/** The files of a library that get bytecode: its Python sources outside tests. */
+export const compiledSources = (/** @type {FileBytes} */ files) => Object.fromEntries(Object.entries(files)
+  .filter(([path]) => path.endsWith('.py') && !path.split('/').includes('tests') && !path.split('/').at(-1)?.startsWith('test_')))
+
 /**
- * The files of a pinned library as it is mounted at /pkg/<name>/lib: the wheel's (or the pinned
- * source's) files, checked against the pinned digest, and with `precompile` their bytecode.
+ * The files of pinned libraries as each is mounted at /pkg/<name>/lib: the wheel's (or the pinned
+ * source's) files, checked against the pinned digest.
  * @param {string} name
  * @param {string} spec `python-lib:<version>`
  * @param {typeof fetch} fetchFn
- * @param {boolean} [precompile]
  */
-export async function pythonLibraryFiles(name, spec, fetchFn, precompile) {
+async function sourceFiles(name, spec, fetchFn) {
   const [{ extractZipEntries }, { download }] = await Promise.all([
     import('./env.mjs'),
     import('./imports.mjs'),
@@ -142,32 +134,50 @@ export async function pythonLibraryFiles(name, spec, fetchFn, precompile) {
     files[path] = Buffer.from(source.replace('from ctypes import c_long, sizeof', 'from struct import calcsize')
       .replace('sizeof(c_long)', "calcsize('@l')"))
   }
-  let compiler = null
-  if (precompile) {
-    const made = pythonBytecode(name, Object.fromEntries(Object.entries(files)
-      .filter(([path]) => path.endsWith('.py') && !path.split('/').includes('tests') && !path.split('/').at(-1)?.startsWith('test_'))))
-    compiler = made.compiler
-    Object.assign(files, made.files)
-  }
-  return { pin, files, paths, compiler }
+  return { pin, files, paths }
 }
 
 /**
- * @param {ContentAddressedStore} cas
- * @param {string} name
- * @param {string} spec
+ * Pinned libraries' files by name (see `sourceFiles`), and with `precompile` their bytecode, all
+ * compiled in one run.
+ * @param {[name: string, spec: string][]} libraries
  * @param {typeof fetch} fetchFn
  * @param {boolean} [precompile]
  */
-export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
+export async function pythonLibraryFiles(libraries, fetchFn, precompile) {
+  const out = []
+  for (const [name, spec] of libraries) out.push({ name, ...await sourceFiles(name, spec, fetchFn) })
+  if (precompile) {
+    const made = await pythonBytecode(Object.fromEntries(out.map(({ name, files }) => [name, compiledSources(files)])))
+    for (const { name, files } of out) Object.assign(files, made[name])
+  }
+  return out
+}
+
+/**
+ * Store pinned libraries, by name, as lock entries. With `precompile` each carries its bytecode and
+ * names the compiler (the image's CPython version).
+ * @param {ContentAddressedStore} cas
+ * @param {[name: string, spec: string][]} libraries
+ * @param {typeof fetch} fetchFn
+ * @param {boolean} [precompile]
+ */
+export async function putPythonLibraries(cas, libraries, fetchFn, precompile) {
   const { importLibraryTreeToCas } = await import('./env.mjs')
-  const { pin, files, paths, compiler } = await pythonLibraryFiles(name, spec, fetchFn, precompile)
-  const { version, url, sha256 } = pin
-  const processed = pin.source || precompile || name === 'sympy'
-  /** @type {{ ref: string, wasmExtensions?: { path: string, ref: string, sha256: string }[] }} */
-  const { ref, wasmExtensions } = processed && !paths.length
-    ? await importLibraryTreeToCas(cas, { name, version, files })
-    : await storeWheel(cas, { name, version, files, sha256 }, paths)
-  return { ref, source: spec, version, url, sha256,
-    ...(processed && { compiler }), ...(wasmExtensions && { wasmExtensions }) }
+  const compiler = precompile && libraries.length ? await pythonCompilerVersion() : null
+  return Promise.all((await pythonLibraryFiles(libraries, fetchFn, precompile)).map(async ({ name, pin, files, paths }) => {
+    const { version, url, sha256 } = pin
+    const processed = pin.source || precompile || name === 'sympy'
+    /** @type {{ ref: string, wasmExtensions?: { path: string, ref: string, sha256: string }[] }} */
+    const { ref, wasmExtensions } = processed && !paths.length
+      ? await importLibraryTreeToCas(cas, { name, version, files })
+      : await storeWheel(cas, { name, version, files, sha256 }, paths)
+    return /** @type {const} */ ([name, { ref, source: 'python-lib:' + version, version, url, sha256,
+      ...(processed && { compiler }), ...(wasmExtensions && { wasmExtensions }) }])
+  })).then(Object.fromEntries)
+}
+
+async function pythonCompilerVersion() {
+  const [{ PREINSTALLED_DIR }, { readFile }, { join }] = await Promise.all([import('./os.mjs'), import('node:fs/promises'), import('node:path')])
+  return /** @type {string} */ (JSON.parse(await readFile(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version)
 }

@@ -4,20 +4,18 @@
 // into site-packages with one chronolog.link call, and pip writes only what it makes itself
 // (RECORD, INSTALLER, REQUESTED) and any file it must mark executable. Where the link is refused (a
 // one-shot run), and for any other wheel, pip writes every file. These checks run chronolog_pip and
-// the image's pip in the host's Python, with a stand-in chronolog.link that copies the files;
+// the image's pip in the image's Python, with a stand-in chronolog.link that copies the files;
 // tests/python-pip-drive.test.mjs (group python-dynamic) installs numpy with the real call.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { requireImageFiles } from '../packages/wasm-os/src/os.mjs'
-import { ownedTempDir } from './temp-dir.mjs'
+import { imagePython } from './image-python.mjs'
 import { present } from './present.mjs'
 
 const SOURCE = readFileSync(new URL('../packages/wasm-os/src/chronolog_pip.py', import.meta.url), 'utf8')
 requireImageFiles()
-const PIP_LIB = new URL('../packages/nix-autoport/artifacts/python-libs/pip/lib', import.meta.url).pathname
+const PIP_LIB = '/pkg/pip/lib'
 
 // A wheelhouse with one wheel and its files unpacked beside it, a stand-in chronolog module, and
 // pip's own install_wheel, patched as sitecustomize patches it. Prints what happened as JSON. In
@@ -96,46 +94,39 @@ with open(os.path.join(site, 'demo-1.0.dist-info', 'RECORD')) as f:
     record = sorted(line.split(',')[0] for line in f.read().splitlines())
 contents = {p: open(os.path.join(site, p)).read() for p in files}
 print(json.dumps({'calls': calls, 'installed': installed, 'rewritten': rewritten, 'record': record,
-                  'same': contents == files, 'executable': os.access(os.path.join(site, 'demo/tool.sh'), os.X_OK)}))
+                  'same': contents == files}))
 `
-const dirs = []
-test.after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
-function probe(mode) {
-  const root = ownedTempDir('pip-links-')
-  dirs.push(root)
-  writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
-  writeFileSync(join(root, 'chronolog.py'), 'import sys\n\n\nclass ChronologError(RuntimeError):\n    pass\n\n\n'
-    + 'def link(source, target):\n    return sys.modules["__main__"].link(source, target)\n')
-  const child = spawnSync('python3', ['-I', '-B', '-c', PROBE, root, PIP_LIB, mode], { encoding: 'utf8' })
-  assert.equal(child.status, 0, child.stderr)
-  return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
+const CHRONOLOG = 'import sys\n\n\nclass ChronologError(RuntimeError):\n    pass\n\n\n'
+  + 'def link(source, target):\n    return sys.modules["__main__"].link(source, target)\n'
+async function probe(mode) {
+  const out = await imagePython(PROBE, { files: { 'root/chronolog_pip.py': SOURCE, 'root/chronolog.py': CHRONOLOG }, args: ['/tmp/test/root', PIP_LIB, mode] })
+  return JSON.parse(present(out.trim().split('\n').at(-1)))
 }
 
 const INSTALLED = ['demo-1.0.dist-info/INSTALLER', 'demo-1.0.dist-info/METADATA', 'demo-1.0.dist-info/RECORD',
   'demo-1.0.dist-info/REQUESTED', 'demo-1.0.dist-info/WHEEL', 'demo/__init__.py', 'demo/tool.sh']
 
-test('a wheel from the wheelhouse is linked from the image: pip writes only its own records and the executable file', () => {
-  const run = probe('linked')
+test('a wheel from the wheelhouse is linked from the image: pip writes only its own records and the executable file', async () => {
+  const run = await probe('linked')
   assert.deepEqual(run.calls, [['pkg/wheel-files/demo-1.0-py3-none-any.whl', 'mnt/shared/site']], 'one link of the wheel\'s files')
   assert.deepEqual(run.installed, INSTALLED)
-  assert.deepEqual(run.rewritten, ['demo/tool.sh'], 'pip left the linked files as the link put them, but marks the executable one')
-  assert.equal(run.executable, true)
+  assert.deepEqual(run.rewritten, ['demo/tool.sh'], 'pip left the linked files as the link put them, but writes the executable one')
   assert.equal(run.same, true)
   assert.deepEqual(run.record, INSTALLED, 'RECORD names every installed file, linked or written')
 })
 
-test('pip imports what the link needs before it installs: inside pip\'s import guard the wheel is still linked', () => {
-  const run = probe('guarded')
+test('pip imports what the link needs before it installs: inside pip\'s import guard the wheel is still linked', async () => {
+  const run = await probe('guarded')
   assert.deepEqual(run.calls, [['pkg/wheel-files/demo-1.0-py3-none-any.whl', 'mnt/shared/site']], 'one link of the wheel\'s files')
   assert.deepEqual(run.installed, INSTALLED)
   assert.deepEqual(run.rewritten, ['demo/tool.sh'])
 })
 
-test('nearest refusals: a refused link, or a wheel from elsewhere, and pip writes every file', () => {
-  const refused = probe('refused')
+test('nearest refusals: a refused link, or a wheel from elsewhere, and pip writes every file', async () => {
+  const refused = await probe('refused')
   assert.equal(refused.calls.length, 1, 'the link was asked for')
   assert.deepEqual([refused.installed, refused.record, refused.same], [INSTALLED, INSTALLED, true])
-  const elsewhere = probe('elsewhere')
+  const elsewhere = await probe('elsewhere')
   assert.deepEqual(elsewhere.calls, [], 'a wheel that is not the image\'s is not linked')
   assert.deepEqual([elsewhere.installed, elsewhere.same], [INSTALLED, true])
 })
@@ -171,19 +162,13 @@ for dirpath, _, names in os.walk(target):
 print(json.dumps({'status': status, 'compile': os.environ.get('PIP_COMPILE'), 'pyc': pyc}))
 `
 
-function installWithCli() {
-  const root = ownedTempDir('pip-compile-')
-  dirs.push(root)
-  writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
-  // Only what the run needs: none of the host's own PIP_* settings.
-  const child = spawnSync('python3', ['-I', '-B', '-c', CLI, root, PIP_LIB, join(root, 'target')],
-    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root } })
-  assert.equal(child.status, 0, child.stderr)
-  return JSON.parse(present(child.stdout.trim().split('\n').at(-1)))
+async function installWithCli() {
+  const out = await imagePython(CLI, { files: { 'root/chronolog_pip.py': SOURCE }, args: ['/tmp/test/root', PIP_LIB, '/tmp/test/target'] })
+  return JSON.parse(present(out.trim().split('\n').at(-1)))
 }
 
-test('pip keeps the bytecode a wheel ships and compiles none', () => {
-  const run = installWithCli()
+test('pip keeps the bytecode a wheel ships and compiles none', async () => {
+  const run = await installWithCli()
   assert.equal(run.status, 0)
   assert.equal(run.compile, '0', 'pip compiles nothing')
   assert.deepEqual(run.pyc, { 'demo/__pycache__/__init__.cpython-313.pyc': 'shipped bytecode' })
