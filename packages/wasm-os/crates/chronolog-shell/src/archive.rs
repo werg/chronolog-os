@@ -1,5 +1,6 @@
 //! Deterministic archives and compression over the WASI VFS. No host tools,
 //! permissions, owners, filesystem clocks or ambient paths in the output.
+use crate::input::Input;
 use crate::coreutils::resolve_path;
 use crate::patch::{relative, target};
 use crate::support::unsupported;
@@ -33,12 +34,12 @@ fn read_bounded(r: impl Read) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-fn input<'a>(cwd: &str, path: &str, stdin: &'a [u8]) -> io::Result<Cow<'a, [u8]>> {
+fn input<'a>(cwd: &str, path: &str, stdin: &'a Input) -> io::Result<Cow<'a, [u8]>> {
     if path == "-" {
         if stdin.len() > LIMIT {
             return Err(io::Error::other(unsupported("input exceeds 8 MiB")));
         }
-        Ok(Cow::Borrowed(stdin))
+        Ok(Cow::Borrowed(&**stdin))
     } else {
         read_bounded(fs::File::open(resolve_path(cwd, path))?).map(Cow::Owned)
     }
@@ -82,7 +83,7 @@ fn filter(
     cmd: &str,
     args: &[String],
     cwd: &str,
-    stdin: &[u8],
+    stdin: &Input,
     out: &mut Vec<u8>,
 ) -> io::Result<()> {
     let codec = if matches!(cmd, "gzip" | "gunzip" | "zcat") {
@@ -421,7 +422,7 @@ pub fn run(
     cmd: &str,
     args: &[String],
     cwd: &str,
-    stdin: &[u8],
+    stdin: &Input,
     out: &mut Vec<u8>,
     err: &mut Vec<u8>,
 ) -> i32 {

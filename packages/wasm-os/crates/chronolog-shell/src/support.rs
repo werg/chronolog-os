@@ -35,6 +35,12 @@ pub fn program_first(cmd: &str, args: &[String]) -> bool {
     }
 }
 
+/// Whether `/pkg/<name>` is this shell under a command's name, as the OS image has `/pkg/ls` for
+/// programs that start `ls` themselves. To start it from here would be this program once more.
+pub fn is_shell_name(name: &str) -> bool {
+    std::path::Path::new("/pkg").join(name).join("bin/sh.wasm").exists()
+}
+
 /// `args` with the long options of `cmd` as the short ones that its builtin reads; one that stands
 /// for nothing here is left out. An option without an entry stays, for the builtin to refuse.
 pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
