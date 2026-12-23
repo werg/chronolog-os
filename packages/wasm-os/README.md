@@ -34,6 +34,10 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
 
 0.10.0 needs Chronolog 0.3.6.
 
+- A text of any length can be pasted into a program. `deliverToProc` sends a long `stdin` in several
+  writes, each once the program has room, and `createTypedInput`
+  (`@chronolog/wasm-os/typed-input`) does the same for a terminal. `signal` (an `AbortSignal`) stops
+  it, and the error names the text that was not delivered (`unsent`).
 - A step of a process that its program makes fail (`proc:wasi:…`: it crashed, its output is too
   large) is submitted once. The process tree driver, the coprocessor and the HTTP gateway report it
   and go on only when the process changes. Another refused step waits, from one second to five
@@ -194,7 +198,11 @@ Set either service topic to `null` to omit it. The CLI accepts
   turns ^C, ^\ and ^Z into signals. A program that exports its libc `raise`
   takes them where it waits: the read is interrupted (EINTR) after `raise` ran
   its handler, so ^C is KeyboardInterrupt in CPython. Each input gets the whole budget, so a
-  runaway input is refused and the process keeps its last checkpoint. A
+  runaway input is refused and the process keeps its last checkpoint. A long
+  text (a paste) goes in pieces, since a process takes only so much at once:
+  `deliverToProc` does it for a `stdin`, `createTypedInput`
+  (`@chronolog/wasm-os/typed-input`) for a terminal, where later keys follow the
+  text and Ctrl-C drops the rest. A
   `jobs` entry `{ descriptor, argv, env, maxFuel }` is a launcher: `argv` replaces
   the command name and `env` goes under the account's. A job descriptor pins
   the image's `/pkg` mounts; the spawn adds the packages installed since.

@@ -136,6 +136,9 @@ export async function forkComputer(app, {
     },
 
     /** Submit arbitrary multi-topic atomic updates to the forked computer. */
+    simulate(/** @type {Parameters<typeof branch.simulate>[0]} */ opts) {
+      return branch.simulate(opts)
+    },
     submit(/** @type {Parameters<typeof branch.submit>[0]} */ opts) {
       return branch.submit(opts)
     },

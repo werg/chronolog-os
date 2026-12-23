@@ -726,6 +726,13 @@ HTTP waits belong to the owner's egress gateway. Remote writes wake it
 through the session's own sync, which materializes them. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
+A program that runs can write files. The process tree holds them for that one
+operation, and the drive takes them from an `applyFrom` part in the same one.
+`execOnOs`, `stepProc`, `deliverToProc`, `signalProc`, `resizeProc` and the
+driver add it. A submission of your own to a process tree gets it from
+`withProcessWrites(submission, app)`
+(`@chronolog/wasm-os/process-writes`); without it the files are lost.
+
 Opt-in `watches: [{ pid, topic, prefix }]` establish a baseline from this
 device's current, provisional state for a process incarnation. A later
 observation with a different digest advances the

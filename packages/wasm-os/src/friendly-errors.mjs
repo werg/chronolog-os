@@ -83,6 +83,8 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'kernel:source_limit': t('limit-size', 'This cell is too long.', 'Split it into several cells.'),
   'proc:spawn_limit': t('limit-size', 'This program started too many processes.', 'Stop some jobs and try again.'),
   'proc:inbox_full': t('limit-size', 'This program has too much input waiting.', 'Wait for it to catch up, or press Ctrl-C to stop it.'),
+  'proc:input_waiting': t('pending', 'The program has not read all of your input yet.', 'The rest follows when it does. Press Ctrl-C to drop it.'),
+  'proc:input_unread': t('limit-size', 'The program ended before it read all of your input.', 'The rest was not sent.'),
   'chronolog:too_many_writes': t('limit-size', 'This command tried to change too many things at once.', 'Split the work into smaller steps.'),
   // writeTree's file list (a blob the OS's pip link writes) did not parse: a bug, not the visitor's input.
   'vfs:invalid_tree': internal('The files could not be written because their list was not valid.'),
