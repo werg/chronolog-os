@@ -1,6 +1,5 @@
 //! The text tools scripts are built from: grep, sort, uniq, cut, tr, head, tail and date.
 use crate::coreutils::{escapes, read_inputs, resolve_path, Escapes};
-use crate::ignore::{parse_gitignore_rule, walk, WalkOptions};
 use regex::{Regex, RegexBuilder};
 use crate::support::unsupported;
 use std::cmp::Ordering;
@@ -296,64 +295,17 @@ pub fn grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
 }
 
 pub fn rg(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (found, mut operands) = match options(args, "iFlcnNvowsSqH", "ABCmeg") {
-        Ok(parsed) => parsed,
-        Err(e) => {
-            let _ = writeln!(stderr, "rg: {e}");
-            return 2;
-        }
-    };
-    let has = |flag: char| found.iter().any(|(c, _)| *c == flag);
-    let values = |flag: char| found.iter().filter(move |(c, _)| *c == flag).map(|(_, v)| *v);
-    let number = |flags: &str| found.iter().rev().find(|(c, _)| flags.contains(*c)).and_then(|(_, v)| v.parse::<usize>().ok());
-    let mut patterns: Vec<String> = values('e').map(str::to_string).collect();
-    if patterns.is_empty() {
-        if operands.is_empty() {
-            let _ = writeln!(stderr, "rg: missing pattern");
-            return 2;
-        }
-        patterns.push(operands.remove(0));
-    }
-    let mut pattern = patterns.iter().map(|p| if has('F') { regex::escape(p) } else { p.clone() }).collect::<Vec<_>>().join("|");
-    if has('w') { pattern = format!(r"\b(?:{pattern})\b"); }
-    let ignore_case = has('i') || (has('S') && !pattern.chars().any(char::is_uppercase));
-    let regex = match RegexBuilder::new(&pattern).case_insensitive(ignore_case).build() {
-        Ok(regex) => regex,
-        Err(e) => {
-            let _ = writeln!(stderr, "rg: {}", unsupported(format!("invalid regex '{pattern}': {e}")));
-            return 2;
-        }
-    };
-    let search = Grep {
-        invert: has('v'), count: has('c'), numbers: has('n') && !has('N'), only: has('o'), files_with: has('l'), quiet: has('q'),
-        before: number("BC").unwrap_or(0), after: number("AC").unwrap_or(0), most: number("m"), ..Grep::default()
-    };
-    if operands.is_empty() && !stdin.is_empty() {
-        return i32::from(search.search(stdin, None, &regex, stdout) == 0);
-    }
-    if operands.is_empty() { operands.push(".".into()); }
-    let mut globs = Vec::new();
-    for glob in values('g') {
-        let Some(rule) = parse_gitignore_rule(glob) else {
-            let _ = writeln!(stderr, "rg: error parsing glob '{glob}'");
-            return 2;
-        };
-        globs.push(rule);
-    }
-    let choice = WalkOptions { hidden: false, no_ignore: false, max_depth: None, globs };
-    let mut files = Vec::new();
-    for root in operands {
-        let found = walk(&resolve_path(cwd, &root), &root, cwd, &choice);
-        files.extend(found.into_iter().filter(|e| !e.is_dir).map(|e| (e.display_path, e.abs_path)));
-    }
-    let mut total = 0;
-    for (name, path) in files {
-        if let Ok(bytes) = fs::read(&path) {
-            let counted = !search.count || regex.is_match(&String::from_utf8_lossy(&bytes));
-            if counted { total += search.search(&bytes, Some(&name), &regex, stdout); }
+    match crate::search::run(args, cwd, &mut &*stdin, stdout, stderr) {
+        Ok(code) => code,
+        Err(stop) => {
+            let message = match stop {
+                crate::search::Stop::Help => "unsupported option --help".to_string(),
+                crate::search::Stop::Unsupported(message) => message,
+            };
+            let _ = writeln!(stderr, "rg: {}", unsupported(message));
+            2
         }
     }
-    i32::from(total == 0)
 }
 
 /// How a key, or the whole line, compares.

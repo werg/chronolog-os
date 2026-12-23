@@ -148,6 +148,34 @@ for f in .hidden.ts src/deep/d.ts src/gen/g.ts src/deep/s.tmp src/keep.log; do e
       }
     }
 
+    // And print the same, on both streams
+    const gone = 'rg: nope: IO error for operation on nope: No such file or directory (os error 2)\n'
+    for (const [args, exitCode, stdout, stderr] of /** @type {const} */ ([
+      ['export src/alpha.ts', 0, 'export function computeScore(x: number) {\n', ''],
+      ['-n -i EXPORT src', 0, 'src/alpha.ts:1:export function computeScore(x: number) {\n', ''],
+      ['export src nope', 2, 'src/alpha.ts:export function computeScore(x: number) {\n', gone],
+      ['--bogus export', 2, '', 'rg: unrecognized flag --bogus\n'],
+      ['-lZ export', 2, '', 'rg: unrecognized flag -Z\n'],
+      ['bonus zero', 0, 'binary file matches (found "\\0" byte around offset 5)\n', ''],
+      ['-l --hidden ref .', 0, '.git/HEAD\n', ''],
+    ])) {
+      for (const rg of ['rg', '/pkg/rg']) {
+        const cmd = `printf 'bonus\\0\\n' > /tmp/zero && cp /tmp/zero zero && echo 'ref: x' > .git/HEAD && ${rg} ${args}; s=$?; rm zero; exit $s`
+        const got = (await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd })).result
+        assert.deepEqual([got?.exitCode, got?.stdout, got?.stderr], [exitCode, stdout, stderr], `${rg} ${args}`)
+      }
+    }
+    for (const [args, exitCode, stdout, stderr] of /** @type {const} */ ([
+      // A lowercase pattern ignores case, which the build once could not do
+      ['alpha', 0, 'src/alpha.ts\n', ''],
+      ['alpha src nope', 0, 'src/alpha.ts\n', '[fd error]: Search path "nope" is not a directory.\n'],
+      ['alpha nope', 1, '', '[fd error]: Search path "nope" is not a directory.\n[fd error]: No valid search paths given.\n'],
+      ['--bogus', 2, '', "fd: unexpected argument '--bogus' found\n"],
+    ])) {
+      const got = (await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd: `fd ${args}` })).result
+      assert.deepEqual([got?.exitCode, got?.stdout, got?.stderr], [exitCode, stdout, stderr], `fd ${args}`)
+    }
+
     // 4. In-shell `chronolog pkg`, `chronolog env`, and `chronolog proc`
     const pkgList = await runOnOs(app, { name: 'search', cmd: 'chronolog pkg list --json' })
     assert.equal(pkgList.result?.exitCode, 0, pkgList.result?.stderr)
