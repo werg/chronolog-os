@@ -43,22 +43,27 @@ struct Fields {
     now: Field,
     /// `now` is an argument even when its text is empty.
     started: bool,
-    ifs: Option<String>,
+    ifs: Option<Cow<'static, str>>,
     /// IFS white space ended the last field, so one other separator after it still belongs to it.
     spaced: bool,
+    /// Whether the pattern of each field is kept: a word without a pattern's characters, and none
+    /// from an expansion, can name no files.
+    matching: bool,
 }
 
 impl Fields {
-    fn new(ifs: Option<String>) -> Self {
-        Self { done: Vec::new(), now: Field::default(), started: false, ifs, spaced: false }
+    fn new(ifs: Option<Cow<'static, str>>) -> Self {
+        Self { done: Vec::new(), now: Field::default(), started: false, ifs, spaced: false, matching: true }
     }
 
     fn quoted(&mut self, text: &str) {
         if text.is_empty() { return; }
         self.now.text.push_str(text);
-        for c in text.chars() {
-            if matches!(c, '*' | '?' | '[' | ']' | '\\' | '-' | '!' | '^') { self.now.pattern.push('\\'); }
-            self.now.pattern.push(c);
+        if self.matching {
+            for c in text.chars() {
+                if matches!(c, '*' | '?' | '[' | ']' | '\\' | '-' | '!' | '^') { self.now.pattern.push('\\'); }
+                self.now.pattern.push(c);
+            }
         }
         self.started = true;
         self.spaced = false;
@@ -67,14 +72,17 @@ impl Fields {
     fn literal(&mut self, text: &str) {
         if text.is_empty() { return; }
         self.now.text.push_str(text);
-        self.now.pattern.push_str(text);
-        self.now.magic |= text.contains(['*', '?', '[']);
+        if self.matching {
+            self.now.pattern.push_str(text);
+            self.now.magic |= text.contains(['*', '?', '[']);
+        }
         self.started = true;
         self.spaced = false;
     }
 
     /// The result of an unquoted expansion.
     fn value(&mut self, text: &str) {
+        // Borrowed, unless the script set its own
         let Some(ifs) = self.ifs.clone() else { return self.literal(text) };
         for part in text.split_inclusive(|c| ifs.contains(c)) {
             let separator = part.chars().next_back().filter(|&c| ifs.contains(c));
@@ -125,8 +133,9 @@ impl Shell {
             out.push(raw.to_string());
             return;
         }
-        let ifs = self.env.get("IFS").cloned().unwrap_or_else(|| DEFAULT_IFS.into());
+        let ifs = self.env.get("IFS").map_or(Cow::Borrowed(DEFAULT_IFS), |ifs| Cow::Owned(ifs.clone()));
         let mut fields = Fields::new(Some(ifs));
+        fields.matching = !self.noglob && raw.contains(['*', '?', '[', '$', '`']);
         let rest = self.home(raw, &mut fields);
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         for field in fields.finish() {
@@ -145,6 +154,7 @@ impl Shell {
     pub(super) fn expand_single(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
         if plain(raw) { return raw.to_string(); }
         let mut fields = Fields::new(None);
+        fields.matching = false;
         let rest = self.home(raw, &mut fields);
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         fields.now.text

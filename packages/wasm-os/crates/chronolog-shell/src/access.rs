@@ -8,6 +8,7 @@
 use crate::coreutils::resolve_path;
 use std::fs;
 use std::io::{self, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const READ: i32 = 4;
 pub const WRITE: i32 = 2;
@@ -62,9 +63,19 @@ pub fn forget(path: &str) {
     system::moved(path, None);
 }
 
+/// Whether this shell has started a program.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Told wherever a program is started: it may remove files that this shell does not hear of.
+pub fn program_started() {
+    STARTED.store(true, Ordering::Relaxed);
+}
+
 /// Before the shell ends: a mode set on a file that another program removed since is not applied.
 pub fn settle() {
-    system::settle();
+    if STARTED.load(Ordering::Relaxed) {
+        system::settle();
+    }
 }
 
 /// A copy of `from`, which was read as `bytes`, is executable when `from` is.
