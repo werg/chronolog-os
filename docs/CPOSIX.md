@@ -14,6 +14,24 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 | Persistent `/mnt` copy-in/copy-out | Demand-paged `/mnt` over Prolly + 4 KiB `MerklePageFile` | O(touched pages) reads & fine-grained read-set claims |
 | `fork()` + `exec()` + pipe FDs | `chronolog_proc.spawn({ package \| program, args, env, cwd, stdin })` | Process trees compose in memory without copying address spaces |
 | 9P/vsock JSON control files | Direct `chronolog_proc` Wasm host imports | Zero kernel/9P/CLI marshaling overhead |
+| `chmod()` | `chmod` in the shell stages the mode, and the OS topic applies it to the drive after the run's files | WASI has no call for it; `test -x`, `ls -l` and `./script.sh` follow the mode in the same run and in later ones |
 | `.git/objects` loose zlib files | Direct CAS `chronolog-source-tree/v1` via `cas_put` / `source_push` | 18× faster Git commit/push/clone, zero inode churn |
 | `sock_*` / ambient network | `ENOSYS` | Network I/O lives in Chronolog outbox/effects, never inside reducers |
 | `sleep(n)` | Logical no-op (single-shot) or `nextDeadlineMs` yield (resumable `proc/<id>`) | Never stalls synchronous folds |
+
+## The shell
+
+`sh` is `chronolog-shell.wasm`. It runs POSIX shell scripts and the parts of bash that scripts commonly use: arrays, `[[ … ]]`, `$(( … ))`, `local`, here-strings, `set -euo pipefail`, `trap … EXIT`. `tests/fixtures/agent-scripts` holds scripts whose output on GNU bash it must repeat.
+
+- A script needs its executable bit to be started by its path (`chmod +x`); `sh script` does not.
+- `cmd &` runs to its end at once, and `wait` reports its status.
+- `declare -A` is refused: there are no associative arrays. `awk` has no `cmd | getline` or `print | cmd`.
+- `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode through a small helper program. A run that does so cannot be proved until the proof host answers `path_stat`.
+
+Many commands (`diff`, `sort`, `sed`, `awk`, `tar`, `jq`, …) are built into the shell, because that is faster than starting a program.
+
+- A builtin answers when it supports every option it is given, and then its output is that of the real tool. Otherwise the installed program of that name runs. Without one, the message names the option and, where the catalogue has the tool, the package: `pkg add diffutils`.
+- A path means the program: `/pkg/diff` always, `/bin/diff` where a package has it.
+- For `file`, `stat` without `-c`, `cp -p`, `cp -a` and `touch` with a time, the program is first: the builtin only comes close.
+- `bash`, `dash` and `sh` are the installed package of that name, by name, by path and in a `#!` line, and this shell without one. The terminal's own command line is always read by this shell.
+- `git`, `chronolog`, `pkg` and `sudo` are always the shell's own.

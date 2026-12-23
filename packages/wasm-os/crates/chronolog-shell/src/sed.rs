@@ -1,0 +1,567 @@
+//! `sed`: POSIX's commands, with GNU's `-i`, `-E` and one-line `a`, `i` and `c`.
+use crate::coreutils::resolve_path;
+use crate::text::regex_of;
+use regex::{Captures, Regex, RegexBuilder};
+use crate::support::unsupported;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+
+enum Address {
+    Line(usize),
+    /// `first~step`
+    Step(usize, usize),
+    Last,
+    Match(Regex),
+    /// The second of a range: `+N`
+    More(usize),
+}
+
+enum Action {
+    Open(usize),
+    Close,
+    Delete,
+    DeleteFirst,
+    Print,
+    PrintFirst,
+    Number,
+    Quit(bool, i32),
+    Next,
+    Append,
+    Hold(char),
+    Exchange,
+    Text(char, String),
+    Translate(BTreeMap<char, char>),
+    Substitute { regex: Regex, with: Vec<Piece>, global: bool, nth: usize, print: bool },
+    /// A label's command, or the end
+    Branch(char, String),
+    Label(String),
+}
+
+enum Piece {
+    Text(String),
+    Group(usize),
+    /// `\U`, `\L`, `\u`, `\l`, `\E`
+    Case(char),
+}
+
+struct Command {
+    from: Option<Address>,
+    to: Option<Address>,
+    negated: bool,
+    action: Action,
+    /// The line its range began at while it is inside
+    inside: Option<usize>,
+}
+
+struct Parser {
+    chars: Vec<char>,
+    at: usize,
+    extended: bool,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.at).copied()
+    }
+
+    fn skip(&mut self, what: impl Fn(char) -> bool) {
+        while self.peek().is_some_and(&what) { self.at += 1; }
+    }
+
+    fn number(&mut self) -> Option<usize> {
+        let start = self.at;
+        self.skip(|c| c.is_ascii_digit());
+        self.chars[start..self.at].iter().collect::<String>().parse().ok()
+    }
+
+    /// The text up to `end`, past it; `\end` is the character itself.
+    fn until(&mut self, end: char, regex: bool) -> Result<String, String> {
+        let mut out = String::new();
+        let mut set = false;
+        while let Some(c) = self.peek() {
+            self.at += 1;
+            match c {
+                '\\' if self.peek().is_some() => {
+                    let next = self.chars[self.at];
+                    self.at += 1;
+                    if next != end { out.push('\\'); }
+                    out.push(next);
+                }
+                _ if c == end && !set => return Ok(out),
+                _ => {
+                    // The delimiter ends nothing inside a bracket expression
+                    if regex && c == '[' && !set { set = true; } else if c == ']' && !out.ends_with('[') && !out.ends_with("[^") { set = false; }
+                    out.push(c);
+                }
+            }
+        }
+        Err(format!("unterminated command: expected '{end}'"))
+    }
+
+    fn regex(&self, text: &str, flags: &str) -> Result<Regex, String> {
+        RegexBuilder::new(&regex_of(text, self.extended)).case_insensitive(flags.contains(['i', 'I'])).multi_line(flags.contains(['m', 'M'])).build()
+            .map_err(|e| format!("invalid regular expression '{text}': {e}"))
+    }
+
+    fn address(&mut self) -> Result<Option<Address>, String> {
+        Ok(match self.peek() {
+            Some(c) if c.is_ascii_digit() => {
+                let line = self.number().unwrap_or(0);
+                if self.peek() != Some('~') { return Ok(Some(Address::Line(line))); }
+                self.at += 1;
+                Some(Address::Step(line, self.number().unwrap_or(0)))
+            }
+            Some('+') => {
+                self.at += 1;
+                Some(Address::More(self.number().ok_or("expected a number after '+'")?))
+            }
+            Some('$') => {
+                self.at += 1;
+                Some(Address::Last)
+            }
+            Some(c @ ('/' | '\\')) => {
+                self.at += 1 + usize::from(c == '\\');
+                let end = if c == '/' { '/' } else { self.chars.get(self.at - 1).copied().ok_or("expected a delimiter")? };
+                let text = self.until(end, true)?;
+                let flag = if matches!(self.peek(), Some('I')) { "I" } else { "" };
+                self.at += flag.len();
+                Some(Address::Match(self.regex(&text, flag)?))
+            }
+            _ => None,
+        })
+    }
+
+    /// The rest of the line, for a file's text or a label.
+    fn line(&mut self) -> String {
+        let start = self.at;
+        self.skip(|c| c != '\n');
+        self.chars[start..self.at].iter().collect()
+    }
+
+    fn commands(&mut self) -> Result<Vec<Command>, String> {
+        let mut out: Vec<Command> = Vec::new();
+        let mut open = Vec::new();
+        loop {
+            self.skip(|c| c.is_whitespace() || c == ';');
+            if self.peek().is_none() { break; }
+            let from = self.address()?;
+            let mut to = None;
+            if from.is_some() && self.peek() == Some(',') {
+                self.at += 1;
+                self.skip(|c| c == ' ');
+                to = Some(self.address()?.ok_or("expected an address after ','")?);
+            }
+            self.skip(|c| c == ' ');
+            let negated = self.peek() == Some('!');
+            self.skip(|c| c == '!' || c == ' ');
+            let Some(name) = self.peek() else { return Err("missing command".into()) };
+            self.at += 1;
+            let action = match name {
+                '#' => {
+                    self.line();
+                    continue;
+                }
+                '{' => {
+                    open.push(out.len());
+                    Action::Open(0)
+                }
+                '}' => {
+                    let start = open.pop().ok_or("unexpected '}'")?;
+                    out[start].action = Action::Open(out.len());
+                    Action::Close
+                }
+                'd' => Action::Delete,
+                'D' => Action::DeleteFirst,
+                'p' => Action::Print,
+                'P' => Action::PrintFirst,
+                '=' => Action::Number,
+                'n' => Action::Next,
+                'N' => Action::Append,
+                'q' | 'Q' => {
+                    self.skip(|c| c == ' ');
+                    Action::Quit(name == 'q', self.number().unwrap_or(0) as i32)
+                }
+                'h' | 'H' | 'g' | 'G' => Action::Hold(name),
+                'x' => Action::Exchange,
+                ':' => Action::Label(self.word()),
+                'b' | 't' | 'T' => Action::Branch(name, self.word()),
+                'a' | 'i' | 'c' => {
+                    self.skip(|c| c == ' ' || c == '\t');
+                    if self.peek() == Some('\\') {
+                        self.at += 1;
+                        self.skip(|c| c == ' ' || c == '\t');
+                        if self.peek() == Some('\n') { self.at += 1; }
+                    }
+                    let mut text = String::new();
+                    while let Some(c) = self.peek().filter(|c| *c != '\n') {
+                        self.at += 1;
+                        // A backslash takes the next line in, and keeps leading blanks
+                        text.push(if c == '\\' && self.peek().is_some() {
+                            self.at += 1;
+                            match self.chars[self.at - 1] { 't' => '\t', 'n' => '\n', other => other }
+                        } else { c });
+                    }
+                    Action::Text(name, text)
+                }
+                'y' => {
+                    let end = self.delimiter()?;
+                    let sides = [self.until(end, false)?, self.until(end, false)?].map(|s| s.replace("\\n", "\n").replace("\\\\", "\\").chars().collect::<Vec<_>>());
+                    if sides[0].len() != sides[1].len() { return Err("'y' needs two texts of the same length".into()); }
+                    Action::Translate(sides[0].iter().copied().zip(sides[1].iter().copied()).collect())
+                }
+                's' => {
+                    let end = self.delimiter()?;
+                    let (pattern, with) = (self.until(end, true)?, self.until(end, false)?);
+                    let start = self.at;
+                    self.skip(|c| c.is_ascii_digit() || "gpiImM".contains(c));
+                    let flags: String = self.chars[start..self.at].iter().collect();
+                    let nth: String = flags.chars().filter(char::is_ascii_digit).collect();
+                    Action::Substitute {
+                        regex: self.regex(&pattern, &flags)?,
+                        with: replacement(&with),
+                        global: flags.contains('g'),
+                        nth: nth.parse().unwrap_or(1),
+                        print: flags.contains('p'),
+                    }
+                }
+                _ => return Err(format!("unknown command: '{name}'")),
+            };
+            self.skip(|c| c == ' ' || c == '\t');
+            if !matches!(action, Action::Open(_)) && self.peek().is_some_and(|c| !matches!(c, ';' | '\n' | '}' | '#')) {
+                return Err("extra characters after command".into());
+            }
+            out.push(Command { from, to, negated, action, inside: None });
+        }
+        if open.is_empty() { Ok(out) } else { Err("unmatched '{'".into()) }
+    }
+
+    fn delimiter(&mut self) -> Result<char, String> {
+        let end = self.peek().filter(|c| *c != '\n' && *c != '\\').ok_or("expected a delimiter")?;
+        self.at += 1;
+        Ok(end)
+    }
+
+    fn word(&mut self) -> String {
+        self.skip(|c| c == ' ');
+        let start = self.at;
+        self.skip(|c| !c.is_whitespace() && c != ';' && c != '}');
+        self.chars[start..self.at].iter().collect()
+    }
+}
+
+fn replacement(text: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut now = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        let piece = match c {
+            '&' => Piece::Group(0),
+            '\\' => match chars.next() {
+                Some(d) if d.is_ascii_digit() => Piece::Group(d as usize - '0' as usize),
+                Some(c @ ('U' | 'L' | 'u' | 'l' | 'E')) => Piece::Case(c),
+                Some('n') => { now.push('\n'); continue; }
+                Some('t') => { now.push('\t'); continue; }
+                Some(other) => { now.push(other); continue; }
+                None => { now.push('\\'); continue; }
+            },
+            _ => { now.push(c); continue; }
+        };
+        if !now.is_empty() { out.push(Piece::Text(std::mem::take(&mut now))); }
+        out.push(piece);
+    }
+    if !now.is_empty() { out.push(Piece::Text(now)); }
+    out
+}
+
+fn put(out: &mut String, with: &[Piece], found: &Captures) {
+    let (mut all, mut one) = (None, None);
+    for piece in with {
+        let text = match piece {
+            Piece::Case(c @ ('u' | 'l')) => { one = Some(*c); continue; }
+            Piece::Case(c) => { all = Some(*c).filter(|c| *c != 'E'); continue; }
+            Piece::Text(text) => text.as_str(),
+            Piece::Group(n) => found.get(*n).map_or("", |m| m.as_str()),
+        };
+        let mut text = match all { Some('U') => text.to_uppercase(), Some(_) => text.to_lowercase(), None => text.to_string() };
+        if let (Some(case), Some(first)) = (one, text.chars().next()) {
+            let changed = if case == 'u' { first.to_uppercase().to_string() } else { first.to_lowercase().to_string() };
+            text.replace_range(..first.len_utf8(), &changed);
+            one = None;
+        }
+        out.push_str(&text);
+    }
+}
+
+struct Lines<'a> {
+    lines: Vec<&'a str>,
+    next: usize,
+    /// The last line has no newline
+    open: bool,
+}
+
+impl Command {
+    fn holds(&mut self, line: usize, last: bool, space: &str) -> bool {
+        let one = |address: &Address| match address {
+            Address::Line(n) => *n == line,
+            Address::Step(first, step) => line >= *first && (if *step == 0 { line == *first } else { (line - first) % step == 0 }),
+            Address::Last => last,
+            Address::Match(regex) => regex.is_match(space),
+            Address::More(_) => false,
+        };
+        let held = match (&self.from, &self.to) {
+            (None, _) => true,
+            (Some(from), None) => one(from),
+            (Some(from), Some(to)) => {
+                // `0,/re/` may end on the first line
+                let zero = matches!(from, Address::Line(0)) && line == 1 && self.inside.is_none();
+                if zero { self.inside = Some(0); }
+                match self.inside {
+                    Some(start) => {
+                        let (ends, held) = match to {
+                            Address::Line(n) => (line >= *n, line <= *n),
+                            Address::More(n) => (line >= start + n, true),
+                            _ => (one(to), true),
+                        };
+                        if ends { self.inside = None; }
+                        held || one(from)
+                    }
+                    None => {
+                        let begins = one(from);
+                        let over = match to {
+                            Address::Line(n) => *n <= line,
+                            Address::More(n) => *n == 0,
+                            Address::Last => last,
+                            _ => false,
+                        };
+                        if begins && !over { self.inside = Some(line); }
+                        begins
+                    }
+                }
+            }
+        };
+        held != self.negated
+    }
+}
+
+/// Run the script over the lines; its output, and the status when it quit.
+fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: bool) -> (String, Option<i32>) {
+    let mut out = String::new();
+    let labels: BTreeMap<String, usize> = commands.iter().enumerate().filter_map(|(i, c)| match &c.action {
+        Action::Label(name) => Some((name.clone(), i)),
+        _ => None,
+    }).collect();
+    let mut space = String::new();
+    // `D` goes on with what is left
+    let mut kept = false;
+    'lines: while kept || input.next < input.lines.len() {
+        if !std::mem::take(&mut kept) {
+            space = input.lines[input.next].to_string();
+            input.next += 1;
+        }
+        let mut after: Vec<String> = Vec::new();
+        let mut changed = false;
+        let mut at = 0;
+        let mut quit = None;
+        let mut deleted = false;
+        while at < commands.len() {
+            let (line, last) = (input.next, input.next == input.lines.len());
+            let end = if last && input.open { "" } else { "\n" };
+            let holds = commands[at].holds(line, last, &space);
+            let command = &commands[at];
+            at += 1;
+            if !holds {
+                if let Action::Open(close) = command.action { at = close; }
+                continue;
+            }
+            match &command.action {
+                Action::Open(_) | Action::Close | Action::Label(_) => {}
+                Action::Delete => {
+                    deleted = true;
+                    break;
+                }
+                Action::DeleteFirst => {
+                    if let Some(n) = space.find('\n') {
+                        space.drain(..=n);
+                        kept = true;
+                    }
+                    deleted = true;
+                    break;
+                }
+                Action::Print => { out.push_str(&space); out.push_str(if end.is_empty() { "\n" } else { end }); }
+                Action::PrintFirst => { out.push_str(space.split('\n').next().unwrap_or("")); out.push('\n'); }
+                Action::Number => out.push_str(&format!("{line}\n")),
+                Action::Quit(prints, code) => {
+                    quit = Some(*code);
+                    deleted = !prints;
+                    break;
+                }
+                Action::Next | Action::Append => {
+                    let append = matches!(command.action, Action::Append);
+                    if last {
+                        // Without a next line GNU's sed ends, printing what it has
+                        break;
+                    }
+                    if append { space.push('\n'); } else {
+                        if !silent { out.push_str(&space); out.push('\n'); }
+                        space.clear();
+                    }
+                    for text in after.drain(..) { out.push_str(&text); out.push('\n'); }
+                    space.push_str(input.lines[input.next]);
+                    input.next += 1;
+                }
+                Action::Hold('h') => hold.clone_from(&space),
+                Action::Hold('H') => { hold.push('\n'); hold.push_str(&space); }
+                Action::Hold('g') => space.clone_from(hold),
+                Action::Hold(_) => { space.push('\n'); space.push_str(hold); }
+                Action::Exchange => std::mem::swap(&mut space, hold),
+                Action::Text('a', text) => after.push(text.clone()),
+                Action::Text('i', text) => { out.push_str(text); out.push('\n'); }
+                Action::Text(_, text) => {
+                    // A range changes to one text, at its end
+                    if command.to.is_none() || command.negated || command.inside.is_none() { out.push_str(text); out.push('\n'); }
+                    deleted = true;
+                    break;
+                }
+                Action::Translate(map) => space = space.chars().map(|c| *map.get(&c).unwrap_or(&c)).collect(),
+                Action::Substitute { regex, with, global, nth, print } => {
+                    let mut next = String::new();
+                    let mut from = 0;
+                    for (i, found) in regex.captures_iter(&space).enumerate() {
+                        if i + 1 < *nth { continue; }
+                        let Some(whole) = found.get(0) else { break };
+                        next.push_str(&space[from..whole.start()]);
+                        put(&mut next, with, &found);
+                        from = whole.end();
+                        if !global { break; }
+                    }
+                    if from > 0 || !next.is_empty() || regex.is_match(&space) && *nth == 1 {
+                        next.push_str(&space[from..]);
+                        space = next;
+                        changed = true;
+                        if *print { out.push_str(&space); out.push('\n'); }
+                    }
+                }
+                Action::Branch(kind, label) => {
+                    let jumps = match kind { 'b' => true, 't' => changed, _ => !changed };
+                    if *kind != 'b' { changed = false; }
+                    if jumps { at = labels.get(label).copied().unwrap_or(commands.len()); }
+                }
+            }
+        }
+        let open = input.open && input.next == input.lines.len();
+        if !silent && !deleted {
+            out.push_str(&space);
+            if !open || !after.is_empty() { out.push('\n'); }
+        }
+        for text in after { out.push_str(&text); out.push('\n'); }
+        if quit.is_some() { return (out, quit); }
+        if kept { continue 'lines; }
+    }
+    (out, None)
+}
+
+pub fn run(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut fail = |message: &str| {
+        let _ = writeln!(stderr, "sed: {message}");
+        1
+    };
+    let (mut silent, mut extended, mut in_place, mut separate) = (false, false, None::<String>, false);
+    let mut script: Option<String> = None;
+    let mut files = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            files.extend(args.by_ref().cloned());
+            break;
+        }
+        let long = match arg.as_str() {
+            "--quiet" | "--silent" => "-n",
+            "--regexp-extended" => "-E",
+            "--in-place" => "-i",
+            other => other,
+        };
+        if long.len() < 2 || !long.starts_with('-') {
+            files.push(arg.clone());
+            continue;
+        }
+        for (at, c) in long.char_indices().skip(1) {
+            let rest = &long[at + 1..];
+            match c {
+                'n' => silent = true,
+                'E' | 'r' => extended = true,
+                's' => separate = true,
+                'u' => {}
+                'i' => {
+                    in_place = Some(rest.into());
+                    break;
+                }
+                'e' | 'f' => {
+                    let value = if rest.is_empty() { args.next().cloned().unwrap_or_default() } else { rest.to_string() };
+                    let text = if c == 'e' { value } else {
+                        match fs::read_to_string(resolve_path(cwd, &value)) {
+                            Ok(text) => text,
+                            Err(e) => return fail(&format!("{value}: {e}")),
+                        }
+                    };
+                    script = Some(script.map_or(text.clone(), |s| format!("{s}\n{text}")));
+                    break;
+                }
+                _ => return fail(&unsupported(format!("unsupported option {arg}"))),
+            }
+        }
+    }
+    let script = match script {
+        Some(script) => script,
+        None if files.is_empty() => return fail("missing expression"),
+        None => files.remove(0),
+    };
+    let mut commands = match (Parser { chars: script.chars().collect(), at: 0, extended }).commands() {
+        Ok(commands) => commands,
+        Err(e) => return fail(&unsupported(format!("-e expression: {e}"))),
+    };
+    let known: Vec<&String> = commands.iter().filter_map(|c| if let Action::Label(name) = &c.action { Some(name) } else { None }).collect();
+    for command in &commands {
+        if let Action::Branch(_, label) = &command.action {
+            if !label.is_empty() && !known.contains(&label) { return fail(&format!("can't find label for jump to '{label}'")); }
+        }
+    }
+    let mut rc = 0;
+    let mut texts: Vec<(Option<String>, String)> = Vec::new();
+    if files.is_empty() { texts.push((None, String::from_utf8_lossy(stdin).into_owned())); }
+    for file in files {
+        let path = resolve_path(cwd, &file);
+        match if file == "-" { Ok(stdin.to_vec()) } else { fs::read(&path) } {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                match texts.last_mut().filter(|_| in_place.is_none() && !separate) {
+                    // Files read one after the other are one input
+                    Some((_, before)) => {
+                        if !before.is_empty() && !before.ends_with('\n') { before.push('\n'); }
+                        before.push_str(&text);
+                    }
+                    None => texts.push((Some(path), text)),
+                }
+            }
+            Err(_) => rc = fail(&format!("can't read {file}: No such file or directory")) + 1,
+        }
+    }
+    let mut hold = String::new();
+    for (path, text) in &texts {
+        let lines: Vec<&str> = text.split_terminator('\n').collect();
+        let mut input = Lines { lines, next: 0, open: !text.is_empty() && !text.ends_with('\n') };
+        let (mut out, quit) = edit(&mut commands, &mut input, &mut hold, silent);
+        if let (Some(suffix), Some(path)) = (&in_place, path) {
+            // What `q` left unread stays in the file
+            if quit.is_some() {
+                for line in &input.lines[input.next..] { out.push_str(line); out.push('\n'); }
+            }
+            let kept = if suffix.is_empty() { Ok(()) } else { fs::write(format!("{path}{suffix}"), text) };
+            if let Err(e) = kept.and_then(|()| fs::write(path, out)) { return fail(&format!("{path}: {e}")); }
+        } else {
+            stdout.extend(out.bytes());
+        }
+        if let Some(code) = quit { return code; }
+    }
+    rc
+}
