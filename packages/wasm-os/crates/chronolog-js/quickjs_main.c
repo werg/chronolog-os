@@ -829,8 +829,15 @@ static void rejected(JSContext *ctx, JSValueConst promise, JSValueConst reason, 
 }
 
 /* What the pending exception is goes to the program's uncaughtException handlers, or ends it. */
+/* The heap ends a little before the package's own limit (NODE_LIMITS in starter-packages.mjs): what is
+ * left is for the error that says so. */
+enum { HEAP_LIMIT = 232 * 1024 * 1024, HEAP_RESERVE = 8 * 1024 * 1024 };
+static bool out_of_memory;
+
 static void uncaught(JSContext *ctx) {
     JSValue exc = JS_GetException(ctx);
+    // With no room even for the error, the engine throws null
+    if (out_of_memory && JS_IsNull(exc)) { fprintf(stderr, "node: out of memory: a program may use %d MiB\n", HEAP_LIMIT >> 20); exit(134); }
     JSValue out = call_runtime(ctx, "uncaught", 1, &exc);
     if (JS_IsException(out)) { JS_Throw(ctx, exc); dump_error(ctx); exit(1); }
     JS_FreeValue(ctx, out);
@@ -925,37 +932,41 @@ static int repl(JSRuntime *rt, JSContext *ctx) {
 
 /* Deterministic 16-byte-header allocator for WASI so js_malloc_usable_size never drifts
  * with dlmalloc chunk coalescing (preventing js_free_rt malloc_size underflow aborts). */
-static void *wasi_calloc(void *opaque, size_t count, size_t size) {
-    (void)opaque;
-    if (count && size > (SIZE_MAX - 16) / count) return NULL;
-    size_t total = count * size;
-    size_t *p = calloc(1, total + 16);
-    if (!p) return NULL;
-    p[0] = total;
+static size_t heap_used;
+static bool heap_takes(size_t size, size_t instead_of) {
+    size_t others = heap_used - instead_of, limit = HEAP_LIMIT + (out_of_memory ? HEAP_RESERVE : 0);
+    if (size <= limit && others <= limit - size) return true;
+    out_of_memory = true;
+    return false;
+}
+static void *heap_block(size_t *p, size_t size, size_t instead_of) {
+    if (!p) { out_of_memory = true; return NULL; }
+    heap_used += size - instead_of;
+    p[0] = size;
     return (char *)p + 16;
 }
 static void *wasi_malloc(void *opaque, size_t size) {
     (void)opaque;
-    if (size > SIZE_MAX - 16) return NULL;
-    size_t *p = malloc(size + 16);
-    if (!p) return NULL;
-    p[0] = size;
-    return (char *)p + 16;
+    return heap_takes(size, 0) ? heap_block(malloc(size + 16), size, 0) : NULL;
+}
+static void *wasi_calloc(void *opaque, size_t count, size_t size) {
+    (void)opaque;
+    if (count && size > (SIZE_MAX - 16) / count) return NULL;
+    size *= count;
+    return heap_takes(size, 0) ? heap_block(calloc(1, size + 16), size, 0) : NULL;
 }
 static void wasi_free(void *opaque, void *ptr) {
     (void)opaque;
     if (!ptr) return;
-    free((char *)ptr - 16);
+    size_t *p = (size_t *)((char *)ptr - 16);
+    heap_used -= p[0];
+    free(p);
 }
 static void *wasi_realloc(void *opaque, void *ptr, size_t size) {
-    (void)opaque;
     if (!ptr) return wasi_malloc(opaque, size);
     if (size == 0) { wasi_free(opaque, ptr); return NULL; }
-    if (size > SIZE_MAX - 16) return NULL;
-    size_t *p = realloc((char *)ptr - 16, size + 16);
-    if (!p) return NULL;
-    p[0] = size;
-    return (char *)p + 16;
+    size_t *p = (size_t *)((char *)ptr - 16), old = p[0];
+    return heap_takes(size, old) ? heap_block(realloc(p, size + 16), size, old) : NULL;
 }
 static size_t wasi_malloc_usable_size(const void *ptr) {
     return ptr ? *(const size_t *)((const char *)ptr - 16) : 0;
@@ -967,7 +978,6 @@ static const JSMallocFunctions WASI_MF = {
 int main(int argc, char **argv) {
     bool interactive = argc >= 2 && !strcmp(argv[1], "-i");
     JSRuntime *rt = JS_NewRuntime2(&WASI_MF, NULL);
-    JS_SetMemoryLimit(rt, 48 * 1024 * 1024);
     JS_SetMaxStackSize(rt, 1024 * 1024);
     JSContext *ctx = JS_NewContext(rt);
     install_globals(ctx, interactive ? argc - 2 : 0, interactive ? argv + 2 : NULL);

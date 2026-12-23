@@ -9,11 +9,14 @@ const BUILTINS = {
   child_process: () => load('child_process'), crypto: () => load('crypto'), events: () => load('events').EventEmitter,
   fs: () => fs, 'fs/promises': () => fs.promises, http: () => load('http').http, https: () => load('http').http,
   module: () => moduleApi, os: () => load('os'), path: () => path, 'path/posix': () => path, process: () => process,
-  querystring: () => load('querystring'), readline: () => load('readline'), 'readline/promises': () => load('readline').promises,
+  perf_hooks: () => load('perf'), querystring: () => load('querystring'), readline: () => load('readline'), 'readline/promises': () => load('readline').promises,
+  stream: () => load('stream'), 'stream/promises': () => load('stream').promises, 'stream/consumers': () => load('stream').consumers,
   string_decoder: () => load('string_decoder'), test: () => load('node_test'), timers: () => load('timers'),
   'timers/promises': () => load('timers').promises, tty: () => load('stdio').tty, url: () => load('url'),
-  util: () => load('util'), 'util/types': () => load('util').types,
+  util: () => load('util'), 'util/types': () => load('util').types, v8: () => v8,
 }
+/** What programs ask of node:v8 here: no snapshot is being built, and flags change nothing. */
+const v8 = { startupSnapshot: { isBuildingSnapshot: () => false }, setFlagsFromString() {} }
 const builtinName = name => {
   const bare = name.startsWith('node:') ? name.slice(5) : name
   return Object.hasOwn(BUILTINS, bare) && (bare !== 'test' || bare !== name) ? bare : null
@@ -50,7 +53,10 @@ function pick(target, conditions, star) {
 }
 function exportsEntry(exported, subpath, conditions) {
   const bySubpath = exported && typeof exported === 'object' && !Array.isArray(exported) && Object.keys(exported).some(k => k.startsWith('.'))
-  const map = bySubpath ? exported : { '.': exported }
+  return mapEntry(bySubpath ? exported : { '.': exported }, subpath, conditions)
+}
+/** What a package.json's "exports" or "imports" has for `subpath`. */
+function mapEntry(map, subpath, conditions) {
   if (Object.hasOwn(map, subpath)) return pick(map[subpath], conditions)
   for (const key of Object.keys(map)) {
     const at = key.indexOf('*')
@@ -75,6 +81,21 @@ function inPackage(dir, subpath, conditions) {
   return subpath ? asPath(path.join(dir, subpath)) : asPath(dir)
 }
 
+/** `#name`: a file or package that the nearest package.json lists under "imports". */
+function resolveOwn(base, name, conditions) {
+  for (let dir = path.dirname(path.resolve(base)); ; dir = path.dirname(dir)) {
+    const manifest = readJson(path.join(dir, 'package.json'))
+    if (manifest) {
+      const entry = mapEntry(manifest.imports ?? {}, name, conditions)
+      if (entry?.startsWith('./')) { const hit = asFile(path.resolve(dir, entry)); if (hit) return hit }
+      else if (entry) return builtinName(entry) ? 'node:' + builtinName(entry) : resolveFile(path.join(dir, 'package.json'), entry, conditions)
+      break
+    }
+    if (dir === '/') break
+  }
+  throw Object.assign(new TypeError(`Package import specifier "${name}" is not defined imported from ${base}`), { code: 'ERR_PACKAGE_IMPORT_NOT_DEFINED' })
+}
+
 let mapped
 function resolveFile(base, name, conditions) {
   if (name.startsWith('file://')) name = load('url').fileURLToPath(name)
@@ -83,6 +104,7 @@ function resolveFile(base, name, conditions) {
     if (hit) return hit
     throw unknown(path.resolve(path.dirname(base), name), base)
   }
+  if (name.startsWith('#')) return resolveOwn(base, name, conditions)
   mapped ??= JSON.parse(process.env.CHRONOLOG_JS_MODULES || '{}')
   if (Object.hasOwn(mapped, name)) return mapped[name]
   const parts = name.split('/')
@@ -149,7 +171,8 @@ function makeRequire(base, parent) {
     const builtin = builtinName(name)
     if (builtin) return BUILTINS[builtin]()
     if (name.startsWith('node:')) throw Object.assign(new Error(`No such built-in module: ${name}`), { code: 'ERR_UNKNOWN_BUILTIN_MODULE' })
-    return loadFile(resolve(name), parent ?? { filename: base })
+    const file = resolve(name)
+    return builtinName(file) ? BUILTINS[builtinName(file)]() : loadFile(file, parent ?? { filename: base })
   }
   require.resolve = resolve
   require.cache = cache
@@ -162,6 +185,7 @@ function resolveImport(base, name) {
   const builtin = builtinName(name)
   if (builtin) return 'node:' + builtin
   if (name.startsWith('node:')) throw Object.assign(new Error(`No such built-in module: ${name}`), { code: 'ERR_UNKNOWN_BUILTIN_MODULE' })
+  base = base.replace(/^(?:eval at )+/, '') // code made by eval or new Function: from the file that made it
   return resolveFile(base.startsWith('/') ? base : path.resolve(base), name, ['import', 'node', 'default'])
 }
 

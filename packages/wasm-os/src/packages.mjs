@@ -53,6 +53,7 @@ export async function installStarterPackages(app, {
     wasmBytes: bytesByPath.get(spec.wasmPath),
     binName: pkgName,
     description: spec.description,
+    ...(spec.limits !== undefined ? { limits: spec.limits } : {}),
   })))
   /** @type {Awaited<ReturnType<typeof installOsPackage>>[]} */
   const installed = []

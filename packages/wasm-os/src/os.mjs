@@ -289,12 +289,12 @@ export async function imageToolBuildSources({ dir = PREINSTALLED_DIR, includeCod
   const out = []
   const seen = new Set()
   for (const name of includeCodingTools ? DEFAULT_CODING_STARTERS : []) {
-    const path = STARTER_PACKAGES[name]?.wasmPath
+    const spec = STARTER_PACKAGES[name], path = spec?.wasmPath
     if (!path || !existsSync(path) || seen.has(path)) continue
     seen.add(path)
     const bytes = new Uint8Array(readFileSync(path))
     if (bytes.byteLength < TOOL_BUILD_MIN_BYTES) continue
-    out.push({ name, bytes, maxMemoryBytes: commandLimits(bytes).maxMemoryBytes, lowerings: codingToolLowerings('wasm-eh-v1') })
+    out.push({ name, bytes, maxMemoryBytes: { ...commandLimits(bytes), ...spec.limits }.maxMemoryBytes, lowerings: codingToolLowerings('wasm-eh-v1') })
   }
   const clang = installedClangIndex(dir)
   if (clang) {
@@ -326,7 +326,7 @@ async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}
     if (!spec?.wasmPath || !existsSync(spec.wasmPath)) continue
     if (!blobs.has(spec.wasmPath)) {
       const bytes = new Uint8Array(readFileSync(spec.wasmPath))
-      const limits = commandLimits(bytes)
+      const limits = { ...commandLimits(bytes), ...spec.limits }
       const builds = bytes.byteLength >= TOOL_BUILD_MIN_BYTES
         ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes, lowerings: codingToolLowerings(exceptions) })
         : null
