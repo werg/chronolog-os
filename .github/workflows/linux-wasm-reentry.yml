@@ -1,5 +1,9 @@
 name: Native Linux user entry, signals, and exec
 on:
+  # Builds a Linux kernel from source (about 40 minutes): when its own files change, and weekly against
+  # the current Chronolog
+  schedule:
+    - cron: '47 3 * * 6'
   push:
     branches: [main]
     paths:
@@ -11,9 +15,6 @@ on:
       - 'tests/native-snapshot-fixture.mjs'
       - 'tests/native-reentry-reducer.test.mjs'
       - 'tests/native-replay.test.mjs'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vendor/chronolog/**'
       - 'packages/wasm-apps/toolchain.json'
       - 'scripts/build-wasm-apps.mjs'
       - '.github/workflows/linux-wasm-reentry.yml'
@@ -27,9 +28,6 @@ on:
       - 'tests/native-snapshot-fixture.mjs'
       - 'tests/native-reentry-reducer.test.mjs'
       - 'tests/native-replay.test.mjs'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vendor/chronolog/**'
       - 'packages/wasm-apps/toolchain.json'
       - 'scripts/build-wasm-apps.mjs'
       - '.github/workflows/linux-wasm-reentry.yml'

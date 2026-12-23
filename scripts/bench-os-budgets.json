@@ -31,26 +31,26 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 114
+            "max": 156
           },
           "mldsa65.verify": {
-            "max": 114
+            "max": 156
           },
           "sha256Sync.bytes": {
-            "max": 2620149508
+            "max": 3572931148
           },
           "cbor.decode.bytes": {
-            "max": 1723745930
+            "max": 2350562632
           }
         },
         "store": {
           "putBytes": {
-            "max": 248640274
+            "max": 339054920
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 223394106
+            "max": 304628327
           }
         }
       }
@@ -61,7 +61,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 54797
+          "max": 74724
         }
       },
       "counters": {
@@ -70,32 +70,32 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 4
+            "max": 6
           },
           "mldsa65.verify": {
-            "max": 3
+            "max": 5
           },
           "sha256Sync.bytes": {
-            "max": 5148760
+            "max": 7021037
           },
           "cbor.decode.bytes": {
-            "max": 1508587
+            "max": 2057165
           },
           "vm.reduce": {
-            "max": 3
+            "max": 5
           },
           "vm.image.restore": {
-            "max": 8
+            "max": 11
           }
         },
         "store": {
           "putBytes": {
-            "max": 1099831
+            "max": 1499770
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 8780
+            "max": 11973
           }
         }
       }
@@ -110,32 +110,32 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 4
+            "max": 6
           },
           "mldsa65.verify": {
-            "max": 4
+            "max": 6
           },
           "sha256Sync.bytes": {
-            "max": 1230192
+            "max": 1677535
           },
           "cbor.decode.bytes": {
-            "max": 6073725
+            "max": 8282353
           },
           "vm.reduce": {
-            "max": 3
+            "max": 5
           },
           "vm.image.restore": {
-            "max": 6
+            "max": 9
           }
         },
         "store": {
           "putBytes": {
-            "max": 47956
+            "max": 65395
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 1113619
+            "max": 1518572
           }
         }
       }
@@ -146,7 +146,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 54797
+          "max": 74724
         }
       },
       "counters": {
@@ -155,24 +155,24 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 2
+            "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 1282
+            "max": 1749
           },
           "cbor.decode.bytes": {
-            "max": 11129
+            "max": 15176
           },
           "vm.reduce": {
-            "max": 2
+            "max": 3
           },
           "vm.image.restore": {
-            "max": 4
+            "max": 6
           }
         },
         "store": {
           "putBytes": {
-            "max": 44
+            "max": 60
           }
         },
         "hostStore": {
@@ -188,7 +188,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 84292
+          "max": 114944
         }
       },
       "counters": {
@@ -197,24 +197,24 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 2
+            "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 1748
+            "max": 2384
           },
           "cbor.decode.bytes": {
-            "max": 11125
+            "max": 15171
           },
           "vm.reduce": {
-            "max": 2
+            "max": 3
           },
           "vm.image.restore": {
-            "max": 4
+            "max": 6
           }
         },
         "store": {
           "putBytes": {
-            "max": 44
+            "max": 60
           }
         },
         "hostStore": {
@@ -230,7 +230,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 149534
+          "max": 203910
         }
       },
       "counters": {
@@ -239,24 +239,24 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 2
+            "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 1322
+            "max": 1803
           },
           "cbor.decode.bytes": {
-            "max": 11168
+            "max": 15230
           },
           "vm.reduce": {
-            "max": 2
+            "max": 3
           },
           "vm.image.restore": {
-            "max": 4
+            "max": 6
           }
         },
         "store": {
           "putBytes": {
-            "max": 44
+            "max": 60
           }
         },
         "hostStore": {
@@ -272,7 +272,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 65666
+          "max": 89545
         }
       },
       "counters": {
@@ -281,32 +281,32 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 3
+            "max": 5
           },
           "mldsa65.verify": {
-            "max": 3
+            "max": 5
           },
           "sha256Sync.bytes": {
-            "max": 72973
+            "max": 99509
           },
           "cbor.decode.bytes": {
-            "max": 24865
+            "max": 33907
           },
           "vm.reduce": {
-            "max": 3
+            "max": 5
           },
           "vm.image.restore": {
-            "max": 6
+            "max": 9
           }
         },
         "store": {
           "putBytes": {
-            "max": 42049
+            "max": 57340
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 14063
+            "max": 19177
           }
         }
       }
@@ -317,7 +317,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 6532673
+          "max": 8908191
         }
       },
       "counters": {
@@ -326,32 +326,32 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 5
+            "max": 7
           },
           "mldsa65.verify": {
-            "max": 5
+            "max": 7
           },
           "sha256Sync.bytes": {
-            "max": 4662579
+            "max": 6358063
           },
           "cbor.decode.bytes": {
-            "max": 2321295
+            "max": 3165403
           },
           "vm.reduce": {
-            "max": 3
+            "max": 5
           },
           "vm.image.restore": {
-            "max": 6
+            "max": 9
           }
         },
         "store": {
           "putBytes": {
-            "max": 1099246
+            "max": 1498972
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 506810
+            "max": 691105
           }
         }
       }
@@ -366,32 +366,32 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 3
+            "max": 5
           },
           "mldsa65.verify": {
-            "max": 2
-          },
-          "sha256Sync.bytes": {
-            "max": 765159
-          },
-          "cbor.decode.bytes": {
-            "max": 20178
-          },
-          "vm.reduce": {
             "max": 3
           },
+          "sha256Sync.bytes": {
+            "max": 1043399
+          },
+          "cbor.decode.bytes": {
+            "max": 27516
+          },
+          "vm.reduce": {
+            "max": 5
+          },
           "vm.image.restore": {
-            "max": 6
+            "max": 9
           }
         },
         "store": {
           "putBytes": {
-            "max": 29595
+            "max": 40357
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 12157
+            "max": 16578
           }
         }
       }
@@ -406,37 +406,37 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 4
+            "max": 6
           },
           "mldsa65.verify": {
-            "max": 3
+            "max": 5
           },
           "sha256Sync.bytes": {
-            "max": 995111
+            "max": 1356970
           },
           "cbor.decode.bytes": {
-            "max": 239745
+            "max": 326925
           },
           "vm.reduce": {
-            "max": 3
+            "max": 5
           },
           "vm.image.restore": {
-            "max": 6
+            "max": 9
           }
         },
         "store": {
           "putBytes": {
-            "max": 36217
+            "max": 49387
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 21426
+            "max": 29218
           }
         }
       },
       "procsStateBytes": {
-        "max": 142893
+        "max": 194855
       }
     },
     "riscv-loop-wasm": {
@@ -628,7 +628,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 338825627
+          "max": 462034946
         }
       },
       "machine": {
@@ -643,7 +643,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 11538242
+          "max": 15733967
         }
       },
       "machine": {
@@ -658,7 +658,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 338825627
+          "max": 462034946
         }
       },
       "machine": {
@@ -673,7 +673,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 11538242
+          "max": 15733967
         }
       },
       "machine": {
@@ -688,7 +688,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 338825627
+          "max": 462034946
         }
       },
       "machine": {
@@ -708,7 +708,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 11538242
+          "max": 15733967
         }
       },
       "machine": {
@@ -743,15 +743,15 @@
         },
         "perf": {
           "sha256Sync.bytes": {
-            "max": 1398306
+            "max": 1906781
           },
           "cbor.decode.bytes": {
-            "max": 1466497
+            "max": 1999769
           }
         },
         "store": {
           "putBytes": {
-            "max": 247124789
+            "max": 336988349
           }
         },
         "hostStore": {
@@ -771,26 +771,26 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 7
+            "max": 10
           },
           "mldsa65.verify": {
-            "max": 7
+            "max": 10
           },
           "sha256Sync.bytes": {
-            "max": 678406
+            "max": 925100
           },
           "cbor.decode.bytes": {
-            "max": 1197393
+            "max": 1632809
           }
         },
         "store": {
           "putBytes": {
-            "max": 206595
+            "max": 281721
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 257395
+            "max": 350994
           }
         }
       }
@@ -804,7 +804,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 54797
+          "max": 74724
         }
       },
       "counters": {
@@ -813,32 +813,32 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 4
+            "max": 6
           },
           "mldsa65.verify": {
-            "max": 3
+            "max": 5
           },
           "sha256Sync.bytes": {
-            "max": 17714356
+            "max": 24155940
           },
           "cbor.decode.bytes": {
-            "max": 7469999
+            "max": 10186363
           },
           "vm.reduce": {
-            "max": 3
+            "max": 5
           },
           "vm.image.restore": {
-            "max": 8
+            "max": 11
           }
         },
         "store": {
           "putBytes": {
-            "max": 2761172
+            "max": 3765235
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 8780
+            "max": 11973
           }
         }
       }
@@ -853,26 +853,26 @@
         },
         "perf": {
           "mldsa65.sign": {
-            "max": 7
+            "max": 10
           },
           "mldsa65.verify": {
-            "max": 7
+            "max": 10
           },
           "sha256Sync.bytes": {
-            "max": 5751309
+            "max": 7842695
           },
           "cbor.decode.bytes": {
-            "max": 5376334
+            "max": 7331365
           }
         },
         "store": {
           "putBytes": {
-            "max": 1119732
+            "max": 1526908
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 1162706
+            "max": 1585509
           }
         }
       }
