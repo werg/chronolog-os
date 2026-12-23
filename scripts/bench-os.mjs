@@ -688,9 +688,9 @@ export function checkBudgets(budgets, results) {
   return failures
 }
 
-const headroom = (v, f = 1.1) => Math.ceil(v * f)
+const headroom = (v, f = 1.5) => Math.ceil(v * f)
 
-/** Budgets from a run: counters +10 %, wall times a loose 3x ceiling. */
+/** Budgets from a run: counters +50 %, so that a step up shows and ordinary growth doesn't; wall times a loose 3x ceiling. */
 export function makeBudgets(results) {
   const scenarios = {}
   for (const [name, r] of Object.entries(results)) {

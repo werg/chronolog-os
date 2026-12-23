@@ -1,23 +1,23 @@
 name: Native Linux Wasm source and continuation probes
 on:
+  # Builds a Linux kernel from source (about 40 minutes): when its own files change, and weekly against
+  # the current Chronolog
+  schedule:
+    - cron: '17 3 * * 6'
   push:
     branches: [main]
     paths:
       - 'experiments/linux-wasm/**'
-      - 'vendor/chronolog/**'
       - 'tests/native-linux-step-state.test.mjs'
       - 'packages/wasm-apps/**'
       - 'scripts/build-wasm-apps.mjs'
-      - 'package*.json'
       - '.github/workflows/linux-wasm.yml'
   pull_request:
     paths:
       - 'experiments/linux-wasm/**'
-      - 'vendor/chronolog/**'
       - 'tests/native-linux-step-state.test.mjs'
       - 'packages/wasm-apps/**'
       - 'scripts/build-wasm-apps.mjs'
-      - 'package*.json'
       - '.github/workflows/linux-wasm.yml'
   workflow_dispatch:
 concurrency:
