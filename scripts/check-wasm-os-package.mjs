@@ -35,9 +35,12 @@ const procImports = {
   'chronolog-shell.wasm': [...interpreter, 'topic_write', 'source_push', 'user_lookup', 'source_query',
     'spawn', 'cas_get', 'sha1', 'cas_put'],
 }
-// The shell runs a program file (`./hello`) through libchronolog-posix's process calls.
+// The shell runs a program file (`./hello`) through libchronolog-posix's process calls; js runs
+// node:child_process's children with two of them.
 const extImports = {
   'chronolog-shell.wasm': ['pipe', 'posix_spawn', 'waitpid'],
+  // node:child_process
+  'js.wasm': ['posix_spawn', 'waitpid'],
 }
 
 // Treat known build-environment markers and common credential shapes as fatal.
