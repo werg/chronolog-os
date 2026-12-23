@@ -52,9 +52,9 @@ echo one > src; make; make; echo two > src; make; cat out`),
     run: sh("printf 'all: bad\\n\\t@echo not reached\\nbad:\\n\\t@exit 3\\n' > Makefile; /bin/make 2>/dev/null; echo rc=$?"), stdout: 'rc=2\n' },
   { name: 'tar round-trips a tree', needs: ['tar'],
     run: sh(`mkdir -p a/b; echo one > a/f; echo two > a/b/g; printf '#!/bin/sh\\n' > a/run; cp a/run a/plain
-/bin/tar --mode=a+x -cf t.tar a/run; mkdir out; /bin/tar -C out -xf t.tar; test -x out/a/run && echo executable
+/bin/tar --mode=a+x -cf t.tar a/run; mkdir out; /bin/tar -C out -xf t.tar; /bin/tar -C out -cf again.tar a/run; /bin/tar -tvf again.tar > list; read mode rest < list; echo $mode
 /bin/tar -cf t.tar a; /bin/tar -tf t.tar | sort; rm -r out; mkdir out; /bin/tar -C out -xf t.tar; cat out/a/f out/a/b/g`),
-    stdout: 'executable\na/\na/b/\na/b/g\na/f\na/plain\na/run\none\ntwo\n' },
+    stdout: '-rwxr-xr-x\na/\na/b/\na/b/g\na/f\na/plain\na/run\none\ntwo\n' },
   { name: 'gzip round trip, and a corrupt file is refused', needs: ['gzip'],
     run: sh("echo squeeze > f; /bin/gzip f; test -e f || echo replaced; /bin/gzip -dc f.gz; echo junk > g.gz; /bin/gzip -t g.gz 2>/dev/null; echo rc=$?"),
     stdout: 'replaced\nsqueeze\nrc=1\n' },

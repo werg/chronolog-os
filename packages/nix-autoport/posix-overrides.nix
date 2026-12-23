@@ -18,9 +18,14 @@ final: prev: {
     makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags;
   });
 
-  # unzip knows Unix systems by name, and declares nothing from unistd.h for one it does not know.
+  # gzip takes its mode from its name; nixpkgs installs shell scripts for these.
+  gzip = prev.gzip.overrideAttrs (o: {
+    postInstall = (o.postInstall or "") + "\nfor name in gunzip uncompress zcat; do ln -sf gzip $out/bin/$name; done\n";
+  });
+
+  # unzip knows Unix systems by name, and includes neither unistd.h nor utime.h for one it does not know.
   unzip = prev.unzip.overrideAttrs (o: {
-    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DSYSV" "-DMODERN" ]; };
+    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DSYSV" "-DMODERN" "-include" "utime.h" ]; };
   });
 
   # xz: no threads (liblzma's threaded encoder reports the missing pthread_create as "Out of
