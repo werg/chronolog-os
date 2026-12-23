@@ -43,14 +43,20 @@ jobs:
             .github/actions/wasi-output .github/workflows/reproducible-wasi.yml; then
             echo 'verify=true' >> "$GITHUB_OUTPUT"
           fi
-          for manifest in packages/wasm-os/package.json packages/wasm-os-apps/package.json packages/wasm-os-tools/package.json packages/nix-autoport/package.json; do
-            old=$(git show "$BEFORE:$manifest" 2>/dev/null | jq -er .version || echo "")
-            new=$(jq -er .version "$manifest")
-            if [[ "$old" != "$new" ]]; then
-              echo 'changed=true' >> "$GITHUB_OUTPUT"
-              break
-            fi
+          # wasm-os-nixpkgs goes out with the GitHub release only
+          version_of() { git show "$1:packages/nix-autoport/package.json" 2>/dev/null | jq -er .version; }
+          changed=false
+          [[ "$(version_of "$BEFORE")" == "$(version_of HEAD)" ]] || changed=true
+          # The others are asked of npm, not of the push before: that one's run may have been cancelled
+          for manifest in packages/wasm-os/package.json packages/wasm-os-apps/package.json packages/wasm-os-tools/package.json; do
+            url="https://registry.npmjs.org/$(jq -er '(.name | sub("/"; "%2f")) + "/" + .version' "$manifest")"
+            case "$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' "$url")" in
+              200) ;;
+              404) changed=true ;;
+              *) echo "npm did not answer for $url" >&2; exit 1 ;;
+            esac
           done
+          if [[ $changed == true ]]; then echo 'changed=true' >> "$GITHUB_OUTPUT"; fi
 
   # Fast 30s preflight gate before launching Nix/WASI runners: catches broken JS,
   # apps manifests, conflict markers, or Chronolog asset mismatches immediately.
