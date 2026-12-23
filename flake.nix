@@ -121,6 +121,8 @@
           ncurses = self.packages.${system}.wasi-posix-ncurses;
         };
         dot = import ./packages/specialty/dot.nix { pkgs = forSystem system; };
+        # The sandbox's `nix`, a program of its own under LGPL-2.1-or-later: packages/nix-eval/README.md.
+        nix-eval = import ./packages/nix-eval { pkgs = forSystem system; };
         wasm-tools = self.packages.${system}.default;
         wasi-ports-manifest = (forSystem system).writeText "wasi-ports.json" (builtins.toJSON
           (lib.mapAttrs (name: port: {
