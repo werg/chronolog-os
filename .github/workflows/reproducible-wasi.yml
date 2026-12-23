@@ -91,9 +91,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13.5'
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Compare all interactive applications and manifests with their checked-in bytes
@@ -131,9 +128,6 @@ jobs:
         with:
           name: wasi-ubuntu-22.04-${{ github.sha }}
           path: second
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13.5'
       - uses: actions/download-artifact@v8
         with:
           name: python-ubuntu-24.04-${{ github.sha }}
@@ -157,7 +151,6 @@ jobs:
       - name: Require a byte-identical and complete command set
         run: |
           node scripts/verify-wasi-builds.mjs first second verified
-      - uses: ./.github/actions/portable-tools
       - name: Exercise the verified builds in the log
         run: |
           mkdir -p packages/specialty/artifacts

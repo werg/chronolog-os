@@ -131,7 +131,7 @@ test('an environment locks the image\'s Python, and its command reads CSV and co
 })
 
 // The pinned archives come from PyPI, or from CHRONOLOG_WHEEL_CACHE (packages/core/python.mjs <dir>
-// fills one); the build host's python3.13 compiles their bytecode.
+// fills one); the image's own Python compiles their bytecode.
 const wheelCache = process.env.CHRONOLOG_WHEEL_CACHE
 test('the python preset mounts its pinned libraries, and a command imports them and runs pytest with no pip', { timeout: 600_000 }, async t => {
   const { readFile } = await import('node:fs/promises')

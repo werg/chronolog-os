@@ -19,6 +19,7 @@ on:
       - 'packages/wasi-posix/Makefile'
       - 'packages/wasm-os/src/cpython.mjs'
       - 'packages/wasm-os/src/python-libs.mjs'
+      - 'packages/wasm-os/src/python-node.mjs'
       - 'packages/wasm-os/src/jobs.mjs'
       - 'packages/wasm-os/src/env.mjs'
       - 'packages/wasm-os/src/preinstalled.mjs'
@@ -47,6 +48,7 @@ on:
       - 'packages/wasi-posix/Makefile'
       - 'packages/wasm-os/src/cpython.mjs'
       - 'packages/wasm-os/src/python-libs.mjs'
+      - 'packages/wasm-os/src/python-node.mjs'
       - 'packages/wasm-os/src/jobs.mjs'
       - 'packages/wasm-os/src/env.mjs'
       - 'packages/wasm-os/src/preinstalled.mjs'
@@ -87,9 +89,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13.5'
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Run the interpreter just built, alone and with child processes
@@ -123,9 +122,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13.5'
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - id: python-image-key
@@ -136,7 +132,8 @@ jobs:
               cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
               cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
               sha256sum scripts/build-python-image.mjs scripts/build-job-programs.mjs \
-                packages/wasm-os/src/python-libs.mjs packages/wasm-os/src/cpython.mjs \
+                packages/wasm-os/src/python-libs.mjs packages/wasm-os/src/python-node.mjs \
+                packages/wasm-os/src/cpython.mjs \
                 packages/wasm-os/src/jobs.mjs packages/wasm-os/src/preinstalled.mjs \
                 packages/wasm-os/src/env.mjs package-lock.json
               find vendor/chronolog -type f 2>/dev/null | sort | xargs sha256sum

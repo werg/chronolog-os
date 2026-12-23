@@ -4,7 +4,6 @@
 // itself reported; "as of" names a state between cells; a published page runs nothing.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
@@ -12,6 +11,7 @@ import {
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue } from '../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml, PUBLISHED_POLICY } from '../scripts/desktop-apps/notebook-publish.mjs'
+import { imagePython } from './image-python.mjs'
 import { present } from './present.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
@@ -202,8 +202,7 @@ test('a published page shows the cells and their outputs and runs nothing', () =
   assert.ok(page.includes('<b>hi</b>'), 'HTML outputs are cleaned as the notebook cleans them')
 })
 
-test('the CPython driver reports pip\'s requests at once, draws open figures and names missing libraries', () => {
-  assert.ok(python(), 'this test runs the driver on the host python3')
+test('the CPython driver reports pip\'s requests at once, draws open figures and names missing libraries', async () => {
   const driver = readFileSync(new URL('../packages/wasm-os/src/chronolog_kernel.py', import.meta.url), 'utf8')
   // Stand-ins for chronolog_pip (its reporter) and matplotlib.pyplot (two open figures).
   const harness = String.raw`
@@ -242,9 +241,8 @@ sys.meta_path.insert(0, Absent())
 third = driver.handle(kernel, json.dumps({'id': 'r3', 'op': 'execute', 'cell': 'c3', 'source': 'import matplotlib'}))
 print(json.dumps({'written': out.getvalue(), 'first': first, 'second': second, 'third': third, 'reporter_cleared': pip.reporter is None, 'open': len(figures)}))
 `
-  const run = spawnSync(present(python()), ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
-  assert.equal(run.status, 0, run.stderr)
-  const result = JSON.parse(present(run.stdout.trim().split('\n').at(-1)))
+  const stdout = await imagePython(harness, { stdin: driver })
+  const result = JSON.parse(present(stdout.trim().split('\n').at(-1)))
   assert.ok(result.written.startsWith(MARK) && result.written.endsWith('\n') && result.written.split('\n').length === 2,
     'one progress frame, written while the cell ran')
   assert.deepEqual(JSON.parse(result.written.slice(MARK.length)), { event: 'fetch', url: 'https://pypi.org/simple/x/', type: 'progress', id: 'r1', cell: 'c1' })
@@ -257,8 +255,3 @@ print(json.dumps({'written': out.getvalue(), 'first': first, 'second': second, '
   assert.equal(result.third.status, 'error')
   assert.match(result.third.outputs[0].traceback.at(-1), /^matplotlib is not installed in this OS\. Run %pip install matplotlib/u)
 })
-
-function python() {
-  for (const name of ['python3.13', 'python3']) if (spawnSync(name, ['-c', 'pass']).status === 0) return name
-  return null
-}

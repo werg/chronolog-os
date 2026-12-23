@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { buffer } from 'node:stream/consumers'
+import { gzipSync } from 'node:zlib'
+import { pack } from 'tar-stream'
 import { checkNpmRelease } from '../scripts/check-npm-release.mjs'
 import { tempDir } from './temp-dir.mjs'
 
@@ -12,9 +14,10 @@ test('allow new npm versions and byte-identical retries before publishing to Cor
   const cwd = tempDir(t, 'core-npm-')
   const archive = join(cwd, 'candidate.tgz')
   const pkg = { name: '@chronolog/wasm-os', version: '0.2.1-rc.1' }
-  mkdirSync(join(cwd, 'package'))
-  writeFileSync(join(cwd, 'package/package.json'), JSON.stringify(pkg))
-  execFileSync('tar', ['-czf', archive, 'package/package.json'], { cwd })
+  const tar = pack()
+  tar.entry({ name: 'package/package.json' }, JSON.stringify(pkg))
+  tar.finalize()
+  writeFileSync(archive, gzipSync(await buffer(tar)))
   const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
   const expected = { ...pkg, integrity }
   const check = (status, body) => checkNpmRelease(archive, async () => Response.json(body ?? {}, { status }))
