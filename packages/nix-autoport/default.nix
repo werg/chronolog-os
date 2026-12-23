@@ -28,8 +28,8 @@ let
     else null;
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
-  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./chronolog.nix ]
-    ++ lib.filesystem.listFilesRecursive ./compat ++ [ ./posix-overrides.nix ] ++ lib.filesystem.listFilesRecursive ./patches;
+  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./chronolog.nix ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
+    ++ lib.filesystem.listFilesRecursive ./compat ++ [ ./posix-overrides.nix ];
   overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
     + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}\n");
@@ -56,7 +56,8 @@ let
   ++ lib.optionals (!posix) [ "-isystem" "${compatSrc}/wrap" "-idirafter" "${compatSrc}/include" ] ++ sjljCflags;
   wasiLdflags = posix:
     lib.optionals posix ([ "-L${posixHook.lib}" ] ++ map (l: "-l${l}") (posixHook.libs or []))
-    ++ [ "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
+    # printf and scanf of long double trap without wasi-libc's separate archive (5 KiB).
+    ++ [ "-lc-printscan-long-double" "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
     ++ lib.optional (!posix) "-lwasi-emulated-getpid" ++ [ "-lwasi-emulated-mman" "-lsetjmp" "-lunwind" ]
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
@@ -73,12 +74,15 @@ let
   # With libchronolog-posix: its sigaction and sigprocmask are POSIX signals (readline, bash), and
   # its posix_spawnp runs only /pkg packages, so a script without #! is never executed and gnulib
   # need not replace posix_spawnp with a fork-based copy (its cross-compiling guess is "no").
+  # configure-answers.json holds what the configure tests of findutils and coreutils answer when their
+  # programs really run in wasi-proc-v3, where that differs from gnulib's cross-compiling guess: a
+  # wrong guess adds a replacement that costs size, and in findutils' case broke fchdir.
   posixConfigureCache = {
     bash_cv_signal_vintage = "posix";
     gl_cv_func_posix_spawnp_secure_exec = "yes";
-  };
+  } // builtins.fromJSON (builtins.readFile ./configure-answers.json);
   # Exported from the compiler's setup hook so structured-attrs builds see them too.
-  configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${v}\n")
+  configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n")
     (configureCache // lib.optionalAttrs posix posixConfigureCache));
 
   # Runtime-only script interpreters (wrapper scripts, *-config scripts) come from the build
@@ -154,7 +158,7 @@ let
             echo -L${libcxx}/lib >> $out/nix-support/cc-ldflags
             echo ${lib.escapeShellArgs (wasiCflags posix)} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
             echo ${lib.escapeShellArgs (wasiLdflags posix)} ${lib.optionalString (!posix) "-L${compatLib}/lib -lchronolog-wasi-compat"} >> $out/nix-support/cc-ldflags
-            printf '${configureExports posix}' >> $out/nix-support/setup-hook
+            printf %s ${lib.escapeShellArg (configureExports posix)} >> $out/nix-support/setup-hook
           '';
         });
       in buildPackages.addAttrsToDerivation { doCheck = false; doInstallCheck = false; }
@@ -188,6 +192,9 @@ let
         cp libintl.a libasprintf.a $out/lib/
       '';
     };
+    # The wrappers are bash scripts that add a compiler's search paths; the guest gets the program.
+    pkgconf = prev.pkgconf-unwrapped;
+    pkg-config = prev.pkg-config-unwrapped;
     # nixpkgs picks OpenSSL's target by system and knows none for WebAssembly: the generic 32-bit
     # one, without assembly, threads, coroutines, loadable modules or locked memory.
     openssl = prev.openssl.overrideAttrs (o: {
@@ -254,17 +261,28 @@ let
       noDef = !choice.default;
       feats = choice.features;
       cc = native.pkgsCross.wasi32.stdenv.cc;
+      start = native.pkgsCross.wasi32.stdenv.mkDerivation {
+        name = "chronolog-rust-start.o";
+        dontUnpack = true;
+        buildPhase = "$CC -O2 -c ${./rust/start.c} -o $out";
+        dontInstall = true;
+        dontFixup = true;
+      };
       extraFlags = d.cargoBuildFlags or [];
     in native.stdenv.mkDerivation {
       pname = "${pname}-wasip1";
       inherit version;
       inherit (d) src cargoDeps;
       patches = d.patches or [];
+      postPatch = ''
+        bash ${./rust/crates.sh} "$cargoDepsCopy"
+      '';
       nativeBuildInputs = [ rustWasi native.rustPlatform.cargoSetupHook ];
       dontConfigure = true;
       doCheck = false;
       doInstallCheck = false;
       CARGO_BUILD_TARGET = "wasm32-wasip1";
+      CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS = "-C link-arg=${start} -C link-arg=-zstack-size=8388608";
       CC_wasm32_wasip1 = "${cc}/bin/${cc.targetPrefix}cc";
       AR_wasm32_wasip1 = "${cc.bintools}/bin/${cc.targetPrefix}ar";
       CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
