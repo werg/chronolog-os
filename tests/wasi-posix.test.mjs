@@ -77,7 +77,7 @@ const expected = {
   children: 'children: 128 spawned, then EAGAIN; reaped 128\n',
   script: './script: an argument\nexit 6\n',
   // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
-  account: 'before: none\nann uid=0 home=/home/ann\ngroup ann, bob unknown\nsetuid(0)=0 setuid(5)=-1 EPERM\n',
+  account: 'before: none\nann uid=1001 home=/home/ann\ngroup ann, bob unknown\nhome owned by 1001:1000\nsetuid(self)=0 setuid(0)=-1 EPERM\n',
   files: 'chown: self=0 other=-1 EPERM\nlock: -1 ENOSYS, holder=none\nmkdtemp ok\n',
   suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',
 }

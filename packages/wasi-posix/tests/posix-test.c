@@ -411,10 +411,12 @@ int main(int argc, char **argv, char **envp) {
     setenv("USER", "ann", 1);
     setenv("HOME", "/home/ann", 1);
     pw = getpwnam("ann");
-    printf("%s uid=%u home=%s\n", pw ? pw->pw_name : "none", pw ? (unsigned)pw->pw_uid : 1, pw ? pw->pw_dir : "");
+    printf("%s uid=%u home=%s\n", pw ? pw->pw_name : "none", pw ? (unsigned)pw->pw_uid : 0, pw ? pw->pw_dir : "");
     struct group *gr = getgrgid(getgid());
     printf("group %s, bob %s\n", gr ? gr->gr_name : "none", getpwnam("bob") ? "exists" : "unknown");
-    printf("setuid(0)=%d setuid(5)=%d %s\n", setuid(0), setuid(5), errno == EPERM ? "EPERM" : strerror(errno));
+    struct stat st;
+    printf("home owned by %u:%u\n", stat("/tmp", &st) ? 0 : (unsigned)st.st_uid, (unsigned)st.st_gid);
+    printf("setuid(self)=%d setuid(0)=%d %s\n", setuid(getuid()), setuid(0), errno == EPERM ? "EPERM" : strerror(errno));
     return 0;
   }
   if (!strcmp(c, "files")) {
