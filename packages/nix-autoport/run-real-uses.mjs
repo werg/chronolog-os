@@ -47,6 +47,33 @@ async function terminalProgram(bytes) {
 }
 
 /**
+ * Run the uses of every package of `packages`, which are in `cas`. The result names the commands that may be offered:
+ * of a package whose uses all pass, those that a use names; of any other package, none.
+ * @param {Cas} cas
+ * @param {readonly { attr: string, commands: readonly { name: string, pkgRef: CasRef }[] }[]} packages where two have a
+ *   command of one name, the first one's is what other packages' uses get
+ * @param {{ report?: (result: UseResult) => void, only?: ReadonlySet<string> }} [options] `only`: the attributes to run,
+ *   while the other packages are there for their uses
+ * @returns {Promise<Map<string, { commands: Set<string>, failed: UseResult[] }>>} by attribute
+ */
+export async function provenCommands(cas, packages, { report = () => {}, only } = {}) {
+  /** @type {Record<string, CasRef>} */
+  const all = {}
+  for (const pkg of packages) for (const c of pkg.commands) all[c.name] ??= c.pkgRef
+  const proven = new Map()
+  for (const { attr, commands } of packages) {
+    if (only && !only.has(attr)) continue
+    const results = REAL_USES[attr] ? await runRealUses(cas, attr, { ...all, ...Object.fromEntries(commands.map(c => [c.name, c.pkgRef])) })
+      : [{ attr, does: '', ok: false, missing: [], detail: 'no use is written for it in packages/nix-autoport/real-uses.mjs' }]
+    results.forEach(report)
+    const failed = results.filter(r => !r.ok)
+    const named = new Set((REAL_USES[attr] ?? []).flatMap(commandsOf))
+    proven.set(attr, { failed, commands: new Set(failed.length ? [] : commands.map(c => c.name).filter(name => named.has(name))) })
+  }
+  return proven
+}
+
+/**
  * Run the uses of the package `attr` in an OS that has the commands they name and no others.
  * @param {Cas} cas
  * @param {string} attr

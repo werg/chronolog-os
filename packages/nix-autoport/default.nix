@@ -33,7 +33,7 @@ let
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
   recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./chronolog.nix ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
-    ++ lib.filesystem.listFilesRecursive ./compat ++ [ ./posix-overrides.nix ];
+    ++ lib.filesystem.listFilesRecursive ./compat ++ lib.filesystem.listFilesRecursive ./patches ++ [ ./posix-overrides.nix ];
   overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
     + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}:${toString (posixHook.libs or [ ])}\n");
@@ -84,6 +84,7 @@ let
   # wrong guess adds a replacement that costs size, and in findutils' case broke fchdir.
   posixConfigureCache = {
     bash_cv_signal_vintage = "posix";
+    ac_cv_func_mkfifo = "no";   # it is there and says ENOSYS; make's jobserver then uses a pipe
     gl_cv_func_posix_spawnp_secure_exec = "yes";
   } // builtins.fromJSON (builtins.readFile ./configure-answers.json);
   # Exported from the compiler's setup hook so structured-attrs builds see them too.

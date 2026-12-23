@@ -4,7 +4,9 @@
 //   node scripts/build-nix-catalogue.mjs [<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--fresh] [--out dist]
 // It holds the OS image's packages (packages/nix-autoport/artifacts/), what the current catalogue holds
 // beyond them, and the attributes named here, which it converts, validates and smoke-runs first (this
-// needs Nix). One that fails is reported and left out. --fresh starts without the current catalogue.
+// needs Nix). Then it uses each package for real (packages/nix-autoport/real-uses.mjs) on the Chronolog
+// this checkout has. One that fails is reported and left out, and so is a command that no use names.
+// --fresh starts without the current catalogue.
 // Writes packages/wasm-os/src/nix-catalogue.json and <out>/chronolog-nix-catalogue-<sha12>.bin, puts
 // the archive in this machine's cache, so the catalogue works here at once, and prints the `gh release` command that
 // publishes the archive where the index says it is. Upload it, then commit the index.
@@ -16,6 +18,7 @@ import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { privateImageCacheDir } from '../packages/wasm-os/src/image-cache.mjs'
 import { buildNixCatalogue, catalogueEntry, nixpkgsMeta } from '../packages/wasm-os/src/nix/catalogue.mjs'
+import { provenCommands } from '../packages/nix-autoport/run-real-uses.mjs'
 import { packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
 import { convertOne, smokeRows } from '../packages/wasm-os/src/nix/pipeline.mjs'
 import { loadNixCatalogue, NIX_CATALOGUE_PATH, nixCatalogueCacheDir, provideNixPackages } from '../packages/wasm-os/src/nix-catalogue-node.mjs'
@@ -70,6 +73,18 @@ async function main() {
       packages.set(pkg.attr, pkg)
     }
   }
+  const proven = await provenCommands(cas, [
+    ...converted.map(([pkg, include]) => ({ attr: pkg.attr, commands: pkg.commands.filter(c => include(c.name)) })),
+    ...[...packages.values()].map(pkg => ({ attr: pkg.attr, commands: pkg.commands.map(c => ({ name: c.name, pkgRef: c.ref })) })),
+  ], { report: ({ attr, does, ok, missing, detail }) => {
+    if (!ok) console.log(`left out ${attr}: ${does || 'real use'}: ${missing.length ? `needs ${missing.join(', ')}` : detail}`)
+  } })
+  const admits = (/** @type {string} */ attr) => proven.get(attr)?.commands ?? new Set()
+  for (const pkg of [...packages.values()]) {
+    if (admits(pkg.attr).size) packages.set(pkg.attr, { ...pkg, commands: pkg.commands.filter(c => admits(pkg.attr).has(c.name)) })
+    else packages.delete(pkg.attr)
+  }
+  if ([...proven.values()].some(({ failed: uses }) => uses.length)) failed = true
   /** @type {Map<string, string[]>} */
   const unknown = new Map()
   for (const [{ attr, recipe: { nixpkgsRev } }] of converted) {
@@ -79,9 +94,10 @@ async function main() {
     for (const [attr, meta] of Object.entries(await nixpkgsMeta(rev, missing))) known.set(attr + '@' + rev, meta)
   }
   for (const [pkg, include] of converted) {
+    if (!admits(pkg.attr).size) continue
     const meta = known.get(pkg.attr + '@' + pkg.recipe.nixpkgsRev)
     if (!meta) throw new Error('NIXPKGS_META_MISSING:' + pkg.attr)
-    packages.set(pkg.attr, catalogueEntry(pkg, meta, include))
+    packages.set(pkg.attr, catalogueEntry(pkg, meta, name => include(name) && admits(pkg.attr).has(name)))
   }
 
   const rev = git('log', '-1', '--format=%H', '--', ...CONVERTER)

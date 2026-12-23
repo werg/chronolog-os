@@ -33,6 +33,9 @@
     env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DLARGE_FILE_SUPPORT" ]; };
   });
 
+  # A drive holds one name for a file, so link() says ENOTSUP; tar then extracts a copy.
+  gnutar = prev.gnutar.overrideAttrs (o: { patches = (o.patches or [ ]) ++ [ ./patches/tar-hard-link-copy.patch ]; });
+
   # xz: no threads (liblzma's threaded encoder reports the missing pthread_create as "Out of
   # memory"); mythread.h then hides its sigprocmask wrapper from wasm, which signals.c needs.
   xz = prev.xz.overrideAttrs (o: {
