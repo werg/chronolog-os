@@ -26,10 +26,10 @@ let
       let drv = import file { pkgs = native; };
       in { include = "${drv}/include"; lib = "${drv}/lib"; libs = [ (if hasFork then "chronolog-posix" else "chronolog-posix-basic") ]; }
     else null;
-  # fork and file modes (posix-processes-v1) came with Chronolog 0.3.6. For an older one, programs link
+  # fork and file modes (posix-processes-v1) come with Chronolog 0.3.8. For an older one, programs link
   # the library that says ENOSYS for them, and configure is told that there is no fork.
   chronologVersion = (builtins.fromJSON (builtins.readFile ../../vendor/chronolog/PIN.json)).packages."@chronolog/materializer".version;
-  hasFork = lib.versionAtLeast chronologVersion "0.3.6";
+  hasFork = lib.versionAtLeast chronologVersion "0.3.8";
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
   recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./chronolog.nix ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
