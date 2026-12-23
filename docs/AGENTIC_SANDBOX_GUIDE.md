@@ -245,7 +245,7 @@ console.log(result.stdout)
 
 | Source or command | What to expect |
 | --- | --- |
-| `starter:js`, `starter:node` | QuickJS-NG with CommonJS and ES modules, `node_modules`, every module of Node's by name, its event loop order, streams, `crypto` digests and key derivation, `zlib`, `util.inspect` output and `WebAssembly` 2.0 without SIMD, run by an interpreter. webpack builds with it. A child process runs to its end inside the spawn; `http` is a loopback inside the process; there are no sockets and no worker threads. |
+| `starter:js`, `starter:node` | QuickJS-NG with CommonJS and ES modules, `node_modules`, every module of Node's by name, its event loop order, streams, `crypto` digests and key derivation, `zlib`, `util.inspect` output and `WebAssembly` 2.0 without SIMD, run by an interpreter. webpack builds with it. Calls nest thousands deep, then comes a `RangeError`, as in Node. A child process runs to its end inside the spawn; `http` is a loopback inside the process; there are no sockets and no worker threads. |
 | `starter:jq` | JSON filters via jaq. |
 | `starter:tendril-build`, `starter:oxc`, `starter:ast` | Oxc page builds, transforms, diagnostics and outlines. Aliases reuse the binary. |
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
