@@ -176,7 +176,10 @@ jobs:
           DUCKDB_SDK_SHA256=$(sha256sum verified/cc.lib.zip | cut -d' ' -f1) \
             node packages/specialty/duckdb/build.mjs --object
           echo '64bae1456eebe4adbebb426f2b0504a62d2021c4e4b26fa7d529b8a5e3403217  packages/specialty/artifacts/duckdb-cli.o' | sha256sum -c -
-          node scripts/test-strict.mjs --group portable
+          # The same bytes as in the commit: the workflow "Wasm apps and OS performance" runs these tests on it.
+          if ! git diff --stat --exit-code -- packages/wasm-os/artifacts packages/wasm-os-tools/artifacts; then
+            node scripts/test-strict.mjs --group portable
+          fi
           CORE_PYTHON_DIR=python node scripts/test-strict.mjs --group core-python
           node packages/core/release.mjs --verified verified --python python --version 0.0.0-test --presets web,python,systems --out trial-locks
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
