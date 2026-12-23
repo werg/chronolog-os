@@ -1553,6 +1553,15 @@ impl Read for Random {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> { fs::File::open("/dev/urandom")?.read(out) }
 }
 
+/// What a command reads of the file `name`; the devices without an end are here, as the OS has no files for them.
+pub fn source(cwd: &str, name: &str) -> std::io::Result<Box<dyn Read>> {
+    Ok(match name {
+        "/dev/zero" => Box::new(std::io::repeat(0)),
+        "/dev/urandom" | "/dev/random" => Box::new(Random),
+        _ => Box::new(fs::File::open(resolve_path(cwd, name))?),
+    })
+}
+
 /// How much `dd` holds at a time, whatever its block size.
 const DD_CHUNK: u64 = 1 << 20;
 

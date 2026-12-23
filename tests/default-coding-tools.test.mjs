@@ -415,7 +415,7 @@ test('node streams print what Node prints, and commands of npm packages get thei
 
   // As `npm install` leaves a package with a command
   const packaged = await sh(`mkdir -p node_modules/.bin node_modules/tool/src
-echo '{"package":"tool","entry":"cli.mjs"}' > node_modules/.bin/tool.json
+printf '#!/bin/sh\\nexec node "$(dirname "$0")/../tool/cli.mjs" "$@"\\n' > node_modules/.bin/tool
 echo '{"name":"tool","imports":{"#case":{"browser":"./no.js","default":"./src/case.mjs"},"#p":"node:path"}}' > node_modules/tool/package.json
 echo 'export const upper = s => s.toUpperCase()' > node_modules/tool/src/case.mjs
 cat > node_modules/tool/cli.mjs <<'E'
@@ -425,10 +425,16 @@ let input = ''
 for await (const chunk of process.stdin) input += chunk
 console.log(basename(process.argv[1]), process.argv.slice(2).join('|'), upper(input.trim()))
 E
-echo '{"name":"app","scripts":{"up":"tr a-z A-Z"}}' > package.json
-echo piped | npx tool v7 'two words'; npx tool none; echo script | npm run up; echo "import '#absent'" > absent.mjs; node absent.mjs`)
-  assert.match(packaged.stdout, /^cli\.mjs v7\|two words PIPED\ncli\.mjs none \n[\s\S]*SCRIPT\n$/u, packaged.stderr)
+echo '{"name":"app","scripts":{"up":"tr a-z A-Z","prebuild":"echo before","build":"tool built"}}' > package.json
+echo piped | npx tool v7 'two words'; npx tool none; npm run build -- 'it is'; echo script | npm run up; echo "import '#absent'" > absent.mjs; node absent.mjs`)
+  assert.match(packaged.stdout, /^cli\.mjs v7\|two words PIPED\ncli\.mjs none \n[\s\S]*before\n[\s\S]*cli\.mjs built\|it is \n[\s\S]*SCRIPT\n$/u, packaged.stderr)
   assert.match(packaged.stderr, /ERR_PACKAGE_IMPORT_NOT_DEFINED/u)
+
+  // Nothing is cut short, random bytes are new each time, and a loop without an end stops
+  const files = await sh(`dd if=/dev/zero of=big bs=1M count=20 status=none; wc -c < big
+[ "$(head -c 9 /dev/urandom | base64)" != "$(head -c 9 /dev/urandom | base64)" ] && echo new
+timeout 0.5 sh -c 'while :; do :; done'; echo "ended $?"`)
+  assert.equal(files.stdout, '20971520\nnew\nended 124\n', files.stderr)
 
   // TypeScript needs over 100 MiB; past the limit a program is told why it stopped
   const room = await sh(`node -e 'const all = []; for (let i = 0; i < 120; i++) all.push(new Uint8Array(1 << 20).fill(1)); console.log(all.length)'`)

@@ -796,8 +796,8 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
     let mut rc = 0;
     let inputs = if files.is_empty() { vec!["-".to_string()] } else { files };
     for (i, file) in inputs.iter().enumerate() {
-        // `/dev/zero` has no end
-        let some = fs::File::open(resolve_path(cwd, file)).ok().filter(|_| cmd == "head" && unit == 'c' && !count.starts_with('-') && file != "-");
+        // `/dev/zero` and `/dev/urandom` have no end
+        let some = crate::coreutils::source(cwd, file).ok().filter(|_| cmd == "head" && unit == 'c' && !count.starts_with('-') && file != "-");
         let mut first = Vec::new();
         let data = if some.is_some_and(|f| f.take(n as u64).read_to_end(&mut first).is_ok()) { first.into() } else {
             match read_inputs(std::slice::from_ref(file), cwd, stdin, stderr, cmd) {
