@@ -1,0 +1,74 @@
+diff --git a/crates/brix-eval/src/builtins/mod.rs b/crates/brix-eval/src/builtins/mod.rs
+index 7ef6268..5b12003 100644
+--- a/crates/brix-eval/src/builtins/mod.rs
++++ b/crates/brix-eval/src/builtins/mod.rs
+@@ -78,8 +78,25 @@ pub fn register_all(ev: &Evaluator<'_>) {
+     );
+     constant(ev, "__storeDir", ev.mk_string(ev.config.store_dir.as_str()));
+     constant(ev, "__langVersion", Value::Int(6));
+-    // Pure evaluation: no search path.
+-    constant(ev, "__nixPath", ev.consts.empty_list.get());
++    // Empty in pure evaluation.
++    let nix_path: Vec<_> = ev
++        .config
++        .nix_path
++        .iter()
++        .map(|(prefix, path)| {
++            ev.mk_attrs(
++                vec![
++                    ev.attr(crate::symbol::sym::PATH, ev.mk_string(path)),
++                    ev.attr(crate::symbol::sym::PREFIX, ev.mk_string(prefix)),
++                ],
++                crate::SrcPos::NONE,
++            )
++        })
++        .collect();
++    constant(ev, "__nixPath", ev.mk_list_of_values(nix_path));
++    if let Some(system) = ev.config.current_system.clone() {
++        constant(ev, "__currentSystem", ev.mk_string(&system));
++    }
+     core::register(ev);
+     math::register(ev);
+     strings::register(ev);
+diff --git a/crates/brix-eval/src/evaluator.rs b/crates/brix-eval/src/evaluator.rs
+index 9991026..cf26e52 100644
+--- a/crates/brix-eval/src/evaluator.rs
++++ b/crates/brix-eval/src/evaluator.rs
+@@ -51,6 +51,11 @@ pub struct Config {
+     /// threads of the performance cores
+     /// ([`crate::cpus::performance_threads`]).
+     pub eval_cores: u32,
++    /// `NIX_PATH`: `(prefix, path)` of each entry of `builtins.nixPath`, in
++    /// order. Empty in pure evaluation.
++    pub nix_path: Vec<(String, String)>,
++    /// `builtins.currentSystem`; `None` leaves it out, as pure evaluation does.
++    pub current_system: Option<String>,
+     /// The `lint-*` settings: how the parser treats URL literals and
+     /// short or absolute path literals.
+     pub lints: brix_syntax::Lints,
+@@ -72,6 +77,8 @@ impl Default for Config {
+             experimental_features: BTreeSet::new(),
+             nix_version: "2.35.3".to_owned(),
+             eval_cores: 1,
++            nix_path: Vec::new(),
++            current_system: None,
+             lints: brix_syntax::Lints::default(),
+             timings: false,
+         }
+diff --git a/crates/brix-eval/src/stack.rs b/crates/brix-eval/src/stack.rs
+index fe0c70f..3e5836b 100644
+--- a/crates/brix-eval/src/stack.rs
++++ b/crates/brix-eval/src/stack.rs
+@@ -91,7 +91,11 @@ impl<'a> Evaluator<'a> {
+     /// decision, made inline when the window allows; see the module docs).
+     #[inline(always)]
+     pub(crate) fn with_stack<R>(&self, f: impl FnOnce() -> R) -> R {
+-        if self.stack_window.get().contains(stack_address()) {
++        // There `stacker` is not the crate of that name: it bounds the depth
++        // of the call stack, which no address tells, so every check asks it.
++        if cfg!(target_arch = "wasm32") {
++            stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, f)
++        } else if self.stack_window.get().contains(stack_address()) {
+             f()
+         } else {
+             self.with_stack_slow(f)

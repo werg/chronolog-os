@@ -107,7 +107,7 @@ export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
 // The OS's caps (os-browser.mjs): a run may use this much fuel unless the OS's settings say less.
-const DEFAULT_MAX_FUEL = 40_000_000_000
+const DEFAULT_MAX_FUEL = 100_000_000_000
 /**
  * The fuel of one slice of a job (its quantum): a job compiled with `polls: 'io+fuel'` stops after
  * it, so a program that never waits returns to the terminal between slices and Ctrl-C ends it at

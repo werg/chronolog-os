@@ -322,7 +322,7 @@ fuel to start. For just the standard library use `"python3": "image:python3"`
 alone under `packages`.
 
 The optional `--precompile` needs CPython 3.13 on the build host. An OS
-gives a run up to 40 billion fuel and 1 GiB of memory by default. Each
+gives a run up to 100 billion fuel and 1 GiB of memory by default. Each
 program runs within its package's own limits (`tool.limits`): the image's
 CPython 32 billion fuel and 512 MiB, the C compiler 20 billion and
 256 MiB, and the shell and the other image commands 64 MiB. An operator can
