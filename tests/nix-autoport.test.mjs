@@ -188,10 +188,11 @@ test('conversion drops scripts from bin/ and rewrites carried store paths at equ
   writeFileSync(join(dir, 'figlet'), MODULES.good)
   writeFileSync(join(dir, 'figlist'), '#!/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh\nls\n')
   writeFileSync(join(dir, 'README'), 'not a program\n')
+  writeFileSync(join(dir, '['), MODULES.good)
   const { candidates, dropped } = sortExecutables(dir, 'wasi')
   assert.deepEqual(candidates.map(c => c.name), ['figlet'])
-  assert.deepEqual(dropped.map(d => [d.name, d.reason]), [['README', 'unknown file format'], ['figlist', 'script']])
-  assert.equal(dropped[1].interpreter, '/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh')
+  assert.deepEqual(dropped.map(d => [d.name, d.reason]), [['README', 'unknown file format'], ['[', 'not a command name'], ['figlist', 'script']])
+  assert.equal(dropped[2].interpreter, '/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh')
   assert.deepEqual(sortExecutables(dir, 'rv64').candidates, [], 'a wasm file is not an rv64 executable')
 
   const own = '/nix/store/371rn24yn3m8l276xz14laazfgl69hdb-figlet-static-wasm32-unknown-wasip1-2.2.5'

@@ -4,6 +4,7 @@
 //! instance over WASI `/mnt`, `/pkg`, `/tmp` and in-memory pipeline buffers.
 
 use chronolog_proc_sdk::{lookup_users, UserLookup};
+use crate::access;
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
 use regex::{Regex, RegexBuilder};
@@ -1546,7 +1547,11 @@ fn cmd_test(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 
         return 1;
     }
     if slice[0] == "!" {
-        return if cmd_test("test", &slice[1..], cwd, stderr) == 0 { 1 } else { 0 };
+        return match cmd_test("test", &slice[1..], cwd, stderr) {
+            0 => 1,
+            1 => 0,
+            error => error,
+        };
     }
     if slice.len() == 1 {
         return if !slice[0].is_empty() { 0 } else { 1 };
@@ -1561,6 +1566,20 @@ fn cmd_test(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 
             "-f" => fs::metadata(resolve_path(cwd, val)).map(|m| m.is_file()).unwrap_or(false),
             "-d" => fs::metadata(resolve_path(cwd, val)).map(|m| m.is_dir()).unwrap_or(false),
             "-s" => fs::metadata(resolve_path(cwd, val)).map(|m| m.len() > 0).unwrap_or(false),
+            "-r" | "-w" | "-x" => {
+                let wanted = match op {
+                    "-r" => access::READ,
+                    "-w" => access::WRITE,
+                    _ => access::EXECUTE,
+                };
+                match access::access(&resolve_path(cwd, val)) {
+                    Ok(bits) => bits & wanted != 0,
+                    Err(e) => {
+                        let _ = writeln!(stderr, "{cmd}: {val}: cannot read its permissions: {e}");
+                        return 2;
+                    }
+                }
+            }
             _ => false,
         };
         return if ok { 0 } else { 1 };
