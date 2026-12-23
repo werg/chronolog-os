@@ -369,15 +369,15 @@ test('release refuses malformed requests without asking and requires an approval
 })
 
 test('the gateway is portable: no node: imports, Buffer or process in its module graph', () => {
-  const local = ['./operation.mjs', './http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs']
+  const local = ['./operation.mjs', './stopped.mjs', './friendly-errors.mjs', './http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs']
   for (const file of ['http.mjs', ...local.map(path => path.slice(2))]) {
     const source = readFileSync(new URL('../packages/wasm-os/src/' + file, import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gmu)].map(m => m[1])
-    assert.ok(imports.length > 0 || file === 'operation.mjs' || file === 'author-time.mjs' || file === 'base64.mjs', file)
+    assert.ok(imports.length > 0 || file === 'friendly-errors.mjs' || file === 'author-time.mjs' || file === 'base64.mjs', file)
     assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', ...local].includes(spec)), [], file)
     // base64.mjs may only feature-detect Node's Buffer, as a faster path; the test below runs it without.
     const checked = file === 'base64.mjs' ? source.replaceAll('const NodeBuffer = globalThis.Buffer', '') : source
-    assert.doesNotMatch(checked, /\bBuffer\b|\bprocess\.|require\(|node:/u, file)
+    assert.doesNotMatch(checked, /\bBuffer\b|\bprocess\.\w|require\(|node:/u, file)
   }
 })
 

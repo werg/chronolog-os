@@ -129,6 +129,10 @@
       "types": "./types/install-built.d.mts",
       "default": "./src/install-built.mjs"
     },
+    "./stopped": {
+      "types": "./types/stopped.d.mts",
+      "default": "./src/stopped.mjs"
+    },
     "./operation": {
       "types": "./types/operation.d.mts",
       "default": "./src/operation.mjs"

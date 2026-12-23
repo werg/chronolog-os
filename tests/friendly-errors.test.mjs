@@ -102,6 +102,12 @@ test('a fold waiting for an older private key reads as a friendly wait; another 
   const fault = present(explainFailure({ reason: 'host-fault', missing: [], message: 'FOLD_INTERRUPTED: host fault: PRIVATE_CONTENT_GET:CONTENT_CLOSED' }))
   assert.equal(fault.code, 'FOLD_INTERRUPTED')
   assert.equal(fault.kind, 'unavailable')
+  // Only what passes says that it continues by itself: a fault of the run itself stays
+  const [passing, stays] = [fault, present(explainFailure({ reason: 'host-fault', missing: [], message: 'FOLD_INTERRUPTED: host fault: the runner failed (before fact ab)' }))]
+  assert.match(passing.next, /by itself/u)
+  assert.match(present(explainFailure({ reason: 'missing-content', missing: ['ab'], message: 'FOLD_INTERRUPTED: missing content ab' })).next, /by itself/u)
+  assert.equal(stays.code, 'FOLD_STOPPED')
+  assert.doesNotMatch(stays.title + stays.next, /by itself/u)
 })
 
 test('a concurrent edit and a malformed check give different guidance', () => {
