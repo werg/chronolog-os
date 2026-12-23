@@ -738,7 +738,7 @@ fn pathnames(cwd: &str, pattern: &str, globstar: bool) -> Vec<String> {
             // `**` is any number of directories, and at the end also what they hold
             if globstar && *part == "**" {
                 let files = last && !pattern.ends_with('/');
-                if !last { next.push(base.clone()); } else if !base.is_empty() { next.push(base.clone()); }
+                if !last || !base.is_empty() { next.push(base.clone()); }
                 below(cwd, base, files, &mut next);
                 continue;
             }
