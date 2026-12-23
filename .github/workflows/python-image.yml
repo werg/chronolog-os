@@ -83,11 +83,11 @@ jobs:
       - uses: ./.github/actions/wasi-output
         with:
           package: autoport.python.image.dynamic
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13.5'
       - run: npm ci --ignore-scripts
@@ -119,11 +119,11 @@ jobs:
       - uses: ./.github/actions/wasi-output
         with:
           package: autoport.python.wheelhouse
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13.5'
       - run: npm ci --ignore-scripts
