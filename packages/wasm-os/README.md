@@ -30,6 +30,21 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### wasm-os-tools 0.7.1
+
+`npm install` and `npx` work again. In `@chronolog/wasm-os-tools` 0.6.2 and 0.7.0 every `npm
+install` failed with `chronolog:invalid_request` and fetched nothing, so `npx` had nothing to run:
+`npm` sent an `Accept` header, which an OS HTTP request cannot carry. Version ranges with parts left
+out or combined (`^2.1`, `~1`, `1.x`, `>=1 <3`, `1 - 2`, `a || b`) now find their version,
+prereleases count as they do in npm, and `latest` wins when the range takes it. A range that leaves
+`latest` out needs the package's listing. If that is larger than the 8 MiB an OS response holds
+(`typescript@^5`, `next@^15`), the versions come from npm's download counts at
+`https://api.npmjs.org`, which name every version fetched in the last week. That is a second address
+for the owner to approve; it is in `HTTP_EGRESS_PRESETS.npm` and `dev-registries`. Without it `npm`
+ends with `NPM_LISTING_TOO_LARGE`, and one version named in full (`typescript@5.9.3`) installs.
+Update the package and create the OS image again. As before, the OS's `node` loads ES modules only,
+so `npx` runs tools written as ES modules and not CommonJS ones.
+
 ### From 0.9.1 to 0.10.0
 
 0.10.0 needs Chronolog 0.3.6.
