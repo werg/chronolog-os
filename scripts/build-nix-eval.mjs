@@ -57,7 +57,7 @@ const sourceFile = join(NIX_ARTIFACTS, NIX_SOURCE_FILE)
 rmSync(sourceFile, { force: true })
 if (given >= 0) copyFileSync(resolve(process.argv[given + 1]), wasm)
 else {
-  const built = nix('build', '--no-link', '--print-out-paths', '--max-jobs', '1', '.#nix-eval')
+  const built = nix('build', '--no-link', '--print-out-paths', '--max-jobs', '1', '--cores', '4', '.#nix-eval')
   copyFileSync(join(built, 'nix.wasm'), wasm)
   // The same source gives the same bytes.
   const tar = execFileSync('tar', ['--create', '--sort=name', '--mtime=@1', '--owner=0', '--group=0', '--numeric-owner', '--mode=u+w', '--directory', realpathSync(join(built, 'source')),

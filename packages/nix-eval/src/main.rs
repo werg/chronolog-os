@@ -96,6 +96,8 @@ fn run(argv: &[String]) -> Outcome<()> {
     match program {
         "nix-instantiate" => return session::instantiate(Args::parse(rest)?),
         "nix-build" => return session::legacy_build(Args::parse(rest)?),
+        // The source tree's package has this program too, for whoever types its name.
+        "nixpkgs" => return Err(Failure::usage("nixpkgs is the source tree nix reads, not a command. Try: nix eval nixpkgs#hello.drvPath")),
         _ => {}
     }
     let (words, mut args) = split_command(rest);

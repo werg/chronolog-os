@@ -98,6 +98,11 @@ Installing changes the OS for everyone, so `pkg add` and `pkg remove` file a
 what `needs a newer page version`, and `pkg add` refuses it before anyone votes.
 Python and npm packages for one project install with `pip` and `npm`.
 
+`pkg add nix`, or `chronolog env add nix`, adds a `nix` command that evaluates
+Nix expressions, flakes on the drive and nixpkgs, and runs the catalogue's
+packages: `nix eval nixpkgs#hello.drvPath`, `nix run nixpkgs#figlet -- hi`. It
+builds nothing. See [Nix in the sandbox](NIX_DERIVATION_ARCHITECTURE.md#nix-in-the-sandbox).
+
 ## Choose a test image
 
 For a new test that installs its own commands, pass `packages: {}` to
