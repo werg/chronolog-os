@@ -102,8 +102,8 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
     return [pid, { status: p?.status, stdout: p?.stdout, stateRoot: p?.stateRoot ?? null }]
   })))
   const expected = await procs(g.app)
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     assert.ok(replica.session.authority)
     t.after(() => replica.close())
@@ -144,8 +144,8 @@ test('template reuse requires the original protected boot and launch profile', {
   await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: await guest(g.app.cas, 'b:') })
   assert.equal(present((await start('new-image'))).parentPid, null, 'replacement job must cold boot')
   assert.match((await g.send('new-image', 'line\r')).stdout, /b:line/u)
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()

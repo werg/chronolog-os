@@ -60,10 +60,10 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   assert.equal((await runOnOs(app, { name: 'dev', cmd: 'chronolog sql "SELECT v FROM setup"' })).result?.stdout.trim(), 'v\nrow')
 
   // A process step (timers and wakes use the deferred path) answers from this device's fold
-  assert.equal((await promptly(stepProc(app, { pid: 'watcher' }), 'a process step must not wait for finality')).status, 'exited')
+  assert.equal((await promptly(stepProc(app, { pid: 'watcher' }), 'a process step must not wait for finality'))?.status, 'exited')
 
   // None of it is final, and none of it needed to be
-  const op = present(await app.operations.get(installed.operationId))
+  const op = present(await app.operations.get(present(installed.operationId)))
   assert.equal((await op.inspect()).finalized, false, 'the log must not have settled anything')
 })
 

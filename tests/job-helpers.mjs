@@ -14,9 +14,12 @@ import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
+/** @typedef {import('./helpers.mjs').OsApp} OsApp */
+/** @typedef {OsApp['cas']} Cas */
+
 export const TTY = Object.freeze({ cols: 80, rows: 24 })
 /** Terminal output as plain words: escape sequences and carriage returns become spaces. */
-export const plain = text => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>M]/gu, ' ').replace(/[ \r]+/gu, ' ')
+export const plain = (/** @type {unknown} */ text) => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>M]/gu, ' ').replace(/[ \r]+/gu, ' ')
 
 /** The committed image's CPython (packages/nix-autoport/python.json): the one Python of the OS. */
 export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
@@ -28,10 +31,10 @@ export const pythonJobMissing = pythonImageMissing || (!existsSync(PYTHON_JOB_PR
   'build the job programs: node scripts/build-job-programs.mjs')
 
 /** The config of the `os/dev` binding (JSON: its `jobs`, its `derive` descriptors), as a log session reads it. */
-export const osDevConfig = app => /** @type {any} */ (app.session.authority.latest().registers.bindings.get('os/dev').config)
+export const osDevConfig = (/** @type {OsApp} */ app) => /** @type {any} */ (present(present(app.session.authority).latest().registers.bindings.get('os/dev')).config)
 
 /** /pkg/python3, py, python and the image's libraries (IPython's and pip), from the committed image. */
-export async function imagePythonPackages(cas) {
+export async function imagePythonPackages(/** @type {Parameters<typeof preinstalledPython>[0]} */ cas) {
   return (await preinstalledPython(cas)).packages
 }
 
@@ -46,12 +49,12 @@ export function pythonJobProgram() {
  * (`packages: {}`); `{}` binds the preinstalled image with its job builds, and `{ exceptions:
  * 'wasm-eh-v1' }` that image's exceptions profile.
  */
-export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, factFuel?: any }} */ { os: osOptions = { packages: {} }, factFuel } = {}) {
+export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any }} */ { os: osOptions = { packages: {} }, factFuel } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
     domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
-  const open = derive => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
+  const open = (/** @type {import('./helpers.mjs').DeriveOptions} */ derive) => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
     syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })
   assert.ok(app.session.authority)
@@ -63,10 +66,10 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
   const descriptors = jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (config))
   // An OS without terminal programs needs no process tree
   if (descriptors.length) await bindProcTree(app, { descriptors })
-  const proc = (pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
-  const deliver = (pid, data) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
+  const proc = (/** @type {string} */ pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
+  const deliver = (/** @type {string} */ pid, /** @type {unknown} */ data) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
   // Each input is one signed operation; it applies the drive writes its step stages.
-  const send = (pid, data, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) =>
+  const send = (/** @type {string} */ pid, /** @type {unknown} */ data, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) =>
     submitStep(pid, deliver(pid, data), operationId)
   /**
    * Run the next slice of a yielded job (os-topic JOB_SLICE_FUEL), or wake a job sleeping until a
@@ -74,7 +77,7 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
    * scheduler (proc-tree runQuantum) does. The id names that continuation, so a retry is the same
    * operation. Returns null when the process has nothing due: it waits for input or a receipt.
    */
-  const step = async pid => {
+  const step = async (/** @type {string} */ pid) => {
     const cur = await proc(pid)
     const c = cur?.pendingContinuation
     if (!c?.stepId) return null
@@ -90,7 +93,7 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
    * Run a job's slices until it waits or exits (at most `slices`), as the device that shows it
    * does. `stdoutDelta` is what all of them wrote, from `first` (an input's or exec's state) on.
    */
-  const settle = async (pid, first = /** @type {Awaited<ReturnType<typeof proc>> | null} */ (null), { slices = 64 } = {}) => {
+  const settle = async (/** @type {string} */ pid, first = /** @type {Awaited<ReturnType<typeof proc>> | null} */ (null), { slices = 64 } = {}) => {
     let cur = first ?? await proc(pid)
     let delta = cur?.stdoutDelta ?? ''
     for (let i = 0; i < slices && (cur?.status === 'yielded' || cur?.status === 'ready'); i++) {
@@ -99,7 +102,7 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
     }
     return cur && { ...cur, stdoutDelta: delta }
   }
-  const submitStep = async (pid, updates, operationId) => {
+  const submitStep = async (/** @type {string} */ pid, /** @type {any[]} open JSON commands */ updates, /** @type {string} */ operationId) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
     // A topic's state is open JSON
@@ -112,10 +115,10 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
     return proc(pid)
   }
   /** The outcome of an input that is only previewed: refused inputs are never signed. */
-  const preview = async (pid, data) => (await app.simulate({ updates: deliver(pid, data) })).outcomes
-  const exec = (argv, pid, extra = {}) => execOnOs(app, { name: 'dev', argv, pid, tty: TTY, cwd: '/mnt', ...extra })
-  const file = (path, session = app) => session.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
-  const writeFile = async (path, text) => {
+  const preview = async (/** @type {string} */ pid, /** @type {unknown} */ data) => (await app.simulate({ updates: deliver(pid, data) })).outcomes
+  const exec = (/** @type {string[]} */ argv, /** @type {string} */ pid, extra = {}) => execOnOs(app, { name: 'dev', argv, pid, tty: TTY, cwd: '/mnt', ...extra })
+  const file = (/** @type {string} */ path, session = app) => session.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
+  const writeFile = async (/** @type {string} */ path, /** @type {string} */ text) => {
     const done = await (await app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, text } } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)

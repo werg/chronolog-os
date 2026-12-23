@@ -4,7 +4,7 @@
 // parser the Desktop uses. Forks and stale runs: tests/notebook-kernel.test.mjs.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { KERNEL_ARGS, createKernelSession, encodeKernelRequest, kernelReply, parseKernelFrames, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { imagePythonPackages, openJobOs, pythonImageMissing, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'

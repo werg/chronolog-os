@@ -81,8 +81,8 @@ test('a CPython job imports a C extension written after it started, waits inside
   assert.deepEqual([parent.status, parent.exitCode], ['exited', 4])
   assert.deepEqual([child.status, child.exitCode], ['exited', 5])
 
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
