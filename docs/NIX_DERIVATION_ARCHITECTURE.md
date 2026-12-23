@@ -62,7 +62,7 @@ cargo fetch                         # vendors all [dependencies] from /shared/Ca
 
 ## Nix in the sandbox
 
-An OS with the packages of `packages/nix-eval` has a `nix` command. It evaluates expressions, flakes on the drive and nixpkgs, as a metered run like any other, and gives the same derivations as Nix. It downloads and builds nothing.
+`pkg add nix` in the terminal, or `chronolog env add nix`, gives an OS a `nix` command. It evaluates expressions, flakes on the drive and nixpkgs, as a metered run like any other, and gives the same derivations as Nix. It downloads and builds nothing itself. The packages [converted in advance](#the-catalogue) it runs and installs.
 
 ```sh
 nix eval --expr '1 + 2'
@@ -71,27 +71,33 @@ nix-instantiate '<nixpkgs>' -A hello
 nix eval ./project#packages.x86_64-linux.default.drvPath   # a flake on the drive
 nix derivation show nixpkgs#hello
 nix build nixpkgs#hello --plan hello.plan                  # for a builder, see below
-nix shell nixpkgs#jq                                       # how to get the converted package
+nix run nixpkgs#figlet -- hi                               # a converted package
+nix shell nixpkgs#gnused nixpkgs#jq -c sed s/a/b/ file
+nix profile install nixpkgs#par                            # the same as pkg add par
 ```
 
-`node scripts/build-nix-eval.mjs` builds the program and packs the nixpkgs revision `flake.lock` pins; `nixPackages(app.cas)` from `packages/nix-eval/index.mjs` stores both, and `installOsPackage` adds each to an OS. They are not in the OS image or on npm.
+**Converted packages.** `nix run`, `nix shell` and `nix profile install` take a package of the catalogue. It is the one asked for if its derivation is: the same attribute of the same nixpkgs, or an expression or flake whose `drvPath` is the entry's. Another version or build is refused, and the error names both. An installed package runs at once. For any other, the command files the request `pkg add` files, says so and exits with 1, since installing changes the OS for everyone and may take a vote; run it again once the package is there. `nix shell` without `-c` starts no shell: it says which commands are there.
+
+**Installing it** adds four packages: `nix`, `nix-instantiate`, `nix-build` and the source tree `nixpkgs`, together about 55 MB, which the page's log holds as one fact with four refs. They have a release of their own, beside the catalogue's archive, with the program's licence and source. `node scripts/build-nix-eval.mjs` builds the program and packs the nixpkgs revision `flake.lock` pins; `node scripts/build-nix-catalogue.mjs --nix` puts them in the catalogue. They are not in the OS image or on npm.
 
 **The evaluator** is [brix](https://github.com/j-baker/brix), a Rust implementation of the Nix language and of store paths. It is under LGPL-2.1-or-later, so it is a program of its own, never linked into this repository's MIT code: [licence](../packages/nix-eval/README.md#licence). It recurses deeper than the runtime's limit on calls allows, so on WebAssembly it moves its frames to its own memory when it gets near (`packages/nix-eval/fibers`). That is ordinary metered code of the program; the runtime's limit stays.
 
-**nixpkgs** is mounted at `/pkg/nixpkgs` as an index and some hundred data files instead of 55,000 files. A run starts again whenever it reads a package file its device has not loaded ([loading packages](https://github.com/werg/chronolog/blob/main/docs/WASI_PROCESSES.md#loading-packages-and-drive-files)). So the files that evaluating the usual packages reads are in the package's `lib`, which loads once, as a whole (14 MB); a package that needs others costs a restart for each data file they are in. `packSourceTree` packs any other source tree the same way: mounted at `/pkg/NAME` it is the flake `NAME`, and a flake input whose `narHash` matches is taken from it.
+**nixpkgs** is mounted at `/pkg/nixpkgs` as an index and some hundred data files instead of 55,000 files. A run starts again whenever it reads a package file its device has not loaded ([loading packages](https://github.com/werg/chronolog/blob/main/docs/WASI_PROCESSES.md#loading-packages-and-drive-files)). So the files that evaluating the usual packages reads are in the package's `lib`, which loads once, as a whole (11 MB as stored). The others are in parts of 512 KiB, and each part is also in a file of 2 parts, one of 4, and so on, made of the same stored chunks. The first read outside `lib` loads one part, the next ones 2, 4, 8, … so the number of restarts grows with the logarithm of what an evaluation needs. `packSourceTree` packs any other source tree the same way: mounted at `/pkg/NAME` it is the flake `NAME`, and a flake input whose `narHash` matches is taken from it.
 
 **Answers are kept** in `/mnt/.chronolog/nix/eval`, for everyone on the drive. An entry is named by the evaluator, the source trees, the system and the arguments, and lists what the evaluation asked the drive, with a digest of each answer. It is used only while all of those digests still match. It is as trustworthy as any other file there: someone who can write the drive can write an entry. `--no-eval-cache` evaluates again.
 
-**Limits.** The program has 1 GiB of memory and 100 billion fuel, as much as an OS gives a run by default. Measured in Node on a busy 16-core machine, in a new OS:
+**Limits.** The program has 1 GiB of memory and 100 billion fuel, as much as an OS gives a run by default. Measured in Node on a new device, which also fetches the program and the parts of nixpkgs it reads. The machine was busy (load 35 on 16 cores), so the times are high:
 
-| | Fuel | Memory | Time |
-| --- | --- | --- | --- |
-| `nixpkgs#hello` | 4.8 billion | 114 MiB | 3.8 s |
-| the same, kept | | | 0.1 s |
-| `nixpkgs#git` | 10.7 billion | 173 MiB | 4 to 7 s |
-| `nixpkgs#octave` (not among the usual packages) | 34.8 billion | 499 MiB | 26 s |
-| `nixpkgs#firefox` | 60.3 billion | 574 MiB | 45 s |
-| this repository's `autoport.wasi-posix.hello` | 38.4 billion | 438 MiB | 34 s |
+| | Fuel | Memory | Fetched | Time |
+| --- | --- | --- | --- | --- |
+| `nixpkgs#hello` | 4.8 billion | 115 MiB | 14 MiB | 7 s |
+| the same, kept | | | 0.02 MiB | 0.1 s |
+| `nixpkgs#octave` (not among the usual packages) | 35.8 billion | 507 MiB | 24 MiB | 54 s |
+| `nixpkgs#kicad` (the same) | 42.8 billion | 506 MiB | 36 MiB | 94 s |
+
+`nixpkgs#git` takes 10.7 billion fuel and 173 MiB, `nixpkgs#firefox` 60.3 billion and 574 MiB, and this repository's `autoport.wasi-posix.hello` 38.4 billion and 438 MiB.
+
+In Chromium on the same machine, with idle prefetch off, `nixpkgs#hello` took 18 s on a new page and fetched 14 MiB; the tab went from 205 to at most 549 MiB. The next visitor got the kept answer in 8 s, most of it for fetching and compiling the program (3 MiB), and in 1 s with the program loaded.
 
 It does not import from a derivation (that would need a build in the middle of evaluation), fetch anything during evaluation, or lock a flake. A flake whose nixpkgs is not locked gets this OS's, with a warning; one locked to a revision that is not mounted is refused.
 
@@ -166,7 +172,7 @@ After the build, `postprocess.mjs` (inside Nix) keeps only executables of the ta
 
 ### The catalogue
 
-`packages/wasm-os/src/nix-catalogue.json` (`chronolog-nix-catalogue/v1`) lists every package converted in advance: the image's, and any added since. Each entry has the version, description, target, nixpkgs revision, overlay hash, `narHash`, and its commands with digest, size, exceptions profile and the CAS ref each installs as. `imports` lists the functions a package's programs need from the runtime beyond WASI Preview 1, such as `wasi_ext.posix_spawn`. Locking, applying or running an approved install refuses a package whose `imports` the Chronolog it runs on does not provide (`RUNTIME_TOO_OLD`). The index is part of `@chronolog/wasm-os`. The packages themselves are one archive of CAS objects on a GitHub release, `nix-catalogue-<digest>`.
+`packages/wasm-os/src/nix-catalogue.json` (`chronolog-nix-catalogue/v1`) lists every package converted in advance: the image's, and any added since. Each entry has the version, description, target, nixpkgs revision, `drvPath` (the derivation nixpkgs itself has for the attribute), overlay hash, `narHash`, and its commands with digest, size, exceptions profile and the CAS ref each installs as. `imports` lists the functions a package's programs need from the runtime beyond WASI Preview 1, such as `wasi_ext.posix_spawn`. Locking, applying or running an approved install refuses a package whose `imports` the Chronolog it runs on does not provide (`RUNTIME_TOO_OLD`). The index is part of `@chronolog/wasm-os`. The packages themselves are one archive of CAS objects on a GitHub release, `nix-catalogue-<digest>`; a package may name an archive of its own instead (`objects.archive`), as `nix` does.
 
 `lockEnv` resolves `nixpkgs:<attribute>` in this order: the OS image, the catalogue, a conversion on this machine if Nix is installed. The same conversion has the same ref in all three.
 
@@ -182,7 +188,7 @@ To add packages, run `node scripts/build-nix-catalogue.mjs <attribute>...`. It c
 
 Each package in `preinstalled.json` records its own `overlaySha256` from its converted `autoport.json`. All packages share the indexed `nixpkgsRev`. The top-level `overlaySha256` appears only when all included packages used that overlay. A target rebuilt separately can therefore retain its own recipe alongside earlier outputs.
 
-`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run and their real uses within a 32 MiB image cap, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). Commands that need `wasm-eh-v1` are included only in an OS created with that profile. The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
+`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run and their real uses, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). Commands that need `wasm-eh-v1` are included only in an OS created with that profile. The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
 
 | Package | Version | Commands | Size |
 |---|---|---|---|
@@ -232,7 +238,7 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | lua5_2 | 5.2.4 | `lua`* `luac`* | 367 KiB |
 | lua5_3 | 5.3.6 | `lua`* `luac`* | 399 KiB |
 
-45 packages, 90 commands, 23.5 MiB (cap 32 MiB). `*` needs the `wasm-eh-v1` profile. bison and flex wait for a runtime with `fork`; `preinstalled.json` records what they did. The cap bounds what this repository and the npm package carry: an OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing.
+45 packages, 90 commands, 23.5 MiB. `*` needs the `wasm-eh-v1` profile. bison and flex wait for a runtime with `fork`; `preinstalled.json` records what they did. An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost this repository and the npm package.
 
 ### Measured coverage
 

@@ -200,7 +200,6 @@ async function preinstall(jobsCount = 1) {
     const size = (row.validation?.binaries?.reduce((n, b) => n + b.bytes, 0) ?? 0) + (row.output?.data?.bytes ?? 0)
     const uses = proven.get(row.attr)
     if (uses?.failed.length) { skipped.push({ attr: row.attr, target: row.target, reason: { kind: 'real-use', detail: uses.failed.map(r => `${r.does}: ${r.detail}`).join('; ').slice(0, 600) } }); continue }
-    if (row.smoke?.pass && total + size > curated.maxBytes) { skipped.push({ attr: row.attr, target: row.target, reason: `image size cap (${curated.maxBytes} bytes)` }); continue }
     if (!row.smoke?.pass) { skipped.push({ attr: row.attr, target: row.target, reason: row.build?.ok === false ? row.build.failure : row.validation?.ok === false ? row.validation.errors : 'smoke' }); continue }
     const { build, output, pkg, smoke } = row
     if (!build?.ok || !output || !pkg) throw new Error(`AUTOPORT_ROW_INCOMPLETE:${row.attr}`)

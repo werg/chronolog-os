@@ -13,7 +13,7 @@ use serde_json::json;
 use std::path::Path;
 
 pub const SYSTEM: &str = "x86_64-linux";
-const NIXPKGS: &str = "nixpkgs";
+pub const NIXPKGS: &str = "nixpkgs";
 
 pub struct Session<'a> {
     pub ev: GcEvaluator<'a>,
@@ -259,7 +259,7 @@ fn answer(command: &str, args: Args, body: impl FnOnce(&mut Session<'_>) -> Outc
 }
 
 /// Runs `body` with an evaluator over the sandbox. With a `command`, its answer is kept.
-fn with(command: Option<&str>, args: Args, body: impl FnOnce(&mut Session<'_>) -> Outcome<Vec<u8>>) -> Outcome<Vec<u8>> {
+pub fn with(command: Option<&str>, args: Args, body: impl FnOnce(&mut Session<'_>) -> Outcome<Vec<u8>>) -> Outcome<Vec<u8>> {
     let cwd = std::env::var("PWD").ok().filter(|p| p.starts_with('/')).unwrap_or_else(|| "/".to_owned());
     let mut sources: Vec<Source> = Vec::new();
     let by_expression = args.expr.is_some() || args.file.is_some();
@@ -451,8 +451,4 @@ pub fn build(args: Args) -> Outcome<()> {
         plan::build(s, &wanted).map(|()| Vec::new())
     })
     .map(drop)
-}
-
-pub fn obtain(command: &str, args: Args) -> Outcome<()> {
-    plan::obtain(command, &args)
 }
