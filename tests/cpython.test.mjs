@@ -10,6 +10,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { createOs, PREINSTALLED_DIR, preinstalledPython, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { ENV_PRESETS, importLibraryTreeToCas, lockEnv, applyEnv, pythonLibraryDirs } from '../packages/wasm-os/src/env.mjs'
+import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
 import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { quickSettlement } from './helpers.mjs'
@@ -77,6 +78,30 @@ async function openOs(t) {
 }
 
 // The real shell's ceiling and the durable drive.
+test('the image\'s Python starts from bytecode alone, and ours is of the source it ships', async () => {
+  const cas = newCas()
+  const { packages: { python3 } } = await preinstalledPython(cas)
+  /** @type {(args: string[]) => Promise<{ exitCode: number, stdout: string, stderr: string }>} */
+  const python = async args => (/** @type {{ output: any }} */ (await executeWasiProcV3({
+    cas, partition: 'public', context: {}, inputs: { args: ['python3', ...args], env: {} },
+    descriptor: {
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python3,
+      packages: { python3 },
+      maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000,
+    },
+  }))).output
+  const start = await python(['-v', '-c', 'pass'])
+  assert.equal(start.exitCode, 0, start.stderr)
+  assert.match(start.stderr, /code object from '\/pkg\/python3\/lib\/python3\.13\/__pycache__\/sitecustomize\.cpython-313\.pyc'/u)
+  assert.doesNotMatch(start.stderr, /code object from \S+\.py$/mu, 'a start compiled a source')
+  // The bytecode is not checked against its source when it is read, so a stale one would run
+  const stale = await python(['-c', `import importlib.util as util
+for name in ${JSON.stringify(Object.keys(PYTHON_DRIVERS).map(path => '/pkg/python3/lib/' + path))}:
+    with open(name, 'rb') as source, open(util.cache_from_source(name), 'rb') as made:
+        if made.read(16)[8:] != util.source_hash(source.read()): print(name)`])
+  assert.deepEqual([stale.exitCode, stale.stdout, stale.stderr], [0, '', ''], 'stale: node scripts/build-python-image.mjs --drivers')
+})
+
 test('an environment locks the image\'s Python, and its command reads CSV and commits JSON to the signed drive', { timeout: 300_000 }, async t => {
   const app = await openOs(t)
   const lock = await lockEnv({
