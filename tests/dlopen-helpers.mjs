@@ -56,8 +56,8 @@ export async function runPromptJob(t, /** @type {{ main?: any, lib?: any }} */ {
   assert.deepEqual([child.status, child.exitCode], ['exited', 7], 'grace and yz')
 
   // Replicas that execute every step and that trust the signed claims reach the same processes.
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
