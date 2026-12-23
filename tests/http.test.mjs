@@ -139,6 +139,17 @@ test('an approved request resumes the owner\'s process with a receipt every repl
   assert.equal(fetchFn.calls.length, 1)
 })
 
+test('a device releases what it started when the log knows it by key and the person is signed in', { timeout: 180000 }, async t => {
+  const { app, other, spawn, get } = await setup(t)
+  await spawn(app, 'reader', 'get')
+  const bobs = await spawn(other, 'bobs', 'get')
+  assert.notEqual(bobs.owner, 'account-of-bob')
+  const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain' } }))
+  await run(createEgressGateway(other, { owner: 'account-of-bob', watchFiles: false, fetchFn, approve: async () => /** @type {const} */ ('once') }))
+  await app.sync()
+  assert.deepEqual([(await get('bobs')).status, (await get('reader')).status, fetchFn.calls.length], ['exited', 'waiting', 1])
+})
+
 test('a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', { timeout: 180000 }, async t => {
   const { app, spawn, get } = await setup(t, { settlement: neverAnchors() })
   await spawn(app, 'reader', 'get')
