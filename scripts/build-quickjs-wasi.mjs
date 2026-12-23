@@ -17,20 +17,27 @@ const ZIG = process.env.ZIG || (existsSync(`${process.env.HOME}/.local/bin/zig`)
 const check = process.argv.includes('--check')
 if (!/^0\.14\.[01]$/u.test(execFileSync(ZIG, ['version'], { encoding: 'utf8' }).trim())) throw new Error('Expected Zig 0.14.x')
 
-mkdirSync(CACHE_DIR, { recursive: true })
-const archive = join(CACHE_DIR, QJS_VERSION + '.tar.gz')
-const url = `https://github.com/quickjs-ng/quickjs/archive/refs/tags/${QJS_VERSION}.tar.gz`
-if (!existsSync(archive)) execFileSync('curl', ['-fsSL', url, '-o', archive], { stdio: 'inherit' })
-const sum = createHash('sha256').update(readFileSync(archive)).digest('hex')
-if (sum !== '28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd') throw new Error('QUICKJS_SOURCE_MISMATCH')
-execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', CACHE_DIR])
+/** A source archive from GitHub, unpacked in `dir`: these bytes or an error. */
+function source(dir, url, sha256) {
+  mkdirSync(dir, { recursive: true })
+  const archive = join(dir, 'source.tar.gz')
+  if (!existsSync(archive)) execFileSync('curl', ['-fsSL', url, '-o', archive], { stdio: 'inherit' })
+  if (createHash('sha256').update(readFileSync(archive)).digest('hex') !== sha256) throw new Error('SOURCE_MISMATCH:' + url)
+  execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', dir])
+}
+source(CACHE_DIR, `https://github.com/quickjs-ng/quickjs/archive/refs/tags/${QJS_VERSION}.tar.gz`, '28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd')
+const ZLIB_DIR = join(ROOT, 'packages/wasm-os/target/zlib-src')
+source(ZLIB_DIR, 'https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz', '17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c')
+
+const engine = join(CACHE_DIR, 'quickjs.c')
+let text = readFileSync(engine, 'utf8')
+const change = (from, to) => {
+  if (text.split(from).length !== 2) throw new Error('QUICKJS_CHANGED: ' + from)
+  text = text.replace(from, () => to)
+}
 // Code made by eval or `new Function` is named after the file that made it, as `import()` inside it
 // is resolved from there (prettier's command does so)
-const engine = join(CACHE_DIR, 'quickjs.c')
-const nameless = '    ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", 1, flags, scope_idx);\n'
-const original = readFileSync(engine, 'utf8')
-if (original.split(nameless).length !== 2) throw new Error('QUICKJS_EVAL_NAME')
-writeFileSync(engine, original.replace(nameless, () => `    char name[1024] = "<input>";
+change('    ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", 1, flags, scope_idx);\n', `    char name[1024] = "<input>";
     for (JSStackFrame *sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
         if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT) continue;
         JSObject *p = JS_VALUE_GET_OBJ(sf->cur_func);
@@ -41,9 +48,31 @@ writeFileSync(engine, original.replace(nameless, () => `    char name[1024] = "<
         break;
     }
     ret = JS_EvalInternal(ctx, this_obj, str, len, name, 1, flags, scope_idx);
-`))
-const sources = ['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c']
-  .map(f => join(CACHE_DIR, f))
+`)
+// The async context (AsyncLocalStorage): a job runs in the one its `then` or `await` was reached in
+change('typedef struct JSJobEntry {\n', `static JSValue async_context = JS_UNDEFINED;
+JSValue JS_SwapAsyncContext(JSValue next) { JSValue last = async_context; async_context = next; return last; }
+
+typedef struct JSJobEntry {
+    JSValue context;
+`)
+change('    e->ctx = ctx;\n    e->job_func = job_func;\n', '    e->ctx = ctx;\n    e->context = js_dup(async_context);\n    e->job_func = job_func;\n')
+change('    res = e->job_func(e->ctx, e->argc, vc(e->argv));\n', `    JSValue outside = JS_SwapAsyncContext(e->context);
+    res = e->job_func(e->ctx, e->argc, vc(e->argv));
+    JS_FreeValue(ctx, JS_SwapAsyncContext(outside));
+`)
+change('    JSValue resolving_funcs[2];\n    JSValue handler;\n} JSPromiseReactionData;', '    JSValue resolving_funcs[2];\n    JSValue handler;\n    JSValue context;\n} JSPromiseReactionData;')
+change('    JS_FreeValueRT(rt, rd->handler);\n', '    JS_FreeValueRT(rt, rd->handler);\n    JS_FreeValueRT(rt, rd->context);\n')
+change('            JS_MarkValue(rt, rd->handler, mark_func);\n', '            JS_MarkValue(rt, rd->handler, mark_func);\n            JS_MarkValue(rt, rd->context, mark_func);\n')
+change('        rd->handler = js_dup(handler);\n', '        rd->handler = js_dup(handler);\n        rd->context = js_dup(async_context);\n')
+change('        args[4] = value;\n        JS_EnqueueJob(ctx, promise_reaction_job, 5, args);\n', `        args[4] = value;
+        JSValue outside = JS_SwapAsyncContext(rd->context);
+        JS_EnqueueJob(ctx, promise_reaction_job, 5, args);
+        rd->context = JS_SwapAsyncContext(outside);
+`)
+writeFileSync(engine, text)
+const sources = [...['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c'].map(f => join(CACHE_DIR, f)),
+  ...['adler32.c', 'crc32.c', 'deflate.c', 'inffast.c', 'inflate.c', 'inftrees.c', 'trees.c', 'zutil.c'].map(f => join(ZLIB_DIR, f))]
 
 const args = [
   'cc',
@@ -54,7 +83,7 @@ const args = [
   '-Wl,-z,stack-size=2097152',
   '-D_GNU_SOURCE',
   `-DCONFIG_VERSION="${QJS_VERSION}"`,
-  '-I', CACHE_DIR,
+  '-I', CACHE_DIR, '-I', ZLIB_DIR,
   ...sources,
   MAIN_C,
 ]

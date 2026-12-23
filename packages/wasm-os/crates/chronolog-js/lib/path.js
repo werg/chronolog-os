@@ -75,5 +75,6 @@ const path = {
   matchesGlob(p, pattern) { return load('glob').toRegExp(pattern).test(p) },
 }
 path.posix = path
+Object.defineProperty(path, 'win32', { configurable: true, enumerable: true, get: () => { const win32 = load('win32'); win32.posix = path; Object.defineProperty(path, 'win32', { configurable: true, enumerable: true, writable: true, value: win32 }); return win32 } })
 path.default = path
-Object.assign(exports, path)
+module.exports = path

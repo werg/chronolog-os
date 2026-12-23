@@ -410,6 +410,14 @@ test('node streams print what Node prints, and commands of npm packages get thei
   const streams = await sh(`echo "export default 'hello'" > hello.mjs; cat > streams.mjs <<'PROGRAM'\n${program}\nPROGRAM\nnode streams.mjs`)
   assert.equal(streams.stdout, expected, streams.stderr)
 
+  // Every other module of Node's: the same answers, line for line
+  const modules = readFileSync(new URL('../packages/wasm-os/crates/chronolog-js/test/modules.mjs', import.meta.url), 'utf8')
+  writeFileSync(join(dir, 'modules.mjs'), modules)
+  const answers = execFileSync(process.execPath, ['--no-warnings', 'modules.mjs'], { cwd: dir, encoding: 'utf8' })
+  assert.match(answers, /\nprocess \[/u)
+  const same = await sh(`cat > modules.mjs <<'PROGRAM'\n${modules}\nPROGRAM\nnode --no-warnings modules.mjs`)
+  assert.equal(same.stdout, answers, same.stderr)
+
   // As `npm install` leaves a package with a command
   const packaged = await sh(`mkdir -p node_modules/.bin node_modules/tool/src
 printf '#!/bin/sh\\nexec node "$(dirname "$0")/../tool/cli.mjs" "$@"\\n' > node_modules/.bin/tool

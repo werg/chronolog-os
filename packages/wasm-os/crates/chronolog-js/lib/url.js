@@ -222,20 +222,85 @@ const pathToFileURL = p => {
   const at = path.resolve(p) + (String(p).endsWith('/') && p !== '/' ? '/' : '')
   return new URL('file://' + at.split('/').map(s => encodeURIComponent(s).replace(/%(40|3A|2C|3B|3D|26|2B|24)/g, c => decodeURIComponent(c))).join('/'))
 }
-/** url.parse, as Node's older interface answers. */
-function parse(input, parseQuery) {
-  const relative = !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(input)
-  const u = new URL(input, relative ? 'http://relative.invalid' : undefined)
-  const query = u.search.slice(1)
-  return {
-    protocol: relative ? null : u.protocol, slashes: relative ? null : true, auth: u.username ? u.username + (u.password ? ':' + u.password : '') : null,
-    host: relative ? null : u.host, port: u.port || null, hostname: relative ? null : u.hostname, hash: u.hash || null, search: u.search || null,
-    query: parseQuery ? load('querystring').parse(query) : query || null, pathname: u.pathname,
-    path: u.pathname + u.search, href: relative ? u.pathname + u.search + u.hash : u.href,
-  }
+/** What url.parse gives: Node's older interface, which takes what is no URL as well. */
+class Url {
+  constructor() { Object.assign(this, { protocol: null, slashes: null, auth: null, host: null, port: null, hostname: null, hash: null, search: null, query: null, pathname: null, path: null, href: '' }) }
+  parse(input, parseQuery, slashesDenoteHost) { return Object.assign(this, parse(input, parseQuery, slashesDenoteHost)) }
+  format() { return format(this) }
+  resolve(to) { return resolve(this.href, to) }
+  resolveObject(to) { return parse(resolve(this.href, to)) }
 }
-Object.assign(exports, { URL, URLSearchParams, fileURLToPath, pathToFileURL, parse,
-  format: u => u instanceof URL ? u.href : `${u.protocol}//${u.auth ? u.auth + '@' : ''}${u.host ?? u.hostname + (u.port ? ':' + u.port : '')}${u.pathname ?? ''}${u.search ?? (u.query ? '?' + load('querystring').stringify(u.query) : '')}${u.hash ?? ''}`,
-  resolve: (from, to) => new URL(to, new URL(from, 'resolve://relative.invalid')).href.replace(/^resolve:\/\/relative\.invalid/, ''),
+const escapes = text => text.replace(/[\s"'<>\\^`{|}]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+function parse(input, parseQuery, slashesDenoteHost) {
+  if (input instanceof Url) return input
+  if (typeof input !== 'string') throw Object.assign(new TypeError(`The "url" argument must be of type string. Received ${load('inspect').inspect(input)}`), { code: 'ERR_INVALID_ARG_TYPE' })
+  const u = new Url()
+  let rest = input.trim()
+  const at = rest.search(/[?#]/)
+  rest = (at < 0 ? rest : rest.slice(0, at)).replace(/\\/g, '/') + (at < 0 ? '' : rest.slice(at))
+  const scheme = /^([a-z0-9.+-]+:)/i.exec(rest)
+  if (scheme) { u.protocol = scheme[1].toLowerCase(); rest = rest.slice(scheme[1].length) }
+  const isSpecial = Object.hasOwn(special, u.protocol ?? '')
+  if (u.protocol !== 'javascript:' && ((slashesDenoteHost || scheme || /^\/\/[^@/]+@[^@/]+/.test(rest)) && rest.startsWith('//') || scheme && !isSpecial)) {
+    if (rest.startsWith('//')) { rest = rest.slice(2); u.slashes = true }
+    const end = rest.search(/[/?#]/)
+    let hostPart = end < 0 ? rest : rest.slice(0, end)
+    const user = hostPart.lastIndexOf('@')
+    if (user >= 0) { u.auth = decodeURIComponent(hostPart.slice(0, user)); hostPart = hostPart.slice(user + 1) }
+    rest = end < 0 ? '' : rest.slice(end)
+    const odd = /^(?!\[)([^:]*)(:.*\D.*)$/.exec(hostPart)
+    if (odd) { hostPart = odd[1]; rest = '/' + odd[2] + rest }
+    const port = /:(\d*)$/.exec(hostPart)
+    if (port) { u.port = port[1] || null; hostPart = hostPart.slice(0, port.index) }
+    let name = hostPart.toLowerCase()
+    if (/[^\x00-\x7f]/.test(name)) name = load('punycode').toASCII(name)
+    u.hostname = name.replace(/^\[(.*)\]$/, '$1')
+    u.host = name + (u.port ? ':' + u.port : '')
+  }
+  if (u.protocol !== 'javascript:') rest = escapes(rest)
+  const hash = rest.indexOf('#')
+  if (hash >= 0) { u.hash = rest.slice(hash); rest = rest.slice(0, hash) }
+  const query = rest.indexOf('?')
+  if (query >= 0) { u.search = rest.slice(query); u.query = rest.slice(query + 1); rest = rest.slice(0, query) }
+  if (parseQuery) { u.search ??= ''; u.query = load('querystring').parse(u.query ?? '') }
+  if (rest) u.pathname = rest
+  if (isSpecial && u.hostname && !u.pathname) u.pathname = '/'
+  if (u.pathname || u.search) u.path = (u.pathname ?? '') + (u.search ?? '')
+  u.href = format(u)
+  return u
+}
+function format(u, options) {
+  if (typeof u === 'string') u = parse(u)
+  if (u instanceof URL) {
+    if (!options) return u.href
+    const user = options.auth !== false && (u.username || u.password) ? u.username + (u.password ? ':' + u.password : '') + '@' : ''
+    return `${u.protocol}//${user}${options.unicode ? load('punycode').toUnicode(u.host) : u.host}${u.pathname}${options.search === false ? '' : u.search}${options.fragment === false ? '' : u.hash}`
+  }
+  const auth = u.auth ? encodeURIComponent(u.auth).replace(/%3A/i, ':') + '@' : ''
+  const protocol = u.protocol ? u.protocol.replace(/:?$/, ':') : ''
+  let host = false
+  if (u.host) host = auth + u.host
+  else if (u.hostname) host = auth + (u.hostname.includes(':') && !u.hostname.startsWith('[') ? `[${u.hostname}]` : u.hostname) + (u.port ? ':' + u.port : '')
+  const query = u.query !== null && typeof u.query === 'object' ? load('querystring').stringify(u.query) : u.query && !u.search ? u.query : ''
+  let search = u.search || (query && '?' + query) || ''
+  let pathname = u.pathname ?? '', hash = u.hash ?? ''
+  if (u.slashes || protocol === 'file:' || (!protocol || Object.hasOwn(special, protocol)) && host !== false) { host = '//' + (host || ''); if (pathname && !pathname.startsWith('/')) pathname = '/' + pathname } else if (!host) host = ''
+  if (hash && !hash.startsWith('#')) hash = '#' + hash
+  if (search && !search.startsWith('?')) search = '?' + search
+  return protocol + host + pathname.replace(/[?#]/g, encodeURIComponent) + search.replace('#', '%23') + hash
+}
+function resolve(from, to) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(to) && !URL.canParse(to)) return to
+  const out = new URL(to, new URL(from, 'resolve://relative.invalid/'))
+  if (out.protocol !== 'resolve:') return out.href
+  const text = out.pathname + out.search + out.hash
+  return out.hostname !== 'relative.invalid' ? '//' + out.host + text : from.startsWith('/') || to.startsWith('/') ? text : text.slice(1)
+}
+Object.assign(URL, { createObjectURL: () => 'blob:nodedata:' + load('crypto').randomUUID(), revokeObjectURL() {} })
+Object.assign(exports, { URL, URLSearchParams, Url, fileURLToPath, pathToFileURL, parse, format, resolve, resolveObject: (from, to) => parse(resolve(from, to)),
+  fileURLToPathBuffer: input => load('buffer').Buffer.from(fileURLToPath(input)),
+  domainToASCII: name => { try { return new URL('ws://' + name).hostname } catch { return '' } }, domainToUnicode: name => { try { return load('punycode').toUnicode(new URL('ws://' + name).hostname) } catch { return '' } },
+  urlToHttpOptions: u => ({ __proto__: null, ...u, protocol: u.protocol, hostname: u.hostname.replace(/^\[(.*)\]$/, '$1'), hash: u.hash, search: u.search, pathname: u.pathname, path: u.pathname + u.search, href: u.href,
+    ...(u.port !== '' ? { port: Number(u.port) } : {}), ...(u.username || u.password ? { auth: decodeURIComponent(u.username) + ':' + decodeURIComponent(u.password) } : {}) }),
   toPath: p => typeof p === 'string' && !p.startsWith('file:') ? p : fileURLToPath(p),
 })

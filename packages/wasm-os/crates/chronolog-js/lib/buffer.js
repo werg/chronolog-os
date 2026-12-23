@@ -51,20 +51,30 @@ const range = (value, at, length) => {
   if (at < 0 || at + length > value.length || !Number.isInteger(at)) throw Object.assign(new RangeError(`The value of "offset" is out of range. Received ${at}`), { code: 'ERR_OUT_OF_RANGE' })
 }
 
-class Buffer extends Uint8Array {
-  static alloc(size, fill = 0, encoding) { const out = new Buffer(size); if (fill !== 0) out.fill(fill, 0, size, encoding); return out }
-  static allocUnsafe(size) { return new Buffer(size) }
-  static allocUnsafeSlow(size) { return new Buffer(size) }
+/** `Buffer(…)` and `new Buffer(…)`, as old packages still write them, and what a typed array's own methods make. */
+function Buffer(value, offset, length) { return typeof value === 'number' ? new Bytes(value) : Buffer.from(value, offset, length) }
+const sizeOf = size => {
+  if (typeof size !== 'number') throw Object.assign(new TypeError(`The "size" argument must be of type number. Received ${load('inspect').inspect(size)}`), { code: 'ERR_INVALID_ARG_TYPE' })
+  if (!(size >= 0 && size <= 2 ** 31 - 1)) throw Object.assign(new RangeError(`The value of "size" is out of range. It must be >= 0 && <= 2147483647. Received ${size}`), { code: 'ERR_OUT_OF_RANGE' })
+  return size
+}
+class Bytes extends Uint8Array {
+  static alloc(size, fill = 0, encoding) { const out = new Bytes(sizeOf(size)); if (fill !== 0) out.fill(fill, 0, size, encoding); return out }
+  static allocUnsafe(size) { return new Bytes(sizeOf(size)) }
+  static allocUnsafeSlow(size) { return new Bytes(sizeOf(size)) }
   static from(value, offset, length) {
-    if (typeof value === 'string') { const b = bytesOf(value, offset); return new Buffer(b.buffer, b.byteOffset, b.length) }
-    if (value instanceof ArrayBuffer) return new Buffer(value, offset ?? 0, length ?? value.byteLength - (offset ?? 0))
+    if (typeof value === 'string') { const b = bytesOf(value, offset); return new Bytes(b.buffer, b.byteOffset, b.length) }
+    if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) return new Bytes(value, offset ?? 0, length ?? value.byteLength - (offset ?? 0))
     if (value && value.type === 'Buffer' && Array.isArray(value.data)) value = value.data
     if (value === null || typeof value !== 'object') throw Object.assign(new TypeError('The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object'), { code: 'ERR_INVALID_ARG_TYPE' })
-    const out = new Buffer(value.length ?? 0)
+    if (typeof value.valueOf === 'function' && value.valueOf() !== value && value.valueOf() !== null) return Buffer.from(value.valueOf(), offset, length)
+    if (typeof value[Symbol.toPrimitive] === 'function') return Buffer.from(value[Symbol.toPrimitive]('string'), offset)
+    const out = new Bytes(value.length ?? 0)
     for (let i = 0; i < out.length; i++) out[i] = value[i]
     return out
   }
-  static isBuffer(b) { return b instanceof Buffer }
+  static isBuffer(b) { return b instanceof Bytes }
+  static copyBytesFrom(view, offset = 0, length = view.length - offset) { const part = view.subarray(offset, offset + length); return Buffer.from(new Uint8Array(part.buffer, part.byteOffset, part.byteLength)) }
   static isEncoding(e) { return Object.hasOwn(kinds, String(e).toLowerCase()) }
   static byteLength(value, encoding) { return typeof value === 'string' ? bytesOf(value, encoding).length : value.byteLength }
   static compare(a, b) {
@@ -73,7 +83,7 @@ class Buffer extends Uint8Array {
   }
   static concat(list, total) {
     total ??= list.reduce((n, b) => n + b.length, 0)
-    const out = new Buffer(total)
+    const out = new Bytes(total)
     let at = 0
     for (const item of list) {
       if (at >= total) break
@@ -98,7 +108,7 @@ class Buffer extends Uint8Array {
   toJSON() { return { type: 'Buffer', data: Array.from(this) } }
   slice(start, end) { return this.subarray(start, end) }
   equals(other) { return Buffer.compare(this, other) === 0 }
-  compare(other) { return Buffer.compare(this, other) }
+  compare(other, start = 0, end = other.length, from = 0, to = this.length) { return Buffer.compare(this.subarray(from, to), other.subarray(start, end)) }
   copy(target, targetStart = 0, start = 0, end = this.length) {
     const piece = this.subarray(start, Math.min(end, start + target.length - targetStart))
     target.set(piece, targetStart)
@@ -129,14 +139,54 @@ class Buffer extends Uint8Array {
     }
     return -1
   }
+  lastIndexOf(value, offset = this.length, encoding) {
+    if (typeof value === 'number') return super.lastIndexOf(value & 255, offset)
+    const needle = typeof value === 'string' ? bytesOf(value, typeof offset === 'string' ? offset : encoding) : value
+    let at = typeof offset === 'number' ? (offset < 0 ? this.length + offset : offset) : this.length
+    for (at = Math.min(at, this.length - needle.length); at >= 0; at--) {
+      let same = true
+      for (let i = 0; same && i < needle.length; i++) same = this[at + i] === needle[i]
+      if (same) return at
+    }
+    return -1
+  }
+  toLocaleString(encoding, start, end) { return this.toString(encoding, start, end) }
+  get parent() { return this.buffer }
+  get offset() { return this.byteOffset }
+  readUIntLE(offset, size) { range(this, offset, size); let out = 0; for (let i = size - 1; i >= 0; i--) out = out * 256 + this[offset + i]; return out }
+  readUIntBE(offset, size) { range(this, offset, size); let out = 0; for (let i = 0; i < size; i++) out = out * 256 + this[offset + i]; return out }
+  readIntLE(offset, size) { const n = this.readUIntLE(offset, size); return n >= 2 ** (8 * size - 1) ? n - 2 ** (8 * size) : n }
+  readIntBE(offset, size) { const n = this.readUIntBE(offset, size); return n >= 2 ** (8 * size - 1) ? n - 2 ** (8 * size) : n }
+  writeUIntLE(value, offset, size) { range(this, offset, size); if (value < 0) value += 2 ** (8 * size); for (let i = 0; i < size; i++) { this[offset + i] = value % 256; value = Math.floor(value / 256) } return offset + size }
+  writeUIntBE(value, offset, size) { range(this, offset, size); if (value < 0) value += 2 ** (8 * size); for (let i = size - 1; i >= 0; i--) { this[offset + i] = value % 256; value = Math.floor(value / 256) } return offset + size }
+  writeIntLE(value, offset, size) { return this.writeUIntLE(value, offset, size) }
+  writeIntBE(value, offset, size) { return this.writeUIntBE(value, offset, size) }
   includes(value, offset, encoding) { return this.indexOf(value, offset, encoding) !== -1 }
-  swap16() { for (let i = 0; i < this.length; i += 2) [this[i], this[i + 1]] = [this[i + 1], this[i]]; return this }
+  swap16() { return this._swap(2) }
+  swap32() { return this._swap(4) }
+  swap64() { return this._swap(8) }
+  _swap(size) {
+    if (this.length % size) throw Object.assign(new RangeError(`Buffer size must be a multiple of ${size * 8}-bits`), { code: 'ERR_INVALID_BUFFER_SIZE' })
+    for (let i = 0; i < this.length; i += size) this.subarray(i, i + size).reverse()
+    return this
+  }
+}
+for (const name of Object.getOwnPropertyNames(Bytes)) if (typeof Bytes[name] === 'function' && name !== 'prototype') Object.defineProperty(Buffer, name, { configurable: true, writable: true, enumerable: true, value: Bytes[name] })
+Object.setPrototypeOf(Buffer, Uint8Array)
+Buffer.prototype = Bytes.prototype
+Buffer.poolSize = 8192
+Object.defineProperty(Bytes.prototype, 'constructor', { configurable: true, writable: true, value: Buffer })
+Object.defineProperty(Buffer, Symbol.species, { configurable: true, get: () => Bytes })
+for (const kind of ['utf8', 'hex', 'base64', 'base64url', 'latin1', 'ascii', 'ucs2']) {
+  Bytes.prototype[kind + 'Slice'] = function (start, end) { return this.toString(kind, start, end) }
+  Bytes.prototype[kind + 'Write'] = function (text, offset, length) { return this.write(text, offset, length, kind) }
 }
 const view = b => new DataView(b.buffer, b.byteOffset, b.byteLength)
 for (const [name, method, size] of [['UInt8', 'Uint8', 1], ['Int8', 'Int8', 1], ['UInt16', 'Uint16', 2], ['Int16', 'Int16', 2], ['UInt32', 'Uint32', 4], ['Int32', 'Int32', 4],
   ['Float', 'Float32', 4], ['Double', 'Float64', 8], ['BigUInt64', 'BigUint64', 8], ['BigInt64', 'BigInt64', 8]]) {
   for (const [suffix, little] of size === 1 ? [['', true]] : [['LE', true], ['BE', false]]) {
     Buffer.prototype['read' + name + suffix] = function (offset = 0) { range(this, offset, size); return view(this)['get' + method](offset, little) }
+    if (name.startsWith('UInt') || name.startsWith('BigUInt')) for (const verb of ['read', 'write']) Object.defineProperty(Buffer.prototype, verb + name.replace('UInt', 'Uint') + suffix, { configurable: true, get() { return this[verb + name + suffix] } })
     Buffer.prototype['write' + name + suffix] = function (value, offset = 0) { range(this, offset, size); view(this)['set' + method](offset, value, little); return offset + size }
   }
 }
@@ -152,10 +202,18 @@ class Blob {
   async arrayBuffer() { return this.#bytes.slice().buffer }
   async bytes() { return new Uint8Array(this.#bytes) }
   slice(start, end, type) { return new Blob([this.#bytes.subarray(start, end)], { type }) }
+  stream() { const bytes = this.#bytes; return load('webstreams').ReadableStream.from((function* () { if (bytes.length) yield new Uint8Array(bytes) })()) }
+}
+class File extends Blob {
+  constructor(parts, name, options = {}) { super(parts, options); this.name = String(name); this.lastModified = options.lastModified ?? Date.now() }
 }
 const invalid = () => Object.assign(new Error('Invalid character'), { name: 'InvalidCharacterError' })
 Object.assign(exports, {
-  Buffer, Blob, kMaxLength: 2 ** 31 - 1, constants: { MAX_LENGTH: 2 ** 31 - 1, MAX_STRING_LENGTH: 2 ** 28 },
+  Buffer, Blob, File, SlowBuffer: Buffer, INSPECT_MAX_BYTES: 50, kStringMaxLength: 2 ** 28, resolveObjectURL: () => undefined,
+  isUtf8: bytes => { const text = native.decode(bytes), back = new Uint8Array(native.encode(text)); return back.length === bytes.byteLength && Buffer.compare(back, Buffer.from(bytes.buffer ?? bytes, bytes.byteOffset, bytes.byteLength)) === 0 },
+  isAscii: bytes => Buffer.from(bytes.buffer ?? bytes, bytes.byteOffset, bytes.byteLength).every(b => b < 128),
+  transcode: (bytes, from, to) => Buffer.from(Buffer.from(bytes).toString(from), to),
+  kMaxLength: 2 ** 31 - 1, constants: { MAX_LENGTH: 2 ** 31 - 1, MAX_STRING_LENGTH: 2 ** 28 },
   atob(text) {
     const clean = String(text).replace(/[\t\n\f\r ]/g, '')
     if (clean.length % 4 === 1 || /[^A-Za-z0-9+/=]/.test(clean)) throw invalid()

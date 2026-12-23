@@ -95,7 +95,9 @@ class Input extends EventEmitter {
 let input
 internal.poll = () => input && input.flowing && !input.ended ? [() => input.deliver()] : []
 
-exports.tty = { isatty: () => false }
+const colorless = { getColorDepth: () => 1, hasColors: () => false, getWindowSize: () => [80, 24], clearLine: () => true, cursorTo: () => true, moveCursor: () => true, clearScreenDown: () => true, ref() { return this }, unref() { return this }, destroy() { return this }, cork() {}, uncork() {} }
+Object.assign(Output.prototype, colorless)
+exports.tty = { isatty: () => false, ReadStream: Input, WriteStream: Output }
 Object.defineProperties(exports, {
   stdin: { enumerable: true, get: () => input ??= new Input() },
   stdout: { enumerable: true, value: new Output(1) },

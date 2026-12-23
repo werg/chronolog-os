@@ -42,7 +42,15 @@
   const started = Date.now()
   process.uptime = () => (now() - started) / 1000
   process.memoryUsage = () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 })
-  process.emitWarning = warning => { write(2, `(node:2) Warning: ${warning?.message ?? warning}\n`) }
+  process.memoryUsage.rss = () => 0
+  process.emitWarning = (warning, options, code) => {
+    const type = typeof options === 'string' ? options : options?.type ?? warning?.name ?? 'Warning'
+    code = typeof options === 'object' ? options?.code : code
+    const error = warning instanceof Error ? warning : Object.assign(new Error(String(warning)), { name: type, ...(code ? { code } : {}) })
+    if (type === 'DeprecationWarning' && process.noDeprecation) return
+    if (!process.noWarnings) write(2, `(node:2) ${error.code ? `[${error.code}] ` : ''}${error.name === 'Error' ? 'Warning' : error.name}: ${error.message}\n`)
+    if (Object.hasOwn(process, '_events')) process.nextTick(() => process.emit('warning', error))
+  }
   process.exit = code => {
     if (code !== undefined) process.exitCode = code
     const status = Number(process.exitCode ?? 0)
@@ -72,6 +80,11 @@
   lazy(process, 'stdout', () => load('stdio').stdout)
   lazy(process, 'stderr', () => load('stdio').stderr)
   lazy(process, 'stdin', () => load('stdio').stdin)
+  process.argv0 = 'node'
+  for (const name of ['release', 'config', 'features', 'allowedNodeEnvironmentFlags', 'cpuUsage', 'threadCpuUsage', 'resourceUsage', 'constrainedMemory', 'availableMemory', 'getgroups', 'getActiveResourcesInfo', 'getBuiltinModule', 'binding', 'dlopen',
+    'loadEnvFile', 'kill', 'abort', 'reallyExit', 'setUncaughtExceptionCaptureCallback', 'hasUncaughtExceptionCaptureCallback', 'setSourceMapsEnabled', 'sourceMapsEnabled', 'debugPort', 'moduleLoadList', 'report', 'finalization', 'ref', 'unref']) {
+    lazy(process, name, () => load('extras').process[name])
+  }
 
   // ----- console: plain strings are written as they are; anything else is formatted by lib/util -----
   let indent = ''
@@ -115,7 +128,7 @@
   let tickAt = 0
   process.nextTick = (fn, ...args) => {
     if (typeof fn !== 'function') throw new TypeError('The "callback" argument must be of type function')
-    ticks.push([fn, args])
+    ticks.push([fn, args, native.context()])
   }
   const queue = [] // timers and immediates, kept in the order they were made
   let skew = 0, sequence = 0, phase = 2, batch = [], exiting = false
@@ -124,7 +137,7 @@
     constructor(fn, args, delay, repeat) {
       if (typeof fn !== 'function') throw new TypeError('The "callback" argument must be of type function')
       this._fn = fn; this._args = args; this._delay = delay; this._repeat = repeat
-      this._ref = true; this._done = false; this._id = ++sequence; this._order = this._id
+      this._context = native.context(); this._ref = true; this._done = false; this._id = ++sequence; this._order = this._id
       this._due = delay === null ? 0 : now() + delay
       queue.push(this)
     }
@@ -154,6 +167,7 @@
   function fire(handle) {
     if (handle._done) return false
     if (!handle._repeat) handle._done = true
+    native.context(handle._context)
     handle._fn.apply(handle, handle._args)
     if (handle._repeat && !handle._done) {
       handle._due = now() + handle._delay
@@ -174,6 +188,7 @@
   }
   /** One callback of the loop; false when nothing keeps the program going. */
   function step() {
+    native.context(undefined)
     for (;;) {
       while (batch.length) {
         const next = batch.shift()
@@ -200,6 +215,8 @@
   // ----- errors nobody caught -----
   const unhandled = new Map()
   function uncaught(error, origin = 'uncaughtException') {
+    if (process._capture) return void process._capture(error)
+    if (Object.hasOwn(process, '_events') && process.listenerCount('uncaughtExceptionMonitor')) process.emit('uncaughtExceptionMonitor', error, origin)
     if (process.listenerCount !== undefined && Object.hasOwn(process, '_events') && process.listenerCount(origin === 'unhandledRejection' ? origin : 'uncaughtException')) {
       if (origin === 'unhandledRejection') process.emit(origin, error)
       else process.emit('uncaughtException', error, origin)
@@ -227,8 +244,11 @@
 
   const module_ = name => () => load(name)
   for (const [name, from] of [['Buffer', 'buffer'], ['Blob', 'buffer'], ['URL', 'url'], ['URLSearchParams', 'url'], ['structuredClone', 'clone'],
-    ['atob', 'buffer'], ['btoa', 'buffer'], ['crypto', 'crypto'], ['fetch', 'http'], ['AbortController', 'abort'], ['AbortSignal', 'abort'],
-    ['EventTarget', 'abort'], ['Event', 'abort'], ['performance', 'perf'], ['fs', 'fs'], ['path', 'path']]) {
+    ['File', 'buffer'], ['atob', 'buffer'], ['btoa', 'buffer'], ['crypto', 'crypto'], ['fetch', 'http'], ['AbortController', 'abort'], ['AbortSignal', 'abort'],
+    ['EventTarget', 'abort'], ['Event', 'abort'], ['performance', 'perf'], ['DOMException', 'abort'], ['CustomEvent', 'abort'], ['MessageChannel', 'worker_threads'], ['MessagePort', 'worker_threads'], ['MessageEvent', 'worker_threads'],
+    ['BroadcastChannel', 'worker_threads'], ['Headers', 'http'], ['FormData', 'http'], ['Request', 'http'], ['Response', 'http'],
+    ...['ReadableStream', 'WritableStream', 'TransformStream', 'ByteLengthQueuingStrategy', 'CountQueuingStrategy', 'TextDecoderStream', 'TextEncoderStream', 'CompressionStream', 'DecompressionStream',
+      'ReadableStreamDefaultReader', 'WritableStreamDefaultWriter', 'ReadableStreamDefaultController', 'TransformStreamDefaultController', 'WritableStreamDefaultController'].map(name => [name, 'webstreams']), ['fs', 'fs'], ['path', 'path']]) {
     lazy(global, name, () => (name === 'fetch' || name === 'fs' || name === 'path' || name === 'crypto' || name === 'performance'
       ? load(from)[name] ?? load(from)
       : load(from)[name]))
@@ -236,13 +256,60 @@
   global.TextEncoder = class TextEncoder {
     get encoding() { return 'utf-8' }
     encode(value = '') { return new Uint8Array(native.encode(String(value))) }
+    encodeInto(text, target) {
+      let read = 0, written = 0
+      for (const c of String(text)) {
+        const bytes = new Uint8Array(native.encode(c))
+        if (written + bytes.length > target.length) break
+        target.set(bytes, written)
+        written += bytes.length
+        read += c.length
+      }
+      return { read, written }
+    }
   }
+  const LABELS = { 'utf-8': 'utf-8', utf8: 'utf-8', 'unicode-1-1-utf-8': 'utf-8', 'utf-16le': 'utf-16le', 'utf-16': 'utf-16le', 'utf-16be': 'utf-16be', latin1: 'windows-1252', 'iso-8859-1': 'windows-1252', ascii: 'windows-1252', 'us-ascii': 'windows-1252', 'windows-1252': 'windows-1252' }
   global.TextDecoder = class TextDecoder {
-    constructor(encoding = 'utf-8') { this.encoding = String(encoding).toLowerCase() }
-    decode(bytes) {
-      if (bytes === undefined) return ''
-      const text = native.decode(bytes)
-      return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+    #left = null
+    #seen = false
+    constructor(encoding = 'utf-8', { fatal = false, ignoreBOM = false } = {}) {
+      this.encoding = LABELS[String(encoding).trim().toLowerCase()]
+      if (!this.encoding) throw Object.assign(new RangeError(`The "${encoding}" encoding is not supported`), { code: 'ERR_ENCODING_NOT_SUPPORTED' })
+      this.fatal = fatal
+      this.ignoreBOM = ignoreBOM
+    }
+    decode(input, { stream = false } = {}) {
+      let bytes = input === undefined ? new Uint8Array(0) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : new Uint8Array(input)
+      if (this.#left) { const all = new Uint8Array(this.#left.length + bytes.length); all.set(this.#left); all.set(bytes, this.#left.length); bytes = all; this.#left = null }
+      if (stream) {
+        // A character cut in two waits for the rest of it
+        let keep = 0
+        if (this.encoding === 'utf-8') {
+          for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+            const b = bytes[bytes.length - back]
+            if ((b & 0xc0) === 0x80) continue
+            if (b >= 0xc2 && (b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : 2) > back) keep = back
+            break
+          }
+        } else if (this.encoding.startsWith('utf-16')) keep = bytes.length & 1
+        if (keep) { this.#left = bytes.slice(-keep); bytes = bytes.subarray(0, bytes.length - keep) }
+      }
+      let text
+      if (this.encoding === 'utf-8') {
+        text = native.decode(bytes)
+        if (this.fatal && text.includes('\ufffd')) {
+          const back = new Uint8Array(native.encode(text))
+          if (back.length !== bytes.length || back.some((b, i) => b !== bytes[i])) throw Object.assign(new TypeError('The encoded data was not valid for encoding utf-8'), { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' })
+        }
+      } else if (this.encoding === 'windows-1252') text = load('buffer').Buffer.from(bytes).toString('latin1').replace(/[\x80-\x9f]/g, c => '\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178'[c.charCodeAt(0) - 128])
+      else {
+        const pairs = load('buffer').Buffer.from(bytes)
+        if (this.encoding === 'utf-16be') pairs.swap16()
+        text = pairs.toString('utf16le').toWellFormed()
+      }
+      if (!this.#seen && text.length) { this.#seen = true; if (!this.ignoreBOM && text.charCodeAt(0) === 0xfeff) text = text.slice(1) }
+      if (!stream) this.#seen = false
+      return text
     }
   }
   global.global = global
@@ -254,11 +321,13 @@
     load: name => load('modules').moduleSource(name),
     ticks() {
       for (let i = 0; i < ticks.length; i++) {
-        const [fn, args] = ticks[i]
+        const [fn, args, context] = ticks[i]
+        native.context(context)
         fn(...args)
         tickAt = i + 1
       }
       ticks.length = tickAt = 0
+      native.context(undefined)
     },
     pending() {
       if (ticks.length) return true
