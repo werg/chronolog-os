@@ -41,6 +41,8 @@ The tag is what pip on the guest accepts: wasi-libc's `uname()` gives `wasi`, `0
 
 The interpreter is built from CPython's source release, pinned by hash in `cpython.nix`, with our patches (`patches/`), wasi-sdk, zlib, our libffi port and libchronolog-posix. No upstream binary is used. The image's `python-image.json` records this build as `source`: the CPython version, the source URL and hash, the patches, and the store path of each build it links. `scripts/build-python-image.mjs --from <image>` copies the image to the OS's `/pkg/python3`. It records the same `source`, with the interpreter's digest, in `python.json`, and it refuses an image whose `python-image.json` has no `source`. `python.json` also records the interpreter's `linking` (`dynamic`).
 
+`import sqlite3` loads `_sqlite3`, a side module (`python/sqlite3.nix`: CPython's `Modules/_sqlite` and the SQLite amalgamation) that the dynamic image holds in `lib/python3.13/lib-dynload`. To change it alone, `nix build .#autoport.python.sqlite3` and `node scripts/build-python-image.mjs --drivers --sqlite3 <output>`.
+
 The interpreter has an exception tag section. Chronolog lowers the exception handling of a dynamic main program and of every side module it loads, so the interpreter runs in every OS, with or without the `wasm-eh-v1` profile. A statically linked interpreter with exception handling would be mounted only in an OS with that profile. The terminal's `python`, `ipython` and `pip` jobs use a job program built from the same interpreter (`scripts/build-job-programs.mjs`). A job builds the side modules it loads in the same way.
 
 ## ctypes

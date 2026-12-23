@@ -619,7 +619,14 @@ export function parseDiagnostics(/** @type {string | null | undefined} */ output
   /** @type {FailedTest[]} */
   const failedTests = []
   const seenDiag = new Set()
-  for (const line of text.split('\n')) {
+  // node:test's spec report names each failed test again, with its error, under `✖ failing tests:`.
+  const lines = text.split('\n')
+  const summary = lines.findIndex(line => line.trim() === '✖ failing tests:')
+  for (let at = Math.max(summary, 0); summary >= 0 && at < lines.length; at++) {
+    const m = /^✖ (.+) \([\d.]+ms\)$/u.exec(lines[at].trim())
+    if (m) failedTests.push({ name: m[1], message: (lines[at + 1] ?? '').trim(), runner: 'node:test' })
+  }
+  for (const line of lines) {
     const t = line.trim()
     if (!t) continue
     let m
