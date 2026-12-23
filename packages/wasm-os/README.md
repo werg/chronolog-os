@@ -32,6 +32,8 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
 
 ### From 0.12.0 to the next
 
+The next release needs Chronolog 0.3.9. Make pages and their OS anew.
+
 - `node` nests calls, JSON, source text and callbacks thousands deep, then throws a `RangeError` that a
   program can catch. It died at 500 nested calls before.
 - A pipe of four commands takes a third less work in the shell.
