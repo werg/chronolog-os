@@ -23,6 +23,7 @@
     "artifacts/sqlite3.wasm",
     "artifacts/tree-sitter.wasm",
     "artifacts/wasm-tools.wasm",
+    "artifacts/pkg-build.wasm",
     "artifacts/tendril-build.wasm",
     "artifacts/chronolog-tools.wasm",
     "artifacts/chronolog-tools.continuation.wasm",
