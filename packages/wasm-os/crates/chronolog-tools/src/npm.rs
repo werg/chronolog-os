@@ -2,7 +2,7 @@ use crate::http::{chronolog_http, HttpResponse};
 use base64::Engine as _;
 use flate2::read::GzDecoder;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -198,9 +198,10 @@ pub fn extract_npm_tarball(data: &[u8], integrity: &str, dest_dir: &Path) -> Res
         let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
         if !entry.header().entry_type().is_file() { continue; }
         let raw = entry.path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-        let rel = raw.strip_prefix("package/").unwrap_or(&raw);
+        // One folder holds the package, usually `package`; that of `@types/node` is `node`
+        let rel = raw.trim_start_matches("./").split_once('/').map_or(raw.as_str(), |(_, rest)| rest);
         let mut clean = PathBuf::new();
-        let mut valid = !rel.is_empty() && !rel.starts_with('/') && !rel.ends_with(".node");
+        let mut valid = !rel.is_empty() && !rel.starts_with('/');
         for comp in Path::new(rel).components() {
             match comp {
                 Component::Normal(s) => clean.push(s),
@@ -356,53 +357,203 @@ fn path_with_bins(cwd: &Path, path: &str) -> String {
     dirs.join(":")
 }
 
-fn install_tree<F>(
-    specs: &[(String, String)],
-    cwd: &Path,
-    registry: &str,
-    http_fn: &mut F,
-    installed: &mut BTreeMap<String, (String, String, String)>,
-    seen: &mut BTreeSet<String>,
-) -> Result<(), String>
+/// A package at a place of the tree, as a lock file describes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Package {
+    /// Its name in the registry; its place names it otherwise when the range is an alias (`npm:real@^4`).
+    name: String,
+    version: String,
+    resolved: String,
+    integrity: String,
+    dependencies: BTreeMap<String, String>,
+    optional: BTreeMap<String, String>,
+    /// What it expects beside it, without what it only knows of.
+    peers: BTreeMap<String, String>,
+    bin: BTreeMap<String, String>,
+}
+/// `node_modules/a/node_modules/b` -> the package there. The project itself is the place ``.
+type Tree = BTreeMap<String, Package>;
+
+fn strings(of: Option<&Value>) -> BTreeMap<String, String> {
+    of.and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default()
+}
+
+impl Package {
+    /// From a version's metadata, or from an entry of a lock file: both name these fields alike.
+    fn read(name: &str, about: &Value) -> Package {
+        let text = |at: &Value, key: &str| at.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let dist = about.get("dist").unwrap_or(&Value::Null);
+        let optional = strings(about.get("optionalDependencies"));
+        let mut dependencies = strings(about.get("dependencies"));
+        // The registry lists the optional ones among the others too
+        dependencies.retain(|name, _| !optional.contains_key(name));
+        let mut peers = strings(about.get("peerDependencies"));
+        peers.retain(|name, _| about.pointer(&format!("/peerDependenciesMeta/{}/optional", name.replace('~', "~0").replace('/', "~1"))) != Some(&Value::Bool(true)));
+        let bin = match about.get("bin") {
+            Some(Value::String(entry)) => BTreeMap::from([(name.rsplit('/').next().unwrap_or(name).to_string(), entry.clone())]),
+            other => strings(other),
+        };
+        let or = |first: String, second: String| if first.is_empty() { second } else { first };
+        Package {
+            name: or(text(about, "name"), name.to_string()), version: text(about, "version"), dependencies, optional, peers, bin,
+            resolved: or(text(dist, "tarball"), text(about, "resolved")), integrity: or(text(dist, "integrity"), text(about, "integrity")),
+        }
+    }
+
+    fn to_lock(&self, place: &str) -> Value {
+        let mut out = json!({ "version": self.version, "resolved": self.resolved, "integrity": self.integrity });
+        if name_at(place) != self.name { out["name"] = json!(self.name); }
+        for (key, what) in [("dependencies", &self.dependencies), ("optionalDependencies", &self.optional), ("peerDependencies", &self.peers), ("bin", &self.bin)] {
+            if !what.is_empty() { out[key] = json!(what); }
+        }
+        out
+    }
+}
+
+/// Whether a name is a folder of `node_modules`, or one in the folder of its `@scope`.
+fn is_name(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('/').collect();
+    parts.len() == if name.starts_with('@') { 2 } else { 1 } && parts.iter().all(|p| !p.is_empty() && !p.starts_with('.') && *p != "node_modules" && !p.contains(['\\', '\0']))
+}
+
+/// The name a place gives its package: `@a/b` for `node_modules/c/node_modules/@a/b`.
+fn name_at(place: &str) -> &str { place.rsplit_once("node_modules/").map_or(place, |(_, name)| name) }
+fn place_of(under: &str, name: &str) -> String { if under.is_empty() { format!("node_modules/{name}") } else { format!("{under}/node_modules/{name}") } }
+/// The place a package's own folder of packages is in: `node_modules/a` for `node_modules/a/node_modules/b`.
+fn parent_of(place: &str) -> &str { place.rfind("/node_modules/").map_or("", |at| &place[..at]) }
+fn is_within(place: &str, under: &str) -> bool { under.is_empty() || place == under || place.strip_prefix(under).is_some_and(|rest| rest.starts_with('/')) }
+
+/// What a dependency asks for: the registry's name and the range, which an alias writes in one.
+fn asked(name: &str, range: &str) -> Result<(String, String), String> {
+    if !is_name(name) { return Err(format!("NPM_INVALID_NAME: {name:?} names no package")); }
+    if let Some(real) = range.strip_prefix("npm:") {
+        let (real, range) = split_spec(real);
+        return Ok((real.to_string(), range.to_string()));
+    }
+    if range.contains([':', '/']) {
+        return Err(format!("NPM_NOT_FROM_REGISTRY: {name} is asked for as {range}. Packages come from the registry here."));
+    }
+    Ok((name.to_string(), range.to_string()))
+}
+
+/// Chooses a version for every dependency and a place for every version, as npm does: as high in the tree
+/// as it goes, and under the package that needs it where another version is in the way. What `lock` names
+/// and still fits is taken as it is; `find` asks the registry for the rest.
+fn resolve<F>(roots: &BTreeMap<String, String>, lock: &Tree, mut find: F) -> Result<Tree, String>
+where
+    F: FnMut(&str, &str) -> Result<Package, String>,
+{
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind { Needed, Optional, Peer }
+    let mut tree = Tree::new();
+    let mut known: BTreeMap<(String, String), Package> = BTreeMap::new();
+    // Who found which package where: a place between the two would hide it
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    let mut wanted: VecDeque<(String, String, String, Kind)> = roots.iter().map(|(n, r)| (String::new(), n.clone(), r.clone(), Kind::Needed)).collect();
+    // What a package expects beside it is looked at last, when what others need is in place
+    let mut peers: VecDeque<(String, String, String, Kind)> = VecDeque::new();
+    while let Some((from, name, range, kind)) = wanted.pop_front().or_else(|| peers.pop_front()) {
+        let (real, range) = match asked(&name, &range) { Err(_) if kind == Kind::Optional => continue, other => other? };
+        let fits = |p: &Package| p.name == real && (satisfies(&p.version, &range) || range.is_empty() || (names_one_version(&range) && parse_semver(&range).is_none()));
+        let looks_from = if kind == Kind::Peer { parent_of(&from) } else { from.as_str() };
+        let mut levels = vec![looks_from];
+        while let Some(last) = levels.last().filter(|l| !l.is_empty()) { levels.push(parent_of(last)); }
+        let nearest = levels.iter().position(|level| tree.contains_key(&place_of(level, &name)));
+        if let Some(at) = nearest {
+            let place = place_of(levels[at], &name);
+            if fits(&tree[&place]) { found.push((from, name, place)); continue; }
+            if kind == Kind::Peer {
+                eprintln!("npm WARN {} expects {name}@{range} beside it, and {} is there", name_at(&from), tree[&place].version);
+                continue;
+            }
+        }
+        let locked = levels.iter().map(|level| place_of(level, &name)).find_map(|place| lock.get(&place)).filter(|p| fits(p));
+        let package = match locked.or_else(|| known.get(&(real.clone(), range.clone()))) {
+            Some(package) => package.clone(),
+            None => match find(&real, &range) {
+                Ok(package) => { known.insert((real, range), package.clone()); package }
+                Err(_) if kind == Kind::Optional => continue,
+                Err(error) => return Err(error),
+            },
+        };
+        // The highest level under the version in the way whose new package hides nothing from who found it above
+        let level = levels[..nearest.unwrap_or(levels.len())].iter().rev()
+            .find(|level| !found.iter().any(|(who, what, place)| *what == name && is_within(who, level) && !is_within(place, level)))
+            .copied().unwrap_or(looks_from);
+        let place = place_of(level, &name);
+        for (what, kind) in [(&package.dependencies, Kind::Needed), (&package.optional, Kind::Optional), (&package.peers, Kind::Peer)] {
+            let line = if kind == Kind::Peer { &mut peers } else { &mut wanted };
+            for (name, range) in what {
+                // Of a program built for each kind of machine, only the build for this one
+                if kind == Kind::Optional && !name.contains("wasm32") { continue; }
+                line.push_back((place.clone(), name.clone(), range.clone(), kind));
+            }
+        }
+        found.push((from, name, place.clone()));
+        tree.insert(place, package);
+    }
+    Ok(tree)
+}
+
+/// The packages a `package-lock.json` names, none if there is no such file or an older kind of it.
+fn read_lock(file: &Path) -> Tree {
+    read_json(file).get("packages").and_then(Value::as_object).map(|all| all.iter()
+        .filter(|(place, about)| place.strip_prefix("node_modules/").is_some_and(|rest| rest.split("/node_modules/").all(is_name)) && about.get("resolved").is_some())
+        .map(|(place, about)| (place.clone(), Package::read(name_at(place), about))).collect()).unwrap_or_default()
+}
+
+/// Makes `node_modules` hold `tree`: what is there already stays, and what `before` put there and
+/// nothing needs any more goes.
+fn write_tree<F>(tree: &Tree, before: &Tree, cwd: &Path, http_fn: &mut F) -> Result<usize, String>
 where
     F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
 {
-    let nm = cwd.join("node_modules");
-    let bin_dir = nm.join(".bin");
-    for (name, range) in specs {
-        if !seen.insert(name.clone()) { continue; }
-        let (chosen_ver, vobj) = fetch_version_metadata(name, range, registry, http_fn)?;
-        let tarball = vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str)
-            .ok_or_else(|| format!("missing tarball for {name}@{chosen_ver}"))?;
-        let integrity = vobj.get("dist").and_then(|d| d.get("integrity")).and_then(Value::as_str).unwrap_or("");
-        let tgz = http_fn(tarball, "GET", None).map_err(|error| if error.contains("too_large") {
-            format!("NPM_PACKAGE_TOO_LARGE: {name}@{chosen_ver} is packed in more than the 8 MiB an OS response holds, so it cannot be installed here.")
-        } else { error })?;
-        if tgz.status < 200 || tgz.status >= 300 {
-            return Err(format!("NPM_TARBALL_FAILED: HTTP {} for {tarball}", tgz.status));
-        }
-        let pkg_dir = nm.join(name);
-        extract_npm_tarball(&tgz.body, integrity, &pkg_dir)?;
-        installed.insert(name.clone(), (chosen_ver.clone(), tarball.to_string(), integrity.to_string()));
-        let link = |command: &str, entry: &str| link_bin(&bin_dir, name, command, entry).map_err(|e| format!("cannot write node_modules/.bin/{command}: {e}"));
-        match vobj.get("bin") {
-            Some(Value::String(entry)) => link(name.rsplit('/').next().unwrap_or(name), entry)?,
-            Some(Value::Object(commands)) => for (command, entry) in commands {
-                if let Some(entry) = entry.as_str() { link(command, entry)?; }
-            },
-            _ => {}
-        }
-        let mut child_specs = Vec::new();
-        if let Some(deps) = vobj.get("dependencies").and_then(Value::as_object) {
-            for (dn, dr) in deps {
-                if let Some(r) = dr.as_str() { child_specs.push((dn.clone(), r.to_string())); }
-            }
-        }
-        if !child_specs.is_empty() {
-            install_tree(&child_specs, cwd, registry, http_fn, installed, seen)?;
+    for place in before.keys().filter(|place| !tree.contains_key(*place)) { let _ = fs::remove_dir_all(cwd.join(place)); }
+    let bins = cwd.join("node_modules/.bin");
+    for command in before.iter().filter(|(place, _)| parent_of(place).is_empty()).flat_map(|(_, p)| p.bin.keys()).filter(|c| !c.contains('/') && !c.starts_with('.')) {
+        let _ = fs::remove_file(bins.join(command));
+    }
+    let mut added = 0;
+    // A place comes before those under it, so one that is written anew takes them with it
+    for (place, package) in tree {
+        let dir = cwd.join(place);
+        let there = read_json(&dir.join("package.json"));
+        let at = format!("{}@{}", package.name, package.version);
+        if before.get(place).is_none_or(|old| old.integrity != package.integrity) || there.get("version").and_then(Value::as_str) != Some(&package.version) {
+            if package.resolved.is_empty() { return Err(format!("missing tarball for {at}")); }
+            let tgz = http_fn(&package.resolved, "GET", None).map_err(|error| if error.contains("too_large") {
+                format!("NPM_PACKAGE_TOO_LARGE: {at} is packed in more than the 8 MiB an OS response holds, so it cannot be installed here.")
+            } else { error })?;
+            if tgz.status < 200 || tgz.status >= 300 { return Err(format!("NPM_TARBALL_FAILED: HTTP {} for {}", tgz.status, package.resolved)); }
+            let _ = fs::remove_dir_all(&dir);
+            extract_npm_tarball(&tgz.body, &package.integrity, &dir).map_err(|e| format!("{at}: {e}"))?;
+            added += 1;
         }
     }
-    Ok(())
+    for (place, package) in tree {
+        for (command, entry) in &package.bin {
+            link_bin(&cwd.join(parent_of(place)).join("node_modules/.bin"), name_at(place), command, entry)
+                .map_err(|e| format!("cannot write node_modules/.bin/{command}: {e}"))?;
+        }
+    }
+    Ok(added)
+}
+
+/// The dependencies a project names, those of development too unless `production`.
+fn roots_of(pkg: &Value, production: bool) -> BTreeMap<String, String> {
+    let mut roots = if production { BTreeMap::new() } else { strings(pkg.get("devDependencies")) };
+    roots.extend(strings(pkg.get("dependencies")));
+    roots
+}
+
+fn write_lock(cwd: &Path, pkg: &Value, tree: &Tree) -> Result<(), String> {
+    let mut project = json!({});
+    for key in ["name", "version", "dependencies", "devDependencies"] { if let Some(v) = pkg.get(key) { project[key] = v.clone(); } }
+    let mut packages = serde_json::Map::from_iter([(String::new(), project)]);
+    packages.extend(tree.iter().map(|(place, package)| (place.clone(), package.to_lock(place))));
+    let mut lock = json!({ "lockfileVersion": 3, "requires": true, "packages": packages });
+    for key in ["name", "version"] { if let Some(v) = pkg.get(key) { lock[key] = v.clone(); } }
+    write_json(&cwd.join("package-lock.json"), &lock)
 }
 
 pub fn run_npm_with<F, R>(args: &[String], cwd: &Path, mut http_fn: F, mut run_shell: R) -> i32
@@ -422,65 +573,58 @@ where
             println!("Wrote {}", pkg_path.display());
             0
         }
-        "install" | "i" | "add" => {
-            let mut save_dev = false;
-            let mut raw_specs = Vec::new();
-            for a in rest {
-                if a == "-D" || a == "--save-dev" { save_dev = true; }
-                else if !a.starts_with('-') { raw_specs.push(a.clone()); }
-            }
+        "install" | "i" | "add" | "ci" | "clean-install" | "uninstall" | "rm" | "remove" | "un" => {
+            let exact = matches!(cmd, "ci" | "clean-install");
+            let removes = matches!(cmd, "uninstall" | "rm" | "remove" | "un");
+            let save_dev = rest.iter().any(|a| a == "-D" || a == "--save-dev");
+            let production = rest.iter().any(|a| a == "--omit=dev" || a == "--production");
+            let named: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with('-') && !exact).collect();
+            let lock_path = cwd.join("package-lock.json");
+            if exact && !lock_path.is_file() { eprintln!("npm ERR! npm ci needs a package-lock.json. Run npm install to make one."); return 1; }
             let mut pkg = read_json(&pkg_path);
-            let mut specs = Vec::new();
-            if raw_specs.is_empty() {
-                for sec in ["dependencies", "devDependencies"] {
-                    if let Some(m) = pkg.get(sec).and_then(Value::as_object) {
-                        for (k, v) in m {
-                            if let Some(r) = v.as_str() { specs.push((k.clone(), r.to_string())); }
-                        }
-                    }
-                }
-            } else {
-                for s in &raw_specs {
-                    let (n, r) = split_spec(s);
-                    specs.push((n.to_string(), r.to_string()));
-                }
-            }
+            if !pkg.is_object() { pkg = json!({}); }
             let registry = std::env::var("NPM_CONFIG_REGISTRY").unwrap_or_else(|_| DEFAULT_REGISTRY.to_string());
-            let mut installed = BTreeMap::new();
-            let mut seen = BTreeSet::new();
-            if let Err(e) = install_tree(&specs, cwd, &registry, &mut http_fn, &mut installed, &mut seen) {
-                eprintln!("npm ERR! {e}");
-                return 1;
-            }
-            if !raw_specs.is_empty() {
-                let sec = if save_dev { "devDependencies" } else { "dependencies" };
-                if !pkg.is_object() { pkg = json!({}); }
-                if !pkg.get(sec).is_some_and(Value::is_object) { pkg[sec] = json!({}); }
-                for (n, r) in &specs {
-                    let val = if r == "latest" {
-                        installed.get(n).map(|x| format!("^{}", x.0)).unwrap_or_else(|| "*".to_string())
-                    } else { r.clone() };
-                    pkg[sec][n] = json!(val);
+            let before = read_lock(&lock_path);
+            let mut lock = before.clone();
+            let mut done = || -> Result<(usize, usize), String> {
+                let mut find = |name: &str, range: &str| {
+                    if exact { return Err(format!("package.json and package-lock.json do not agree on {name}@{range}. Run npm install to bring them together.")); }
+                    fetch_version_metadata(name, range, &registry, &mut http_fn).map(|(version, about)| Package { version, ..Package::read(name, &about) })
+                };
+                for spec in &named {
+                    let (name, range) = split_spec(spec);
+                    for section in ["dependencies", "devDependencies"] {
+                        if let Some(m) = pkg.get_mut(section).and_then(Value::as_object_mut) { m.remove(name); }
+                    }
+                    if removes { continue; }
+                    // Named by hand it is looked up anew, and package.json then says what was found
+                    let place = place_of("", name);
+                    lock.remove(&place);
+                    let (real, wanted) = asked(name, range)?;
+                    let range = if names_one_version(&wanted) && parse_semver(&wanted).is_none() {
+                        let package = find(&real, &wanted)?;
+                        let caret = format!("^{}", package.version);
+                        lock.insert(place, package);
+                        if real == name { caret } else { format!("npm:{real}@{caret}") }
+                    } else { range.to_string() };
+                    let section = if save_dev { "devDependencies" } else { "dependencies" };
+                    if !pkg.get(section).is_some_and(Value::is_object) { pkg[section] = json!({}); }
+                    pkg[section][name] = json!(range);
                 }
-                let _ = write_json(&pkg_path, &pkg);
+                let tree = resolve(&roots_of(&pkg, false), &lock, find)?;
+                if exact { let _ = fs::remove_dir_all(cwd.join("node_modules")); }
+                let installed = if production { resolve(&roots_of(&pkg, true), &tree, |name, range| Err(format!("{name}@{range} is not in the tree")))? } else { tree.clone() };
+                let added = write_tree(&installed, &before, cwd, &mut http_fn)?;
+                if !named.is_empty() { write_json(&pkg_path, &pkg)?; }
+                if !exact { write_lock(cwd, &pkg, &tree)?; }
+                Ok((added, before.keys().filter(|place| !tree.contains_key(*place)).count()))
+            };
+            match done() {
+                Err(e) => { eprintln!("npm ERR! {e}"); return 1; }
+                Ok((0, 0)) => println!("up to date"),
+                Ok((added, 0)) => println!("added {added} package(s)"),
+                Ok((added, removed)) => println!("added {added} package(s), removed {removed}"),
             }
-            let mut lock_pkgs = serde_json::Map::new();
-            for (n, (ver, resolved, integrity)) in &installed {
-                lock_pkgs.insert(format!("node_modules/{n}"), json!({ "version": ver, "resolved": resolved, "integrity": integrity }));
-            }
-            let _ = write_json(&cwd.join("package-lock.json"), &json!({ "lockfileVersion": 3, "packages": lock_pkgs }));
-            println!("added {} package(s)", installed.len());
-            0
-        }
-        "uninstall" | "rm" | "remove" => {
-            let mut pkg = read_json(&pkg_path);
-            for name in rest.iter().filter(|a| !a.starts_with('-')) {
-                let _ = fs::remove_dir_all(cwd.join("node_modules").join(name));
-                for sec in ["dependencies", "devDependencies"] {
-                    if let Some(m) = pkg.get_mut(sec).and_then(Value::as_object_mut) { m.remove(name); }
-                }
-            }
-            if pkg_path.exists() { let _ = write_json(&pkg_path, &pkg); }
             0
         }
         "run" | "run-script" | "test" | "start" => {
@@ -516,9 +660,12 @@ where
             }
             0
         }
+        "--version" | "-v" => { println!("{}", env!("CARGO_PKG_VERSION")); 0 }
         _ => {
-            println!("Usage: npm <init|install|uninstall|run|test|ls> [args...]");
-            0
+            let usage = "Usage: npm <init|install|ci|uninstall|run|test|ls> [args...]";
+            if matches!(cmd, "help" | "--help" | "-h") { println!("{usage}"); return 0; }
+            eprintln!("npm ERR! Unknown command: \"{cmd}\"\n{usage}");
+            1
         }
     }
 }
@@ -559,8 +706,76 @@ pub fn run_npm(args: &[String], cwd: &Path) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{interpreter, names_one_version, path_with_bins, satisfies};
+    use super::{interpreter, names_one_version, path_with_bins, resolve, satisfies, Package, Tree};
+    use serde_json::{json, Value};
+    use std::collections::BTreeMap;
     use std::path::Path;
+
+    /// Resolves against a registry of these versions, newest first: `(name, metadata)`.
+    fn placed(registry: &[(&str, Value)], roots: &[(&str, &str)], lock: &Tree) -> (Result<Tree, String>, Vec<String>) {
+        let mut asked = Vec::new();
+        let roots: BTreeMap<String, String> = roots.iter().map(|(n, r)| (n.to_string(), r.to_string())).collect();
+        let tree = resolve(&roots, lock, |name, range| {
+            asked.push(format!("{name}@{range}"));
+            registry.iter().find(|(n, about)| *n == name && (range == "latest" || satisfies(about["version"].as_str().unwrap(), range)))
+                .map(|(n, about)| Package::read(n, about)).ok_or_else(|| format!("no {name}@{range}"))
+        });
+        (tree, asked)
+    }
+    fn shown(tree: &Tree) -> Vec<String> { tree.iter().map(|(place, p)| format!("{}@{}", place.replace("node_modules/", ">"), p.version)).collect() }
+
+    #[test]
+    fn two_versions_of_a_package_each_go_where_who_needs_them_finds_them() {
+        let registry = [
+            ("commander", json!({ "version": "15.1.0" })), ("commander", json!({ "version": "2.20.3" })),
+            ("terser", json!({ "version": "5.0.0", "dependencies": { "commander": "^2.20.0" } })),
+            ("cli", json!({ "version": "7.0.0", "dependencies": { "commander": "^15.0.0", "deep": "1" }, "peerDependencies": { "pack": "^5", "dev": "*" }, "peerDependenciesMeta": { "dev": { "optional": true } } })),
+            ("deep", json!({ "version": "1.0.0", "dependencies": { "commander": "^15.0.0" } })),
+            ("pack", json!({ "version": "5.2.0", "dependencies": { "terser": "^5", "alias": "npm:deep@^1" }, "optionalDependencies": { "fsevents": "1", "gone-wasm32-wasi": "1" } })),
+        ];
+        let (tree, asked) = placed(&registry, &[("cli", "^7"), ("pack", "^5")], &Tree::new());
+        let tree = tree.unwrap();
+        // cli's commander came first and took the top, so terser's goes under terser; the alias finds the top one too
+        assert_eq!(shown(&tree).join(" "), ">alias@1.0.0 >cli@7.0.0 >commander@15.1.0 >deep@1.0.0 >pack@5.2.0 >terser@5.0.0 >terser/>commander@2.20.3");
+        assert_eq!(tree["node_modules/alias"].name, "deep");
+        assert!(!asked.iter().any(|a| a.starts_with("fsevents")) && asked.iter().any(|a| a.starts_with("gone-wasm32")), "{asked:?}");
+
+        // The same again from the lock file asks nobody, and one that no longer fits is asked for alone
+        let (again, asked) = placed(&registry, &[("cli", "^7"), ("pack", "^5")], &tree);
+        assert_eq!((again.unwrap(), asked.iter().filter(|a| !a.contains("wasm32")).count()), (tree.clone(), 0));
+        let (moved, asked) = placed(&registry, &[("cli", "^7"), ("commander", "^2"), ("pack", "^5")], &tree);
+        let moved = moved.unwrap();
+        assert_eq!((moved["node_modules/commander"].version.as_str(), moved["node_modules/cli/node_modules/commander"].version.as_str()), ("2.20.3", "15.1.0"));
+        assert!(asked.contains(&"commander@^2".to_string()));
+        assert!(!moved.contains_key("node_modules/terser/node_modules/commander"));
+    }
+
+    #[test]
+    fn a_package_placed_later_hides_nothing_from_who_found_another() {
+        // b under a finds the top c; when b's own child asks for another c, it may not go beside b
+        let registry = [
+            ("c", json!({ "version": "2.0.0" })), ("c", json!({ "version": "1.0.0" })),
+            ("a", json!({ "version": "1.0.0", "dependencies": { "b": "2" } })),
+            ("b", json!({ "version": "2.0.0", "dependencies": { "c": "1", "d": "1" } })), ("b", json!({ "version": "1.0.0" })),
+            ("d", json!({ "version": "1.0.0", "dependencies": { "c": "2" } })), ("d", json!({ "version": "0.1.0" })),
+        ];
+        let (tree, _) = placed(&registry, &[("a", "1"), ("b", "1"), ("c", "1"), ("d", "0.1.0")], &Tree::new());
+        let tree = tree.unwrap();
+        assert_eq!(tree["node_modules/c"].version, "1.0.0");
+        assert_eq!(tree["node_modules/a/node_modules/d/node_modules/c"].version, "2.0.0", "{:?}", shown(&tree));
+        assert_eq!(tree.len(), 7);
+    }
+
+    #[test]
+    fn what_is_not_in_the_registry_is_refused_by_name() {
+        let (tree, _) = placed(&[], &[("mine", "github:me/mine")], &Tree::new());
+        assert!(tree.unwrap_err().starts_with("NPM_NOT_FROM_REGISTRY: mine"));
+        for name in ["../x", "@a/../../x", "a/b", "", ".bin", "@a"] {
+            assert!(placed(&[], &[(name, "1")], &Tree::new()).0.unwrap_err().starts_with("NPM_INVALID_NAME"), "{name}");
+        }
+        let (tree, _) = placed(&[], &[("none", "^1")], &Tree::new());
+        assert_eq!(tree.unwrap_err(), "no none@^1");
+    }
 
     #[test]
     fn a_command_runs_with_what_its_first_line_names() {

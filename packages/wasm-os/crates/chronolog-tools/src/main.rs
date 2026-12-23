@@ -104,15 +104,16 @@ mod tests {
     }
 
     #[test]
-    fn npm_resolves_verifies_sri_and_rejects_tamper_and_native_addons() {
+    fn npm_installs_what_the_lock_file_names_and_rejects_tampered_and_escaping_archives() {
         let dir = temp_dir("npm");
         let good = make_tgz(&[
             ("package/package.json", br#"{"name":"tiny","version":"1.2.3","bin":{"tiny":"./cli.js"}}"#),
             ("package/index.js", b"export const x = 42;\n"),
         ]);
         let sri_good = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(npm::sha512(&good)));
-        let native = make_tgz(&[("package/addon.node", b"ELF")]);
-        let sri_native = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(npm::sha512(&native)));
+        // The folder of `@types/node` in its archive is `node`; an add-on is a file like any other
+        let types = make_tgz(&[("node/index.d.ts", b"declare"), ("node/build/addon.node", b"ELF")]);
+        let sri_types = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(npm::sha512(&types)));
 
         let packument = serde_json::json!({
             "name": "tiny",
@@ -134,6 +135,23 @@ mod tests {
         assert_eq!(rc, 0);
         assert!(dir.join("node_modules/tiny/index.js").exists());
         assert_eq!(fs::read_to_string(dir.join("node_modules/.bin/tiny")).unwrap(), "#!/bin/sh\nexec node \"$(dirname \"$0\")/../tiny/cli.js\" \"$@\"\n");
+        // From the lock file: the archive alone is asked for, and a folder that is right is left as it is
+        let ci = |asked: &mut Vec<String>, args: &[&str]| npm::run_npm_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &dir, |url, _m, _b| {
+            asked.push(url.to_string());
+            Ok(http::HttpResponse { status: 200, headers: BTreeMap::new(), body: good.clone() })
+        }, |_, _| Ok(0));
+        let mut asked = Vec::new();
+        assert_eq!((ci(&mut asked, &["ci"]), ci(&mut asked, &["install"])), (0, 0));
+        assert_eq!(asked, ["https://r/tiny.tgz"]);
+        let project = fs::read_to_string(dir.join("package.json")).unwrap();
+        fs::write(dir.join("package.json"), project.replace("^1.0.0", "^2.0.0")).unwrap();
+        assert_eq!((ci(&mut asked, &["ci"]), asked.len()), (1, 1), "npm ci takes no lock file that does not fit");
+        fs::write(dir.join("package.json"), project).unwrap();
+        assert_eq!(ci(&mut asked, &["uninstall", "tiny"]), 0);
+        assert!(!dir.join("node_modules/tiny").exists() && !dir.join("node_modules/.bin/tiny").exists());
+        assert!(!fs::read_to_string(dir.join("package-lock.json")).unwrap().contains("tiny"));
+        assert_eq!(ci(&mut asked, &["instal"]), 1, "a command npm does not have fails");
+
         fs::write(dir.join("package.json"), r#"{"scripts":{"prebuild":"echo a","build":"tiny","postbuild":"echo b","bad":"no"}}"#).unwrap();
         let mut ran = Vec::new();
         let mut npm = |args: &[&str]| npm::run_npm_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &dir, |_, _, _| Err("no network".into()), |script, _| {
@@ -145,7 +163,8 @@ mod tests {
 
         let bad_sri = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode([0u8; 64]));
         assert!(npm::extract_npm_tarball(&good, &bad_sri, &dir.join("t1")).unwrap_err().contains("NPM_INTEGRITY_MISMATCH"));
-        assert!(npm::extract_npm_tarball(&native, &sri_native, &dir.join("t2")).unwrap_err().contains("NPM_INVALID_FILE"));
+        assert_eq!(npm::extract_npm_tarball(&types, &sri_types, &dir.join("t2")), Ok(2));
+        assert!(dir.join("t2/index.d.ts").is_file() && dir.join("t2/build/addon.node").is_file());
         let _ = fs::remove_dir_all(&dir);
     }
 
