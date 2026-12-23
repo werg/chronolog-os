@@ -45,14 +45,23 @@ ends with `NPM_LISTING_TOO_LARGE`, and one version named in full (`typescript@5.
 Update the package and create the OS image again. As before, the OS's `node` loads ES modules only,
 so `npx` runs tools written as ES modules and not CommonJS ones.
 
-### From 0.9.1 to 0.10.0
+### From 0.10.0 to 0.11.0
 
-0.10.0 needs Chronolog 0.3.6.
+0.11.0 needs Chronolog 0.3.7. Make pages and their OS anew.
 
+- What a program writes is saved by the topic that ran it, in the same write. An app no longer signs
+  that part: a write that carries it as well is refused (`os:applies_itself`, `proc:applies_itself`,
+  `vm:applies_itself`).
 - A text of any length can be pasted into a program. `deliverToProc` sends a long `stdin` in several
   writes, each once the program has room, and `createTypedInput`
   (`@chronolog/wasm-os/typed-input`) does the same for a terminal. `signal` (an `AbortSignal`) stops
   it, and the error names the text that was not delivered (`unsent`).
+- Process proofs are off until Chronolog pins a new proof guest: `zk verify` refuses every receipt.
+
+### From 0.9.1 to 0.10.0
+
+0.10.0 needs Chronolog 0.3.6.
+
 - A step of a process that its program makes fail (`proc:wasi:…`: it crashed, its output is too
   large) is submitted once. The process tree driver, the coprocessor and the HTTP gateway report it
   and go on only when the process changes. Another refused step waits, from one second to five
