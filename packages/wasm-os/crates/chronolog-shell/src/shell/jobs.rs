@@ -261,6 +261,81 @@ impl Shell {
         0
     }
 
+    /// `disown [-ar] [%job | pid...]`: the job is no longer the shell's to list or wait for.
+    pub(super) fn disown(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+        let named: Vec<&String> = args.iter().filter(|a| !matches!(a.as_str(), "-a" | "-r" | "-h")).collect();
+        // `-h` only keeps a hangup from it, and none comes
+        if args.iter().any(|a| a == "-h") { return 0; }
+        let chosen: Vec<usize> = if args.iter().any(|a| a == "-a" || a == "-r") {
+            (0..self.background.len()).collect()
+        } else if named.is_empty() {
+            self.background.len().checked_sub(1).into_iter().collect()
+        } else {
+            let mut chosen = Vec::new();
+            for word in named {
+                let Some(index) = self.job(word) else {
+                    let _ = writeln!(stderr, "sh: disown: {word}: no such job");
+                    return 1;
+                };
+                chosen.push(index);
+            }
+            chosen
+        };
+        // Its number stays taken
+        for index in chosen { self.background[index].waited = true; }
+        0
+    }
+
+    /// `pgrep [-flxc] pattern` and `pkill [-signal] [-fx] pattern`, among the shell's jobs that
+    /// still sleep and the shell itself: no other process runs beside it.
+    pub(super) fn pgrep(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let (mut full, mut names, mut exact, mut count, mut sends, mut pattern) = (false, false, false, false, 15, None);
+        for arg in args {
+            match arg.as_str() {
+                "-f" | "--full" => full = true,
+                "-l" | "--list-name" if cmd == "pgrep" => names = true,
+                "-x" | "--exact" => exact = true,
+                "-c" | "--count" => count = true,
+                flag if flag.starts_with('-') => match signal(&flag[1..]).filter(|_| cmd == "pkill") {
+                    Some(number) => sends = number,
+                    None => {
+                        let _ = writeln!(stderr, "{cmd}: unsupported option {flag}");
+                        return 2;
+                    }
+                },
+                _ if pattern.is_none() => pattern = Some(arg),
+                _ => {
+                    let _ = writeln!(stderr, "{cmd}: only one pattern can be provided");
+                    return 2;
+                }
+            }
+        }
+        let Some(pattern) = pattern else {
+            let _ = writeln!(stderr, "{cmd}: no matching criteria specified");
+            return 2;
+        };
+        let pattern = if exact { format!("^(?:{pattern})$") } else { pattern.clone() };
+        let Ok(regex) = regex::Regex::new(&pattern) else {
+            let _ = writeln!(stderr, "{cmd}: invalid regular expression");
+            return 2;
+        };
+        let found: Vec<(usize, String)> = self.background.iter().enumerate()
+            .filter(|(_, job)| !job.waited && job.ends > self.clock)
+            .map(|(index, job)| (index + 2, job.text.clone()))
+            .filter(|(_, text)| regex.is_match(if full { text } else { text.split(' ').next().unwrap_or(text) }))
+            .collect();
+        for (pid, text) in &found {
+            if cmd == "pkill" {
+                self.kill(&["-s".into(), sends.to_string(), pid.to_string()], stdin, stdout, stderr);
+            } else if !count {
+                let name = if names { format!(" {}", text.split(' ').next().unwrap_or(text)) } else { String::new() };
+                let _ = writeln!(stdout, "{pid}{name}");
+            }
+        }
+        if count { let _ = writeln!(stdout, "{}", found.len()); }
+        i32::from(found.is_empty())
+    }
+
     pub(super) fn trap(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         if args.is_empty() || args == ["-p"] {
             let mut show = |body: &str, name: &str| {

@@ -16,6 +16,8 @@ mod builtins;
 mod cond;
 mod expand;
 mod fds;
+mod process;
+use process::PROCESS_COMMANDS;
 mod find;
 mod jobs;
 mod lookup;
@@ -74,6 +76,8 @@ pub struct Shell {
     xtrace: bool,
     ignore_errexit: bool,
     input_offset: usize,
+    /// Whether what this shell writes goes into a pipe, whose reader ends what writes to it.
+    piped: bool,
     substitution_status: Option<i32>,
     noglob: bool,
     nullglob: bool,
@@ -149,6 +153,7 @@ impl Shell {
             xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
+            piped: false,
             substitution_status: None,
             noglob: false,
             nullglob: false,
@@ -195,6 +200,7 @@ impl Shell {
             xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
+            piped: self.piped,
             substitution_status: None,
             noglob: false,
             nullglob: false,
@@ -404,6 +410,7 @@ impl Shell {
             if idx != 0 { child.input_offset = 0; }
             let last = idx + 1 == stages.len();
             child.ignore_errexit |= !last;
+            child.piped |= !last;
             child.merged &= last;
             if last && self.merged { stdout.append(stderr); }
             let rc = if idx == 0 {
@@ -1086,6 +1093,21 @@ impl Shell {
             "read" => return self.read_line(args, stdin, stderr),
             "trap" => return self.trap(args, stdout, stderr),
             "kill" => return self.kill(args, stdin, stdout, stderr),
+            // A function of the script's own comes before these
+            _ if !self.functions.contains_key(cmd) && PROCESS_COMMANDS.contains(&cmd) => return match cmd {
+                "pgrep" | "pkill" => self.pgrep(cmd, args, stdin, stdout, stderr),
+                "nohup" | "setsid" | "nice" => self.run_as(cmd, args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
+                "flock" => self.flock(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
+                "yes" => self.yes(args, stdout, stderr),
+                _ => unreachable!(),
+            },
+            "disown" => return self.disown(args, stderr),
+            "ulimit" => return self.ulimit(args, stdout, stderr),
+            // As in a bash that runs a script
+            "bg" | "fg" => {
+                let _ = writeln!(stderr, "sh: {cmd}: no job control");
+                return 1;
+            }
             "jobs" => return self.jobs(args, stdout),
             "sleep" => return self.sleep(args, stderr),
             "timeout" => return self.timeout(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
@@ -1238,7 +1260,7 @@ impl Shell {
         // 3. In-process POSIX coreutils
         if cmd == "find" { return self.find(args, stdin, stdout, stderr); }
         // Those that read the environment get the exported variables
-        let env = if matches!(cmd, "env" | "printenv" | "awk" | "jq") { self.exported() } else { Rc::clone(&self.env) };
+        let env = if matches!(cmd, "env" | "printenv" | "awk" | "jq" | "date" | "ls" | "ll" | "la" | "stat" | "diff" | "cal" | "pr" | "envsubst") { self.exported() } else { Rc::clone(&self.env) };
         let makes = self.to_be_made(cmd, args);
         if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, &Input::Given(stdin), stdout, stderr) {
             for path in makes {
@@ -1950,3 +1972,5 @@ fn skip_newlines(tokens: &[Token], pos: &mut usize) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_commands;

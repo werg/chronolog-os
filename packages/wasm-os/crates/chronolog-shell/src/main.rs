@@ -30,6 +30,9 @@ mod sed;
 mod shell;
 mod support;
 mod text;
+mod textfiles;
+mod unix;
+mod zone;
 
 use std::collections::BTreeMap;
 use std::env;

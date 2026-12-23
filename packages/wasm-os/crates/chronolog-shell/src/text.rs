@@ -7,6 +7,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
+use crate::zone::{Local, Zone};
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Split arguments into options and operands as getopt does: `values` lists the letters that take
@@ -840,7 +842,7 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /// The year, month and day so many days after 1970-01-01.
-fn civil(days: i64) -> (i64, i64, i64) {
+pub fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let day = z.rem_euclid(146_097);
@@ -852,7 +854,7 @@ fn civil(days: i64) -> (i64, i64, i64) {
     (year + era * 400 + i64::from(month <= 2), month, month_day)
 }
 
-fn days_of(year: i64, month: i64, day: i64) -> i64 {
+pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
     let year = year - i64::from(month <= 2);
     let era = year.div_euclid(400);
     let of_era = year.rem_euclid(400);
@@ -860,26 +862,47 @@ fn days_of(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-/// `@seconds`, `now`, `today`, `yesterday`, `tomorrow`, or `YYYY-MM-DD[THH:MM[:SS]][Z]`.
-fn moment(text: &str, now: i64) -> Option<i64> {
+/// `@seconds`, `now`, `today`, `yesterday`, `tomorrow`, or `YYYY-MM-DD[THH:MM[:SS]]` with `Z`,
+/// `UTC` or `+hhmm` after it, without one a time of `zone`.
+fn moment(text: &str, now: i64, zone: &Zone) -> Option<i64> {
     const DAY: i64 = 86_400;
+    // The same time on the clock, so many days on
+    let days_on = |days: i64| zone.moment(now + zone.at(now).offset + days * DAY).or(Some(now + days * DAY));
     match text {
         "now" | "today" => return Some(now),
-        "yesterday" => return Some(now - DAY),
-        "tomorrow" => return Some(now + DAY),
+        "yesterday" => return days_on(-1),
+        "tomorrow" => return days_on(1),
         _ => {}
     }
     if let Some(seconds) = text.strip_prefix('@') { return seconds.split('.').next()?.parse().ok(); }
-    let text = text.trim_end_matches("UTC").trim().trim_end_matches('Z');
+    let mut text = text.trim();
+    let mut offset = None;
+    if let Some(rest) = text.strip_suffix("UTC").or_else(|| text.strip_suffix('Z')) {
+        (text, offset) = (rest.trim_end(), Some(0));
+    } else if let Some(at) = text.rfind(['+', '-']).filter(|&at| text[..at].contains(':')) {
+        let digits = text[at + 1..].replace(':', "");
+        if !matches!(digits.len(), 2 | 4) || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        let n: i64 = digits.parse().ok()?;
+        let east = if digits.len() == 2 { n * 3600 } else { n / 100 * 3600 + n % 100 * 60 };
+        offset = Some(if &text[at..=at] == "-" { -east } else { east });
+        text = text[..at].trim_end();
+    }
     let (date, time) = text.split_once(['T', ' ']).unwrap_or((text, "0:0"));
     let date: Vec<i64> = date.split('-').map(|n| n.parse().ok()).collect::<Option<_>>()?;
     let time: Vec<i64> = time.split('.').next()?.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
     let ([year, month @ 1..=12, day @ 1..=31], 2..=3) = (&date[..], time.len()) else { return None };
-    Some(days_of(*year, *month, *day) * DAY + time[0] * 3600 + time[1] * 60 + time.get(2).unwrap_or(&0))
+    let local = days_of(*year, *month, *day) * DAY + time[0] * 3600 + time[1] * 60 + time.get(2).unwrap_or(&0);
+    match offset {
+        Some(east) => Some(local - east),
+        None => zone.moment(local),
+    }
 }
 
-pub fn date_text(format: &str, at: i64, nanos: u32) -> String {
-    let (days, second) = (at.div_euclid(86_400), at.rem_euclid(86_400));
+/// `at` (seconds since 1970) as `zone`'s clocks show it.
+pub fn date_text(format: &str, at: i64, nanos: u32, zone: &Zone) -> String {
+    let Local { offset, name: zone_name, .. } = zone.at(at);
+    let local = at + offset;
+    let (days, second) = (local.div_euclid(86_400), local.rem_euclid(86_400));
     let (year, month, day) = civil(days);
     let (hour, minute, second) = (second / 3600, second / 60 % 60, second % 60);
     let weekday = (days + 4).rem_euclid(7);
@@ -897,6 +920,13 @@ pub fn date_text(format: &str, at: i64, nanos: u32) -> String {
         let bare = kind == Some('-');
         if bare { kind = chars.next(); }
         let two = |n: i64| if bare { n.to_string() } else { format!("{n:02}") };
+        // `%:z` and `%::z`
+        let mut colons = 0;
+        while kind == Some(':') {
+            colons += 1;
+            kind = chars.next();
+        }
+        let east = format!("{}{:02}", if offset < 0 { '-' } else { '+' }, offset.abs() / 3600);
         // `%3N`: so many digits
         if let Some(digits) = kind.and_then(|k| k.to_digit(10)).filter(|d| *d > 0) {
             if chars.next() == Some('N') { out.push_str(&format!("{nanos:09}")[..(digits as usize).min(9)]); }
@@ -926,8 +956,12 @@ pub fn date_text(format: &str, at: i64, nanos: u32) -> String {
             Some('p') => if hour < 12 { "AM" } else { "PM" }.into(),
             Some('u') => if weekday == 0 { 7 } else { weekday }.to_string(),
             Some('w') => weekday.to_string(),
-            Some('Z') => "UTC".into(),
-            Some('z') => "+0000".into(),
+            Some('Z') => zone_name.clone(),
+            Some('z') => match colons {
+                0 => format!("{east}{:02}", offset.abs() / 60 % 60),
+                1 => format!("{east}:{:02}", offset.abs() / 60 % 60),
+                _ => format!("{east}:{:02}:{:02}", offset.abs() / 60 % 60, offset.abs() % 60),
+            },
             Some('n') => "\n".into(),
             Some('t') => "\t".into(),
             Some('%') => "%".into(),
@@ -938,35 +972,57 @@ pub fn date_text(format: &str, at: i64, nanos: u32) -> String {
     out
 }
 
-/// `date`, in UTC: the clock is the time the run was signed at.
-pub fn date(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+/// `date`, in the zone `TZ` names: the clock is the time the run was signed at.
+pub fn date(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let (mut at, mut nanos) = (now.as_secs() as i64, now.subsec_nanos());
     let mut format = "%a %b %e %T %Z %Y".to_string();
+    let utc = args.iter().any(|a| matches!(a.as_str(), "-u" | "--utc" | "--universal"));
+    let zone = if utc { Zone::utc() } else { Zone::of(env) };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        // The value of `-d`, `-r` or their long form, in the same argument or the next
+        let value = |long: &str, short: &str| arg.strip_prefix(long).map(str::to_string)
+            .or_else(|| arg.strip_prefix(short).map(str::to_string));
         if let Some(text) = arg.strip_prefix('+') {
             format = text.into();
-        } else if let Some(text) = arg.strip_prefix("--date=").or_else(|| arg.strip_prefix("-d")) {
-            let text = if text.is_empty() { args.next().map_or("", String::as_str) } else { text };
-            let Some(moment) = moment(text, at) else {
+        } else if let Some(mut text) = value("--date=", "-d") {
+            if text.is_empty() { text = args.next().cloned().unwrap_or_default(); }
+            let Some(moment) = moment(&text, at, &zone) else {
                 let _ = writeln!(stderr, "date: {}", unsupported(format!("invalid date '{text}'")));
                 return 1;
             };
             (at, nanos) = (moment, 0);
+        } else if let Some(mut name) = value("--reference=", "-r") {
+            if name.is_empty() { name = args.next().cloned().unwrap_or_default(); }
+            let changed = std::fs::metadata(crate::coreutils::resolve_path(cwd, &name)).and_then(|m| m.modified());
+            let changed = match changed {
+                Ok(time) => time.duration_since(UNIX_EPOCH).unwrap_or_default(),
+                Err(e) => {
+                    let _ = writeln!(stderr, "date: {name}: {}", crate::coreutils::reason(&e));
+                    return 1;
+                }
+            };
+            (at, nanos) = (changed.as_secs() as i64, changed.subsec_nanos());
         } else if let Some(precision) = arg.strip_prefix("-I").or_else(|| arg.strip_prefix("--iso-8601")) {
             format = match precision.trim_start_matches('=') {
                 "" | "date" => "%F",
-                "minutes" => "%FT%R+00:00",
-                _ => "%FT%T+00:00",
+                "hours" => "%FT%H%:z",
+                "minutes" => "%FT%R%:z",
+                "seconds" => "%FT%T%:z",
+                "ns" => "%FT%T,%N%:z",
+                other => {
+                    let _ = writeln!(stderr, "date: invalid argument '{other}' for '--iso-8601'");
+                    return 1;
+                }
             }.into();
-        } else if arg == "-R" {
+        } else if arg == "-R" || arg == "--rfc-email" {
             format = "%a, %d %b %Y %T %z".into();
         } else if !matches!(arg.as_str(), "-u" | "--utc" | "--universal") {
             let _ = writeln!(stderr, "date: {}", unsupported(format!("unsupported option {arg}")));
             return 1;
         }
     }
-    let _ = writeln!(stdout, "{}", date_text(&format, at, nanos));
+    let _ = writeln!(stdout, "{}", date_text(&format, at, nanos, &zone));
     0
 }

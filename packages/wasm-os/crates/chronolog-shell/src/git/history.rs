@@ -5,6 +5,7 @@ use super::graph::Graph;
 use super::repo::{self, same, signature, zone_seconds, Commit, Repo, Signature, Tree};
 use super::{note, out, parse, work, Exec, Fail, Io, Opts, Res};
 use crate::text::{date_text, regex_of};
+use crate::zone::Zone;
 use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
@@ -185,7 +186,7 @@ fn every_ref(repo: &Repo) -> Vec<String> {
 pub fn date(who: &Signature, mode: &str) -> String {
     let local = who.at + zone_seconds(&who.zone);
     let zone = who.zone.as_str();
-    let with = |f: &str| date_text(f, local, 0);
+    let with = |f: &str| date_text(f, local, 0, &Zone::utc());
     match mode {
         "iso" | "iso8601" => format!("{} {zone}", with("%F %T")),
         "iso-strict" | "iso8601-strict" => {
@@ -198,7 +199,7 @@ pub fn date(who: &Signature, mode: &str) -> String {
         "raw" => format!("{} {zone}", who.at),
         "relative" => relative(repo::now() - who.at),
         other => match other.strip_prefix("format:") {
-            Some(f) => date_text(&f.replace("%z", zone), local, 0),
+            Some(f) => date_text(&f.replace("%z", zone), local, 0, &Zone::utc()),
             None => format!("{} {zone}", with("%a %b %-d %T %Y")),
         },
     }
