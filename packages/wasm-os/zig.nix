@@ -26,6 +26,21 @@ let
         hash = pin.integrity;
       };
     in "cp ${archive} packages/wasm-os/target/tree-sitter/${file}";
+  # node's build ends in Chronolog's compileDeepCalls: its package and what that needs, as package-lock.json pins them
+  locked = (builtins.fromJSON (builtins.readFile ../../package-lock.json)).packages;
+  modules = map (entry: entry.key) (builtins.genericClosure {
+    startSet = [ { key = "@chronolog/materializer"; } ];
+    operator = entry: map (key: { inherit key; }) (lib.attrNames (locked."node_modules/${entry.key}".dependencies or { }));
+  });
+  unpackModule = name:
+    let
+      pin = locked."node_modules/${name}";
+      archive = if lib.hasPrefix "file:" pin.resolved then ../.. + "/${lib.removePrefix "file:" pin.resolved}"
+        else pkgs.fetchurl { url = pin.resolved; hash = pin.integrity; };
+    in ''
+      mkdir -p "node_modules/${name}"
+      tar xzf ${archive} --strip-components=1 -C "node_modules/${name}"
+    '';
 in pkgs.stdenvNoCC.mkDerivation {
   pname = "chronolog-wasi-c";
   version = "0.1.0";
@@ -56,6 +71,7 @@ in pkgs.stdenvNoCC.mkDerivation {
     cp ${zlib} packages/wasm-os/target/zlib-src/source.tar.gz
     cp ${sqlite} packages/wasm-os/target/sqlite/sqlite-amalgamation-3550000.zip
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList fetchGrammar pins)}
+    ${lib.concatMapStrings unpackModule modules}
     node scripts/build-quickjs-wasi.mjs
     node scripts/build-sqlite-wasi.mjs
     node scripts/build-tree-sitter.mjs
