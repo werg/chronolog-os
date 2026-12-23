@@ -191,11 +191,9 @@ async function openGuests(t, programs) {
   return {
     proc,
     reopen,
-    /** @param {string} command @param {Record<string, unknown>} args @param {string | null} [drive] */
-    async command(command, args, drive = null) {
-      const updates = [{ topic: 'procs', input: { command, arguments: args } }]
-      if (drive) updates.push({ topic: drive, input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
-      const op = await app.submit({ updates })
+    /** @param {string} command @param {Record<string, unknown>} args */
+    async command(command, args) {
+      const op = await app.submit({ updates: [{ topic: 'procs', input: { command, arguments: args } }] })
       await app.sync()
       return op.materialized()
     },
@@ -366,7 +364,7 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
     'proc:virtual_http_receipt_required', 'a raw message cannot bypass the receipt boundary')
   assert.equal((await g.command('completeVirtualHttp', { ...otherClaim, response: toolResp })).rejectionCode,
     'proc:virtual_http_claimed', 'only the winning claim can complete')
-  assert.equal((await g.command('completeVirtualHttp', { ...firstClaim, response: toolResp }, 'vfs')).outcome, 'accepted')
+  assert.equal((await g.command('completeVirtualHttp', { ...firstClaim, response: toolResp })).outcome, 'accepted')
   const afterTool = await g.proc('pi')
   assert.equal((await g.file('/shared/hello.txt')).text, 'Hello from pi.rs!\n')
   assert.equal(afterTool.frame?.format, 'chronolog-virtual-http/v1')
@@ -389,7 +387,7 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
     'proc:virtual_http_fenced', 'a stale response cannot complete a later request')
   const nextClaim = claim(afterTool)
   assert.equal((await g.command('claimVirtualHttp', nextClaim)).outcome, 'accepted')
-  assert.equal((await g.command('completeVirtualHttp', { ...nextClaim, response: finalResp }, 'vfs')).outcome, 'accepted')
+  assert.equal((await g.command('completeVirtualHttp', { ...nextClaim, response: finalResp })).outcome, 'accepted')
   const done = await g.proc('pi')
   assert.equal(done.frame?.request, null)
   assert.match(plain(done.stdoutDelta), /Created \/mnt\/shared\/hello\.txt\./u)

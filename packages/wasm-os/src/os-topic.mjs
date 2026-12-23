@@ -40,7 +40,8 @@
 //! A run's writes beyond this topic (drive files, staged topic writes) apply in the same write as
 //! derived applies: the run returns `applies`, and the fold runs each topic's `applyFrom` this
 //! topic right after it. A caller signs the run alone; `writes` is what the run may write, and
-//! only the topics it did write are applied (Chronolog docs/PARALLEL_FOLDS.md).
+//! only the topics it did write are applied (Chronolog docs/PARALLEL_FOLDS.md). `account` and
+//! `applyEnv` bring the drive the same way. Only an `exec`'s job start is signed (`<procs> applyFrom`).
 //!
 //! Root by consensus: with `config.sudo` naming the sudo vote topic, a `run` whose fact ends with
 //! `<sudo> execute {id}` runs as root (`USER=root`, `UID=0`, `HOME=/root`) when that request
@@ -77,6 +78,7 @@ import {
   signerPrincipal as resolveSignerPrincipal,
   sudoExecution,
   sudoGrantCode,
+  signsApply,
 } from './accounts.mjs'
 
 /** @import { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, StagedCommand, StagedWrites, Tty } from './shapes.mjs' */
@@ -384,7 +386,7 @@ function applyEnvironment(state, input, tx, ctx) {
     ...(policy !== undefined ? { policy: /** @type {OsPolicy} */ (policy) } : {}),
     ...(migration !== undefined ? { migration: /** @type {string} */ (migration) } : {}),
     driveOutput: commands.length ? { opId: tx.opId, commands } : null, staged: null,
-  } }
+  }, ...(commands.length ? { applies: [state.drive] } : {}) }
 }
 
 // Layer order: caller env (lowest, reserved keys stripped) < admin policy.env < system identity & package map (highest).
@@ -642,15 +644,12 @@ function runCommand(state, input, tx, ctx) {
   // Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the fold runs `<t> applyFrom` this topic
   // right after the run, for the drive when it wrote files and for each topic it staged writes to.
   // The signed write is the run alone, so runs that write nothing else never conflict on the drive.
-  // A topic the fact already applies from this one in a signed part is left to that part.
-  const signed = new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
-    .filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === tx.updates[tx.updateIndex]?.topic).map(u => u.topic))
   // `applyDrive: false` leaves the drive as it was (a preview build that reads its outputs from
   // `driveOutput` and never needs them on the drive); the result still lists them
   const applies = [
     ...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []),
     ...Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort(),
-  ].filter(t => !signed.has(t) && t !== tx.updates?.[tx.updateIndex]?.topic)
+  ].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
   const result = {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
@@ -666,9 +665,8 @@ function runCommand(state, input, tx, ctx) {
   // The run changes the rest of the state only for a new account, root's packages, or what it
   // stages for this fact (drive commands, topic writes); otherwise the state stays as it was, and
   // runs on this OS go on at once (Chronolog docs/PARALLEL_FOLDS.md)
-  // A part the caller signs (`<t> applyFrom os/<name>`) reads them whatever the run wrote
-  const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
-  const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
+  const stagesDrive = driveCommands.length > 0
+  const stagesTopics = Object.keys(staged).length > 0
   const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics
   return {
     ok: true,
@@ -704,8 +702,9 @@ export default {
     const input = tx.payload
     if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'os:invalid_input' }
 
-    if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
     if (tx.intent === 'exec') return execCommand(state, input, tx, ctx)
+    if (signsApply(tx)) return { ok: false, code: 'os:applies_itself' }
+    if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
     if (tx.intent === 'applyEnv') return applyEnvironment(state, input, tx, ctx)
 
     if (tx.intent === 'account') {
@@ -717,7 +716,7 @@ export default {
         opId: tx.opId,
         commands: [{ command: 'mkdir', arguments: { path: `/home/${user}`, recursive: true } }],
       }
-      return { ok: true, state: { ...state, accounts, nextUid, driveOutput, staged: null } }
+      return { ok: true, state: { ...state, accounts, nextUid, driveOutput, staged: null }, applies: [state.drive] }
     }
 
     if (tx.intent === 'installPackage') {

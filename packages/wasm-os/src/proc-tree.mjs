@@ -12,7 +12,6 @@ import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
-import { timedProcessWrites } from './process-writes.mjs'
 import { stepBasis, stepRefusals } from './step-refusals.mjs'
 import { processRefusal } from './proc-interactions.mjs'
 import { createTypedInput, foregroundProcess, isLongInput } from './typed-input.mjs'
@@ -249,21 +248,20 @@ function submissionError(refused, reason, operationId) {
 /** @typedef {ProcCallOptions & { input: Record<string, unknown>, attest?: Attest }} SubmitProcActionOptions */
 /** @typedef {{ outcome: string, preview?: import('./shapes.mjs').LogBranchSubmitResult }} ProcActionDone `preview`: a branch's answer, with its states */
 /**
- * Submit one action on a process tree, with the files it makes programs write (process-writes.mjs).
- * One that is refused when tried here is not submitted.
+ * Submit one action on a process tree. The files it makes programs write are its own: the tree
+ * names the drive that takes them (proc-tree-topic.mjs).
  * @param {OsApp} app
  * @param {SubmitProcActionOptions} options
  * @returns {Promise<ProcActionDone>}
  */
-async function submitProcAction(app, { topic = 'procs', domain = 'os', input, attest = true, operationId = 'proc.' + globalThis.crypto.randomUUID() }) {
-  const { submission, refused, sent } = await timedProcessWrites(app, domain, { operationId, updates: [{ topic, input }] })
-  if (refused !== null) throw submissionError(true, refused, operationId)
+async function submitProcAction(app, { topic = 'procs', domain = 'os', input, attest = true, operationId }) {
+  const submission = { updates: [{ topic, input }], ...(operationId ? { operationId } : {}) }
   if (typeof app.sync !== 'function') {
     const preview = await submitOperation(app, submission)
     if (!preview.accepted) throw submissionError(preview.accepted === false, refusalReason(preview), operationId)
     return { outcome: 'accepted', preview: /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (preview) }
   }
-  const op = sent ?? await submitOperation(app, { ...submission, domain, attest })
+  const op = await submitOperation(app, { domain, attest, ...submission })
   if (attest === 'deferred') {
     // A deferred intent folds here once the service has it back; that fold, not finality, answers.
     await observeOperation(op, 'sync', () => app.sync?.())

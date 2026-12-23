@@ -369,7 +369,7 @@ test('release refuses malformed requests without asking and requires an approval
 })
 
 test('the gateway is portable: no node: imports, Buffer or process in its module graph', () => {
-  const local = ['./operation.mjs', './stopped.mjs', './friendly-errors.mjs', './http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs', './process-writes.mjs', './step-refusals.mjs']
+  const local = ['./operation.mjs', './stopped.mjs', './friendly-errors.mjs', './http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs', './step-refusals.mjs']
   for (const file of ['http.mjs', ...local.map(path => path.slice(2))]) {
     const source = readFileSync(new URL('../packages/wasm-os/src/' + file, import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gmu)].map(m => m[1])

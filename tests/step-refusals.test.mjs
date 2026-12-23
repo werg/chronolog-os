@@ -67,7 +67,7 @@ test('a driver submits a step its program makes fail once, however often the pag
   driver.start()
   for (const pid of ['bad', 'good']) await deliverToProc(app, { pid, kind: 'stdin', data: 'x', step: false })
   for (let i = 0; i < 6; i++) { await update(); await sleep(150) }
-  assert.deepEqual(stepFacts(app), ['good'], 'a step refused when tried here is not written')
+  assert.deepEqual(stepFacts(app), ['bad', 'good'], 'one fact each')
   assert.equal((await get('good')).status, 'exited')
   assert.deepEqual([(await get('bad')).status, (await get('bad')).inbox.length], ['waiting', 1], 'refused: it is as it was')
   assert.equal(errors.length, 1)
@@ -76,8 +76,7 @@ test('a driver submits a step its program makes fail once, however often the pag
   // More input makes it another state: that step is tried, once.
   await deliverToProc(app, { pid: 'bad', kind: 'stdin', data: 'y', step: false })
   for (let i = 0; i < 4; i++) { await update(); await sleep(150) }
-  assert.deepEqual(stepFacts(app), ['good'])
-  assert.equal(errors.length, 2)
+  assert.deepEqual(stepFacts(app), ['bad', 'bad', 'good'])
 })
 
 test('a gateway delivers a receipt its program fails on once, however often the page updates', { timeout: 120_000 }, async t => {

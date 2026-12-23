@@ -10,7 +10,6 @@ import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
-import { withProcessWrites } from '../packages/wasm-os/src/process-writes.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
@@ -54,7 +53,7 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
-    domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
+    domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs', 'db'] }] })
   const open = (/** @type {import('./helpers.mjs').DeriveOptions} */ derive) => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
     syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })
@@ -69,7 +68,7 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
   if (descriptors.length) await bindProcTree(app, { descriptors })
   const proc = (/** @type {string} */ pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
   const deliver = (/** @type {string} */ pid, /** @type {unknown} */ data) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
-  // Each input is one signed operation; it applies the drive writes its step stages.
+  // Each input is one signed operation, with the files its step writes.
   const send = (/** @type {string} */ pid, /** @type {unknown} */ data, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) =>
     submitStep(pid, deliver(pid, data), operationId)
   /**
@@ -104,9 +103,9 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
     return cur && { ...cur, stdoutDelta: delta }
   }
   const submitStep = async (/** @type {string} */ pid, /** @type {any[]} open JSON commands */ updates, /** @type {string} */ operationId) => {
-    const { submission, preview } = await withProcessWrites({ updates, operationId, authorTimeMs: Date.now() }, app)
-    assert.ok(preview?.outcomes?.every(o => o?.outcome === 'accepted'), JSON.stringify(preview?.outcomes))
-    const done = await (await app.submit({ ...submission, attest: true })).materialized()
+    const preview = await app.simulate({ updates, operationId })
+    assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
+    const done = await (await app.submit({ operationId, attest: true, updates })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
     return proc(pid)

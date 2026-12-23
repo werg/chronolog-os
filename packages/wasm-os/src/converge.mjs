@@ -195,7 +195,6 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false, remove
   /** @type {EnvUpdate[]} */
   const updates = [{ topic, command: 'applyEnv', input }]
   const add = (/** @type {string} */ topic, /** @type {string} */ command, /** @type {Record<string, unknown>} */ args) => updates.push({ topic, command, input: { command, arguments: args } })
-  if (input.seeds) add(current.drive, 'applyFrom', { topic })
   if (lock.sql && current.migration !== sqlMigId) {
     input.migration = sqlMigId
     add('db', 'migrate', { statements: lock.sql })

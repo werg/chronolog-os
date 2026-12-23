@@ -176,8 +176,8 @@ Set either service topic to `null` to omit it. The CLI accepts
   administrator-only. The quorum comes from the requester's page; a reducer
   cannot count who is present. A requester alone, or one who reports a single
   person present, approves their own request unless `minQuorum` is higher.
-- **Processes:** `bindProcTree` binds the standard proc-tree component with a
-  same-fact `applyFrom` adapter. Declare `writes: ['procs']` for shell `proc send`
+- **Processes:** `bindProcTree` binds the standard proc-tree component with an
+  adapter for what a shell stages. Declare `writes: ['procs']` for shell `proc send`
   and `proc signal`. The component applies deliveries/signals as the original
   signer and enforces the process's permissions. `writers` requires a member
   writer; use `anyone` if the process should accept guest input. Stage the
@@ -214,8 +214,8 @@ Set either service topic to `null` to omit it. The CLI accepts
 All staged actions apply through the target topic's `applyFrom` in the same
 write, or roll back with the rest of the operation. A `run` returns the topics
 it wrote as derived applies (the drive when it wrote files, each topic it
-staged writes to), so its signed write is the run alone; a part the caller
-signs (`<t> applyFrom os/<name>`) takes that topic's place. `writes` is what a
+staged writes to), so its signed write is the run alone; signing one of them as
+well is refused (`os:applies_itself`). `writes` is what a
 run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
 `sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are

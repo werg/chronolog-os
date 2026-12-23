@@ -12,10 +12,8 @@
 import { queryOptionalTopic, writeAndWatch } from './operation.mjs'
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
-import { submitAuthorTime } from './author-time.mjs'
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
-import { withProcessWrites } from './process-writes.mjs'
 import { stepRefusals } from './step-refusals.mjs'
 
 export { httpRequestOrigin } from './http-policy.mjs'
@@ -548,12 +546,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
       pid: proc.pid, kind: 'http', requestId: request.id, data: receipt, step: true,
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
     } } }]
-    // Simulate and submit at one author time from the session's clock (above the newest anchor),
-    // unless the simulation ran so long that the time went stale (submitAuthorTime).
-    const procDomain = domain ?? app.session?.domainOfTopic?.(procTopic) ?? 'os'
-    const authorTimeMs = app.session?.nextAuthorTime?.(procDomain) ?? Date.now()
-    const { submission: prepared } = await withProcessWrites({ ...submitOptions, ...(domain ? { domain } : {}), operationId, authorTimeMs, updates }, target)
-    const submission = { ...prepared, authorTimeMs: submitAuthorTime(app, procDomain, authorTimeMs) }
+    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, updates }
     try { await write(submission) } catch (error) {
       // A changed continuation (killed, forked away, delivered by another device) cannot take it.
       const refused = /** @type {{ outcome?: string, reason: string }} */ (error)

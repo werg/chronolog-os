@@ -1,4 +1,4 @@
-import { procTreeComponent as component } from 'chronolog/proc-tree'
+import { appliesOf, procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
 import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
 import { noteKernelRuns } from './kernel-runs.mjs'
@@ -22,7 +22,7 @@ import { canonicalJson, sha256 } from 'chronolog:crypto'
 /** @typedef {import('./shapes.mjs').OsTx<ProcCommand>} ProcTx */
 /** @typedef {import('./shapes.mjs').OsContext<{ derive?: { descriptors?: readonly string[] }, capabilities?: unknown } | null>} ProcContext */
 /** @typedef {{ ok: true, state: TreeState, events: TopicEvent[] }} ProcDone */
-/** @typedef {{ ok: true, state: TreeState, events?: readonly TopicEvent[] } | Refusal} ProcOutcome */
+/** @typedef {{ ok: true, state: TreeState, events?: readonly TopicEvent[], applies?: readonly string[] } | Refusal} ProcOutcome `applies`: the topics that take what its programs wrote, right after it */
 /** @typedef {{ expectedProcess?: unknown, inputAfter?: unknown }} DeliveryGuards */
 
 /**
@@ -356,9 +356,6 @@ function interact(state, tx, ctx) {
     const guard = before.fileGuard
     if (!guard || guard.path !== write) return refuse('prompt_changed')
     if (guard.digest !== fileBasis(state, ctx, guard.path)) return refuse('file_changed')
-    const apply = tx.updates[tx.updateIndex + 1]
-    if (apply?.topic !== state.drive || apply.input?.command !== 'applyFrom' ||
-        apply.input?.arguments?.topic !== tx.updates[tx.updateIndex].topic) return refuse('write_unapplied')
   }
   /** @type {TopicEvent[]} */
   const events = []
@@ -423,30 +420,55 @@ function slimProcHistory(proc) {
 
 /** @typedef {Record<string, unknown> & { query?: string, kind?: string, history?: string, pid?: string, arguments?: { history?: string } }} TreeQuery */
 
+/** What other topics staged for this tree. @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
+function applyStaged(state, tx, ctx) {
+  const source = tx.payload.topic
+  return applyStagedTopic(state, tx, ctx, { source, code: 'proc', apply(next, command, input) {
+    // An OS topic's exec: its reducer chose the job build, account environment and budget.
+    if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') &&
+        (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
+      const launch = /** @type {JobSpawn} */ (/** @type {unknown} */ (input)) // the OS reducer wrote these fields
+      return protectLaunch(applyJob(next, tx, ctx, source, launch), launch, tx.payload.protectFile, ctx)
+    }
+    if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
+      return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
+    }
+    if (command === 'signal' && fieldsMatch(input, ['pid', 'signal']) && signalNames.has(/** @type {string} */ (input.signal))) {
+      return reduceProc(next, { ...tx, payload: { ...input, action: 'signal' } }, ctx)
+    }
+    return { ok: false, code: 'proc:invalid_staged_write' }
+  } })
+}
+
+/** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
+function act(state, tx, ctx) {
+  if (tx.payload.action === 'interact') return interact(state, tx, ctx)
+  if (tx.payload.action === 'watch') return watch(state, tx, ctx)
+  if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
+  return tx.payload.action === 'applyFrom' ? applyStaged(state, tx, ctx) : reduceProc(state, tx, ctx)
+}
+
+/** The processes that ran in this part, which wrote files, name the step (`savedStep`). @param {TreeState | null} before @param {TreeState} state @returns {TreeState} */
+function noteSaved(before, state) {
+  const procs = { ...state.procs }
+  for (const [pid, proc] of Object.entries(procs)) {
+    if (proc.step !== own(before?.procs, pid)?.step) procs[pid] = { ...proc, savedStep: proc.step }
+  }
+  return { ...state, procs }
+}
+
 export default componentProgram({
   ...component,
   /** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
   reduce(state, tx, ctx) {
-    if (tx.payload.action === 'interact') return interact(state, tx, ctx)
-    if (tx.payload.action === 'watch') return watch(state, tx, ctx)
-    if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
-    if (tx.payload.action !== 'applyFrom') return reduceProc(state, tx, ctx)
-    const source = tx.payload.topic
-    return applyStagedTopic(state, tx, ctx, { source, code: 'proc', apply(next, command, input) {
-      // An OS topic's exec: its reducer chose the job build, account environment and budget.
-      if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') &&
-          (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
-        const launch = /** @type {JobSpawn} */ (/** @type {unknown} */ (input)) // the OS reducer wrote these fields
-        return protectLaunch(applyJob(next, tx, ctx, source, launch), launch, tx.payload.protectFile, ctx)
-      }
-      if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
-        return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
-      }
-      if (command === 'signal' && fieldsMatch(input, ['pid', 'signal']) && signalNames.has(/** @type {string} */ (input.signal))) {
-        return reduceProc(next, { ...tx, payload: { ...input, action: 'signal' } }, ctx)
-      }
-      return { ok: false, code: 'proc:invalid_staged_write' }
-    } })
+    // Whatever runs a process (its start, a step, input, a signal, a resize) can make it write files.
+    // The tree names the drive that takes them right after this part, as its author (Chronolog
+    // docs/PARALLEL_FOLDS.md, derived applies). A drive that refuses one refuses the operation, so no
+    // program goes on as if its file were there.
+    const result = act(state, tx, ctx)
+    const applies = result.ok ? appliesOf(result.state, tx) : []
+    if (!result.ok || applies.length === 0) return result
+    return { ...result, state: applies.includes(result.state.drive ?? 'vfs') ? noteSaved(state, result.state) : result.state, applies }
   },
   /** @param {TreeState | null} state @param {TreeQuery | null} query @param {ProcContext} ctx */
   query(state, query, ctx) {

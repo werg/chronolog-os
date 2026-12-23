@@ -284,6 +284,16 @@ const id = last.input.arguments?.id
 return typeof id === 'string' && id !== '' ? id : null
 }
 
+
+
+
+
+
+export function signsApply(tx) {
+const at = tx?.updateIndex ?? 0, self = tx?.updates?.[at]?.topic
+return self !== undefined && (tx?.updates ?? []).slice(at + 1).some(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === self)
+}
+
 export const sameArgv = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((arg, i) => arg === b[i])
 
 
@@ -752,6 +762,7 @@ apply: applySudo,
 
 
 
+
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import { get as prollyGet } from 'chronolog:prolly'
@@ -767,6 +778,7 @@ resolveAccountForRun,
 signerPrincipal as resolveSignerPrincipal,
 sudoExecution,
 sudoGrantCode,
+signsApply,
 } from './accounts.mjs'
 
 
@@ -1074,7 +1086,7 @@ return { ok: true, state: {
 ...(policy !== undefined ? { policy: (policy) } : {}),
 ...(migration !== undefined ? { migration: (migration) } : {}),
 driveOutput: commands.length ? { opId: tx.opId, commands } : null, staged: null,
-} }
+}, ...(commands.length ? { applies: [state.drive] } : {}) }
 }
 
 
@@ -1333,14 +1345,11 @@ const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...
 
 
 
-const signed = new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
-.filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === tx.updates[tx.updateIndex]?.topic).map(u => u.topic))
-
 
 const applies = [
 ...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []),
 ...Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort(),
-].filter(t => !signed.has(t) && t !== tx.updates?.[tx.updateIndex]?.topic)
+].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
 const result = {
 exitCode: out.exitCode,
 stdout: out.stdout ?? '',
@@ -1356,9 +1365,8 @@ usage: out.usage ?? null,
 
 
 
-
-const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
-const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
+const stagesDrive = driveCommands.length > 0
+const stagesTopics = Object.keys(staged).length > 0
 const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics
 return {
 ok: true,
@@ -1394,8 +1402,9 @@ if (!mayWrite(tx, ctx)) return { ok: false, code: 'os:not_owner' }
 const input = tx.payload
 if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'os:invalid_input' }
 
-if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
 if (tx.intent === 'exec') return execCommand(state, input, tx, ctx)
+if (signsApply(tx)) return { ok: false, code: 'os:applies_itself' }
+if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
 if (tx.intent === 'applyEnv') return applyEnvironment(state, input, tx, ctx)
 
 if (tx.intent === 'account') {
@@ -1407,7 +1416,7 @@ const driveOutput = {
 opId: tx.opId,
 commands: [{ command: 'mkdir', arguments: { path: \`/home/\${user}\`, recursive: true } }],
 }
-return { ok: true, state: { ...state, accounts, nextUid, driveOutput, staged: null } }
+return { ok: true, state: { ...state, accounts, nextUid, driveOutput, staged: null }, applies: [state.drive] }
 }
 
 if (tx.intent === 'installPackage') {
@@ -1540,7 +1549,7 @@ results: runsKept(ctx),
 },
 }
 `,
-'proc-tree-topic.mjs': `import { procTreeComponent as component } from 'chronolog/proc-tree'
+'proc-tree-topic.mjs': `import { appliesOf, procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
 import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
 import { noteKernelRuns } from './kernel-runs.mjs'
@@ -1898,9 +1907,6 @@ if (write !== undefined) {
 const guard = before.fileGuard
 if (!guard || guard.path !== write) return refuse('prompt_changed')
 if (guard.digest !== fileBasis(state, ctx, guard.path)) return refuse('file_changed')
-const apply = tx.updates[tx.updateIndex + 1]
-if (apply?.topic !== state.drive || apply.input?.command !== 'applyFrom' ||
-apply.input?.arguments?.topic !== tx.updates[tx.updateIndex].topic) return refuse('write_unapplied')
 }
 
 const events = []
@@ -1965,14 +1971,8 @@ step: item.step,
 
 
 
-export default componentProgram({
-...component,
 
-reduce(state, tx, ctx) {
-if (tx.payload.action === 'interact') return interact(state, tx, ctx)
-if (tx.payload.action === 'watch') return watch(state, tx, ctx)
-if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
-if (tx.payload.action !== 'applyFrom') return reduceProc(state, tx, ctx)
+function applyStaged(state, tx, ctx) {
 const source = tx.payload.topic
 return applyStagedTopic(state, tx, ctx, { source, code: 'proc', apply(next, command, input) {
 
@@ -1989,6 +1989,37 @@ return reduceProc(next, { ...tx, payload: { ...input, action: 'signal' } }, ctx)
 }
 return { ok: false, code: 'proc:invalid_staged_write' }
 } })
+}
+
+
+function act(state, tx, ctx) {
+if (tx.payload.action === 'interact') return interact(state, tx, ctx)
+if (tx.payload.action === 'watch') return watch(state, tx, ctx)
+if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
+return tx.payload.action === 'applyFrom' ? applyStaged(state, tx, ctx) : reduceProc(state, tx, ctx)
+}
+
+
+function noteSaved(before, state) {
+const procs = { ...state.procs }
+for (const [pid, proc] of Object.entries(procs)) {
+if (proc.step !== own(before?.procs, pid)?.step) procs[pid] = { ...proc, savedStep: proc.step }
+}
+return { ...state, procs }
+}
+
+export default componentProgram({
+...component,
+
+reduce(state, tx, ctx) {
+
+
+
+
+const result = act(state, tx, ctx)
+const applies = result.ok ? appliesOf(result.state, tx) : []
+if (!result.ok || applies.length === 0) return result
+return { ...result, state: applies.includes(result.state.drive ?? 'vfs') ? noteSaved(state, result.state) : result.state, applies }
 },
 
 query(state, query, ctx) {
