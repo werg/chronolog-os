@@ -274,6 +274,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'os:invalid_permissions': invalid('Those permissions are not valid.'),
   'os:invalid_package_name': invalid('That package name is not valid.', 'Use letters, digits, dots, dashes or underscores.'),
   'os:invalid_package_ref': invalid('That package reference is not valid.'),
+  'os:invalid_required_by': invalid('The record of what needs a package is not valid.'),
   'os:invalid_package_write': invalid('That package cannot be installed this way.'),
   'os:invalid_writes': invalid('This command asked to change things it may not change.'),
   'os:invalid_environment': invalid('That OS setup is not valid.'),
