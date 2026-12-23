@@ -19,6 +19,7 @@ mod fds;
 mod find;
 mod jobs;
 mod lookup;
+mod session;
 mod syntax;
 mod vars;
 
@@ -96,6 +97,12 @@ pub struct Shell {
     attributes: Rc<vars::Attributes>,
     allexport: bool,
     descriptors: Rc<fds::Descriptors>,
+    dir_stack: Rc<Vec<String>>,
+    aliases: Rc<BTreeMap<String, String>>,
+    globstar: bool,
+    umask: Option<u32>,
+    /// `${PIPESTATUS[@]}`: the statuses of the last pipeline's commands.
+    pipe_status: Vec<i32>,
     dynamic_packages: Rc<BTreeMap<String, String>>,
     dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
@@ -156,6 +163,11 @@ impl Shell {
             attributes: Rc::default(),
             allexport: false,
             descriptors: Rc::default(),
+            dir_stack: Rc::default(),
+            aliases: Rc::default(),
+            globstar: false,
+            umask: None,
+            pipe_status: Vec::new(),
             dynamic_packages,
             dynamic_packages_raw,
             exit_requested: None,
@@ -196,6 +208,11 @@ impl Shell {
             attributes: Rc::default(),
             allexport: false,
             descriptors: Rc::clone(&self.descriptors),
+            dir_stack: Rc::default(),
+            aliases: Rc::default(),
+            globstar: false,
+            umask: self.umask,
+            pipe_status: Vec::new(),
             dynamic_packages: Rc::clone(&self.dynamic_packages),
             dynamic_packages_raw: self.dynamic_packages_raw.clone(),
             exit_requested: None,
@@ -368,8 +385,12 @@ impl Shell {
         stderr: &mut Vec<u8>,
     ) -> i32 {
         if stages.len() == 1 {
-            return self.exec_simple(stages[0], stdin, stdout, stderr);
+            let rc = self.exec_simple(stages[0], stdin, stdout, stderr);
+            self.pipe_status.clear();
+            self.pipe_status.push(rc);
+            return rc;
         }
+        let mut statuses = Vec::with_capacity(stages.len());
         let mut buf_a: Vec<u8> = Vec::new();
         let mut buf_b: Vec<u8> = Vec::new();
         let mut use_a = false;
@@ -404,9 +425,11 @@ impl Shell {
                 child.finish(rc, &buf_b, &mut buf_a, stderr)
             };
             if idx == 0 { self.input_offset = child.input_offset; }
+            statuses.push(rc);
             if !self.pipefail || rc != 0 { result = rc; }
             use_a = if idx == 0 { true } else { !use_a };
         }
+        self.pipe_status = statuses;
         result
     }
 
@@ -862,6 +885,7 @@ impl Shell {
         if let Some((path, append)) = redir_out {
             if path != "/dev/null" {
                 let abs = coreutils::resolve_path(&self.cwd, &path);
+                let new = self.makes(&abs);
                 let write_res = if append {
                     fs::OpenOptions::new()
                         .create(true)
@@ -871,6 +895,7 @@ impl Shell {
                 } else {
                     fs::write(&abs, &local_out)
                 };
+                if new && write_res.is_ok() { self.made(&abs, false); }
                 if let Err(e) = write_res {
                     let _ = writeln!(stderr, "sh: {path}: {e}");
                     return 1;
@@ -883,6 +908,7 @@ impl Shell {
         if let Some((path, append)) = redir_err {
             if path != "/dev/null" {
                 let abs = coreutils::resolve_path(&self.cwd, &path);
+                let new = self.makes(&abs);
                 let write_res = if append {
                     fs::OpenOptions::new()
                         .create(true)
@@ -892,6 +918,7 @@ impl Shell {
                 } else {
                     fs::write(&abs, &local_err)
                 };
+                if new && write_res.is_ok() { self.made(&abs, false); }
                 if let Err(e) = write_res {
                     let _ = writeln!(stderr, "sh: {path}: {e}");
                     return 1;
@@ -1091,15 +1118,10 @@ impl Shell {
             }
             "wait" => return self.wait(args, stderr),
             "mapfile" | "readarray" => return self.mapfile(args, stdin, stderr),
-            "shopt" => {
-                let on = args.first().is_some_and(|a| a == "-s");
-                if args.len() == 2 && (on || args[0] == "-u") && args[1] == "nullglob" {
-                    self.nullglob = on;
-                    return 0;
-                }
-                let _ = writeln!(stderr, "shopt: only -s and -u nullglob are supported");
-                return 1;
-            }
+            "shopt" => return self.shopt(args, stderr),
+            "pushd" | "popd" | "dirs" => return self.directories(cmd, args, stdout, stderr),
+            "alias" | "unalias" => return self.alias(cmd, args, stdout, stderr),
+            "umask" => return self.umask(args, stdout, stderr),
             "exec" => {
                 let Some(program) = args.first() else {
                     return 0;
@@ -1108,7 +1130,7 @@ impl Shell {
                 self.exit_requested = Some(code);
                 return code;
             }
-            "umask" | "hash" => return 0,
+            "hash" => return 0,
             "printf" if args.first().is_some_and(|a| a == "-v") && args.len() > 2 => {
                 let mut text = Vec::new();
                 let rc = crate::format::printf(&args[2..], &mut text, stderr);
@@ -1210,7 +1232,11 @@ impl Shell {
         if cmd == "find" { return self.find(args, stdin, stdout, stderr); }
         // Those that read the environment get the exported variables
         let env = if matches!(cmd, "env" | "printenv" | "awk" | "jq") { self.exported() } else { Rc::clone(&self.env) };
+        let makes = self.to_be_made(cmd, args);
         if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, &Input::Given(stdin), stdout, stderr) {
+            for path in makes {
+                if let Ok(meta) = fs::metadata(&path) { self.made(&path, meta.is_dir()); }
+            }
             return rc;
         }
 

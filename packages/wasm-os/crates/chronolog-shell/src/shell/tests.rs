@@ -773,3 +773,35 @@ fn the_shell_signals_itself() {
     assert_eq!(run("trap 'echo bye' EXIT; kill $$", "", 143), "bye\n");
     assert_eq!(run("trap 'echo bye' EXIT; kill -9 $$", "", 137), "");
 }
+
+#[test]
+fn pushd_popd_and_dirs() {
+    let dir = TempDir::new("dirstack");
+    let d = dir.0.display().to_string();
+    let (status, out, err) = run_with(&[("HOME", &d)], &format!("cd {d}; mkdir a b; pushd a >/dev/null; pushd ../b; pushd; popd; popd; popd; echo $?; pushd nosuch; echo $?; dirs"));
+    assert_eq!((status, out.as_str()), (0, "~/b ~/a ~\n~/a ~/b ~\n~/b ~\n~\n1\n1\n~\n"), "{err}");
+}
+
+#[test]
+fn an_alias_is_kept_and_listed() {
+    assert_eq!(run("set -e; alias ll='ls -1' g=git; alias ll; unalias ll; alias; alias ll 2>/dev/null || echo gone", "", 0), "alias ll='ls -1'\nalias g='git'\ngone\n");
+}
+
+#[test]
+fn globstar_and_umask() {
+    let dir = TempDir::new("globstar");
+    let d = dir.0.display();
+    let script = format!("cd {d}; mkdir -p a/b .h; touch x.ts a/y.ts a/b/z.ts .h/q.ts; echo **/*.ts; shopt -s globstar; echo **/*.ts; echo **; echo **/; echo a/**; shopt -q globstar && shopt -u globstar; echo **/*.ts");
+    assert_eq!(run(&script, "", 0), "a/y.ts\na/b/z.ts a/y.ts x.ts\na a/b a/b/z.ts a/y.ts x.ts\na/ a/b/\na/ a/b a/b/z.ts a/y.ts\na/y.ts\n");
+    let script = format!("cd {d}; umask 077; touch private; echo > out; mkdir -p m/n; exec 3> three; stat -c %a private out m m/n three; umask; umask -S; umask u=rwx,g=rx,o=; umask; umask 9 2>/dev/null; echo $?");
+    assert_eq!(run(&script, "", 0), "600\n600\n700\n700\n600\n0077\nu=rwx,g=,o=\n0027\n1\n");
+}
+
+#[test]
+fn printf_q_quotes_as_bash_does_and_pipestatus_has_each_status() {
+    assert_eq!(
+        run(r##"printf '%q\n' "it's a b" '' 'a$b' $'x\ny' plain-1 '~x' 'a~' 'a=~' '#c' 'a#' é '{},!' $'\t\001\e'"##, "", 0),
+        "it\\'s\\ a\\ b\n''\na\\$b\n$'x\\ny'\nplain-1\n\\~x\na~\na=\\~\n\\#c\na#\né\n\\{\\}\\,\\!\n$'\\t\\001\\E'\n"
+    );
+    assert_eq!(run("false | true; echo ${PIPESTATUS[@]}; true | false | true; echo ${#PIPESTATUS[@]} ${PIPESTATUS[1]}; false; echo $PIPESTATUS ${PIPESTATUS[5]-none}", "", 0), "1 0\n3 1\n1 none\n");
+}
