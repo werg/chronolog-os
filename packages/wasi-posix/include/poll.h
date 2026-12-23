@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: MIT */
+#include_next <poll.h>
+#ifndef CHRONOLOG_POSIX_POLL_H
+#define CHRONOLOG_POSIX_POLL_H
+#include <signal.h>
+#include <time.h>
+#ifndef POLLPRI
+#define POLLPRI 0x200
+#endif
+#ifndef POLLRDBAND
+#define POLLRDBAND 0x400
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+int ppoll(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *);
+#ifdef __cplusplus
+}
+#endif
+#endif

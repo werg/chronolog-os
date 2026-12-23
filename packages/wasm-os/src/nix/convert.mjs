@@ -6,9 +6,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { instrumentWasmModule, lowerWasmExceptions, casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { POSIX_WASI_EXT_IMPORTS } from '../install-built.mjs'
 import { putConvertedPackage } from '../preinstalled.mjs'
 import { validateWasiAbi } from '../wasi-abi.mjs'
-import { extensionImports, WASI_EXT_GRANTS } from '../wasi-ext.mjs'
+import { extensionImports } from '../wasi-ext.mjs'
 import { elfInfo, fileKind, usesWasmExceptions } from './binary.mjs'
 import { assertAttr, nix, nixErrorLine } from './nix.mjs'
 /** @import { Cas } from '../shapes.mjs' */
@@ -52,6 +53,8 @@ export const PACKAGE_FORMAT = 'chronolog-autoport-package/v1'
 export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', 'wasi-posix': 'wasi-proc-v3', rv64: 'linux-rv64-static' })
 /** Executable format of a target's outputs. */
 export const formatOf = (/** @type {string} */ target) => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
+/** The wasi_ext imports libchronolog-posix may pull in (packages/wasi-posix/CONTRACT.md). */
+export const POSIX_IMPORTS = Object.freeze(POSIX_WASI_EXT_IMPORTS.map(name => `wasi_ext.${name}`))
 export const LIMITS = Object.freeze({ binaryBytes: 16 * 1024 * 1024, packageBytes: 48 * 1024 * 1024, memoryBytes: 64 * 1024 * 1024 })
 const sha256 = (/** @type {Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
 
@@ -204,7 +207,7 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
     if (!b.errors.length && want === 'wasm') {
       const usesExceptions = usesWasmExceptions(bytes)
       if (usesExceptions !== (entry?.exceptions === 'wasm-eh-v1')) b.errors.push('BIN_EXCEPTIONS_MISMATCH')
-      try { validateWasiAbi(bytes, posix ? WASI_EXT_GRANTS : []) } catch (error) { b.errors.push(`ABI:${/** @type {Error} */ (error).message}`) }
+      try { validateWasiAbi(bytes, posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${/** @type {Error} */ (error).message}`) }
       // Checked as it runs: a program with exceptions is lowered to plain Wasm first (wasi-proc-v3)
       try {
         instrumentWasmModule(usesExceptions ? lowerWasmExceptions(bytes) : bytes, { allowWasiImports: true, allowProcImports: posix, memoryMaxBytes: limits.memoryBytes })
