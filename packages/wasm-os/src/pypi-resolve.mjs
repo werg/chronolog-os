@@ -7,7 +7,7 @@ import { download } from './imports.mjs'
 /** @typedef {{ name: string, version: string, for: string | null }} PypiChoice `for`: the package that needs it, or null when asked for itself */
 /** @typedef {{ filename: string, packagetype?: string, yanked?: boolean, requires_python?: string | null }} PypiFile */
 
-const MAX_PACKAGES = 64
+const MAX_PACKAGES = 512
 /** The image's Python, as environment markers see it. */
 const MARKER_ENV = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({
   python_version: '3.13', python_full_version: '3.13.0', os_name: 'posix', sys_platform: 'wasi', platform_system: 'wasi',
