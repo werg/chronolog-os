@@ -511,6 +511,41 @@ function pipeline(...parts) {
   options.signal?.addEventListener('abort', () => done(aborted(options.signal)), { once: true })
   return from
 }
+/** One Duplex of several streams, functions or iterables: written to the first, read from the last. */
+function compose(...parts) {
+  const streams = parts.map((part, i) => {
+    if (isStream(part)) return part
+    if (typeof part !== 'function') return Readable.from(part)
+    const input = new PassThrough({ objectMode: true }), output = Readable.from(part(input))
+    return Object.assign(input, { _output: output, _index: i })
+  })
+  const first = streams[0], end = streams.at(-1)._output ?? streams.at(-1)
+  for (let i = 1; i < streams.length; i++) (streams[i - 1]._output ?? streams[i - 1]).pipe(streams[i])
+  const both = new Duplex({ objectMode: true,
+    write(chunk, encoding, done) { if (first.write(chunk, encoding)) done(); else first.once('drain', done) },
+    final(done) { first.end(); done() }, read() { end.resume?.() } })
+  for (const stream of streams) for (const s of [stream, stream._output]) s?.on('error', error => both.destroy(error))
+  if (typeof end.on === 'function' && end._readableState) { end.on('data', chunk => { if (!both.push(chunk)) end.pause() }); end.on('end', () => both.push(null)) } else both.push(null)
+  return both
+}
+const between = name => (...args) => load('webstreams').between[name](...args)
+Object.assign(Readable, { toWeb: between('readableToWeb'), fromWeb: between('readableFromWeb') })
+Object.assign(Writable, { toWeb: between('writableToWeb'), fromWeb: between('writableFromWeb') })
+Duplex.toWeb = between('toWeb')
+Duplex.fromWeb = ({ readable, writable }, options) => compose(Writable.fromWeb(writable, options), Readable.fromWeb(readable, options))
+Duplex.from = source => {
+  if (isStream(source)) return source
+  if (typeof source === 'function') return compose(source)
+  if (source?.readable && source?.writable) { const both = new Duplex({ objectMode: true, write(c, e, done) { source.writable.write(c, e, done) }, final(done) { source.writable.end(done) }, read() { source.readable.resume() } }); source.readable.on('data', c => { if (!both.push(c)) source.readable.pause() }); source.readable.on('end', () => both.push(null)); return both }
+  const from = Readable.from(typeof source?.then === 'function' ? (async function* () { yield await source })() : source)
+  return Object.assign(new Duplex({ objectMode: true, write(_c, _e, done) { done() }, read() { from.resume() } }), {}).on('newListener', function start() { this.off('newListener', start); from.on('data', c => { if (!this.push(c)) from.pause() }); from.on('end', () => this.push(null)) })
+}
+function duplexPair(options) {
+  let a, b
+  const side = other => new Duplex({ ...options, read() { const held = this._held; this._held = null; held?.() }, write(chunk, _e, done) { const to = other(); if (to.push(chunk)) done(); else to._held = done }, final(done) { other().push(null); done() } })
+  a = side(() => b); b = side(() => a)
+  return [a, b]
+}
 const promises = {
   finished: (stream, options) => new Promise((resolve, reject) => finished(stream, options ?? {}, error => error ? reject(error) : resolve())),
   pipeline: (...parts) => new Promise((resolve, reject) => pipeline(...parts, (error, value) => error ? reject(error) : resolve(value))),
@@ -528,5 +563,7 @@ module.exports = Object.assign(Stream, {
   Stream, Readable, Writable, Duplex, Transform, PassThrough, finished, pipeline, promises, consumers,
   addAbortSignal: (signal, stream) => { signal.addEventListener('abort', () => stream.destroy(aborted(signal)), { once: true }); return stream },
   getDefaultHighWaterMark: objects => objects ? OBJECTS : HIGH_WATER_MARK,
+  compose, duplexPair, isDestroyed: stream => Boolean(stream.destroyed), isDisturbed: stream => Boolean(stream._disturbed ?? stream.readableDidRead), isWritable: stream => stream.writable === true,
+  destroy: (stream, error) => stream.destroy(error), setDefaultHighWaterMark() {}, _isUint8Array: v => v instanceof Uint8Array, _uint8ArrayToBuffer: v => Buffer.from(v.buffer, v.byteOffset, v.byteLength),
   isReadable: stream => stream.readable === true, isErrored: stream => Boolean(stream.errored),
 })

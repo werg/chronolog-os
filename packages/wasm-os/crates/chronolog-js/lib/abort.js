@@ -6,6 +6,18 @@ class Event {
   stopPropagation() {}
   stopImmediatePropagation() { this.stopped = true }
 }
+class CustomEvent extends Event { constructor(type, init = {}) { super(type, init); this.detail = init.detail ?? null } }
+const DOM_CODES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12,
+  InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 }
+class DOMException extends Error {
+  #name
+  constructor(message = '', options = 'Error') {
+    super(message, typeof options === 'object' && 'cause' in options ? { cause: options.cause } : undefined)
+    this.#name = typeof options === 'object' ? options.name ?? 'Error' : String(options)
+  }
+  get name() { return this.#name }
+  get code() { return DOM_CODES[this.#name] ?? 0 }
+}
 class EventTarget {
   #listeners = new Map()
   addEventListener(type, listener, options) {
@@ -15,6 +27,7 @@ class EventTarget {
     this.#listeners.set(type, list)
   }
   removeEventListener(type, listener) { this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter(e => e.listener !== listener)) }
+  _list(type) { return (this.#listeners.get(type) ?? []).map(entry => entry.listener) }
   dispatchEvent(event) {
     event.target = event.currentTarget = this
     for (const entry of [...(this.#listeners.get(event.type) ?? [])]) {
@@ -27,7 +40,7 @@ class EventTarget {
     return !event.defaultPrevented
   }
 }
-const error = (name, message) => Object.assign(new Error(message), { name })
+const error = (name, message) => new DOMException(message, name)
 class AbortSignal extends EventTarget {
   aborted = false
   reason = undefined
@@ -58,4 +71,4 @@ class AbortController {
   signal = new AbortSignal()
   abort(reason) { this.signal._abort(reason) }
 }
-Object.assign(exports, { Event, EventTarget, AbortController, AbortSignal })
+Object.assign(exports, { CustomEvent, DOMException, Event, EventTarget, AbortController, AbortSignal })
