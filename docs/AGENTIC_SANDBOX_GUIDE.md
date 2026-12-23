@@ -481,6 +481,21 @@ failure can follow a successful write. Reuse the same ID and intent on retry.
 For direct Chronolog submissions, supply an ID before calling `submit` so it
 survives a lost reply. The tools never automatically replay an uncertain write.
 
+A page can stop at a command that a device cannot finish. Commands that only read still answer.
+A command that would have to wait fails with `FOLD_STOPPED`: `error.stopped` says which command it is,
+who sent it and when, and `error.sent` whether your change is stored and goes on later. The stops are
+in `sb.diagnostics().stopped`, `stoppedCommands(app)` and `chronolog os stopped --session ./host.mjs`.
+An update may finish the command. Until then a member who holds `moderate` can take that one command
+back with `sb.takeBack(factId, { confirmed: true })` (the tool `sandbox_take_back_command`),
+`takeBackCommand(app, factId, { confirmed: true })` or
+`chronolog os take-back <fact id> --session ./host.mjs --yes`. It is dropped for everyone and cannot be
+undone, so ask the person first. Code that waits for its own `app.submit` uses `whenFolded(app, op, topic)`.
+`OS_RUN_FAULT` means that this device tried a command first and could not finish it: nothing was recorded.
+
+Output that is not text reads as "64 bytes of binary output" with its size and reference in
+`result.binary`. Send it to a file to keep it. `readRunOutput(app, result)` reads the same for a result
+taken from the OS topic.
+
 Pass `latency: true` when creating a sandbox to include `latency` in diagnostics.
 Each operation label has `calls`, `failures`, `totalMs` and `maxMs`. Times include
 nested operations, so adding labels together can double count work. Forks

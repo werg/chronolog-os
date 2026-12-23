@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
+import { stepBasis, stepRefusals } from './step-refusals.mjs'
 import {
   compileWasmContinuation,
   putPackageDag,
@@ -585,7 +586,8 @@ async function inspectSchedule(app, topic, nowMs) {
 /** @typedef {{ pid: string, reason: DueProc['reason'], status: ProcRecord['status'] | null, step: number | null }} SteppedItem */
 /**
  * @param {DriverApp} app
- * @param {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest, maxSteps?: number,
+ * @param {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest,
+ *   refusals: ReturnType<typeof stepRefusals>, maxSteps?: number,
  *   beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} options
  */
 async function runQuantum(app, {
@@ -594,23 +596,43 @@ async function runQuantum(app, {
   drive,
   nowMs,
   attest,
+  refusals,
   maxSteps = 16,
   beforePublish = null,
   afterPublish = null,
-} = /** @type {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} */ ({})) {
+} = /** @type {{ topic: string, domain: string, drive: string | null, nowMs: number, attest: Attest, refusals: ReturnType<typeof stepRefusals>, maxSteps?: number, beforePublish?: (() => void) | null, afterPublish?: (() => void) | null }} */ ({})) {
   await app.caughtUp()
-  const { due, deadline } = await inspectSchedule(app, topic, nowMs)
+  const { due: all, deadline } = await inspectSchedule(app, topic, nowMs)
+  refusals.keep(new Set(all.map(item => item.pid)))
   /** @type {SteppedItem[]} */
   const stepped = []
+  /** @type {unknown[]} */
+  const errors = []
   let nextDeadline = deadline
+  const due = all.filter(item => {
+    const until = refusals.waits(item.pid, stepBasis(item.proc))
+    if (until !== null) nextDeadline = Math.min(nextDeadline, until)
+    return until === null
+  })
   let needsFollowUp = due.length > maxSteps
   for (const item of due.slice(0, maxSteps)) {
     const basis = item.proc.pendingContinuation
+    const from = stepBasis(item.proc)
+    // The log answers a refused operation's id with that refusal: another try is another operation.
+    const tried = refusals.count(item.pid, from)
     const operationId = basis ? 'wake.' + sha256Hex(JSON.stringify([topic, item.pid, basis.incarnation,
-      basis.checkpointRoot, basis.stepId, item.proc.stateRoot ?? null, item.reason])) : undefined
-    const after = await stepProc(app, { topic, domain, drive, pid: item.pid, proc: item.proc, attest,
-      operationId,
-      deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
+      basis.checkpointRoot, basis.stepId, item.proc.stateRoot ?? null, item.reason, ...(tried > 0 ? [tried] : [])])) : undefined
+    let after
+    try {
+      after = await stepProc(app, { topic, domain, drive, pid: item.pid, proc: item.proc, attest,
+        operationId,
+        deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
+    } catch (error) {
+      // The other processes go on: one refused step says nothing of theirs.
+      nextDeadline = Math.min(nextDeadline, refusals.note(item.pid, from, error))
+      errors.push(error)
+      continue
+    }
     stepped.push({ pid: item.pid, reason: item.reason, status: after?.status ?? null, step: after?.step ?? null })
     if (after && after.status !== 'exited' && after.status !== 'killed') {
       if (after.status === 'ready' || after.status === 'yielded' || (after.status === 'running' && after.step === 0)) {
@@ -631,7 +653,7 @@ async function runQuantum(app, {
   if (stepped.length > 0 && !needsFollowUp) {
     const steppedPids = new Set(stepped.map(item => item.pid))
     const { due: left } = await inspectSchedule(app, topic, nowMs)
-    if (left.some(item => !steppedPids.has(item.pid) && (item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true
+    if (left.some(item => !steppedPids.has(item.pid) && refusals.waits(item.pid, stepBasis(item.proc)) === null && (item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true
   }
   if (stepped.length > 0 && attest === 'deferred' && typeof app.session?.publishAttestations === 'function') {
     beforePublish?.()
@@ -641,7 +663,7 @@ async function runQuantum(app, {
       afterPublish?.()
     }
   }
-  return { stepped, idle: stepped.length === 0, deadline: nextDeadline, needsFollowUp }
+  return { stepped, idle: stepped.length === 0, deadline: nextDeadline, needsFollowUp, errors }
 }
 
 /** @typedef {{ pid: string, topic: string, prefix?: string }} ProcWatch wake `pid` when `topic` (a drive: what is under `prefix`) changes */
@@ -668,7 +690,7 @@ async function runQuantum(app, {
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
  * The driver wakes on `app.onChange` and on the earliest process deadline; it has no periodic
- * timer. Remote writes reach it through the session's own sync, which materializes them.
+ * timer. `onError` is told of a refused step once; when it is submitted again: step-refusals.mjs. Remote writes reach it through the session's own sync, which materializes them.
  * @param {DriverApp} app
  * @param {ProcTreeDriverOptions} [options]
  * @returns {ProcTreeDriver}
@@ -690,6 +712,7 @@ export function createProcTreeDriver(app, {
   let active = false
   let running = false
   let dirty = false
+  const refusals = stepRefusals({ now })
   let ticks = 0
   let totalSteps = 0
   const watchedTopics = new Set([topic])
@@ -773,14 +796,19 @@ export function createProcTreeDriver(app, {
     try {
       ticks++
       if (watches.length > 0) await processWatches(topicsFilter)
-      const { stepped, idle, deadline, needsFollowUp } = await runQuantum(app, {
-        topic, domain, drive, nowMs: now(), attest,
+      const { stepped, idle, deadline, needsFollowUp, errors } = await runQuantum(app, {
+        topic, domain, drive, nowMs: now(), attest, refusals,
         beforePublish: () => { publishingAttestations = true },
         afterPublish: () => { publishingAttestations = false },
       })
       totalSteps += stepped.length
       next = needsFollowUp ? 0 : deadline
       if (!idle && onStep) onStep(stepped)
+      if (errors.length > 0) {
+        if (!onError) throw errors[0]
+        for (const error of errors) onError(error)
+        return { stepped, idle, error: errors[0] }
+      }
       return { stepped, idle }
     } catch (err) {
       if (onError) onError(err)

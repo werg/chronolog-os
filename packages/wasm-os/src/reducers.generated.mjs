@@ -352,6 +352,8 @@ export const KERNEL_RUNS_KEPT = 128
 
 
 
+
+
 const BINARY_IMAGES = ['image/png', 'image/jpeg', 'image/gif']
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -435,13 +437,19 @@ runs = [...runs.filter(item => item.id !== request.id), run]
 changed = true
 }
 }
-if (runs.some(run => run.reply === undefined) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
+const open = (run) => run.reply === undefined && run.replyRef === undefined
+if (runs.some(open) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
 for (const frame of lines(proc.stdoutDelta, FRAME_MARK)) {
 if (frame.type !== 'execute_reply' || !Array.isArray(frame.outputs)) continue
-const at = runs.findIndex(run => run.id === frame.id && run.reply === undefined)
+const at = runs.findIndex(run => run.id === frame.id && open(run))
 if (at < 0) continue
 runs = runs.map((run, i) => i === at ? { ...run, reply: sha256(replyText(frame.outputs)),
 count: Number.isSafeInteger(frame.execution_count) ? (frame.execution_count) : null, status: (frame.status === 'ok' ? 'ok' : 'error') } : run)
+changed = true
+}
+const ref = proc.stdoutDeltaRef
+if (ref !== undefined && proc.status === 'waiting' && (proc.waitReason === 'stdin' || proc.waitReason === 'input') && runs.some(open)) {
+runs = runs.map(run => open(run) ? { ...run, replyRef: ref } : run)
 changed = true
 }
 }
@@ -743,8 +751,10 @@ apply: applySudo,
 
 
 
+
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
+import { get as prollyGet } from 'chronolog:prolly'
 import {
 claimAccount,
 runsKept,
@@ -846,7 +856,47 @@ return [...paths].sort().slice(0, WROTE_KEPT)
 }
 
 
+
+
+
+const DRIVE_MODES = '/mnt'
+
+
+
+
+
+
+
+
+
+function modeCommands(entries, commands, reads, drive) {
+
+const modes = new Map()
+for (const entry of Array.isArray(entries) ? entries : [null]) {
+const { path, mode } = entry?.command === 'chmod' ? entry.arguments ?? {} : {}
+if (typeof path !== 'string' || !path.startsWith('/')) return null
+if (mode === null) modes.delete(path)
+else if (Number.isSafeInteger(mode) && mode >= 0 && mode <= 0o7777) modes.set(path, mode)
+else return null
+}
+
+const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
+
+const there = path => {
+let known = reads ? !Object.hasOwn(reads, path) || reads[path] !== null
+: typeof drive?.treeRoot === 'string' && prollyGet(drive.treeRoot, path) !== null
+for (const { command, arguments: args } of commands) {
+if (command === 'delete' ? within(path, args?.path) : command === 'move' && within(path, args?.from)) known = false
+else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
+}
+return known
+}
+return [...modes].filter(([path]) => there(path)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, mode]) => ({ command: 'chmod', arguments: { path, mode } }))
+}
+
+
 const READS_KEPT = 64
+
 
 
 
@@ -859,7 +909,7 @@ const READS_KEPT = 64
 
 function runReads(readSet) {
 const entries = readSet && typeof readSet.entries === 'object' && readSet.entries !== null ? readSet.entries : null
-if (entries === null) return {}
+if (entries === null) return { readsOver: true }
 const paths = Object.keys(entries).filter(p => p.startsWith('/')).sort()
 if (paths.length > READS_KEPT) return { readsOver: paths.length }
 
@@ -1235,6 +1285,7 @@ const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cm
 const ceiling = fuelCeiling(state, ctx)
 const maxFuel = typeof input.maxFuel === 'number' && Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
+const drive = ctx.topic(state.drive)
 const answer = derive({
 fn,
 reads: true,
@@ -1243,7 +1294,7 @@ args,
 env,
 cwd,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-...(writes.length > 0 || sudo !== null ? { writes: sudo !== null ? [...writes, self] : writes } : {}),
+writes: [...writes, DRIVE_MODES, ...(sudo !== null ? [self] : [])],
 ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
 ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
 
@@ -1253,7 +1304,7 @@ timeMs: pureMode ? 0 : tx.authorTimestampMs,
 intentId: pureMode ? '0'.repeat(64) : tx.opId,
 maxFuel,
 },
-context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
+context: { drive, ...(!pureMode ? { accounts } : {}) },
 })
 
 const out = (answer.output)
@@ -1261,6 +1312,10 @@ if (out.rejected !== undefined) return { ok: false, code: \`os:\${runnerCode(out
 
 
 const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
+const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries,
+(drive))
+if (modes === null) return { ok: false, code: 'os:invalid_mode' }
+delete staged[DRIVE_MODES]
 let packages = state.packages
 if (sudo !== null && self && Object.hasOwn(staged, self)) {
 const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
@@ -1273,7 +1328,7 @@ if (undeclared !== undefined) return { ok: false, code: 'os:undeclared_write', d
 const user = sudo !== null ? 'root' : account.user
 
 const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
-const driveCommands = Array.isArray(out.commands) ? out.commands : []
+const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
 
 
 

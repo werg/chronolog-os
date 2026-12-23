@@ -181,4 +181,9 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   // Peer B continues on the exact same live CPython kernel, inheriting Peer A's variables
   const third = await peerB.execute({ named: /** @type {import('../packages/wasm-os/src/notebook-kernel.mjs').KernelName} */ (cont.kernel), cell: 'c3', source: 'x + 8' })
   assert.equal(text(third.reply), '50', 'Peer B inherits Peer A heap state from the shared CPython checkpoint')
+
+  // A reply longer than a step's output (a plot) shows whole (notebook-long-reply.test.mjs)
+  const plot = await peerB.execute({ named: third.kernel, cell: 'c4',
+    source: "class Plot:\n    def _repr_html_(self): return 'x' * 150_000\nPlot()" })
+  assert.equal(present(plot.reply).outputs[0].data?.['text/html'], 'x'.repeat(150_000))
 })

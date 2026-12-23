@@ -161,6 +161,14 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
     }
 }
 
+/// The package in the catalogue that has the program `cmd` and runs here; the one with the fewest
+/// commands is the one made for it.
+pub(crate) fn provider(cmd: &str, list: &str) -> Option<String> {
+    let packages = parse_list(list)?;
+    let has = |p: &&Package| p.unavailable.is_none() && p.commands.iter().any(|c| c.name == cmd && !c.refused);
+    packages.iter().filter(has).min_by_key(|p| p.commands.len()).map(|p| p.attr.clone())
+}
+
 fn no_catalogue(sub: &str, stderr: &mut Vec<u8>) -> i32 {
     let _ = writeln!(stderr, "pkg {sub}: this OS has no package catalogue; its image is older than `pkg {sub}` or it was made without one");
     1

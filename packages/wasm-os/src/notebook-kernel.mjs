@@ -106,6 +106,8 @@ const outputTypes = new Set(['stream', 'display_data', 'execute_result', 'error'
 function refusal(code, message, extra = {}) {
   return Object.assign(new Error(message), { code: 'kernel:' + code, refused: true, ...extra })
 }
+/** Whether someone else moved the kernel on before this step. @param {KernelError | null | undefined} error */
+const kernelMoved = error => error?.code === 'kernel:stale' || error?.reason === 'proc:continuation_fenced'
 /** Interrupt: the run is abandoned before it is signed; the kernel keeps its last checkpoint. */
 export const interrupted = () => refusal('interrupted', 'Interrupted. The kernel keeps its state from before the cell.')
 
@@ -148,6 +150,16 @@ export function parseKernelFrames(/** @type {unknown} */ text) {
     if (record(frame) && typeof frame.type === 'string') frames.push(frame)
   }
   return frames
+}
+
+/**
+ * What a write printed, from `end`, which its record holds, and `text`, all that its last long step
+ * printed: what an earlier step printed before it stays, and what a later one printed after it.
+ */
+function joinCut(/** @type {string} */ end, /** @type {string} */ text) {
+  let same = 0
+  while (same < end.length && same < text.length && end[end.length - 1 - same] === text[text.length - 1 - same]) same++
+  return same > 0 ? end.slice(0, end.length - same) + text : text + '\n' + end
 }
 
 /** The kernel state a run names and a document records. */
@@ -231,6 +243,8 @@ export function kernelReply(/** @type {KernelProc | null | undefined} */ proc, /
   if (!waitingForInput(proc))
     throw refusal('budget', `${which} did not finish within its budget of ${cellFuel.toLocaleString('en-US')} fuel. The kernel keeps its state from before the cell.`)
   const frame = parseKernelFrames(proc.stdoutDelta).findLast(item => item.id === requestId && item.type !== 'progress')
+  if (!frame && proc.stdoutDeltaRef !== undefined)
+    throw refusal('long_reply', `${which} ran, but what it printed is too long to show here.`)
   if (!frame) throw refusal('no_reply', 'The kernel did not answer. Its stdout may be full; restart the kernel.')
   if (frame.type === 'refused') throw refusal('kernel_refused', String(frame.message ?? 'The kernel refused the request.'))
   if (frame.type !== 'execute_reply' || !completeReply(frame)) throw refusal('invalid_reply', 'The kernel sent an invalid reply.')
@@ -766,8 +780,11 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
           ...(streamSummary?.streams?.length ? { streams: streamSummary.streams } : {}),
         })
       } catch (error) {
-        if (/** @type {KernelError | null} */ (error)?.code === 'kernel:stale') {
-          proc = await transport.get(pid)
+        if (kernelMoved(/** @type {KernelError} */ (error))) {
+          const next = await transport.get(pid)
+          // Refused as stale, yet this device still sees the state it stepped: a later run looks again.
+          if (sameKernelState(kernelBasis(next, pid), kernelBasis(proc, pid))) throw error
+          proc = next
           continue
         }
         throw error
@@ -828,7 +845,15 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     const checkProjected = (/** @type {string} */ pid) => (/** @type {KernelProcs | null | undefined} */ projected) => {
       const proc = projected?.[pid]
       if (maxQuanta > 1 && proc?.status === 'yielded') previewed = YIELDED_PENDING
-      else previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
+      else {
+        try {
+          previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
+        } catch (error) {
+          // A preview stores no blob: a long reply is read once the run is written.
+          if (/** @type {KernelError} */ (error).code !== 'kernel:long_reply') throw error
+          previewed = null
+        }
+      }
     }
     const isTemplateForkRefusal = (/** @type {KernelError | null | undefined} */ error) => {
       if (typeof error?.templateForkRefused === 'boolean') return error.templateForkRefused
@@ -1000,7 +1025,34 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
  * @returns {KernelTransport}
  */
 export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
-  const query = async (/** @type {string} */ pid) => /** @type {KernelProc | null | undefined} */ (await app.query(topic, { query: 'get', arguments: { pid } }))
+  /** @type {{ ref: string, text: string } | null} */
+  let printed = null
+  /**
+   * `proc` with all its last write printed, where its record holds only the end (`stdoutDeltaRef`),
+   * and then without that reference. The same `proc` where the blob is not at hand.
+   * @param {KernelProc | null | undefined} proc @param {{ localOnly?: boolean }} [options]
+   */
+  async function whole(proc, { localOnly = false } = {}) {
+    const ref = proc?.stdoutDeltaRef
+    if (!proc || typeof ref !== 'string' || !app.content) return proc
+    if (printed?.ref !== ref) {
+      const hash = ref.slice('cas:sha256-'.length)
+      const target = app.content.visibilityFor?.(domain) === 'private' ? /** @type {string} the types leave this form out */ (/** @type {unknown} */ ({ visibility: 'private', hash })) : hash
+      // Unreachable is as good as absent here: the process is still read, and `kernelReply` says what is missing.
+      const bytes = await app.content.get(target, { maxBytes: 4 * 1024 * 1024, ...(localOnly && { localOnly }) })
+        .catch((/** @type {unknown} */ error) => console.warn('Reading what the kernel printed', error))
+      if (!bytes) return proc
+      printed = { ref, text: new TextDecoder().decode(bytes) }
+    }
+    const { stdoutDeltaRef: _ref, stdoutDeltaBytes: _bytes, ...rest } = proc
+    const stdoutDelta = joinCut(proc.stdoutDelta ?? '', printed.text)
+    // Of a stdout cut to less than this, this is more.
+    return { ...rest, stdoutDelta, ...(proc.stdoutBytes !== undefined && (proc.stdout ?? '').length < stdoutDelta.length && { stdout: stdoutDelta }) }
+  }
+  const query = async (/** @type {string} */ pid) => whole(/** @type {KernelProc | null | undefined} */ (await app.query(topic, { query: 'get', arguments: { pid } })))
+  /** The processes `updates` address or make. @param {KernelUpdate[]} updates */
+  const touched = updates => /** @type {Set<string>} */ (new Set(updates.filter(update => update.topic === topic)
+    .map(update => update.input.arguments.childPid ?? update.input.arguments.pid)))
   return {
     get: query,
     async apply(updates, { check, expected = null, signal = null }) {
@@ -1017,7 +1069,13 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
           const reason = refusalReason(preview)
           throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
         }
-        check(preview.states?.[topic]?.procs ?? {})
+        /** @type {KernelProcs} */
+        const projected = { ...preview.states?.[topic]?.procs }
+        for (const pid of touched(updates)) {
+          const proc = await whole(projected[pid], { localOnly: true })
+          if (proc) projected[pid] = proc
+        }
+        check(projected)
         // A submit with an explicit id bypasses implicit simulation matching.
         // Keep the preview identity even when applyFrom changes the update list.
         if (typeof preview.operationId === 'string') {
@@ -1033,10 +1091,9 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
       if (signal?.aborted) throw interrupted()
       const { op, accepted, reason } = await writeAndWatch(app).write({ domain, attest, updates, ...identity, ...(signal && { signal }) })
       if (!accepted) throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
-      const pids = new Set(updates.filter(update => update.topic === topic).map(update => update.input.arguments.childPid ?? update.input.arguments.pid))
       /** @type {KernelProcs} */
       const procs = {}
-      for (const pid of /** @type {Set<string>} */ (pids)) procs[pid] = /** @type {KernelProc} */ (await observeOperation(op, 'readback', () => query(pid)))
+      for (const pid of touched(updates)) procs[pid] = /** @type {KernelProc} */ (await observeOperation(op, 'readback', () => query(pid)))
       if (!simulate) check(procs)
       return procs
     },
@@ -1125,7 +1182,7 @@ export function createKernelCoprocessor(/** @type {CreateKernelCoprocessorOption
     now,
     onStatus,
     onError,
-    isStaleError: error => error?.code === 'kernel:stale',
+    isStaleError: kernelMoved,
     isAbortedError: error => error?.code === 'kernel:interrupted',
   })
 }
