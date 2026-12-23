@@ -24,6 +24,7 @@ const F1 = '1'.repeat(64), F2 = '2'.repeat(64)
 // reply at once, unless the source is `slow` (it yields; the next `step` prints it)
 globalThis.__procTreeStubs = {
   sha256,
+  appliesOf: () => [],
   component: {
     reduce(state, tx) {
       const { action, pid } = tx.payload
@@ -47,13 +48,13 @@ globalThis.__procTreeStubs = {
   },
 }
 const source = readFileSync(resolve(src, 'proc-tree-topic.mjs'), 'utf8')
-  .replace("import { procTreeComponent as component } from 'chronolog/proc-tree'", 'const component = globalThis.__procTreeStubs.component')
+  .replace("import { appliesOf, procTreeComponent as component } from 'chronolog/proc-tree'", 'const { appliesOf, component } = globalThis.__procTreeStubs')
   .replace("import { componentProgram } from 'chronolog/reducer'", 'const componentProgram = program => program')
   .replace("import { get as prollyGet } from 'chronolog:prolly'", 'const prollyGet = () => null')
   .replace("import { canonicalJson, sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__procTreeStubs; const canonicalJson = JSON.stringify')
   .replace("from './staged-topic.mjs'", `from '${href('staged-topic.mjs')}'`)
   .replace("from './kernel-runs.mjs'", `from '${href('kernel-runs.mjs')}'`)
-assert.ok(source.includes('globalThis.__procTreeStubs.component') && source.includes(href('kernel-runs.mjs')), 'the reducer loads with its builtins stubbed')
+assert.ok(!source.includes("from 'chronolog/proc-tree'") && source.includes(href('kernel-runs.mjs')), 'the reducer loads with its builtins stubbed')
 const { default: procTree } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
 
 const ctx = { can: () => true, config: {}, topic: () => null }
