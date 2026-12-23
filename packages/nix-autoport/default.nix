@@ -248,7 +248,8 @@ let
   rustFeatures = {
     ripgrep = { default = true; features = [ ]; };   # pcre2: -P says it is not available
     fd = { default = false; features = [ "completions" ]; };   # use-jemalloc
-    bat = { default = false; features = [ "application" ]; };   # git (libgit2)
+    # git (libgit2) and paging (starts a process)
+    bat = { default = false; features = [ "bugreport" "build-assets" "clap" "etcetera" "regex-onig" "wild" ]; };
     eza = { default = false; features = [ ]; };   # git (libgit2)
   };
   rustWasiDrv = attr:

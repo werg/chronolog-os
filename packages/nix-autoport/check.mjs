@@ -102,6 +102,12 @@ export async function scanSource(src, { timeoutMs = 120_000 } = {}) {
   }
 }
 
+// libchronolog-posix links these calls and fails them, so a program that can do without them converts.
+const LIMITS = Object.freeze({
+  threads: 'pthread_create fails with ENOTSUP: works if the program then does the work itself',
+  network: 'there are no sockets (CONTRACT.md): works for what needs no connection',
+})
+
 const has = (/** @type {readonly string[]} */ list, /** @type {readonly string[]} */ names) => names.filter(n => list.includes(n))
 
 /**
@@ -124,7 +130,7 @@ const has = (/** @type {readonly string[]} */ list, /** @type {readonly string[]
  * @property {string} [src] the source's store path
  */
 /** @typedef {{ kind: string, detail: string }} Finding */
-/** @typedef {{ ok: boolean, tier: 'A' | 'B' | null, blockers: Finding[], needs: Finding[], notes: string[] }} WasiPrediction */
+/** `limits`: what converts but does not work in the result. @typedef {{ ok: boolean, tier: 'A' | 'B' | null, blockers: Finding[], needs: Finding[], limits: Finding[], notes: string[] }} WasiPrediction */
 /** @typedef {{ ok: boolean, blockers: Finding[], notes: string[] }} Rv64Prediction */
 /**
  * @typedef {object} Check
@@ -145,7 +151,7 @@ const has = (/** @type {readonly string[]} */ list, /** @type {readonly string[]
  */
 function wasiTarget(wasi, scan, posix, goWasip1 = false) {
   /** @type {WasiPrediction} */
-  const w = { ok: false, tier: null, blockers: [], needs: [], notes: [] }
+  const w = { ok: false, tier: null, blockers: [], needs: [], limits: [], notes: [] }
   if (!wasi || wasi.error) w.blockers.push({ kind: 'eval', detail: wasi?.error ?? 'not evaluated' })
   else {
     if (wasi.broken) w.blockers.push({ kind: 'broken', detail: 'meta.broken' })
@@ -158,6 +164,7 @@ function wasiTarget(wasi, scan, posix, goWasip1 = false) {
       const found = has(wasi.closure, names)
       if (!found.length) continue
       if (kind === 'termios' && posix) w.needs.push({ kind: 'posix-termios', detail: found.join(', ') })
+      else if (kind === 'network' && posix) w.limits.push({ kind, detail: `${LIMITS.network}; guest closure has ${found.join(', ')}` })
       else w.blockers.push({ kind, detail: `guest closure has ${found.join(', ')}` })
     }
     if (wasi.buildPlatformRuntime?.length) w.notes.push(`script interpreters from the build platform: ${wasi.buildPlatformRuntime.join(', ')}`)
@@ -173,8 +180,12 @@ function wasiTarget(wasi, scan, posix, goWasip1 = false) {
         if (posix) { if (!w.needs.some(n => n.kind === `posix-${kind}`)) w.needs.push({ kind: `posix-${kind}`, detail }) }
         else w.blockers.push({ kind, detail })
       }
-      if (hits.threads.count) w.blockers.push({ kind: 'threads', detail: `pthread_create in ${hits.threads.files.slice(0, 2).join(', ')}` })
-      if (hits.network.count) w.blockers.push({ kind: 'network', detail: `${hits.network.count} socket call sites, e.g. ${hits.network.files[0]}` })
+      for (const kind of /** @type {const} */ (['threads', 'network'])) {
+        if (!hits[kind].count) continue
+        const detail = `${hits[kind].count} call sites, e.g. ${hits[kind].files.slice(0, 2).join(', ')}`
+        if (!posix) w.blockers.push({ kind, detail })
+        else if (!w.limits.some(l => l.kind === kind)) w.limits.push({ kind, detail: `${LIMITS[kind]}; ${detail}` })
+      }
       if (hits.dlopen.count) w.notes.push('dlopen: plugins cannot load; static parts only')
       if (hits.setjmp.count) w.needs.push({ kind: 'exceptions', detail: 'setjmp/longjmp over exnref (wasm-eh-v1 profile)' })
     } else w.notes.push('sources not scanned')
