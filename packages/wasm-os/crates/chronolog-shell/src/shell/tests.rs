@@ -686,7 +686,37 @@ fn statuses_are_bytes_and_unset_parameters_end_a_command_string_with_127() {
     assert_eq!(run("exit 300", "", 44), "");
     assert_eq!(run("(exit abc) 2>/dev/null; echo $?", "", 0), "2\n");
     assert_eq!(run("sh -c 'set -u; echo $nope'; echo $?; sh -c 'echo ${nope:?}'; echo $?", "", 0), "127\n127\n");
-    // In a subshell of one, and in a script that is not one, it stays 1
+    // With -e, in a subshell of one, and in a script that is not one, it stays 1
+    assert_eq!(run("sh -euc 'echo $nope'; echo $?", "", 0), "1\n");
     assert_eq!(run("sh -c 'set -u; (echo $nope); echo $?'", "", 0), "1\n");
     assert_eq!(run("echo 'set -u; echo $nope' | sh; echo $?", "", 0), "1\n");
+}
+
+#[test]
+fn a_command_gets_the_exported_variables_only() {
+    let script = r#"export A=1; B=2; sh -c 'echo "$A,$B"'; B=3; A=5 sh -c 'echo $A'; B=4 sh -c 'echo $B'; echo $B
+export B; sh -c 'echo $B'; export -n B; sh -c 'echo "[$B]"'; echo $B
+export LATER; LATER=x; sh -c 'echo $LATER'; unset LATER; LATER=y; sh -c 'echo "[$LATER]"'
+(export B; sh -c 'echo $B'); sh -c 'echo "[$B]"'; set -a; C=c; set +a; D=d; sh -c 'echo "$C,$D"'
+f() { local A=9; sh -c 'echo $A'; }; f; sh -c 'echo $A'; env | grep -c '^D='; printenv D || echo none"#;
+    assert_eq!(run(script, "", 0), "1,\n5\n4\n3\n3\n[]\n3\nx\n[]\n3\n[]\nc,\n9\n1\n0\nnone\n");
+}
+
+#[test]
+fn a_readonly_variable_keeps_its_value() {
+    assert_eq!(run("readonly R=1; (R=2) 2>/dev/null; echo $?", "", 0), "1\n");
+    assert_eq!(run("readonly R=1; R=2; echo never", "", 1), "");
+    let script = "readonly R=1; export R=2; echo $?; unset R; echo $?; read R <<< 2; echo $?; declare R=2; echo $?; for R in 2; do echo never; done; echo $?; (( R=2 )); echo $?; R=2 true; echo $? $R";
+    assert_eq!(run(script, "", 0), "1\n1\n1\n1\n1\n1\n0 1\n");
+}
+
+#[test]
+fn associative_arrays() {
+    let script = r#"declare -A m=([x]=1 [y]=2); m[z]=3; echo ${m[x]} ${#m[@]} "${!m[@]}" "${m[@]}"; [[ -v m[x] ]] && echo has
+unset "m[x]"; [[ -v m[x] ]] || echo gone; echo ${#m[@]} ${m[x]-none}; k='a b.txt'; m[$k]=1; (( m[$k]++ )); m["$k"]+=0; echo "${m[$k]}" ${#m[$k]}
+for w in b a b; do (( n[$w]++ )); done 2>/dev/null; declare -A c; for w in b a b; do (( c[$w]++ )); done; for w in "${!c[@]}"; do echo "$w=${c[$w]}"; done
+f() { local -A l=([q]=r); echo ${l[q]}; }; f; echo "[${l[q]}]"; unset m; echo ${#m[@]}"#;
+    assert_eq!(run(script, "", 0), "1 3 x y z 1 2 3\nhas\ngone\n2 none\n20 2\na=1\nb=2\nr\n[]\n0\n");
+    assert_eq!(run("declare -A m=([x]=1); set -u; echo ${m[y]}; echo never", "", 1), "");
+    assert_eq!(run("a=(1); declare -A a; echo $?", "", 0), "1\n");
 }
