@@ -34,6 +34,9 @@ pub fn modes(paths: &[String]) -> Result<Vec<Option<u32>>, String> {
             // Packages are read-only and keep no modes: what the shell runs from there is executable
             let runs = is_dir || is_program(&path).map_err(|e| e.to_string())?;
             found[i] = Some(if runs { 0o555 } else { 0o444 });
+        } else if path.contains("/node_modules/.bin/") {
+            // npm's commands: a job installs them, and a job can set no mode
+            found[i] = Some(0o755);
         } else {
             ask.push((i, path));
         }

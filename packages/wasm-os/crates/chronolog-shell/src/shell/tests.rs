@@ -756,6 +756,31 @@ fn descriptors_from_3_on_stand_for_files() {
 }
 
 #[test]
+fn a_timeout_ends_what_the_shell_itself_does() {
+    // The loop would never end; what comes after the timeout runs, and a command within its time keeps its status
+    assert_eq!(run("timeout 0.2 sh -c 'while :; do :; done; echo never'; echo $?; timeout -s KILL 0.2 sh -c 'until false; do :; done'; echo $?; timeout 5 sh -c 'exit 7'; echo $?", "", 0), "124\n137\n7\n");
+    // An inner timeout has no more time than the one around it
+    assert_eq!(run("timeout 0.2 timeout 60 sh -c 'for ((;;)); do :; done'; echo $?; timeout 0 echo unlimited", "", 0), "124\nunlimited\n");
+}
+
+#[test]
+fn dd_copies_all_it_is_asked_for_and_says_so_when_it_cannot() {
+    let d = std::env::temp_dir().join(format!("chronolog-dd-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let d = d.display();
+    assert_eq!(run(&format!("cd {d}; dd if=/dev/zero of=big bs=1M count=20 2>&1; wc -c < big; dd if=big bs=1M count=18 status=none | wc -c"), "", 0),
+        "20+0 records in\n20+0 records out\n20971520 bytes copied\n20971520\n18874368\n");
+    // Two reads of random bytes differ
+    assert_eq!(run("a=$(dd if=/dev/urandom bs=16 count=1 status=none | base64); b=$(dd if=/dev/urandom bs=16 count=1 status=none | base64); [ \"$a\" != \"$b\" ]; echo $?", "", 0), "0\n");
+    // skip, seek and what stays of the file
+    assert_eq!(run(&format!("cd {d}; printf 0123456789 > f; printf AB | dd of=f bs=1 seek=3 conv=notrunc status=none; cat f; echo; printf CD | dd of=f bs=1 seek=3 status=none; cat f; echo; dd if=f bs=1 skip=2 count=2 status=none; echo; printf abcdef | dd bs=2 skip=1 count=1 status=none"), "", 0),
+        "012AB56789\n012CD\n2C\ncd");
+    assert_eq!(run("dd if=/dev/zero 2>&1; echo $?; dd bs=0 count=1 2>&1; echo $?; dd if=/none 2>/dev/null; echo $?; dd bs=9G count=9999999999 2>&1; echo $?", "", 0),
+        "dd: '/dev/zero' has no end: say how much with count=\n1\ndd: invalid number: '0'\n1\n1\ndd: 9999999999 blocks of 9663676416 bytes are too many\n1\n");
+    let _ = std::fs::remove_dir_all(d.to_string());
+}
+
+#[test]
 fn jobs_that_sleep_run_until_the_shell_has_waited_past_them() {
     assert_eq!(run("sleep 30 & kill $!; wait $!; echo $?; jobs; timeout 0.1 sleep 5; echo $?; timeout 9 sleep 5; echo $?; timeout -s KILL 1 sleep 2; echo $?", "", 0), "143\n124\n0\n137\n");
     let script = "sleep 3 >/dev/null & sleep 1 & jobs; sleep 2; jobs; kill -0 $!; echo $?; kill -9 %1; wait %1; echo $?";

@@ -2,6 +2,7 @@
 //! end at once. Only `sleep` takes time, on a clock of the shell's own that nothing waits for, so a
 //! `sleep ... &` is still running until the shell has slept or waited past it. The one process a
 //! signal reaches beyond such a job is the shell itself.
+use std::time::{Duration, Instant};
 use super::{Shell, Token};
 use std::io::Write;
 use std::rc::Rc;
@@ -43,6 +44,10 @@ fn duration(word: &str) -> Option<f64> {
     number.parse::<f64>().ok().filter(|n| *n >= 0.0).map(|n| n * unit)
 }
 
+/// The monotonic clock counts a run's work, a microsecond for each unit, and a computer does about
+/// 1,500 million units of a shell loop in a second.
+const WORK_PER_SECOND: f64 = if cfg!(target_os = "wasi") { 1.5e3 } else { 1.0 };
+
 impl Shell {
     /// Keep the job that `tokens` were, which ran with `status`.
     pub(super) fn started(&mut self, tokens: &[Token], status: i32, stdin: &[u8], stderr: &mut Vec<u8>) {
@@ -81,7 +86,9 @@ impl Shell {
         0
     }
 
-    /// `timeout [options] duration command [args...]`. Only a `sleep` can outlast its time.
+    /// `timeout [options] duration command [args...]`. A `sleep` outlasts its time on the shell's own
+    /// clock; commands and loops of the shell stop once their work has taken it (`WORK_PER_SECOND`).
+    /// A program that is started runs on: only the run's own limit ends it.
     pub(super) fn timeout(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut at, mut sends, mut preserve) = (0, 15, false);
         while let Some(flag) = args.get(at).filter(|a| a.starts_with('-') && a.len() > 1) {
@@ -108,7 +115,19 @@ impl Shell {
             self.clock += limit;
             return if preserve || sends == 9 { 128 + sends } else { 124 };
         }
-        self.dispatch(command, rest, stdin, stdout, stderr)
+        // As a process of its own: what it changes of the shell, and how it ends, is its own
+        let mut child = self.child();
+        let ends = (limit > 0.0 && limit < 1e6).then(|| Instant::now() + Duration::from_secs_f64(limit * WORK_PER_SECOND));
+        child.deadline = [self.deadline, ends].into_iter().flatten().min();
+        let status = child.dispatch(command, rest, stdin, stdout, stderr);
+        if ends.is_some_and(|at| Instant::now() >= at) { return if preserve || sends == 9 { 128 + sends } else { 124 }; }
+        status
+    }
+
+    /// Whether the time a `timeout` around this command gave is over; it ends the shell that runs it.
+    pub(super) fn out_of_time(&mut self) -> bool {
+        if self.exit_requested.is_none() && self.deadline.is_some_and(|at| Instant::now() >= at) { self.exit_requested = Some(124); }
+        self.exit_requested.is_some()
     }
 
     /// The job `%n`, `%%` or a process id names.

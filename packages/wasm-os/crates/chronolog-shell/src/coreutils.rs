@@ -14,7 +14,7 @@ use crate::support::unsupported;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 pub fn resolve_path(cwd: &str, p: &str) -> String {
@@ -1521,7 +1521,7 @@ fn cmd_file(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u
     rc
 }
 
-fn parse_dd_size(s: &str) -> Option<usize> {
+fn parse_dd_size(s: &str) -> Option<u64> {
     let s = s.trim();
     if s.is_empty() { return None; }
     let (num, mult) = if let Some(n) = s.strip_suffix("GiB").or_else(|| s.strip_suffix('G')) { (n, 1024 * 1024 * 1024) }
@@ -1533,94 +1533,113 @@ fn parse_dd_size(s: &str) -> Option<usize> {
         else if let Some(n) = s.strip_suffix('b') { (n, 512) }
         else if let Some(n) = s.strip_suffix('c') { (n, 1) }
         else { (s, 1) };
-    num.parse::<usize>().ok()?.checked_mul(mult)
+    num.parse::<u64>().ok()?.checked_mul(mult)
 }
 
-fn cmd_dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (mut if_path, mut of_path) = (None::<String>, None::<String>);
-    let (mut ibs, mut obs) = (512usize, 512usize);
-    let (mut count, mut skip, mut seek) = (None::<usize>, 0usize, 0usize);
-    let mut status_none = false;
-    for a in args {
-        let Some((k, v)) = a.split_once('=') else {
-            let _ = writeln!(stderr, "dd: unrecognized operand '{a}'");
-            return 1;
-        };
-        match k {
-            "if" => if_path = Some(v.to_string()),
-            "of" => of_path = Some(v.to_string()),
-            "bs" => {
-                let Some(n) = parse_dd_size(v).filter(|&n| n > 0) else { let _ = writeln!(stderr, "dd: invalid bs '{v}'"); return 1; };
-                ibs = n; obs = n;
-            }
-            "ibs" => { let Some(n) = parse_dd_size(v).filter(|&n| n > 0) else { return 1; }; ibs = n; }
-            "obs" => { let Some(n) = parse_dd_size(v).filter(|&n| n > 0) else { return 1; }; obs = n; }
-            "count" => { let Some(n) = parse_dd_size(v) else { return 1; }; count = Some(n); }
-            "skip" => { let Some(n) = parse_dd_size(v) else { return 1; }; skip = n; }
-            "seek" => { let Some(n) = parse_dd_size(v) else { return 1; }; seek = n; }
-            "status" => status_none = v == "none" || v == "noxfer",
-            "conv" if v.split(',').all(|c| matches!(c, "fsync" | "fdatasync")) => {}
-            "iflag" if v == "fullblock" => {}
-            _ => { let _ = writeln!(stderr, "dd: {}", unsupported(format!("unsupported operand {a}"))); return 1; }
+/// `/dev/urandom`: the bytes this run's `random_get` gives.
+struct Random;
+
+impl Read for Random {
+    #[cfg(target_os = "wasi")]
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        #[link(wasm_import_module = "wasi_snapshot_preview1")]
+        extern "C" { fn random_get(buf: *mut u8, len: usize) -> i32; }
+        match unsafe { random_get(out.as_mut_ptr(), out.len()) } {
+            0 => Ok(out.len()),
+            errno => Err(std::io::Error::from_raw_os_error(errno)),
         }
     }
-    let want = count.and_then(|c| c.checked_mul(ibs));
-    let data: Vec<u8> = match if_path.as_deref() {
+    #[cfg(not(target_os = "wasi"))]
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> { fs::File::open("/dev/urandom")?.read(out) }
+}
+
+/// How much `dd` holds at a time, whatever its block size.
+const DD_CHUNK: u64 = 1 << 20;
+
+fn cmd_dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    match dd(args, cwd, stdin, stdout) {
+        Ok(report) => { stderr.extend_from_slice(report.as_bytes()); 0 }
+        Err(why) => { let _ = writeln!(stderr, "dd: {why}"); 1 }
+    }
+}
+
+fn dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>) -> Result<String, String> {
+    let (mut if_path, mut of_path) = (None::<&str>, None::<&str>);
+    let (mut ibs, mut obs) = (512u64, 512u64);
+    let (mut count, mut skip, mut seek) = (None::<u64>, 0u64, 0u64);
+    let (mut status, mut notrunc) = ("", false);
+    for a in args {
+        let (k, v) = a.split_once('=').ok_or_else(|| format!("unrecognized operand '{a}'"))?;
+        let number = || parse_dd_size(v).ok_or_else(|| format!("invalid number: '{v}'"));
+        let block = || number().and_then(|n| if n > 0 { Ok(n) } else { Err(format!("invalid number: '{v}'")) });
+        match k {
+            "if" => if_path = Some(v),
+            "of" => of_path = Some(v),
+            "bs" => { ibs = block()?; obs = ibs; }
+            "ibs" => ibs = block()?,
+            "obs" => obs = block()?,
+            "count" => count = Some(number()?),
+            "skip" => skip = number()?,
+            "seek" => seek = number()?,
+            "status" if matches!(v, "none" | "noxfer" | "progress") => status = v,
+            "conv" if v.split(',').all(|c| matches!(c, "fsync" | "fdatasync" | "notrunc")) => notrunc |= v.split(',').any(|c| c == "notrunc"),
+            "iflag" if v == "fullblock" => {}
+            _ => return Err(unsupported(format!("unsupported operand {a}")).to_string()),
+        }
+    }
+    let bytes = |blocks: u64, size: u64| blocks.checked_mul(size).ok_or_else(|| format!("{blocks} blocks of {size} bytes are too many"));
+    let want = count.map(|c| bytes(c, ibs)).transpose()?;
+    let (skip, seek) = (bytes(skip, ibs)?, bytes(seek, obs)?);
+    let mut input: Box<dyn Read + '_> = match if_path {
         None => {
-            let start = skip.saturating_mul(ibs).min(stdin.len());
-            let slice = &stdin[start..];
-            match want { Some(n) => slice[..n.min(slice.len())].to_vec(), None => slice.to_vec() }
+            let mut given = stdin.reader();
+            std::io::copy(&mut (&mut given).take(skip), &mut std::io::sink()).map_err(|e| format!("error reading 'standard input': {e}"))?;
+            Box::new(given)
         }
-        Some("/dev/zero") => vec![0u8; want.unwrap_or(0).min(16 * 1024 * 1024)],
-        Some("/dev/null") => Vec::new(),
-        Some("/dev/urandom") | Some("/dev/random") => {
-            let n = want.unwrap_or(0).min(16 * 1024 * 1024);
-            let mut out = vec![0u8; n];
-            let mut st = 0x9e37_79b9_7f4a_7c15u64 ^ (n as u64);
-            for b in &mut out {
-                st ^= st >> 12; st ^= st << 25; st ^= st >> 27;
-                *b = (st.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 56) as u8;
-            }
-            out
-        }
+        Some("/dev/null") => Box::new(std::io::empty()),
+        // Neither has an end, and nothing else would stop the copy
+        Some(p @ ("/dev/zero" | "/dev/urandom" | "/dev/random")) if want.is_none() => return Err(format!("'{p}' has no end: say how much with count=")),
+        Some("/dev/zero") => Box::new(std::io::repeat(0)),
+        Some("/dev/urandom" | "/dev/random") => Box::new(Random),
         Some(p) => {
-            let abs = resolve_path(cwd, p);
-            let raw = match fs::read(&abs) {
-                Ok(b) => b,
-                Err(e) => { let _ = writeln!(stderr, "dd: failed to open '{p}': {e}"); return 1; }
-            };
-            let start = skip.saturating_mul(ibs).min(raw.len());
-            let slice = &raw[start..];
-            match want { Some(n) => slice[..n.min(slice.len())].to_vec(), None => slice.to_vec() }
+            let mut file = fs::File::open(resolve_path(cwd, p)).map_err(|e| format!("failed to open '{p}': {e}"))?;
+            if skip > 0 { file.seek(SeekFrom::Start(skip)).map_err(|e| format!("'{p}': cannot skip: {e}"))?; }
+            Box::new(file)
         }
     };
-    let nbytes = data.len();
-    if let Some(p) = of_path {
-        if p != "/dev/null" {
-            let abs = resolve_path(cwd, &p);
-            let out_bytes = if seek > 0 {
-                let offset = seek.saturating_mul(obs);
-                let mut existing = fs::read(&abs).unwrap_or_default();
-                if existing.len() < offset + data.len() { existing.resize(offset + data.len(), 0); }
-                existing[offset..offset + data.len()].copy_from_slice(&data);
-                existing
-            } else {
-                data
-            };
-            if let Err(e) = fs::write(&abs, &out_bytes) {
-                let _ = writeln!(stderr, "dd: failed to write '{p}': {e}");
-                return 1;
+    let mut output = match of_path.filter(|p| *p != "/dev/null") {
+        None => None,
+        Some(p) => {
+            let failed = |e: std::io::Error| format!("failed to open '{p}': {e}");
+            let mut file = fs::OpenOptions::new().write(true).create(true).truncate(seek == 0 && !notrunc).open(resolve_path(cwd, p)).map_err(failed)?;
+            // As dd: what was there up to the first block written stays, and with conv=notrunc the rest too
+            if seek > 0 {
+                if !notrunc { file.set_len(seek).map_err(failed)?; }
+                file.seek(SeekFrom::Start(seek)).map_err(failed)?;
             }
+            Some((p, file))
         }
-    } else {
-        stdout.extend_from_slice(&data);
+    };
+    let mut buffer = vec![0u8; want.unwrap_or(DD_CHUNK).min(DD_CHUNK) as usize];
+    let mut copied = 0u64;
+    loop {
+        let room = want.map_or(DD_CHUNK, |w| w - copied).min(DD_CHUNK) as usize;
+        if room == 0 { break; }
+        let read = input.read(&mut buffer[..room]).map_err(|e| format!("error reading '{}': {e}", if_path.unwrap_or("standard input")))?;
+        if read == 0 { break; }
+        if let Some((p, file)) = &mut output {
+            file.write_all(&buffer[..read]).map_err(|e| format!("error writing '{p}': {e}"))?;
+        } else if of_path.is_none() {
+            stdout.try_reserve(read).map_err(|_| format!("error writing 'standard output': memory is full after {copied} bytes"))?;
+            stdout.extend_from_slice(&buffer[..read]);
+        }
+        copied += read as u64;
     }
-    if !status_none {
-        let _ = writeln!(stderr, "{}+{} records in\n{}+{} records out\n{} bytes copied",
-            nbytes / ibs, usize::from(nbytes % ibs != 0),
-            nbytes / obs, usize::from(nbytes % obs != 0), nbytes);
-    }
-    0
+    if status == "none" { return Ok(String::new()); }
+    let records = |size: u64| format!("{}+{}", copied / size, u8::from(copied % size != 0));
+    let mut report = format!("{} records in\n{} records out\n", records(ibs), records(obs));
+    if status != "noxfer" { report += &format!("{copied} bytes copied\n"); }
+    Ok(report)
 }
 
 fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {

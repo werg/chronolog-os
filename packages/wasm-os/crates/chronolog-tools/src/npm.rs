@@ -325,6 +325,37 @@ where
     Ok((chosen_ver, vobj))
 }
 
+/// `node_modules/.bin/<command>`: a script that runs `entry` of the package, as pnpm writes it. The
+/// program it starts sees its own path, so it finds its files without a symbolic link to follow.
+fn link_bin(bin_dir: &Path, package: &str, command: &str, entry: &str) -> std::io::Result<()> {
+    // A name is one file here, and an entry stays in its package
+    let entry = entry.trim_start_matches("./");
+    if command.is_empty() || command.contains('/') || command.starts_with('.') || entry.split('/').any(|part| part == "..") { return Ok(()); }
+    let program = bin_dir.parent().unwrap_or(bin_dir).join(package).join(entry);
+    let mut head = [0u8; 256];
+    let read = fs::File::open(&program).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    let runs_it = interpreter(&String::from_utf8_lossy(&head[..read]));
+    let target = format!("{package}/{entry}");
+    if [&target, &runs_it].iter().any(|text| text.contains(['\\', '"', '$', '`', '\n', ';', '&', '|'])) { return Ok(()); }
+    fs::create_dir_all(bin_dir)?;
+    fs::write(bin_dir.join(command), format!("#!/bin/sh\nexec {runs_it} \"$(dirname \"$0\")/../{target}\" \"$@\"\n"))
+}
+
+/// What the `#!` line of a program names: `node` for `#!/usr/bin/env node`, and without such a line.
+fn interpreter(head: &str) -> String {
+    let line = head.strip_prefix("#!").and_then(|rest| rest.lines().next()).unwrap_or("node");
+    let mut words = line.split_whitespace().skip_while(|w| w.ends_with("/env") || *w == "-S");
+    let program = words.next().unwrap_or("node");
+    std::iter::once(program.rsplit('/').next().unwrap_or(program)).chain(words).collect::<Vec<_>>().join(" ")
+}
+
+/// The `PATH` of a package's commands, as npm sets it: the `.bin` of this directory and of each above it first.
+fn path_with_bins(cwd: &Path, path: &str) -> String {
+    let mut dirs: Vec<String> = cwd.ancestors().map(|dir| dir.join("node_modules/.bin").to_string_lossy().into_owned()).collect();
+    if !path.is_empty() { dirs.push(path.to_string()); }
+    dirs.join(":")
+}
+
 fn install_tree<F>(
     specs: &[(String, String)],
     cwd: &Path,
@@ -353,23 +384,13 @@ where
         let pkg_dir = nm.join(name);
         extract_npm_tarball(&tgz.body, integrity, &pkg_dir)?;
         installed.insert(name.clone(), (chosen_ver.clone(), tarball.to_string(), integrity.to_string()));
-        // Link bin entries as lightweight JSON descriptors
-        if let Some(bin_val) = vobj.get("bin") {
-            let _ = fs::create_dir_all(&bin_dir);
-            match bin_val {
-                Value::String(rel) => {
-                    let bname = name.rsplit('/').next().unwrap_or(name);
-                    let _ = write_json(&bin_dir.join(format!("{bname}.json")), &json!({ "package": name, "entry": rel }));
-                }
-                Value::Object(map) => {
-                    for (bname, rel) in map {
-                        if let Some(r) = rel.as_str() {
-                            let _ = write_json(&bin_dir.join(format!("{bname}.json")), &json!({ "package": name, "entry": r }));
-                        }
-                    }
-                }
-                _ => {}
-            }
+        let link = |command: &str, entry: &str| link_bin(&bin_dir, name, command, entry).map_err(|e| format!("cannot write node_modules/.bin/{command}: {e}"));
+        match vobj.get("bin") {
+            Some(Value::String(entry)) => link(name.rsplit('/').next().unwrap_or(name), entry)?,
+            Some(Value::Object(commands)) => for (command, entry) in commands {
+                if let Some(entry) = entry.as_str() { link(command, entry)?; }
+            },
+            _ => {}
         }
         let mut child_specs = Vec::new();
         if let Some(deps) = vobj.get("dependencies").and_then(Value::as_object) {
@@ -474,10 +495,17 @@ where
                 eprintln!("npm ERR! Missing script: \"{script_name}\"");
                 return 1;
             };
-            match run_shell(script, cwd) {
-                Ok(rc) => rc,
-                Err(e) => { eprintln!("npm ERR! {e}"); 1 }
+            let given = rest.iter().skip(usize::from(cmd == "run" || cmd == "run-script")).filter(|a| *a != "--")
+                .map(|a| format!(" '{}'", a.replace('\'', "'\\''"))).collect::<String>();
+            let around = |when: &str| pkg.get("scripts").and_then(|s| s.get(format!("{when}{script_name}"))).and_then(Value::as_str).map(str::to_string);
+            for script in [around("pre"), Some(format!("{script}{given}")), around("post")].into_iter().flatten() {
+                match run_shell(&script, cwd) {
+                    Ok(0) => {}
+                    Ok(rc) => return rc,
+                    Err(e) => { eprintln!("npm ERR! {e}"); return 1; }
+                }
             }
+            0
         }
         "ls" | "list" => {
             let pkg = read_json(&pkg_path);
@@ -502,44 +530,50 @@ fn given() -> Vec<u8> {
     bytes
 }
 
+/// Run `argv` with the commands of installed packages on its `PATH`.
+fn run_with_bins(argv: &[String], cwd: &Path) -> Result<i32, String> {
+    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    let path = path_with_bins(cwd, env.get("PATH").map_or("", String::as_str));
+    env.insert("PATH".into(), path);
+    let r = chronolog_proc_sdk::spawn_package("sh", argv, &env, &cwd.to_string_lossy(), &given())?;
+    if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
+    if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
+    Ok(r.exit_code)
+}
+
 pub fn run_npx(args: &[String], cwd: &Path) -> i32 {
-    let Some(bin_name) = args.first() else { eprintln!("Usage: npx <cmd> [args...]"); return 1; };
-    let desc_path = cwd.join("node_modules/.bin").join(format!("{bin_name}.json"));
-    let Ok(raw) = fs::read_to_string(&desc_path) else {
-        eprintln!("npx: '{bin_name}' not installed in node_modules/.bin (run `npm install {bin_name}` first)");
+    let Some(name) = args.first() else { eprintln!("Usage: npx <cmd> [args...]"); return 1; };
+    let command = cwd.ancestors().map(|dir| dir.join("node_modules/.bin").join(name)).find(|file| !name.contains('/') && file.is_file());
+    let Some(command) = command else {
+        eprintln!("npx: '{name}' not installed in node_modules/.bin (run `npm install {name}` first)");
         return 127;
     };
-    let Ok(v) = serde_json::from_str::<Value>(&raw) else { return 1; };
-    let (Some(pkg), Some(entry)) = (v.get("package").and_then(Value::as_str), v.get("entry").and_then(Value::as_str)) else { return 1; };
-    let full = cwd.join("node_modules").join(pkg).join(entry);
-    let mut argv = vec!["node".to_string(), full.to_string_lossy().into_owned()];
+    let mut argv = vec!["sh".to_string(), command.to_string_lossy().into_owned()];
     argv.extend_from_slice(&args[1..]);
-    let env: BTreeMap<String, String> = std::env::vars().collect();
-    match chronolog_proc_sdk::spawn_package("node", &argv, &env, &cwd.to_string_lossy(), &given()) {
-        Ok(r) => {
-            if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
-            if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
-            r.exit_code
-        }
-        Err(e) => { eprintln!("npx: {e}"); 1 }
-    }
+    run_with_bins(&argv, cwd).unwrap_or_else(|e| { eprintln!("npx: {e}"); 1 })
 }
 
 pub fn run_npm(args: &[String], cwd: &Path) -> i32 {
-    let run_shell = |cmd: &str, dir: &Path| -> Result<i32, String> {
-        let env: BTreeMap<String, String> = std::env::vars().collect();
-        let argv = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
-        let r = chronolog_proc_sdk::spawn_package("sh", &argv, &env, &dir.to_string_lossy(), &given())?;
-        if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
-        if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
-        Ok(r.exit_code)
-    };
-    run_npm_with(args, cwd, chronolog_http, run_shell)
+    run_npm_with(args, cwd, chronolog_http, |script, dir| run_with_bins(&["sh".into(), "-c".into(), script.into()], dir))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{names_one_version, satisfies};
+    use super::{interpreter, names_one_version, path_with_bins, satisfies};
+    use std::path::Path;
+
+    #[test]
+    fn a_command_runs_with_what_its_first_line_names() {
+        for (head, runs) in [
+            ("#!/usr/bin/env node\nrequire('x')", "node"), ("#!/usr/bin/env -S node --no-warnings\r\n", "node --no-warnings"),
+            ("#!/bin/sh\necho", "sh"), ("import x from 'y'", "node"), ("", "node"),
+        ] { assert_eq!(interpreter(head), runs, "{head}"); }
+    }
+
+    #[test]
+    fn packages_commands_come_first_on_the_path_the_nearest_first() {
+        assert_eq!(path_with_bins(Path::new("/mnt/app"), "/pkg:/bin"), "/mnt/app/node_modules/.bin:/mnt/node_modules/.bin:/node_modules/.bin:/pkg:/bin");
+    }
 
     #[test]
     fn a_range_takes_the_versions_npm_takes() {

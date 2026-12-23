@@ -86,6 +86,8 @@ pub struct Shell {
     background: Vec<jobs::Job>,
     /// The seconds the shell has slept, which nothing waited for.
     clock: f64,
+    /// When the `timeout` this runs under ends it.
+    deadline: Option<std::time::Instant>,
     /// `getopts`: characters read of the argument OPTIND names.
     option_at: usize,
     exit_trap: Option<String>,
@@ -155,6 +157,7 @@ impl Shell {
             merged: false,
             background: Vec::new(),
             clock: 0.0,
+            deadline: None,
             option_at: 0,
             exit_trap: None,
             traps: Rc::default(),
@@ -200,6 +203,7 @@ impl Shell {
             merged: false,
             background: Vec::new(),
             clock: 0.0,
+            deadline: self.deadline,
             option_at: 0,
             exit_trap: None,
             traps: Rc::default(),
@@ -307,8 +311,8 @@ impl Shell {
     }
 
     /// Something ends the list of commands that runs: `exit`, `return`, `break` or `continue`.
-    fn stopped(&self) -> bool {
-        self.exit_requested.is_some() || self.return_requested.is_some() || self.jump.is_some()
+    fn stopped(&mut self) -> bool {
+        self.out_of_time() || self.return_requested.is_some() || self.jump.is_some()
     }
 
     /// Run a loop's body once; false when the loop ends there.
