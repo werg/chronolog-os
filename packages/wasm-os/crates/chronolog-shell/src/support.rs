@@ -1,0 +1,115 @@
+//! When a command that this shell has built in is left to the program of that name.
+//!
+//! The builtin answers wherever it supports what it is asked: that is faster than starting a
+//! program. Where it does not it says so with `unsupported`, before it has changed anything, and the
+//! shell drops its message and starts the installed program. Without one the message stands.
+use std::cell::Cell;
+
+thread_local! {
+    static UNSUPPORTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The builtin that runs now does not support what it was asked. Returns `message`, to be shown
+/// where no program can answer instead.
+pub fn unsupported<T>(message: T) -> T {
+    UNSUPPORTED.set(true);
+    message
+}
+
+/// Whether the builtin that ran said so.
+pub fn take_unsupported() -> bool {
+    UNSUPPORTED.replace(false)
+}
+
+/// Where the builtin only comes close to what the program prints or does, the program is first.
+pub fn program_first(cmd: &str, args: &[String]) -> bool {
+    let short = |letters: &[char]| args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(letters));
+    match cmd {
+        "file" => true,
+        "stat" => !short(&['c']) && !args.iter().any(|a| a.starts_with("--format")),
+        // Times cannot be set here
+        "cp" => short(&['a', 'p']) || args.iter().any(|a| a == "--archive" || a.starts_with("--preserve")),
+        "touch" => !args.iter().all(|a| !a.starts_with('-') || a == "-c"),
+        _ => false,
+    }
+}
+
+/// `args` with the long options of `cmd` as the short ones that its builtin reads; one that stands
+/// for nothing here is left out. An option without an entry stays, for the builtin to refuse.
+pub fn short_options(cmd: &str, args: &[String]) -> Vec<String> {
+    let known: &[(&str, &str)] = match cmd {
+        "cat" => &[("number", "-n")],
+        "ls" => &[("all", "-a"), ("almost-all", "-A"), ("recursive", "-R"), ("reverse", "-r"), ("human-readable", "-h"), ("directory", "-d"),
+            ("classify", "-F"), ("color", ""), ("color=", "")],
+        "mkdir" => &[("parents", "-p"), ("verbose", "-v"), ("mode=", "-m")],
+        "rm" => &[("recursive", "-r"), ("force", "-f"), ("verbose", "-v"), ("dir", "-d")],
+        "rmdir" => &[("parents", "-p"), ("verbose", "-v")],
+        "touch" => &[("no-create", "-c")],
+        "cp" => &[("recursive", "-r"), ("archive", "-a"), ("force", "-f"), ("no-clobber", "-n"), ("verbose", "-v"), ("target-directory=", "-t"),
+            ("no-target-directory", "-T"), ("preserve", "-p")],
+        "mv" => &[("force", "-f"), ("no-clobber", "-n"), ("verbose", "-v"), ("target-directory=", "-t"), ("no-target-directory", "-T")],
+        "ln" => &[("symbolic", "-s"), ("force", "-f"), ("no-dereference", "-n"), ("verbose", "-v")],
+        "head" | "tail" => &[("lines=", "-n"), ("bytes=", "-c"), ("quiet", "-q"), ("silent", "-q"), ("verbose", "-v"), ("follow", "-f")],
+        "wc" => &[("lines", "-l"), ("words", "-w"), ("bytes", "-c"), ("chars", "-m")],
+        "sort" => &[("numeric-sort", "-n"), ("general-numeric-sort", "-g"), ("human-numeric-sort", "-h"), ("version-sort", "-V"), ("reverse", "-r"),
+            ("unique", "-u"), ("stable", "-s"), ("ignore-case", "-f"), ("ignore-leading-blanks", "-b"), ("zero-terminated", "-z"), ("check", "-c"),
+            ("key=", "-k"), ("field-separator=", "-t"), ("output=", "-o")],
+        "uniq" => &[("count", "-c"), ("repeated", "-d"), ("unique", "-u"), ("ignore-case", "-i")],
+        "tr" => &[("delete", "-d"), ("squeeze-repeats", "-s"), ("complement", "-c")],
+        "paste" => &[("serial", "-s"), ("delimiters=", "-d")],
+        // `-O` and `-C` are this table's own letters
+        "cut" => &[("fields=", "-f"), ("delimiter=", "-d"), ("characters=", "-c"), ("bytes=", "-b"), ("only-delimited", "-s"), ("output-delimiter=", "-O"),
+            ("complement", "-C")],
+        "nl" => &[("body-numbering=", "-b")],
+        "tee" => &[("append", "-a"), ("ignore-interrupts", "-i")],
+        "stat" => &[("format=", "-c"), ("dereference", "-L")],
+        "uname" => &[("all", "-a"), ("kernel-name", "-s"), ("nodename", "-n"), ("kernel-release", "-r"), ("kernel-version", "-v"), ("machine", "-m")],
+        "id" => &[("user", "-u"), ("name", "-n"), ("group", "-g"), ("groups", "-G")],
+        "mktemp" => &[("directory", "-d"), ("quiet", "-q"), ("dry-run", "-u"), ("tmpdir=", "-p")],
+        "readlink" => &[("canonicalize", "-f"), ("canonicalize-existing", "-e"), ("canonicalize-missing", "-m"), ("no-newline", "-n")],
+        "realpath" => &[("canonicalize-existing", "-e"), ("canonicalize-missing", "-m"), ("no-symlinks", "-s")],
+        "sha256sum" | "sha1sum" => &[("check", "-c"), ("quiet", "-q"), ("status", "-S"), ("binary", "-b"), ("text", "-t")],
+        "base64" => &[("decode", "-d"), ("ignore-garbage", "-i"), ("wrap=", "-w")],
+        "basename" => &[("multiple", "-a"), ("suffix=", "-s")],
+        "seq" => &[("separator=", "-s"), ("equal-width", "-w")],
+        "diff" => &[("unified", "-u"), ("unified=", "-U"), ("brief", "-q"), ("report-identical-files", "-s")],
+        "cmp" => &[("silent", "-s"), ("quiet", "-s")],
+        "jq" => &[("raw-output", "-r"), ("compact-output", "-c")],
+        "xargs" => &[("null", "-0"), ("no-run-if-empty", "-r"), ("max-args=", "-n"), ("max-procs=", "-P"), ("max-lines=", "-L"), ("replace=", "-I"),
+            ("delimiter=", "-d")],
+        "rg" => &[("ignore-case", "-i"), ("smart-case", "-S"), ("case-sensitive", "-s"), ("fixed-strings", "-F"), ("files-with-matches", "-l"),
+            ("count", "-c"), ("line-number", "-n"), ("no-line-number", "-N"), ("only-matching", "-o"), ("word-regexp", "-w"), ("invert-match", "-v"),
+            ("quiet", "-q"), ("with-filename", "-H"), ("regexp=", "-e"), ("glob=", "-g"), ("max-count=", "-m"), ("context=", "-C"),
+            ("after-context=", "-A"), ("before-context=", "-B"), ("no-heading", ""), ("color=", "")],
+        "grep" => &[("quiet", "-q"), ("silent", "-q"), ("ignore-case", "-i"), ("count", "-c"), ("line-number", "-n"), ("only-matching", "-o"),
+            ("recursive", "-r"), ("extended-regexp", "-E"), ("basic-regexp", "-G"), ("perl-regexp", "-P"), ("fixed-strings", "-F"), ("invert-match", "-v"),
+            ("files-with-matches", "-l"), ("files-without-match", "-L"), ("word-regexp", "-w"), ("line-regexp", "-x"), ("no-filename", "-h"),
+            ("with-filename", "-H"), ("no-messages", "-s"), ("regexp=", "-e"), ("file=", "-f"), ("max-count=", "-m"), ("context=", "-C"),
+            ("after-context=", "-A"), ("before-context=", "-B"), ("color", ""), ("color=", ""), ("colour=", "")],
+        _ => return args.to_vec(),
+    };
+    let mut out = Vec::with_capacity(args.len());
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let Some(long) = arg.strip_prefix("--").filter(|long| !long.is_empty()) else {
+            out.push(arg.clone());
+            if arg == "--" { break; }
+            continue;
+        };
+        let (name, value) = long.split_once('=').map_or((long, None), |(name, value)| (name, Some(value)));
+        let short = |valued: bool| known.iter().find(|(n, _)| n.strip_suffix('=') == Some(name) && valued || *n == name && !valued).map(|(_, short)| *short);
+        match (value, short(value.is_some())) {
+            (_, Some("")) => {}
+            (None, Some(short)) => out.push(short.into()),
+            (Some(value), Some(short)) => out.extend([short.to_string(), value.to_string()]),
+            // `--lines 3`: its value is the next argument
+            (None, None) if short(true).is_some_and(|short| !short.is_empty()) => {
+                out.push(short(true).unwrap_or_default().into());
+                out.extend(args.next().cloned());
+            }
+            _ => out.push(arg.clone()),
+        }
+    }
+    out.extend(args.cloned());
+    out
+}

@@ -171,6 +171,7 @@ dependencies = [
  "flate2",
  "regex",
  "ruzstd",
+ "serde",
  "serde_json",
  "tar",
  "wat",

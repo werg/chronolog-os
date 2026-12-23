@@ -163,6 +163,42 @@ function wrotePaths(commands) {
   return [...paths].sort().slice(0, WROTE_KEPT)
 }
 
+/**
+ * What a run names to stage a file's mode (`chmod`, chronolog-shell's access.rs): WASI cannot change
+ * one, so the program hands it over as a topic write. No topic has this name.
+ */
+const DRIVE_MODES = '/mnt'
+
+/**
+ * The drive commands for the modes a run staged, the last for each path; null when it staged
+ * anything else there. They go after the run's files. A file that is not there at the end would
+ * refuse the whole apply (`vfs:not_found`), so what the run is seen to have left without one is dropped.
+ * @param {unknown} entries @param {Array<Record<string, any>>} commands @param {ReadSet | null | undefined} reads
+ */
+function modeCommands(entries, commands, reads) {
+  /** @type {Map<string, number>} */
+  const modes = new Map()
+  for (const entry of Array.isArray(entries) ? entries : [null]) {
+    const { path, mode } = entry?.command === 'chmod' ? entry.arguments ?? {} : {}
+    if (typeof path !== 'string' || !path.startsWith('/')) return null
+    if (mode === null) modes.delete(path)
+    else if (Number.isSafeInteger(mode) && mode >= 0 && mode <= 0o7777) modes.set(path, mode)
+    else return null
+  }
+  /** @param {string} path @param {unknown} dir */
+  const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
+  /** @param {string} path */
+  const there = path => {
+    let known = reads && Object.hasOwn(reads, path) ? reads[path] !== null : true
+    for (const { command, arguments: args } of commands) {
+      if (command === 'delete' ? within(path, args?.path) : command === 'move' && within(path, args?.from)) known = false
+      else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
+    }
+    return known
+  }
+  return [...modes].filter(([path]) => there(path)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, mode]) => ({ command: 'chmod', arguments: { path, mode } }))
+}
+
 /** How many drive paths a run's `result.reads` keeps; a run that looked up more keeps their count. */
 const READS_KEPT = 64
 
@@ -561,7 +597,7 @@ function runCommand(state, input, tx, ctx) {
       env,
       cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      ...(writes.length > 0 || sudo !== null ? { writes: sudo !== null ? [...writes, self] : writes } : {}),
+      writes: [...writes, DRIVE_MODES, ...(sudo !== null ? [self] : [])],
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
@@ -579,6 +615,9 @@ function runCommand(state, input, tx, ctx) {
 
   /** @type {StagedWrites['topics']} */
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
+  const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries)
+  if (modes === null) return { ok: false, code: 'os:invalid_mode' }
+  delete staged[DRIVE_MODES]
   let packages = state.packages
   if (sudo !== null && self && Object.hasOwn(staged, self)) {
     const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
@@ -591,7 +630,7 @@ function runCommand(state, input, tx, ctx) {
   const user = sudo !== null ? 'root' : account.user
 
   const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
-  const driveCommands = Array.isArray(out.commands) ? out.commands : []
+  const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
   // Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the fold runs `<t> applyFrom` this topic
   // right after the run, for the drive when it wrote files and for each topic it staged writes to.
   // The signed write is the run alone, so runs that write nothing else never conflict on the drive.
