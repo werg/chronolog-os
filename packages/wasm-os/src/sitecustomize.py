@@ -1,5 +1,5 @@
 """Chronolog OS's site hook, which Python imports at start: what WASI leaves out that common
-tools expect, and pip's network. Kept small, since every Python process runs it.
+tools expect, where commands are, and pip's network. Kept small, since every Python process runs it.
 """
 import os
 import sys
@@ -34,9 +34,28 @@ def _mounted_libraries():
 
 _mounted_libraries()
 
-class _PipHook:
-    """When pip loads, chronolog_pip configures and adapts it (HTTP through /dev/chronolog)."""
-    names = frozenset(('pip', 'pip._internal.cli.index_command', 'pip._internal.commands.install',
+
+def _find_commands(shutil):
+    """A command is a directory here, /pkg/<name>, and starts by that path. shutil.which passes
+    directories over; what it does not find is looked up there."""
+    which = shutil.which
+
+    def find(cmd, mode=os.F_OK | os.X_OK, path=None):
+        found = which(cmd, mode, path)
+        if found is None and isinstance(cmd, str):
+            head, name = os.path.split(cmd)
+            search = os.environ.get('PATH', '/pkg') if path is None else os.fspath(path)
+            if name and (head == '/pkg' or not head and '/pkg' in search.split(':')) and os.path.isdir('/pkg/' + name + '/bin'):
+                return '/pkg/' + name
+        return found
+    find.__doc__ = which.__doc__
+    shutil.which = find
+
+
+class _Hook:
+    """When pip loads, chronolog_pip configures and adapts it (HTTP through /dev/chronolog); shutil
+    learns where commands are."""
+    names = frozenset(('shutil', 'pip', 'pip._internal.cli.index_command', 'pip._internal.commands.install',
                        'pip._internal.index.collector', 'pip._internal.index.package_finder',
                        'pip._internal.models.search_scope', 'pip._internal.network.session',
                        'pip._internal.operations.install.wheel'))
@@ -64,8 +83,10 @@ class _Patched:
 
     def exec_module(self, module):
         self._loader.exec_module(module)
+        if self._name == 'shutil':
+            return _find_commands(module)
         import chronolog_pip
         chronolog_pip.patch(self._name, module)
 
 
-sys.meta_path.insert(0, _PipHook)
+sys.meta_path.insert(0, _Hook)

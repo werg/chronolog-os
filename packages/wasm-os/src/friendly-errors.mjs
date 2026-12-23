@@ -773,8 +773,9 @@ export function explainMissingModule(text, { wheels = [], notebook = false } = {
 
 /** Curated owner-approval HTTP egress origin presets for common agent coding workflows. */
 export const HTTP_EGRESS_PRESETS = Object.freeze({
-  'dev-registries': Object.freeze(['https://registry.npmjs.org', 'https://pypi.org', 'https://files.pythonhosted.org', 'https://github.com', 'https://codeload.github.com']),
-  npm: Object.freeze(['https://registry.npmjs.org']),
+  'dev-registries': Object.freeze(['https://registry.npmjs.org', 'https://api.npmjs.org', 'https://pypi.org', 'https://files.pythonhosted.org', 'https://github.com', 'https://codeload.github.com']),
+  // The second one names the versions of a package whose listing in the first is too large to record
+  npm: Object.freeze(['https://registry.npmjs.org', 'https://api.npmjs.org']),
   pypi: Object.freeze(['https://pypi.org', 'https://files.pythonhosted.org']),
   github: Object.freeze(['https://github.com', 'https://api.github.com', 'https://codeload.github.com']),
 })

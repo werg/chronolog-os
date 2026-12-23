@@ -132,8 +132,10 @@ pub fn load_gitignore(dir: &str) -> Vec<Scoped> {
         .collect()
 }
 
-pub fn is_ignored(rules: &[Scoped], abs_path: &str, is_dir: bool) -> bool {
-    let mut ignored = false;
+/// What the rules say of a path: Some(true) that it is left out, Some(false) that a `!` rule takes
+/// it back, and None that none holds it.
+pub fn is_ignored(rules: &[Scoped], abs_path: &str, is_dir: bool) -> Option<bool> {
+    let mut ignored = None;
     for (scope, rule) in rules {
         if rule.dir_only && !is_dir {
             continue;
@@ -142,7 +144,7 @@ pub fn is_ignored(rules: &[Scoped], abs_path: &str, is_dir: bool) -> bool {
             continue;
         };
         if rule.re.is_match(target) {
-            ignored = !rule.negated;
+            ignored = Some(!rule.negated);
         }
     }
     ignored
@@ -198,6 +200,10 @@ pub fn resolve_path(cwd: &str, p: &str) -> String {
 pub struct WalkOptions {
     pub hidden: bool,
     pub no_ignore: bool,
+    /// Leave the .gitignore files above the searched folder unread.
+    pub no_ignore_parent: bool,
+    /// Go where symbolic links lead.
+    pub follow: bool,
     pub max_depth: Option<usize>,
     /// `-g` patterns, read as .gitignore rules: here a plain one takes in and `!` leaves out.
     pub globs: Vec<GlobRule>,
@@ -211,6 +217,10 @@ pub struct WalkEntry {
     pub display_path: String,
     pub rel_path: String,
     pub is_dir: bool,
+    /// A symbolic link that is not followed, or one that leads nowhere.
+    pub is_link: bool,
+    /// A link back to a folder it is in, shown as given here; it is not entered.
+    pub loop_to: Option<String>,
 }
 
 /// What `-t` and `-T` say about a file: the last that holds its name wins, and with a `-t` a file
@@ -221,6 +231,18 @@ fn typed(types: &[(bool, Vec<Regex>)], name: &str) -> Option<bool> {
         None if types.iter().any(|(not, _)| !not) => Some(false),
         None => None,
     }
+}
+
+/// Where the link at `path` leads, through any links after it.
+fn destination(path: &str) -> String {
+    let mut at = path.to_string();
+    // As many as the system follows before it calls it a loop
+    for _ in 0..40 {
+        let Ok(to) = fs::read_link(&at) else { break };
+        let above = resolve_path(&at, "..");
+        at = resolve_path(&above, &to.to_string_lossy());
+    }
+    at
 }
 
 /// What a search of `abs`, written `shown` by the caller, reads. A file that is named is read
@@ -241,6 +263,8 @@ pub fn walk(abs: &str, shown: &str, cwd: &str, opts: &WalkOptions) -> Vec<WalkEn
             display_path: shown.to_string(),
             rel_path: name,
             is_dir: false,
+            is_link: false,
+            loop_to: None,
         });
         return out;
     }
@@ -251,8 +275,9 @@ pub fn walk(abs: &str, shown: &str, cwd: &str, opts: &WalkOptions) -> Vec<WalkEn
     } else {
         format!("{shown}/")
     };
-    let rules = if opts.no_ignore { Vec::new() } else { parent_rules(abs) };
-    let walk = Walk { prefix, cwd: cwd.trim_end_matches('/'), opts };
+    let rules = if opts.no_ignore || opts.no_ignore_parent { Vec::new() } else { parent_rules(abs) };
+    let top = if prefix.is_empty() { "./".to_string() } else { prefix.trim_end_matches('/').to_string() };
+    let mut walk = Walk { prefix, cwd: cwd.trim_end_matches('/'), opts, above: vec![(destination(abs), top)] };
     walk.dir(abs.trim_end_matches('/'), "", 1, &rules, &mut out);
     out
 }
@@ -262,10 +287,12 @@ struct Walk<'a> {
     prefix: String,
     cwd: &'a str,
     opts: &'a WalkOptions,
+    /// The folders the walk is in: where each really is, and as it is shown.
+    above: Vec<(String, String)>,
 }
 
 impl Walk<'_> {
-    fn dir(&self, abs_dir: &str, rel_dir: &str, depth: usize, above: &[Scoped], out: &mut Vec<WalkEntry>) {
+    fn dir(&mut self, abs_dir: &str, rel_dir: &str, depth: usize, above: &[Scoped], out: &mut Vec<WalkEntry>) {
         let opts = self.opts;
         if opts.max_depth.is_some_and(|max| depth > max) {
             return;
@@ -290,10 +317,12 @@ impl Walk<'_> {
             }
         }
 
-        let takes = opts.globs.iter().any(|g| !g.negated) || opts.types.iter().any(|(not, _)| !not);
+        // What can take a hidden name in: a glob, a type, or a `!` rule
+        let takes = opts.globs.iter().any(|g| !g.negated)
+            || opts.types.iter().any(|(not, _)| !not)
+            || rules.iter().any(|(_, rule)| rule.negated);
         for name in names {
             let hidden = !opts.hidden && name.starts_with('.');
-            // Only a glob or a type can take a hidden name in
             if hidden && !takes {
                 continue;
             }
@@ -303,9 +332,17 @@ impl Walk<'_> {
             } else {
                 format!("{rel_dir}/{name}")
             };
-            let Ok(md) = fs::metadata(&child_abs) else {
+            let Ok(mut md) = fs::symlink_metadata(&child_abs) else {
                 continue;
             };
+            let linked = md.is_symlink();
+            let mut is_link = linked;
+            if linked && opts.follow {
+                if let Ok(target) = fs::metadata(&child_abs) {
+                    md = target;
+                    is_link = false;
+                }
+            }
             let is_dir = md.is_dir();
             let display = format!("{}{child_rel}", self.prefix);
             let target = display.strip_prefix("./").unwrap_or(&display);
@@ -316,22 +353,42 @@ impl Walk<'_> {
             match overridden(&opts.globs, target, is_dir) {
                 Some(true) => {}
                 Some(false) => continue,
-                None if is_ignored(&rules, &child_abs, is_dir) => continue,
-                None => match (!is_dir).then(|| typed(&opts.types, &name)).flatten() {
-                    Some(true) => {}
-                    Some(false) => continue,
-                    None if hidden => continue,
-                    None => {}
-                },
+                None => {
+                    let ruled = is_ignored(&rules, &child_abs, is_dir);
+                    if ruled == Some(true) {
+                        continue;
+                    }
+                    match (!is_dir).then(|| typed(&opts.types, &name)).flatten() {
+                        Some(true) => {}
+                        Some(false) => continue,
+                        None if hidden && ruled.is_none() => continue,
+                        None => {}
+                    }
+                }
             }
+            let mut real = String::new();
+            let mut loop_to = None;
+            if is_dir {
+                let parent = &self.above[self.above.len() - 1].0;
+                real = if linked { destination(&child_abs) } else { format!("{}/{name}", parent.trim_end_matches('/')) };
+                if linked {
+                    let holds = |dir: &str| dir == real || dir.starts_with(&format!("{}/", real.trim_end_matches('/')));
+                    loop_to = self.above.iter().find(|(dir, _)| holds(dir)).map(|(_, shown)| shown.clone());
+                }
+            }
+            let enter = is_dir && loop_to.is_none();
             out.push(WalkEntry {
                 abs_path: child_abs.clone(),
-                display_path: display,
+                display_path: display.clone(),
                 rel_path: child_rel.clone(),
                 is_dir,
+                is_link,
+                loop_to,
             });
-            if is_dir {
+            if enter {
+                self.above.push((real, display));
                 self.dir(&child_abs, &child_rel, depth + 1, &rules, out);
+                self.above.pop();
             }
         }
     }
