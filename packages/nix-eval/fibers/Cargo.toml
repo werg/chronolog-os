@@ -1,0 +1,15 @@
+[package]
+name = "stacker"
+version = "0.1.25"
+edition = "2021"
+license = "MIT"
+description = "The stacker API over a WebAssembly call stack of bounded depth: deep frames move to memory (Asyncify)"
+publish = false
+
+[lib]
+name = "stacker"
+path = "src/lib.rs"
+
+[features]
+# Reports every switch to the host, which measures the call depth there.
+calibrate = []

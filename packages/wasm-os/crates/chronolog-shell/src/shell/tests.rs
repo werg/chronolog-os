@@ -371,3 +371,89 @@ fn wc_prints_filenames_and_total_and_git_accepts_global_c_and_cap_c() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A directory of the test's own, removed when it ends.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("chronolog-shell-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn file(&self, name: &str, text: &str, mode: u32) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = self.0.join(name);
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        path.to_str().unwrap().to_string()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_both(script: &str, stdin: &str) -> (i32, String, String) {
+    let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+    let (mut out, mut err) = (vec![], vec![]);
+    let status = sh.run_script(script, stdin.as_bytes(), &mut out, &mut err);
+    (status, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn file_permission_tests_follow_the_mode() {
+    let dir = TempDir::new("mode");
+    let bits = |path: &str| {
+        run(&format!("for o in r w x; do if [ -$o '{path}' ]; then printf $o; else test ! -$o '{path}' && printf .; fi; done"), "", 0)
+    };
+    assert_eq!(bits(&dir.file("program", "", 0o755)), "rwx");
+    assert_eq!(bits(&dir.file("text", "", 0o644)), "rw.");
+    assert_eq!(bits(&dir.file("locked", "", 0o500)), "r.x");
+    assert_eq!(bits(dir.0.join("missing").to_str().unwrap()), "...");
+    std::os::unix::fs::symlink("text", dir.0.join("link")).unwrap();
+    assert_eq!(bits(dir.0.join("link").to_str().unwrap()), "rw.", "a link has the mode of its file");
+}
+
+#[test]
+fn sh_reads_its_options_before_the_script() {
+    let dir = TempDir::new("options");
+    let script = dir.file("s", "echo \"$# $1\"\nfalse\necho after", 0o644);
+    let ok = |command: &str, out: &str| assert_eq!(run(command, "echo from stdin", 0), out, "{command}");
+    ok(&format!("sh {script} a b"), "2 a\nafter\n");
+    ok(&format!("sh -- {script} -e"), "1 -e\nafter\n");
+    ok("sh -c 'echo $0 $1 $#' name a b", "name a 2\n");
+    ok("bash -lc 'echo $0'", "bash\n");
+    ok("sh", "from stdin\n");
+    ok("sh -s a b", "from stdin\n");
+    ok("echo 'echo $# $1' | sh -s a b", "2 a\n");
+    ok("sh -e +e -c 'false; echo after'", "after\n");
+
+    assert_eq!(run(&format!("sh -e {script} a"), "", 1), "1 a\n");
+    assert_eq!(run("sh -eu -c 'echo one; echo $UNSET; echo two'", "", 1), "one\n");
+    assert_eq!(run("bash --noprofile --norc -eo pipefail -c 'false | true; echo never'", "", 1), "");
+    assert_eq!(run("sh -ec 'if false; then :; fi; false || echo tested; (exit 3); echo never'", "", 3), "tested\n");
+    assert_eq!(run("sh -e -c 'set +e; false; echo after'; sh -c 'false; echo not inherited'", "", 0), "after\nnot inherited\n");
+
+    let (status, out, err) = run_both(&format!("sh -ex {script} 'a b'"), "");
+    assert_eq!((status, out.as_str(), err.as_str()), (1, "1 a b\n", "+ echo '1 a b'\n+ false\n"));
+}
+
+#[test]
+fn sh_refuses_what_it_cannot_run() {
+    let dir = TempDir::new("refused");
+    let script = dir.file("s", "echo ran", 0o644);
+    for (command, code, says) in [
+        ("sh -e /no/such/script", 127, "sh: /no/such/script: No such file or directory\n"),
+        (&format!("sh -eZ {script}"), 2, "sh: -Z: invalid option\n"),
+        (&format!("sh --frobnicate {script}"), 2, "sh: --frobnicate: invalid option\n"),
+        (&format!("sh -o frobnicate {script}"), 2, "sh: -o frobnicate: invalid option name\n"),
+        ("sh -e -c", 2, "sh: -c: option requires an argument\n"),
+        ("sh /", 126, "sh: /: Is a directory\n"),
+    ] {
+        assert_eq!(run_both(command, "echo from stdin"), (code, String::new(), says.into()), "{command}");
+    }
+}

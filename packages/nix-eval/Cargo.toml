@@ -1,0 +1,43 @@
+[package]
+name = "chronolog-nix"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "LGPL-2.1-or-later"
+description = "The nix command of Chronolog OS: brix, a Nix evaluator, over sources and a drive that WASI serves"
+publish = false
+
+[workspace]
+members = ["fibers"]
+exclude = ["brix"]
+
+[[bin]]
+name = "nix"
+path = "src/main.rs"
+
+[dependencies]
+brix-eval = { path = "brix/crates/brix-eval" }
+brix-store = { path = "brix/crates/brix-store", default-features = false }
+brix-flake = { path = "brix/crates/brix-flake", default-features = false }
+brix-syntax = { path = "brix/crates/brix-syntax" }
+bstr = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"] }
+stacker = "0.1"
+
+# brix asks `stacker` for more stack wherever Nix code can recurse. In the sandbox the scarce stack is
+# the WebAssembly call stack, whose depth the runtime bounds the same way on every device; `fibers`
+# answers those calls by moving the frames to memory (see fibers/src/lib.rs).
+[patch.crates-io]
+stacker = { path = "fibers" }
+
+[features]
+calibrate = ["stacker/calibrate"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = false
+debug = false

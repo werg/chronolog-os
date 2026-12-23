@@ -58,6 +58,11 @@ npx chronolog env remove figlet
 npx chronolog env apply --session ./host.mjs     # after editing the manifest by hand: locks it, then installs
 ```
 
+Removing a package also removes what it alone brought in, and says so. What
+somebody added by name, or another package still needs, stays. `requiredBy` in
+the manifest records this; `env add` writes it. `search` and `list` mark a
+package that this version cannot start with `unavailable`.
+
 `./host.mjs` says which log to change; see [apply to a log](#review-and-apply-to-a-log).
 
 | Write | To get |
@@ -89,6 +94,8 @@ pkg remove figlet
 
 Installing changes the OS for everyone, so `pkg add` and `pkg remove` file a
 `sudo` request that names the exact packages. The people present vote on it.
+`pkg remove` also names what came only with the package. `pkg search` marks
+what `needs a newer page version`, and `pkg add` refuses it before anyone votes.
 Python and npm packages for one project install with `pip` and `npm`.
 
 ## Choose a test image
@@ -379,7 +386,7 @@ fuel to start. For just the standard library use `"python3": "image:python3"`
 alone under `packages`.
 
 The optional `--precompile` needs CPython 3.13 on the build host. An OS
-gives a run up to 40 billion fuel and 1 GiB of memory by default. Each
+gives a run up to 100 billion fuel and 1 GiB of memory by default. Each
 program runs within its package's own limits (`tool.limits`): the image's
 CPython 32 billion fuel and 512 MiB, the C compiler 20 billion and
 256 MiB, and the shell and the other image commands 64 MiB. An operator can

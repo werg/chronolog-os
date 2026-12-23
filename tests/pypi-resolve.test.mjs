@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Which PyPI releases `chronolog env add pypi:<name>` picks, against a small index.
+// Which PyPI releases `chronolog env add pypi:<name>` picks, against a small index, and what
+// `env remove` takes along again.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { addPackages, removePackages } from '../packages/wasm-os/src/env-edit.mjs'
 import { markerHolds, meetsSpecifiers, parseRequirement, resolvePypi } from '../packages/wasm-os/src/pypi-resolve.mjs'
 
 /** @param {Record<string, Record<string, { needs?: string[], native?: boolean, yanked?: boolean }>>} index */
@@ -24,7 +26,33 @@ test('the newest pure wheels that agree are chosen, with everything they need', 
   })
   const chosen = await resolvePypi([{ name: 'App' }], { fetchFn, present: new Set(['held']) })
   assert.deepEqual(chosen, [
-    { name: 'app', version: '2.0', for: null }, { name: 'lib-a', version: '1.9', for: 'app' }, { name: 'lib-b', version: '1.0', for: 'app' }])
+    { name: 'app', version: '2.0', requiredBy: ['*'] }, { name: 'lib-a', version: '1.9', requiredBy: ['app', 'lib-b'] },
+    { name: 'lib-b', version: '1.0', requiredBy: ['app'] }, { name: 'held', version: null, requiredBy: ['app'] }])
+})
+
+test('removing a package takes along what came only with it', async () => {
+  const fetchFn = pypi({
+    rich: { '15.0.0': { needs: ['markdown-it-py>=2.2'] } }, 'markdown-it-py': { '4.4.0': { needs: ['mdurl~=0.1'] } }, mdurl: { '0.1.2': {} },
+    other: { '1.0': { needs: ['mdurl'] } },
+  })
+  const add = async (/** @type {Parameters<typeof addPackages>[0]} */ before, /** @type {string[]} */ ...specs) => (await addPackages(before, specs, { fetchFn })).manifest
+  const names = (/** @type {Awaited<ReturnType<typeof add>>} */ manifest) => Object.keys(manifest.packages ?? {})
+  const rich = await add(null, 'pypi:rich')
+  assert.deepEqual(names(rich), ['markdown-it-py', 'mdurl', 'rich'])
+  const gone = removePackages(rich, ['rich'])
+  assert.deepEqual([names(gone.manifest), gone.manifest.requiredBy], [[], undefined])
+  assert.equal(gone.note, 'markdown-it-py and mdurl went with rich: nothing else needs them')
+
+  // Asked for as well, before or after, it stays; so does what another package needs
+  for (const both of [await add(rich, 'pypi:mdurl'), await add(await add(null, 'pypi:mdurl'), 'pypi:rich'), await add(null, 'pypi:rich', 'pypi:mdurl')]) {
+    assert.deepEqual(names(removePackages(both, ['rich']).manifest), ['mdurl'])
+  }
+  assert.deepEqual(names(removePackages(await add(rich, 'pypi:other'), ['rich']).manifest), ['mdurl', 'other'])
+  assert.throws(() => removePackages(rich, ['mdurl']), /ENV_PACKAGE_NEEDED:mdurl stays: markdown-it-py needs it/u)
+
+  // A manifest without records asked for all it lists
+  const { requiredBy: _, ...older } = rich
+  assert.deepEqual(names(removePackages(older, ['rich']).manifest), ['markdown-it-py', 'mdurl'])
 })
 
 test('what cannot be satisfied says why', async () => {

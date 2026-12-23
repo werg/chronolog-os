@@ -17,3 +17,6 @@ diffy = { version = "0.5.2", features = ["std"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 ruzstd = "0.9.1"
 tar = { version = "0.4.46", default-features = false }
+
+[build-dependencies]
+wat = { version = "=1.264.0", default-features = false }
