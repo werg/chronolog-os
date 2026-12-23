@@ -36,6 +36,12 @@ export function runtimeProvides(name) {
   return found
 }
 
+/** What a list of packages says of one this runtime cannot start. */
+const NEEDS_NEWER = 'needs a newer page version'
+
+/** Why a package with these `imports` cannot run here, or null. @param {readonly string[] | undefined} imports as its catalogue entry records them */
+export const unavailableHere = imports => imports?.some(name => !runtimeProvides(name)) ? NEEDS_NEWER : null
+
 /**
  * Refuse packages whose programs need what this runtime lacks: they would fail when started.
  * @param {Readonly<Record<string, { imports?: readonly string[] }>>} packages by name, with the `imports` their catalogue entry records

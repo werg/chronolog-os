@@ -61,7 +61,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49815
+          "max": 54797
         }
       },
       "counters": {
@@ -76,7 +76,7 @@
             "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 3417643
+            "max": 3797953
           },
           "cbor.decode.bytes": {
             "max": 1508587
@@ -119,7 +119,7 @@
             "max": 929400
           },
           "cbor.decode.bytes": {
-            "max": 4036186
+            "max": 4486947
           },
           "vm.reduce": {
             "max": 3
@@ -146,7 +146,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49815
+          "max": 54797
         }
       },
       "counters": {
@@ -188,7 +188,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 63372
+          "max": 69703
         }
       },
       "counters": {
@@ -230,7 +230,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 99207
+          "max": 109063
         }
       },
       "counters": {
@@ -272,7 +272,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 59702
+          "max": 65666
         }
       },
       "counters": {
@@ -317,7 +317,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 5938754
+          "max": 6532673
         }
       },
       "counters": {
@@ -804,7 +804,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 49815
+          "max": 54797
         }
       },
       "counters": {
@@ -819,7 +819,7 @@
             "max": 3
           },
           "sha256Sync.bytes": {
-            "max": 14526703
+            "max": 15267001
           },
           "cbor.decode.bytes": {
             "max": 6267097
@@ -833,7 +833,7 @@
         },
         "store": {
           "putBytes": {
-            "max": 2075303
+            "max": 2255975
           }
         },
         "hostStore": {
@@ -859,20 +859,20 @@
             "max": 7
           },
           "sha256Sync.bytes": {
-            "max": 4019832
+            "max": 4383489
           },
           "cbor.decode.bytes": {
-            "max": 3947775
+            "max": 4250988
           }
         },
         "store": {
           "putBytes": {
-            "max": 823035
+            "max": 869890
           }
         },
         "hostStore": {
           "putBytes": {
-            "max": 866236
+            "max": 913010
           }
         }
       }

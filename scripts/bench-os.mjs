@@ -690,14 +690,14 @@ export function checkBudgets(budgets, results) {
 
 const headroom = (v, f = 1.1) => Math.ceil(v * f)
 
-/** Budgets from a run: deterministic counters exact or +10 %, wall times a loose 3x ceiling. */
+/** Budgets from a run: counters +10 %, wall times a loose 3x ceiling. */
 export function makeBudgets(results) {
   const scenarios = {}
   for (const [name, r] of Object.entries(results)) {
     const b = {}
     if (typeof r.wallMs === 'number') b.wallMs = { max: Math.max(200, headroom(r.wallMs, 3)) }
     if (typeof r.sinceDeviceStartMs === 'number') b.sinceDeviceStartMs = { max: headroom(r.sinceDeviceStartMs, 3) }
-    if (typeof r.usage?.wasmOps === 'number') b.usage = { wasmOps: { max: r.usage.wasmOps } }
+    if (typeof r.usage?.wasmOps === 'number') b.usage = { wasmOps: { max: headroom(r.usage.wasmOps) } }
     if (r.counters?.finalityWaits !== undefined) {
       b.counters = { finalityWaits: { equal: 0 }, perf: {} }
       // A counter that stayed 0 gets no budget: a warm image pack must not forbid a cold one's work

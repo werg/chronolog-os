@@ -22,16 +22,16 @@ const run = () => ({
 test('budgets made from a run pass on it and fail on the nearest regression', () => {
   const budgets = { scenarios: makeBudgets(run()) }
   assert.deepEqual(checkBudgets(budgets, run()), [])
-  assert.deepEqual(budgets.scenarios['shell-echo'].usage, { wasmOps: { max: 49707 } })
+  assert.deepEqual(budgets.scenarios['shell-echo'].usage, { wasmOps: { max: 54678 } })
 
   const more = run()
-  more['shell-echo'].usage.wasmOps = 49708
+  more['shell-echo'].usage.wasmOps = 54679
   more['shell-echo'].counters.finalityWaits = 1
   more['shell-echo'].counters.perf['mldsa65.sign'] = 2
   more['shell-echo'].counters.perf['vm.reduce'] = 4
   // A second signature stays within the 10 % headroom of 1, rounded up; two more reductions do not
   assert.deepEqual(checkBudgets(budgets, more), [
-    'shell-echo.usage.wasmOps: 49708 > max 49707',
+    'shell-echo.usage.wasmOps: 54679 > max 54678',
     'shell-echo.counters.finalityWaits: 1 != 0',
     'shell-echo.counters.perf.vm.reduce: 4 > max 3',
   ])
@@ -59,7 +59,7 @@ test('budgets made from a run pass on it and fail on the nearest regression', ()
   Reflect.deleteProperty(partial, 'riscv-loop-machine-exit-jit')
   Reflect.deleteProperty(partial, 'riscv-loop-machine-jit')
   Reflect.deleteProperty(partial['shell-echo'], 'usage')
-  assert.deepEqual(checkBudgets(budgets, partial), ['shell-echo.usage.wasmOps: missing (budget {"max":49707})'])
+  assert.deepEqual(checkBudgets(budgets, partial), ['shell-echo.usage.wasmOps: missing (budget {"max":54678})'])
 
   // A result with no budget is no evidence: it fails rather than passing unchecked
   const extra = run()

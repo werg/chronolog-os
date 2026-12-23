@@ -83,6 +83,8 @@ test('a remote dependency runs through QuickJS from a transferred lock without a
   assert.ok(lock.packages.base.integrity)
   assert.equal(lock.packages['demo-math'].source, 'npm:@demo/math@1.2.3')
   assert.deepEqual(lock.packages.answer.dependencies, { '@demo/math': '^1' })
+  assert.deepEqual(Object.fromEntries(Object.entries(lock.packages).map(([name, p]) => [name, p.requiredBy])),
+    { js: undefined, answer: undefined, 'demo-math': ['answer'], base: ['demo-math'] })
   assert.match(lock.packages.base.integrity, /^sha512-/u)
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()

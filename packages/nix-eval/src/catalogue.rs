@@ -31,8 +31,8 @@ pub struct Converted {
     /// What `nix run` starts: `meta.mainProgram`, else the package's name.
     program: String,
     commands: Vec<Command>,
-    /// Commands that need exceptions, which this OS was made without.
-    refused: bool,
+    /// Why its commands cannot start here, if so.
+    refused: Option<String>,
 }
 
 impl Converted {
@@ -50,10 +50,10 @@ impl Converted {
     /// One line on how to run it here.
     pub fn advice(&self) -> String {
         let (name, commands) = (format!("{} {}", self.attr, self.version), self.command_names());
-        if self.installed() {
+        if let Some(why) = &self.refused {
+            format!("{name} is converted to WebAssembly, but {why}")
+        } else if self.installed() {
             format!("{name} is here already, converted to WebAssembly: run {commands}")
-        } else if self.refused {
-            format!("{name} is converted for this OS, but {commands} needs an OS made with WebAssembly exceptions")
         } else {
             format!("{name} is converted to WebAssembly: `pkg add {}` installs {commands}", self.attr)
         }
@@ -70,13 +70,17 @@ pub fn read() -> Option<Vec<Converted>> {
     packages
         .map(|p| {
             let commands = p["commands"].as_array()?;
+            let exceptions = || {
+                let other = commands.iter().any(|c| c["exceptions"].is_string() && c["exceptions"].as_str() != profile);
+                other.then(|| "it needs an OS made with WebAssembly exceptions".to_owned())
+            };
             Some(Converted {
                 attr: field(p, "attr")?,
                 version: field(p, "version")?,
                 nixpkgs_rev: field(p, "nixpkgsRev")?,
                 drv_path: field(p, "drvPath")?,
                 program: field(p, "program")?,
-                refused: commands.iter().any(|c| c["exceptions"].is_string() && c["exceptions"].as_str() != profile),
+                refused: field(p, "unavailable").map(|why| format!("it {why}")).or_else(exceptions),
                 commands: commands
                     .iter()
                     .map(|c| Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true }))

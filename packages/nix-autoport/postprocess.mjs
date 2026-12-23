@@ -162,6 +162,8 @@ export function sortExecutables(binDir, target) {
   /** @type {{ name: string, reason: string, interpreter?: string, detail?: string }[]} */
   const dropped = []
   for (const name of entries) {
+    // What a Chronolog package can call a command; coreutils' `[` is not one, and shells have their own.
+    if (!/^[A-Za-z0-9._+-]{1,64}$/u.test(name)) { dropped.push({ name, reason: 'not a command name' }); continue }
     const path = join(binDir, name)
     const real = realpathSync(path)
     if (!statSync(real).isFile()) { dropped.push({ name, reason: 'not a regular file' }); continue }
@@ -223,6 +225,8 @@ export async function main(argv) {
 
   const { candidates, dropped } = sortExecutables(join(bin, 'bin'), target)
   const primary = candidates.length ? primaryName(candidates.map(c => c.name), { pname, attr }) : null
+  // The names that share a program (coreutils) are aliases of the primary one when it is among them.
+  candidates.sort((a, b) => Number(b.name === primary) - Number(a.name === primary))
   const prefix = target === 'wasi' ? `/pkg/${primary}/lib` : `/mnt/pkg/${primary}/lib`
 
   /** @type {Record<string, any>[]} entries of autoport.json: a converted binary or an alias of one */

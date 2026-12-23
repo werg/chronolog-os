@@ -3,8 +3,14 @@
 // everything it requires (`chronolog env add pypi:rich`). The answer is exact versions, which the
 // manifest then names; packages with compiled extensions are pip's to install, inside the OS.
 import { download } from './imports.mjs'
+import { ASKED } from './package-needs.mjs'
 
-/** @typedef {{ name: string, version: string, for: string | null }} PypiChoice `for`: the package that needs it, or null when asked for itself */
+/**
+ * @typedef {object} PypiChoice
+ * @property {string} name
+ * @property {string | null} version null for one the environment has already
+ * @property {string[]} requiredBy the packages that need it, and ASKED when asked for itself (package-needs.mjs)
+ */
 /** @typedef {{ filename: string, packagetype?: string, yanked?: boolean, requires_python?: string | null }} PypiFile */
 
 const MAX_PACKAGES = 512
@@ -109,7 +115,7 @@ const pure = (/** @type {PypiFile} */ file) => !file.yanked && /-(?:py2\.)?py3-n
  * The releases that provide `wanted`, each the newest whose requirements all agree.
  * @param {readonly { name: string, specifiers?: string }[]} wanted
  * @param {{ fetchFn: typeof fetch, present?: ReadonlySet<string> }} options `present`: names the environment has already, taken as they are
- * @returns {Promise<PypiChoice[]>} in the order found
+ * @returns {Promise<PypiChoice[]>} what was asked for, then what that needs
  */
 export async function resolvePypi(wanted, { fetchFn, present = new Set() }) {
   const read = async (/** @type {string} */ path) => JSON.parse((await download('https://pypi.org/pypi/' + path + '/json', fetchFn, 32 * 1024 * 1024)).toString('utf8'))
@@ -119,6 +125,8 @@ export async function resolvePypi(wanted, { fetchFn, present = new Set() }) {
   const releases = new Map()
   /** @type {Map<string, string>} */
   const chosen = new Map()
+  /** What each chosen release needs. @type {Map<string, string[]>} */
+  const needs = new Map()
   /** @type {string[]} */
   const queue = []
   const ask = (/** @type {string} */ name, /** @type {string} */ specifiers, /** @type {string | null} */ by) => {
@@ -151,10 +159,21 @@ export async function resolvePypi(wanted, { fetchFn, present = new Set() }) {
     const [version] = best
     if (chosen.get(name) === version) continue
     chosen.set(name, version)
+    /** @type {string[]} */
+    const own = []
     for (const line of (await read(`${name}/${version}`)).info?.requires_dist ?? []) {
       const need = parseRequirement(line)
-      if (need) ask(need.name, need.specifiers, name)
+      if (!need) continue
+      own.push(need.name)
+      ask(need.name, need.specifiers, name)
     }
+    needs.set(name, own)
   }
-  return [...chosen].map(([name, version]) => ({ name, version, for: asked.get(name)?.find(a => a.by === null) ? null : asked.get(name)?.[0].by ?? null }))
+  // Follow the releases finally chosen: one that was replaced may have needed what these do not
+  /** @type {Map<string, Set<string>>} */
+  const requiredBy = new Map(wanted.map(({ name }) => [normalizePypiName(name), new Set([ASKED])]))
+  for (const [name] of requiredBy) { // (grows as it goes)
+    for (const need of needs.get(name) ?? []) requiredBy.set(need, (requiredBy.get(need) ?? new Set()).add(name))
+  }
+  return [...requiredBy].map(([name, by]) => ({ name, version: chosen.get(name) ?? null, requiredBy: [...by].sort() }))
 }

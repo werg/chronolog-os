@@ -3,7 +3,10 @@
 import { decodePackageNode, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.mjs'
 import { bindOsTopic, osTopic } from './os-browser.mjs'
+import { joinRequiredBy, planRemoval, removalRefusal } from './package-needs.mjs'
 import { assertRuntimeProvides } from './wasi-ext.mjs'
+
+export { joinRequiredBy, planRemoval, removalNote, removalRefusal } from './package-needs.mjs'
 
 /** @import { Cas, CasRef, CasSource, OsApp, OsPackage, ProcRecord, VfsEntry } from './shapes.mjs' */
 /** @import { EnvLock, LockedPackage } from './env.mjs' */
@@ -25,17 +28,20 @@ import { assertRuntimeProvides } from './wasi-ext.mjs'
  * @typedef {object} EnvDiff
  * @property {string} osName
  * @property {boolean} changed
- * @property {Record<string, Pick<LockedPackage, 'ref' | 'description' | 'schema'>>} packages to install
+ * @property {Record<string, Pick<LockedPackage, 'ref' | 'description' | 'schema' | 'requiredBy'>>} packages to install, or already there with another description or record of why
  * @property {string[]} remove
  * @property {readonly EnvUpdate[]} updates
  * @property {import('./operation.mjs').Operation | null} task null when nothing changes
  */
-/** @typedef {{ packages?: Record<string, OsPackage>, policy?: EnvLock['policy'], drive: string, migration?: string | null, envRevision?: number }} OsEnvironment the OS topic's `environment` answer */
+/** @typedef {{ packages?: Record<string, OsPackage>, policy?: EnvLock['policy'], drive: string, migration?: string | null, envRevision?: number, keepsRequiredBy?: boolean }} OsEnvironment
+ *   the OS topic's `environment` answer. `keepsRequiredBy`: it records why packages are there (one bound before that does not) */
 /**
  * @typedef {object} DiffEnvOptions
  * @property {EnvLock} lock
  * @property {string} [osName]
  * @property {boolean} [prune] also remove packages the lock does not name
+ * @property {readonly string[]} [remove] packages to remove without `prune`, and with them what came only for them (ENV_PACKAGE_NEEDED
+ *   when one that stays needs them); those the OS does not have are passed over
  * @property {string} [operationId]
  */
 /** @typedef {{ phase: 'topics', topics: string[] } | { phase: 'diff', osName: string } | { phase: 'transfer', count: number } |
@@ -122,7 +128,7 @@ async function migrationId(sql) {
 // Read only environment metadata, never retained command output. An old topic cannot
 // implement these semantics, so fail explicitly instead of silently doing N installs.
 /** @param {Pick<OsApp, 'query' | 'applicationId'>} app @param {DiffEnvOptions} options @returns {Promise<EnvDiff>} */
-export async function diffEnv(app, { lock, osName = 'dev', prune = false, operationId = 'env.' + crypto.randomUUID() } = /** @type {DiffEnvOptions} */ ({})) {
+export async function diffEnv(app, { lock, osName = 'dev', prune = false, remove: unwanted = [], operationId = 'env.' + crypto.randomUUID() } = /** @type {DiffEnvOptions} */ ({})) {
   validateLock(lock)
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(osName)) throw new Error('OS_NAME_INVALID')
   const topic = 'os/' + osName
@@ -133,15 +139,21 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false, operat
   const packages = {}
   /** @type {Record<string, CasRef | null>} */
   const expected = {}
-  const remove = prune ? keys(existing).filter(k => !Object.hasOwn(lock.packages, k)) : []
+  const removal = planRemoval(existing, unwanted.filter(name => Object.hasOwn(existing, name) && !Object.hasOwn(lock.packages, name)))
+  const refusal = prune ? null : removalRefusal(removal)
+  if (refusal) throw new Error(`ENV_PACKAGE_NEEDED:${refusal}`)
+  const remove = (prune ? keys(existing) : removal.remove).filter(k => !Object.hasOwn(lock.packages, k))
   for (const name of remove) expected[name] = existing[name].ref
   for (const name of keys(lock.packages)) {
     const { ref, description, schema } = lock.packages[name]
     const prev = existing[name]
-    if (prev?.ref === ref && (prev.description ?? null) === (description ?? null) &&
+    // Without `prune` the lock adds to what the OS has, also why
+    const requiredBy = current.keepsRequiredBy !== true ? undefined
+      : prev && !prune ? joinRequiredBy(prev.requiredBy, lock.packages[name].requiredBy) : lock.packages[name].requiredBy
+    if (prev?.ref === ref && normalize(prev.requiredBy ?? null) === normalize(requiredBy ?? null) && (prev.description ?? null) === (description ?? null) &&
       normalize(prev.schema ?? null) === normalize(schema ?? null)) continue
     expected[name] = prev?.ref ?? null
-    packages[name] = { ref, ...(description != null ? { description } : {}), ...(schema != null ? { schema } : {}) }
+    packages[name] = { ref, ...(description != null ? { description } : {}), ...(schema != null ? { schema } : {}), ...(requiredBy ? { requiredBy } : {}) }
   }
   /** @type {Record<string, unknown> & { seeds?: Record<string, string> }} */
   const input = { packages, remove, expected, expectedRevision: current.envRevision }
