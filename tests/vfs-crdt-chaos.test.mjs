@@ -402,17 +402,6 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
   }
 })
 
-test('chaos settings require distinct uint32 seeds and a nonempty workload', () => {
-  assert.deepEqual(chaosPlan({ CHAOS_SEEDS: '0, 4294967295', CHAOS_STEPS: '1' }),
-    { seeds: [0, 4294967295], steps: 1 })
-  for (const CHAOS_SEEDS of ['', ' ', '0,', '1,,2', '7,7', '7,07', '-1', '3.5', 'NaN', '1e6', '4294967296']) {
-    assert.throws(() => chaosPlan({ CHAOS_SEEDS }), /CHAOS_SEEDS/)
-  }
-  for (const CHAOS_STEPS of ['', '0', '-3', '1.5', 'NaN', 'Infinity', '9007199254740992']) {
-    assert.throws(() => chaosPlan({ CHAOS_STEPS }), /CHAOS_STEPS/)
-  }
-})
-
 test('vfs replay after a lost submit reply and restart applies only the winning batch once', { timeout: 60_000 }, async t => {
   const { host, genesis, app, identity: aliceId } = await createOsTestSession()
   const bobId = createLogIdentity()

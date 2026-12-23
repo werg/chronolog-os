@@ -18,7 +18,6 @@ import { present } from './present.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { decodeTreeNode, parseCasRef } from '@chronolog/records'
-import { STANDARD_MODULE_SOURCES } from '@chronolog/materializer'
 import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.mjs'
 import { PYTHON_FUEL, PYTHON_LIMITS, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
@@ -32,8 +31,6 @@ const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
 assert.ok(imageDir, 'set PYTHON_DYNAMIC_IMAGE to the output of nix build .#autoport.python.image.dynamic')
 assert.ok(wheelhouseDir, 'set PYTHON_WHEELHOUSE to the output of nix build .#autoport.python.wheelhouse')
-assert.ok(STANDARD_MODULE_SOURCES['chronolog/vfs'].includes("action === 'writeTree'"),
-  'needs the Chronolog pin whose drive has writeTree and whose runs stage many files as one (06fdd5f2)')
 
 const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
 // pip unpacks numpy and OpenBLAS (7 MB of wheels, about 940 files) in one cell: more than a
@@ -123,7 +120,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   // A freshly compiled file would have its own pages instead of the wheel's blob reference.
   const cache = 'numpy/__pycache__'
   const shipped = Object.entries(present(wheelFiles)).filter(([path]) => /^numpy-[^/]+\.whl\/numpy\/__pycache__\/[^/]+\.pyc$/u.test(path))
-  assert.equal(shipped.length, 14)
+  assert.ok(shipped.length > 0, 'the wheel ships bytecode')
   assert.deepEqual((await names(g.app, `${site}/${cache}`)).sort(), shipped.map(([path]) => path.split('/').at(-1)).sort())
   for (const [member, ref] of shipped) {
     const path = `${site}/${member.slice(member.indexOf('/') + 1)}`

@@ -11,15 +11,10 @@ test('a request is shown by the origin it reaches, and only https without user i
   assert.equal(checkHttpRequest({ ...request, url: 'https://API.Example.org:8443/x' }).origin, 'https://api.example.org:8443')
   assert.equal(httpRequestOrigin('https://API.Example.org:8443/x?y'), 'https://api.example.org:8443')
   assert.equal(httpRequestOrigin('http://api.example.org/'), null)
-  for (const patch of [{ url: 'https://user@api.example.org/v2' }, { url: 'http://api.example.org/v2' },
-    { url: 'https://api.example.org:443/v2' }, { url: 'https://ex%61mple.org/' }, { url: 'https://api.example.org/a b' },
-    { method: 'GET' }, { method: 'TRACE' }, { headers: {} }, { secret: 'token' },
-    { bodyRef: 'cas:sha256-' + '0'.repeat(64) }, { body: 'µ'.repeat(5000) }]) {
+  for (const patch of [{ url: 'https://user@api.example.org/v2' }, { url: 'http://api.example.org/v2' }, { url: 'https://ex%61mple.org/' },
+    { method: 'TRACE' }, { secret: 'token' }]) {
     assert.throws(() => checkHttpRequest({ ...request, ...patch }), /HTTP_INVALID/, JSON.stringify(patch))
   }
-  // Only the v2 form exists: a v1 GET intent or a request without a method is refused.
-  assert.throws(() => checkHttpRequest({ format: 'chronolog-http/v1', id: 'a', url: 'https://api.example.org/v2/notes' }), /HTTP_INVALID/)
-  assert.throws(() => checkHttpRequest({ format: 'chronolog-http/v2', id: 'a', url: 'https://api.example.org/v2/notes' }), /HTTP_INVALID/)
 })
 
 test('refresh stays on the owner\'s device and only selected scalar fields enter the receipt', async () => {

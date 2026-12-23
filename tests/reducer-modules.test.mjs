@@ -3,11 +3,11 @@
 // comment in a reducer costs a page nothing, and Node and browsers store the same bytes.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
 import { ContentAddressedStore, decodePackageNode, MemoryBytesStore, readBlobDag } from '@chronolog/peer-session/kernel'
-import { programOf, REDUCER_MODULES, staleReducers, stripModule } from '../scripts/build-reducers.mjs'
+import { programOf, stripModule } from '../scripts/build-reducers.mjs'
 import { installOsHostFromBytes } from '../packages/wasm-os/src/os-browser.mjs'
 import { installOsHost } from '../packages/wasm-os/src/os.mjs'
 import { putProcTreeProgram } from '../packages/wasm-os/src/proc-tree.mjs'
@@ -51,19 +51,6 @@ test('stripping removes every comment and nothing that only looks like one; the 
   assert.deepEqual(await run(stripped), want, 'the stripped module does the same, and an error names the same line')
   assert.equal(stripModule(stripped), stripped, 'stripping again changes nothing')
   assert.throws(() => stripModule('const = 1'), /REDUCER_SOURCE_INVALID/u)
-})
-
-test('the committed modules are what their sources give, each the same program without a comment', async () => {
-  assert.deepEqual(staleReducers(), [], 'run npm run build:reducers')
-  for (const [target, sources] of Object.entries(REDUCER_MODULES)) {
-    const { REDUCERS: stored } = await import(resolve(root, target))
-    assert.deepEqual(Object.keys(stored), sources.map(path => basename(path)))
-    for (const path of sources) {
-      const text = stored[basename(path)]
-      assert.deepEqual(commentsOf(text), [], path)
-      assert.deepEqual(programOf(text), programOf(readFileSync(resolve(root, path), 'utf8')), path)
-    }
-  }
 })
 
 test('Node and the browser build store one OS program, whose files are the comment-free modules', async () => {

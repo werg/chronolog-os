@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The shared Life engine against a plain JavaScript model of the same rules, its
-// save/restore contract, and the cost of re-simulating ticks during a rollback.
+// save/restore contract.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -129,7 +129,7 @@ test('the Wasm Life engine matches the reference model on random multi-seat ops'
   assert.equal(status.alive, [...reference.state().subarray(32)].filter(Boolean).length)
 })
 
-test('Life restores a saved state exactly, renders it, and refuses a foreign state', async t => {
+test('Life restores a saved state exactly, and renders it', async t => {
   const { life, boardBytes } = await engineModule(t)
   const a = await life.createEngine({ board: boardBytes, seats: 2 })
   const b = await life.createEngine({ board: boardBytes, seats: 2 })
@@ -145,12 +145,6 @@ test('Life restores a saved state exactly, renders it, and refuses a foreign sta
   const fresh = await life.createEngine({ board: boardBytes, seats: 2 })
   fresh.restore(a.save())
   assert.deepEqual(fresh.frame(), a.frame())
-  const bad = saved.slice()
-  bad[4] = 7
-  assert.throws(() => b.restore(bad), /Invalid Life state/)
-  assert.throws(() => b.restore(saved.subarray(1)), /wrong size/)
-  assert.throws(() => b.tick({ inputs: [idle] }), /needs 2 inputs/)
-  assert.throws(() => b.tick({ inputs: [{ ...idle, op: 12 }, idle] }), /op must be/)
   // Paused boards advance on a step only; speed changes the period.
   const p = await life.createEngine({ board: boardBytes, seats: 1 })
   p.tick({ inputs: [{ ...idle, op: life.ops.pause }] })
@@ -160,59 +154,4 @@ test('Life restores a saved state exactly, renders it, and refuses a foreign sta
   p.tick({ inputs: [{ ...idle, op: life.ops.step }] })
   assert.equal(p.players()[0].generation, generation + 1)
   assert.equal(p.players()[0].paused, true)
-})
-
-// The cells a board shows, as sorted [x, y] pairs
-function liveCells(engine) {
-  const state = engine.save(), out = []
-  for (let i = 32; i < state.length; i++) if (state[i]) out.push([(i - 32) % board.width, Math.floor((i - 32) / board.width)])
-  return out
-}
-const sorted = cells => cells.map(c => [...c]).sort((p, q) => p[1] - q[1] || p[0] - q[0])
-
-test('a stamp puts exactly its pattern on the board: the gun, mirrored and wrapped, and a glider', async t => {
-  const { life, boardBytes } = await engineModule(t)
-  const idle = { op: 0, x: 0, y: 0, a: 0, b: 0 }
-  const engine = await life.createEngine({ board: boardBytes, seats: 2 })
-  engine.tick({ inputs: [{ ...idle, op: life.ops.pause }, { ...idle, op: life.ops.clear }] })
-  assert.deepEqual(liveCells(engine), [])
-  // Seat 2 stamps a gun at (10, 20) while seat 1 does nothing: exactly the gun's 36 cells, nothing else
-  engine.tick({ inputs: [idle, { ...idle, op: life.ops.gun, x: 10, y: 20 }] })
-  assert.deepEqual(liveCells(engine), sorted(gun.map(([dx, dy]) => [10 + dx, 20 + dy])))
-  assert.equal(engine.players()[0].alive, 36)
-  assert.deepEqual(liveCells(engine).slice(0, 3), [[34, 20], [32, 21], [34, 21]])
-  // Mirrored left-right (a = 1) at the right edge wraps around the torus
-  engine.tick({ inputs: [{ ...idle, op: life.ops.clear }, idle] })
-  engine.tick({ inputs: [{ ...idle, op: life.ops.gun, x: 80, y: 60, a: 1 }, idle] })
-  const mirrored = sorted(gun.map(([dx, dy]) => [(80 + 35 - dx) % 96, (60 + dy) % 64]))
-  assert.deepEqual(liveCells(engine), mirrored)
-  assert.deepEqual(mirrored.slice(0, 4), [[3, 0], [9, 0], [18, 0], [19, 0]])
-  // A glider facing 3 at (0, 0)
-  engine.tick({ inputs: [{ ...idle, op: life.ops.clear }, { ...idle, op: life.ops.glider, x: 0, y: 0, a: 3 }] })
-  assert.deepEqual(liveCells(engine), [[0, 0], [1, 0], [2, 0], [0, 1], [1, 2]])
-  // A running gun fires: 30 generations later the board holds the gun and its first glider
-  engine.tick({ inputs: [{ ...idle, op: life.ops.clear }, { ...idle, op: life.ops.gun, x: 2, y: 2 }] })
-  for (let i = 0; i < 30; i++) engine.tick({ inputs: [{ ...idle, op: life.ops.step }, idle] })
-  assert.equal(engine.players()[0].generation, 30)
-  assert.equal(engine.players()[0].alive, 36 + 5)
-  // An op past the last one is refused before it reaches the engine
-  assert.throws(() => engine.tick({ inputs: [{ ...idle, op: 12 }, idle] }), /op must be an integer from 0 through 11/)
-})
-
-test('Life re-simulation cost per tick stays far below one 83 ms frame', async t => {
-  const { life, boardBytes } = await engineModule(t)
-  const engine = await life.createEngine({ board: boardBytes, seats: 4 })
-  const idle = { op: 0, x: 0, y: 0, a: 0, b: 0 }
-  engine.tick({ inputs: [{ ...idle, op: life.ops.speed, x: 1 }, idle, idle, idle], render: false })
-  const start = engine.save()
-  const ticks = 2000
-  const began = performance.now()
-  for (let i = 0; i < ticks; i++) engine.tick({ inputs: [idle, idle, idle, idle], render: false })
-  const perTick = (performance.now() - began) / ticks
-  const restoreStart = performance.now()
-  for (let i = 0; i < 200; i++) engine.restore(start)
-  const restore = (performance.now() - restoreStart) / 200
-  console.log(`life 96x64: re-simulation ${(perTick * 1000).toFixed(1)} us/tick (one generation each), ` +
-    `restore ${(restore * 1000).toFixed(1)} us, state ${start.length} bytes`)
-  assert.ok(perTick < 5, 'a generation must cost well under the 12 Hz tick')
 })

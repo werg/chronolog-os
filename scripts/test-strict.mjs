@@ -4,7 +4,38 @@
 import { run } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { resolve, relative } from 'node:path'
-import { groups } from './verification-inventory.mjs'
+import { globSync } from 'node:fs'
+
+const tests = (...names) => names.map(name => 'tests/' + name + '.test.mjs')
+// What needs more than a checkout with Node: each group names the files its environment runs.
+// `portable` is every other test file.
+const special = {
+  chaos: tests('vfs-crdt-chaos'),
+  replay: tests('reactor-resume', 'vm-drive-owners', 'vm-log-port', 'vm-topic-access', 'riscv-checkpoint-parity'),
+  linux: tests('machine-host-sandbox', 'nix-autoport-rv64', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
+  jet: tests('wasi-jet', 'jet-workers'),
+  'chess-engine': tests('desktop-chess-engine'),
+  // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
+  clang: tests('clang'),
+  // C extensions, the wheelhouse and %pip in CPython jobs: needs PYTHON_DYNAMIC_IMAGE and
+  // PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and .#autoport.python.wheelhouse).
+  'python-dynamic': tests('python-extension-jobs', 'python-wheels-runtime', 'python-pip-drive'),
+  // pip builds a C extension from its sdist in the OS: needs python.json, its wheelhouse and clang.json
+  // (.github/workflows/python-image.yml).
+  'python-build': tests('python-sdist-build'),
+  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration', 'python-pinned-builds'),
+  'core-python': tests('core-oci', 'core-python'),
+  // The sandbox's nix and nixpkgs: needs packages/nix-eval/artifacts (scripts/build-nix-eval.mjs).
+  'nix-eval': tests('nix-eval'),
+  specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
+}
+const root = resolve(import.meta.dirname, '..')
+const elsewhere = new Set(Object.values(special).flat())
+export const groups = {
+  ...special,
+  portable: globSync(['tests/*.test.mjs', 'packages/wasm-apps/tests/*.test.mjs'], { cwd: root })
+    .filter(file => !elsewhere.has(file)).sort(),
+}
 
 export async function checkTests(paths, /** @type {{ testNamePatterns?: any, cwd?: any, quiet?: boolean }} */ { testNamePatterns, cwd = process.cwd(), quiet = false } = {}) {
   const files = paths.map(file => resolve(cwd, file))

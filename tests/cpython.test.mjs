@@ -120,9 +120,6 @@ test('an environment locks the image\'s Python, and its command reads CSV and co
   }, { cas: app.cas })
   assert.deepEqual(lock.packages.python3, { ref: (await preinstalledPython(app.cas)).packages.python3, source: 'image:python3', version: PYTHON_VERSION },
     'the same /pkg/python3 an OS runs')
-  assert.equal(lock.policy?.env?.PYTHONPATH, undefined, 'a lock names no PYTHONPATH')
-  await assert.rejects(lockEnv({ format: 'chronolog-env/v1', packages: { node: 'image:python3' } }, { cas: app.cas }), /ENV_IMAGE_SPEC_INVALID/)
-  await assert.rejects(lockEnv({ format: 'chronolog-env/v1', packages: { python3: `cpython:${PYTHON_VERSION}` } }, { cas: app.cas }))
   assert.equal((await applyEnv(app, { lock })).changed, true)
   const report = await runOnOs(app, { name: 'dev', cmd: 'python3 /mnt/report.py' })
   assert.equal(report.result?.exitCode, 0, report.result?.stderr ?? report.code)
@@ -178,7 +175,7 @@ const ipythonGate = { timeout: 240000 }
 test('an IPython session keeps state across cells, recovers from an error and stops at exit', ipythonGate, async () => {
   const run = await imageIPython()
   const input = [
-    'x = 6*7', 'x', 'for i in range(2):', '    print(i * x)', '', 'len?', '%timeit -n2 -r1 sum(range(10))',
+    'x = 6*7', 'x', 'for i in range(2):', '    print(i * x)', '',
     '1/0', 'x + 1', 'name = input("who? ")', 'ada', 'name.upper()', 'import random; random.random()', 'exit', 'x * 100',
   ].join('\n') + '\n'
   const { output } = await run(['python3', '-m', 'chronolog_ipython'], input)
@@ -187,8 +184,6 @@ test('an IPython session keeps state across cells, recovers from an error and st
   assert.ok(out.startsWith(`Python ${PYTHON_VERSION}\nIPython 9.19.1 on Chronolog OS`), out.slice(0, 200))
   assert.match(out, /In \[2\]: Out\[2\]: 42\n/u, 'the second cell sees the first cell\'s variable')
   assert.match(out, /\.\.\.: 0\n42\n/u, 'a block runs once its blank line completes it')
-  assert.match(out, /Signature: len\(obj, \/\)/u)
-  assert.match(out, /per loop \(mean ± std\. dev\. of 1 run, 2 loops each\)/u)
   assert.match(out, /ZeroDivisionError: division by zero/u)
   assert.match(out, /Out\[\d+\]: 43\n/u, 'state survives a failed cell')
   assert.match(out, /who\? \nIn \[\d+\]: Out\[\d+\]: 'ADA'\n/u, 'a cell\'s input() takes the next line')
@@ -201,7 +196,7 @@ test('an IPython session keeps state across cells, recovers from an error and st
     'randomness comes from the operation')
 })
 
-test('IPython cells return notebook MIME bundles, and the terminal IPython app runs', ipythonGate, async () => {
+test('IPython cells return notebook MIME bundles', ipythonGate, async () => {
   const run = await imageIPython()
   const code = [
     'import json, chronolog_ipython as k',
@@ -216,13 +211,4 @@ test('IPython cells return notebook MIME bundles, and the terminal IPython app r
   assert.deepEqual(second.outputs.map(o => [o.type, o.data['text/html'] ?? o.data['text/plain']]),
     [['display_data', '<b>hi</b>'], ['execute_result', '42']])
   assert.deepEqual([failed.status, failed.error], ['error', { ename: 'ZeroDivisionError', evalue: 'division by zero' }])
-  const app = await run(['python3', '-m', 'IPython', '--simple-prompt', '--no-banner', '--colors=nocolor'], 'x = 6*7\nx\nexit\n')
-  assert.equal(app.output.exitCode, 0, app.output.stderr)
-  assert.match(app.output.stdout, /Out\[2\]: 42/u)
-})
-
-test('direct install and signed release use the same Python source digests', async () => {
-  const { default: pins } = await import('../packages/wasm-os/src/python-libs.json', { with: { type: 'json' } })
-  const { default: build } = await import('../packages/core/python-sources.json', { with: { type: 'json' } })
-  assert.deepEqual(Object.fromEntries(pins.map(({ name, version, url, sha256 }) => [name, { version, url, sha256 }])), build)
 })

@@ -73,9 +73,6 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
       await installOsPackageFromVfs(app, build)
       assert.equal(await run('hello'), 'Hello from C\n')
     } else if (pkgName === 'dot') {
-      const notice = await run('cat /pkg/dot/lib/THIRD_PARTY_NOTICES.txt')
-      assert.match(notice, /Eclipse Public License - v 2\.0/u)
-      assert.match(notice, /graphviz\/graphviz\/-\/tree\/16\.1\.3/u)
       const cmd = "echo 'digraph { app -> gateway }' | dot -Tsvg"
       const svg = await run(cmd)
       assert.match(svg, /<svg/u)

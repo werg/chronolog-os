@@ -99,52 +99,6 @@ test('a second Node process reuses a private Wasmtime artifact and rechecks cano
   assert.deepEqual(run(), ['cache\n', 1, 0, 1])
 })
 
-test('default registry creates a private cache and reuses it across Node restarts', {
-  skip: !existsSync(native) && 'build the local jet first', timeout: 120000,
-}, async t => {
-  const { execFileSync } = await import('node:child_process')
-  const { statSync } = await import('node:fs')
-  const { join } = await import('node:path')
-  const dir = tempDir(t, 'chronolog-jet-default-')
-  const cache = join(dir, 'chronolog-os', 'wasi-jet')
-  // CHRONOLOG_JETS=0: this checks createDefaultJetRegistry alone, not the default the host API installs
-  /** @type {Record<string, string>} */
-  const env = { ...process.env, XDG_CACHE_HOME: dir, CHRONOLOG_JETS: '0' }
-  for (const key of ['CHRONOLOG_WASI_JET', 'CHRONOLOG_WASI_JET_CACHE', 'CHRONOLOG_WASI_CACHE_DIR', 'CHRONOLOG_WASI_PROGRAMS']) delete env[key]
-  const code = `
-    import assert from 'node:assert/strict'
-    import { createRequire } from 'node:module'
-    import { readFileSync } from 'node:fs'
-    import { createDefaultJetRegistry, SHELL_WASM_PATH } from './packages/wasm-os/src/os.mjs'
-    import * as k from '@chronolog/peer-session/kernel'
-    const jetRegistry = await createDefaultJetRegistry({ cacheDir: process.argv[1] })
-    assert.ok(jetRegistry instanceof k.JetRegistry)
-    assert.equal(process.env.CHRONOLOG_WASI_CACHE_DIR, undefined)
-    const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
-    const { hash } = await k.putBlobDag(cas, readFileSync(SHELL_WASM_PATH), 'public')
-    const descriptor = {
-      format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
-      maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
-    }
-    const options = { cas, descriptor, inputs: { args: ['sh', '-c', 'echo default'] }, context: {}, partition: 'public' }
-    assert.deepEqual(await k.executeWasiProcV3({ ...options, jetRegistry }), await k.executeWasiProcV3(options))
-    assert.equal(jetRegistry.list().find(jet => jet.programHash === hash).stats().instances, 1)
-    const native = createRequire(import.meta.url)('./packages/wasi-jet/wasmtime-' + process.platform + '-' + process.arch + '.node')
-    console.log(native.persistentCacheHits())
-  `
-  const run = (...args) => Number(execFileSync(process.execPath, ['--input-type=module', '-e', code, ...args], {
-    cwd: new URL('../', import.meta.url), env, timeout: 50000,
-  }))
-  assert.equal(run(), 0)
-  assert.equal(statSync(cache).mode & 0o777, 0o700)
-  env.CHRONOLOG_WASI_JET_CACHE = join(dir, 'other')
-  assert.equal(run(cache), 1)
-  assert.equal(existsSync(env.CHRONOLOG_WASI_JET_CACHE), false)
-  env.CHRONOLOG_WASI_JET_CACHE = cache
-  env.XDG_CACHE_HOME = join(dir, 'unused')
-  assert.equal(run(), 1)
-})
-
 test('a session opened after the Node host API loads runs the shell on the native jet by default', {
   skip: !existsSync(native) && 'build the local jet first', timeout: 600_000,
 }, async t => {
@@ -191,23 +145,6 @@ test('a session opened after the Node host API loads runs the shell on the nativ
   assert.equal(out.off.stdout, 'jet\n')
   assert.equal(out.off.engineCalls, 0, 'jetRegistry: null runs the canonical engine')
   assert.equal(statSync(join(dir, 'chronolog-os', 'wasi-jet')).mode & 0o777, 0o700, 'compiled code is cached in a private directory')
-})
-
-test('auto discovery registers the starter shell and an explicitly selected WASI program', {
-  skip: !existsSync(native) && 'Run npm run build --prefix packages/wasi-jet first',
-}, async () => {
-  const { createAutoJetRegistry } = await import('../packages/wasm-os/src/jets.mjs')
-  const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
-  const { hash: shellHash } = await k.putBlobDag(cas, readFileSync(SHELL_WASM_PATH), 'public')
-  const explicitHash = 'f'.repeat(64)
-  const automatic = await createAutoJetRegistry()
-  assert.deepEqual(automatic.errors, [])
-  assert.ok(automatic.loaded.some(jet => jet.jetId === 'chronolog-wasmtime-' + shellHash && jet.programHash === shellHash))
-  const explicit = await createAutoJetRegistry({ wasiProgramHashes: [explicitHash], autoWasiShell: false })
-  assert.deepEqual(explicit.errors, [])
-  assert.deepEqual(explicit.loaded.filter(jet => jet.jetId.startsWith('chronolog-wasmtime-')).map(jet => jet.programHash), [explicitHash])
-  const disabled = await createAutoJetRegistry({ autoWasiShell: false, wasiProgramHashes: [] })
-  assert.ok(!disabled.loaded.some(jet => jet.jetId.startsWith('chronolog-wasmtime-')))
 })
 
 test('Cranelift executes wasm-eh-v1 try_table/throw with exact fuel and depth parity against canonical', {

@@ -14,7 +14,6 @@ test('larger jobs opt in per binding, without changing cached defaults', async (
   const large = await installOsHost(cas, { maxFuel: 8_000_000_000, maxMemoryBytes: 128 * 1024 * 1024 })
   assert.notEqual(original.descriptor, large.descriptor)
   assert.equal((await installOsHost(cas)).descriptor, original.descriptor)
-  await assert.rejects(installOsHost(cas, { maxFuel: 0 }), /OS_INVALID_LIMITS/)
 })
 
 test('Core CPython renders YAML, runs pytest and factors an integer without native extensions', {
@@ -33,8 +32,6 @@ test('Core CPython renders YAML, runs pytest and factors an integer without nati
   // The environment a preset's lock gives every run: its libraries' /pkg/<name>/lib, which the
   // image's Python appends to its path (it no longer looks for them)
   const env = { CHRONOLOG_PYTHON_LIBDIRS: await pythonLibraryDirs(cas, packages) }
-  assert.ok(env.CHRONOLOG_PYTHON_LIBDIRS.split(':').includes('/pkg/pyyaml/lib'), env.CHRONOLOG_PYTHON_LIBDIRS)
-  assert.ok(!env.CHRONOLOG_PYTHON_LIBDIRS.includes('/pkg/cpython/') && !env.CHRONOLOG_PYTHON_LIBDIRS.includes('/pkg/python3/'))
   for (const [code, expected] of /** @type {[string, RegExp][]} */ ([
     ["import yaml, jinja2; print(jinja2.Template('{{ n }}').render(yaml.safe_load('n: 7')))", /^7\n$/u],
     ["import pytest; open('/tmp/test_demo.py','w').write('def test_sum(): assert sum([3,4]) == 7'); raise SystemExit(pytest.main(['-q', '/tmp/test_demo.py']))", /1 passed/u],

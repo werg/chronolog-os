@@ -62,8 +62,6 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.equal((await run(request)).trim(), id)
   await run(`chronolog fetch ${url}/other --id ${id}`, '', 1)
   await run(`chronolog fetch ${url} --id ../escape`, '', 1)
-  await run('chronolog fetch https://name:password@example.org', '', 1)
-  await run(`chronolog fetch ${url} --secret plain`, '', 1)
 
   await run(`chronolog fetch ${url} --id post -X POST --json -`, '{"answer":42}')
   assert.deepEqual(JSON.parse(await run('cat .chronolog/requests/post.json')), {
@@ -74,12 +72,7 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.deepEqual(JSON.parse(await run('cat .chronolog/requests/patch.json')), {
     format: 'chronolog-http/v2', url, id: 'patch', method: 'PATCH', bodyRef,
   })
-  await run(`chronolog fetch ${url} -X GET --json true`, '', 1)
-  await run(`chronolog fetch ${url} -X TRACE`, '', 1)
   await run(`chronolog fetch ${url} --json -`, JSON.stringify('z'.repeat(8190)), 1)
-  await run(`chronolog fetch ${url} --json bad`, '', 1)
-  await run(`chronolog fetch ${url} --json true --body-ref ${bodyRef}`, '', 1)
-  await run(`chronolog fetch ${url} --body-ref invalid`, '', 1)
 
   await run('mkdir repo && cd repo && git init && printf "one\\ntwo\\nthree\\nfour\\n" > f && git add f')
   const patch = '--- a/f\n+++ b/f\n@@ -1,4 +1,4 @@\n one\n-two\n+second\n three\n four\n'

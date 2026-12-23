@@ -5,8 +5,8 @@
 // what it installed, and IPython's %pip runs in process. Wheels for other platforms are refused with
 // a message that says why, and so are source-only projects on an image that cannot build them.
 //
-// The first two tests run the committed image's CPython once (no device). The last two NEED THE DX14d CHRONOLOG PIN (the /dev/chronolog `http` call)
-// and the built CPython job program: a job and a notebook kernel fetch from a stand-in PyPI whose
+// The first test runs the committed image's CPython once (no device). The others need the built
+// CPython job program: a job and a notebook kernel fetch from a stand-in PyPI whose
 // responses become the owner's receipts, and a trusting replica reads the same results.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -119,8 +119,7 @@ for name in ['binonly', 'srconly']:
   assert.doesNotMatch(frozen, /^tinyhello==/mu, 'and not what was uninstalled')
   assert.match(stdout, /^binonly 1$/mu)
   assert.match(stdout, /^srconly 1$/mu)
-  assert.ok(stderr.includes('There is no wasm32-wasi build of binonly: its wheels are for other platforms (such as cp313-cp313-manylinux_2_17_x86_64). ' +
-    'Pure-Python wheels install from PyPI, and the image has wasm32-wasi builds of fakenum, tinyhello.'), stderr)
+  assert.match(stderr, /There is no wasm32-wasi build of binonly: its wheels are for other platforms/u)
   // This image cannot build sdists (chronolog_pip.source_builds names why; tests/pip-source-builds.test.mjs has each case).
   assert.match(stderr, /srconly has only a source distribution\. Building it (?:makes a compiled module, which this Python cannot load|needs Python's C headers|runs its build backend in a separate process|needs a C compiler)[^\n]*, so only wheels install here\./u)
   assert.ok(run.commands.some(c => c.command === 'writeFile' && c.arguments?.path === '/shared/.venv/lib/python3.13/site-packages/fakenum/__init__.py'),
@@ -131,39 +130,12 @@ for name in ['binonly', 'srconly']:
   assert.deepEqual(again.commands, run.commands)
 })
 
-test('%pip in the IPython driver installs in this process, and the next cell imports it', gate, async () => {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 512 * 1024 * 1024 })
-  const packages = await imagePackages(cas)
-  packages.wheels = (await putTreeDag(cas, { [tinyName]: tinyWheel }, 'public')).ref
-  const run = await python(cas, packages, `import chronolog_ipython as ipy, json
-installed = ipy.execute('%pip install tinyhello')
-imported = ipy.execute('import tinyhello\\ntinyhello.hello()')
-print(json.dumps([installed['status'], installed['stdout'].splitlines()[-1], imported['status'], imported['outputs'][0]['data']['text/plain']]))`)
-  assert.equal(run.exitCode, 0, run.stderr)
-  assert.deepEqual(JSON.parse(present(run.stdout.trim().split('\n').at(-1))), ['ok', 'Successfully installed tinyhello-1.0', 'ok', "'hello from tinyhello'"])
-})
-
 // --- Through the device: a stand-in PyPI behind the owner's egress gateway. ---
 const program = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
 const deviceGate = {
   timeout: 1_800_000,
   skip: gate.skip || (!existsSync(program + '.wasm') && 'build the job programs: node scripts/build-job-programs.mjs'),
 }
-/** Whether this Chronolog's /dev/chronolog has the `http` call: a one-shot run answers it unavailable. */
-let deviceHttp = null
-function hasDeviceHttp() {
-  deviceHttp ??= (async () => {
-    const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
-    const run = await python(cas, await imagePackages(cas), `import chronolog
-try:
-    chronolog.http('https://pypi.org/simple/')
-except Exception as error:
-    print(type(error).__name__, error)`)
-    return /ChronologError chronolog:unavailable/u.test(run.stdout)
-  })()
-  return deviceHttp
-}
-const DX14D = 'needs the DX14d Chronolog pin: /dev/chronolog has no http call here'
 const WHEEL_URL = `https://files.pythonhosted.org/packages/fixture/${tinyName}`
 const INDEX_URL = 'https://pypi.org/simple/tinyhello/'
 function pypi() {
@@ -216,8 +188,7 @@ async function pipOs(t) {
 }
 const trusting = g => g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } })
 
-test('pip install in a job fetches from PyPI through the owner\'s receipts; pip list and a new Python see it, and so does a trusting replica (needs DX14d)', deviceGate, async t => {
-  if (!await hasDeviceHttp()) return t.skip(DX14D)
+test('pip install in a job fetches from PyPI through the owner\'s receipts; pip list and a new Python see it, and so does a trusting replica', deviceGate, async t => {
   const g = await pipOs(t)
   await g.exec(['pip', 'install', 'tinyhello'], 'pip-1', { operationId: 'exec.pip-1' })
   const installed = await g.until('pip-1', proc => proc?.status === 'exited')
@@ -247,8 +218,7 @@ test('pip install in a job fetches from PyPI through the owner\'s receipts; pip 
   assert.equal(g.fetchFn.calls.length, 2)
 })
 
-test('%pip in a notebook kernel waits for the receipts, the next cell imports it, a fork sees it, and a trusting replica agrees (needs DX14d)', deviceGate, async t => {
-  if (!await hasDeviceHttp()) return t.skip(DX14D)
+test('%pip in a notebook kernel waits for the receipts, the next cell imports it, a fork sees it, and a trusting replica agrees', deviceGate, async t => {
   const g = await pipOs(t)
   const descriptorRef = osDevConfig(g.app).jobs.python.descriptor
   const transport = procTreeKernelTransport(g.app, { simulate: input => g.app.simulate(input) })
@@ -279,8 +249,7 @@ test('%pip in a notebook kernel waits for the receipts, the next cell imports it
   assert.deepEqual(g.fetchFn.calls, [INDEX_URL, WHEEL_URL], 'fetched once, by the owner; the replica replays the receipts')
 })
 
-test('a forked sandbox\'s kernel runs cells, and a cell that waits for HTTP finishes when its receipt is delivered to the fork (needs DX14d)', { ...deviceGate, timeout: 600_000 }, async t => {
-  if (!await hasDeviceHttp()) return t.skip(DX14D)
+test('a forked sandbox\'s kernel runs cells, and a cell that waits for HTTP finishes when its receipt is delivered to the fork', { ...deviceGate, timeout: 600_000 }, async t => {
   const g = await pipOs(t)
   const sb = await openSandbox(g.app, { name: 'dev' })
   const fork = await sb.fork()

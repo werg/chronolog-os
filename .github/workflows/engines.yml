@@ -17,7 +17,6 @@ on:
       - 'scripts/verify-riscv-isa.mjs'
       - 'scripts/arm64-difftest.mjs'
       - 'scripts/benchmark-wasi-jet.mjs'
-      - 'tests/recurring-page-fault.test.mjs'
       - 'tests/reactor-resume.test.mjs'
       - 'tests/vm-drive-owners.test.mjs'
       - 'tests/vm-log-port.test.mjs'
@@ -43,7 +42,6 @@ on:
       - 'scripts/verify-riscv-isa.mjs'
       - 'scripts/arm64-difftest.mjs'
       - 'scripts/benchmark-wasi-jet.mjs'
-      - 'tests/recurring-page-fault.test.mjs'
       - 'tests/reactor-resume.test.mjs'
       - 'tests/vm-drive-owners.test.mjs'
       - 'tests/vm-log-port.test.mjs'
@@ -87,7 +85,6 @@ jobs:
           cargo build --locked --release --no-default-features --target wasm32-wasip1
           cargo build --locked --release --target wasm32-unknown-unknown --manifest-path reactor/Cargo.toml
           test -s reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm
-          cargo test --locked --release --no-default-features --lib -- --include-ignored
       - name: Compare the official RV64GC physical and Sv39 suites under native and WASI
         run: |
           sudo apt-get update

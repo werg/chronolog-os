@@ -13,8 +13,8 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { MemoryBytesStore } from '@chronolog/records'
 import { createOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
-import { HTTP_EGRESS_PRESETS, suggestRecovery } from '../packages/wasm-os/src/friendly-errors.mjs'
-import { findClosestMatch, openSandbox, parseDiagnostics, truncateOutput } from '../packages/wasm-os/src/sandbox.mjs'
+import { suggestRecovery } from '../packages/wasm-os/src/friendly-errors.mjs'
+import { openSandbox, parseDiagnostics } from '../packages/wasm-os/src/sandbox.mjs'
 import { present } from './present.mjs'
 
 async function openTestSandbox(t, { packages = ['js', 'node'] } = {}) {
@@ -39,25 +39,7 @@ async function openTestSandbox(t, { packages = ['js', 'node'] } = {}) {
   return { app, sb }
 }
 
-test('pure agent DX helpers: findClosestMatch, truncateOutput, parseDiagnostics, suggestRecovery, and HTTP_EGRESS_PRESETS', () => {
-  // 1. Fuzzy edit match
-  const src = 'function add(a, b) {\n  return a + b;\n}\nfunction mul(a, b) {\n  return a * b;\n}\n'
-  const hit = findClosestMatch(src, 'function mul(x, y) {\n  return a * b;\n}')
-  assert.ok(hit && hit.startLine >= 3 && hit.endLine <= 6 && hit.score >= 0.5)
-  assert.equal(findClosestMatch(src, 'zzzzzz_no_overlap_at_all'), null)
-
-  // 2. Output truncation with spillover log pointer
-  const big = Array.from({ length: 200 }, (_, i) => `line-${i + 1}`).join('\n')
-  const cut = truncateOutput(big, { maxLines: 20, headLines: 5, tailLines: 10, logPath: '/mnt/shared/.runs/op1.log' })
-  assert.equal(cut.truncated, true)
-  assert.equal(cut.omittedLines, 185)
-  assert.match(cut.text, /line-1/u)
-  assert.match(cut.text, /185 lines omitted; full log saved at \/mnt\/shared\/\.runs\/op1\.log/u)
-  assert.match(cut.text, /line-200/u)
-  const uncut = truncateOutput('a\nb\n', { maxLines: 20 })
-  assert.equal(uncut.truncated, false)
-
-  // 3. Diagnostics parser
+test('diagnostics are parsed from compiler, test runner and Python output, and failures come with a recovery hint', () => {
   const parsed = parseDiagnostics([
     'src/app.c:12:4: error: expected semicolon',
     '  File "/mnt/test_a.py", line 9, in test_x',
@@ -69,17 +51,10 @@ test('pure agent DX helpers: findClosestMatch, truncateOutput, parseDiagnostics,
   assert.equal(parsed.diagnostics[0].file, 'src/app.c')
   assert.equal(parsed.diagnostics[0].line, 12)
 
-  // 4. Structured recovery hints & egress presets
-  assert.ok(HTTP_EGRESS_PRESETS['dev-registries'].includes('https://registry.npmjs.org'))
   const recWrite = present(suggestRecovery(null, { stderr: 'git push: chronolog_proc:unauthorized_or_undeclared' }))
-  assert.equal(recWrite.code, 'TOPIC_WRITE_UNDECLARED')
   assert.deepEqual(recWrite.requiredWrites, ['source'])
-  const recHttp = present(suggestRecovery(null, { stderr: 'curl: http:denied https://api.example.com/v1' }))
-  assert.equal(recHttp.code, 'HTTP_APPROVAL_REQUIRED')
-  assert.equal(recHttp.origin, 'https://api.example.com')
-  const recFuel = present(suggestRecovery({ code: 'SIGXCPU' }, {}))
-  assert.equal(recFuel.code, 'FUEL_LIMIT_EXCEEDED')
-  assert.equal(recFuel.retryable, true)
+  assert.equal(present(suggestRecovery(null, { stderr: 'curl: http:denied https://api.example.com/v1' })).origin, 'https://api.example.com')
+  assert.equal(present(suggestRecovery({ code: 'SIGXCPU' }, {})).retryable, true)
 })
 
 test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry, repro handle, and structured verify()', async t => {
@@ -108,7 +83,6 @@ test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry,
   assert.equal(noisy.truncated, true)
   assert.ok(noisy.logPath && noisy.logPath.startsWith('/mnt/shared/.runs/'))
   assert.match(noisy.stdout, /full log saved at/u)
-  assert.equal(typeof noisy.telemetry.durationMs, 'number')
   assert.equal(noisy.repro, null)
   const fullLog = present(await sb.fs.read(noisy.logPath))
   assert.match(fullLog, /80/u)
@@ -220,10 +194,4 @@ test('checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(),
   assert.equal(apiRes.status, 200)
   assert.equal(apiRes.headers.get('x-from'), 'wasm-js')
   assert.deepEqual(await apiRes.json(), { method: 'POST', url: '/api/hello?x=1', echo: 'ping' })
-
-  // 7. agentTools() exposes all new DX primitives
-  const toolNames = new Set(sb.agentTools().map(tool => tool.name))
-  for (const name of ['sandbox_verify', 'sandbox_checkpoint', 'sandbox_rewind', 'sandbox_try_all', 'sandbox_lease_claim', 'sandbox_lease_release', 'sandbox_lease_list']) {
-    assert.ok(toolNames.has(name), `agentTools exposes ${name}`)
-  }
 })

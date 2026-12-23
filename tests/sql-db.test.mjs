@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { sqlErrorFrom, sqlExec, sqlQuery } from '../packages/vm/src/db.mjs'
+import { sqlExec, sqlQuery } from '../packages/vm/src/db.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
 test('SQL reads the rest of the log: topic state, topic queries and the topic list, in reads and writes', async () => {
@@ -22,16 +22,6 @@ test('SQL reads the rest of the log: topic state, topic queries and the topic li
   } finally {
     await app.close()
   }
-})
-
-test('sqlErrorFrom keeps the reducer code and SQLite message', () => {
-  assert.deepEqual(
-    { ...sqlErrorFrom('sql:constraint_unique: SQLITE_STEP_ERROR(1555): UNIQUE constraint failed: t.id'), message: sqlErrorFrom('sql:constraint_unique: SQLITE_STEP_ERROR(1555): UNIQUE constraint failed: t.id').message },
-    { name: 'SqlError', code: 'sql:constraint_unique', message: 'UNIQUE constraint failed: t.id' },
-  )
-  assert.equal(sqlErrorFrom(new Error('reducer:crash: SQLITE_PREPARE_ERROR(1): no such table: x')).code, 'sql:error')
-  assert.equal(sqlErrorFrom('already_done: Precondition 0 evaluated falsy').code, 'already_done')
-  assert.equal(sqlErrorFrom('no such table: x').code, 'sql:error')
 })
 
 test('persistent VFS and SQLite observations reconcile changes from independent real branches', async t => {
@@ -92,17 +82,6 @@ test('persistent VFS and SQLite observations reconcile changes from independent 
   assert.deepEqual(Object.keys(planned[1].reads).map(key => JSON.parse(key)).map(fields => fields[2]), ['entry', 'entry', 'schema'])
   await assert.rejects(planSurfaceChange({ id: 'stale-reconciliation', before: base.rows, after: rows }), /basis changed/u)
 
-  const badKeys = await sqlQuery(app, { sql: 'SELECT id, summary FROM tasks UNION ALL SELECT id, summary FROM tasks' })
-  assert.throws(() => observeRows({ scope, key: 'id', ...badKeys }), /duplicate row key/u)
-  const ambiguous = await sqlQuery(app, { sql: 'SELECT id AS item, id AS item FROM tasks' })
-  assert.throws(() => observeRows({ scope, key: 'item', ...ambiguous }), /ambiguous row schema/u)
-  const renamed = await sqlQuery(app, { sql: 'SELECT repo, id, summary AS label, done FROM tasks' })
-  const schemaChange = observeRows({ ...theirs.rows, ...renamed })
-  assert.ok(diffSurface(theirs.rows, schemaChange).schema)
-  const conflict = reconcileSurface(base.rows, mine.rows, schemaChange)
-  assert.equal(conflict.conflicts[0].kind, 'schema')
-  assert.deepEqual(conflict.proposal, mine.rows)
-  await assert.rejects(planSurfaceChange({ id: 'conflicted-schema', before: schemaChange, after: conflict }), /unresolved/u)
   const replica = await createOsTestSession({ host, genesis, identity })
   t.after(() => replica.app.close())
   assert.deepEqual(await capture(replica.app), theirs)

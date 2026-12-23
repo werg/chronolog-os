@@ -1,17 +1,13 @@
 name: Portable OS test tools
-description: Provision the wheelhouse compilers and the SDK used by the libffi byte comparison
+description: Provision CPython 3.13 and the SDK the libffi test builds with
 runs:
   using: composite
   steps:
     - uses: actions/setup-python@v5
       with:
-        python-version: |
-          3.12
-          3.13
+        python-version: '3.13'
     - shell: bash
-      run: |
-        python3.12 -m pip install packaging
-        python3.13 -m pip install packaging
+      run: python3.13 -m pip install packaging
     - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
     - shell: bash
       working-directory: ${{ github.action_path }}/../../..

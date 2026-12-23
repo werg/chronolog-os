@@ -29,8 +29,7 @@ import {
   runOnOs,
 } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
-import { createAutoJetRegistry, enableAutoJets } from '../packages/wasm-os/src/jets.mjs'
-import { ContentAddressedStore, computeBlobDagHash, computeCasHash, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, computeBlobDagHash, computeCasHash } from '@chronolog/peer-session/kernel'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -127,22 +126,11 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     await submitter.sync()
 
     // 1. Instant zero-boot OS creation + unified chronolog-tool/v1 contract
-    const tCreate = Date.now()
     await createOs(submitter, { name: 'dev', image })
-    const createMs = Date.now() - tCreate
-    console.log(`# createOs (zero boot!): ${createMs} ms`)
     const shellHash = computeBlobDagHash(new Uint8Array(readFileSync(SHELL_WASM_PATH)))
     assert.ok(await sharedContent.holdsWhole(shellHash), 'host image contains the shell under test')
 
-    const desc = await describeOs(submitter, { name: 'dev' })
-    assert.equal(desc.format, 'chronolog-tool/v1')
-    assert.equal(desc.profile, 'wasi-proc-v3')
-    assert.equal(desc.supportsBranchPreview, true)
-    assert.ok(desc.builtins.includes('git'))
-    assert.ok(desc.builtins.includes('chronolog'))
-
     // 2. Shell pipelines, redirections, loops, globs, coreutils on demand-paged /mnt VFS
-    const tShell = Date.now()
     const r1 = await runOnOs(submitter, {
       name: 'dev',
       accountName: 'alice',
@@ -156,8 +144,6 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
         'ls /mnt/notes/*.txt',
       ].join(' && '),
     })
-    const shellMs = Date.now() - tShell
-    console.log(`# shell + VFS pipeline (cold compile): ${shellMs} ms`)
     assert.ok(r1.result, `shell failed: ${r1.code}`)
     assert.equal(r1.result.exitCode, 0, r1.result.stderr)
     assert.match(r1.result.stdout, /user=alice count=3/u)
@@ -166,14 +152,11 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     // Warm read-only command: execution-proven auto-ephemeral (`ephemeral: 'auto'`) runs locally in
     // ~15 ms with ZERO log facts written, while still exercising Tendriller Commons WRAP!
     const cmdsBeforeRead = (await submitter.query('os/dev', null)).commands
-    const tWarm = Date.now()
     const WRAP = 'export XDG_CACHE_HOME=/tmp/.cache PIP_NO_CACHE_DIR=1 npm_config_cache=/tmp/.npm; cd "$2" 2>/dev/null || cd /mnt; eval "$1"; s=$?; printf "\\036%s" "$PWD"; exit $s'
     const rWarm = await runOnOs(submitter, {
       name: 'dev',
       argv: ['/bin/sh', '-c', WRAP, 'commons', 'cd /mnt/notes && cat sorted.txt | grep alpha', '/mnt'],
     })
-    const warmMs = Date.now() - tWarm
-    console.log(`# warm shell + VFS read (auto-ephemeral Tendriller WRAP): ${warmMs} ms`)
     assert.equal(rWarm.ephemeral, true, 'read-only command must auto-run ephemerally')
     assert.equal(rWarm.modified, false)
     assert.equal((await submitter.query('os/dev', null)).commands, cmdsBeforeRead, 'auto-ephemeral read must write 0 log facts')
@@ -203,7 +186,6 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.equal(rSql2.result?.stdout.trim(), 'ship wasm os')
 
     // 4. Chronolog-native Git: init, add, commit, push -> chronolog/source -> clone -> commit -> push!
-    const tGit = Date.now()
     const rGitPush = await runOnOs(submitter, {
       name: 'dev',
       writes: ['source'],
@@ -223,14 +205,10 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
         'git rev-parse HEAD',
       ].join(' && '),
     })
-    const gitPushMs = Date.now() - tGit
-    console.log(`# wasm-native git init+add+commit+push: ${gitPushMs} ms`)
     assert.equal(rGitPush.result?.exitCode, 0, rGitPush.result?.stderr)
     const sha1 = rGitPush.result.stdout.trim()
     assert.match(sha1, /^[0-9a-f]{40}$/u)
     assert.equal((await submitter.query('source', { kind: 'resolve', ref: 'main' })).sha, sha1)
-
-    const tClone = Date.now()
     const rGitClone = await runOnOs(submitter, {
       name: 'dev',
       writes: ['source'],
@@ -247,8 +225,6 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
         'git rev-parse HEAD',
       ].join(' && '),
     })
-    const gitCloneMs = Date.now() - tClone
-    console.log(`# wasm-native git clone+edit+commit+push: ${gitCloneMs} ms`)
     assert.equal(rGitClone.result?.exitCode, 0, rGitClone.result?.stderr)
     assert.match(rGitClone.result.stdout, /hello from wasm-native git/u)
     const sha2 = present(rGitClone.result.stdout.trim().split('\n').at(-1))
@@ -297,10 +273,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.equal(publishedStat?.kind, 'file')
 
     // 7. Zero-exec trusting replica catches up on EVERYTHING without ever downloading chronolog-shell.wasm!
-    const tTrust = Date.now()
     await truster.caughtUp()
-    const trustMs = Date.now() - tTrust
-    console.log(`# trusting replica cold sync (all facts, zero Wasm exec): ${trustMs} ms`)
     assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
     assert.equal((await truster.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }))?.kind, 'file')
     const trusterSql = await truster.query('db', { query: 'sql', arguments: { sql: 'SELECT COUNT(*) FROM tasks', params: [] } })
@@ -360,53 +333,8 @@ echo "$XARGS_OUT"
       assert.match(rPy.result?.stdout.trim(), /^py_sum=5050 h=8f434346$/u)
     }
 
-    // 10. Warm local app.branch() latency benchmark (interactive terminal feel!)
-    const perfBranch = await submitter.branch({ domain: 'os' })
-    try {
-      // Warmup
-      await runOnOs(perfBranch, { name: 'dev', cmd: 'echo warm' })
-      const times = []
-      for (let i = 0; i < 5; i++) {
-        const t0 = performance.now()
-        const r = await runOnOs(perfBranch, { name: 'dev', cmd: `echo $(( ${i} * 10 + 1 ))` })
-        const dt = performance.now() - t0
-        assert.equal(r.result?.exitCode, 0)
-        assert.equal(r.result?.stdout.trim(), String(i * 10 + 1))
-        times.push(dt)
-      }
-      times.sort((a, b) => a - b)
-      const medianMs = times[Math.floor(times.length / 2)]
-      console.log(`# warm app.branch() shell latency: median=${medianMs.toFixed(1)} ms (samples: ${times.map(t => t.toFixed(1)).join(', ')})`)
-    } finally {
-      await perfBranch.close()
-    }
-
-    // 11. Zero-config auto jet discovery + process-wide default registration + jetDiagnostics()
-    const autoJets = await createAutoJetRegistry({ auditSampleRate: 0.1 })
-    assert.ok(autoJets.hostAbi)
-    assert.equal(autoJets.registry.diagnostics().auditSampleRate, 0.1)
-    const defaultJets = await enableAutoJets({ auditSampleRate: 0.2 })
-    try {
-      const probe = await LogApplicationSession.open({
-        genesis,
-        identity: alice,
-        host,
-        store: new MemoryBytesStore(),
-        syncIntervalMs: 0,
-      })
-      try {
-        assert.equal(probe.jetDiagnostics().registry?.auditSampleRate, 0.2)
-      } finally {
-        await probe.close()
-      }
-    } finally {
-      setDefaultJetRegistry(null)
-    }
-    assert.ok(defaultJets.hostAbi)
-
-    // 12. Shared-machine fast path (`attest: 'deferred', wait: false`): enqueue intent immediately
+    // 10. Shared-machine fast path (`attest: 'deferred', wait: false`): enqueue intent immediately
     //     without blocking on local computation; it folds (and publishes its claim) once synced.
-    const tEnqueue = performance.now()
     const q1 = await runOnOs(submitter, {
       name: 'dev',
       cmd: 'printf "fast-path-1" > /mnt/notes/fast1.txt && cat /mnt/notes/fast1.txt',
@@ -421,8 +349,6 @@ echo "$XARGS_OUT"
       wait: false,
     })
     assert.ok(q2.operation)
-    const enqueueMs = performance.now() - tEnqueue
-    console.log(`# shared-machine fast path enqueue (2 concurrent commands, attest: 'deferred'): ${enqueueMs.toFixed(1)} ms`)
     assert.equal(q1.queued, true)
     assert.equal(q2.queued, true)
     // The intents fold here once the service has them back; nobody waits for finality

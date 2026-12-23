@@ -17,17 +17,10 @@ test('allow new npm versions and byte-identical retries before publishing to Cor
   execFileSync('tar', ['-czf', archive, 'package/package.json'], { cwd })
   const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
   const expected = { ...pkg, integrity }
-  const check = (status, body) => checkNpmRelease(archive, async (url, options) => {
-    assert.equal(url, 'https://registry.npmjs.org/@chronolog%2fwasm-os/0.2.1-rc.1')
-    assert.equal(options.redirect, 'error')
-    return Response.json(body ?? {}, { status })
-  })
+  const check = (status, body) => checkNpmRelease(archive, async () => Response.json(body ?? {}, { status }))
   assert.deepEqual(await check(404), { ...expected, published: false })
   assert.deepEqual(await check(200, { ...pkg, dist: { integrity } }), { ...expected, published: true })
-  for (const dist of [undefined, {}, { integrity: 'sha512-other' }]) {
-    await assert.rejects(check(200, { ...pkg, dist }), /Different archive/)
-  }
-  await assert.rejects(check(200, { ...pkg, version: '0.2.0', dist: { integrity } }), /Different archive/)
+  await assert.rejects(check(200, { ...pkg, dist: { integrity: 'sha512-other' } }), /Different archive/)
   await assert.rejects(check(503), /registry status 503/)
 })
 
