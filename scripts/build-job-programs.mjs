@@ -161,8 +161,9 @@ function pythonInterpreter() {
 /**
  * The image's commands (preinstalled.json) that get job programs, in order: each terminal program,
  * with its package, binary and bytes (`readBinary(attr, binary)`). A name two packages provide is
- * the first one's, as in the image. A command built with `wasm-eh-v1` requires itself, so its job
- * is offered only in an OS that mounts it.
+ * the first one's, as in the image. A command built with `wasm-eh-v1` requires its program's own
+ * name, so its job is offered only in an OS that mounts it: another name of it may be one the shell
+ * answers itself (`awk`).
  */
 export function terminalCommands(image, readBinary) {
   const seen = new Set()
@@ -174,7 +175,7 @@ export function terminalCommands(image, readBinary) {
       const binary = command.aliasOf ?? command.name
       const bytes = readBinary(pkg.attr, binary)
       if (!isTerminalProgram(bytes, binary) && !isTerminalProgram(bytes, command.name)) continue
-      out.push({ name: command.name, attr: pkg.attr, binary, bytes, ...(command.exceptions === 'wasm-eh-v1' ? { requires: [command.name] } : {}) })
+      out.push({ name: command.name, attr: pkg.attr, binary, bytes, ...(command.exceptions === 'wasm-eh-v1' ? { requires: [binary] } : {}) })
     }
   }
   return out

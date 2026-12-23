@@ -1,5 +1,4 @@
 [
-  {"names": ["bison"], "say": "not available yet: it works together with m4 while both run, which this version cannot do. byacc reads most of the same grammars: byacc -d file.y"},
   {"names": ["flex", "flex++", "lex"], "say": "not available yet: it starts copies of itself, which this version cannot do. re2c writes scanners too, from rules in its own syntax: re2c file.re"},
   {"names": ["re2d"], "say": "it is re2c with another output language: re2c --lang d"},
   {"names": ["re2go"], "say": "it is re2c with another output language: re2c --lang go"},

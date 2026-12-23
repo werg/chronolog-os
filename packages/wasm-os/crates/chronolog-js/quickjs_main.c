@@ -364,6 +364,8 @@ static uint8_t *bytes_of(JSContext *ctx, JSValueConst val, size_t *len) {
     return data ? data + offset : NULL;
 }
 
+#include "wasm.h"
+
 /* read(fd | path) -> ArrayBuffer | -errno */
 static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
@@ -1065,7 +1067,7 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
         {"spawn", js_spawn, 5}, {"sleep", js_sleep, 1}, {"encode", js_utf8_encode, 1}, {"decode", js_utf8_decode, 1},
         {"sha256", js_sha256_bytes, 1}, {"promise", js_promise_state, 1}, {"lib", js_lib, 1},
         {"compile", js_compile, 2}, {"isModule", js_is_module, 1}, {"requireEsm", js_require_esm, 1}, {"runModule", js_run_module, 2}, {"exit", js_process_exit, 1},
-        {"checkScript", js_check_script, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},
+        {"checkScript", js_check_script, 2}, {"wasm", js_wasm, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},
         {"context", js_async_context, 0}, {"realm", js_realm, 0}, {"evalIn", js_eval_in, 3},
         {"flateOpen", js_flate_open, 6}, {"flateRun", js_flate_run, 3}, {"flateReset", js_flate_reset, 1}, {"flateClose", js_flate_close, 1}, {"crc32", js_crc32, 2},
     };

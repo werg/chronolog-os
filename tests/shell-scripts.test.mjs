@@ -213,13 +213,14 @@ test('bash, dash and sh are the installed package of that name by every spelling
     await put(`/${shell}-path`, `#!/bin/${shell}\necho "ours $1"\n`, 0o755)
     await put(`/${shell}-env`, `#!/usr/bin/env ${shell}\necho "ours $1"\n`, 0o755)
   }
-  /** @param {string} shell */
-  const spellings = shell => [`${shell} s a`, `/bin/${shell} s a`, `/usr/bin/${shell} s a`, `/pkg/${shell} s a`, `env ${shell} s a`, `echo a | xargs ${shell} s`]
+  /** Each spelling and the name the program is given: a path of the system as it was written. @param {string} shell @returns {[cmd: string, name: string][]} */
+  const spellings = shell => [...[shell, `/bin/${shell}`, `/usr/bin/${shell}`].map(name => /** @type {[string, string]} */ ([`${name} s a`, name])),
+    [`/pkg/${shell} s a`, shell], [`env ${shell} s a`, shell], [`echo a | xargs ${shell} s`, shell]]
   /** What each spelling runs: this shell, or the package with these arguments. @param {string} shell @param {boolean} packaged */
   const check = async (shell, packaged) => {
-    for (const cmd of spellings(shell)) {
+    for (const [cmd, name] of spellings(shell)) {
       const ran = await run(app, cmd)
-      assert.deepEqual(ran, { exitCode: 0, stdout: packaged ? `package:${shell}\0s\0a\0` : 'ours a\n', stderr: '' }, cmd)
+      assert.deepEqual(ran, { exitCode: 0, stdout: packaged ? `package:${name}\0s\0a\0` : 'ours a\n', stderr: '' }, cmd)
     }
     for (const script of [`${shell}-path`, `${shell}-env`]) {
       assert.deepEqual(await run(app, `./${script} a`), { exitCode: 0, stdout: packaged ? `package:${shell}\0./${script}\0a\0` : 'ours a\n', stderr: '' }, script)
@@ -272,11 +273,12 @@ test('a builtin leaves what it does not support to the installed program, and sa
   await install('sort')
   assert.deepEqual(await run(app, 'diff a b'), builtin)
   assert.deepEqual(await run(app, 'sort a; sort --reverse < a'), { exitCode: 0, stdout: 'a\nb\nb\na\n', stderr: '' })
-  const passed = { exitCode: 0, stdout: 'package:diff\0--horizon-lines=100\0a\0b\0', stderr: '' }
-  for (const cmd of [`diff ${args}`, `/bin/diff ${args}`, `/pkg/diff ${args}`, `sh -c 'diff ${args}'`, `/pkg/sh -c 'diff ${args}'`, `echo ${args} | xargs diff`]) {
-    assert.deepEqual(await run(app, cmd), passed, cmd)
+  const passed = (/** @type {string} */ name) => ({ exitCode: 0, stdout: `package:${name}\0--horizon-lines=100\0a\0b\0`, stderr: '' })
+  for (const cmd of [`diff ${args}`, `sh -c 'diff ${args}'`, `/pkg/sh -c 'diff ${args}'`, `echo ${args} | xargs diff`]) assert.deepEqual(await run(app, cmd), passed('diff'), cmd)
+  for (const [cmd, name] of [['/bin/diff', '/bin/diff'], ['/usr/bin/diff', '/usr/bin/diff'], ['/pkg/diff', 'diff']]) {
+    assert.deepEqual(await run(app, `${cmd} ${args}`), passed(name))
+    assert.equal((await run(app, `${cmd} a b`)).stdout, `package:${name}\0a\0b\0`)
   }
-  for (const cmd of ['/bin/diff a b', '/usr/bin/diff a b', '/pkg/diff a b']) assert.equal((await run(app, cmd)).stdout, 'package:diff\0a\0b\0', cmd)
   assert.deepEqual(await run(app, 'cat a | sort -R'), { exitCode: 0, stdout: 'package:sort\0-R\0b\na\n', stderr: '' })
   // A function of that name is neither
   assert.equal((await run(app, 'sort() { echo "mine $1"; }; sort -R')).stdout, 'mine -R\n')
