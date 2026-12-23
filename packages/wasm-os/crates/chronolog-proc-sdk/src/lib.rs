@@ -393,6 +393,7 @@ pub fn spawn_program(
 
 /// WASI errno values `spawn_path` reports as `Err("errno:<n>")`.
 pub const ERRNO_ACCES: i32 = 2;
+pub const ERRNO_AGAIN: i32 = 6;
 pub const ERRNO_NOENT: i32 = 44;
 pub const ERRNO_NOEXEC: i32 = 45;
 

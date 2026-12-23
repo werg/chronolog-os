@@ -7,7 +7,7 @@
 
 use crate::chronolog_cli::{installed_packages_map, stage_command, stage_sudo_request};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 pub(crate) const LIST: &str = "/pkg/catalogue/packages.json";
@@ -32,6 +32,8 @@ struct Package {
     version: String,
     description: String,
     commands: Vec<Command>,
+    /// Why this OS's runtime cannot start it, if so.
+    unavailable: Option<String>,
 }
 
 fn parse_list(text: &str) -> Option<Vec<Package>> {
@@ -43,6 +45,7 @@ fn parse_list(text: &str) -> Option<Vec<Package>> {
             attr: field(p, "attr")?,
             version: field(p, "version")?,
             description: field(p, "description")?,
+            unavailable: field(p, "unavailable"),
             commands: p["commands"].as_array()?.iter().map(|c| {
                 let needs = c["exceptions"].as_str();
                 Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true, refused: needs.is_some() && needs != profile, tree: c["tree"] == true })
@@ -70,6 +73,14 @@ impl Package {
 
     fn command_names(&self) -> String {
         self.names().join(", ")
+    }
+
+    /// `row` with what keeps it from running here.
+    fn marked(&self, mut row: Value) -> Value {
+        if let Some(why) = &self.unavailable {
+            row["unavailable"] = json!(why);
+        }
+        row
     }
 
     /// How well it answers `words`: 0 when a word is nowhere in it.
@@ -102,8 +113,10 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
             if json_mode {
                 let _ = writeln!(stdout, "{}", serde_json::to_string(&pkgs).unwrap_or_default());
             } else {
+                let known = catalogue().unwrap_or_default();
                 for (name, cas_ref) in &pkgs {
-                    let _ = writeln!(stdout, "{name}\t{cas_ref}");
+                    let why = known.iter().find(|p| p.commands.iter().any(|c| c.cas_ref == *cas_ref)).and_then(|p| p.unavailable.as_ref());
+                    let _ = writeln!(stdout, "{name}\t{cas_ref}{}", why.map(|why| format!("\t{why}")).unwrap_or_default());
                 }
                 if pkgs.is_empty() {
                     let _ = writeln!(stderr, "nothing was added to this OS; the programs it came with are in /pkg (ls /pkg)");
@@ -118,13 +131,14 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
             let mut found: Vec<(u32, Package)> = found.into_iter().map(|p| (p.score(&words), p)).filter(|(score, _)| *score > 0).collect();
             found.sort_by(|(a, p), (b, q)| b.cmp(a).then_with(|| p.attr.cmp(&q.attr)));
             if json_mode {
-                let rows: Vec<Value> = found.iter().map(|(_, p)| json!({ "attr": p.attr, "version": p.version, "description": p.description,
-                    "commands": p.names(), "installed": p.installed(&pkgs) })).collect();
+                let rows: Vec<Value> = found.iter().map(|(_, p)| p.marked(json!({ "attr": p.attr, "version": p.version, "description": p.description,
+                    "commands": p.names(), "installed": p.installed(&pkgs) }))).collect();
                 let _ = writeln!(stdout, "{}", serde_json::to_string(&rows).unwrap_or_default());
                 return 0;
             }
             for (_, p) in &found {
-                let mark = if p.installed(&pkgs) { " [installed]" } else { "" };
+                let installed = if p.installed(&pkgs) { " [installed]" } else { "" };
+                let mark = p.unavailable.as_ref().map(|why| format!("{installed} [{why}]")).unwrap_or_else(|| installed.to_string());
                 let _ = writeln!(stdout, "{} {}{mark}\n  {}\n  commands: {}", p.attr, p.version, p.description, p.command_names());
             }
             if found.is_empty() {
@@ -173,8 +187,8 @@ fn info(args: &[&str], pkgs: &Env, catalogue: Option<Vec<Package>>, stdout: &mut
     }
     let attr = attribute(name);
     if let Some(p) = catalogue.iter().flatten().find(|p| p.attr == attr) {
-        let info = json!({ "attr": p.attr, "version": p.version, "description": p.description, "installed": p.installed(pkgs),
-            "commands": p.commands.iter().map(|c| json!({ "name": c.name, "ref": c.cas_ref })).collect::<Vec<_>>() });
+        let info = p.marked(json!({ "attr": p.attr, "version": p.version, "description": p.description, "installed": p.installed(pkgs),
+            "commands": p.commands.iter().map(|c| json!({ "name": c.name, "ref": c.cas_ref })).collect::<Vec<_>>() }));
         let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&info).unwrap_or_default());
         return 0;
     }
@@ -207,6 +221,10 @@ fn add(specs: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: &[Package], 
         if package.installed(pkgs) {
             let _ = writeln!(stdout, "{attr} {} is already installed: {}", package.version, package.command_names());
             continue;
+        }
+        if let Some(why) = &package.unavailable {
+            let _ = writeln!(stderr, "pkg add: {attr} {why}; add it again once this one is updated, or look for another with: pkg search <word>");
+            return 1;
         }
         if let Some(c) = package.commands.iter().find(|c| c.refused) {
             let _ = writeln!(stderr, "pkg add: {} of {attr} uses Wasm exceptions, which this OS was created without (exceptions: 'wasm-eh-v1')", c.name);
@@ -288,8 +306,52 @@ fn stage_all(topic: &str, action: &str, verb: &str, inputs: &[Value], stdout: &m
     0
 }
 
+/// In a package's record: somebody asked for the package itself.
+const ASKED: &str = "*";
+
+/// What a removal takes along, and the first named package that one which stays still needs.
+struct Removal<'a> {
+    along: Vec<&'a str>,
+    needed: Option<(&'a str, Vec<&'a str>)>,
+}
+
+/// The packages that stay without `gone`: those asked for, and what they need. The same rule as
+/// package-needs.mjs. A package with no record was asked for.
+fn staying<'a>(pkgs: &'a Env, why: &BTreeMap<String, Vec<String>>, gone: &BTreeSet<&str>) -> BTreeSet<&'a str> {
+    let left = || pkgs.keys().map(String::as_str).filter(|name| !gone.contains(name));
+    let mut stay: BTreeSet<&str> = left().filter(|name| why.get(*name).is_none_or(|by| by.iter().any(|b| b == ASKED))).collect();
+    loop {
+        let more: Vec<&str> = left().filter(|name| !stay.contains(name) && why.get(*name).is_some_and(|by| by.iter().any(|b| stay.contains(b.as_str())))).collect();
+        if more.is_empty() {
+            return stay;
+        }
+        stay.extend(more);
+    }
+}
+
+fn plan_removal<'a>(pkgs: &'a Env, env: &Env, names: &[&'a str]) -> Removal<'a> {
+    let why: BTreeMap<String, Vec<String>> = env.get("CHRONOLOG_PACKAGE_NEEDS").and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
+    let named: BTreeSet<&str> = names.iter().copied().collect();
+    let after = staying(pkgs, &why, &named);
+    let along = staying(pkgs, &why, &BTreeSet::new()).into_iter().filter(|name| !named.contains(name) && !after.contains(name)).collect();
+    let needed = names.iter().find_map(|name| {
+        let by: Vec<&str> = why.get(*name)?.iter().filter_map(|b| after.get(b.as_str()).copied()).collect();
+        (!by.is_empty()).then_some((*name, by))
+    });
+    Removal { along, needed }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
 /// `remove <package...>`: a package of the catalogue is all the commands installed from it, any other
-/// name one installed command.
+/// name one installed command. What came only with them is asked for too, by name: a vote covers what
+/// it says. So an approved run removes exactly what it names.
 fn remove(args: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: Option<&[Package]>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     if args.is_empty() {
         let _ = writeln!(stderr, "usage: chronolog pkg remove <package...>");
@@ -318,7 +380,18 @@ fn remove(args: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: Option<&[P
         let inputs: Vec<Value> = names.iter().map(|name| json!({ "name": name })).collect();
         return stage_all(topic, "removePackage", "removes", &inputs, stdout, stderr);
     }
-    request("remove", &names, &format!("pkg remove {}", args.join(" ")), cwd, env, stdout, stderr)
+    let Removal { along, needed } = plan_removal(pkgs, env, &names);
+    if let Some((name, by)) = needed {
+        let _ = writeln!(stderr, "pkg remove: {name} stays: {} {} it", listed(&by), if by.len() > 1 { "need" } else { "needs" });
+        return 1;
+    }
+    let mut all = [names.as_slice(), along.as_slice()].concat();
+    all.sort_unstable();
+    let status = request("remove", &all, &format!("pkg remove {}", args.join(" ")), cwd, env, stdout, stderr);
+    if status == 0 && !along.is_empty() {
+        let _ = writeln!(stdout, "{} {} with {}: nothing else needs {}", listed(&along), if along.len() > 1 { "go" } else { "goes" }, listed(&names), if along.len() > 1 { "them" } else { "it" });
+    }
+    status
 }
 
 #[cfg(test)]
@@ -332,8 +405,9 @@ mod tests {
             { "attr": "figlet", "version": "2.2.5", "description": "Large letters out of ordinary text",
               "commands": [{ "name": "figlet", "ref": REFS[0] }, { "name": "chkfont", "ref": REFS[1] }] },
             { "attr": "gawk", "version": "5.4.1", "description": "GNU awk", "commands": [{ "name": "awk", "ref": REFS[2], "exceptions": "wasm-eh-v1" }] },
+            { "attr": "zip", "version": "3.0", "description": "Archiver", "unavailable": "needs a newer page version", "commands": [{ "name": "zip", "ref": "cas:sha256-ee" }] },
             { "attr": "jq", "version": "1.8", "description": "JSON processor", "commands": [{ "name": "jq", "ref": REFS[3], "image": true }] },
-            { "attr": "nix", "version": "2", "description": "Evaluates", "commands": [{ "name": "nix", "ref": "cas:sha256-ee" }, { "name": "nixpkgs", "ref": "cas:sha256-ff", "tree": true }] },
+            { "attr": "nix", "version": "2", "description": "Evaluates", "commands": [{ "name": "nix", "ref": "cas:sha256-a0" }, { "name": "nixpkgs", "ref": "cas:sha256-a1", "tree": true }] },
         ] }).to_string()
     }
 
@@ -352,12 +426,12 @@ mod tests {
         let (_, out, _) = pkg("search --json", &[("CHRONOLOG_PACKAGES", r#"{"figlet":"cas:sha256-aa","chkfont":"cas:sha256-bb","jq":"cas:sha256-other"}"#)]);
         let rows: Value = serde_json::from_str(&out).unwrap();
         let installed: Vec<_> = rows.as_array().unwrap().iter().map(|r| (r["attr"].as_str().unwrap(), r["installed"].as_bool().unwrap())).collect();
-        assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false)], "another jq hides the image's");
+        assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false), ("zip", false)], "another jq hides the image's");
         assert_eq!(pkg("search nothing-like-it", &[]).0, 1);
         let added = |packages| [("CHRONOLOG_PACKAGES", packages)];
-        let whole = added(r#"{"nix":"cas:sha256-ee","nixpkgs":"cas:sha256-ff"}"#);
+        let whole = added(r#"{"nix":"cas:sha256-a0","nixpkgs":"cas:sha256-a1"}"#);
         assert_eq!(pkg("search nix", &whole).1, "nix 2 [installed]\n  Evaluates\n  commands: nix\n", "what it reads is no command");
-        assert_eq!(pkg("search nix", &added(r#"{"nix":"cas:sha256-ee"}"#)).1, "nix 2\n  Evaluates\n  commands: nix\n", "and without it, it is not whole");
+        assert_eq!(pkg("search nix", &added(r#"{"nix":"cas:sha256-a0"}"#)).1, "nix 2\n  Evaluates\n  commands: nix\n", "and without it, it is not whole");
     }
 
     #[test]
@@ -372,6 +446,32 @@ mod tests {
         // Outside Wasm a topic write fails: that it was tried shows that the request was made.
         assert_eq!(pkg("add nixpkgs#figlet", &[]).2, "chronolog sudo: chronolog_proc:topic_write_failed:-1\n");
         assert_eq!(pkg("add figlet", &[("CHRONOLOG_OS_TOPIC", "os/dev")]).2, "chronolog pkg: chronolog_proc:topic_write_failed:-1\n");
+    }
+
+    #[test]
+    fn what_this_runtime_cannot_start_says_so_before_anyone_tries() {
+        assert_eq!(pkg("search archiver", &[]).1, "zip 3.0 [needs a newer page version]\n  Archiver\n  commands: zip\n");
+        assert_eq!(pkg("list", &[("CHRONOLOG_PACKAGES", r#"{"figlet":"cas:sha256-aa","zip":"cas:sha256-ee"}"#)]).1,
+            "figlet\tcas:sha256-aa\nzip\tcas:sha256-ee\tneeds a newer page version\n");
+        let (status, _, err) = pkg("add zip", &[]);
+        assert!(status == 1 && err.starts_with("pkg add: zip needs a newer page version;"), "{err}");
+    }
+
+    #[test]
+    fn a_removal_takes_what_came_only_with_it() {
+        let env = |needs: &str| -> Env { [("CHRONOLOG_PACKAGE_NEEDS".to_string(), needs.to_string())].into() };
+        let pkgs: Env = ["markdown-it-py", "mdurl", "rich", "tree"].iter().map(|n| (n.to_string(), "cas:sha256-aa".to_string())).collect();
+        let plan = |needs: &str, names: &[&str]| -> (Vec<String>, Option<String>) {
+            let names: Vec<&str> = names.iter().map(|n| pkgs.get_key_value(*n).unwrap().0.as_str()).collect();
+            let Removal { along, needed } = plan_removal(&pkgs, &env(needs), &names);
+            (along.iter().map(|n| n.to_string()).collect(), needed.map(|(name, by)| format!("{name}<{}", by.join(","))))
+        };
+        let came = r#"{"markdown-it-py":["rich"],"mdurl":["markdown-it-py"]}"#;
+        assert_eq!(plan(came, &["rich"]), (vec!["markdown-it-py".into(), "mdurl".into()], None));
+        assert_eq!(plan(r#"{"markdown-it-py":["rich"],"mdurl":["*","markdown-it-py"]}"#, &["rich"]), (vec!["markdown-it-py".into()], None));
+        assert_eq!(plan(r#"{"markdown-it-py":["mdurl","rich"],"mdurl":["markdown-it-py"]}"#, &["rich"]).0.len(), 2, "a circle is not a reason to stay");
+        assert_eq!(plan(came, &["mdurl"]).1.as_deref(), Some("mdurl<markdown-it-py"));
+        assert_eq!(plan("{}", &["rich"]), (vec![], None), "without records everything was asked for");
     }
 
     #[test]

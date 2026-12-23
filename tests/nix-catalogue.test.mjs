@@ -211,6 +211,39 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   assert.deepEqual((await bob.query('sudo', { query: 'recent', arguments: {} }))[0].argv.slice(0, 3), ['chronolog', 'pkg', 'remove'])
 })
 
+test('`pkg remove` asks the room to remove also what came only with a package', { timeout: 120_000 }, async t => {
+  const { source } = await catalogueFiles(t, ['figlet'])
+  const [ann] = await openRoom(t, ['ann'])
+  await createOs(ann, { name: 'dev', sudoTopic: 'sudo', packages: {} })
+  await bindOsServices(ann, { name: 'dev', mail: null })
+  await claimOsAccount(ann, { name: 'dev', accountName: 'ann' })
+  const { figlet } = lockNixCatalogue(source.catalogue, ['test-figlet']).packages
+  const lock = (/** @type {Record<string, string[] | undefined>} */ why) => ({ format: 'chronolog-env-lock/v1',
+    packages: Object.fromEntries(Object.entries(why).map(([name, requiredBy]) => [name, { ref: figlet.ref, ...(requiredBy ? { requiredBy } : {}) }])) })
+  await provideNixPackages(ann.cas, source, [figlet.ref])
+  const installed = async () => Object.keys((await ann.query('os/dev', null)).packages).sort()
+  const rich = { rich: undefined, 'markdown-it-py': ['rich'], mdurl: ['markdown-it-py'] }
+  await applyLock(ann, { lock: lock(rich) })
+  assert.equal((await applyLock(ann, { lock: lock(rich) })).changed, false)
+  // Somebody else's environment asks for mdurl itself, and does not make it less needed
+  assert.equal((await applyLock(ann, { lock: lock({ mdurl: undefined }) })).changed, true)
+  assert.deepEqual((await ann.query('os/dev', null)).packages.mdurl.requiredBy, ['*', 'markdown-it-py'])
+  await assert.rejects(applyLock(ann, { lock: lock({ mdurl: ['not a name'] }) }), /os:invalid_required_by/u)
+
+  const sh = async (/** @type {string} */ cmd) => {
+    const run = await runOnOs(ann, { name: 'dev', cmd, writes: ['sudo'] })
+    assert.ok(run.result, run.code)
+    return run.result
+  }
+  assert.match((await sh('pkg remove mdurl')).stderr, /mdurl stays: markdown-it-py needs it/u)
+  const asked = await sh('pkg remove rich')
+  assert.match(asked.stdout, /^markdown-it-py goes with rich: nothing else needs it$/mu)
+  const [{ id, argv }] = await ann.query('sudo', { query: 'recent', arguments: {} })
+  assert.deepEqual(argv, ['chronolog', 'pkg', 'remove', 'markdown-it-py', 'rich'], 'the room votes on every name')
+  assert.deepEqual(await runApproved(ann, { id }), { outcome: 'accepted', code: null })
+  assert.deepEqual(await installed(), ['mdurl'])
+})
+
 test('chronolog env add, remove and apply keep the manifest and the lock', { timeout: 120_000 }, async t => {
   const { dir } = await catalogueFiles(t)
   const before = process.env.CHRONOLOG_NIX_CATALOGUE
@@ -242,7 +275,9 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   const next = await apply()
   assert.ok(next.installed.some(i => i.name === 'dos2unix'))
   assert.deepEqual(next.removed, ['chkfont', 'figlet', 'jq'])
-  assert.deepEqual((await env('remove', 'nixpkgs:test-dos2unix')).removed, { d: 'nixpkgs:test-dos2unix' })
+  const taken = await /** @type {Promise<any>} */ (runCli(['env', 'remove', 'nixpkgs:test-dos2unix', '--apply', ...files], { openSession: () => ({ app }) }))
+  assert.deepEqual([taken.removed, taken.applied.removed.includes('dos2unix')], [{ d: 'nixpkgs:test-dos2unix' }, true])
+  assert.deepEqual((await app.query('os/dev', null)).packages, {})
   await assert.rejects(env('remove', 'figlet'), /ENV_PACKAGE_NOT_LISTED:figlet/u)
 })
 
@@ -264,7 +299,12 @@ test('a package that needs a newer runtime is refused where it is locked, applie
   const lock = lockNixCatalogue(source.catalogue, ['test-gnused']) // made by a newer version
   lock.packages.sed.imports = ['wasi_ext.from_the_future']
   await assert.rejects(applyLock(app, { lock }), lacks)
-  const asked = await runOnOs(app, { name: 'dev', cmd: 'pkg add test-gnused', writes: ['sudo'] })
+  const sh = (/** @type {string} */ cmd) => runOnOs(app, { name: 'dev', cmd, writes: ['sudo'] })
+  assert.match((await sh('pkg search gnused')).result?.stdout ?? '', /^test-gnused \S+ \[needs a newer page version\]$/mu)
+  assert.doesNotMatch((await sh('pkg search figlet')).result?.stdout ?? '', /newer/u)
+  assert.match((await sh('pkg add test-gnused')).result?.stderr ?? '', /test-gnused needs a newer page version/u)
+  // A request made elsewhere, by an OS that has the runtime
+  const asked = await sh(`sudo chronolog pkg install sed=${lock.packages.sed.ref}`)
   assert.equal(asked.result?.exitCode, 0, asked.result?.stderr)
   const [{ id }] = await app.query('sudo', { query: 'recent', arguments: {} })
   await assert.rejects(runApproved(app, { id }), lacks)

@@ -8,7 +8,7 @@
 //! - Compound statements: `if ... then ... elif ... else ... fi`, `for x in ...; do ... done`,
 //!   `while ... do ... done`
 //! - Isolated groups and pipelines, scratch-backed `<(...)`, indexed arrays,
-//!   `set -euo pipefail`, `read -r`, and EXIT/INT traps
+//!   `set -euxo pipefail`, `read -r`, and EXIT/INT traps
 //! - Zero-overhead in-process dispatch for `coreutils`, `chronolog`, and `git`, plus
 //!   `chronolog_proc::spawn_package` for any `/pkg/<name>` Wasm tool!
 
@@ -59,6 +59,7 @@ pub struct Shell {
     pub pipefail: bool,
     pub arg0: String,
     nounset: bool,
+    xtrace: bool,
     ignore_errexit: bool,
     input_offset: usize,
     substitution_status: Option<i32>,
@@ -69,6 +70,15 @@ pub struct Shell {
     dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
     pub return_requested: Option<i32>,
+}
+
+/// A word as `set -x` shows it: quoted when the shell would otherwise read it differently.
+fn quoted(word: &str) -> Cow<'_, str> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_-./:=,+@%^".contains(&b) || b >= 0x80;
+    if !word.is_empty() && word.bytes().all(plain) {
+        return Cow::Borrowed(word);
+    }
+    Cow::Owned(format!("'{}'", word.replace('\'', "'\\''")))
 }
 
 impl Shell {
@@ -96,6 +106,7 @@ impl Shell {
             pipefail: false,
             arg0: "sh".into(),
             nounset: false,
+            xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
             substitution_status: None,
@@ -122,6 +133,7 @@ impl Shell {
             pipefail: false,
             arg0,
             nounset: false,
+            xtrace: false,
             ignore_errexit: false,
             input_offset: 0,
             substitution_status: None,
@@ -687,6 +699,9 @@ impl Shell {
         // Pure variable assignment (no command)
         if !grouped && cmd_start >= raw_words.len() {
             if let Some(code) = self.exit_requested { return code; }
+            if self.xtrace {
+                for (k, v) in &assigns { let _ = writeln!(stderr, "+ {k}={}", quoted(v)); }
+            }
             for (k, v) in assigns {
                 if self.arrays.contains_key(&k) {
                     Rc::make_mut(&mut self.arrays).get_mut(&k).unwrap().insert(0, v);
@@ -705,6 +720,11 @@ impl Shell {
         if let Some(code) = self.exit_requested { return code; }
         if argv.is_empty() && !grouped {
             return 0;
+        }
+        if self.xtrace && !argv.is_empty() {
+            let words = assigns.iter().map(|(k, v)| format!("{k}={}", quoted(v)));
+            let line: Vec<String> = words.chain(argv.iter().map(|a| quoted(a).into_owned())).collect();
+            let _ = writeln!(stderr, "+ {}", line.join(" "));
         }
 
         // Prepare input/output buffers according to redirections
@@ -974,25 +994,8 @@ impl Shell {
                 return code;
             }
             "sh" | "bash" => {
-                if args.first().map(String::as_str) == Some("-c") && args.len() >= 2 {
-                    let arg0 = args.get(2).cloned().unwrap_or_else(|| cmd.into());
-                    let mut sub = self.subshell(args.get(3..).unwrap_or_default().to_vec(), arg0);
-                    return sub.run_script(&args[1], &stdin[self.input_offset..], stdout, stderr);
-                }
-                if let Some(script_path) = args.first() {
-                    let abs = coreutils::resolve_path(&self.cwd, script_path);
-                    match fs::read_to_string(&abs) {
-                        Ok(src) => {
-                            let mut sub = self.subshell(args[1..].to_vec(), script_path.clone());
-                            return sub.run_script(&src, &stdin[self.input_offset..], stdout, stderr);
-                        }
-                        Err(e) => {
-                            let _ = writeln!(stderr, "sh: {script_path}: {e}");
-                            return 127;
-                        }
-                    }
-                }
-                return 0;
+                let mut sub = self.subshell(Vec::new(), cmd.into());
+                return sub.invoke(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr);
             }
             _ => {}
         }
