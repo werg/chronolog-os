@@ -26,7 +26,9 @@ export function judgeRun(result, code = null) {
   const out = `${result.stdout ?? ''}${result.stderr ?? ''}`
   if (TRAP.test(result.stderr ?? '') || result.exitCode === 134) return { pass: false, reason: 'trap', firstLine: out.split('\n')[0].slice(0, 160) }
   const firstLine = out.split('\n').find(l => l.trim())?.slice(0, 160) ?? ''
-  const pass = result.exitCode === 0 || (out.trim().length > 0 && /** @type {number} null compares as 0 */ (result.exitCode) < 126)
+  // 126 and up are what a shell says of a program that did not start or was killed; 255 is C's exit(-1)
+  const status = result.exitCode ?? 0
+  const pass = status === 0 || (out.trim().length > 0 && (status < 126 || status === 255))
   return { pass, exitCode: result.exitCode, firstLine, enosys: ENOSYS.test(out) }
 }
 
