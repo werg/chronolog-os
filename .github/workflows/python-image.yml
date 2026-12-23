@@ -15,6 +15,8 @@ on:
       - 'packages/nix-autoport/clang/**'
       - 'packages/nix-autoport/image-files.json'
       - 'packages/wasi-posix/include/**'
+      - 'packages/wasi-posix/src/**'
+      - 'packages/wasi-posix/Makefile'
       - 'packages/wasm-os/src/cpython.mjs'
       - 'packages/wasm-os/src/python-libs.mjs'
       - 'packages/wasm-os/src/jobs.mjs'
@@ -41,6 +43,8 @@ on:
       - 'packages/nix-autoport/clang/**'
       - 'packages/nix-autoport/image-files.json'
       - 'packages/wasi-posix/include/**'
+      - 'packages/wasi-posix/src/**'
+      - 'packages/wasi-posix/Makefile'
       - 'packages/wasm-os/src/cpython.mjs'
       - 'packages/wasm-os/src/python-libs.mjs'
       - 'packages/wasm-os/src/jobs.mjs'
@@ -79,12 +83,6 @@ jobs:
       - uses: ./.github/actions/wasi-output
         with:
           package: autoport.python.image.dynamic
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: autoport.python.wheelhouse
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: extension
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -94,6 +92,14 @@ jobs:
           python-version: '3.13.5'
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
+      - name: Run the interpreter just built, alone and with child processes
+        run: node packages/nix-autoport/python/smoke.mjs "$PYTHON_DYNAMIC_IMAGE" --case base --case processes
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: autoport.python.wheelhouse
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: extension
       - name: Import a C extension in a CPython job on the dynamic interpreter, run the wheelhouse's numpy, pandas, scipy and matplotlib, and %pip install numpy onto the drive
         run: node scripts/test-strict.mjs --group python-dynamic
 
