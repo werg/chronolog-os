@@ -89,17 +89,17 @@ def _child_watcher(module):
     module.os = Os()
 
 
-_builtins = {}
+# The commands the shell answers itself (chronolog-shell's `locate`). Known here, not asked of a
+# shell: programs probe for tools that are absent, and a process for each probe costs a job.
+_BUILTINS = frozenset("""echo printf pwd true false cat ls ll mkdir rm rmdir touch cp mv head tail wc grep
+    awk xargs sort uniq tr cut paste tac nl expr tee find stat uname whoami id groups mktemp readlink env
+    test [ cmp comm realpath diff patch sha256sum sha1sum base64 sleep basename dirname seq rev sed date
+    tar gzip gunzip zcat zstd unzstd zstdcat which chronolog pkg git chmod ln file dd timeout""".split())
 
 
 def _builtin(name):
-    """Whether the shell has `name` built in, such as git, ls or sort: no program in /pkg to start."""
-    if '/' in name or os.path.exists('/pkg/' + name):
-        return False
-    if name not in _builtins:
-        import subprocess
-        _builtins[name] = subprocess.call(['/pkg/sh', '-c', 'command -v "$0" >/dev/null', name]) == 0
-    return _builtins[name]
+    """Whether the shell has `name` built in: no program in /pkg to start."""
+    return name in _BUILTINS and not os.path.exists('/pkg/' + name)
 
 
 def _subprocess(module):
