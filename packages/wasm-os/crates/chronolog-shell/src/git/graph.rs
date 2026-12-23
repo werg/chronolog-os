@@ -210,7 +210,7 @@ impl Graph {
     fn collapsing_line(&mut self, line: &mut String) {
         let mut used_horizontal = false;
         let (mut edge, mut edge_target) = (-1i32, -1i32);
-        let old = std::mem::replace(&mut self.mapping, Vec::new());
+        let old = std::mem::take(&mut self.mapping);
         self.mapping = vec![-1; old.len()];
         for (i, &target) in old.iter().enumerate() {
             if target < 0 { continue; }

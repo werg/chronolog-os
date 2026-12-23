@@ -536,6 +536,9 @@ impl Repo {
     pub fn paths(&self, args: &[String]) -> Result<Paths, Fail> {
         let mut specs = Vec::new();
         for arg in args {
+            if arg.is_empty() {
+                return Err(Fail::fatal("empty string is not a valid pathspec. please use . instead if you meant to match all paths"));
+            }
             let arg = arg.strip_prefix(":/").map_or_else(|| arg.clone(), |top| self.full(top));
             let rel = self.rel(&arg)?;
             let glob = rel.contains(['*', '?', '[']).then(|| {

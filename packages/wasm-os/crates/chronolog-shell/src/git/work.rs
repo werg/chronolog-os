@@ -1068,7 +1068,7 @@ pub fn checkout(io: &mut Io, args: &[String]) -> Res {
         return Ok(());
     };
     if target == "-" { target = previous(&repo)?; }
-    if repo.resolve(&target).is_none() && repo.meta.branches.get(&format!("refs/heads/{target}")).is_none() {
+    if repo.resolve(&target).is_none() && !repo.meta.branches.contains_key(&format!("refs/heads/{target}")) {
         if Some(&target) == repo.branch().as_ref() {
             if !quiet { note!(io, "Already on '{target}'"); }
             return Ok(());
@@ -1326,7 +1326,7 @@ pub fn clean(io: &mut Io, args: &[String]) -> Res {
     }
     let words = o.all();
     // Without paths, what lies under the folder the command runs in
-    let paths = if words.is_empty() { repo.paths(&[io.ctx.cwd.clone()])? } else { repo.paths(&words)? };
+    let paths = if words.is_empty() { repo.paths(std::slice::from_ref(&io.ctx.cwd))? } else { repo.paths(&words)? };
     let (untracked, ignored) = repo.untracked(true);
     let mut chosen: Vec<String> = if o.has("X") { ignored } else if o.has("x") { untracked.into_iter().chain(ignored).collect() } else { untracked };
     chosen.sort();
@@ -1350,7 +1350,7 @@ pub fn ls_files(io: &mut Io, args: &[String]) -> Res {
     let o = parse("ls-files", "c|cached s|stage o|others m|modified d|deleted u|unmerged i|ignored exclude-standard error-unmatch z", args)?;
     let repo = io.ctx.repo()?;
     let words = o.all();
-    let paths = if words.is_empty() { repo.paths(&[io.ctx.cwd.clone()])? } else { repo.paths(&words)? };
+    let paths = if words.is_empty() { repo.paths(std::slice::from_ref(&io.ctx.cwd))? } else { repo.paths(&words)? };
     let end = if o.has("z") { '\0' } else { '\n' };
     let mut print = |line: String| { let _ = write!(io.out, "{line}{end}"); };
     let shown = |p: &str| if o.has("z") { repo.shown(p) } else { diff::quote(&repo.shown(p)) };

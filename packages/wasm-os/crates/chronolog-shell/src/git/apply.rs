@@ -15,7 +15,7 @@ fn mail(repo: &Repo, sha: &str, number: &str) -> Result<Vec<u8>, Fail> {
     let _ = writeln!(out, "From {sha} Mon Sep 17 00:00:00 2001\nFrom: {} <{}>\nDate: {}\nSubject: [PATCH{number}] {}\n", author.name, author.email, history::date(&author, "rfc"), commit.subject());
     let body = commit.body();
     if !body.is_empty() {
-        let _ = write!(out, "{}\n", body.trim_end());
+        let _ = writeln!(out, "{}", body.trim_end());
     }
     out.extend_from_slice(b"---\n");
     let changes = history::changes_of(repo, sha, &|_| true)?;
