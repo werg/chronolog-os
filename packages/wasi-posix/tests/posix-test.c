@@ -443,6 +443,12 @@ int main(int argc, char **argv, char **envp) {
     printf("blocked: got=%d\n", got);
     int rc = sigsuspend(&none);
     printf("sigsuspend: %d %s got=%d\n", rc, errno == EINTR ? "EINTR" : strerror(errno), got);
+    raise(SIGUSR1);
+    int before = got, waited = 0;
+    got = 0;
+    rc = sigwait(&block, &waited);
+    printf("sigwait: %d signal %d, handler ran %d\n", rc, waited, got);
+    got = before;
     rc = sigsuspend(&none);
     printf("nothing to wait for: %d %s\n", rc, errno == EDEADLK ? "EDEADLK" : strerror(errno));
     errno = ENOENT;

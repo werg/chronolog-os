@@ -22,6 +22,7 @@ static int settled(int rc, const struct stat *st, mode_t mode) {
 }
 W int fchmodat(int fd, const char *path, mode_t mode, int flags) {
   struct stat st;
+  mode &= 07777; /* callers pass st_mode whole */
   char buf[PATH_MAX], *relative = buf;
   const char *prefix;
   if (fstatat(fd, path, &st, flags & AT_SYMLINK_NOFOLLOW)) return -1;
@@ -37,6 +38,7 @@ W int chmod(const char *path, mode_t mode) { return fchmodat(AT_FDCWD, path, mod
 W int lchmod(const char *path, mode_t mode) { return fchmodat(AT_FDCWD, path, mode, AT_SYMLINK_NOFOLLOW); }
 W int fchmod(int fd, mode_t mode) {
   struct stat st;
+  mode &= 07777;
   if (fstat(fd, &st)) return -1;
   return settled(mode & 07000 ? ENOSYS : __chronolog_ext_fd_chmod(fd, mode), &st, mode);
 }

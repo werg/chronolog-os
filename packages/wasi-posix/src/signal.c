@@ -19,6 +19,7 @@ static struct sigaction actions[MAX_SIGNAL + 1];
 static unsigned long long blocked, pending, interrupting;
 static int depth;
 static unsigned long handled; /* handlers run so far */
+static unsigned long long awaited; /* in sigwait: these end the wait, still blocked */
 static int suspended;          /* in sigsuspend: any handler ends the wait, SA_RESTART or not */
 
 /* How many handlers are running. sigsetjmp saves it and siglongjmp restores it, so a handler
@@ -140,7 +141,7 @@ int __chronolog_signals_dispatch(void) {
   }
   unsigned long before = handled;
   int interrupted = deliver_pending();
-  return interrupted || (suspended && handled != before);
+  return (interrupted || (suspended && handled != before)) || (pending & awaited);
 }
 
 int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict old) {
@@ -229,6 +230,24 @@ int sigsuspend(const sigset_t *mask) {
   int ran = handled != before;
   deliver_pending();
   return fail(ran ? EINTR : EDEADLK);
+}
+
+/* Take one signal of the set without running its handler; EDEADLK as for sigsuspend. */
+int sigwait(const sigset_t *restrict set, int *restrict sig) {
+  unsigned long long mask = to_mask(set), saved = blocked, was = awaited;
+  blocked |= mask;
+  awaited = mask;
+  __chronolog_signals_dispatch();
+  if (!(pending & mask)) poll(NULL, 0, INT_MAX);
+  awaited = was;
+  blocked = saved;
+  for (int s = 1; s <= MAX_SIGNAL; s++) {
+    if (!(pending & mask & BIT(s))) continue;
+    pending &= ~BIT(s);
+    *sig = s;
+    return 0;
+  }
+  return EDEADLK;
 }
 
 int pause(void) {

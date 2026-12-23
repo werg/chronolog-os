@@ -13,7 +13,7 @@ int main(void) {
     if (mkstemp(name) < 0) return 1;
     struct stat st;
     printf("created %o", stat(name, &st) ? 0 : st.st_mode & 07777);
-    printf(", chmod %d", chmod(name, 0755));
+    printf(", chmod %d", chmod(name, S_IFREG | 0755));
     printf(" -> %o", stat(name, &st) ? 0 : st.st_mode & 07777);
     printf(", setuid bit %d %s\n", chmod(name, 04755), errno == ENOSYS ? "ENOSYS" : strerror(errno));
     umask(027);

@@ -100,6 +100,7 @@ int kill(pid_t, int);
 int killpg(pid_t, int);
 int siginterrupt(int, int);
 int sigsuspend(const sigset_t *);
+int sigwait(const sigset_t *__restrict, int *__restrict);
 int sigpause(int);
 int sighold(int);
 int sigrelse(int);
