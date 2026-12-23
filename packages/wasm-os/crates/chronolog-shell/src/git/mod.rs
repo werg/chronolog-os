@@ -251,7 +251,7 @@ fn dispatch(io: &mut Io, args: &[String], exec: Option<&mut Exec>) -> Res {
             }
             // Nothing is paged or coloured here
             "--no-pager" | "-P" | "--no-optional-locks" => idx += 1,
-            "--version" | "-v" => {
+            "version" | "--version" | "-v" => {
                 out!(io, "git version 2.47.0.chronolog");
                 return Ok(());
             }

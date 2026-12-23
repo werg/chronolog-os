@@ -822,6 +822,14 @@ g@x.test
 "##, "{}", ran.err);
 }
 
+/// Build scripts ask for the version before anything else, repository or not.
+#[test]
+fn the_version_is_told_outside_a_repository_and_another_word_is_refused() {
+    let ran = session("version", "git --version; echo $?; git version; echo $?; git versions; echo $?");
+    assert_eq!(ran.out, "git version 2.47.0.chronolog\n0\ngit version 2.47.0.chronolog\n0\n1\n", "{}", ran.err);
+    assert!(ran.err.contains("'versions' is not a command this built-in git supports"), "{}", ran.err);
+}
+
 /// Every command reads its options the same way: one it does not know ends it before it acts.
 #[test]
 fn an_option_that_is_not_supported_is_refused_and_nothing_happens() {
