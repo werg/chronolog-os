@@ -60,7 +60,9 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
   await bindOsTopic(app, 'vfs', { accountsTopic: 'os/dev' })
   const os = await createOs(app, { name: 'dev', ...osOptions, jobs: await jobs(app.cas) })
   const config = present(app.session.authority.latest().registers.bindings.get('os/dev')).config
-  await bindProcTree(app, { descriptors: jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (config)) })
+  const descriptors = jobDescriptors(/** @type {import('../packages/wasm-os/src/shapes.mjs').OsConfig} */ (config))
+  // An OS without terminal programs needs no process tree
+  if (descriptors.length) await bindProcTree(app, { descriptors })
   const proc = (pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
   const deliver = (pid, data) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
   // Each input is one signed operation; it applies the drive writes its step stages.

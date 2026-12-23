@@ -2,7 +2,11 @@
 # Build choices for the wasi-posix target (libchronolog-posix linked). Platform-wide choices come
 # first; the per-package entries are the ones no generic rule covers, each with its reason. They
 # came out of porting these packages by hand (Track G) and are the only per-package rules.
-final: prev: {
+# `bin`: where the runtime has its commands.
+{ bin }: final: prev: {
+  # diff3 has the shell run "diff", and the shell's own diff has fewer options than this package's.
+  diffutils = prev.diffutils.overrideAttrs (o: { makeFlags = (o.makeFlags or [ ]) ++ [ "gdiff=${bin}/diff" ]; });
+
   # Platform: the quantum runtime has no /usr/share, so terminfo is compiled in.
   ncurses = prev.ncurses.overrideAttrs (o: {
     configureFlags = (o.configureFlags or [ ]) ++ [
@@ -13,16 +17,11 @@ final: prev: {
   # gawk: extensions need dlopen.
   gawk = prev.gawk.overrideAttrs (o: { configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-extensions" ]; });
 
-  # lua 5.4: the POSIX platform (popen, WEXITSTATUS) instead of linux, which wants dlopen.
-  lua5_4 = prev.lua5_4.overrideAttrs (o: {
-    makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags;
-  });
-
-  # gzip built this way takes its mode from its name; nixpkgs installs shell scripts for these.
-  gzip = prev.gzip.overrideAttrs (o: {
-    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DGNU_STANDARD=0" ]; };
-    postInstall = (o.postInstall or "") + "\nfor name in gunzip uncompress zcat; do ln -sf gzip $out/bin/$name; done\n";
-  });
+  # lua: the POSIX platform (popen, WEXITSTATUS) instead of linux, which wants dlopen, or generic.
+  lua5_1 = prev.lua5_1.overrideAttrs (o: { makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags; });
+  lua5_2 = prev.lua5_2.overrideAttrs (o: { makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags; });
+  lua5_3 = prev.lua5_3.overrideAttrs (o: { makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags; });
+  lua5_4 = prev.lua5_4.overrideAttrs (o: { makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags; });
 
   # unzip knows Unix systems by name, and includes neither unistd.h nor utime.h for one it does not know.
   unzip = prev.unzip.overrideAttrs (o: {

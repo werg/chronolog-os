@@ -24,7 +24,7 @@ import { assertAttr, nix, nixErrorLine } from './nix.mjs'
 /** @typedef {Extract<Build, { ok: true }>} Built */
 /** @typedef {{ name: string, bytes: number, errors: string[], exceptions?: 'wasm-eh-v1' | null }} BinaryCheck */
 /** @typedef {{ ok: boolean, errors: string[], binaries: BinaryCheck[], manifest?: OutputManifest }} Validation */
-/** @typedef {{ name: string, pkgRef: string, sha256: string, bytes: number, exceptions: 'wasm-eh-v1' | null, aliasOf?: string, imports?: string[] }} PackagedCommand `imports`: what it needs beyond WASI Preview 1 */
+/** @typedef {{ name: string, pkgRef: string, sha256: string, bytes: number, exceptions: 'wasm-eh-v1' | null, aliasOf?: string, limits?: import('../shapes.mjs').ProgramLimits, imports?: string[] }} PackagedCommand `imports`: what it needs beyond WASI Preview 1 */
 /**
  * The package manifest a registry release's `drvRef` names, as stored.
  * @typedef {object} PackageManifest
@@ -276,7 +276,7 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
   const commands = manifest.binaries.map(b => {
     const { file, sha256: digest, bytes, exceptions } = programOf(b)
     const imports = formatOf(manifest.target) === 'wasm' ? extensionImports(/** @type {Uint8Array<ArrayBuffer>} never shared memory */ (read(file))) : []
-    return { name: b.name, pkgRef: refs[b.name], sha256: digest, bytes, exceptions: exceptions ?? null, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(imports.length ? { imports } : {}) }
+    return { name: b.name, pkgRef: refs[b.name], sha256: digest, bytes, exceptions: exceptions ?? null, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(b.limits ? { limits: b.limits } : {}), ...(imports.length ? { imports } : {}) }
   })
   const description = `${manifest.pname} ${manifest.version} (nixpkgs ${manifest.attr})`
   /** @type {PackageManifest} */
