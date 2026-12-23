@@ -53,7 +53,11 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   const { hits } = facts.lua5_4.scan
   const noSetjmp = verdictOf('lua5_4', { posix: true, scan: { ...facts.lua5_4.scan, hits: { ...hits, setjmp: { count: 0, files: [] } } } })
   assert.deepEqual(kinds(present(noSetjmp.targets['wasi-posix']).needs).sort(), ['posix-processes', 'posix-termios'], 'only setjmp asks for exceptions')
-  assert.equal(verdictOf('nano', { posix: true }).verdict, 'rv64-static', 'threads still block with the POSIX layer')
+  // Both are in the OS image, built from this target.
+  const nano = verdictOf('nano', { posix: true }), gawkPosix = verdictOf('gawk', { posix: true })
+  assert.deepEqual([nano.verdict, kinds(present(nano.targets['wasi-posix']).limits)], ['wasi-posix', ['threads']], 'nano works without its thread')
+  assert.deepEqual([gawkPosix.verdict, kinds(present(gawkPosix.targets['wasi-posix']).limits)], ['wasi-posix', ['network']], 'gawk works but for /inet')
+  assert.equal(verdictOf('cowsay', { posix: true }).verdict, 'rv64-static', 'a script needs its interpreter, not the POSIX layer')
   assert.equal(verdictOf('lua5_4').targets['wasi-posix'], undefined, 'no POSIX target without the library')
 
   assert.equal(verdictOf('figlet').verdict, 'wasi-A', 'ioctl window-size code behind #ifdef is not a terminal dependency')
@@ -184,10 +188,11 @@ test('conversion drops scripts from bin/ and rewrites carried store paths at equ
   writeFileSync(join(dir, 'figlet'), MODULES.good)
   writeFileSync(join(dir, 'figlist'), '#!/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh\nls\n')
   writeFileSync(join(dir, 'README'), 'not a program\n')
+  writeFileSync(join(dir, '['), MODULES.good)
   const { candidates, dropped } = sortExecutables(dir, 'wasi')
   assert.deepEqual(candidates.map(c => c.name), ['figlet'])
-  assert.deepEqual(dropped.map(d => [d.name, d.reason]), [['README', 'unknown file format'], ['figlist', 'script']])
-  assert.equal(dropped[1].interpreter, '/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh')
+  assert.deepEqual(dropped.map(d => [d.name, d.reason]), [['README', 'unknown file format'], ['[', 'not a command name'], ['figlist', 'script']])
+  assert.equal(dropped[2].interpreter, '/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh')
   assert.deepEqual(sortExecutables(dir, 'rv64').candidates, [], 'a wasm file is not an rv64 executable')
 
   const own = '/nix/store/371rn24yn3m8l276xz14laazfgl69hdb-figlet-static-wasm32-unknown-wasip1-2.2.5'
