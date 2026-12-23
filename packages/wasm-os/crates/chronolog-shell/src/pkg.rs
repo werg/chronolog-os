@@ -23,6 +23,8 @@ struct Command {
     image: bool,
     /// It needs the exceptions profile, which this OS lacks.
     refused: bool,
+    /// No command, but files the package's commands read.
+    tree: bool,
 }
 
 struct Package {
@@ -43,7 +45,7 @@ fn parse_list(text: &str) -> Option<Vec<Package>> {
             description: field(p, "description")?,
             commands: p["commands"].as_array()?.iter().map(|c| {
                 let needs = c["exceptions"].as_str();
-                Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true, refused: needs.is_some() && needs != profile })
+                Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true, refused: needs.is_some() && needs != profile, tree: c["tree"] == true })
             }).collect::<Option<_>>()?,
         })
     }).collect()
@@ -61,8 +63,13 @@ impl Package {
         self.commands.iter().all(|c| c.installed(pkgs))
     }
 
+    /// What it is run by.
+    fn names(&self) -> Vec<&str> {
+        self.commands.iter().filter(|c| !c.tree).map(|c| c.name.as_str()).collect()
+    }
+
     fn command_names(&self) -> String {
-        self.commands.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+        self.names().join(", ")
     }
 
     /// How well it answers `words`: 0 when a word is nowhere in it.
@@ -112,7 +119,7 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
             found.sort_by(|(a, p), (b, q)| b.cmp(a).then_with(|| p.attr.cmp(&q.attr)));
             if json_mode {
                 let rows: Vec<Value> = found.iter().map(|(_, p)| json!({ "attr": p.attr, "version": p.version, "description": p.description,
-                    "commands": p.commands.iter().map(|c| &c.name).collect::<Vec<_>>(), "installed": p.installed(&pkgs) })).collect();
+                    "commands": p.names(), "installed": p.installed(&pkgs) })).collect();
                 let _ = writeln!(stdout, "{}", serde_json::to_string(&rows).unwrap_or_default());
                 return 0;
             }
@@ -189,8 +196,8 @@ fn add(specs: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: &[Package], 
                 format!("Python packages install with: pip install {rest}")
             } else if let Some(rest) = spec.strip_prefix("npm:") {
                 format!("npm packages install with: npm install {rest}")
-            } else if let Some(p) = catalogue.iter().find(|p| p.commands.iter().any(|c| c.name == attr)) {
-                format!("it is a command of {}: pkg add {}", p.attr, p.attr)
+            } else if let Some((p, c)) = catalogue.iter().find_map(|p| Some((p, p.commands.iter().find(|c| c.name == attr)?))) {
+                format!("it {} {}: pkg add {}", if c.tree { "comes with" } else { "is a command of" }, p.attr, p.attr)
             } else {
                 "look for it with: pkg search <word>".to_string()
             };
@@ -326,6 +333,7 @@ mod tests {
               "commands": [{ "name": "figlet", "ref": REFS[0] }, { "name": "chkfont", "ref": REFS[1] }] },
             { "attr": "gawk", "version": "5.4.1", "description": "GNU awk", "commands": [{ "name": "awk", "ref": REFS[2], "exceptions": "wasm-eh-v1" }] },
             { "attr": "jq", "version": "1.8", "description": "JSON processor", "commands": [{ "name": "jq", "ref": REFS[3], "image": true }] },
+            { "attr": "nix", "version": "2", "description": "Evaluates", "commands": [{ "name": "nix", "ref": "cas:sha256-ee" }, { "name": "nixpkgs", "ref": "cas:sha256-ff", "tree": true }] },
         ] }).to_string()
     }
 
@@ -346,6 +354,10 @@ mod tests {
         let installed: Vec<_> = rows.as_array().unwrap().iter().map(|r| (r["attr"].as_str().unwrap(), r["installed"].as_bool().unwrap())).collect();
         assert_eq!(installed, [("figlet", true), ("gawk", false), ("jq", false)], "another jq hides the image's");
         assert_eq!(pkg("search nothing-like-it", &[]).0, 1);
+        let added = |packages| [("CHRONOLOG_PACKAGES", packages)];
+        let whole = added(r#"{"nix":"cas:sha256-ee","nixpkgs":"cas:sha256-ff"}"#);
+        assert_eq!(pkg("search nix", &whole).1, "nix 2 [installed]\n  Evaluates\n  commands: nix\n", "what it reads is no command");
+        assert_eq!(pkg("search nix", &added(r#"{"nix":"cas:sha256-ee"}"#)).1, "nix 2\n  Evaluates\n  commands: nix\n", "and without it, it is not whole");
     }
 
     #[test]
@@ -354,6 +366,7 @@ mod tests {
         assert_eq!((status, out.as_str()), (0, "jq 1.8 is already installed: jq\n"));
         let (status, _, err) = pkg("add awk", &[]);
         assert_eq!((status, err.as_str()), (1, "pkg add: no package named awk; it is a command of gawk: pkg add gawk\n"));
+        assert_eq!(pkg("add nixpkgs", &[]).2, "pkg add: no package named nixpkgs; it comes with nix: pkg add nix\n");
         assert!(pkg("add nixpkgs:gawk", &[]).2.contains("uses Wasm exceptions"));
         assert!(pkg("add pypi:rich", &[]).2.contains("pip install rich"));
         // Outside Wasm a topic write fails: that it was tried shows that the request was made.
