@@ -8,7 +8,9 @@ import { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import { NativeBytesStore } from '@chronolog/peer-session/native'
 import { publishLockedStarter } from './registry.mjs'
 import { resolveCoreLock } from './core.mjs'
+import { addPackages, envDigest, listPackages, removePackages, searchPackages } from './env-edit.mjs'
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.mjs'
+import { nixSpecAttr } from './nix-catalogue.mjs'
 import { proveProcess, verifyProcessProof } from './zk.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
 
@@ -17,12 +19,18 @@ import { readStarterPackageBytes } from './packages.mjs'
 
 const help = `chronolog env init [--preset web|python|coding|data|systems|full|minimal] [--channel core]
   [--execution-policy auto|wasm-only|linux-rv64|linux-arm64]
+chronolog env search [word...]                     what can be added: converted nixpkgs packages and built-in tools
+chronolog env add <package...> [--apply --session host.mjs]
+  figlet or nixpkgs:figlet, pypi:rich, npm:nanoid, starter:rg, oci://...; writes the manifest and the lock
+chronolog env remove <package...> [--apply --session host.mjs]
+chronolog env list
+chronolog env apply --session host.mjs [--os dev] [--prune]   (locks a new or changed manifest itself)
+chronolog env diff --session host.mjs [--os dev] [--prune]    (what apply would change)
 chronolog env lock [--session host.mjs] [--precompile]
-chronolog env diff|apply --session host.mjs [--os dev] [--prune]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
 chronolog pkg publish --name starterMount --channel core --session host.mjs
-chronolog pkg check <nixpkgs attr>...                    (needs Nix and this repository's flake)
-chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix|rv64] [--channel core --session host.mjs]
+chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix|rv64] [--channel core --session host.mjs]   (needs Nix)
+chronolog pkg check <nixpkgs attr>...                    (a guess without a build; needs Nix and a Chronolog OS checkout)
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
 chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
   [--work dir] [--prover path] -- <module.wasm|starter-package> [args...]
@@ -89,6 +97,7 @@ async function runZk(/** @type {string[]} */ args) {
  * @property {Record<string, CliChannel>} [channels]
  * @property {Omit<Parameters<typeof resolveCoreLock>[1], 'cas' | 'preset'> & { requiredPreset?: string, locks?: Record<string, Parameters<typeof resolveCoreLock>[0]> }} [core]
  * @property {typeof fetch} [fetchFn]
+ * @property {readonly string[]} [hostRoots] content roots the log's host holds whole (its nixpkgs catalogue)
  * @property {import('./env.mjs').LockEnvOptions['verifyPublishers']} [verifyPublishers]
  * @property {import('./env.mjs').LockEnvOptions['ociMirrors']} [ociMirrors]
  * @property {{ signingSeed?: Uint8Array }} [builderIdentity]
@@ -108,7 +117,7 @@ export async function runCli(args, { openSession } = {}) {
     args, allowPositionals: true,
     options: {
       preset: { type: 'string', default: 'web' }, os: { type: 'string', default: 'dev' },
-      precompile: { type: 'boolean' },
+      precompile: { type: 'boolean' }, apply: { type: 'boolean' },
       channel: { type: 'string' }, session: { type: 'string' }, name: { type: 'string' }, prune: { type: 'boolean' },
       'execution-policy': { type: 'string' },
       manifest: { type: 'string' }, target: { type: 'string' },
@@ -141,11 +150,18 @@ export async function runCli(args, { openSession } = {}) {
   }
   const importing = group === 'pkg' && action === 'import' && values.name && spec && positionals.length === 3
   const publishing = group === 'pkg' && action === 'publish' && values.name && values.channel && positionals.length === 2
-  if (!importing && !publishing && (group !== 'env' || !['lock', 'diff', 'apply'].includes(action) || positionals.length !== 2)) throw new Error(help)
+  const editing = group === 'env' && (action === 'add' || action === 'remove')
+  if (!importing && !publishing && !(editing && spec) && !(group === 'env' && (action === 'search' || (positionals.length === 2 && ['lock', 'diff', 'apply', 'list'].includes(action))))) throw new Error(help)
+  if (values.apply && !editing) throw new Error(help)
+  if (action === 'search') return searchPackages(positionals.slice(2).join(' '))
+  const lockPath = /** @type {string} */ (values.lock) // has a default
+  if (action === 'list') return listPackages(await readManifest(manifestPath), await optionalJson(lockPath))
   // Only an explicit host argument may load code. Neither the manifest nor the
   // lock can select a session provider or access the host signing identity.
   if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
-  if (values.session && typeof openSession !== 'function') throw new Error('ENV_SESSION_INVALID')
+  if (values.session && typeof openSession !== 'function') throw new Error(`ENV_SESSION_INVALID: ${values.session} must export async function openSession()`)
+  const applying = values.apply || action === 'apply' || action === 'diff'
+  if (applying && !openSession) throw new Error(SESSION_REQUIRED)
   const owner = await openSession?.()
   let store
   try {
@@ -155,7 +171,7 @@ export async function runCli(args, { openSession } = {}) {
       // The release is usable at once. The command shows it as pending, then how the log settled
       // the claim: confirmed, or the name taken by an earlier claim from another publisher.
       const { settlement, status, ...published } = await publishLockedStarter(channel.app ?? channel, {
-        lock: await json(/** @type {string} */ (values.lock)), name: /** @type {string} */ (values.name), topic: channel.topic,
+        lock: await json(lockPath), name: /** @type {string} */ (values.name), topic: channel.topic,
       })
       if (status === 'pending') process.stderr.write(`pending: ${published.name}@${published.version} is published here; the log has yet to settle the claim\n`)
       const settled = await settlement
@@ -167,113 +183,167 @@ export async function runCli(args, { openSession } = {}) {
       if (settled.status !== 'confirmed') throw new Error(`REGISTRY_PUBLISH_${failed.status.toUpperCase()}:${failed.code ?? /** @type {{ message?: string } | undefined} */ (failed.error)?.message ?? ''}`)
       return published
     }
-    if (action === 'diff' || action === 'apply') {
-      if (!owner?.app) throw new Error('ENV_SESSION_REQUIRED')
-      const options = { lock: await json(/** @type {string} */ (values.lock)), osName: values.os, prune: values.prune === true }
-      await owner.app.sync?.()
-      const manifest = await json(manifestPath).catch(err => {
-        if (err.code !== 'ENOENT') throw err
-        return {}
-      })
-      // A portable Core lock must keep its trust checks even if the manifest
-      // is missing. A managed host can require a preset independently of both.
-      const preset = owner.core?.requiredPreset ?? options.lock.corePreset ?? manifest.corePreset
-      if ((manifest.requireCore || options.lock.corePreset !== undefined) && (!owner.core || !preset)) {
-        throw new Error('CORE_CHANNEL_REQUIRED')
-      }
-      if (manifest.corePreset !== undefined && manifest.corePreset !== preset) throw new Error('CORE_PRESET_MISMATCH')
-      const signed = preset && owner.core
-      if (action === 'diff' && !signed) return await diffEnv(owner.app, options)
-      await mkdir(dirname(resolve(values.store)), { recursive: true })
-      store = await NativeBytesStore.open(resolve(values.store))
-      const sourceCas = new ContentAddressedStore({ store })
-      if (signed) {
-        const actual = await resolveCoreLock(/** @type {import('./core.mjs').SignedCoreLock} */ (owner.core?.locks?.[preset]), { .../** @type {NonNullable<CliOwner['core']>} */ (owner.core), preset, cas: sourceCas })
-        if (!isDeepStrictEqual(actual, options.lock)) throw new Error('CORE_GRAPH_CHANGED')
-      }
-      if (action === 'diff') return await diffEnv(owner.app, options)
-      return await applyEnv(owner.app, { ...options, sourceCas })
-    }
     await mkdir(dirname(resolve(values.store)), { recursive: true })
     store = await NativeBytesStore.open(resolve(values.store))
     const cas = new ContentAddressedStore({ store })
-    const manifest = importing ? { format: 'chronolog-env/v1', packages: { [String(values.name)]: spec } } : await json(manifestPath)
-    const { corePreset, requireCore, ...local } = /** @type {CoreManifest} */ (manifest)
-    const configured = owner?.core
-    if (!importing && configured?.requiredPreset !== undefined && corePreset !== configured.requiredPreset) {
-      throw new Error('CORE_PRESET_MISMATCH')
-    }
-    const core = corePreset !== undefined && configured !== undefined
-    if (requireCore && !core) throw new Error('CORE_CHANNEL_REQUIRED')
-    if (core && (!Object.hasOwn(ENV_PRESETS, /** @type {string} */ (corePreset)) ||
-        !isDeepStrictEqual(local, /** @type {Record<string, unknown>} */ (ENV_PRESETS)[/** @type {string} */ (corePreset)]))) {
-      throw new Error('CORE_PRESET_MODIFIED: remove corePreset and requireCore to lock a custom manifest')
-    }
-    const lock = core ? await resolveCoreLock(/** @type {import('./core.mjs').SignedCoreLock} */ (/** @type {NonNullable<typeof configured>} */ (configured).locks?.[/** @type {string} */ (corePreset)]), {
-      ...configured, preset: corePreset, cas,
-    }) : await lockEnv(local, {
-      cas, precompile: values.precompile === true, fetchFn: owner?.fetchFn, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers, ociMirrors: owner?.ociMirrors,
+    const lockWith = (/** @type {import('./env.mjs').EnvManifest} */ manifest, /** @type {import('./env.mjs').EnvLock | null} */ previous = null) => lockEnv(manifest, {
+      cas, previous, precompile: values.precompile === true, fetchFn: owner?.fetchFn, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers,
+      ociMirrors: owner?.ociMirrors, hostRoots: owner?.hostRoots, onProgress: ({ message }) => { if (message) process.stderr.write(message + '\n') },
     })
-    if (importing) return lock.packages[/** @type {string} */ (values.name)] // importing has a name
-    const tmp = values.lock + '.' + globalThis.crypto.randomUUID()
-    try {
-      await writeFile(tmp, encode(lock), { flag: 'wx' })
-      await rename(tmp, values.lock)
-    } finally {
-      await rm(tmp, { force: true })
+    if (importing) {
+      const name = /** @type {string} */ (values.name)
+      const { packages } = await lockWith({ format: 'chronolog-env/v1', packages: { [name]: spec } })
+      return packages[name] ?? packages // (a nixpkgs package has a mount for each command)
     }
-    return lock
+    if (editing) {
+      const before = await optionalJson(manifestPath)
+      if (before?.requireCore) throw new Error(`CORE_PRESET_REQUIRED: ${manifestPath} asks for the signed Core preset as it is; remove "requireCore" to add packages of your own`)
+      const names = positionals.slice(2)
+      const { manifest, ...change } = action === 'add' ? await addPackages(before, names, { fetchFn: owner?.fetchFn }) : removePackages(before, names)
+      // Written only once everything resolved, so a failed command changes nothing
+      const lock = { ...await lockWith(manifest, await optionalJson(lockPath)), manifestDigest: envDigest(manifest) }
+      await replaceFile(manifestPath, encode(manifest))
+      await replaceFile(lockPath, encode(lock))
+      const result = { manifest: manifestPath, lock: lockPath, ...change, packages: listPackages(manifest, lock) }
+      if (!values.apply) return result
+      if (!owner?.app) throw new Error(SESSION_REQUIRED)
+      await owner.app.sync?.()
+      return { ...result, applied: await applyEnv(owner.app, { lock, osName: values.os, prune: values.prune === true, sourceCas: cas, hostRoots: owner.hostRoots }) }
+    }
+    const configured = owner?.core
+    /** Lock the manifest and write the lock. */
+    const lockManifest = async () => {
+      const manifest = await readManifest(manifestPath)
+      const { corePreset, requireCore, ...local } = manifest
+      if (configured?.requiredPreset !== undefined && corePreset !== configured.requiredPreset) throw new Error('CORE_PRESET_MISMATCH')
+      const core = corePreset !== undefined && configured !== undefined
+      if (requireCore && !core) throw new Error('CORE_CHANNEL_REQUIRED')
+      if (core && (!Object.hasOwn(ENV_PRESETS, corePreset) ||
+          !isDeepStrictEqual(local, /** @type {Record<string, unknown>} */ (ENV_PRESETS)[corePreset]))) {
+        throw new Error('CORE_PRESET_MODIFIED: remove corePreset and requireCore to lock a custom manifest')
+      }
+      const lock = core ? await resolveCoreLock(/** @type {import('./core.mjs').SignedCoreLock} */ (configured.locks?.[corePreset]), { ...configured, preset: corePreset, cas })
+        : { ...await lockWith(local, await optionalJson(lockPath)), manifestDigest: envDigest(manifest) }
+      await replaceFile(lockPath, encode(lock))
+      return lock
+    }
+    if (action === 'lock') return await lockManifest()
+
+    if (!owner?.app) throw new Error(SESSION_REQUIRED)
+    await owner.app.sync?.()
+    const manifest = await optionalJson(manifestPath) ?? {}
+    /** @type {(import('./env.mjs').EnvLock & { corePreset?: string }) | null} */
+    let lock = await optionalJson(lockPath)
+    // A portable Core lock must keep its trust checks even if the manifest
+    // is missing. A managed host can require a preset independently of both.
+    const preset = configured?.requiredPreset ?? lock?.corePreset ?? manifest.corePreset
+    if ((manifest.requireCore || lock?.corePreset !== undefined) && (!configured || !preset)) throw new Error('CORE_CHANNEL_REQUIRED')
+    if (manifest.corePreset !== undefined && manifest.corePreset !== preset) throw new Error('CORE_PRESET_MISMATCH')
+    if (lock === null || (lock.manifestDigest !== undefined && manifest.format !== undefined && lock.manifestDigest !== envDigest(manifest))) {
+      process.stderr.write(`${lock === null ? 'locking' : 'the manifest changed; locking'} ${manifestPath} into ${lockPath}\n`)
+      lock = /** @type {import('./env.mjs').EnvLock} */ (await lockManifest())
+    }
+    const options = { lock, osName: values.os, prune: values.prune === true }
+    if (preset && configured) {
+      const actual = await resolveCoreLock(/** @type {import('./core.mjs').SignedCoreLock} */ (configured.locks?.[preset]), { ...configured, preset, cas })
+      if (!isDeepStrictEqual(actual, lock)) throw new Error('CORE_GRAPH_CHANGED')
+    }
+    if (action === 'diff') return await diffEnv(owner.app, options)
+    return await applyEnv(owner.app, { ...options, sourceCas: cas, hostRoots: owner.hostRoots }).catch(error => {
+      if (!/^ENV_CAS_MISSING:/u.test(error?.message)) throw error
+      throw new Error(`${error.message}: ${lockPath} names packages this machine does not have (${values.store}); fetch them with: chronolog env lock`, { cause: error })
+    })
   } finally {
     await store?.close()
     await owner?.close?.()
   }
 }
 
-// The automatic nixpkgs converter (packages/nix-autoport) ships with the repository, not the npm
-// package: conversion needs Nix, so it runs where Nix is and publishes signed registry entries.
+const SESSION_REQUIRED = 'ENV_SESSION_REQUIRED: say which log to change with --session host.mjs, a module that exports ' +
+  'async function openSession() returning { app, close } (docs/AGENTIC_SANDBOX_GUIDE.md, "Set up the environment")'
+
+/** The JSON file at `path`, or null when there is none. @param {string} path */
+async function optionalJson(path) {
+  return json(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  })
+}
+
+/** @param {string} path @returns {Promise<CoreManifest>} */
+async function readManifest(path) {
+  const manifest = await optionalJson(path)
+  if (manifest === null) throw new Error(`ENV_MANIFEST_MISSING: no ${path} here; make one with: chronolog env add <package...>, or chronolog env init`)
+  return manifest
+}
+
+/** @param {string} path @param {string} text */
+async function replaceFile(path, text) {
+  const tmp = path + '.' + globalThis.crypto.randomUUID()
+  try {
+    await writeFile(tmp, text, { flag: 'wx' })
+    await rename(tmp, path)
+  } finally {
+    await rm(tmp, { force: true })
+  }
+}
+
+// Conversions of nixpkgs packages. `convert` and `attest` need Nix and nothing else: the converter is
+// the checkout's when this runs from one, else the flake revision the catalogue names. The eval-only
+// `check` and machine (rv64) smoke runs use parts of the repository that are not in the npm package.
 /** @param {string} action @param {string[]} attrs @param {Record<string, string | boolean | undefined>} options @param {OpenSession | undefined} openSession */
 async function nixPackage(action, attrs, options, openSession) {
   const values = /** @type {{ channel?: string, session?: string, target?: string }} */ (options)
-  const load = (/** @type {string} */ path) => import(new URL(`../../nix-autoport/${path}`, import.meta.url).href).catch(error => {
-    if (/** @type {{ code?: string }} */ (error).code === 'ERR_MODULE_NOT_FOUND') throw new Error('NIX_AUTOPORT_UNAVAILABLE: run from a Chronolog OS checkout')
-    throw error
-  })
-  const pipeline = await load('pipeline.mjs')
+  const { CHECKOUT, converterFlake, nixInstalled } = await import('./nix/nix.mjs')
+  if (!await nixInstalled()) throw new Error('NIX_REQUIRED: install Nix (https://nixos.org/download) to convert packages; those already converted need no Nix: chronolog env search')
+  const load = (/** @type {string} */ path) => {
+    if (CHECKOUT === null) throw new Error('NIX_AUTOPORT_UNAVAILABLE: this needs a Chronolog OS checkout; without one, convert the package: chronolog pkg convert <attr>')
+    return import(pathToFileURL(resolve(CHECKOUT, 'packages/nix-autoport', path)).href)
+  }
   if (action === 'check') {
-    const { checkMany } = await load('check.mjs')
-    const out = await checkMany(attrs, { cwd: pipeline.REPO })
+    const out = await (await load('check.mjs')).checkMany(attrs, { cwd: CHECKOUT })
     return out.length === 1 ? out[0] : out
   }
   if (attrs.length !== 1 || (values.channel === undefined) !== (values.session === undefined)) throw new Error(help)
+  const { loadNixCatalogue } = await import('./nix-catalogue-node.mjs')
+  const converter = converterFlake((await loadNixCatalogue()).catalogue.converter)
+  const [attr] = attrs
+  const attrOnly = nixSpecAttr(attr) ?? attr
+  if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
+  /** @param {CliOwner | undefined} owner */
+  const channelOf = owner => {
+    const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
+    if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
+    return channel
+  }
   if (action === 'attest') {
     if (!values.session) throw new Error(help)
-    openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
     const owner = await openSession?.()
     try {
-      const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
-      if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
-      const identity = owner.builderIdentity ?? owner.identity
+      const channel = channelOf(owner)
+      const identity = owner?.builderIdentity ?? owner?.identity
       if (!identity?.signingSeed) throw new Error('BUILDER_IDENTITY_REQUIRED')
-      const { rebuildAndAttest } = await load('publish.mjs')
-      return await rebuildAndAttest(channel.app ?? channel, identity, { name: attrs[0], topic: channel.topic ?? 'packages', cwd: pipeline.REPO })
+      const { rebuildAndAttest } = await import('./nix/publish.mjs')
+      return await rebuildAndAttest(channel.app ?? channel, /** @type {Parameters<typeof rebuildAndAttest>[1]} a whole identity, by its seed */ (identity), { name: attr, topic: channel.topic ?? 'packages', ...converter })
     } finally {
       await owner?.close?.()
     }
   }
-  const row = await pipeline.convertOne(attrs[0], { target: values.target ?? null })
+  const { convertOne, smokeRows } = await import('./nix/pipeline.mjs')
+  const row = await convertOne(attrOnly, { ...converter, target: values.target ?? null, log: line => process.stderr.write(line + '\n') })
   if (!row.validation?.ok) return { ...row, built: undefined }
-  if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
-  const owner = values.channel ? await openSession?.() : null
+  const owner = values.channel ? await openSession?.() : undefined
   try {
-    const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
-    if (values.channel && !channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
-    await (row.target === 'wasi' ? pipeline.smokeRows([row]) : pipeline.smokeRv64Rows([row]))
-    if (!channel) return { ...row, built: undefined }
+    const channel = values.channel ? channelOf(owner) : null
+    if (row.target === 'rv64') await (await load('smoke-rv64.mjs')).smokeRv64Rows([row])
+    else await smokeRows([row])
+    const { built } = row
+    if (!channel || !built) return { ...row, built: undefined }
     const registryApp = channel.app ?? channel
-    const { publishConverted } = await load('publish.mjs')
+    const { publishConverted } = await import('./nix/publish.mjs')
     // Package again in the channel's CAS, so the published DAGs are where readers fetch them.
-    const { packageOutput } = await load('convert.mjs')
-    const pkg = await packageOutput(registryApp.cas, row.build.outPath, { build: row.built, validation: row.validation, smoke: row.pkg.smoke ?? null })
+    const { packageOutput } = await import('./nix/convert.mjs')
+    const pkg = await packageOutput(registryApp.cas, built.outPath, { build: built, validation: { ...row.validation, manifest: row.output }, smoke: row.smoke ?? null })
     return { package: pkg, releases: await publishConverted(registryApp, pkg, { topic: channel.topic ?? 'packages' }) }
   } finally {
     await owner?.close?.()

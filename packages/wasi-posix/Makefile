@@ -10,7 +10,7 @@ OBJS = $(SRCS:src/%.c=build/%.o)
 
 all: build/libchronolog-posix.a
 
-build/%.o: src/%.c src/internal.h $(wildcard include/*.h include/sys/*.h)
+build/%.o: src/%.c src/internal.h $(wildcard include/*.h include/*/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(EXTRA) $(WARN) -std=c11 -D_GNU_SOURCE -isystem include -c $< -o $@
 
@@ -22,10 +22,9 @@ build/libchronolog-posix.a: $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
 install: build/libchronolog-posix.a
-	mkdir -p $(PREFIX)/lib $(PREFIX)/include/sys
+	mkdir -p $(PREFIX)/lib $(PREFIX)/include
 	cp build/libchronolog-posix.a $(PREFIX)/lib/
-	cp include/*.h $(PREFIX)/include/
-	cp include/sys/*.h $(PREFIX)/include/sys/
+	cp -r include/. $(PREFIX)/include/
 
 clean:
 	rm -rf build

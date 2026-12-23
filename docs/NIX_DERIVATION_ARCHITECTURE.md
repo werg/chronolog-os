@@ -62,12 +62,15 @@ cargo fetch                         # vendors all [dependencies] from /shared/Ca
 
 ## Packages from nixpkgs
 
-Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command, target `wasi`), for `wasm32-wasip1` linked against the POSIX layer in `packages/wasi-posix` (target `wasi-posix`), or as a static `riscv64-linux-musl` executable for a reducer machine (target `rv64`). There is no hand-written recipe per package. Conversion needs Nix, so it runs on a developer machine or in CI. A page cannot run Nix; it installs the signed results from a registry log.
+Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command, target `wasi`), for `wasm32-wasip1` linked against the POSIX layer in `packages/wasi-posix` (target `wasi-posix`), or as a static `riscv64-linux-musl` executable for a reducer machine (target `rv64`). There is no hand-written recipe per package. Conversion needs Nix, so it runs on a developer machine or in CI. A page cannot run Nix; it installs packages converted in advance, from the [catalogue](#the-catalogue) or a registry log.
+
+To use a package, see [Set up the environment](AGENTIC_SANDBOX_GUIDE.md#set-up-the-environment). The commands below are for converting.
 
 ```sh
-node scripts/nix-autoport.mjs check jq gawk cowsay      # eval only: verdict and reasons (JSON)
-node scripts/nix-autoport.mjs convert figlet            # build, validate, smoke-run, package
+chronolog pkg convert figlet                            # build, validate, smoke-run; needs Nix, but no checkout
 chronolog pkg convert figlet --channel core --session host.mjs   # ... and publish
+node scripts/nix-autoport.mjs check jq gawk cowsay      # eval only: verdict and reasons (JSON)
+node scripts/build-nix-catalogue.mjs figlet             # convert and add to the catalogue
 nix build .#autoport.wasi.hello .#autoport.rv64.hello   # the raw flake outputs
 node scripts/nix-autoport.mjs coverage                  # the corpus table in docs/data/
 node scripts/nix-autoport.mjs preinstall                # refresh the OS image's preinstalled set
@@ -89,6 +92,8 @@ Each target lists `blockers`, `needs` and `notes`. Reasons come from three place
 
 ### convert and validate
 
+The conversion itself is in `packages/wasm-os/src/nix`, which the published package contains. In a checkout it builds the checkout's flake. Without one it builds `github:werg/chronolog-os/<revision>#autoport.<target>.<attribute>`, at the revision the catalogue names. With no `--target` it tries `wasi`, then `wasi-posix`.
+
 The overlay (`packages/nix-autoport/default.nix`) replaces the cross stdenv once for every package:
 
 - Compat headers and a weak-symbol library (`compat/`, documented per symbol in `compat-stubs.json`): ownership calls succeed without effect, `getrlimit` reports unlimited, `tzset` is UTC, `sigaction` maps to `signal`, `setmntent` finds no mounts. A stub either does what a single-user Preview 1 system would do or fails with `ENOSYS`. No stub pretends a process or terminal exists.
@@ -107,7 +112,19 @@ After the build, `postprocess.mjs` (inside Nix) keeps only executables of the ta
 
 `packageOutput` stores each command as a `chronolog-pkg/v1` (WASI; aliases share one module blob and one `libRoot` tree) or a `chronolog-tree/v1` with `bin/<command>` and `lib/...` (rv64). The package manifest (`chronolog-autoport-package/v1`) names the recipe (nixpkgs revision from `flake.lock`, attribute, target, overlay SHA-256, `drvPath`) and the output (store path, `narHash`). `publishConverted` refuses an output that failed validation or its smoke run, and publishes one `chronolog/registry` release per command with `runtime` `wasi-proc-v3` or `linux-rv64-static` and `drvRef` set to the manifest. Anyone holding the log can rebuild the recipe and compare `narHash`; `nix build --rebuild` reproduced hello and cmark bit for bit, both the cross-compiled package and the converted output.
 
-`installFromRegistry` routes by runtime. A `wasi-proc-v3` release becomes `/pkg/<name>` on `os/<name>`, which only an OS administrator may change directly (`os:admin_only`). A member gets the argv from `rootInstallRequest`, asks the room with `sudo chronolog pkg install <name> <ref>`, and runs it once as root after the vote passes. A `linux-rv64-static` release is written to the drive at `/pkg/<name>/` (the binary mode 0755, one drive fact per 30 KB part) and runs on any machine as `/mnt/pkg/<name>/bin/<name>` through `runMachineCommand`, which checks the file's format first.
+`installFromRegistry` routes by runtime. A `wasi-proc-v3` release becomes `/pkg/<name>` on `os/<name>`, which only an OS administrator may change directly (`os:admin_only`). A member gets the argv from `rootInstallRequest` (or types `pkg add <package>` for one in the catalogue), asks the room with `sudo`, and runs it once as root after the vote passes (`runApproved`). A `linux-rv64-static` release is written to the drive at `/pkg/<name>/` (the binary mode 0755, one drive fact per 30 KB part) and runs on any machine as `/mnt/pkg/<name>/bin/<name>` through `runMachineCommand`, which checks the file's format first.
+
+### The catalogue
+
+`packages/wasm-os/src/nix-catalogue.json` (`chronolog-nix-catalogue/v1`) lists every package converted in advance: the image's, and any added since. Each entry has the version, description, target, nixpkgs revision, overlay hash, `narHash`, and its commands with digest, size, exceptions profile and the CAS ref each installs as. `imports` lists the functions a package's programs need from the runtime beyond WASI Preview 1, such as `wasi_ext.posix_spawn`. Locking, applying or running an approved install refuses a package whose `imports` the Chronolog it runs on does not provide (`RUNTIME_TOO_OLD`). The index is part of `@chronolog/wasm-os`. The packages themselves are one archive of CAS objects on a GitHub release, `nix-catalogue-<digest>`.
+
+`lockEnv` resolves `nixpkgs:<attribute>` in this order: the OS image, the catalogue, a conversion on this machine if Nix is installed. The same conversion has the same ref in all three.
+
+- **A machine with Node** reads one package's part of the archive with an HTTP range request, checks it against the index, and keeps it in `~/.cache/chronolog-os/nix-catalogue`. Set `CHRONOLOG_NIX_CATALOGUE` to a file or HTTPS address to use another index.
+- **A host of many logs** stores the whole catalogue once: `storeNixCatalogue(cas)` returns its root, and `holdsWhole` for Chronolog's `LogServiceOptions.sharedContent`. Installing is then one fact with a ref: `applyEnv(app, { lock, hostRoots: [root] })` reads and uploads nothing. A host that does not hold the root refuses the write (`CONTENT_UNAVAILABLE`). Keep older roots for as long as logs or images name them.
+- **The OS terminal** has the list alone, mounted at `/pkg/catalogue/packages.json`, for `pkg search` and `pkg add`. After the vote, the requester's page performs the root run with `runApproved(app, { id })` from `@chronolog/wasm-os/root-run`. On a host without the catalogue, pass `provide: refs => provideNixPackages(app.cas, source, refs)`.
+
+To add packages, run `node scripts/build-nix-catalogue.mjs <attribute>...`. It converts and smoke-runs them, rewrites the index and prints the `gh release create` command for the archive. Publish the release before committing the index. The same outputs give the same archive, byte for byte.
 
 ### The preinstalled image
 

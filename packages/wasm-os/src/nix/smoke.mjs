@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Smoke runs: `--version`, then `--help`, under the Chronolog OS runtime (WASI) or in a reducer
-// machine (static rv64). A smoke pass means the program started, ran and exited without a trap;
-// it does not mean every feature works.
+// Smoke runs: `--version`, then `--help`, under the Chronolog OS runtime. A smoke pass means the
+// program started, ran and exited without a trap; it does not mean every feature works.
+// (Static rv64 programs run in a reducer machine: packages/nix-autoport/smoke-rv64.mjs.)
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
-import { createOs, osSettlement, runOnOs } from '../wasm-os/src/os.mjs'
-/** @import { Session } from '../wasm-os/src/shapes.mjs' */
+import { createOs, osSettlement, runOnOs } from '../os.mjs'
+/** @import { Session } from '../shapes.mjs' */
 
 /** @typedef {{ pass: boolean, reason?: string, exitCode?: number | null, firstLine?: string, enosys?: boolean }} Judged */
 /** @typedef {{ pass: boolean, runtime: string, tries: (Judged & { args: string[] })[] }} CommandSmoke */
@@ -75,35 +75,6 @@ export async function smokeWasi(app, packages, { maxFuel = 2_000_000_000 } = {})
       const last = /** @type {CommandSmoke['tries'][number]} both flags were tried or one passed */ (tries.at(-1))
       results[p.name] = { pass: last.pass, runtime: 'wasi-proc-v3', tries }
     }
-  }
-  return results
-}
-
-/**
- * Smoke-run converted static rv64 commands in a reducer machine `vm/<machine>` on `app`'s log
- * (which needs that topic and a drive). `packages`: `[{ name, pkgRef }]` (chronolog-tree/v1 refs in
- * `app.cas`). Each is written to the drive at /pkg/<name>/ and run as an ephemeral machine command.
- * @param {Session} app
- * @param {{ name: string, pkgRef: string }[]} packages
- */
-export async function smokeRv64(app, packages, { machine = 'smoke' } = {}) {
-  const { createMachine, runOnMachine } = await import('../vm/src/machines.mjs')
-  const { installMachineCommand, runMachineCommand } = await import('../wasm-os/src/registry.mjs')
-  await createMachine(app, { name: machine })
-  /** @type {Record<string, CommandSmoke>} */
-  const results = {}
-  for (const p of packages) {
-    await installMachineCommand(app, { name: p.name, ref: p.pkgRef })
-    /** @type {CommandSmoke['tries']} */
-    const tries = []
-    for (const flag of ['--version', '--help']) {
-      const run = /** @type {SmokeRun} */ (await runMachineCommand(app, { machine, name: p.name, args: [flag], runOnMachine, stdin: '', ephemeral: 'always' })
-        .catch(error => ({ code: /** @type {Error} */ (error).message })))
-      const judged = judgeRun(run.result, run.code)
-      tries.push({ args: [flag], ...judged })
-      if (judged.pass) break
-    }
-    results[p.name] = { pass: /** @type {CommandSmoke['tries'][number]} */ (tries.at(-1)).pass, runtime: 'linux-rv64-static', tries }
   }
   return results
 }
