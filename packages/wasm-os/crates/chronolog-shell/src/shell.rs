@@ -18,6 +18,7 @@ mod expand;
 mod find;
 mod syntax;
 
+use crate::input::Input;
 use crate::support::{take_unsupported, unsupported};
 use crate::{chronolog_cli, coreutils, git};
 use chronolog_proc_sdk as sdk;
@@ -894,6 +895,39 @@ impl Shell {
         rc
     }
 
+    /// Whether a package has a program for `name`; the image's names for this shell's commands are none.
+    fn has_program(&self, name: &str) -> bool {
+        self.dynamic_packages.contains_key(name)
+            || std::path::Path::new("/pkg").join(name).exists() && !crate::support::is_shell_name(name)
+    }
+
+    /// The command this program was started as (`["ls", "-l"]`): as `dispatch`, but its input is
+    /// read only where the command wants it.
+    pub fn start(&mut self, cmd: &str, args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let cmd = package_command(cmd).filter(|name| !self.has_program(name)).unwrap_or(cmd);
+        // These start commands, which may want it, or are the language itself
+        let starts = match cmd {
+            "find" => args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")),
+            "env" => !args.is_empty(),
+            _ => false,
+        };
+        if !starts && !(crate::support::program_first(cmd, args) && self.has_program(cmd)) {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            take_unsupported();
+            let rc = match cmd {
+                "find" => Some(self.find(args, &[], &mut out, &mut err)),
+                "git" if !git_goes_out(args) => Some(git::run(args, &self.cwd, &self.env, stdin, &mut out, &mut err)),
+                _ => coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, &mut out, &mut err),
+            };
+            if let Some(rc) = rc.filter(|_| !take_unsupported()) {
+                stdout.append(&mut out);
+                stderr.append(&mut err);
+                return rc;
+            }
+        }
+        self.dispatch(cmd, args, stdin, stdout, stderr)
+    }
+
     /// Run a command by its name or path. A builtin that does not support what it is asked leaves
     /// the command to the installed program of its name.
     pub fn dispatch(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -920,7 +954,7 @@ impl Shell {
     fn run_package(&mut self, name: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> Option<i32> {
         if name.contains('/') { return None; }
         let installed = self.dynamic_packages.get(name).cloned();
-        if installed.is_none() && !std::path::Path::new("/pkg").join(name).exists() { return None; }
+        if !self.has_program(name) { return None; }
         let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
         let ran = match installed {
@@ -1150,10 +1184,7 @@ impl Shell {
         if cmd == "git" {
             // External HTTPS `git clone/fetch/push/ls-remote https://...` runs directly via the
             // native Rust WASI `chronolog-tools` binary over `/dev/chronolog` HTTP receipts.
-            let sub = args.first().map(String::as_str).unwrap_or("");
-            if matches!(sub, "clone" | "fetch" | "push" | "ls-remote")
-                && args.iter().skip(1).any(|a| a.starts_with("https://") || a.starts_with("http://"))
-            {
+            if git_goes_out(args) {
                 let mut tool_args = Vec::with_capacity(args.len() + 2);
                 tool_args.push("chronolog-tools".to_string());
                 tool_args.push("git-https".to_string());
@@ -1164,7 +1195,7 @@ impl Shell {
                     return finished(cmd, res, stdout, stderr);
                 }
             }
-            return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
+            return git::run(args, &self.cwd, &self.env, &Input::Given(stdin), stdout, stderr);
         }
 
         // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
@@ -1182,8 +1213,11 @@ impl Shell {
             return self.run_file(cmd, &path, args, stdin, stdout, stderr);
         }
 
-        // 2b. `/pkg/<name>` is the package's program
+        // 2b. `/pkg/<name>` is the package's program, or this shell's own command of that name
         if let Some(name) = package_command(cmd) {
+            if !self.dynamic_packages.contains_key(name) && crate::support::is_shell_name(name) {
+                return self.dispatch(name, args, stdin, stdout, stderr);
+            }
             return self.run_package(name, args, stdin, stdout, stderr).unwrap_or_else(|| {
                 let _ = writeln!(stderr, "sh: {cmd}: command not found");
                 127
@@ -1210,7 +1244,7 @@ impl Shell {
 
         // 3. In-process POSIX coreutils
         if cmd == "find" { return self.find(args, stdin, stdout, stderr); }
-        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr) {
+        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, &Input::Given(stdin), stdout, stderr) {
             return rc;
         }
 
@@ -1257,7 +1291,7 @@ impl Shell {
     pub fn is_own_shell(&self, cmd: &str) -> bool {
         let name = package_command(cmd).unwrap_or(cmd);
         matches!(name, "sh" | "bash" | "dash" | "ash") && !self.dynamic_packages.contains_key(name)
-            && (cmd == "sh" || !std::path::Path::new("/pkg").join(name).exists())
+            && (cmd == "sh" || !std::path::Path::new("/pkg").join(name).exists() || crate::support::is_shell_name(name))
     }
 
     /// Run the file at `path`, which `cmd` names: a Wasm program, or an executable script through
@@ -1496,6 +1530,12 @@ impl Shell {
         }
         rc
     }
+}
+
+/// Whether git talks to another host here, which `chronolog-tools` does.
+fn git_goes_out(args: &[String]) -> bool {
+    args.first().is_some_and(|sub| matches!(sub.as_str(), "clone" | "fetch" | "push" | "ls-remote"))
+        && args.iter().skip(1).any(|a| a.starts_with("https://") || a.starts_with("http://"))
 }
 
 /// The package a path names as a command: `/pkg/jq`, but no file inside a package.

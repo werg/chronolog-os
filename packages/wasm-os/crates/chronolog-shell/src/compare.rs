@@ -1,4 +1,5 @@
 //! Byte-wise and sorted-line comparisons for checking generated outputs.
+use crate::input::Input;
 use crate::coreutils::resolve_path;
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -9,7 +10,7 @@ pub fn run(
     cmd: &str,
     args: &[String],
     cwd: &str,
-    stdin: &[u8],
+    stdin: &Input,
     out: &mut Vec<u8>,
     err: &mut Vec<u8>,
 ) -> i32 {
@@ -26,7 +27,7 @@ fn compare(
     cmd: &str,
     args: &[String],
     cwd: &str,
-    stdin: &[u8],
+    stdin: &Input,
     out: &mut Vec<u8>,
     err: &mut Vec<u8>,
 ) -> Result<i32, String> {
@@ -57,7 +58,7 @@ fn compare(
     }
     let load = |file: &str| {
         if file == "-" {
-            Ok(Cow::Borrowed(stdin))
+            Ok(Cow::Borrowed(&**stdin))
         } else {
             fs::read(resolve_path(cwd, file))
                 .map(Cow::Owned)
@@ -137,6 +138,8 @@ fn compare(
 
 #[cfg(test)]
 mod tests {
+    use crate::input::Input;
+
     #[test]
     fn missing_newline_and_duplicates() {
         let mut out = Vec::new();
@@ -149,7 +152,7 @@ mod tests {
                 "comm",
                 &args,
                 dir.to_str().unwrap(),
-                b"a\nc\nx\n",
+                &Input::Given(b"a\nc\nx\n"),
                 &mut out,
                 &mut Vec::new()
             ),

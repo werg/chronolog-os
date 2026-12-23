@@ -3,6 +3,7 @@
 //! Zero process spawn overhead: every core utility runs directly inside the shell Wasm
 //! instance over WASI `/mnt`, `/pkg`, `/tmp` and in-memory pipeline buffers.
 
+use crate::input::Input;
 use chronolog_proc_sdk::{lookup_users, UserLookup};
 use crate::access;
 pub use crate::format::{escapes, Escapes};
@@ -48,7 +49,7 @@ pub fn try_run(
     cwd: &str,
     env: &BTreeMap<String, String>,
     identity: &ProcessIdentity,
-    stdin: &[u8],
+    stdin: &Input,
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
 ) -> Option<i32> {
@@ -187,9 +188,9 @@ fn cmd_echo(args: &[String], stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
-pub fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a [u8], stderr: &mut Vec<u8>, cmd: &str) -> Result<Cow<'a, [u8]>, i32> {
+pub fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a Input, stderr: &mut Vec<u8>, cmd: &str) -> Result<Cow<'a, [u8]>, i32> {
     if files.is_empty() {
-        return Ok(Cow::Borrowed(stdin));
+        return Ok(Cow::Borrowed(&**stdin));
     }
     let mut out = Vec::new();
     for f in files {
@@ -293,7 +294,7 @@ pub fn reason(e: &std::io::Error) -> String {
     text.split(" (os error").next().unwrap_or(&text).to_string()
 }
 
-fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(mut given) = Given::read("cat", args, "nu", "", stderr) else { return 1 };
     let mut rc = 0;
     let mut numbered = Vec::new();
@@ -699,7 +700,7 @@ fn cmd_mv(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
     rc
 }
 
-fn cmd_wc(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_wc(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("wc", args, "lwmc", "", stderr) else { return 1 };
     let files = &given.names;
     let shown: Vec<usize> = match "lwmc".chars().enumerate().filter(|(_, c)| given.has(*c)).map(|(i, _)| i).collect::<Vec<_>>() {
@@ -742,7 +743,7 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
     rc
 }
 
-fn cmd_tee(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_tee(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("tee", args, "ai", "", stderr) else { return 1 };
     stdout.extend_from_slice(stdin);
     let mut rc = 0;
@@ -751,7 +752,7 @@ fn cmd_tee(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
         let r = if given.has('a') {
             fs::OpenOptions::new().create(true).append(true).open(&abs).and_then(|mut file| file.write_all(stdin))
         } else {
-            fs::write(&abs, stdin)
+            fs::write(&abs, &**stdin)
         };
         if let Err(e) = r {
             let _ = writeln!(stderr, "tee: {f}: {}", reason(&e));
@@ -942,7 +943,7 @@ fn test(words: &[&str], cwd: &str) -> Result<bool, String> {
     }
 }
 
-fn cmd_diff(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_diff(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("diff", args, "uqs", "U", stderr) else { return 2 };
     let [old, new] = given.names.as_slice() else {
         let _ = writeln!(stderr, "diff: expected two files");
@@ -986,7 +987,7 @@ fn cmd_diff(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
     1
 }
 
-fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(mut given) = Given::read(cmd, args, "cbtqS", "", stderr) else { return 1 };
     let hash = |data: &[u8]| if cmd == "sha256sum" { sdk::sha256_hex(data) } else { sdk::sha1_hex(data) };
     let read = |name: &str| if name == "-" { Ok(stdin.to_vec()) } else { fs::read(resolve_path(cwd, name)) };
@@ -1051,7 +1052,7 @@ fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &[u8], stdout: &mut
     rc
 }
 
-fn cmd_base64(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_base64(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("base64", args, "di", "w", stderr) else { return 1 };
     let Some(width) = given.value('w').map_or(Some(76), |n| n.parse::<usize>().ok()) else {
         let _ = writeln!(stderr, "base64: invalid wrap size");
@@ -1129,7 +1130,7 @@ fn cmd_dirname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i
     0
 }
 
-fn cmd_rev(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_rev(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("rev", args, "", "", stderr) else { return 1 };
     let data = match read_inputs(&given.names, cwd, stdin, stderr, "rev") {
         Ok(b) => b,
@@ -1535,7 +1536,7 @@ fn parse_dd_size(s: &str) -> Option<usize> {
     num.parse::<usize>().ok()?.checked_mul(mult)
 }
 
-fn cmd_dd(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let (mut if_path, mut of_path) = (None::<String>, None::<String>);
     let (mut ibs, mut obs) = (512usize, 512usize);
     let (mut count, mut skip, mut seek) = (None::<usize>, 0usize, 0usize);
@@ -1652,9 +1653,10 @@ pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
         .unwrap_or_default();
-    let has = |package: &str| packages.contains_key(package) || Path::new(&format!("/pkg/{package}")).exists();
+    let has = |package: &str| packages.contains_key(package)
+        || Path::new(&format!("/pkg/{package}")).exists() && !crate::support::is_shell_name(package);
     let package = name.strip_prefix("/pkg/").unwrap_or(name);
-    if has(package) {
+    if has(package) || package != name && crate::support::is_shell_name(package) {
         Some(format!("/pkg/{package}"))
     } else if ["npm", "npx", "curl", "wget", "make", "unzip", "zip"].contains(&package) && has("chronolog-tools") {
         Some(format!("/pkg/chronolog-tools/{package}"))

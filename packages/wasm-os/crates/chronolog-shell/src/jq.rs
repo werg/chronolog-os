@@ -1,4 +1,5 @@
 //! `jq [-r] [-c] path [file...]`: the filters that only follow a path. Any other is for the program.
+use crate::input::Input;
 use crate::coreutils::{read_inputs, Given};
 use crate::support::unsupported;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -135,7 +136,7 @@ fn follow<'a>(value: &'a Json, steps: &[Step]) -> Result<&'a Json, String> {
     Ok(cur)
 }
 
-pub fn run(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(mut given) = Given::read("jq", args, "rc", "", stderr) else { return 2 };
     let filter = if given.names.is_empty() { ".".to_string() } else { given.names.remove(0) };
     let Some(steps) = path(&filter) else {

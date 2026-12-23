@@ -1198,7 +1198,7 @@
    "lib/python3.13/site-packages/README.txt": "cba8fece8f62c36306ba27a128f124a257710e41fc619301ee97be93586917cb",
    "lib/python3.13/site-packages/chronolog-image.pth": "fa786a560ab2712b4cbe51ff8fe91f78fc082c31fb0c054f1a8768c16c310fa5",
    "lib/python3.13/site.py": "ea80b1f9fd676ec6d0c3ce8219d1ecfd103992e93e927c5d0a95a18443059f66",
-   "lib/python3.13/sitecustomize.py": "c095d380a8d17a44c5daca4daf52d45423d4bcbabc63e5dec8fde3c642a8224e",
+   "lib/python3.13/sitecustomize.py": "548b1216453951ceb6c0d6cd748ed30acd55464767fcc82a513dfcd6a30e57ef",
    "lib/python3.13/smtplib.py": "629af7be4bc592da4a7de91ded5d62fb7c98c7838cb77c865493aad4bf8bd948",
    "lib/python3.13/socket.py": "382289c864b6a74abf0f411ec254a1dea596a45463746b05a590f9547db19d03",
    "lib/python3.13/socketserver.py": "ecbbe1a633801460399a8f10b39007aa0e13cdbdad507e39414000f097b769b5",
