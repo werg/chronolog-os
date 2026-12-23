@@ -48,14 +48,11 @@ export const CLANG_IMAGE_ARCHIVE = Object.freeze({
 /**
  * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.
  * `readFile(path)` returns the bytes of a path below the artifacts directory (`clang/bin/cc.wasm`).
- * `builds(bytes, limits)` gives the pins of a program's prebuilt builds (`tool.builds`, made at pack
- * time: os.mjs `imageToolBuilds`), or null for none: pins only, the build bytes are not stored here.
  * @param {ContentAddressedStore} cas
- * @param {{ index: ClangImageIndex, readFile: (path: string) => Uint8Array | Promise<Uint8Array>,
- *   builds?: ((bytes: Uint8Array, limits: ProgramLimits) => Record<string, string> | null | Promise<Record<string, string> | null>) | null }} options
+ * @param {{ index: ClangImageIndex, readFile: (path: string) => Uint8Array | Promise<Uint8Array> }} options
  * @returns {Promise<Record<string, string>>}
  */
-export async function clangImagePackages(cas, { index, readFile, builds = null } = /** @type {{ index: ClangImageIndex, readFile: (path: string) => Uint8Array }} */ ({})) {
+export async function clangImagePackages(cas, { index, readFile } = /** @type {{ index: ClangImageIndex, readFile: (path: string) => Uint8Array }} */ ({})) {
   if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || typeof index.files !== 'object' ||
       !index.files['bin/cc.wasm'] || !index.files['bin/llvm.wasm']) {
     throw new Error('CLANG_IMAGE_INDEX_INVALID')
@@ -80,12 +77,11 @@ export async function clangImagePackages(cas, { index, readFile, builds = null }
     const program = async (name, entry, commands, tool) => {
       const bytes = await read(entry)
       const { hash } = await putBlobDag(store, bytes, 'public')
-      const pins = builds === null ? null : await builds(bytes, limits)
       const ref = (await putPackageDag(store, {
         name, version, runtime: 'wasi-proc-v3',
         fileRefs: { [entry]: casRef(hash) },
         wasm: { entry, abi: 'wasi-proc-v3' },
-        tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool, limits, ...(pins ? { builds: pins } : {}) },
+        tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool, limits },
       }, 'public')).ref
       return Object.fromEntries(commands.map(command => [command, ref]))
     }
