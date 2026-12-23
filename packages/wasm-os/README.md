@@ -225,7 +225,10 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
-| `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, OCI/PyPI/npm importers |
+| `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, nixpkgs/OCI/PyPI/npm importers |
+| `@chronolog/wasm-os/nix-catalogue` | Browser-safe: search the catalogue of converted nixpkgs packages and lock some for a log whose host holds it (`lockNixCatalogue`) |
+| `@chronolog/wasm-os/nix-catalogue-node` | Load the catalogue, fetch single packages, or store it whole on a host (`storeNixCatalogue`) |
+| `@chronolog/wasm-os/root-run` | Browser-safe: perform the root run a passed `sudo` vote allows (`runApproved`) |
 | `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
 | `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
@@ -243,10 +246,14 @@ toolchains](../specialty/README.md) are built separately.
 ## CLI
 
 ```bash
-npx chronolog env init --preset web
-npx chronolog env lock
+npx chronolog env search json
+npx chronolog env add figlet pypi:rich                 # writes the manifest and the lock
 npx chronolog env apply --session host.mjs --os dev
+npx chronolog env init --preset web                    # or start from a preset
 ```
+
+`figlet` is a nixpkgs package; most need no Nix, because they were converted
+in advance. See [Set up the environment](../../docs/AGENTIC_SANDBOX_GUIDE.md#set-up-the-environment).
 
 For a custom manifest, `env init --execution-policy wasm-only` writes
 `executionBackend`. Without the flag the preset is unchanged. Signed Core

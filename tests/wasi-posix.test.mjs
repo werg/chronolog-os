@@ -11,7 +11,9 @@ import {
   ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, putWasiProcV3Descriptor, putWasmContinuationProgram,
   seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
+import * as kernel from '@chronolog/peer-session/kernel'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
+import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/install-built.mjs'
 import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
@@ -31,7 +33,7 @@ const ttyTest = artifact('tty-test.wasm')
 const cursesDemo = artifact('curses-demo.wasm')
 
 test('the programs import only the granted wasi_ext functions', () => {
-  const grant = ['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set'].map(f => 'wasi_ext.' + f)
+  const grant = POSIX_WASI_EXT_IMPORTS.map(f => 'wasi_ext.' + f)
   for (const bytes of [posixTest, ttyTest, cursesDemo]) validateWasiAbi(bytes, grant)
   assert.throws(() => validateWasiAbi(ttyTest, grant.filter(name => name !== 'wasi_ext.tty_set')), /Forbidden host import: wasi_ext\.tty_set/u)
 })
@@ -73,7 +75,13 @@ const expected = {
     'VIA THE STDIN SLOT', 'pclose with stdin closed: 0', 'tmpnam: /tmp/t1\\.0 /tmp/t1\\.1 \\(L_tmpnam=20\\)', '',
   ].join('\n') + '$', 'u'),
   children: 'children: 128 spawned, then EAGAIN; reaped 128\n',
+  script: './script: an argument\nexit 6\n',
+  // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
+  account: 'before: none\nann uid=1001 home=/home/ann\ngroup ann, bob unknown\nhome owned by 1001:1000\nsetuid(self)=0 setuid(0)=-1 EPERM\n',
+  files: 'chown: self=0 other=-1 EPERM\nlock: -1 ENOSYS, holder=none\nseek: stdin ESPIPE, pipe ESPIPE, closed EBADF\nrusage: self=0 maxrss=0 nivcsw=0 child=0,1,3 maxrss=0 nivcsw=0\nmkdtemp ok\n',
+  suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',
 }
+const exits = { signals: 128 + 15, suspend: 4 }
 
 test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {
   const run = await batch()
@@ -81,11 +89,30 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
     const output = await run(name)
     if (stdout instanceof RegExp) assert.match(present(output.stdout, `${name} has no stdout`), stdout, name)
     else assert.equal(output.stdout, stdout, name)
-    assert.equal(output.exitCode, name === 'signals' ? 128 + 15 : 0, `${name} exit status`)
+    assert.equal(output.exitCode, exits[name] ?? 0, `${name} exit status`)
   }
   // exec replaces the program: the caller's later output never appears, the exit status is the child's.
   assert.deepEqual((await run('exec')).stdout, 'before exec\n')
   assert.equal((await run('exec')).exitCode, 9)
+})
+
+test('modes and times are kept by a runtime that has them, and refused before the start by one that has not', async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const program = casRef(await cas.put(artifact('modes-test.wasm'), [], 'public'))
+  const run = async (/** @type {object} */ profile) => {
+    const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000, ...profile }
+    const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {}, inputs: { args: ['modes-test'], cwd: '/tmp' } })
+    return /** @type {import('./helpers.mjs').WasiRunOutput} */ (output)
+  }
+  if (!('WASI_PROC_V3_PROCESSES_V1' in kernel)) {
+    assert.equal((await run({})).rejected, 'wasi:module_rejected')
+    return
+  }
+  const output = await run({ processes: kernel.WASI_PROC_V3_PROCESSES_V1 })
+  assert.equal(output.stdout, [
+    'created 600, chmod 0 -> 755, setuid bit -1 ENOSYS', 'open 0777 under umask 027: 750, close-on-exec 1',
+    'read-only file: 440, wrote 3', 'mtime: 0 -> 1000', '',
+  ].join('\n'))
 })
 
 test('bad descriptors, non-children, missing programs and non-terminals are rejected', async () => {

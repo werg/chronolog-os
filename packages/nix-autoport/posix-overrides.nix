@@ -10,29 +10,17 @@ final: prev: {
       "--without-cxx-binding" "--without-tests" "--without-ada" ];
   });
 
-  # gawk: pipes and system() through popen/system (its VMS/MinGW code path); two-way |& needs
-  # fork, which fails with ENOSYS. Extensions need dlopen.
-  gawk = prev.gawk.overrideAttrs (o: {
-    configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-extensions" ];
-    postPatch = (o.postPatch or "") + ''
-      sed -i 's/^#if defined(VMS) || defined(__MINGW32__)$/#if defined(VMS) || defined(__MINGW32__) || defined(__wasi__)/' builtin.c io.c
-      sed -i 's/= fork()/= chronolog_fork_unavailable()/; s/(fork()/(chronolog_fork_unavailable()/' io.c builtin.c
-    '';
-    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = "-DPIPES_SIMULATED -include ${./patches/nofork.h}"; };
-  });
+  # gawk: extensions need dlopen.
+  gawk = prev.gawk.overrideAttrs (o: { configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-extensions" ]; });
 
   # lua 5.4: the POSIX platform (popen, WEXITSTATUS) instead of linux, which wants dlopen.
   lua5_4 = prev.lua5_4.overrideAttrs (o: {
     makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags;
   });
 
-  # bc: no flex (the release ships the generated scanner; flex propagates a guest m4, and the guest
-  # flex calls fork), and so no readline: bc's configure accepts readline only with flex.
-  bc = prev.bc.overrideAttrs (o: {
-    buildInputs = [ ];
-    propagatedBuildInputs = [ ];
-    configureFlags = [ ];
-    nativeBuildInputs = builtins.filter (d: (d.pname or "") != "flex") o.nativeBuildInputs;
+  # unzip knows Unix systems by name, and declares nothing from unistd.h for one it does not know.
+  unzip = prev.unzip.overrideAttrs (o: {
+    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DSYSV" "-DMODERN" ]; };
   });
 
   # xz: no threads (liblzma's threaded encoder reports the missing pthread_create as "Out of

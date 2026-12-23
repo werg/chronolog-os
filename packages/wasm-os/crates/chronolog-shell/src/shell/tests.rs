@@ -293,8 +293,9 @@ fn package_changes_need_a_root_run() {
     assert_eq!(err, "chronolog pkg install: needs root; ask the people present with: sudo chronolog pkg install rg cas:sha256-00\n");
     let (status, _, err) = run_with(&[("CHRONOLOG_OS_TOPIC", "os/dev")], "chronolog pkg remove");
     assert_eq!(status, 2);
-    assert!(err.starts_with("usage: chronolog pkg install"), "{err}");
-    let (status, _, err) = run_with(&[("CHRONOLOG_OS_TOPIC", "os/dev")], "chronolog pkg remove rg");
+    assert!(err.starts_with("usage: chronolog pkg remove"), "{err}");
+    let installed = ("CHRONOLOG_PACKAGES", r#"{"rg":"cas:sha256-00"}"#);
+    let (status, _, err) = run_with(&[("CHRONOLOG_OS_TOPIC", "os/dev"), installed], "pkg remove rg");
     assert_eq!(status, 1);
     assert_eq!(err, "chronolog pkg: chronolog_proc:topic_write_failed:-1\n");
 }

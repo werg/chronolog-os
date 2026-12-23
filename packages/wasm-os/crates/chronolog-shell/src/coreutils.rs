@@ -2246,7 +2246,7 @@ fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let _ = writeln!(stdout, "  Files:    ls, ll, la, cd, pwd, cat, head, tail, mkdir, touch, cp, mv, rm, find, stat, file, chmod, ln, realpath");
     let _ = writeln!(stdout, "  Text:     echo, printf, grep, rg, awk, sed, jq, sort, uniq, wc, cut, tr, diff, patch, tee, xargs");
     let _ = writeln!(stdout, "  Archives: tar, gzip, gunzip, zcat, zstd, base64, sha256sum, sha1sum");
-    let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, git, chronolog, help");
+    let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, git, chronolog, pkg, help");
     let dynamic_pkgs: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
@@ -2255,7 +2255,7 @@ fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
         let names: Vec<&str> = dynamic_pkgs.keys().map(String::as_str).collect();
         let _ = writeln!(stdout, "  Packages: {}", names.join(", "));
     }
-    let _ = writeln!(stdout, "Tip: run `ls /pkg` for installed binaries or `<cmd> --help` for usage.");
+    let _ = writeln!(stdout, "Tip: `ls /pkg` shows the installed programs, `pkg search <word>` finds more; `<cmd> --help` for usage.");
     0
 }
 
@@ -2266,7 +2266,7 @@ fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u
         "cut", "tee", "find", "stat", "uname", "whoami", "id", "groups", "who", "w", "mktemp",
         "readlink", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
         "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
-        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat", "which", "chronolog", "sudo", "git",
+        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat", "which", "chronolog", "pkg", "sudo", "git",
         "chmod", "ln", "file", "dd", "timeout",
         "cd", "export", "unset", "set", "exit", "eval", "return", "local", "source", ".", "shift",
         "read", "trap", "kill", ":",

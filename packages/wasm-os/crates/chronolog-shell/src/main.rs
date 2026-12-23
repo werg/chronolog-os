@@ -13,6 +13,7 @@ mod compare;
 mod coreutils;
 mod git;
 mod patch;
+mod pkg;
 mod shell;
 
 use std::collections::BTreeMap;

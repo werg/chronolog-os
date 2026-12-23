@@ -14,11 +14,8 @@
 let
   lib = import (nixpkgs + "/lib");
   native = import nixpkgs { localSystem = system; };
+  chronologModules = import ./chronolog.nix { inherit native; };
   compatSrc = builtins.path { path = ./compat; name = "chronolog-wasi-compat-src"; };
-  # For wasi-posix, libchronolog-posix's signal.h supplies what wrap/signal.h declares.
-  compatPosixSrc = builtins.path { path = ./compat; name = "chronolog-wasi-compat-posix-src";
-    filter = path: type: baseNameOf path != "signal.h" || baseNameOf (dirOf path) != "wrap"; };
-  compatFor = posix: if posix then compatPosixSrc else compatSrc;
 
   # A POSIX layer (processes, pipes, signals, termios) as headers and a static library plugs in
   # here as `{ include = <dir>; lib = <dir>; libs = [ "name" ... ]; }`: `extraCompat`, or else the
@@ -31,15 +28,17 @@ let
     else null;
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
-  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ]
-    ++ lib.filesystem.listFilesRecursive ./compat ++ [ ./posix-overrides.nix ] ++ lib.filesystem.listFilesRecursive ./patches;
+  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./chronolog.nix ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
+    ++ lib.filesystem.listFilesRecursive ./compat ++ [ ./posix-overrides.nix ];
   overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
     + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}\n");
 
-  sjljCflags = [ "-mexception-handling" "-mllvm" "-wasm-enable-sjlj" "-mllvm" "-wasm-use-legacy-eh=false" ];
-  # `posix`: link libchronolog-posix (target wasi-posix). Its headers come first: they replace
-  # wasi-libc's signal, wait, spawn and termios placeholders and include the rest with
+  # Exceptions in the standard encoding (exnref), for C++ and for setjmp/longjmp.
+  ehCflags = [ "-fwasm-exceptions" "-mllvm" "-wasm-use-legacy-eh=false" ];
+  sjljCflags = ehCflags ++ [ "-mllvm" "-wasm-enable-sjlj" ];
+  # `posix`: link libchronolog-posix (target wasi-posix) instead of compat/. Its headers come first:
+  # they replace wasi-libc's signal, wait, spawn and termios placeholders and include the rest with
   # #include_next. The library defines getpid, signal and raise (CONTRACT.md), so the emulated
   # getpid and signal declarations are not requested. setjmp still needs Wasm exception handling,
   # as on plain wasi; such a command runs under the wasm-eh-v1 profile.
@@ -51,14 +50,15 @@ let
     # feature macros keyed on __linux__.
     "-D_DEFAULT_SOURCE" "-Wno-macro-redefined"
     # wasi-libc has mempcpy; tzcode-style headers otherwise declare a static one that conflicts.
-    "-DHAVE_MEMPCPY=1"
+    "-DHAVE_MEMPCPY=1" "-D__STDC_ISO_10646__=201206L"
     "-D__unix__=1"
   ] ++ lib.optionals posix [ "-DCHRONOLOG_POSIX=1" "-isystem" "${posixHook.include}" ]
-  ++ [ "-isystem" "${compatFor posix}/wrap" "-idirafter" "${compatFor posix}/include" ] ++ sjljCflags;
+  ++ lib.optionals (!posix) [ "-isystem" "${compatSrc}/wrap" "-idirafter" "${compatSrc}/include" ] ++ sjljCflags;
   wasiLdflags = posix:
     lib.optionals posix ([ "-L${posixHook.lib}" ] ++ map (l: "-l${l}") (posixHook.libs or []))
-    ++ [ "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
-    ++ lib.optional (!posix) "-lwasi-emulated-getpid" ++ [ "-lwasi-emulated-mman" "-lsetjmp" ]
+    # printf and scanf of long double trap without wasi-libc's separate archive (5 KiB).
+    ++ [ "-lc-printscan-long-double" "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
+    ++ lib.optional (!posix) "-lwasi-emulated-getpid" ++ [ "-lwasi-emulated-mman" "-lsetjmp" "-lunwind" ]
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
     ++ [ "-z" "stack-size=8388608" ];
@@ -74,12 +74,15 @@ let
   # With libchronolog-posix: its sigaction and sigprocmask are POSIX signals (readline, bash), and
   # its posix_spawnp runs only /pkg packages, so a script without #! is never executed and gnulib
   # need not replace posix_spawnp with a fork-based copy (its cross-compiling guess is "no").
+  # configure-answers.json holds what the configure tests of findutils and coreutils answer when their
+  # programs really run in wasi-proc-v3, where that differs from gnulib's cross-compiling guess: a
+  # wrong guess adds a replacement that costs size, and in findutils' case broke fchdir.
   posixConfigureCache = {
     bash_cv_signal_vintage = "posix";
     gl_cv_func_posix_spawnp_secure_exec = "yes";
-  };
+  } // builtins.fromJSON (builtins.readFile ./configure-answers.json);
   # Exported from the compiler's setup hook so structured-attrs builds see them too.
-  configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${v}\n")
+  configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n")
     (configureCache // lib.optionalAttrs posix posixConfigureCache));
 
   # Runtime-only script interpreters (wrapper scripts, *-config scripts) come from the build
@@ -98,38 +101,79 @@ let
       let
         compatLib = baseStdenv.mkDerivation {
           name = "chronolog-wasi-compat";
-          src = compatFor posix;
+          src = compatSrc;
           dontConfigure = true;
-          # With libchronolog-posix, the library's signal set, mask and sigaction functions replace
-          # compat's no-op stubs, which are filtered out.
           buildPhase = ''
-            ${lib.optionalString posix "awk '/^W int (sig[a-z]*|pthread_sigmask)\\(/ { skip = !/}$/; next } skip { skip = !/^}/; next } { print }' compat.c > c && mv c compat.c && "}$CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
-              ${lib.optionalString posix "-DCHRONOLOG_POSIX=1 -isystem ${posixHook.include} "}-isystem wrap -idirafter include -c compat.c -o compat.o
+            $CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
+              -isystem wrap -idirafter include -c compat.c -o compat.o
             $AR rcs libchronolog-wasi-compat.a compat.o
           '';
           installPhase = "install -Dm444 libchronolog-wasi-compat.a $out/lib/libchronolog-wasi-compat.a";
         };
-        # wasm-ld rejects --undefined-version, which nixpkgs adds for lld >= 17.
+        # wasm-ld rejects --undefined-version, which nixpkgs adds for lld >= 17, and options about
+        # ELF files and shared libraries, which builds pass without asking the linker first.
         realLd = "${baseStdenv.cc.bintools.bintools}/bin/wasm32-unknown-wasip1-wasm-ld";
         ldFilter = buildPackages.writeShellScriptBin "wasm-ld" ''
-          for __a; do shift; [ "$__a" = --undefined-version ] || set -- "$@" "$__a"; done
-          exec ${realLd} "$@"
+          args=()
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --undefined-version | --as-needed | --no-as-needed | --hash-style=* | --version-script=* | \
+              --dynamic-list=* | --enable-new-dtags | --disable-new-dtags | -Bsymbolic | -Bsymbolic-functions | \
+              --warn-common | --sort-common* | --copy-dt-needed-entries | --no-copy-dt-needed-entries | \
+              --exclude-libs=* | --rpath=* | -rpath=* | --export-dynamic-symbol=* | -zrelro | -znow | -znoexecstack | -zdefs) ;;
+              --version-script | --dynamic-list | --exclude-libs | -rpath | --rpath | -rpath-link | -soname | -h) shift ;;
+              -z) case "$2" in stack-size=*) args+=("$1" "$2") ;; esac; shift ;;
+              *) args+=("$1") ;;
+            esac
+            shift
+          done
+          exec ${realLd} "''${args[@]}"
         '';
-        cc = baseStdenv.cc.overrideAttrs (o: {
-          postFixup = (o.postFixup or "") + ''
+        # nixpkgs builds libc++ for WebAssembly without exceptions, threads or <filesystem>. This one
+        # has all three: exceptions as above, and wasi-libc's single-threaded pthreads (locks that
+        # never wait; starting a thread fails, so std::thread throws std::system_error).
+        libcxx = baseStdenv.cc.libcxx.overrideAttrs (o: {
+          src = buildPackages.runCommand "libcxx-libunwind-src" { } ''
+            cp -r ${o.src} $out
+            chmod u+w $out
+            cp -r ${buildPackages.llvmPackages.libunwind.src or buildPackages.llvmPackages.libunwind.monorepoSrc}/libunwind $out/libunwind
+          '';
+          env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString ((o.env.NIX_CFLAGS_COMPILE or [ ]) ++ [ "-fexceptions" ] ++ ehCflags); };
+          cmakeFlags = o.cmakeFlags ++ [
+            "-DLIBCXX_ENABLE_EXCEPTIONS=ON" "-DLIBCXXABI_ENABLE_EXCEPTIONS=ON"
+            "-DLIBCXX_ENABLE_THREADS=ON" "-DLIBCXX_HAS_PTHREAD_API=ON" "-DLIBCXXABI_ENABLE_THREADS=ON" "-DLIBCXXABI_HAS_PTHREAD_API=ON"
+            "-DLIBCXX_ENABLE_FILESYSTEM=ON"
+            "-DLIBCXXABI_LIBUNWIND_INCLUDES=../../libunwind/include"
+          ];
+          # The WebAssembly unwinder is one file: the engine unwinds, this keeps the personality state.
+          postInstall = (o.postInstall or "") + ''
+            $CC -O2 ${toString ehCflags} -DNDEBUG -D_LIBUNWIND_HIDE_SYMBOLS -I../../libunwind/include -c ../../libunwind/src/Unwind-wasm.c -o Unwind-wasm.o
+            $AR rcs $out/lib/libunwind.a Unwind-wasm.o
+          '';
+        });
+        cc = (baseStdenv.cc.override { inherit libcxx; }).overrideAttrs (o: {
+          postFixup = (o.postFixup or "") + "\n" + ''
+            cp ${./cc-wrapper-hook.sh} $out/nix-support/cc-wrapper-hook
+            sed -i 's/-fno-exceptions//' $out/nix-support/cc-cflags
+            echo -L${libcxx}/lib >> $out/nix-support/cc-ldflags
             echo ${lib.escapeShellArgs (wasiCflags posix)} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
-            echo ${lib.escapeShellArgs (wasiLdflags posix)} -L${compatLib}/lib -lchronolog-wasi-compat >> $out/nix-support/cc-ldflags
-            printf '${configureExports posix}' >> $out/nix-support/setup-hook
+            echo ${lib.escapeShellArgs (wasiLdflags posix)} ${lib.optionalString (!posix) "-L${compatLib}/lib -lchronolog-wasi-compat"} >> $out/nix-support/cc-ldflags
+            printf %s ${lib.escapeShellArg (configureExports posix)} >> $out/nix-support/setup-hook
           '';
         });
       in buildPackages.addAttrsToDerivation { doCheck = false; doInstallCheck = false; }
            (baseStdenv.override { inherit cc; allowedRequisites = null; });
-    crossOverlays = [ (prune keep) wasiChoices ] ++ lib.optional posix (import ./posix-overrides.nix);
+    # The build platform's meson differs from the cached one only in the pkg-config its own tests use,
+    # and would be built and tested here.
+    overlays = [ (final: prev: {
+      meson = if prev.stdenv.hostPlatform.isLinux && prev.stdenv.targetPlatform.isWasm then native.meson else prev.meson;
+    }) ];
+    crossOverlays = [ (prune keep) (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix);
   };
 
   # Build-option choices (never source patches) for libraries many commands need. Each turns off a
   # feature that needs processes, NLS or man pages that cross builds omit.
-  wasiChoices = final: prev: {
+  wasiChoices = posix: final: prev: {
     pcre2 = prev.pcre2.overrideAttrs (o: { configureFlags = (o.configureFlags or []) ++ [ "--disable-pcre2grep-callout" ]; });
     # enable_nls = "no" turns NLS off everywhere, and compat/include/libintl.h provides no-op
     # gettext macros; replacing guest gettext avoids cross-building GNU gettext-1.0 for WASI.
@@ -144,10 +188,19 @@ let
       '';
       installPhase = ''
         mkdir -p $out/include $out/lib
-        cp ${./compat/include/libintl.h} $out/include/libintl.h
+        ${lib.optionalString (!posix) "cp ${./compat/include/libintl.h} $out/include/libintl.h"}
         cp libintl.a libasprintf.a $out/lib/
       '';
     };
+    # The wrappers are bash scripts that add a compiler's search paths; the guest gets the program.
+    pkgconf = prev.pkgconf-unwrapped;
+    pkg-config = prev.pkg-config-unwrapped;
+    # nixpkgs picks OpenSSL's target by system and knows none for WebAssembly: the generic 32-bit
+    # one, without assembly, threads, coroutines, loadable modules or locked memory.
+    openssl = prev.openssl.overrideAttrs (o: {
+      configureScript = "./Configure linux-generic32";
+      configureFlags = o.configureFlags ++ [ "no-asm" "no-threads" "no-async" "no-dso" "no-secure-memory" ];
+    });
     # Cross-compiled libjpeg-turbo omits man pages while keeping a `man` output in nixpkgs.
     libjpeg_turbo = prev.libjpeg_turbo.overrideAttrs (o: {
       postInstall = (o.postInstall or "") + ''
@@ -190,25 +243,48 @@ let
     });
   # Cross-compile pure-Rust nixpkgs crates directly with the prebuilt wasm32-wasip1 toolchain
   # from rust-overlay (no from-source cross-rustc build). Reuses nixpkgs' cargoDeps vendor tree.
+  # C libraries nixpkgs passes in are not used: a crate builds the C it carries with the plain WASI
+  # compiler (Rust links its own wasi-libc), and a feature that needs another library is left out.
+  rustFeatures = {
+    ripgrep = { default = true; features = [ ]; };   # pcre2: -P says it is not available
+    fd = { default = false; features = [ "completions" ]; };   # use-jemalloc
+    bat = { default = false; features = [ "application" ]; };   # git (libgit2)
+    eza = { default = false; features = [ ]; };   # git (libgit2)
+  };
   rustWasiDrv = attr:
     let
       d = lib.getAttrFromPath (lib.splitString "." attr) native;
       pname = d.pname or (lib.getName d);
       version = d.version or (lib.getVersion d);
       subdir = d.buildAndTestSubdir or d.cargoRoot or null;
-      noDef = d.buildNoDefaultFeatures or false;
-      feats = d.buildFeatures or [];
+      choice = rustFeatures.${attr} or { default = !(d.buildNoDefaultFeatures or false); features = d.buildFeatures or [ ]; };
+      noDef = !choice.default;
+      feats = choice.features;
+      cc = native.pkgsCross.wasi32.stdenv.cc;
+      start = native.pkgsCross.wasi32.stdenv.mkDerivation {
+        name = "chronolog-rust-start.o";
+        dontUnpack = true;
+        buildPhase = "$CC -O2 -c ${./rust/start.c} -o $out";
+        dontInstall = true;
+        dontFixup = true;
+      };
       extraFlags = d.cargoBuildFlags or [];
     in native.stdenv.mkDerivation {
       pname = "${pname}-wasip1";
       inherit version;
       inherit (d) src cargoDeps;
       patches = d.patches or [];
+      postPatch = ''
+        bash ${./rust/crates.sh} "$cargoDepsCopy"
+      '';
       nativeBuildInputs = [ rustWasi native.rustPlatform.cargoSetupHook ];
       dontConfigure = true;
       doCheck = false;
       doInstallCheck = false;
       CARGO_BUILD_TARGET = "wasm32-wasip1";
+      CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS = "-C link-arg=${start} -C link-arg=-zstack-size=8388608";
+      CC_wasm32_wasip1 = "${cc}/bin/${cc.targetPrefix}cc";
+      AR_wasm32_wasip1 = "${cc.bintools}/bin/${cc.targetPrefix}ar";
       CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
       CARGO_PROFILE_RELEASE_LTO = "thin";
       CARGO_PROFILE_RELEASE_STRIP = "symbols";
@@ -242,7 +318,7 @@ let
       nativeDrv = lib.attrByPath (lib.splitString "." attr) null native;
     in if target != "rv64" && nativeDrv != null && lib.isDerivation nativeDrv && isGoDrv nativeDrv
       then goWasiDrv attr
-      else if target != "rv64" && rustWasi != null && nativeDrv != null && lib.isDerivation nativeDrv && isRustDrv nativeDrv && (nativeDrv.buildInputs or []) == []
+      else if target != "rv64" && rustWasi != null && nativeDrv != null && lib.isDerivation nativeDrv && isRustDrv nativeDrv
       then rustWasiDrv attr
       else lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
 
@@ -263,7 +339,7 @@ let
       --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
       --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
       --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
-      --stubs ${./compat-stubs.json} ${lib.optionalString (strip != "") "--strip ${strip}"} \
+      --stubs ${./compat-stubs.json} --modules ${chronologModules} ${lib.optionalString (strip != "") "--strip ${strip}"} \
       --nixpkgs-rev ${nixpkgsRev} --overlay ${overlaySha256} --out "$out"
   '';
 
