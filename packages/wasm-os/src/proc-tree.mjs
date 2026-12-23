@@ -14,6 +14,8 @@ import { readStarterPackageBytes } from './packages.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
 import { timedProcessWrites } from './process-writes.mjs'
 import { stepBasis, stepRefusals } from './step-refusals.mjs'
+import { processRefusal } from './proc-interactions.mjs'
+import { createTypedInput, foregroundProcess, isLongInput } from './typed-input.mjs'
 import {
   compileWasmContinuation,
   putPackageDag,
@@ -372,10 +374,14 @@ export async function spawnProc(app, {
  * @property {boolean} [step]
  * @property {Attest} [attest]
  * @property {boolean} [returnProc] false: do not read the process back
+ * @property {AbortSignal} [signal] ends a long `stdin` before its next piece
+ * @property {import('./typed-input.mjs').TypedInputOptions['onWaiting']} [onWaiting] a long `stdin` waits for the program to read
  */
 /** @typedef {ProcCallOptions & ProcEvent} DeliverToProcOptions */
 /**
- * Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`.
+ * Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`. A `stdin`
+ * longer than one write may bring arrives in several (typed-input.mjs). If one is refused, or
+ * `signal` ends it, the error has the text that was not delivered as `unsent`.
  * @param {OsApp} app
  * @param {DeliverToProcOptions} options
  */
@@ -389,7 +395,13 @@ export async function deliverToProc(app, {
   operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
   returnProc = true,
+  signal,
+  onWaiting,
 } = /** @type {DeliverToProcOptions} */ ({})) {
+  if (kind === 'stdin' && typeof data === 'string' && isLongInput(data)) {
+    await deliverLongInput(app, { topic, domain, pid, data, step, operationId, attest, signal, onWaiting })
+    return returnProc ? readback(app, topic, pid, operationId) : null
+  }
   const res = await submitProcAction(app, {
     topic,
     domain,
@@ -401,6 +413,56 @@ export async function deliverToProc(app, {
   const previewed = previewedProc(res, topic, pid)
   if (previewed) return previewed
   return readback(app, topic, pid, operationId)
+}
+
+/** @param {OsApp} app @param {ProcCallOptions & ProcEvent & { operationId: string, topic: string, data: string }} options */
+async function deliverLongInput(app, { topic, pid, data, operationId, signal, onWaiting, ...options }) {
+  signal?.throwIfAborted()
+  /** @type {(() => void) | undefined} */
+  let unsubscribe
+  let abort = () => {}
+  try {
+    await new Promise((resolve, reject) => {
+      let left = data, onItsWay = false
+      const fail = (/** @type {unknown} */ error, unsent = left) => reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { unsent }))
+      const input = createTypedInput({
+        // The same write when the whole delivery is tried again with its operation id
+        send: async (piece, { offset, attempt }) => {
+          onItsWay = true
+          try {
+            await deliverToProc(app, { ...options, topic, pid, kind: 'stdin', data: piece, returnProc: false,
+              operationId: `${operationId}.${offset}${attempt > 0 ? '.' + attempt : ''}` })
+            left = left.slice(piece.length)
+            if (left === '') resolve(undefined)
+          } catch (error) {
+            // Whether it arrived is not known
+            if (signal?.aborted && !(error instanceof ProcRefused)) fail(error)
+            throw error
+          } finally {
+            onItsWay = false
+            if (signal?.aborted) fail(signal.reason)
+          }
+        },
+        getProc: async () => foregroundProcess(/** @type {ProcTreeState | null} */ (await app.query(topic, { query: 'list', arguments: {} }))?.procs ?? {}, pid),
+        onWaiting: waiting => {
+          // A branch: nobody else steps its processes
+          if (waiting !== null && app.onChange === undefined) fail(processRefusal('proc:inbox_full'))
+          onWaiting?.(waiting)
+        },
+        onStop: fail,
+      })
+      abort = () => {
+        input.drop()
+        if (!onItsWay) fail(signal?.reason)
+      }
+      signal?.addEventListener('abort', abort, { once: true })
+      unsubscribe = app.onChange?.(event => { if (!event?.changedTopics || event.changedTopics.includes(topic)) input.changed() })
+      input.type(data)
+    })
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    unsubscribe?.()
+  }
 }
 
 /**
