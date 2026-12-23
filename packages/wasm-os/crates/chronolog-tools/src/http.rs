@@ -21,23 +21,8 @@ pub struct HttpResponse {
 /// `{"value":{"status":...,"headers":...,"length":N}}\n<N bytes>` (retrying `WouldBlock`
 /// until the owner's signed receipt arrives).
 pub fn chronolog_http(url: &str, method: &str, body: Option<&[u8]>) -> Result<HttpResponse, String> {
-    chronolog_http_with_headers(url, method, &[], body)
-}
-
-pub fn chronolog_http_with_headers(
-    url: &str,
-    method: &str,
-    req_headers: &[(&str, &str)],
-    body: Option<&[u8]>,
-) -> Result<HttpResponse, String> {
+    // A chronolog-http/v2 request has no request headers: the OS refuses one that names them.
     let mut req = json!({ "method": method, "url": url });
-    if !req_headers.is_empty() {
-        let mut hdrs = serde_json::Map::new();
-        for &(k, v) in req_headers {
-            hdrs.insert(k.to_string(), json!(v));
-        }
-        req["headers"] = Value::Object(hdrs);
-    }
     if let Some(b) = body {
         req["body"] = json!(String::from_utf8_lossy(b));
     }
