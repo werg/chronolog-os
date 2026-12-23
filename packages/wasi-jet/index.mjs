@@ -22,8 +22,10 @@ const unsupported = (/** @type {unknown} */ cause = undefined) => Object.assign(
  */
 function adapter(native, stats) {
   return (bytes, imports, engineHash) => {
-    /** @type {{ buffer?: ArrayBufferLike | null }} the guest's memory, while a host import runs */
-    const memory = {}
+    // The guest's memory while a host import runs. Chronolog takes only a WebAssembly.Memory for one,
+    // whose own `buffer` would answer for an instance of V8's, so this one has its own.
+    /** @type {{ buffer: ArrayBufferLike | null }} */
+    const memory = Object.create(WebAssembly.Memory.prototype, { buffer: { value: null, writable: true } })
     const fuel = { value: 0n }
     const depth = { value: 0 }
     const growRefused = { value: 0 }
