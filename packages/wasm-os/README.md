@@ -30,7 +30,7 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### wasm-os-tools 0.7.1
+### wasm-os 0.10.1 and wasm-os-tools 0.7.1
 
 `npm install` and `npx` work again. In `@chronolog/wasm-os-tools` 0.6.2 and 0.7.0 every `npm
 install` failed with `chronolog:invalid_request` and fetched nothing, so `npx` had nothing to run:
