@@ -1082,10 +1082,11 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
      * Returns `{ ok, matches: [{ path, line, text }], raw, exitCode }`.
      */
     async search(pattern, { path = '/mnt', glob = null, ignoreCase = false, maxResults = 200 } = {}) {
-      const argv = ['rg', '-n']
+      // `-H`: a search of one file would leave its name out
+      const argv = ['rg', '-n', '-H']
       if (ignoreCase) argv.push('-i')
       if (glob) argv.push('-g', String(glob))
-      argv.push(String(pattern), toGuestPath(path))
+      argv.push('--', String(pattern), toGuestPath(path))
       const run = await exec(argv, { ephemeral: 'always' })
       /** @type {{ path: string | null, line: number | null, text: string }[]} */
       const matches = []

@@ -108,6 +108,10 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
   assert.equal(search.ok, true)
   assert.equal(search.matches.length, 1)
   assert.equal(search.matches[0].line, 1)
+  // A search of one file still says which, and a pattern may start with a dash
+  const one = await sb.fs.search('const value', { path: search.matches[0].path ?? '' })
+  assert.deepEqual(one.matches, search.matches)
+  assert.equal((await sb.fs.search('-no-such-flag', { path: '/mnt/proj' })).exitCode, 1)
 
   // SQL works on bound db topic and rejects cleanly on an unbound db topic
   const unboundSb = await openSandbox(app, { name: 'dev', dbTopic: 'db/unbound' })
