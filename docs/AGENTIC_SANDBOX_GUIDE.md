@@ -58,6 +58,11 @@ npx chronolog env remove figlet
 npx chronolog env apply --session ./host.mjs     # after editing the manifest by hand: locks it, then installs
 ```
 
+Removing a package also removes what it alone brought in, and says so. What
+somebody added by name, or another package still needs, stays. `requiredBy` in
+the manifest records this; `env add` writes it. `search` and `list` mark a
+package that this version cannot start with `unavailable`.
+
 `./host.mjs` says which log to change; see [apply to a log](#review-and-apply-to-a-log).
 
 | Write | To get |
@@ -89,6 +94,8 @@ pkg remove figlet
 
 Installing changes the OS for everyone, so `pkg add` and `pkg remove` file a
 `sudo` request that names the exact packages. The people present vote on it.
+`pkg remove` also names what came only with the package. `pkg search` marks
+what `needs a newer page version`, and `pkg add` refuses it before anyone votes.
 Python and npm packages for one project install with `pip` and `npm`.
 
 ## Choose a test image
