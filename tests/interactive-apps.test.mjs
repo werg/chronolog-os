@@ -20,7 +20,6 @@ import {
 } from '@chronolog/peer-session/kernel'
 import {
   bindProcTree,
-  compileReplProgram,
   deliverToProc,
   forkProc,
   readInteractiveAppProgram,
@@ -209,51 +208,6 @@ test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and
   assert.equal((await keys('pi', '\x11')).status, 'exited')
   assert.equal((await keys('pi-read', '\x11')).status, 'exited')
 })
-
-for (const { name, setup, query, mutate, original, changed, recovery, error, exit, prompt } of [
-  { name: 'js', setup: 'let x = 41\n', query: 'x + 1\n', mutate: 'x = 99\n',
-    original: /42/u, changed: /100/u, recovery: 'throw new Error("repl error")\n', error: /js: Error: repl error/u, exit: '.exit\n', prompt: /js> /u },
-  { name: 'sqlite3', setup: 'CREATE TABLE valueset(x);\nINSERT INTO valueset\nVALUES (41);\n',
-    query: 'SELECT x + 1 FROM valueset;\n', mutate: 'UPDATE valueset SET x=99;\n',
-    original: /42/u, changed: /100/u, recovery: 'SELECT * FROM missing;\n', error: /sqlite3: no such table: missing/u, exit: '.quit\n', prompt: /sqlite> /u },
-]) {
-  // Compiling sqlite3 to a pausable program is nearly all of this: 5 minutes on a busy machine
-  test(`${name} interactive REPL preserves state, recovers from errors and forks`, { timeout: 900_000 }, async t => {
-    const program = await compileReplProgram(name)
-    const g = await openGuests(t, [[name, program]])
-    const sqlite = name === 'sqlite3'
-    const started = await g.spawn(name, name, sqlite ? [name, '-i', '/mnt/repl.sqlite'] : [name, '-i'], tty)
-    assert.equal(started.waitReason, 'stdin')
-    assert.match(started.stdout, prompt)
-    const send = (text, pid = name) => g.send(pid, 'stdin', text)
-    await send(setup)
-    assert.match((await send(query)).stdoutDelta, original)
-    if (sqlite) {
-      assert.match((await send('.tables\n')).stdoutDelta, /valueset/u)
-      assert.match((await send('.schema\n')).stdoutDelta, /CREATE TABLE valueset/u)
-      assert.match((await send('.mode json\n' + query)).stdoutDelta, /\[\{"x \+ 1":42\}\]/u)
-      await send('.mode list\n.save /mnt/repl-copy.sqlite\n', name)
-      assert.match((await g.file('/repl-copy.sqlite')).text, /^SQLite format 3/u)
-    }
-    const failed = await send(recovery)
-    assert.equal(failed.status, 'waiting')
-    assert.equal(failed.waitReason, 'stdin')
-    // Both guest descriptors write to the attached terminal, in write order.
-    assert.match(failed.stdoutDelta, new RegExp(`${error.source}\\r?\\n${prompt.source}$`, 'u'))
-    assert.equal(failed.stderr, '')
-    await g.fork(name, 'repl-fork')
-    await send(mutate, 'repl-fork')
-    assert.match((await send(query, 'repl-fork')).stdoutDelta, changed)
-    assert.match((await send(query)).stdoutDelta, original)
-    assert.equal((await g.send(name, 'stdin', exit)).exitCode, 0)
-    if (sqlite) {
-      for (const path of ['/repl.sqlite', '/repl-copy.sqlite']) {
-        assert.match((await g.file(path)).text, /^SQLite format 3/u)
-      }
-    }
-    assert.equal((await send(exit, 'repl-fork')).exitCode, 0)
-  })
-}
 
 test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeout: 120_000 }, async t => {
   const g = await openGuests(t, [['pi', readInteractiveAppProgram('pi')]])

@@ -38,6 +38,7 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
 - A web request (`curl`, `pip install`) of a person who is signed in and was admitted by their
   device's key is sent; nobody sent it before.
 - The image's Python is built from the current sources.
+- `compileReplProgram` is gone. SQLite's prompt in a terminal is the image's own job program.
 
 ### From 0.11.0 to 0.12.0
 
@@ -113,8 +114,8 @@ so `npx` runs tools written as ES modules and not CommonJS ones.
 - `pkg add figlet` installs one of the converted nixpkgs packages, and `pkg add nix` a `nix` command
   that evaluates and runs packages inside the sandbox.
 
-Install only the companions you need. Existing `readStarterPackageBytes`,
-`installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`
+Install only the companions you need. `readStarterPackageBytes`,
+`installStarterPackages` and `readInteractiveAppProgram`
 resolve the corresponding companion automatically and explain which package to
 install when a known artifact is missing. Companion exports expose the artifact
 filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
