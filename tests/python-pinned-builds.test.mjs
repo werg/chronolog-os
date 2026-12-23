@@ -49,15 +49,17 @@ test('the image\'s builds are on the host, named by its root for a host to hold,
   assert.deepEqual(root.builds.filter(build => !toolRoots.has(build)), [...new Set(programs().map(([, p]) => p.root))].sort(),
     'the image pins the Python image\'s builds and, besides them, only prebuilt tool builds')
   const sources = await imageToolBuildSources()
-  for (const [key, p] of Object.entries(tools)) {
+  /** The roots a run in the base profile may take: one program's builds for two profiles can be the same bytes. */
+  const taken = new Set()
+  for (const p of Object.values(tools)) {
     const source = sources.find(s => s.name === p.tool)
     const current = source !== undefined && createHash('sha256').update(source.bytes).digest('hex') === p.sourceHash &&
       source.maxMemoryBytes === p.maxMemoryBytes
     // The base profile runs the coding tools unlowered; Clang's both ways
-    const taken = p.tool.startsWith('clang/') || p.lowering === 'none'
-    assert.equal(root.builds.includes(p.root), current && taken, `${key}: ${p.tool} ${p.lowering} pinned as its bytes and profile say`)
-    if (root.builds.includes(p.root)) assert.equal(await held(hostCas, p.root), false, `${key}: preparation stored a prebuilt tool build`)
+    if (current && (p.tool.startsWith('clang/') || p.lowering === 'none')) taken.add(p.root)
   }
+  assert.deepEqual(root.builds.filter(build => toolRoots.has(build)), [...taken].sort(), 'the tool builds pinned are those of the tools\' bytes and this profile')
+  for (const build of taken) assert.equal(await held(hostCas, build), false, `${build}: preparation stored a prebuilt tool build`)
   for (const [key, program] of programs()) {
     assert.ok(await held(hostCas, program.root), `${key}: ${program.source} not stored`)
     assert.ok(!imageNodes.has(program.root), `${key}: ${program.source} in the image's closure`)

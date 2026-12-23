@@ -6,8 +6,8 @@
 // package manifests and the command's content.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, symlinkSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { createLogIdentity, LogService } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, readWasiImage } from '@chronolog/peer-session/kernel'
@@ -40,8 +40,18 @@ test('an image root names the packages\' image, the shell, the OS descriptor and
     assert.equal(job.packages, undefined, `${ref} pins no package of its own`)
   }
 
-  // The files npm packs (the image tarball) give the same root as the checkout
-  const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: PREINSTALLED_DIR, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))[0].files.map(f => f.path)
+  // The files npm packs (the image tarball) give the same root as the checkout. npm compresses what it lists,
+  // even for a dry run: it gets a tree of the same names with nothing in them.
+  const names = tempDir(t, 'os-image-names-')
+  for (const entry of readdirSync(PREINSTALLED_DIR, { recursive: true, withFileTypes: true })) {
+    const path = relative(PREINSTALLED_DIR, join(entry.parentPath, entry.name))
+    if (entry.isDirectory()) mkdirSync(join(names, path), { recursive: true })
+    else {
+      mkdirSync(dirname(join(names, path)), { recursive: true })
+      writeFileSync(join(names, path), entry.name === 'package.json' || entry.name.endsWith('ignore') ? readFileSync(join(PREINSTALLED_DIR, path)) : '')
+    }
+  }
+  const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: names, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))[0].files.map(f => f.path)
   const copy = tempDir(t, 'os-image-root-')
   for (const path of packed) {
     mkdirSync(dirname(join(copy, path)), { recursive: true })
