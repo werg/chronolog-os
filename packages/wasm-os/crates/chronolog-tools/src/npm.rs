@@ -1,4 +1,4 @@
-use crate::http::{chronolog_http_with_headers, HttpResponse};
+use crate::http::{chronolog_http, HttpResponse};
 use base64::Engine as _;
 use flate2::read::GzDecoder;
 use serde_json::{json, Value};
@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use tar::Archive;
 
 const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
+const DOWNLOAD_COUNTS: &str = "https://api.npmjs.org/versions";
 
 // Pure-Rust FIPS 180-4 SHA-512 (zero external crate deps -> offline Cargo.lock compatible)
 const SHA512_K: [u64; 80] = [
@@ -88,36 +89,103 @@ pub fn verify_sri(data: &[u8], integrity: &str) -> Result<(), String> {
     Err(format!("NPM_INTEGRITY_UNSUPPORTED: {integrity}"))
 }
 
-fn parse_semver(v: &str) -> Option<(u64, u64, u64, bool)> {
-    let v = v.trim().strip_prefix('v').unwrap_or(v.trim());
-    let pre = v.contains('-');
-    let core = v.split(['-', '+']).next()?;
-    let mut it = core.split('.');
-    let maj = it.next()?.parse().ok()?;
-    let min = it.next()?.parse().ok()?;
-    let pat = it.next()?.parse().ok()?;
-    Some((maj, min, pat, pre))
+/// One part of a prerelease: numbers come before words.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part { Number(u64), Word(String) }
+
+/// A full version, in npm's order: `1.0.0-beta.2` < `1.0.0-beta.10` < `1.0.0`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Version { core: (u64, u64, u64), pre: Vec<Part> }
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.core.cmp(&other.core)
+            .then_with(|| self.pre.is_empty().cmp(&other.pre.is_empty()))
+            .then_with(|| self.pre.cmp(&other.pre))
+    }
+}
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
 }
 
+fn release(major: u64, minor: u64, patch: u64) -> Version { Version { core: (major, minor, patch), pre: Vec::new() } }
+
+/// A version as a range writes it: `2`, `2.1`, `2.x` and `*` leave parts open.
+fn parse_partial(v: &str) -> Option<([Option<u64>; 3], Vec<Part>)> {
+    let v = v.strip_prefix('v').unwrap_or(v).split('+').next()?;
+    let (core, pre) = v.split_once('-').map_or((v, None), |(core, pre)| (core, Some(pre)));
+    let mut parts = [None; 3];
+    if !core.is_empty() {
+        for (at, part) in core.split('.').enumerate() {
+            if at > 2 { return None; }
+            if matches!(part, "x" | "X" | "*") { break; }
+            parts[at] = Some(part.parse().ok()?);
+        }
+    }
+    let pre = pre.map(|p| p.split('.').map(|part| part.parse().map_or_else(|_| Part::Word(part.to_string()), Part::Number)).collect());
+    if pre.is_some() && parts[2].is_none() { return None; }
+    Some((parts, pre.unwrap_or_default()))
+}
+
+fn parse_semver(v: &str) -> Option<Version> {
+    match parse_partial(v)? {
+        ([Some(major), Some(minor), Some(patch)], pre) => Some(Version { core: (major, minor, patch), pre }),
+        _ => None,
+    }
+}
+
+/// Whether `v` meets one comparator, such as `^1.2`, `>=2` or `1.x`. `None`: it is not one.
+fn meets(v: &Version, comparator: &str) -> Option<bool> {
+    let op = ["^", "~>", "~", ">=", "<=", ">", "<", "="].into_iter().find(|op| comparator.starts_with(op)).unwrap_or("");
+    let ([major, minor, patch], pre) = parse_partial(&comparator[op.len()..])?;
+    let Some(m) = major else { return Some(!matches!(op, ">" | "<")) };
+    let low = &Version { core: (m, minor.unwrap_or(0), patch.unwrap_or(0)), pre };
+    // The first release past everything the written parts cover; a full version covers itself.
+    let past = match (minor, patch) {
+        (None, _) => Some(release(m + 1, 0, 0)),
+        (Some(n), None) => Some(release(m, n + 1, 0)),
+        _ => None,
+    };
+    // A range ends before the prereleases of the version that ends it.
+    let before = |end: Version| v.core < end.core;
+    Some(match op {
+        "^" => v >= low && before(match (m, minor, patch) {
+            (0, Some(0), Some(p)) => release(0, 0, p + 1),
+            (0, Some(n), _) => release(0, n + 1, 0),
+            _ => release(m + 1, 0, 0),
+        }),
+        "~" | "~>" => v >= low && before(minor.map_or(release(m + 1, 0, 0), |n| release(m, n + 1, 0))),
+        ">=" => v >= low,
+        ">" => past.map_or(v > low, |past| *v >= past),
+        "<" => v < low,
+        "<=" => past.map_or(v <= low, before),
+        _ => past.map_or(v == low, |past| v >= low && before(past)),
+    })
+}
+
+/// Whether a published version is in an npm range: comparators, `a - b` and `||`.
+/// A prerelease is only in a range that names a prerelease of the same release, as npm has it.
 fn satisfies(version: &str, range: &str) -> bool {
-    let Some((maj, min, pat, pre)) = parse_semver(version) else { return false };
-    let r = range.trim();
-    if r.is_empty() || r == "*" || r == "latest" { return !pre; }
-    if let Some(rest) = r.strip_prefix('^') {
-        if pre { return false; }
-        let Some((bm, bn, bp, _)) = parse_semver(rest) else { return false };
-        if (maj, min, pat) < (bm, bn, bp) { return false; }
-        return if bm > 0 { maj == bm } else if bn > 0 { maj == 0 && min == bn } else { maj == 0 && min == 0 && pat == bp };
-    }
-    if let Some(rest) = r.strip_prefix('~') {
-        if pre { return false; }
-        let Some((bm, bn, bp, _)) = parse_semver(rest) else { return false };
-        return (maj, min, pat) >= (bm, bn, bp) && maj == bm && min == bn;
-    }
-    if let Some(rest) = r.strip_prefix(">=") {
-        return !pre && parse_semver(rest).is_some_and(|(bm, bn, bp, _)| (maj, min, pat) >= (bm, bn, bp));
-    }
-    parse_semver(r).is_some_and(|(bm, bn, bp, _)| (maj, min, pat) == (bm, bn, bp))
+    let Some(v) = parse_semver(version) else { return false };
+    range.split("||").any(|set| {
+        let mut comparators: Vec<String> = Vec::new();
+        if let Some((from, to)) = set.split_once(" - ") {
+            comparators.extend([format!(">={}", from.trim()), format!("<={}", to.trim())]);
+        } else {
+            let mut operator = String::new();
+            for token in set.split_whitespace() {
+                // `>= 1.2` is one comparator written in two words.
+                if token.chars().all(|c| "^~<>=".contains(c)) { operator = token.to_string(); continue; }
+                comparators.push(format!("{operator}{token}"));
+                operator.clear();
+            }
+            if !operator.is_empty() { return false; }
+        }
+        let named = v.pre.is_empty() || comparators.iter().any(|c| {
+            parse_semver(c.trim_start_matches(['^', '~', '<', '>', '='])).is_some_and(|n| n.core == v.core && !n.pre.is_empty())
+        });
+        named && comparators.iter().all(|c| meets(&v, c) == Some(true))
+    })
 }
 
 pub fn extract_npm_tarball(data: &[u8], integrity: &str, dest_dir: &Path) -> Result<usize, String> {
@@ -173,14 +241,34 @@ fn write_json(p: &Path, v: &Value) -> Result<(), String> {
     fs::write(p, format!("{s}\n")).map_err(|e| e.to_string())
 }
 
-const ABBREVIATED_ACCEPT: &str = "application/vnd.npm.install-v1+json";
+/// Whether the registry answers `/<package>/<range>` itself: one version, or a tag such as `next`.
+fn names_one_version(range: &str) -> bool {
+    parse_semver(range).is_some() || (parse_partial(range).is_none() && !range.contains(|c: char| c.is_whitespace() || "^~<>=|*/:".contains(c)))
+}
 
-fn is_exact_semver(range: &str) -> bool {
-    let r = range.trim().strip_prefix('v').unwrap_or(range.trim());
-    if r.is_empty() || r.starts_with(['^', '~', '>', '<', '=']) || r.contains(' ') || r.contains('*') || r.contains('|') {
-        return false;
+/// The newest version in `range` of a package whose listing is larger than an OS response. npm's
+/// download counts name every version somebody fetched in the last week, in under 100 KiB.
+fn newest_downloaded<F>(name: &str, range: &str, registry: &str, http_fn: &mut F) -> Result<(String, Value), String>
+where
+    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
+{
+    let enc_name = name.replace('/', "%2F");
+    let refused = |why: &str| format!("NPM_LISTING_TOO_LARGE: {name} has too many versions to list them here for {range}, and {why}. Name one version in full, as {name}@1.2.3.");
+    if registry.trim_end_matches('/') != DEFAULT_REGISTRY { return Err(refused("this registry has no shorter list")); }
+    let counts = http_fn(&format!("{DOWNLOAD_COUNTS}/{enc_name}/last-week"), "GET", None).ok().filter(|res| res.status == 200)
+        .and_then(|res| serde_json::from_slice::<Value>(&res.body).ok())
+        .ok_or_else(|| refused(&format!("npm's shorter list ({DOWNLOAD_COUNTS}) did not answer")))?;
+    let mut fitting: Vec<&String> = counts.get("downloads").and_then(Value::as_object)
+        .map(|all| all.keys().filter(|v| satisfies(v, range)).collect()).unwrap_or_default();
+    fitting.sort_by_key(|v| std::cmp::Reverse(parse_semver(v)));
+    // One taken back since is still counted, so the next one is asked for
+    for version in fitting.into_iter().take(3) {
+        let res = http_fn(&format!("{DEFAULT_REGISTRY}/{enc_name}/{version}"), "GET", None)?;
+        if res.status == 404 { continue; }
+        if res.status != 200 { return Err(format!("NPM_FETCH_FAILED: HTTP {} for {name}@{version}", res.status)); }
+        return Ok((version.clone(), serde_json::from_slice(&res.body).map_err(|e| format!("bad packument: {e}"))?));
     }
-    parse_semver(r).is_some()
+    Err(refused("npm's shorter list names none that fits"))
 }
 
 fn fetch_version_metadata<F>(
@@ -190,48 +278,48 @@ fn fetch_version_metadata<F>(
     http_fn: &mut F,
 ) -> Result<(String, Value), String>
 where
-    F: FnMut(&str, &str, &[(&str, &str)], Option<&[u8]>) -> Result<HttpResponse, String>,
+    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
 {
     let enc_name = name.replace('/', "%2F");
     let base = registry.trim_end_matches('/');
-    let trimmed = range.trim();
+    let trimmed = if range.trim().is_empty() { "latest" } else { range.trim() };
 
-    // Fast path: direct single-version endpoint (`/<pkg>/latest` or `/<pkg>/<exact>`) returns ~3 KiB
-    // instead of the 1–2 MiB full packument, slashing network bytes and WASI JSON parse fuel by ~300x.
-    if trimmed.is_empty() || trimmed == "latest" || is_exact_semver(trimmed) {
-        let tag = if trimmed.is_empty() { "latest" } else { trimmed.strip_prefix('v').unwrap_or(trimmed) };
-        let direct_url = format!("{base}/{enc_name}/{tag}");
-        if let Ok(res) = http_fn(&direct_url, "GET", &[("Accept", "application/json")], None) {
-            if res.status >= 200 && res.status < 300 {
-                if let Ok(vobj) = serde_json::from_slice::<Value>(&res.body) {
-                    if let Some(ver) = vobj.get("version").and_then(Value::as_str) {
-                        if vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str).is_some() {
-                            return Ok((ver.to_string(), vobj));
-                        }
-                    }
+    // One version answers in about 3 KiB, the listing of all of them in up to 40 MiB, and an OS
+    // response holds 8 MiB. npm takes `latest` whenever the range does, so that one is asked for first.
+    let one = names_one_version(trimmed);
+    let direct_url = format!("{base}/{enc_name}/{}", if one { trimmed.strip_prefix('v').unwrap_or(trimmed) } else { "latest" });
+    if let Ok(res) = http_fn(&direct_url, "GET", None) {
+        if res.status >= 200 && res.status < 300 {
+            if let Ok(vobj) = serde_json::from_slice::<Value>(&res.body) {
+                let found = vobj.get("version").and_then(Value::as_str).filter(|v| one || satisfies(v, trimmed)).map(str::to_string);
+                if let Some(ver) = found.filter(|_| vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str).is_some()) {
+                    return Ok((ver, vobj));
                 }
             }
         }
     }
 
-    // Semver range path: request npm's abbreviated corgi packument (10–20x smaller than full JSON).
+    // The registry's abbreviated listing takes an Accept header, which an OS request cannot carry,
+    // so this is the full one.
     let url = format!("{base}/{enc_name}");
-    let res = http_fn(&url, "GET", &[("Accept", ABBREVIATED_ACCEPT)], None)?;
+    let res = match http_fn(&url, "GET", None) {
+        Err(error) if error.contains("too_large") => return newest_downloaded(name, trimmed, registry, http_fn),
+        other => other?,
+    };
     if res.status < 200 || res.status >= 300 {
         return Err(format!("NPM_FETCH_FAILED: HTTP {} for {url}", res.status));
     }
     let doc: Value = serde_json::from_slice(&res.body).map_err(|e| format!("bad packument: {e}"))?;
     let versions = doc.get("versions").and_then(Value::as_object)
         .ok_or_else(|| format!("NPM_NO_VERSIONS: {name}"))?;
-    let chosen_ver = if trimmed == "latest" || trimmed.is_empty() {
-        doc.get("dist-tags").and_then(|t| t.get("latest")).and_then(Value::as_str).map(str::to_string)
+    let tagged = |tag: &str| doc.get("dist-tags").and_then(|t| t.get(tag)).and_then(Value::as_str).map(str::to_string);
+    let latest = tagged("latest");
+    let chosen_ver = if one {
+        tagged(trimmed).or_else(|| versions.keys().find(|v| parse_semver(v) == parse_semver(trimmed)).cloned())
     } else {
-        let mut cands: Vec<((u64, u64, u64), String)> = versions.keys()
-            .filter(|v| satisfies(v, trimmed))
-            .filter_map(|v| parse_semver(v).map(|(a, b, c, _)| ((a, b, c), v.clone())))
-            .collect();
-        cands.sort_by(|x, y| y.0.cmp(&x.0));
-        cands.into_iter().next().map(|(_, v)| v)
+        // As npm chooses: `latest` when the range takes it, else the newest version it takes
+        latest.filter(|v| satisfies(v, trimmed))
+            .or_else(|| versions.keys().filter(|v| satisfies(v, trimmed)).max_by_key(|v| parse_semver(v)).cloned())
     }.ok_or_else(|| format!("NPM_NO_MATCHING_VERSION: {name}@{range}"))?;
     let vobj = versions.get(&chosen_ver).cloned().ok_or_else(|| format!("missing version {chosen_ver}"))?;
     Ok((chosen_ver, vobj))
@@ -246,7 +334,7 @@ fn install_tree<F>(
     seen: &mut BTreeSet<String>,
 ) -> Result<(), String>
 where
-    F: FnMut(&str, &str, &[(&str, &str)], Option<&[u8]>) -> Result<HttpResponse, String>,
+    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
 {
     let nm = cwd.join("node_modules");
     let bin_dir = nm.join(".bin");
@@ -256,7 +344,9 @@ where
         let tarball = vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str)
             .ok_or_else(|| format!("missing tarball for {name}@{chosen_ver}"))?;
         let integrity = vobj.get("dist").and_then(|d| d.get("integrity")).and_then(Value::as_str).unwrap_or("");
-        let tgz = http_fn(tarball, "GET", &[], None)?;
+        let tgz = http_fn(tarball, "GET", None).map_err(|error| if error.contains("too_large") {
+            format!("NPM_PACKAGE_TOO_LARGE: {name}@{chosen_ver} is packed in more than the 8 MiB an OS response holds, so it cannot be installed here.")
+        } else { error })?;
         if tgz.status < 200 || tgz.status >= 300 {
             return Err(format!("NPM_TARBALL_FAILED: HTTP {} for {tarball}", tgz.status));
         }
@@ -294,18 +384,9 @@ where
     Ok(())
 }
 
-pub fn run_npm_with<F, R>(args: &[String], cwd: &Path, mut http_fn: F, run_shell: R) -> i32
+pub fn run_npm_with<F, R>(args: &[String], cwd: &Path, mut http_fn: F, mut run_shell: R) -> i32
 where
     F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
-    R: FnMut(&str, &Path) -> Result<i32, String>,
-{
-    let mut wrapped = |url: &str, method: &str, _hdrs: &[(&str, &str)], body: Option<&[u8]>| http_fn(url, method, body);
-    run_npm_with_headers(args, cwd, &mut wrapped, run_shell)
-}
-
-pub fn run_npm_with_headers<F, R>(args: &[String], cwd: &Path, mut http_fn: F, mut run_shell: R) -> i32
-where
-    F: FnMut(&str, &str, &[(&str, &str)], Option<&[u8]>) -> Result<HttpResponse, String>,
     R: FnMut(&str, &Path) -> Result<i32, String>,
 {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
@@ -446,5 +527,29 @@ pub fn run_npm(args: &[String], cwd: &Path) -> i32 {
         if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
         Ok(r.exit_code)
     };
-    run_npm_with_headers(args, cwd, chronolog_http_with_headers, run_shell)
+    run_npm_with(args, cwd, chronolog_http, run_shell)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{names_one_version, satisfies};
+
+    #[test]
+    fn a_range_takes_the_versions_npm_takes() {
+        for (range, takes, refuses) in [
+            ("^2.1", "2.1.3", "2.0.0"), ("^2", "2.9.0", "3.0.0"), ("^0.2.3", "0.2.9", "0.3.0"), ("^0.0.3", "0.0.3", "0.0.4"),
+            ("^0.0", "0.0.9", "0.1.0"), ("~1.2", "1.2.9", "1.3.0"), ("~1", "1.9.0", "2.0.0"), ("1.x", "1.4.0", "2.0.0"),
+            ("2.1", "2.1.7", "2.2.0"), (">= 1.5", "3.0.0", "1.4.9"), (">1.2", "1.3.0", "1.2.9"), ("<=2.1", "2.1.9", "2.2.0"),
+            (">=1.2.0 <2", "1.9.9", "2.0.0"), ("1.2.3 - 2.3", "2.3.9", "2.4.0"), ("^1.0.0 || ^3.0.0", "3.1.0", "2.0.0"),
+            ("*", "0.1.0", "1.0.0-beta.1"), ("1.0.0-beta.1", "1.0.0-beta.1", "1.0.0"), ("", "4.0.0", "4.0.0-rc.1"),
+            ("^1.0.0-beta.2", "1.0.0-beta.10", "1.0.0-beta.1"), ("^1.0.0-beta.2", "1.4.0", "1.4.0-beta.3"), ("^1.2.0", "1.3.0", "2.0.0-rc.1"),
+            ("<=2.0.0-rc.1", "2.0.0-rc.1", "2.0.0"), (">2.0.0-rc.1", "2.0.0", "2.0.0-rc.1"),
+        ] {
+            assert!(satisfies(takes, range), "{range} takes {takes}");
+            assert!(!satisfies(refuses, range), "{range} refuses {refuses}");
+        }
+        assert!(!satisfies("1.0.0", "github:a/b"), "a range that is not one takes nothing");
+        assert_eq!(["next", "1.2.3", "v1.2.3", "1.0.0-rc.1"].map(names_one_version), [true; 4]);
+        assert_eq!(["1.2", "1.x", "^1.2.3", ">=1 <2", "*", "1 || 2"].map(names_one_version), [false; 6]);
+    }
 }
