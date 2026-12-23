@@ -29,6 +29,10 @@
         "ed"
       ]
     },
+    "funzip": {
+      "file": "jobs/unzip-funzip.continuation.wasm",
+      "source": "94c8bc9f459d11820254c08314490c6656b7e33f521d28307721a0c789d9bcf1"
+    },
     "gawk": {
       "file": "jobs/gawk-gawk.continuation.wasm",
       "source": "e593ceb4f7b32d1ee68d12290ae9bf8adf3cb6e596109745b618c09666c19771",
@@ -189,6 +193,18 @@
     "sqlite3": {
       "file": "jobs/sqlite-sqlite3.continuation.wasm",
       "source": "b18a70a1fe2361f925bae087fe8097c964572512dd23ab8da7e0ca716dac4eb9"
+    },
+    "unzip": {
+      "file": "jobs/unzip-unzip.continuation.wasm",
+      "source": "41d0c66b34655d033d7808943960b3fc9dec6dcfb9f32d3c8021785ea5fc11ec"
+    },
+    "zip": {
+      "file": "jobs/zip-zip.continuation.wasm",
+      "source": "35edec9ba73984db216c6d7bf4b60c5a859b4b386afa0978399bf28a2bed2272"
+    },
+    "zipcloak": {
+      "file": "jobs/zip-zipcloak.continuation.wasm",
+      "source": "4255f88a9ce63bbe0a6c87ca8d8bc72d013c19a08d3980922994e884f9ed1ad4"
     }
   }
 }

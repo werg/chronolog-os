@@ -232,13 +232,17 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | sqlite | 3.54.0 | `sqlite3` | 1925 KiB |
 | nano | 9.3 | `nano` `rnano` | 757 KiB |
 | gnum4 | 1.4.21 | `m4` | 424 KiB |
+| gnugrep | 3.12 | `grep` | 549 KiB |
+| gnupatch | 2.8.1 | `patch` | 167 KiB |
+| zip | 3.0 | `zip` `zipcloak` `zipnote` `zipsplit` | 563 KiB |
+| unzip | 6.0 | `unzip` `funzip` | 252 KiB |
 | gifsicle | 1.98 | `gifsicle` `gifdiff` | 348 KiB |
 | mpg123 | 1.33.7 | `mpg123` `mpg123-id3dump` `mpg123-strip` `out123` | 1198 KiB |
 | lua5_1 | 5.1.5 | `lua`* `luac`* | 356 KiB |
 | lua5_2 | 5.2.4 | `lua`* `luac`* | 367 KiB |
 | lua5_3 | 5.3.6 | `lua`* `luac`* | 399 KiB |
 
-45 packages, 90 commands, 23.5 MiB. `*` needs the `wasm-eh-v1` profile. bison and flex wait for a runtime with `fork`; `preinstalled.json` records what they did. An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
+49 packages, 98 commands, 25.0 MiB. `*` needs the `wasm-eh-v1` profile. bison and flex wait for a runtime with `fork`; `preinstalled.json` records what they did. An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
 
 ### Measured coverage
 
