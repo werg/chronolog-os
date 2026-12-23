@@ -431,7 +431,7 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
         const pathName = path.join(cwd(), 'test', '..', 'a b')
         const file = fileURLToPath(pathToFileURL(pathName))
         writeFileSync(file, Buffer.from(await Promise.resolve(value+suffix)).toString())
-        console.log(file, readFileSync(file), createHash('sha256').update(value).digest('hex').slice(0, 8))
+        console.log(file, readFileSync(file, 'utf8'), createHash('sha256').update(value).digest('hex').slice(0, 8))
       `,
       '/mnt/test/fail.mjs': 'await Promise.reject(new Error("intentional failure"))',
     },
