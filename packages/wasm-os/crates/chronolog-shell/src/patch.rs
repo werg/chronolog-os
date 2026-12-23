@@ -7,15 +7,6 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-pub fn diff(old_name: &str, new_name: &str, old: &[u8], new: &[u8], out: &mut Vec<u8>) {
-    let mut options = diffy::DiffOptions::new();
-    options
-        .set_original_filename(old_name.to_owned())
-        .set_modified_filename(new_name.to_owned());
-    let patch = options.create_patch_bytes(old, new);
-    let _ = diffy::PatchFormatter::new().write_patch_into(&patch, out);
-}
-
 /// `diff -u` with so many lines of context.
 pub fn unified(old_name: &str, new_name: &str, old: &[u8], new: &[u8], context: usize, out: &mut Vec<u8>) {
     let patch = diffy::DiffOptions::new().set_context_len(context).create_patch_bytes(old, new);
@@ -317,16 +308,5 @@ mod tests {
         }
         assert_eq!(relative("a/src/file", 1).unwrap(), "src/file");
         assert!(relative("file", 1).is_err());
-    }
-
-    #[test]
-    fn repeated_lines_roundtrip_with_missing_final_newline() {
-        let old = "one\none\nthree";
-        let new = "one\nthree\none\n";
-        let mut bytes = Vec::new();
-        diff("a/f", "b/f", old.as_bytes(), new.as_bytes(), &mut bytes);
-        let patch = diffy::Patch::from_str(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        assert_eq!(diffy::apply(old, &patch).unwrap(), new);
-        assert_eq!(diffy::apply(new, &patch.reverse()).unwrap(), old);
     }
 }
