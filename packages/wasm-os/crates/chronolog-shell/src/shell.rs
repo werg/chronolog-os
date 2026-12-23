@@ -16,6 +16,7 @@ mod builtins;
 mod cond;
 mod expand;
 mod find;
+mod lookup;
 mod syntax;
 mod vars;
 
@@ -931,6 +932,12 @@ impl Shell {
     pub fn dispatch(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let is_function = self.functions.contains_key(cmd);
         let unread = self.input_offset;
+        // A directory of the script's own on PATH comes before the system's commands
+        if !is_function && !cmd.contains('/') && !lookup::is_builtin(cmd) {
+            if let Some((file, true)) = self.on_path(cmd) {
+                return self.run_file(&file, &file, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr);
+            }
+        }
         if !is_function && crate::support::program_first(cmd, args) {
             if let Some(rc) = self.run_package(cmd, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr) { return rc; }
         }
@@ -1044,7 +1051,18 @@ impl Shell {
             "break" | "continue" => return self.jump_out(cmd == "continue", args, stderr),
             "getopts" => return self.getopts(args, stderr),
             "command" => return self.command(args, stdin, stdout, stderr),
+            "type" if args.first().is_some_and(|a| a == "-t") => return self.type_words(&args[1..], stdout),
             "type" => return self.command(&[&["-V".to_string()], args].concat(), stdin, stdout, stderr),
+            "which" if args.iter().any(|a| self.on_path(a).is_some()) => {
+                let mut rc = 0;
+                for name in args.iter().filter(|a| *a != "-a") {
+                    match self.find_program(name) {
+                        Some(at) => { let _ = writeln!(stdout, "{at}"); }
+                        None => rc = 1,
+                    }
+                }
+                return rc;
+            }
             "expr" => return self.expr(args, stdout, stderr),
             "printenv" => {
                 let Some(name) = args.first() else { return self.env(args, stdin, stdout, stderr) };
@@ -1236,6 +1254,9 @@ impl Shell {
             if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
+        }
+        if let Some((file, _)) = self.on_path(cmd) {
+            return self.run_file(&file, &file, args, stdin, stdout, stderr);
         }
         let _ = writeln!(stderr, "sh: {cmd}: command not found");
         if let Some(say) = fs::read_to_string(crate::pkg::LIST).ok().and_then(|list| crate::pkg::absent(cmd, &list)) {

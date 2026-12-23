@@ -720,3 +720,25 @@ f() { local -A l=([q]=r); echo ${l[q]}; }; f; echo "[${l[q]}]"; unset m; echo ${
     assert_eq!(run("declare -A m=([x]=1); set -u; echo ${m[y]}; echo never", "", 1), "");
     assert_eq!(run("a=(1); declare -A a; echo $?", "", 0), "1\n");
 }
+
+#[test]
+fn path_finds_the_scripts_of_a_directory() {
+    let dir = TempDir::new("on-path");
+    dir.file("mytool", "#!/usr/bin/env bash\necho \"tool:$*\"\n", 0o755);
+    dir.file("ls", "#!/bin/sh\necho mine\n", 0o755);
+    dir.file("data", "#!/bin/sh\necho never\n", 0o644);
+    let d = dir.0.display().to_string();
+    let with = |path: String, script: &str| run_with(&[("PATH", &path)], script);
+    let (status, out, err) = with(format!("{d}:/usr/bin"), "mytool a b; ls; command -v mytool; which mytool; type -t mytool cd ls; data");
+    assert_eq!((status, out), (127, format!("tool:a b\nmine\n{d}/mytool\n{d}/mytool\nfile\nbuiltin\nfile\n")), "{err}");
+    // After the system's directories, its commands come first
+    let (status, out, err) = with(format!("/pkg:{d}"), "ls -d /; mytool");
+    assert_eq!((status, out.as_str()), (0, "/\ntool:\n"), "{err}");
+    let (status, out, err) = run_with(&[], &format!("PATH=\"{d}:$PATH\"; mytool x; PATH=/pkg; mytool"));
+    assert_eq!((status, out.as_str()), (127, "tool:x\n"), "{err}");
+}
+
+#[test]
+fn type_t_says_what_a_name_is() {
+    assert_eq!(run("f() { :; }; type -t f if cd ls; type -t nosuch_x; echo $?", "", 0), "function\nkeyword\nbuiltin\nfile\n1\n");
+}
