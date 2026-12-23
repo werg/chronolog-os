@@ -18,14 +18,20 @@ final: prev: {
     makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags;
   });
 
-  # gzip takes its mode from its name; nixpkgs installs shell scripts for these.
+  # gzip built this way takes its mode from its name; nixpkgs installs shell scripts for these.
   gzip = prev.gzip.overrideAttrs (o: {
+    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DGNU_STANDARD=0" ]; };
     postInstall = (o.postInstall or "") + "\nfor name in gunzip uncompress zcat; do ln -sf gzip $out/bin/$name; done\n";
   });
 
   # unzip knows Unix systems by name, and includes neither unistd.h nor utime.h for one it does not know.
   unzip = prev.unzip.overrideAttrs (o: {
-    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DSYSV" "-DMODERN" "-include" "utime.h" ]; };
+    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DSYSV" "-DMODERN" "-DLARGE_FILE_SUPPORT" "-include" "utime.h" ]; };
+  });
+
+  # zip and unzip learn that off_t has 64 bits by running a program.
+  zip = prev.zip.overrideAttrs (o: {
+    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DLARGE_FILE_SUPPORT" ]; };
   });
 
   # xz: no threads (liblzma's threaded encoder reports the missing pthread_create as "Out of

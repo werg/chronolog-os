@@ -256,7 +256,9 @@ int pause(void) {
   return sigsuspend(&mask);
 }
 
-int sigpause(int sig) {
+/* Old or GNU functions that portable programs bring themselves (bmake). */
+#define W __attribute__((weak))
+W int sigpause(int sig) {
   sigset_t mask;
   from_mask(blocked, &mask);
   return sigdelset(&mask, sig) ? -1 : sigsuspend(&mask);
@@ -267,19 +269,19 @@ static int hold(int how, int sig) {
   sigemptyset(&set);
   return sigaddset(&set, sig) ? -1 : sigprocmask(how, &set, NULL);
 }
-int sighold(int sig) { return hold(SIG_BLOCK, sig); }
-int sigrelse(int sig) { return hold(SIG_UNBLOCK, sig); }
-int sigignore(int sig) { return signal(sig, SIG_IGN) == SIG_ERR ? -1 : 0; }
+W int sighold(int sig) { return hold(SIG_BLOCK, sig); }
+W int sigrelse(int sig) { return hold(SIG_UNBLOCK, sig); }
+W int sigignore(int sig) { return signal(sig, SIG_IGN) == SIG_ERR ? -1 : 0; }
 
-int sigisemptyset(const sigset_t *set) {
+W int sigisemptyset(const sigset_t *set) {
   for (int s = 1; s <= MAX_SIGNAL; s++) if (sigismember(set, s) == 1) return 0;
   return 1;
 }
-int sigorset(sigset_t *out, const sigset_t *a, const sigset_t *b) {
+W int sigorset(sigset_t *out, const sigset_t *a, const sigset_t *b) {
   for (size_t i = 0; i < sizeof out->__bits / sizeof *out->__bits; i++) out->__bits[i] = a->__bits[i] | b->__bits[i];
   return 0;
 }
-int sigandset(sigset_t *out, const sigset_t *a, const sigset_t *b) {
+W int sigandset(sigset_t *out, const sigset_t *a, const sigset_t *b) {
   for (size_t i = 0; i < sizeof out->__bits / sizeof *out->__bits; i++) out->__bits[i] = a->__bits[i] & b->__bits[i];
   return 0;
 }
