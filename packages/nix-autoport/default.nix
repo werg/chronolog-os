@@ -27,7 +27,7 @@ let
       in { include = "${drv}/include"; lib = "${drv}/lib"; libs = [ (if hasFork then "chronolog-posix" else "chronolog-posix-basic") ]; }
     else null;
   # fork and file modes (posix-processes-v1) came with Chronolog 0.3.6. For an older one, programs link
-  # the library without them, so that configure picks another way and nothing is imported in vain.
+  # the library that says ENOSYS for them, and configure is told that there is no fork.
   chronologVersion = (builtins.fromJSON (builtins.readFile ../../vendor/chronolog/PIN.json)).packages."@chronolog/materializer".version;
   hasFork = lib.versionAtLeast chronologVersion "0.3.6";
 
@@ -63,7 +63,7 @@ let
     # printf and scanf of long double trap without wasi-libc's separate archive (5 KiB).
     ++ [ "-lc-printscan-long-double" "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
     ++ lib.optional (!posix) "-lwasi-emulated-getpid" ++ [ "-lwasi-emulated-mman" "-lsetjmp" "-lunwind" ]
-    ++ [ "--wrap=__wasi_proc_exit" ]
+    ++ [ "--wrap=__wasi_proc_exit" "--wrap=__wasilibc_nocwd_openat_nomode" ]
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
     ++ [ "-z" "stack-size=8388608" ];
@@ -86,7 +86,8 @@ let
     bash_cv_signal_vintage = "posix";
     ac_cv_func_mkfifo = "no";   # it is there and says ENOSYS; make's jobserver then uses a pipe
     gl_cv_func_posix_spawnp_secure_exec = "yes";
-  } // builtins.fromJSON (builtins.readFile ./configure-answers.json);
+  } // builtins.fromJSON (builtins.readFile ./configure-answers.json)
+    // lib.optionalAttrs (!hasFork) (lib.genAttrs [ "ac_cv_func_fork" "ac_cv_func_vfork" "ac_cv_func_fork_works" "ac_cv_func_vfork_works" ] (_: "no"));
   # Exported from the compiler's setup hook so structured-attrs builds see them too.
   configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n")
     (configureCache // lib.optionalAttrs posix posixConfigureCache));
