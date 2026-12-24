@@ -7,7 +7,9 @@ import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, casRef, putBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
-import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { createOs, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { openSandbox } from '../packages/wasm-os/src/sandbox.mjs'
+import { openScratchLog } from '../packages/wasm-os/src/nix/smoke.mjs'
 import { readDriveFile, readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
@@ -176,4 +178,23 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   await write({ path: '/paged.txt', base64: edited.toString('base64') })
   await assert.rejects(readDriveFile(app, query, 'vfs', '/paged.txt', { expect: stat, changed: 'MY_FILE_CHANGED' }), /MY_FILE_CHANGED/u,
     'a file rewritten at the same size since its stat is refused')
+})
+
+test('installed programs pass any amount on: through pipes, into a file, into a variable', async t => {
+  const { app } = await openScratchLog(['vfs', 'os/dev'])
+  t.after(() => app.close())
+  await createOs(app, { name: 'dev', image: (await osImageRoot(app.cas)).ref })
+  const sandbox = await openSandbox(app, { name: 'dev' })
+  await sandbox.fs.write('/mnt/five.txt', five)
+  const sh = async cmd => {
+    const ran = await sandbox.exec(`cd /mnt; ${cmd}`)
+    assert.equal(ran.code ?? null, null, cmd)
+    return ran.stdout.trim()
+  }
+  const sum = `${sha256(five)}  -`
+  assert.equal(await sh('cat five.txt | /pkg/xz -0 > five.xz; echo ${PIPESTATUS[@]}; /pkg/xz -dc five.xz | sha256sum'), `0 0\n${sum}`)
+  assert.equal(await sh('/pkg/xz -dc five.xz > out; echo $?; sha256sum < out; x=$(/pkg/xz -dc five.xz); echo ${#x}'), `0\n${sum}\n${five.length - 1}`)
+  assert.equal(await sh('/pkg/xz -dc five.xz | /pkg/xz -c0 | /pkg/xz -dc | sha256sum; ls -A /tmp | wc -l'), `${sum}\n0`)
+  // One that fails says so, and what it wrote before is there
+  assert.equal(await sh('head -c 300 five.xz > cut.xz; /pkg/xz -dc cut.xz 2> why > out; echo $?; grep -c "Unexpected end of input" why'), '1\n1')
 })

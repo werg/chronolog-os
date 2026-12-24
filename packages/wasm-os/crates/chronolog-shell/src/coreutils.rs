@@ -221,8 +221,18 @@ pub fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a Input, stderr: &m
     Ok(Cow::Owned(out))
 }
 
+/// Where `configure` scripts look, by `CONFIG_SITE`, for what is said of a system: which it is, as
+/// their `config.guess` does not know this one.
+pub const CONFIG_SITE: &str = "/etc/config.site";
+
+/// The text of a file that every script finds, though no drive has it.
+pub fn system_text(abs: &str) -> Option<&'static str> {
+    (abs == CONFIG_SITE).then_some(include_str!("../../chronolog-pkg-build/src/cc/config.site"))
+}
+
 pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity) -> Option<Vec<u8>> {
     match abs {
+        CONFIG_SITE => system_text(abs).map(Into::into),
         "/etc/passwd" => {
             let mut out = String::from("root:x:0:0:root:/root:/bin/sh\n");
             for (user, uid) in list_users(identity) {
@@ -981,6 +991,7 @@ pub fn test_unary(op: &str, value: &str, cwd: &str) -> Result<bool, String> {
     Ok(match op {
         "-z" => value.is_empty(),
         "-n" => !value.is_empty(),
+        "-e" | "-a" | "-f" | "-r" | "-s" if system_text(value).is_some() => true,
         // Every file is its reader's own
         "-e" | "-a" | "-O" | "-G" => is(|_| true),
         "-f" => is(|m| m.is_file()),

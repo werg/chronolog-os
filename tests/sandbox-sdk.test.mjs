@@ -355,3 +355,23 @@ test('a forked sandbox warms a process template and forks from it, and the paren
   await assert.rejects(templates.forkOrSpawn('repl', { ...overrides, childPid: 'repl-1', policy: 'always' }), { code: 'template:refused' })
   await fork.discard()
 })
+
+test('a file of megabytes is written in one call, and another device and the commands read it', async () => {
+  const { host, identity, genesis, app } = await createOsTestSession()
+  await createOs(app, { name: 'dev', packages: {} })
+  const sb = await openSandbox(app, { name: 'dev' })
+  const bytes = Uint8Array.from({ length: 5 << 20 }, (_, i) => (i * 7 + (i >> 12)) & 0xff)
+  const written = await sb.fs.write('/mnt/in/big.bin', bytes)
+  assert.equal(written.bytes, bytes.length)
+  assert.deepEqual(await sb.fs.readBytes('/in/big.bin'), bytes)
+  assert.equal((await sb.exec('wc -c < /mnt/in/big.bin')).stdout.trim(), String(bytes.length))
+
+  const other = await createOsTestSession({ host, identity, genesis })
+  assert.deepEqual(await (await openSandbox(other.app, { name: 'dev' })).fs.readBytes('/in/big.bin'), bytes)
+
+  // A write over a version that is gone is refused at this size too, and changes nothing
+  const before = await sb.fs.stat('/in/big.bin')
+  await sb.fs.write('/in/big.bin', 'small')
+  await assert.rejects(sb.fs.write('/in/big.bin', bytes, { expectedVersion: before.version }), /SANDBOX_WRITE_REFUSED|refused/u)
+  assert.equal(await sb.fs.read('/in/big.bin'), 'small')
+})

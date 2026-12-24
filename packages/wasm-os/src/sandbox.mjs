@@ -16,6 +16,7 @@
 //!   })
 //!   await spec.publish() // or spec.discard()
 
+import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, queryOptionalTopic, refusalReason } from './operation.mjs'
 import { principalOf } from './principal.mjs'
 import { bytesToBase64 } from './base64.mjs'
@@ -24,6 +25,7 @@ import { forkComputer, snapshotVfsEntries } from './fork.mjs'
 import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.mjs'
 import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.mjs'
 import { binaryOutputNote, osTopic, runOnOs } from './os-browser.mjs'
+import { isSealed } from './run-output.mjs'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.mjs'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.mjs'
 import { OS_PATH } from './accounts.mjs'
@@ -33,7 +35,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 /** @import { KernelName, KernelLiveStatus, KernelRun, KernelTransport, OnKernelProgress, CreateKernelSessionOptions } from './notebook-kernel.mjs' */
 /** @import { FailureExplanation } from './friendly-errors.mjs' */
 
-/** The parent application, or a page's attachment. @typedef {OsApp & Partial<Pick<Session, 'signals' | 'withdraw'>>} SandboxApp */
+/** The parent application, or a page's attachment. @typedef {OsApp & Partial<Pick<Session, 'signals' | 'withdraw' | 'cas'>>} SandboxApp */
 /** @typedef {Awaited<ReturnType<typeof forkComputer>>} ComputerFork */
 /** @typedef {Awaited<ReturnType<ComputerFork['diff']>>} ComputerDiff */
 /** @typedef {Parameters<ComputerFork['publish']>[0]} PublishForkOptions */
@@ -523,8 +525,11 @@ export function extractSymbols(/** @type {string | null | undefined} */ source, 
   return symbols
 }
 
+/** What `fs.write` puts into the log itself. */
+const INLINE_FILE_BYTES = 64 * 1024
+
 /** Submit one or more topic updates cleanly on either a live `app` or a forked `branch`. */
-async function submitVfs(/** @type {OsApp} */ target, /** @type {{ domain: string, updates: LogTopicUpdate[], operationId?: string }} */ { domain, updates, operationId }) {
+async function submitVfs(/** @type {OsApp} */ target, /** @type {{ domain: string, updates: LogTopicUpdate[], operationId?: string, content?: string[] }} */ { domain, updates, operationId, content }) {
   const id = operationId ?? `sandbox.${globalThis.crypto.randomUUID()}`
   if (typeof target.sync !== 'function') {
     const preview = await submitOperation(target, { operationId: id, updates })
@@ -534,7 +539,7 @@ async function submitVfs(/** @type {OsApp} */ target, /** @type {{ domain: strin
     }
     return { operationId: id, accepted: true, forked: true }
   }
-  const op = await submitOperation(target, { domain, operationId: id, updates })
+  const op = await submitOperation(target, { domain, operationId: id, updates, ...(content ? { content } : {}) })
   const done = await observeOperation(op)
   if (done.outcome !== 'accepted') {
     const reason = refusalReason(done) ?? 'vfs:rejected'
@@ -918,13 +923,22 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
     /**
      * Write a UTF-8 string or Uint8Array directly to `vfs` (zero shell escaping).
      * Creates missing parent directories automatically when `mkdirp` is true (default).
-     * `{ ref, size }` is a blob that this device has stored: for a file too large for one write.
+     * More than 64 KiB go as a blob beside the log, and only their reference into it. `{ ref, size }`
+     * is such a blob that this device has stored already.
      */
     async write(path, content, { mkdirp = true, expectedVersion, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot write to drive root /')
-      const blob = typeof content === 'object' && 'ref' in content ? content : null
+      let blob = typeof content === 'object' && 'ref' in content ? content : null
       const bytes = blob ? null : content instanceof Uint8Array ? content : TEXT_ENCODER.encode(String(content))
+      /** @type {string[] | undefined} */
+      let stores
+      // A fork's writes are said again when it is published, and carry their bytes until then
+      if (bytes && bytes.length > INLINE_FILE_BYTES && !isFork && rootApp.cas) {
+        const { hash } = await putBlobDag(rootApp.cas, bytes, isSealed(rootApp, domain) ? 'private' : 'public')
+        blob = { ref: casRef(hash), size: bytes.length }
+        stores = [hash]
+      }
       /** @type {LogTopicUpdate[]} */
       const updates = []
       const parent = parentDir(p)
@@ -934,10 +948,10 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
       }
       updates.push(vfsCommand(drive, 'writeFile', {
         path: p,
-        ...(bytes ? { base64: bytesToBase64(bytes) } : { ref: blob?.ref, size: blob?.size }),
+        ...(blob ? { ref: blob.ref, size: blob.size } : { base64: bytesToBase64(bytes ?? new Uint8Array()) }),
         ...(expectedVersion !== undefined ? { expectedVersion, onConflict: 'reject' } : {}),
       }))
-      const res = await writeDrive(target, { domain, operationId, updates })
+      const res = await writeDrive(target, { domain, operationId, updates, content: stores })
       return { path: p, bytes: bytes?.byteLength ?? blob?.size ?? 0, ...res }
     },
 

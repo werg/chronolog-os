@@ -595,7 +595,7 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
     if files.is_empty() { texts.push((None, String::from_utf8_lossy(stdin).into_owned())); }
     for file in files {
         let path = resolve_path(cwd, &file);
-        match if file == "-" { Ok(stdin.to_vec()) } else { fs::read(&path) } {
+        match if file == "-" { Ok(stdin.to_vec()) } else { crate::coreutils::system_text(&path).map_or_else(|| fs::read(&path), |text| Ok(text.into())) } {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 match texts.last_mut().filter(|_| in_place.is_none() && !separate) {

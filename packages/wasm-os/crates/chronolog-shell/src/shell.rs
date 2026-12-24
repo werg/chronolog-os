@@ -1209,6 +1209,8 @@ impl Shell {
                     let rest = stdin.get(self.input_offset..).unwrap_or_default();
                     self.input_offset = stdin.len();
                     String::from_utf8_lossy(rest).into_owned()
+                } else if let Some(text) = coreutils::system_text(&abs) {
+                    text.into()
                 } else {
                     let Ok(script) = read_script(file, &abs, stderr) else {
                         let _ = writeln!(stderr, "sh: {file}: No such file or directory");

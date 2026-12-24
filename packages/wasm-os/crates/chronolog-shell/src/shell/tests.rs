@@ -1405,3 +1405,11 @@ fn tar_leaves_out_renames_and_appends() {
         (r##"cd @; export TZ=UTC; echo abc > f; chmod 640 f; mkdir d; chmod 755 d; tar --sort=name --mtime='2020-01-02 03:04' --owner=0 --group=0 --numeric-owner -cf a.tar f d; tar -tvf a.tar; rm f; tar -xpf a.tar; date -r f '+%F %T'; touch -d @5 f; echo keep > f; tar -xf a.tar --skip-old-files; cat f; tar -xmf a.tar; [ $(date -r f +%Y) -gt 2020 ] && echo now; tar -caf a.tgz f; gzip -dc a.tgz | tar -t; tar -tf nothere 2> /dev/null; echo $?; tar -czf c.tgz f; tar -rzf c.tgz f 2> /dev/null; echo $?"##, 0, "-rw-r----- 0/0               4 2020-01-02 03:04 f\ndrwxr-xr-x 0/0               0 2020-01-02 03:04 d/\n2020-01-02 03:04:00\nkeep\nnow\nf\n2\n2\n"),
     ]);
 }
+
+#[test]
+fn a_configure_script_learns_the_system_from_its_site_file() {
+    // As configure itself reads it
+    let site = r#"f=/etc/config.site; test -f $f && test -r $f && sed 's/^/| /' $f | tail -n 1; build_alias=; . $f; echo $build_alias; build_alias=mine; . $f; echo $build_alias; cat < $f | wc -l; test -f /etc/other.site || echo none"#;
+    let (status, out, err) = run_both(site, "");
+    assert_eq!((status, out.as_str(), err.as_str()), (0, "| test -n \"$build_alias\" || build_alias=wasm32-unknown-wasi\nwasm32-unknown-wasi\nmine\n2\nnone\n", ""));
+}

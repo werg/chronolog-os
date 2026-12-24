@@ -359,6 +359,7 @@ pub fn signal_description(signal: i32) -> String {
     }
 }
 
+/// Run the command `package` of an installed package. An unknown one is `proc:unknown_package`.
 pub fn spawn_package(
     package: &str,
     args: &[String],
@@ -366,14 +367,13 @@ pub fn spawn_package(
     cwd: &str,
     stdin: &[u8],
 ) -> Result<SpawnResult, String> {
-    let req = json!({
-        "package": package,
-        "args": args,
-        "env": env,
-        "cwd": cwd,
-        "stdinBase64": b64_encode(stdin),
-    });
-    spawn_request(&req)
+    if package.contains('/') { return Err("proc:unknown_package".to_string()); }
+    spawn_path(&format!("/pkg/{package}"), args, env, cwd, Stdin::Bytes(stdin)).map_err(|e| {
+        if e == format!("errno:{ERRNO_NOENT}") { "proc:unknown_package".to_string() }
+        else if e == format!("errno:{ERRNO_NOEXEC}") { "proc:not_executable".to_string() }
+        else if e == format!("errno:{ERRNO_AGAIN}") { "proc:spawn_limit".to_string() }
+        else { e }
+    })
 }
 
 pub fn spawn_program(
@@ -430,9 +430,53 @@ fn fd_file(_fd: i32) -> std::fs::File {
     unreachable!("spawn_path runs only on WASI")
 }
 
+/// A file of the run's own for what a pipe has no room for. It keeps its name as long as it is used:
+/// a runtime may find an open file by it, and nobody else may take it.
+struct Spool {
+    file: std::fs::File,
+    path: String,
+}
+
+impl Spool {
+    fn new() -> std::io::Result<Self> {
+        let mut n = 0;
+        loop {
+            let path = format!("/tmp/.spawn-{n}");
+            match std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok(Self { file, path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Opened once more, to be read from the beginning.
+    fn reader(&self) -> std::io::Result<std::fs::File> {
+        std::fs::File::open(&self.path)
+    }
+
+    /// All that was written; its cursor is also that of who wrote.
+    fn read(&mut self) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek};
+        let mut bytes = Vec::new();
+        self.file.rewind()?;
+        self.file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+impl Drop for Spool {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// What a pipe surely takes before anybody reads from it.
+const PIPE_ROOM: usize = 65_536;
+
 /// What a program reads as its standard input.
 pub enum Stdin<'a> {
-    /// Through a pipe.
+    /// Through a pipe, or a file when they are many.
     Bytes(&'a [u8]),
     /// From where the open file is, and the program can seek in it.
     File(std::fs::File),
@@ -440,8 +484,8 @@ pub enum Stdin<'a> {
 
 /// Run the Wasm program file at the absolute `path` (`./hello` after the caller resolved it, or a
 /// package file such as `/pkg/python3/bin/python3.wasm`) with `stdin`, capturing its output, as
-/// `spawn_package` does for a package's command. A child runs to completion inside the spawn, so
-/// its output waits in the pipes until it is read here.
+/// `spawn_package` does for a package's command. What it writes goes to files of the run, of any
+/// size, and is read once it has ended.
 pub fn spawn_path(
     path: &str,
     args: &[String],
@@ -449,26 +493,32 @@ pub fn spawn_path(
     cwd: &str,
     stdin: Stdin,
 ) -> Result<SpawnResult, String> {
-    use std::io::{Read, Write};
+    use std::io::Write;
+    let mut given = None;
     let in_r = match stdin {
         Stdin::File(file) => file,
-        Stdin::Bytes(bytes) => {
+        // The child runs inside posix_spawn, so all its input waits there first
+        Stdin::Bytes(bytes) if bytes.len() <= PIPE_ROOM => {
             let (in_r, mut in_w) = pipe_pair()?;
-            // The child runs inside posix_spawn, so its whole stdin waits in the pipe first: up to
-            // the pipe's 4 MiB, past which this is an error.
             in_w.write_all(bytes).map_err(|e| format!("spawn_stdin:{e}"))?;
             in_r
         }
+        Stdin::Bytes(bytes) => {
+            let failed = |e: std::io::Error| format!("spawn_stdin:{e}");
+            let spool = given.insert(Spool::new().map_err(failed)?);
+            spool.file.write_all(bytes).map_err(failed)?;
+            spool.reader().map_err(failed)?
+        }
     };
-    let (mut out_r, out_w) = pipe_pair()?;
-    let (mut err_r, err_w) = pipe_pair()?;
+    let mut out = Spool::new().map_err(|e| format!("spawn_stdout:{e}"))?;
+    let mut err = Spool::new().map_err(|e| format!("spawn_stderr:{e}"))?;
     let mut argv = Vec::new();
     for a in args { argv.extend_from_slice(a.as_bytes()); argv.push(0); }
     let mut envs = Vec::new();
     for (k, v) in env { envs.extend_from_slice(k.as_bytes()); envs.push(b'='); envs.extend_from_slice(v.as_bytes()); envs.push(0); }
     let actions: Vec<i32> = vec![
-        1, raw(&in_r), 0, 1, raw(&out_w), 1, 1, raw(&err_w), 2,
-        2, raw(&in_r), 0, 2, raw(&out_w), 0, 2, raw(&err_w), 0, 2, raw(&out_r), 0, 2, raw(&err_r), 0,
+        1, raw(&in_r), 0, 1, raw(&out.file), 1, 1, raw(&err.file), 2,
+        2, raw(&in_r), 0, 2, raw(&out.file), 0, 2, raw(&err.file), 0,
         3, envs.as_ptr() as i32, envs.len() as i32,
         4, cwd.as_ptr() as i32, cwd.len() as i32,
     ];
@@ -477,17 +527,13 @@ pub fn spawn_path(
         ext_posix_spawn(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32,
             actions.as_ptr() as i32, (actions.len() / 3) as i32, &mut pid as *mut i32 as i32)
     };
-    // The child has run to completion: with this side's write ends closed, its output is all in
-    // the pipes and each read ends at end of file.
-    drop((in_r, out_w, err_w));
+    drop(in_r);
     if rc != 0 { return Err(format!("errno:{rc}")) }
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    out_r.read_to_end(&mut stdout).map_err(|e| format!("spawn_stdout:{e}"))?;
-    err_r.read_to_end(&mut stderr).map_err(|e| format!("spawn_stderr:{e}"))?;
     let mut status = 0i32;
     let rc = unsafe { ext_waitpid(pid, &mut status as *mut i32 as i32, 0) };
     if rc != 0 { return Err(format!("errno:{rc}")) }
+    let stdout = out.read().map_err(|e| format!("spawn_stdout:{e}"))?;
+    let stderr = err.read().map_err(|e| format!("spawn_stderr:{e}"))?;
     // waitpid's status: the exit code in the second byte, or the signal in the low seven bits.
     let signal = status & 0x7f;
     if signal != 0 {
@@ -495,6 +541,9 @@ pub fn spawn_path(
     }
     Ok(SpawnResult { exit_code: (status >> 8) & 255, signal: None, stdout, stderr })
 }
+
+/// The most of a stream that an answer to `spawn` holds.
+const SPAWN_ANSWER_BYTES: usize = 4 << 20;
 
 fn spawn_request(req: &Value) -> Result<SpawnResult, String> {
     let body = serde_json::to_vec(req).map_err(|e| e.to_string())?;
@@ -530,6 +579,8 @@ fn spawn_request(req: &Value) -> Result<SpawnResult, String> {
         .map(b64_decode)
         .transpose()?
         .unwrap_or_default();
+    // The runtime answers with no more than this and doesn't say what is missing
+    if stdout.len().max(stderr.len()) >= SPAWN_ANSWER_BYTES { return Err("proc:output_too_large".to_string()); }
     Ok(SpawnResult { exit_code, signal, stdout, stderr })
 }
 
