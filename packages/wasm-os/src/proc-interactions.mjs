@@ -21,7 +21,7 @@ import { shouldUseTemplate } from './proc-templates.mjs'
  * @property {readonly CommandUpdate[]} updates
  * @property {string} [operationId]
  * @property {number} [authorTimeMs]
- * @property {never[]} assumes
+ * @property {never[]} expects
  */
 /** @typedef {(submission: ProcessSubmission & { selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>} SimulateProcess */
 
@@ -182,7 +182,7 @@ export async function prepareProcessSubmission({
   conditional = false, expectedReads, reads,
 }) {
   /** @type {ProcessSubmission} */
-  const submission = { updates, operationId, authorTimeMs, assumes: [] }
+  const submission = { updates, operationId, authorTimeMs, expects: [] }
   if (updates[0]?.command === 'interact') {
     submission.updates = checkedInteraction(pid, proc, updates, topic)
     return { submission, preview: null }
@@ -291,10 +291,10 @@ export function validProcSubmission(task, processTopic) {
   if (submission?.operationId !== task.id ||
       !Number.isSafeInteger(submission?.authorTimeMs) || Number(submission.authorTimeMs) < 0 ||
       !Array.isArray(submission.updates) || submission.updates.length === 0 ||
-      !Array.isArray(submission.assumes)) return false
+      !Array.isArray(submission.expects)) return false
   /** @type {readonly CommandUpdate[]} */
   const updates = submission.updates
-  return submission.assumes.length === 0 &&
+  return submission.expects.length === 0 &&
     updates.every(({ topic, command, input }, index) => {
       if (input?.command !== command) return false
       if (topic === 'vfs') {
