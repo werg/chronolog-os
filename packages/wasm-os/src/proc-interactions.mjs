@@ -20,7 +20,6 @@ import { shouldUseTemplate } from './proc-templates.mjs'
  * @typedef {object} ProcessSubmission
  * @property {readonly CommandUpdate[]} updates
  * @property {string} [operationId]
- * @property {number} [authorTimeMs]
  * @property {never[]} assumes
  */
 /** @typedef {(submission: ProcessSubmission & { selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>} SimulateProcess */
@@ -162,7 +161,6 @@ function assertPreview(result, count) {
  * @property {ProcView} proc
  * @property {readonly CommandUpdate[]} updates
  * @property {string} [operationId]
- * @property {number} [authorTimeMs]
  * @property {SimulateProcess | null} [simulate]
  * @property {boolean} [effectFree] refuse an input that would write or call out
  * @property {boolean} [selectProcess] ask the simulation for this process alone
@@ -177,12 +175,12 @@ function assertPreview(result, count) {
  * @returns {Promise<PreparedSubmission>}
  */
 export async function prepareProcessSubmission({
-  pid, topic = 'procs', proc, updates, operationId, authorTimeMs,
+  pid, topic = 'procs', proc, updates, operationId,
   simulate, effectFree = false, selectProcess = false, guardInput = false,
   conditional = false, expectedReads, reads,
 }) {
   /** @type {ProcessSubmission} */
-  const submission = { updates, operationId, authorTimeMs, assumes: [] }
+  const submission = { updates, operationId, assumes: [] }
   if (updates[0]?.command === 'interact') {
     submission.updates = checkedInteraction(pid, proc, updates, topic)
     return { submission, preview: null }
@@ -241,7 +239,6 @@ export async function prepareProcessSubmission({
  * @property {string} [topic]
  * @property {ProcBasis | null} [expected] what the process was when the input was typed
  * @property {readonly CommandUpdate[]} updates
- * @property {number} [authorTimeMs]
  * @property {boolean} [ordered] land only on `expected`
  * @property {() => Promise<{ proc: ProcView | null | undefined, reads?: DriveReads }>} read
  * @property {SimulateProcess | null} [simulate]
@@ -266,7 +263,7 @@ export async function prepareProcessSubmission({
  * @returns {Promise<ProcOperation | { task: ProcOperation, preview: ProcRecord | null }>}
  */
 export async function planProcOperation({
-  id, scope, pid, topic = 'procs', expected, updates, authorTimeMs,
+  id, scope, pid, topic = 'procs', expected, updates,
   ordered, read, simulate, dependsOn = [], effectFree = false, includePreview = false,
   conditional = false, expectedReads,
 }) {
@@ -277,7 +274,7 @@ export async function planProcOperation({
     throw processRefusal('proc:prompt_changed')
   }
   const { submission, preview: next } = await prepareProcessSubmission({
-    pid, topic, proc, updates, operationId: id, authorTimeMs, simulate, effectFree,
+    pid, topic, proc, updates, operationId: id, simulate, effectFree,
     selectProcess: includePreview, conditional, expectedReads, reads,
   })
   const projection = next ? procBasis(next) : null
@@ -293,7 +290,6 @@ export async function planProcOperation({
 export function validProcSubmission(task, processTopic) {
   const { pid, submission } = task.intent
   if (submission?.operationId !== task.id ||
-      !Number.isSafeInteger(submission?.authorTimeMs) || Number(submission.authorTimeMs) < 0 ||
       !Array.isArray(submission.updates) || submission.updates.length === 0 ||
       !Array.isArray(submission.assumes)) return false
   /** @type {readonly CommandUpdate[]} */

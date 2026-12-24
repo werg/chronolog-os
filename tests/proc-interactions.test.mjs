@@ -38,7 +38,7 @@ test('interactions and saves guard process basis, file protection, and reject st
   assert.throws(() => checkedInteraction('p1', { ...proc, status: 'exited' }, updates, 'proc-tree/p1'), /proc:prompt_changed/u)
 
   // A saved submission is replayed only on the process tree it was planned for
-  const task = await planProcOperation({ id: 'op-1', scope: 'log-1', pid: 'p1', topic: 'proc-tree/p1', updates, authorTimeMs: 1000, read: async () => ({ proc }),
+  const task = await planProcOperation({ id: 'op-1', scope: 'log-1', pid: 'p1', topic: 'proc-tree/p1', updates, read: async () => ({ proc }),
     expected: { incarnation: proc.incarnation, step: proc.step, checkpointRoot: proc.checkpointRoot, stateRoot: proc.stateRoot, lastInput: proc.lastInput } })
   assert.equal(validProcSubmission(task, 'proc-tree/p1'), true)
   assert.equal(validProcSubmission(task, 'proc-tree/other'), false)
@@ -75,7 +75,6 @@ test('interactions and saves guard process basis, file protection, and reject st
       proc: { ...proc, httpRequest: { id: 'req-1' } },
       updates: [{ topic: 'proc-tree/p1', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'p1', data: 'a' } } }],
       operationId: 'op-2',
-      authorTimeMs: 1001,
       simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: {} }),
       effectFree: true,
     }),

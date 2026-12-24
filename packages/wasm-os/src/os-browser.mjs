@@ -6,7 +6,7 @@
 
 import { observeOperation, submitOperation, operationError, refusalReason } from './operation.mjs'
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
-import { submitAuthorTime } from './author-time.mjs'
+import { afterTrial } from './trial.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
 import {
   casRef,
@@ -29,7 +29,7 @@ import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 /** @import { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.mjs' */
 /** @typedef {Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.mjs').LogSession, 'bindTopic' | 'bindTopics' | 'domainOfTopic' | 'fetchContent'> & Partial<Pick<import('./shapes.mjs').LogSession, 'authority'>> }} OsBindApp a session that may bind topics */
 
-export { submitAuthorTime, base64ToBytes, READ_ONLY_COMMANDS }
+export { base64ToBytes, READ_ONLY_COMMANDS }
 export { stoppedCommands, takeBackCommand, whenFolded } from './stopped.mjs'
 export { binaryOutputNote, readRunOutput }
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
@@ -840,7 +840,6 @@ export async function runOnOs(app, options = /** @type {RunOnOsOptions} */ ({}))
  *   hear from the person there, and then for `execOnOs` (`classifyEffectCommand`)
  * @property {string} [domain]
  * @property {string | null} [operationId]
- * @property {number | null} [authorTimeMs]
  * @property {'auto' | 'always' | 'never'} [ephemeral]
  * @property {boolean | 'deferred'} [attest]
  * @property {boolean} [wait]
@@ -864,9 +863,6 @@ async function runCommand(app, {
   terminal = false,
   domain = 'os',
   operationId = null,
-  // The session's author clock (this device's time, kept above the newest anchor and its own last
-  // write) when the command starts; see submitAuthorTime for the submit after a simulation.
-  authorTimeMs = null,
   // `auto`: a read-only command (`likelyReadOnlyShellCommand`) runs as a simulation and is
   // submitted only if it wrote; any other is submitted at once (submit-first) and its local fold
   // is the result. `always`: simulate only. `never`: submit at once.
@@ -879,9 +875,7 @@ async function runCommand(app, {
   wait = true,
   signal,
 } = /** @type {RunOnOsOptions} */ ({})) {
-  const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
   if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
-  let submitAtMs = startedAtMs
   const topic = osTopic(name)
   const id = operationId ?? `os.${globalThis.crypto.randomUUID()}`
   const command = {
@@ -903,6 +897,7 @@ async function runCommand(app, {
   // writes to right after it (derived applies), so its signed write set is exact.
   const updates = [{ topic, command: 'run', input: runInput }]
   const stoppable = signal === undefined ? {} : { signal }
+  let tried = {}
   if (typeof app.sync !== 'function') {
     const preview = await submitOperation(app, { operationId: id, updates, ...stoppable })
     if (!preview.accepted) {
@@ -917,9 +912,8 @@ async function runCommand(app, {
   if (simulateFirst && app.simulate) {
     const skipAccountCount = ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
     const before = skipAccountCount ? null : /** @type {{ count: number } | null} */ (await app.query(topic, { query: 'accountCount' }))
-    const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs, ...stoppable })
+    const sim = await app.simulate({ updates, operationId: id, ...stoppable })
       .catch(async error => { throw await notRecorded(app, error, id) })
-    if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = /** @type {OsState | undefined} */ (sim.states?.[topic]), ran = /** @type {RunRecord | undefined} */ (sim.outcomes?.[0]?.result)
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
     const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, sim.outcomes[0], before)
@@ -931,9 +925,10 @@ async function runCommand(app, {
       if (accountName === null && before !== null) markCommittedAccount(app, topic)
       return { operationId: id, result: ran?.result ?? null, ephemeral: true, modified: false }
     }
-    // It wrote after all: submitted under the simulation's id and time, so it reuses that run
+    // It wrote after all: submitted as the same request
+    tried = afterTrial(sim)
   }
-  const op = await submitOperation(app, { domain, operationId: id, authorTimeMs: submitAtMs, attest, updates, ...stoppable })
+  const op = await submitOperation(app, { domain, operationId: id, ...tried, attest, updates, ...stoppable })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {

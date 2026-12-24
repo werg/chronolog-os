@@ -68,7 +68,7 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   assert.equal((await op.inspect()).finalized, false, 'the log must not have settled anything')
 })
 
-test('runOnOs submits a read-only command that turned out to write under its simulation\'s id and time', async () => {
+test('runOnOs submits a read-only command that turned out to write as the request it simulated', async () => {
   const calls = []
   // a stand-in session: no real command both looks read-only and writes on demand
   /** @type {any} */
@@ -96,8 +96,8 @@ test('runOnOs submits a read-only command that turned out to write under its sim
   assert.deepEqual(calls.map(c => c[0]), ['simulate', 'submit'])
   assert.equal(surprise.ephemeral, false)
   assert.deepEqual(calls[0][1].updates[0].input.writes, ['notes'], 'the OS\'s policy bounds what a run may write')
-  assert.equal(calls[1][1].operationId, calls[0][1].operationId, 'the submit reuses the simulated run')
-  assert.equal(calls[1][1].authorTimeMs, calls[0][1].authorTimeMs, 'the submit reuses the simulated run')
+  assert.equal(calls[1][1].operationId, calls[0][1].operationId, 'the submit is the simulated request')
+  assert.equal('authorTimeMs' in calls[1][1], false, 'the session dates it, and so writes it again when it is late')
   assert.deepEqual(calls[1][1].updates, calls[0][1].updates)
 })
 

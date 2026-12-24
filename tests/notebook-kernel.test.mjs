@@ -310,7 +310,7 @@ test('the process tree transport submits a cell under the identity of its previe
   const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
   assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver']], 'the process tree names the drive that takes its files')
   assert.equal(submitted[0].operationId, 'kernel.file')
-  assert.equal(submitted[0].authorTimeMs, 12345)
+  assert.equal('authorTimeMs' in submitted[0], false, 'the session dates it')
   assert.deepEqual(Object.keys(present(procs)), ['k'])
 })
 

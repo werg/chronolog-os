@@ -84,11 +84,8 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   await createOs(app, { packages: {}, name: 'dev' })
   const executions = countShellExecutions(t)
   // A read-only command runs as a simulation first. An account's first command creates its account,
-  // so this one wrote: it is submitted under the simulation's id and time and reuses its run. An
-  // explicit author time is kept for the submit however long the simulation takes (see
-  // submitAuthorTime for the default).
-  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true,
-    authorTimeMs: app.session.nextAuthorTime('os') })
+  // so this one wrote: it is submitted as the simulated request and reuses its run.
+  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true })
   assert.equal(first.ephemeral, false)
   assert.equal(first.modified, true)
   assert.equal(executions(), 1, 'one shell execution for simulate plus submit')

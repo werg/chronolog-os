@@ -288,9 +288,8 @@ test('where anyone may write, an anonymous guest cannot ask for root on any repl
 
 test('a denied or expired request never runs as root, and shell votes are signed by the voter', async t => {
   const { admin, bob, cat } = await openRoom(t)
-  const ask = async (cmd, authorTimeMs) => {
-    const asked = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: `sudo ${cmd}`,
-      ...(authorTimeMs ? { authorTimeMs } : {}) })
+  const ask = async cmd => {
+    const asked = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: `sudo ${cmd}` })
     assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
     await Promise.all([admin.sync(), cat.sync()])
     return (await admin.query('sudo', { query: 'recent', arguments: {} })).find(request => request.argv.join(' ') === cmd)

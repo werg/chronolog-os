@@ -58,7 +58,6 @@ import {
   OS_SETTLEMENT_WINDOW_MS,
   OWNER_SETTLEMENT,
   osSettlement,
-  submitAuthorTime,
 } from './os-browser.mjs'
 
 export {
@@ -71,7 +70,6 @@ export {
   OS_SETTLEMENT_WINDOW_MS,
   OWNER_SETTLEMENT,
   osSettlement,
-  submitAuthorTime,
   base64ToBytes,
   base64ToUtf8,
   bindOsServicesFromBytes,
