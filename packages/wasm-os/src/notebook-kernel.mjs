@@ -1003,6 +1003,10 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     let reply
     try { reply = kernelReply(after, requestId, { cellFuel, cell }) } catch (error) {
       if (!previewed || previewed === HTTP_PENDING || previewed === YIELDED_PENDING) throw error
+      // The preview answers for a kernel that has gone on past this run. One that is still where the
+      // run began, or was never made, does not have it, whatever the preview said.
+      if (!after || sameKernelState(kernelBasis(after, basis.pid), basis))
+        throw refusal('not_kept', 'This cell ran, but its result was not kept. The kernel is as it was before the cell.')
       reply = /** @type {KernelReply} */ (previewed) // not one of the pending marks
     }
     return {

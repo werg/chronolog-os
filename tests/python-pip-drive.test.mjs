@@ -6,7 +6,13 @@
 // stages one drive writeTree whose file list names the image's blobs, far below the step's 64 KiB
 // output bound, and pip writes only its own records. A second peer
 // that executes the steps itself imports numpy in a kernel of its own, and so does a peer that
-// opens the log afresh with an empty store. Nearest refusal: before the install, the import fails.
+// opens the log afresh with an empty store and takes the steps' signed results. Nearest refusal: before the install, the import fails.
+//
+// The host holds the packages and the builds the interpreter pins, as it holds the OS image: each
+// peer takes the builds of the modules it loads (python.json `jobBuilds`) and compiles only one the
+// committed image has no build of. The interpreter's job program is the image's too, when the
+// image was made from the same interpreter. After a change of either, this test compiles what
+// changed, the interpreter once and the modules on every peer.
 //
 // Needs PYTHON_DYNAMIC_IMAGE and PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and
 // .#autoport.python.wheelhouse), the committed Python libraries (pip, IPython), the Chronolog pin
@@ -17,21 +23,21 @@ import assert from 'node:assert/strict'
 import { present } from './present.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { decodeTreeNode, parseCasRef } from '@chronolog/records'
+import { ContentAddressedStore, decodeTreeNode, MemoryBytesStore, parseCasRef, putWasiImage } from '@chronolog/peer-session/kernel'
 import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.mjs'
-import { PYTHON_FUEL, PYTHON_LIMITS, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
+import { PYTHON_FUEL, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
+import { PREINSTALLED_DIR, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
-import { buildJobProgram, PYTHON_JOB_STACK_BYTES } from '../scripts/build-job-programs.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
-import { openJobOs, osDevConfig } from './job-helpers.mjs'
+import { interpreterJobProgram, openJobOs, sharedImageContent, osDevConfig } from './job-helpers.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
 assert.ok(imageDir, 'set PYTHON_DYNAMIC_IMAGE to the output of nix build .#autoport.python.image.dynamic')
 assert.ok(wheelhouseDir, 'set PYTHON_WHEELHOUSE to the output of nix build .#autoport.python.wheelhouse')
 
+const committed = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
 const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
 // pip unpacks numpy and OpenBLAS (7 MB of wheels, about 940 files) in one cell: more than a
 // cell's usual fuel, as in the runtime test's pip run.
@@ -44,7 +50,6 @@ const timeout = 3_600_000
  * /pkg/wheels. Returns them and the interpreter's bytes as shipped there.
  */
 async function imagePackages(cas) {
-  const committed = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
   const slot = imageSlot(imageDir)
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(committed.libraries.map(lib => lib.name))
   const house = readWheelhouse(wheelhouseDir)
@@ -54,6 +59,7 @@ async function imagePackages(cas) {
     python: { dir: 'python3', version: slot.version, source: slot.source, files: listed(slot.files) },
     libraries: committed.libraries,
     wheelhouse: { dir: 'python-wheels', source: house.source, files: listed(house.files) },
+    jobBuilds: committed.jobBuilds,
   }
   const readFile = async path => {
     if (path.startsWith('python3/')) return new Uint8Array(slot.files[path.slice('python3/'.length)])
@@ -68,16 +74,15 @@ async function imagePackages(cas) {
 const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? `${out.ename}: ${out.evalue}`).join('')
 
 test('%pip install numpy puts the wheels in the shared venv on the drive; the next cell, a second peer and a fresh peer import it', { timeout }, async t => {
+  const shared = new MemoryBytesStore(), cas = new ContentAddressedStore({ store: shared })
+  const { packages, wasm } = await imagePackages(cas)
+  const wheelFiles = decodeTreeNode(present(await cas.get(parseCasRef(packages['wheel-files']), 'public')).bytes).entries
+  const builds = Object.values(committed.jobBuilds.programs).map(program => program.root)
+  await storeImageBuilds(cas, builds)
+  const descriptor = await putJobProgram(cas, await interpreterJobProgram(wasm), { image: await putWasiImage(cas, packages), maxFuel: CELL_FUEL })
   // Applying the linked files to the drive is metered separately from Python.
-  let wheelFiles
-  const g = await openJobOs(t, async cas => {
-    const { packages, wasm } = await imagePackages(cas)
-    wheelFiles = decodeTreeNode(present(await cas.get(parseCasRef(packages['wheel-files']), 'public')).bytes).entries
-    // numpy and OpenBLAS need more than a job's usual 64 MiB: the memory a one-shot Python gets.
-    const program = await buildJobProgram(wasm, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES, maxMemoryBytes: PYTHON_LIMITS.maxMemoryBytes })
-    const descriptor = await putJobProgram(cas, program, { packages, maxFuel: CELL_FUEL })
-    return { python: { descriptor, maxFuel: CELL_FUEL } }
-  }, { factFuel: 16_000_000 })
+  const g = await openJobOs(t, () => ({ python: { descriptor, maxFuel: CELL_FUEL } }),
+    { factFuel: 16_000_000, shared: await sharedImageContent(shared, { roots: builds, descriptors: [descriptor] }) })
   // The Desktop starts with a shared directory. Without a drive root a
   // process has only its private overlay and cannot link files into a drive.
   const seeded = await (await g.app.submit({ updates: [{
@@ -118,7 +123,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.ok((await names(g.app, `${site}/scipy_openblas32`)).includes('_openblas.cpython-313-wasm32-wasi.so'))
   // A freshly compiled file would have its own pages instead of the wheel's blob reference.
   const cache = 'numpy/__pycache__'
-  const shipped = Object.entries(present(wheelFiles)).filter(([path]) => /^numpy-[^/]+\.whl\/numpy\/__pycache__\/[^/]+\.pyc$/u.test(path))
+  const shipped = Object.entries(wheelFiles).filter(([path]) => /^numpy-[^/]+\.whl\/numpy\/__pycache__\/[^/]+\.pyc$/u.test(path))
   assert.ok(shipped.length > 0, 'the wheel ships bytecode')
   assert.deepEqual((await names(g.app, `${site}/${cache}`)).sort(), shipped.map(([path]) => path.split('/').at(-1)).sort())
   for (const [member, ref] of shipped) {
@@ -139,12 +144,16 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.equal(second.reply.status, 'ok', text(second.reply))
   assert.equal(text(second.reply), `${SITE}/numpy/__init__.py True\n2016.0`)
 
-  // Reopened: a peer with an empty store reads the log afresh, and imports numpy too.
+  // Reopened with an empty store by a peer that believes who submitted, as the desktop's devices do:
+  // it reads the log afresh, runs none of the steps, and imports numpy in a kernel of its own.
   open = false
   await other.close()
-  const reopened = await g.open({ policy: { mode: 'execute' }, attest: true })
+  const reopened = await g.open({ policy: { mode: 'trust', trustedSigners: '*', threshold: 1 }, attest: 'own' })
   t.after(() => reopened.close())
   await reopened.caughtUp()
+  assert.deepEqual([...new Set(reopened.session.derivationAnswers().map(answer => answer.basis))], ['claimed'])
+  assert.equal((await reopened.query('procs', { query: 'get', arguments: { pid: imported.kernel.pid } })).stateRoot,
+    (await g.proc(imported.kernel.pid)).stateRoot)
   const third = await kernel(reopened, 'nb-3').execute({ cell: 'c4', source })
   assert.ok(third.reply)
   assert.equal(third.reply.status, 'ok', text(third.reply))

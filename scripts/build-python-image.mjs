@@ -33,7 +33,9 @@
 // and metered as a run does it, `wasiProcV3Build`, for the memory a Python run has) are named in
 // the index next to the digest of their source (`builds.programs`), so the interpreter package pins
 // them (`tool.builds`) and a first start or `import numpy` on any device takes them instead of
-// lowering; a device that verifies builds rebuilds them and compares.
+// lowering; a device that verifies builds rebuilds them and compares. The builds a Python job takes
+// of the extension modules (`jobBuilds`, scripts/build-python-job-builds.mjs) stay as they are here:
+// scripts/pack-os-image.mjs brings them up to date.
 import { createHash } from 'node:crypto'
 import { WASI_PROC_V3_BUILDER, wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/materializer'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -341,10 +343,11 @@ async function main() {
   console.log(`python ${index.python.version} (${index.python.source.kind}, ${index.python.linking}) and ${index.libraries.length} libraries: ` +
     `${files.size} files, ${(bytes / 2 ** 20).toFixed(1)} MiB in ${Date.now() - started} ms` +
     (index.builds ? `, with ${Object.keys(index.builds.programs).length} one-shot builds` : ''))
-  const artifacts = join(root, 'artifacts')
-  const text = JSON.stringify(index, null, 1) + '\n'
+  const artifacts = join(root, 'artifacts'), path = join(root, 'python.json')
+  const { jobBuilds } = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+  const text = JSON.stringify({ ...index, ...(jobBuilds && { jobBuilds }) }, null, 1) + '\n'
   if (values.check) {
-    if (readFileSync(join(root, 'python.json'), 'utf8') !== text) throw new Error('PYTHON_IMAGE_INDEX_DRIFT')
+    if (readFileSync(path, 'utf8') !== text) throw new Error('PYTHON_IMAGE_INDEX_DRIFT')
     const committed = [PYTHON_DIR, LIBRARIES_DIR, WHEELS_DIR, BUILDS_DIR].filter(dir => existsSync(join(artifacts, dir)))
       .flatMap(dir => walk(join(artifacts, dir))).map(path => relative(artifacts, path))
     const extra = committed.filter(path => !files.has(path))
@@ -360,7 +363,7 @@ async function main() {
     mkdirSync(dirname(join(artifacts, path)), { recursive: true })
     writeFileSync(join(artifacts, path), data)
   }
-  writeFileSync(join(root, 'python.json'), text)
+  writeFileSync(path, text)
 }
 
 if (process.argv[1] === import.meta.filename) await main()
