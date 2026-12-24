@@ -33,6 +33,17 @@ test('3,100 files are written, read, packed and removed by one command each', as
   assert.equal(await sh('find big; cat big/only'), 'big\nbig/only\nnew\n')
 })
 
+test('thousands of files go while their folders and what else is in them stay', async t => {
+  const sh = await shell(t)
+  await sh('mkdir -p src/deep; echo keep > src/keep.c; echo run > src/tool; for i in $(seq 2500); do echo $i > src/deep/f$i.o; echo $i > src/g$i.o; done')
+  assert.equal(await sh("find src -name '*.o' | wc -l; find src -name '*.o' -delete"), '5000\n')
+  assert.equal(await sh('find src'), 'src\nsrc/deep\nsrc/keep.c\nsrc/tool\n')
+  // A mode set by the same command stays with a file that is not on the list, and is dropped with one that is
+  await sh('for i in $(seq 1500); do echo $i > src/deep/f$i.o; done')
+  assert.equal(await sh('chmod 755 src/tool src/deep/f7.o && rm src/deep/*.o'), '')
+  assert.equal(await sh('ls src/deep | wc -l; stat -c "%a %n" src/tool src/keep.c'), '0\n755 src/tool\n644 src/keep.c\n')
+})
+
 test('a command gives the name of what it removed to a file, a folder or a link', async t => {
   const sh = await shell(t)
   await sh('echo a > f; mkdir -p d/s; echo b > d/x; echo c > d/s/y; echo l > g')
