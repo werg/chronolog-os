@@ -8,9 +8,9 @@ import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
+import { quickSettlement, TEST_QUIET_MS } from './helpers.mjs'
 
-const SLOW_MS = TEST_SLACK_MS * 2
+const SLOW_MS = TEST_QUIET_MS * 2
 
 async function setup(t, { claim = true } = {}) {
   // One clock for the service and both devices, which the test moves forward to stand for a long run

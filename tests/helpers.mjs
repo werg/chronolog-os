@@ -37,21 +37,21 @@ export async function openGuestWrites(/** @type {OsApp} */ app, { who = 'anyone'
   await app.grant({ subject: '@' + who, role: 'decider' })
 }
 
-/** Settlement window of the test logs: long enough for a write to reach the signer on a loaded machine. */
-export const TEST_SLACK_MS = 2_500
+/** How long the voter of a test log waits after the last entry: long enough for a write to reach it on a loaded machine. */
+export const TEST_QUIET_MS = 2_500
 
 /**
- * Test logs settle on the in-process service's anchors with a short window, so a test that
- * waits for `finalized()` or reads final state does not wait Chronolog's default 10 minutes.
- * Production OS logs use osSettlement (the host's notary, or OWNER_SETTLEMENT without one) and a two-minute window.
+ * Test logs settle on the in-process service's votes, given soon, so a test that waits for
+ * `finalized()` or reads final state does not wait. Production OS logs use osSettlement (the
+ * host's notary, or OWNER_SETTLEMENT without one).
  */
-export const quickSettlement = (/** @type {Pick<LogService, 'info'>} */ host) => notaryPolicy(host.info().voterKeyHex, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
+export const quickSettlement = (/** @type {Pick<LogService, 'info'>} */ host) => notaryPolicy(host.info().voterId, { quietMs: TEST_QUIET_MS, intervalMs: TEST_QUIET_MS })
 
 /**
  * A settlement whose only signer is a key nobody holds: no write ever becomes final. A log on it
  * shows which operations still complete, as every OS operation must, without waiting for finality.
  */
-export const neverAnchors = () => notaryPolicy(createLogIdentity().publicKeyHex, { slackMs: 120_000, intervalMs: 10_000 })
+export const neverAnchors = () => notaryPolicy(createLogIdentity().id)
 
 /**
  * `promise`, or a failed `witness` assertion if it is still pending after `ms`: a wait for finality never ends.

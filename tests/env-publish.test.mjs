@@ -9,7 +9,7 @@ import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
 import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
 import { osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
-import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
+import { quickSettlement, TEST_QUIET_MS } from './helpers.mjs'
 import { ownedTempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
@@ -63,7 +63,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   const domain = 'tools'
   const topic = 'releases'
   // The serverless alternative: the owner's own device signs (no service key), with the test window.
-  const settlement = osSettlement(null, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
+  const settlement = osSettlement(null, { quietMs: TEST_QUIET_MS, intervalMs: TEST_QUIET_MS })
   const genesis = await createLog(host, { finality: settlement,
     creator: identity, creatorAccountId: 'maintainer',
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
@@ -160,7 +160,7 @@ test('an OS log hosted by an anchoring service is notarized by it', { timeout: 6
   const writer = createLogIdentity()
   const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, { finality: osSettlement(host.info(), { slackMs: TEST_SLACK_MS, intervalMs: 0 }),
+  const genesis = await createLog(host, { finality: osSettlement(host.info(), { quietMs: TEST_QUIET_MS, intervalMs: TEST_QUIET_MS }),
     creator: owner, creatorAccountId: 'maintainer', domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const ownerApp = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await ownerApp.sync()

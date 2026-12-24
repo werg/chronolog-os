@@ -38,7 +38,8 @@ device, and the prompt is a job of its image.
 - People and devices are named by their key's id (`identity.id`, 64 hex), not by the key: authors,
   members, `createdBy`, a release's `publisher`, `trustedSigners` and `owners: [{ key }]`.
   `verifyRelease` takes ids or whole keys and returns builders' keys, as attestations name them.
-- `osSettlement(info)` needs `info.voterKeyHex` (was `anchorKeyHex`): the host votes.
+- `osSettlement(info)` reads `info.voterId`, and `OS_SETTLEMENT_WINDOW_MS` is gone: there is no
+  two-minute window any more, a write is final after about a second.
 - Programs in `@chronolog/wasm-apps` are `wasi-proc-v3`: run them with `executeWasiProcV3`.
 - A moment's history lists no withdrawn write.
 - One binding for every process tree is named `proc-tree/*` (`bindTopic({ topic: 'proc-tree/*' })`), not `proc-tree`.
@@ -212,8 +213,8 @@ later refuses is an ordinary rejection. Finality is an opt-in hook (`op.finalize
 package uses it only for registry `name@version` claims, which show as pending at once. Create
 the log's OS domain with `settlement: osSettlement(host.info())` (exported here and from
 `/browser`): a host with a voter key (a Tendriller page service) is the notary; without one
-the owner and admin devices vote (`OWNER_SETTLEMENT`). Either way a write may reach the
-signers up to 2 minutes late. See
+the owner and admin devices vote (`OWNER_SETTLEMENT`). A write that reaches the signers after
+they closed its time is written again by its device. See
 [order and finality](../../docs/ARCHITECTURE.md#order-and-finality).
 
 ## Signed mail, root by consensus and process commands

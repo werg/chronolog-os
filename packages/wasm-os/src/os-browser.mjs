@@ -85,18 +85,10 @@ export {
 } from './proc-coprocessor.mjs'
 export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.mjs'
 
-/**
- * How long a write may take to reach the signers, and so how far it may be backdated: two
- * minutes, generous for flaky networks and short offline spells. A write arriving later is
- * refused as `late`, an ordinary rejection its author resubmits. OS operations never wait for
- * finality; only an app that hooks into it (a registry claim) waits about this long.
- */
-export const OS_SETTLEMENT_WINDOW_MS = 120_000
-
 /** @typedef {Exclude<import('@chronolog/peer-session').SettlementPolicy, 'none'>} OsSettlementPolicy a policy with signers (never `'none'`) */
 
 /**
- * Self-hosted or serverless settlement: the log's owner and admin devices anchor it (majority),
+ * Self-hosted or serverless settlement: the log's owner and admin devices vote on it (majority),
  * so no service is trusted. Nothing becomes final while too few of them are online, which only
  * delays transactions that opt into finality (registry claims). `osSettlement`
  * falls back to it only when the host offers no voter key.
@@ -105,27 +97,24 @@ export const OS_SETTLEMENT_WINDOW_MS = 120_000
 export const OWNER_SETTLEMENT = Object.freeze({
   signers: Object.freeze({ roles: Object.freeze(/** @type {const} */ (['owner', 'admin'])) }),
   quorum: 'majority',
-  slackMs: OS_SETTLEMENT_WINDOW_MS,
-  intervalMs: 10_000,
 })
 
 /**
  * Settlement for a log (or a domain) that hosts an OS: pass the result as `createLog`'s `finality` or
  * as a domain's `finality` in the genesis.
  *
- * A host that offers a voter key (`info.voterKeyHex`, e.g. a Tendriller page service) is the
- * notary by default: it anchors alone, debounced (at most every 10 s, only when the log changed),
- * so finality never depends on the owner being online. The log does not depend on it: its order
- * is authored, and with no host key this returns `OWNER_SETTLEMENT`. `overrides` adjusts the
- * window (tests use a short one).
- * @param {{ voterKeyHex?: string } | null} [info]
+ * A host that votes (`info.voterId`, e.g. a Tendriller page service) is the notary by default: it
+ * votes alone, only when the log changed, so finality never depends on the owner being online.
+ * The log does not depend on it: its order is authored, and with no voter this returns
+ * `OWNER_SETTLEMENT`. `overrides` adjusts when votes are given (tests vote soon).
+ * @param {{ voterId?: string } | null} [info]
  * @param {Omit<Partial<OsSettlementPolicy>, 'signers' | 'quorum'>} [overrides]
  * @returns {OsSettlementPolicy}
  */
 export function osSettlement(info, overrides = {}) {
-  const key = info?.voterKeyHex
-  if (typeof key !== 'string' || !key) return Object.keys(overrides).length ? { ...OWNER_SETTLEMENT, ...overrides } : OWNER_SETTLEMENT
-  return /** @type {OsSettlementPolicy} */ (notaryPolicy(key, { slackMs: OS_SETTLEMENT_WINDOW_MS, intervalMs: 10_000, ...overrides }))
+  const voter = info?.voterId
+  if (typeof voter !== 'string' || !voter) return Object.keys(overrides).length ? { ...OWNER_SETTLEMENT, ...overrides } : OWNER_SETTLEMENT
+  return /** @type {OsSettlementPolicy} */ (notaryPolicy(voter, overrides))
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
