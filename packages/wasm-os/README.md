@@ -30,6 +30,12 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.13.2 to 0.13.3
+
+0.13.3 needs Chronolog 0.3.12: a new member gets the keys of every epoch at once, so it reads what was
+written before it came even when the device that let it in closes right after. The OS and its image are
+the same.
+
 ### From 0.13.1 to 0.13.2
 
 0.13.2 needs Chronolog 0.3.11: a device that opens a page for the first time can write one round trip
