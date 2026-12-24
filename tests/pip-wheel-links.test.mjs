@@ -188,3 +188,82 @@ test('pip keeps the bytecode a wheel ships and compiles none', () => {
   assert.equal(run.compile, '0', 'pip compiles nothing')
   assert.deepEqual(run.pyc, { 'demo/__pycache__/__init__.cpython-313.pyc': 'shipped bytecode' })
 })
+
+// pip reads index pages, metadata and wheels one address after another; chronolog_pip asks for them
+// together. The stand-in device answers each request the packages below need, and keeps them.
+const TOGETHER = `
+import hashlib, io, json, os, sys, zipfile
+root, pip_lib, target, mode = sys.argv[1:5]
+sys.path[:0] = [root, pip_lib]
+import chronolog, chronolog_pip
+chronolog_pip.WHEELHOUSE = os.path.join(root, 'no-wheelhouse')
+needs = {'top': ['left>=1', 'right', 'extra-only; extra == "x"'], 'left': ['shared<2'], 'right': ['shared', 'leaf'], 'shared': [], 'leaf': []}
+pages = {}
+for name, wants in needs.items():
+    links = []
+    for version in ('1.0', '2.0') if name == 'shared' else ('1.0',):
+        info = f'{name}-{version}.dist-info'
+        metadata = f'Metadata-Version: 2.1\\nName: {name}\\nVersion: {version}\\n' + ''.join(f'Requires-Dist: {w}\\n' for w in wants)
+        files = {f'{name}/__init__.py': '', f'{info}/METADATA': metadata, f'{info}/WHEEL': 'Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n'}
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as z:
+            for path, text in files.items():
+                z.writestr(zipfile.ZipInfo(path, (1980, 1, 1, 0, 0, 0)), text)
+            z.writestr(f'{info}/RECORD', ''.join(f'{p},,\\n' for p in files) + f'{info}/RECORD,,\\n')
+        url = f'https://files.example/{name}-{version}-py3-none-any.whl'
+        pages[url], pages[url + '.metadata'] = data.getvalue(), metadata.encode()
+        sha = hashlib.sha256(metadata.encode()).hexdigest()
+        links.append(f'<a href="{url}#sha256={hashlib.sha256(data.getvalue()).hexdigest()}" data-core-metadata="sha256={sha}">{name}-{version}-py3-none-any.whl</a>')
+    pages[f'https://pypi.org/simple/{name}/'] = ('<!DOCTYPE html><html><body>' + ''.join(links) + '</body></html>').encode()
+asked = []
+def exchange(payload):  # what /dev/chronolog answers
+    request = payload['request']
+    urls = [request['url'], *request.get('also', ())]
+    asked.append([url.rsplit('/simple/')[-1].rsplit('/', 1)[-1] or url.rsplit('/', 2)[-2] for url in urls])
+    if mode == 'halves' and len(urls) > 1:
+        return b'{"error":"http:undeliverable"}\\n'
+    parts, body = [], b''
+    for at, url in enumerate(urls):
+        if mode == 'deferred' and at:
+            parts.append({'error': 'http:deferred'})
+            continue
+        found = pages.get(url)
+        parts.append({'status': 404 if found is None else 200, 'headers': {'content-type': 'text/html'}, 'length': len(found or b'')})
+        body += found or b''
+    value = {**parts[0]} if len(urls) == 1 else {'parts': parts, 'length': len(body)}
+    return json.dumps({'value': value}).encode() + b'\\n' + body
+chronolog._exchange = exchange
+import importlib
+import pip
+chronolog_pip.patch('pip', pip)
+for name in ('cli.index_command', 'models.search_scope', 'network.session', 'network.download', 'index.collector', 'index.package_finder', 'resolution.resolvelib.resolver'):
+    chronolog_pip.patch('pip._internal.' + name, importlib.import_module('pip._internal.' + name))
+from pip._internal.cli.main import main
+status = main(['install', '-q', '--target', target, 'top' if mode != 'missing' else 'nothing'])
+print(json.dumps({'status': status, 'asked': asked, 'installed': sorted(n for n in os.listdir(target) if n.endswith('.dist-info')) if os.path.isdir(target) else []}))
+`
+function together(mode) {
+  const root = ownedTempDir('pip-together-')
+  dirs.push(root)
+  writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
+  writeFileSync(join(root, 'chronolog.py'), readFileSync(new URL('../packages/wasm-os/src/chronolog.py', import.meta.url), 'utf8'))
+  const child = spawnSync('python3', ['-I', '-B', '-c', TOGETHER, root, PIP_LIB, join(root, 'target'), mode], { encoding: 'utf8' })
+  assert.equal(child.status, 0, child.stderr)
+  return { ...JSON.parse(present(child.stdout.trim().split('\n').at(-1))), stderr: child.stderr }
+}
+
+test('pip asks together for the pages, the metadata and the wheels of a tree, and decides as it does alone', () => {
+  const run = together('together')
+  assert.equal(run.status, 0, run.stderr)
+  const tree = ['leaf-1.0.dist-info', 'left-1.0.dist-info', 'right-1.0.dist-info', 'shared-1.0.dist-info', 'top-1.0.dist-info']
+  assert.deepEqual(run.installed, tree, 'the shared package both can use')
+  const metadata = name => `${name}-1.0-py3-none-any.whl.metadata`
+  assert.deepEqual(run.asked.slice(0, -1), [['top'], [metadata('top')], ['left', 'right'], ['left', 'right'].map(metadata),
+    ['shared', 'leaf'], ['shared', 'leaf'].map(metadata)])
+  assert.deepEqual(run.asked.at(-1).sort(), ['leaf', 'left', 'right', 'shared', 'top'].map(name => `${name}-1.0-py3-none-any.whl`), 'every wheel in one request')
+  // Nearest cases: a receipt with room for one answer, a process that takes one, and a package nobody has
+  for (const mode of ['deferred', 'halves']) assert.deepEqual([together(mode).status, together(mode).installed], [0, tree], mode)
+  const missing = together('missing')
+  assert.notEqual(missing.status, 0)
+  assert.match(missing.stderr, /No matching distribution found for nothing/u)
+})

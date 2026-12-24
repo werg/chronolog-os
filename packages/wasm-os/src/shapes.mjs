@@ -139,7 +139,7 @@
  * @property {number} [quantumFuel]
  * @property {'checkpoint' | 'abort'} [onSuspend]
  */
-/** @typedef {{ id: string, method?: string, url?: string, headers?: Record<string, string>, body?: string }} ProcHttpRequest */
+/** @typedef {{ id: string, method?: string, url?: string, also?: string[], headers?: Record<string, string>, body?: string }} ProcHttpRequest */
 /** @typedef {{ format?: string, request?: ProcHttpRequest | null, [key: string]: unknown }} ProcFrame what the program last drew or asked, in its own format */
 /**
  * One delivery a process has not read yet.

@@ -597,8 +597,21 @@ digest, the approved `origin`, the `approval` (`once`, `origin` or
 `denied`), `via` (`direct` or `tendriller-relay`), and either the status,
 SHA-256, content type and body (inline up to 4 KiB, otherwise in domain
 content storage), or an `error` (`denied`, `invalid`, `blocked`, `network`,
-`timeout`, `redirect`, `too_large`, `rate_limited`, `uncertain`). A
-refusal also ends the wait, so a guest never hangs on a denied request.
+`timeout`, `redirect`, `too_large`, `rate_limited`, `uncertain`,
+`undeliverable`). A refusal also ends the wait, so a guest never hangs on a
+denied request.
+
+Each wait is one signed delivery and one step of the program, about half a
+second however fast the site is. So a program that needs many files asks for
+them together: a GET names up to 63 more addresses of the same site in
+`also`. The person approves the site once (`approve` gets all of them in
+`urls`), the gateway has 16 fetches in flight, and one receipt holds a part
+for each address in the order they were named, whichever answered first. One
+that failed is an error in its part. The bodies together are limited to
+16 MiB; an address left over is answered `deferred`, and the program asks for
+it again. `npm` asks this way for what each round over the tree lacks and for
+the archives, `pip` for index pages, metadata and wheels, and Python programs
+with `chronolog.http_all(urls)`.
 The receipt travels in the owner device's ML-DSA-65 signed fact. A process
 receives it as one `deliver` with an exact continuation fence; a request
 file gets `/mnt/.chronolog/responses/<id>.json`, which
@@ -613,6 +626,13 @@ never fetched twice. In the background the gateway deletes a row once its
 delivery is final, and `start()` covers rows an earlier gateway left. This
 needs `app.operations` and the journal's `keys()`. A dispatch without a known
 outcome and rows a running fork's gateway shares stay.
+
+No wait goes on for ever. A delivery refused for a passing reason is written
+again under a new operation id, later each time; the fence lets one through.
+When the step that takes the answer can never pass (the program crashes on
+it, or does more with it than one write may), the gateway delivers the error
+`undeliverable` instead, and the program goes on as after a failed
+connection. A program that fails on the error too is killed.
 
 The journal marks a dispatch before the network call. After a restart a GET
 is asked and fetched again; an interrupted write completes with

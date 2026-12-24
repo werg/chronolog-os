@@ -126,20 +126,20 @@ mod tests {
         let rc = npm::run_npm_with(
             &["install".into(), "tiny@^1.0.0".into()],
             &dir,
-            |url, _m, _b| {
+            |urls: &[String], _: &str, each: &mut http::Each| urls.iter().enumerate().try_for_each(|(at, url)| {
                 let body = if url.ends_with("/tiny") { packument.clone() } else { good.clone() };
-                Ok(http::HttpResponse { status: 200, headers: BTreeMap::new(), body })
-            },
+                each(at, Ok(http::HttpResponse { status: 200, headers: BTreeMap::new(), body }))
+            }),
             |_, _| Ok(0),
         );
         assert_eq!(rc, 0);
         assert!(dir.join("node_modules/tiny/index.js").exists());
         assert_eq!(fs::read_to_string(dir.join("node_modules/.bin/tiny")).unwrap(), "#!/bin/sh\nexec node \"$(dirname \"$0\")/../tiny/cli.js\" \"$@\"\n");
         // From the lock file: the archive alone is asked for, and a folder that is right is left as it is
-        let ci = |asked: &mut Vec<String>, args: &[&str]| npm::run_npm_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &dir, |url, _m, _b| {
+        let ci = |asked: &mut Vec<String>, args: &[&str]| npm::run_npm_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &dir, |urls: &[String], _: &str, each: &mut http::Each| urls.iter().enumerate().try_for_each(|(at, url)| {
             asked.push(url.to_string());
-            Ok(http::HttpResponse { status: 200, headers: BTreeMap::new(), body: good.clone() })
-        }, |_, _| Ok(0));
+            each(at, Ok(http::HttpResponse { status: 200, headers: BTreeMap::new(), body: good.clone() }))
+        }), |_, _| Ok(0));
         let mut asked = Vec::new();
         assert_eq!((ci(&mut asked, &["ci"]), ci(&mut asked, &["install"])), (0, 0));
         assert_eq!(asked, ["https://r/tiny.tgz"]);
@@ -154,7 +154,7 @@ mod tests {
 
         fs::write(dir.join("package.json"), r#"{"scripts":{"prebuild":"echo a","build":"tiny","postbuild":"echo b","bad":"no"}}"#).unwrap();
         let mut ran = Vec::new();
-        let mut npm = |args: &[&str]| npm::run_npm_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &dir, |_, _, _| Err("no network".into()), |script, _| {
+        let mut npm = |args: &[&str]| npm::run_npm_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &dir, |_: &[String], _: &str, _: &mut http::Each| Err("no network".into()), |script, _| {
             ran.push(script.to_string());
             Ok(if script == "no" { 3 } else { 0 })
         });
@@ -162,8 +162,8 @@ mod tests {
         assert_eq!(ran, ["echo a", "tiny '--mode' 'it'\\''s'", "echo b", "no"]);
 
         let bad_sri = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode([0u8; 64]));
-        assert!(npm::extract_npm_tarball(&good, &bad_sri, &dir.join("t1")).unwrap_err().contains("NPM_INTEGRITY_MISMATCH"));
-        assert_eq!(npm::extract_npm_tarball(&types, &sri_types, &dir.join("t2")), Ok(2));
+        assert!(npm::extract_npm_tarball(&good, &bad_sri, &[dir.join("t1")]).unwrap_err().contains("NPM_INTEGRITY_MISMATCH"));
+        assert_eq!(npm::extract_npm_tarball(&types, &sri_types, &[dir.join("t2")]), Ok(2));
         assert!(dir.join("t2/index.d.ts").is_file() && dir.join("t2/build/addon.node").is_file());
         let _ = fs::remove_dir_all(&dir);
     }

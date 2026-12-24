@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sha1::{Digest as Sha1Digest, Sha1};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use tar::Archive;
 
@@ -21,49 +21,117 @@ pub struct HttpResponse {
 /// `{"value":{"status":...,"headers":...,"length":N}}\n<N bytes>` (retrying `WouldBlock`
 /// until the owner's signed receipt arrives).
 pub fn chronolog_http(url: &str, method: &str, body: Option<&[u8]>) -> Result<HttpResponse, String> {
-    // A chronolog-http/v2 request has no request headers: the OS refuses one that names them.
     let mut req = json!({ "method": method, "url": url });
     if let Some(b) = body {
         req["body"] = json!(String::from_utf8_lossy(b));
     }
-    let line = format!("{}\n", json!({ "call": "http", "request": req }));
+    let (value, mut rest) = ask(req)?;
+    response(&value, &mut rest)
+}
+
+/// Send a request and wait for its answer: what its first line says, and the bodies after it.
+fn ask(request: Value) -> Result<(Value, impl BufRead), String> {
+    let line = format!("{}\n", json!({ "call": "http", "request": request }));
     let mut dev = OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/chronolog")
         .map_err(|e| format!("http:unavailable ({e})"))?;
     dev.write_all(line.as_bytes()).map_err(|e| format!("http:write:{e}"))?;
-    let mut raw = Vec::new();
-    let mut chunk = [0u8; 65536];
-    loop {
-        match dev.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => raw.extend_from_slice(&chunk[..n]),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
-            Err(e) => return Err(format!("http:read:{e}")),
-        }
-    }
-    let nl = raw.iter().position(|&b| b == b'\n').ok_or_else(|| "http:truncated".to_string())?;
-    let reply: Value = serde_json::from_slice(&raw[..nl]).map_err(|_| "chronolog:invalid_answer".to_string())?;
+    let mut rest = BufReader::with_capacity(65536, Awaited(dev));
+    let mut head = Vec::new();
+    rest.read_until(b'\n', &mut head).map_err(|e| format!("http:read:{e}"))?;
+    if head.last() != Some(&b'\n') { return Err("http:truncated".to_string()); }
+    let mut reply: Value = serde_json::from_slice(&head).map_err(|_| "chronolog:invalid_answer".to_string())?;
     if let Some(err) = reply.get("error").and_then(Value::as_str) {
         return Err(err.to_string());
     }
-    let val = reply.get("value").ok_or_else(|| "chronolog:invalid_answer".to_string())?;
-    let status = val.get("status").and_then(Value::as_u64).unwrap_or(0) as u16;
-    let length = val.get("length").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let content = raw[nl + 1..].to_vec();
-    if content.len() != length {
-        return Err("http:truncated".to_string());
+    match reply["value"].take() {
+        Value::Null => Err("chronolog:invalid_answer".to_string()),
+        value => Ok((value, rest)),
     }
-    let mut headers = BTreeMap::new();
-    if let Some(obj) = val.get("headers").and_then(Value::as_object) {
-        for (k, v) in obj {
-            if let Some(s) = v.as_str() {
-                headers.insert(k.clone(), s.to_string());
+}
+
+/// The device, read again until the answer is there.
+struct Awaited(fs::File);
+impl Read for Awaited {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            match self.0.read(into) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
+                other => return other,
             }
         }
     }
-    Ok(HttpResponse { status, headers, body: content })
+}
+
+/// One answer: what `about` says of it, and its body, the next bytes of `rest`.
+fn response(about: &Value, rest: &mut impl Read) -> Result<HttpResponse, String> {
+    if let Some(error) = about.get("error").and_then(Value::as_str) { return Err(error.to_string()); }
+    let length = about.get("length").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mut body = vec![0; length];
+    rest.read_exact(&mut body).map_err(|_| "http:truncated".to_string())?;
+    let headers = about.get("headers").and_then(Value::as_object).map(|all| all.iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
+    Ok(HttpResponse { status: about.get("status").and_then(Value::as_u64).unwrap_or(0) as u16, headers, body })
+}
+
+/// Takes the answer to the URL at an index of those asked for. An error stops the asking.
+pub type Each<'a> = dyn FnMut(usize, Result<HttpResponse, String>) -> Result<(), String> + 'a;
+
+/// The addresses one request names at most, and the bytes they take in it.
+const BATCH: (usize, usize) = (64, 7_500);
+
+/// GET many URLs, each named once, as few requests as their sites allow: the owner's device fetches
+/// those of a request beside each other, and one receipt answers it. One body is held at a time.
+pub fn chronolog_get_all(urls: &[String], accept: &str, each: &mut Each) -> Result<(), String> {
+    let mut sites: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (at, url) in urls.iter().enumerate() {
+        let site = url.match_indices('/').nth(2).map_or(url.as_str(), |(end, _)| &url[..end]);
+        sites.entry(site).or_default().push(at);
+    }
+    let mut batches: Vec<Vec<usize>> = Vec::new();
+    for asked in sites.into_values() {
+        let mut bytes = BATCH.1;
+        for at in asked {
+            let more = urls[at].len() + 3;
+            if bytes + more > BATCH.1 || batches.last().is_some_and(|b| b.len() == BATCH.0) { batches.push(Vec::new()); bytes = 0; }
+            bytes += more;
+            batches.last_mut().unwrap().push(at);
+        }
+    }
+    batches.reverse();
+    while let Some(batch) = batches.pop() {
+        let also: Vec<&str> = batch[1..].iter().map(|at| urls[*at].as_str()).collect();
+        let mut request = json!({ "method": "GET", "url": urls[batch[0]], "accept": accept });
+        if !also.is_empty() { request["also"] = json!(also); }
+        let (value, mut rest) = match ask(request) {
+            Ok(answer) => answer,
+            // A step could not take in all of them; it may take half
+            Err(error) if error == "http:undeliverable" && batch.len() > 1 => {
+                let (first, second) = batch.split_at(batch.len() / 2);
+                batches.extend([second.to_vec(), first.to_vec()]);
+                continue;
+            }
+            Err(error) => {
+                for at in batch { each(at, Err(error.clone()))?; }
+                continue;
+            }
+        };
+        let one = [value.clone()];
+        let parts = value.get("parts").and_then(Value::as_array).map_or(&one[..], Vec::as_slice);
+        if parts.len() != batch.len() { return Err("chronolog:invalid_answer".to_string()); }
+        let mut left = Vec::new();
+        for (at, part) in batch.into_iter().zip(parts) {
+            match response(part, &mut rest) {
+                // The body of the receipt was full
+                Err(error) if error == "http:deferred" => left.push(at),
+                answer => each(at, answer)?,
+            }
+        }
+        if !left.is_empty() { batches.push(left); }
+    }
+    Ok(())
 }
 
 pub fn run_curl_with<F>(args: &[String], cwd: &Path, mut http_fn: F) -> i32

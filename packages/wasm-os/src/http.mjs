@@ -9,12 +9,12 @@
 // back to a host relay only when the origin refuses cross-origin requests, and
 // records the decision and the response in one receipt. The receipt travels in
 // the owner device's signed fact, so every replica replays the same response.
-import { queryOptionalTopic, writeAndWatch } from './operation.mjs'
+import { queryOptionalTopic, refusalReason, writeAndWatch } from './operation.mjs'
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
-import { stepRefusals } from './step-refusals.mjs'
+import { failsAlways, stepRefusals } from './step-refusals.mjs'
 
 export { httpRequestOrigin } from './http-policy.mjs'
 
@@ -28,10 +28,11 @@ export { httpRequestOrigin } from './http-policy.mjs'
 /** A request as a guest staged it (`checkHttpRequest` decides). @typedef {HttpRequestPayload | ProcHttpRequest} HttpRequest */
 /** @typedef {'once' | 'origin' | 'denied'} HttpApproval */
 /**
- * @typedef {(release: { origin: string, request: HttpRequest, program: string | null, pid: string | null, method: HttpMethod, url: string }) =>
+ * `urls`: all the request asks for, of the one `origin`; `url` is the first.
+ * @typedef {(release: { origin: string, request: HttpRequest, program: string | null, pid: string | null, method: HttpMethod, url: string, urls: string[] }) =>
  *   HttpApproval | Promise<HttpApproval>} ApproveHttp
  */
-/** @typedef {(sent: { url: URL, method: string, body: BodyInit | null | undefined, contentType: string | null, signal: AbortSignal }) =>
+/** @typedef {(sent: { url: URL, method: string, body: BodyInit | null | undefined, contentType: string | null, accept?: string, signal: AbortSignal }) =>
  *   Promise<{ status: number, contentType: string, body: ReadableStream<Uint8Array> | null, length: string | null }>} HttpRelay */
 /** @typedef {Awaited<ReturnType<Session['content']['put']>>} ContentReference */
 /**
@@ -53,7 +54,9 @@ export { httpRequestOrigin } from './http-policy.mjs'
  * @property {string} [base64] the body, when small
  * @property {string} [bodyRef] else a blob
  * @property {ContentReference} [content]
+ * @property {HttpReceiptPart[]} [parts] what each address of a request with `also` answered, in its order; the body is theirs one after the other
  */
+/** `deferred`: the body was full, so the program asks again. @typedef {{ via?: string, status?: number, headers?: Record<string, string>, length?: number, error?: string }} HttpReceiptPart */
 /**
  * `delivery` is the operation id of the write that delivers the receipt to the log. A row without
  * one (a dispatch, a response only a fork took) is kept.
@@ -67,8 +70,10 @@ export { httpRequestOrigin } from './http-policy.mjs'
  * @property {() => Promise<readonly string[]>} keys every row's key, of any log
  */
 export const HTTP_RECEIPT_FORMAT = 'chronolog-http-response/v2'
-/** Limits shared with the Tendriller relay: request body 1 MiB, response 8 MiB, 30 s. */
-export const HTTP_LIMITS = Object.freeze({ requestBytes: 1024 * 1024, responseBytes: 8 * 1024 * 1024, timeoutMs: 30_000 })
+/** Limits shared with the Tendriller relay: request body 1 MiB, response 8 MiB, 30 s. All responses to one request: 16 MiB, a public blob. */
+export const HTTP_LIMITS = Object.freeze({ requestBytes: 1024 * 1024, responseBytes: 8 * 1024 * 1024, allBytes: 16 * 1024 * 1024, timeoutMs: 30_000 })
+/** Fetches of one request under way at a time. */
+const FETCHES = 16
 const INLINE_BYTES = 4096
 const REQUESTS = '/.chronolog/requests'
 const RESPONSES = '/.chronolog/responses'
@@ -131,11 +136,11 @@ function relayError(status, code) {
  * @returns {HttpRelay}
  */
 export function tendrillerRelay(/** @type {string | URL} */ endpoint, /** @type {{ fetchFn?: typeof fetch, credentials?: RequestCredentials, headers?: Record<string, string> }} */ { fetchFn = globalThis.fetch, credentials = 'same-origin', headers = {} } = {}) {
-  return async ({ url, method, body, contentType, signal }) => {
+  return async ({ url, method, body, contentType, accept, signal }) => {
     const response = await fetchFn(endpoint, {
       method: 'POST', credentials, signal, body: body ?? null,
       headers: { ...headers, 'tendril-fetch-url': url.href, 'tendril-fetch-method': method,
-        ...(contentType ? { 'content-type': contentType } : {}) },
+        ...(contentType ? { 'content-type': contentType } : {}), ...(accept ? { accept } : {}) },
     })
     const upstream = Number(response.headers.get('x-tendril-upstream-status'))
     if (response.status !== 200 || !Number.isSafeInteger(upstream)) {
@@ -164,10 +169,7 @@ async function readBounded(body, length, maxBytes) {
       chunks.push(value)
     }
   }
-  const out = new Uint8Array(bytes)
-  let at = 0
-  for (const chunk of chunks) { out.set(chunk, at); at += chunk.length }
-  return out
+  return joined(chunks, bytes)
 }
 
 /** Whether a fetch failure is the browser refusing a cross-origin request (or an unreachable host). */
@@ -199,6 +201,8 @@ async function perform(/** @type {PerformOptions} */ { url, method, request, bod
   if ('body' in request) contentType = 'application/json'
   else if (method !== 'GET') contentType = 'application/octet-stream'
   if (contentType) headers.set('content-type', contentType)
+  const accept = /** @type {HttpRequestPayload} */ (request).accept
+  if (accept) headers.set('accept', accept)
   let response
   try {
     response = await fetchFn(url.href, { method, headers, body: /** @type {Uint8Array<ArrayBuffer> | undefined} */ (body) ?? undefined, redirect: 'manual', credentials: 'omit', mode: 'cors', signal })
@@ -207,7 +211,7 @@ async function perform(/** @type {PerformOptions} */ { url, method, request, bod
     // A credential is never sent to the relay.
     if (!crossOriginRefusal(error) || !relay || auth) throw new HttpFailure('network', /** @type {Error | null} */ (error)?.message)
     try {
-      const relayed = await relay({ url, method, body: /** @type {Uint8Array<ArrayBuffer> | undefined} */ (body), contentType, signal })
+      const relayed = await relay({ url, method, body: /** @type {Uint8Array<ArrayBuffer> | undefined} */ (body), contentType, accept, signal })
       if (relayed.status >= 300 && relayed.status < 400) throw new HttpFailure('redirect')
       return { via: 'tendriller-relay', status: relayed.status, contentType: relayed.contentType, bytes: await readBounded(relayed.body, relayed.length, maxBytes) }
     } catch (failure) {
@@ -248,6 +252,8 @@ async function perform(/** @type {PerformOptions} */ { url, method, request, bod
  * resolves to `'once'`, `'origin'` (remembered for that origin) or `'denied'`.
  * Always resolves to a receipt: a refusal or failed fetch is an error receipt
  * that ends the guest's wait instead of leaving it pending.
+ * A request with `also` is one approval, one receipt and one body: its addresses are fetched beside
+ * each other and answered in the order it names them.
  * @param {Pick<HttpApp, 'content' | 'publicKeyHex' | 'logId'>} app
  * @param {HttpRequest} request
  * @returns {Promise<HttpReceipt | null>} the receipt (its `error` set when it refused or failed); null for
@@ -270,10 +276,20 @@ export async function releaseHttpRequest(app, request, /** @type {ReleaseHttpReq
     checked = checkHttpRequest(request)
     if (payload.secret !== undefined && !credentials.has(payload.secret)) throw new Error('HTTP_INVALID')
   } catch { return base.origin ? refuse('invalid') : null }
-  const { url, method, origin } = checked
-  const approval = await approve({ origin, request: structuredClone(request), program, pid, method, url: url.href })
+  const { url, urls, method, origin } = checked
+  const approval = await approve({ origin, request: structuredClone(request), program, pid, method, url: url.href, urls: urls.map(each => each.href) })
   if (approval !== 'once' && approval !== 'origin') return refuse('denied')
-  const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(outer ? [outer] : [])])
+  const limit = () => AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(outer ? [outer] : [])])
+  if (payload.also) {
+    await onDispatch?.()
+    const { parts, bytes } = await performAll(urls, each => {
+      const signal = limit()
+      return perform({ url: each, method, request, body: undefined, auth: null, fetchFn, relay, maxBytes, signal })
+        .catch(error => { throw failureOf(error, signal, outer) })
+    })
+    return { ...base, approval, fetchedAtMs: now(), parts, ...await recordBody(app, bytes, { ...contentOptions, signal: outer ?? undefined }) }
+  }
+  const signal = limit()
   try {
     /** @type {Uint8Array | undefined} */
     let body
@@ -289,36 +305,84 @@ export async function releaseHttpRequest(app, request, /** @type {ReleaseHttpReq
     }
     await onDispatch?.()
     const result = await perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal })
-    /** @type {HttpReceipt} */
-    const receipt = {
-      ...base, approval, via: result.via, fetchedAtMs: now(), status: result.status, sha256: await sha256Hex(result.bytes),
+    return {
+      ...base, approval, via: result.via, fetchedAtMs: now(), status: result.status,
       headers: /** @type {Record<string, string>} */ (result.contentType === null ? {} : { 'content-type': result.contentType.slice(0, 256) }),
+      ...await recordBody(app, result.bytes, { ...contentOptions, signal }),
     }
-    if (result.bytes.length <= INLINE_BYTES) receipt.base64 = bytesToBase64(result.bytes)
-    else {
-      const content = await app.content.put(result.bytes, { ...contentOptions, signal })
-      const stored = /** @type {{ hash?: string, id?: string }} */ (content)
-      receipt.bodyRef = 'cas:sha256-' + (stored.hash ?? stored.id)
-      receipt.content = content
-    }
-    return receipt
   } catch (error) {
-    if (outer?.aborted) throw error
-    const failure = error instanceof HttpFailure ? error
-      : /** @type {Error | null} */ (error)?.message === 'HTTP_PROJECTION_DENIED' ? new HttpFailure('blocked')
-        : signal.aborted ? new HttpFailure('timeout') : null
-    if (!failure) throw error
+    const failure = failureOf(error, signal, outer)
+    if (!(failure instanceof HttpFailure)) throw failure
     return { ...base, approval, via: failure.via ?? 'direct', error: failure.code, fetchedAtMs: now() }
   }
 }
 
+/** What a receipt says of a failed fetch, or the error itself when the gateway stopped or the fetch is not at fault. */
+function failureOf(/** @type {unknown} */ error, /** @type {AbortSignal} */ signal, /** @type {AbortSignal | null} */ outer) {
+  if (outer?.aborted || error instanceof HttpFailure) return error
+  if (/** @type {Error | null} */ (error)?.message === 'HTTP_PROJECTION_DENIED') return new HttpFailure('blocked')
+  return signal.aborted ? new HttpFailure('timeout') : error
+}
+
+/** The body of a receipt: in it when small, else a blob. */
+async function recordBody(/** @type {Pick<HttpApp, 'content'>} */ app, /** @type {Uint8Array} */ bytes, /** @type {Parameters<Session['content']['put']>[1]} */ options) {
+  const sha256 = await sha256Hex(bytes)
+  if (bytes.length <= INLINE_BYTES) return { sha256, base64: bytesToBase64(bytes) }
+  const content = await app.content.put(bytes, options)
+  const stored = /** @type {{ hash?: string, id?: string }} */ (content)
+  return { sha256, bodyRef: 'cas:sha256-' + (stored.hash ?? stored.id), content }
+}
+
 /**
- * Resolve a receipt's response bytes and check them against its digest.
+ * Fetch every URL, `FETCHES` at a time, and put the answers together in the order of `urls`. What has no
+ * room in the body is `deferred`; the first answer always has.
+ * @param {readonly URL[]} urls @param {(url: URL) => ReturnType<typeof perform>} fetchOne it throws an HttpFailure for what a part records
+ */
+async function performAll(urls, fetchOne) {
+  /** @type {(Awaited<ReturnType<typeof perform>> | HttpFailure)[]} */
+  const answers = []
+  let next = 0, fetched = 0
+  await Promise.all(Array.from({ length: Math.min(FETCHES, urls.length) }, async () => {
+    while (next < urls.length && fetched < HTTP_LIMITS.allBytes) {
+      const at = next++
+      try {
+        const answer = answers[at] = await fetchOne(urls[at])
+        fetched += answer.bytes.length
+      } catch (error) {
+        if (!(error instanceof HttpFailure)) throw error
+        answers[at] = error
+      }
+    }
+  }))
+  let length = 0
+  /** @type {Uint8Array[]} */
+  const bodies = []
+  const parts = urls.map((_, at) => {
+    const answer = answers[at]
+    if (answer instanceof HttpFailure) return { via: answer.via ?? 'direct', error: answer.code }
+    if (!answer || length + answer.bytes.length > HTTP_LIMITS.allBytes) return { error: 'deferred' }
+    bodies.push(answer.bytes)
+    length += answer.bytes.length
+    const type = answer.contentType?.slice(0, 60) // 64 of them fit a receipt
+    return { via: answer.via, status: answer.status, length: answer.bytes.length, ...(type ? { headers: { 'content-type': type } } : {}) }
+  })
+  return { parts, bytes: joined(bodies, length) }
+}
+
+function joined(/** @type {readonly Uint8Array[]} */ chunks, /** @type {number} */ length) {
+  const out = new Uint8Array(length)
+  let at = 0
+  for (const chunk of chunks) { out.set(chunk, at); at += chunk.length }
+  return out
+}
+
+/**
+ * Resolve a receipt's response bytes (those of its `parts` one after the other) and check them against its digest.
  * @param {{ content: Pick<Session['content'], 'get'> }} app
  * @param {HttpReceipt} receipt
  * @param {{ maxBytes?: number, signal?: AbortSignal }} [options]
  */
-export async function readHttpBody(app, receipt, { maxBytes = HTTP_LIMITS.responseBytes, signal } = {}) {
+export async function readHttpBody(app, receipt, { maxBytes = receipt?.parts ? HTTP_LIMITS.allBytes : HTTP_LIMITS.responseBytes, signal } = {}) {
   if (receipt?.error !== undefined) throw new Error('HTTP_NO_RESPONSE:' + receipt.error)
   const ref = receipt.bodyRef
   const stored = /** @type {{ hash?: string, id?: string } | undefined} */ (receipt.content)
@@ -373,8 +437,15 @@ const withLock = (name, fn) => globalThis.navigator?.locks?.request
 /** Running fork gateways by journal: a fork's requests share the parent's keys, so its rows stay meanwhile. */
 /** @type {WeakMap<HttpJournal, number>} */
 const forksOf = new WeakMap()
-/** Refused deliveries of one wait before the gateway reports the refusal instead of writing another. */
+/** Refused deliveries of one answer before the gateway writes no other. */
 const DELIVERY_ATTEMPTS = 8
+/**
+ * Whether a process never takes this answer: its program fails on it, it does not fit a step, what
+ * the program does with it is not allowed, or is more than one write may (`vm:fuel_exhausted`). The
+ * process waits as before, so the same step fails again.
+ */
+const neverTaken = (/** @type {unknown} */ error) => failsAlways(error) ||
+  /^(?:proc:(?:invalid_receipt|inbox_full|path_denied|topic_denied|halt_budget_exceeded)$|vm:fuel_exhausted(?::|$))/u.test(String(/** @type {{ reason?: unknown } | null} */ (error)?.reason ?? ''))
 
 /**
  * The rest are `releaseHttpRequest`'s options.
@@ -398,6 +469,10 @@ const DELIVERY_ATTEMPTS = 8
  * gets the same response again rather than a second fetch. After a reload, a GET
  * is fetched again, but an uncertain write is completed with `error: 'uncertain'`
  * instead of being sent twice. A delivery that loses its fence is dropped.
+ *
+ * No wait goes on for ever. A delivery the log refuses is written again, later each time, while it may
+ * still pass. An answer the process never takes (`neverTaken`) is replaced by the error `undeliverable`,
+ * which the program reads like a failed connection; a program that fails on that too is killed.
  *
  * A row is deleted once its delivery is final: until then the log can still refuse the delivery (as
  * `late`, say), and the same response is delivered again as a new write. That happens in the
@@ -450,8 +525,9 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
 
   /**
    * The write that delivers one answer. Its operation id is stable across retries, and a new one only
-   * after the log refused the last for good (submitting that id again would answer with the refusal).
-   * `sent`: this device wrote one before. `stands`: the log holds the last one.
+   * after the last was refused (submitting that id again would answer with the refusal) and another may
+   * pass. The fence of a delivery lets one of them through at most.
+   * `sent`: this device wrote one before. `stands`: the log holds the last one. `last`: no other follows.
    * @param {string} prefix @param {string} seed
    */
   async function deliveryOf(prefix, seed) {
@@ -459,14 +535,15 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     for (let attempt = 0; attempt < DELIVERY_ATTEMPTS; attempt++) {
       id = prefix + (await sha256Hex(encoder.encode(attempt ? seed + '/' + attempt : seed))).slice(0, 32)
       const op = await app.operations?.get(id)
-      if (!op) return { id, sent, stands: false }
+      const last = attempt === DELIVERY_ATTEMPTS - 1
+      if (!op) return { id, sent, stands: false, last }
       sent = true
+      const { status, materialized } = await op.inspect()
       // A write refused past the guest limits is written again by the session: `materialized` waits for that one.
-      if ((await op.inspect()).status !== 'refused' || (await op.materialized({ signal: controller.signal })).outcome === 'accepted') {
-        return { id, sent, stands: true }
-      }
+      if (status === 'refused' ? (await op.materialized({ signal: controller.signal })).outcome === 'accepted'
+        : materialized?.outcome !== 'rejected' || neverTaken({ reason: refusalReason(materialized) })) return { id, sent, stands: true, last }
     }
-    return { id, sent, stands: false }
+    return { id, sent, stands: false, last: true }
   }
 
   /** Delete `key`'s row once `delivery` is final. Never awaited by a delivery; ends with the gateway. */
@@ -506,7 +583,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
   async function settle(key, method, deliver, release) {
     return withLock(key, async () => {
       let row = await journal.get(key)
-      const { id, sent, stands } = await deliver()
+      const { id, sent, stands, last } = await deliver()
       if (!row && sent) {
         // Delivered already, and the row deleted: this view is behind, and the change that brings the
         // delivery scans again. For a fork, or once refused, the request may have been sent.
@@ -524,7 +601,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
         }
         await journal.set(key, row)
       } else if (!branch && row.delivery !== id) await journal.set(key, row = { ...row, ...delivery })
-      return { receipt: /** @type {HttpReceipt} */ (row.receipt), operationId: id }
+      return { receipt: /** @type {HttpReceipt} */ (row.receipt), operationId: id, last }
     })
   }
 
@@ -542,20 +619,58 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
       : releaseHttpRequest(app, request, { ...options, approve, pid: proc.pid, program: programOf(proc), signal: controller.signal,
         onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
     if (!settled) return
-    const { receipt, operationId } = settled
-    /** @type {LogTopicUpdate[]} */
-    const updates = [{ topic: procTopic, input: { command: 'deliver', arguments: {
-      pid: proc.pid, kind: 'http', requestId: request.id, data: receipt, step: true,
+    const deliver = (/** @type {HttpReceipt} */ data, /** @type {string} */ operationId) => writeProc(operationId, 'deliver', {
+      pid: proc.pid, kind: 'http', requestId: request.id, data, step: true,
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
-    } } }]
-    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, updates }
-    try { await write(submission) } catch (error) {
-      // A changed continuation (killed, forked away, delivered by another device) cannot take it.
-      const refused = /** @type {{ outcome?: string, reason: string }} */ (error)
-      if (refused.outcome !== 'rejected' || !/^proc:(continuation_fenced|terminated|unknown_pid)$/u.test(refused.reason)) throw error
+    })
+    let { receipt, operationId } = settled
+    if (!await taken(deliver(receipt, operationId), settled.last, key)) {
+      const failed = await deliveryOf('http-failed:', key + '/' + c.stepId)
+      const { format, id, requestDigest, origin, signer, logId, approval, via = 'direct', fetchedAtMs } = receipt
+      const answered = receipt.error === undefined
+      if (answered) receipt = { format, id, requestDigest, origin, signer, logId, approval, via, fetchedAtMs, error: 'undeliverable' }
+      operationId = answered && await taken(deliver(receipt, failed.id), failed.last) ? failed.id : await kill(proc.pid, c, key)
+      // The row keeps the answer: should the log refuse this write as late, the wait is ended again
+      if (!branch) await journal.set(key, { phase: 'receipt', receipt: settled.receipt, delivery: operationId })
     }
     if (!branch) void forget(key, operationId)
     onReceipt?.(receipt, { pid: proc.pid, id: request.id })
+  }
+
+  /**
+   * Whether the process took what `delivery` brings; false when it never will, or refused it often enough
+   * (`last`). That is reported for `key`. Any other failure is thrown.
+   * @param {Promise<void>} delivery @param {boolean} last @param {string | null} [key]
+   */
+  async function taken(delivery, last, key = null) {
+    try { await delivery; return true } catch (error) {
+      if (!neverTaken(error) && !(last && /** @type {{ outcome?: string }} */ (error).outcome === 'rejected')) throw error
+      if (key !== null) report(error, key)
+      return false
+    }
+  }
+
+  /** Write a command to the process tree; one that comes too late (killed, forked away, delivered by another device) is dropped. */
+  async function writeProc(/** @type {string} */ operationId, /** @type {string} */ command, /** @type {Record<string, unknown>} */ args) {
+    /** @type {LogTopicUpdate[]} */
+    const updates = [{ topic: procTopic, input: { command, arguments: args } }]
+    try { await write({ ...submitOptions, ...(domain ? { domain } : {}), operationId, updates }) } catch (error) {
+      const refused = /** @type {{ outcome?: string, reason: string }} */ (error)
+      if (refused.outcome !== 'rejected' || !/^proc:(continuation_fenced|terminated|already_terminated|unknown_pid)$/u.test(refused.reason)) throw error
+    }
+  }
+
+  /**
+   * End a process that takes no answer at all, as a crash ends a program. Only while it still waits here.
+   * @param {string} pid @param {import('./shapes.mjs').PendingContinuation} at @param {string} key
+   */
+  async function kill(pid, at, key) {
+    const { id } = await deliveryOf('http-kill:', key + '/' + at.stepId)
+    const now = /** @type {ProcRecord | null} */ (await target.query(procTopic, { query: 'get', arguments: { pid } }))
+    if (now?.incarnation === at.incarnation && now.pendingContinuation?.stepId === at.stepId) {
+      await writeProc(id, 'signal', { pid, signal: 'SIGKILL', expectedProcess: { incarnation: now.incarnation, stateRoot: now.stateRoot } })
+    }
+    return id
   }
 
   /** @param {HttpRequest} request @returns {Promise<HttpReceipt>} */
@@ -600,12 +715,12 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
 
   function launch(/** @type {string} */ key, /** @type {() => Promise<unknown>} */ run) {
     if (running.has(key)) return
-    // A receipt the process refuses goes in again after a wait, or never where its program fails on it
-    // (step-refusals.mjs): the refusal itself changes the log, and so scans again.
+    // A receipt the process refuses goes in again after a wait (step-refusals.mjs): the refusal itself
+    // changes the log, and so scans again.
     const until = refusals.waits(key, '')
     if (until !== null) return void scanAgainAt(until)
     running.set(key, run().catch(error => {
-      if (String(/** @type {{ reason?: unknown } | null} */ (error)?.reason ?? '').startsWith('proc:')) scanAgainAt(refusals.note(key, '', error))
+      if (/** @type {{ outcome?: unknown } | null} */ (error)?.outcome === 'rejected') scanAgainAt(refusals.note(key, '', error))
       report(error, key)
     }).finally(() => running.delete(key)))
   }
