@@ -80,13 +80,13 @@ test('a driver submits a step its program makes fail once, however often the pag
   assert.deepEqual(stepFacts(app), ['bad', 'bad', 'good'])
 })
 
-// Prints the receipt it gets, and traps on one of more than 8000 bytes: that answer is too large for it.
+// Prints the receipt it gets, and traps on one of more than 5000 bytes: that answer is too large for it.
 const PRINTS_SHORT = `(module ${IMPORTS} (import "chronolog_proc" "read_last_out" (func $read (param i32 i32) (result i32)))
   (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
   (memory (export "memory") 1 4) (data (i32.const 128) ${JSON.stringify(JSON.stringify(REQUEST))})
   (func (export "_start") (local $n i32)
     (loop $w (br_if $w (i32.eqz (local.tee $n (call $http (i32.const 128) (i32.const ${JSON.stringify(REQUEST).length}))))))
-    (if (i32.gt_u (local.get $n) (i32.const 8000)) (then (unreachable)))
+    (if (i32.gt_u (local.get $n) (i32.const 5000)) (then (unreachable)))
     (i32.store (i32.const 0) (i32.const 10240)) (i32.store (i32.const 4) (call $read (i32.const 10240) (i32.const 8000)))
     (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 16)))))`
 
