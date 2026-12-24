@@ -35,8 +35,8 @@ table); `scripts/validate-wasi-abi.mjs` refuses any other.
 
 Children are packages: `posix_spawn("/pkg/sort", ...)`, and `/bin/sort` or a bare `sort` map to the
 same package. A child runs to completion inside `posix_spawn`, on the parent's fuel and with a copy
-of its descriptors, so `waitpid` returns at once and a pipe holds the child's whole output (up to
-4 MiB). `popen(cmd, "r")` runs `/pkg/sh -c cmd` immediately; `popen(cmd, "w")` runs it at `pclose`
+of its descriptors, so `waitpid` returns at once and a pipe holds the child's whole output: up to
+64 MiB in an OS, whose runs have `processes: 'posix-processes-v1'`, and 4 MiB in a run without it. `popen(cmd, "r")` runs `/pkg/sh -c cmd` immediately; `popen(cmd, "w")` runs it at `pclose`
 with the written data as input. `exec*` runs the new program and exits with its status.
 
 `fork` works in a command (a one-shot run) of an OS, whose descriptor has `processes:

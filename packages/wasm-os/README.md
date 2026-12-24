@@ -78,6 +78,16 @@ device, and the prompt is a job of its image.
 - `chronolog.sql` and `chronolog.query` in `node` use `/dev/chronolog`, so they work in both. A refused
   query throws an error whose message is its code alone.
 - `process.exit(code)` keeps the low 8 bits of `code`, as in Node.
+- `./configure && make` of a GNU source runs in the sandbox as it does on Linux: `cc`, `make` and the shell are
+  there, `uname` says `Linux wasm32`, and `CONFIG_SITE` names answers for what configure cannot try out.
+- The shell's own commands take the options build scripts use: `tar` (`-r`, `-T`, `-X`, `--exclude`, `--transform`,
+  `--mtime`, `-tv`), `sort`, `uniq`, `tr`, `touch`, `cp`, `stat`, `dd`, `mktemp`, `sed`, `awk` and the checksums.
+  `tar` ends with status 2 on an error, as GNU's does. docs/CPOSIX.md lists what differs.
+- What a program prints to another, or to a file, is no longer cut at 4 MiB. Where an answer has to be
+  smaller, the run is refused as `proc:output_too_large`.
+- `sandbox.fs.write` takes files of any size: above 64 KiB the content goes by reference.
+- One command reads, writes or removes thousands of files on the drive, and a folder can take the name of
+  a file the same command removed.
 - Process proofs are taken again, by the guest Chronolog 0.4.0 names; prove again what was proved
   before. The verifier is a part of Chronolog: `zkDeriveOptions`, `zkVerifierLoader` and the
   `./zk-verifier` export are gone, and nothing replaces them.
