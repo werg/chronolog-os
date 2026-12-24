@@ -339,6 +339,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
     'Close the notebook to try again.'),
   'kernel:stale': conflict('Someone else ran a cell first.', 'Look at the new result, then run yours again.'),
   'kernel:refused': denied('The notebook refused this run.'),
+  'kernel:not_kept': conflict('This cell ran, but its result was not kept. The notebook is as it was before the cell.', 'Run the cell again.'),
   'kernel:kernel_refused': invalid('The Python kernel refused this request.', 'Restart the kernel.'),
   'kernel:http': unavailable('This cell waits for the network, and this notebook cannot wait for it.', 'Run it from a terminal instead.'),
   'kernel:no_program': unavailable('This Desktop has no Python kernel.', 'Use a terminal with python3.'),

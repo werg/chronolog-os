@@ -314,6 +314,38 @@ test('the process tree transport submits a cell under the identity of its previe
   assert.deepEqual(Object.keys(present(procs)), ['k'])
 })
 
+test('a cell whose run the log refuses after this device accepted it fails with the log\'s reason', async () => {
+  const proc = /** @type {any} a partial process */ ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 })
+  /** An app that accepts a write at once; its sync brings what the log decided. */
+  const appWith = (/** @type {object} */ decided) => {
+    let outcome = /** @type {object} */ ({ outcome: 'accepted' })
+    return /** @type {any} a partial fake */ ({
+      async query(/** @type {string} */ topic, /** @type {{ arguments?: any }} */ { arguments: { pid } }) { return { ...proc, pid } },
+      async submit() { return { materialized: async () => outcome } },
+      async sync() { outcome = decided },
+    })
+  }
+  const run = (/** @type {object} */ decided) => procTreeKernelTransport(appWith(decided)).apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
+  await assert.rejects(run({ outcome: 'rejected', rejectionCode: 'late' }), (/** @type {any} */ error) => error.code === 'kernel:refused' && error.reason === 'late')
+  assert.deepEqual(Object.keys(present(await run({ outcome: 'accepted' }))), ['k'])
+})
+
+test('a preview answers for a kernel that went on past the run, never for one that does not have it', async () => {
+  const at = (/** @type {number} */ step) => (/** @type {any} */ proc) => ({ ...proc, step, checkpointRoot: root(step), stdoutDelta: '' })
+  /** Run `n` where the committed kernel reads back as `seen` leaves it, though the preview had the reply. */
+  const runSeenAs = async (/** @type {(proc: any, before: any) => any} */ seen) => {
+    const tree = stubTree(), first = await session(tree, 'w-kept').execute({ cell: 'c1', source: 'n = 7' })
+    const before = await tree.transport.get(first.kernel.pid)
+    const transport = { ...tree.transport, apply: async (/** @type {any} */ updates, /** @type {any} */ options) => {
+      const procs = await tree.transport.apply(updates, options), pid = first.kernel.pid
+      return { ...procs, [pid]: seen(present(procs)[pid], before) }
+    } }
+    return session({ ...tree, transport }, 'w-kept').execute({ named: first.kernel, cell: 'c2', source: 'n' })
+  }
+  await assert.rejects(runSeenAs((_, before) => before), (/** @type {any} */ error) => error.code === 'kernel:not_kept')
+  assert.equal(text((await runSeenAs(at(90))).reply), '7', 'someone else ran a cell meanwhile: this one ran, and says what it said')
+})
+
 test('a pending cell waits for delivery without polling and releases its listener on completion or abort', async () => {
   const listeners = new Set()
   let proc = { status: 'waiting', waitReason: 'http:r', step: 1 }
