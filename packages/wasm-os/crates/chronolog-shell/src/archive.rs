@@ -1,5 +1,6 @@
 //! Deterministic archives and compression over the WASI VFS. No host tools,
-//! permissions, owners, filesystem clocks or ambient paths in the output.
+//! permissions, owners, filesystem clocks or ambient paths in the output. Files go through in
+//! pieces: only what comes from or goes to another command is in memory as a whole.
 use crate::input::Input;
 use crate::coreutils::resolve_path;
 use crate::patch::{relative, target};
@@ -9,14 +10,16 @@ use ruzstd::{
     decoding::StreamingDecoder,
     encoding::{compress_to_vec, CompressionLevel},
 };
-use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
-const LIMIT: usize = 8 * 1024 * 1024;
-const MAX_MEMBERS: usize = 4096;
+const PIECE: usize = 128 * 1024;
+/// As far back as a zstd frame may refer: what `zstd -d` takes without being asked for more.
+const ZSTD_WINDOW: u64 = 128 * 1024 * 1024;
+
+type Source<'a> = Box<dyn Read + 'a>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Codec {
@@ -30,60 +33,86 @@ enum Codec {
 /// Runs a program with options over bytes, and answers what it writes.
 pub type Through<'a> = &'a mut dyn FnMut(&str, &[&str], &[u8]) -> Result<Vec<u8>, String>;
 
-fn read_bounded(r: impl Read) -> io::Result<Vec<u8>> {
-    let mut data = Vec::new();
-    r.take(LIMIT as u64 + 1).read_to_end(&mut data)?;
-    if data.len() > LIMIT {
-        return Err(io::Error::other(unsupported("data exceeds 8 MiB")));
-    }
-    Ok(data)
+fn input<'a>(cwd: &str, path: &str, stdin: &'a Input) -> io::Result<Source<'a>> {
+    Ok(if path == "-" { Box::new(stdin.reader()) } else { Box::new(fs::File::open(resolve_path(cwd, path))?) })
 }
 
-fn input<'a>(cwd: &str, path: &str, stdin: &'a Input) -> io::Result<Cow<'a, [u8]>> {
-    if path == "-" {
-        if stdin.len() > LIMIT {
-            return Err(io::Error::other(unsupported("input exceeds 8 MiB")));
-        }
-        Ok(Cow::Borrowed(&**stdin))
-    } else {
-        read_bounded(fs::File::open(resolve_path(cwd, path))?).map(Cow::Owned)
+/// Everything from `source` to `sink`, in whole pieces: each is a call of the host. Returns how much it was.
+fn copy(source: &mut dyn Read, sink: &mut dyn Write, piece: &mut Vec<u8>) -> io::Result<u64> {
+    let mut all = 0;
+    loop {
+        piece.clear();
+        let n = source.take(PIECE as u64).read_to_end(piece)?;
+        sink.write_all(piece)?;
+        all += n as u64;
+        if n < PIECE { return Ok(all); }
     }
 }
 
-fn encode(data: &[u8], codec: Codec) -> io::Result<Cow<'_, [u8]>> {
-    Ok(match codec {
-        Codec::Plain => Cow::Borrowed(data),
-        Codec::Gzip => {
-            let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
-            gz.write_all(data)?;
-            Cow::Owned(gz.finish()?)
-        }
-        Codec::Zstd => Cow::Owned(compress_to_vec(data, CompressionLevel::Fastest)),
-        Codec::Program(_) => unreachable!("tar starts it"),
-    })
+/// The first `n` bytes of `source`, fewer where it is shorter, and all of it.
+fn peek<'a>(mut source: Source<'a>, n: usize) -> io::Result<(Vec<u8>, Source<'a>)> {
+    let mut head = Vec::new();
+    (&mut source).take(n as u64).read_to_end(&mut head)?;
+    Ok((head.clone(), Box::new(Cursor::new(head).chain(source))))
 }
 
-fn decode(data: &[u8], codec: Codec) -> io::Result<Cow<'_, [u8]>> {
-    Ok(match codec {
-        Codec::Plain => Cow::Borrowed(data),
-        Codec::Gzip => Cow::Owned(read_bounded(MultiGzDecoder::new(data))?),
-        Codec::Zstd => {
-            let mut decoder = StreamingDecoder::new_with_max_window_size(data, LIMIT as u64)
-                .map_err(io::Error::other)?;
-            let bytes = read_bounded(&mut decoder)?;
-            let (rest, decoder) = decoder.into_parts();
-            if !rest.is_empty() {
-                return Err(io::Error::other("expected a single zstd frame"));
+/// The content of zstd frames, one after the other, each with its checksum compared.
+struct ZstdFrames<R: BufRead> {
+    source: Option<R>,
+    frame: Option<StreamingDecoder<R, ruzstd::decoding::FrameDecoder>>,
+    began: bool,
+}
+
+impl<R: BufRead> Read for ZstdFrames<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if let Some(frame) = &mut self.frame {
+                let n = frame.read(out)?;
+                if n > 0 || out.is_empty() { return Ok(n); }
             }
-            if let Some(checksum) = decoder.get_checksum_from_data() {
-                if Some(checksum) != decoder.get_calculated_checksum() {
+            if let Some((source, decoder)) = self.frame.take().map(StreamingDecoder::into_parts) {
+                self.source = Some(source);
+                let checksum = decoder.get_checksum_from_data();
+                if checksum.is_some() && checksum != decoder.get_calculated_checksum() {
                     return Err(io::Error::other("zstd checksum mismatch"));
                 }
             }
-            Cow::Owned(bytes)
+            let Some(mut source) = self.source.take() else { return Ok(0) };
+            if self.began && source.fill_buf()?.is_empty() { return Ok(0); }
+            self.began = true;
+            self.frame = Some(StreamingDecoder::new_with_max_window_size(source, ZSTD_WINDOW).map_err(io::Error::other)?);
         }
+    }
+}
+
+fn decoded(source: Source, codec: Codec) -> Source {
+    match codec {
+        Codec::Plain => source,
+        Codec::Gzip => Box::new(MultiGzDecoder::new(source)),
+        Codec::Zstd => Box::new(ZstdFrames { source: Some(BufReader::with_capacity(PIECE, source)), frame: None, began: false }),
         Codec::Program(_) => unreachable!("tar starts it"),
-    })
+    }
+}
+
+fn encode(mut source: Source, codec: Codec, sink: &mut dyn Write) -> io::Result<()> {
+    match codec {
+        Codec::Plain => copy(&mut source, sink, &mut Vec::new()).map(|_| ()),
+        Codec::Gzip => {
+            let mut gz = GzEncoder::new(sink, Compression::fast());
+            copy(&mut source, &mut gz, &mut Vec::new())?;
+            gz.finish().map(|_| ())
+        }
+        Codec::Zstd => sink.write_all(&compress_to_vec(source, CompressionLevel::Fastest)),
+        Codec::Program(_) => unreachable!("tar starts it"),
+    }
+}
+
+/// Have `fill` write the file at `path`. Where it fails there is none.
+fn written(path: &Path, fill: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<(), String> {
+    let mut file = BufWriter::with_capacity(PIECE, fs::File::create(path).map_err(|e| e.to_string())?);
+    let done = fill(&mut file).and_then(|()| file.flush().map_err(|e| e.to_string()));
+    if done.is_err() { let _ = fs::remove_file(path); }
+    done
 }
 
 fn filter(
@@ -137,11 +166,13 @@ fn filter(
     }
     if sources.is_empty() { sources.push("-"); }
     for source in sources {
-        let data = || input(cwd, source, stdin);
-        let result = |data: &[u8]| Ok::<_, io::Error>(if decompress || test { decode(data, codec)? } else { encode(data, codec)? }.into_owned());
+        let convert = |sink: &mut dyn Write| {
+            let mut data = input(cwd, source, stdin)?;
+            if decompress || test { data = decoded(data, codec); }
+            if decompress || test { copy(&mut data, sink, &mut Vec::new()).map(|_| ()) } else { encode(data, codec, sink) }
+        };
         if test || to_stdout || dest == Some("-") || (source == "-" && dest.is_none()) {
-            let text = result(&data()?)?;
-            if !test { out.extend(text); }
+            if test { convert(&mut io::sink())?; } else { convert(out)?; }
             continue;
         }
         let beside = match dest {
@@ -157,7 +188,7 @@ fn filter(
         };
         let path = resolve_path(cwd, &beside);
         if !force && Path::new(&path).exists() { return Err(io::Error::other(format!("{beside} already exists"))); }
-        fs::write(path, result(&data()?)?)?;
+        written(Path::new(&path), |sink| convert(sink).map_err(|e| e.to_string())).map_err(io::Error::other)?;
         if !keep { fs::remove_file(resolve_path(cwd, source))?; }
     }
     Ok(())
@@ -174,7 +205,7 @@ struct Tar<'a> {
     verbose: bool,
     /// `--format=ustar`, for a new archive.
     ustar: bool,
-    /// `-h`: a new archive has the files that links lead to. Without it a link is refused.
+    /// `-h`: a new archive has the files that links lead to, and not the links.
     follow: bool,
 }
 
@@ -257,31 +288,28 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
     Ok(t)
 }
 
-fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
-    let mut writer = tar::Builder::new(Vec::new());
-    // Where each file's header is
-    let mut headers: Vec<(usize, String)> = Vec::new();
-    let archive = (t.file != "-").then(|| PathBuf::from(resolve_path(cwd, t.file)));
+/// What a new archive has under a name.
+enum Member {
+    Directory,
+    File(u64),
+    Link(String),
+}
+
+fn members(t: &Tar, archive: Option<&PathBuf>, listing: &mut Vec<u8>) -> Result<Vec<(String, PathBuf, Member)>, String> {
+    let mut found = Vec::new();
     let mut pending: Vec<String> = t.operands.iter().rev().map(|s| s.to_string()).collect();
-    let mut count = 0;
     while let Some(name) = pending.pop() {
-        count += 1;
-        if count > MAX_MEMBERS {
-            return Err(unsupported("too many members").into());
-        }
         let name = name.trim_end_matches('/');
         let name = if name == "." { "." } else { relative(name, 0)? };
-        let path = if t.follow { t.dir.join(name) } else { target(&t.dir, name)? };
-        if Some(&path) == archive.as_ref() {
+        // Only the member itself may be a link, not a directory on the way to it
+        let path = if t.follow { t.dir.join(name) } else {
+            match name.rsplit_once('/') { Some((above, last)) => target(&t.dir, above)?.join(last), None => t.dir.join(name) }
+        };
+        if Some(&path) == archive {
             continue;
         }
-        let meta = fs::metadata(&path).map_err(|e| format!("{name}: {e}"))?;
-        let mut header = if t.ustar { tar::Header::new_ustar() } else { tar::Header::new_gnu() };
-        if t.ustar && header.set_path(name).is_err() { return Err(format!("{name}: file name is too long for this format")); }
-        header.set_mtime(0);
-        header.set_uid(0);
-        header.set_gid(0);
-        if meta.is_dir() {
+        let meta = if t.follow || name == "." { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.map_err(|e| format!("{name}: {e}"))?;
+        let member = if meta.is_dir() {
             let mut children = Vec::new();
             for entry in fs::read_dir(&path).map_err(|e| e.to_string())? {
                 let file = entry
@@ -297,113 +325,168 @@ fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Thr
                 } else {
                     format!("{name}/{file}")
                 });
-                if children.len() + pending.len() + count > MAX_MEMBERS {
-                    return Err(unsupported("too many members").into());
-                }
             }
             children.sort_unstable_by(|a, b| b.cmp(a));
             pending.extend(children);
-            header.set_entry_type(tar::EntryType::Directory);
-            header.set_mode(0o755);
-            header.set_size(0);
-            writer
-                .append_data(&mut header, format!("{name}/"), io::empty())
-                .map_err(|e| e.to_string())?;
+            Member::Directory
+        } else if meta.is_symlink() {
+            Member::Link(fs::read_link(&path).map_err(|e| format!("{name}: {e}"))?.to_string_lossy().into_owned())
         } else if meta.is_file() {
-            let left = LIMIT.saturating_sub(writer.get_ref().len() + 1536);
-            if meta.len() > left as u64 {
-                return Err(unsupported("archive exceeds 8 MiB").into());
-            }
-            header.set_entry_type(tar::EntryType::Regular);
-            header.set_mode(0o644);
-            header.set_size(meta.len());
-            let file = fs::File::open(&path).map_err(|e| e.to_string())?;
-            writer
-                .append_data(&mut header, name, file)
-                .map_err(|e| e.to_string())?;
-            let blocks = usize::try_from(meta.len()).map_err(|_| "invalid file size")?.div_ceil(512);
-            headers.push((writer.get_ref().len() - (blocks + 1) * 512, path.to_string_lossy().into_owned()));
+            Member::File(meta.len())
         } else {
             return Err(unsupported(format!("unsupported entry {name}")));
-        }
+        };
         if t.verbose {
-            let _ = writeln!(if archive.is_some() { &mut *out } else { &mut *err }, "{name}{}", if meta.is_dir() { "/" } else { "" });
+            let _ = writeln!(listing, "{name}{}", if meta.is_dir() { "/" } else { "" });
         }
+        found.push((name.to_string(), path, member));
     }
-    let mut data = writer.into_inner().map_err(|e| e.to_string())?;
-    // One question for all the modes; where there is no answer they are the usual one
-    let paths: Vec<String> = headers.iter().map(|(_, path)| path.clone()).collect();
-    let modes = if paths.is_empty() { Vec::new() } else { crate::access::modes(&paths).unwrap_or_default() };
-    for ((at, _), mode) in headers.iter().zip(modes) {
-        let Some(mode) = mode.map(|mode| mode & 0o777).filter(|mode| *mode != 0o644) else { continue };
-        let mut header = tar::Header::from_byte_slice(&data[*at..*at + 512]).clone();
-        header.set_mode(mode);
-        header.set_cksum();
-        data[*at..*at + 512].copy_from_slice(header.as_bytes());
-    }
-    if data.len() > LIMIT {
-        return Err(unsupported("archive exceeds 8 MiB").into());
-    }
-    let result = match t.codec {
-        Codec::Program(name) => through(name, &[], &data)?.into(),
-        codec => encode(&data, codec).map_err(|e| e.to_string())?,
-    };
-    if let Some(path) = archive {
-        fs::write(path, result).map_err(|e| e.to_string())?;
-    } else {
-        out.extend_from_slice(&result);
-    }
-    Ok(())
+    Ok(found)
 }
 
-fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
+fn write_members(t: &Tar, members: &[(String, PathBuf, Member)], sink: &mut dyn Write) -> Result<(), String> {
+    // One question for all the modes; where there is no answer they are the usual one
+    let files: Vec<String> = members.iter().filter(|(_, _, member)| matches!(member, Member::File(_))).map(|(_, path, _)| path.to_string_lossy().into_owned()).collect();
+    let mut modes = if files.is_empty() { Vec::new() } else { crate::access::modes(&files).unwrap_or_default() }.into_iter();
+    let mut writer = tar::Builder::new(sink);
+    for (name, path, member) in members {
+        let mut header = if t.ustar { tar::Header::new_ustar() } else { tar::Header::new_gnu() };
+        if t.ustar && header.set_path(name).is_err() { return Err(format!("{name}: file name is too long for this format")); }
+        header.set_mtime(0);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_size(0);
+        match member {
+            Member::Directory => {
+                header.set_entry_type(tar::EntryType::Directory);
+                header.set_mode(0o755);
+                writer.append_data(&mut header, format!("{name}/"), io::empty())
+            }
+            Member::Link(to) => {
+                header.set_entry_type(tar::EntryType::Symlink);
+                header.set_mode(0o777);
+                writer.append_link(&mut header, name, to)
+            }
+            Member::File(size) => {
+                header.set_entry_type(tar::EntryType::Regular);
+                header.set_mode(modes.next().flatten().map_or(0o644, |mode| mode & 0o777));
+                header.set_size(*size);
+                fs::File::open(path).and_then(|file| writer.append_data(&mut header, name, BufReader::with_capacity(PIECE, file)))
+            }
+        }.map_err(|e| format!("{name}: {e}"))?;
+    }
+    writer.finish().map_err(|e| e.to_string())
+}
+
+fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
+    let archive = (t.file != "-").then(|| PathBuf::from(resolve_path(cwd, t.file)));
+    let members = members(t, archive.as_ref(), if archive.is_some() { &mut *out } else { err })?;
+    let mut write = |sink: &mut dyn Write| {
+        let text = |e: io::Error| e.to_string();
+        match t.codec {
+            Codec::Plain => write_members(t, &members, sink),
+            Codec::Gzip => {
+                let mut gz = GzEncoder::new(sink, Compression::fast());
+                write_members(t, &members, &mut gz)?;
+                gz.finish().map(|_| ()).map_err(text)
+            }
+            codec => {
+                let mut data = Vec::new();
+                write_members(t, &members, &mut data)?;
+                match codec {
+                    Codec::Program(name) => sink.write_all(&through(name, &[], &data)?).map_err(text),
+                    codec => encode(Box::new(&data[..]), codec, sink).map_err(text),
+                }
+            }
+        }
+    };
+    match archive {
+        Some(path) => written(&path, write),
+        None => write(out),
+    }
+}
+
+/// Where the members of an archive go: below `root`, and never through a link.
+struct Destination<'a> {
+    root: &'a Path,
+    /// Directories that are there, with none of their parents a link.
+    safe: HashSet<PathBuf>,
+}
+
+impl Destination<'_> {
+    /// The path for `name`, its directory made. A file or link there is gone, as the new one takes its place.
+    fn at(&mut self, name: &str, directory: bool) -> Result<PathBuf, String> {
+        let path = self.root.join(name);
+        let above = if directory { Some(path.as_path()) } else { path.parent() }.unwrap_or(self.root).to_path_buf();
+        if !self.safe.contains(&above) {
+            if above != self.root {
+                let below = above.strip_prefix(self.root).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+                target(self.root, &below)?;
+            }
+            fs::create_dir_all(&above).map_err(|e| format!("{name}: {e}"))?;
+            self.safe.insert(above);
+        }
+        if !directory {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => return Err(format!("{name}: a directory is there")),
+                Ok(meta) if meta.is_symlink() => fs::remove_file(&path).map_err(|e| format!("{name}: {e}"))?,
+                _ => {}
+            }
+        }
+        Ok(path)
+    }
+}
+
+fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
+    let text = |e: io::Error| e.to_string();
+    let (head, mut source) = peek(source, 6).map_err(text)?;
     let codec = match t.codec {
-        Codec::Plain if input.starts_with(&[31, 139]) => Codec::Gzip,
-        Codec::Plain if input.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) => Codec::Zstd,
-        Codec::Plain if input.starts_with(b"\xfd7zXZ\0") => Codec::Program("xz"),
-        Codec::Plain if input.starts_with(b"BZh") => Codec::Program("bzip2"),
-        Codec::Plain if input.starts_with(b"LZIP") => Codec::Program("lzip"),
+        Codec::Plain if head.starts_with(&[31, 139]) => Codec::Gzip,
+        Codec::Plain if head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) => Codec::Zstd,
+        Codec::Plain if head.starts_with(b"\xfd7zXZ\0") => Codec::Program("xz"),
+        Codec::Plain if head.starts_with(b"BZh") => Codec::Program("bzip2"),
+        Codec::Plain if head.starts_with(b"LZIP") => Codec::Program("lzip"),
         c => c,
     };
     let data = match codec {
-        Codec::Program(name) => through(name, &["-d"], input)?.into(),
-        codec => decode(input, codec).map_err(|e| e.to_string())?,
+        Codec::Program(name) => {
+            let mut all = Vec::new();
+            source.read_to_end(&mut all).map_err(text)?;
+            Box::new(Cursor::new(through(name, &["-d"], &all)?))
+        }
+        codec => decoded(source, codec),
     };
-    if data.len() < 512 {
+    let (head, data) = peek(data, 512).map_err(text)?;
+    if head.len() < 512 {
         return Err("truncated archive".into());
     }
-    let mut reader = tar::Archive::new(&data[..]);
-    // Validate paths/types, bounds and conflicts before extracting. Borrow
-    // payload slices, avoiding a second archive-sized allocation.
-    let mut members = BTreeMap::<PathBuf, (Option<(&[u8], u32)>, u64)>::new();
+    let mut reader = tar::Archive::new(data);
+    let mut to = Destination { root: &t.dir, safe: HashSet::new() };
     let mut found = vec![false; t.operands.len()];
-    for (i, entry) in reader.entries().map_err(|e| e.to_string())?.enumerate() {
-        if i >= MAX_MEMBERS {
-            return Err(unsupported("too many members").into());
-        }
-        let entry = entry.map_err(|e| e.to_string())?;
-        let raw_name = entry.path_bytes();
+    let mut modes = HashMap::<PathBuf, u32>::new();
+    // `create` leaves the times out, and what has none keeps that of now
+    let mut times: Vec<(PathBuf, u64)> = Vec::new();
+    let mut piece = Vec::new();
+    for entry in reader.entries().map_err(text)? {
+        let mut entry = entry.map_err(text)?;
+        let kind = entry.header().entry_type();
+        // What `git archive` says of all its members
+        if kind.is_pax_global_extensions() { continue; }
+        let raw_name = entry.path_bytes().into_owned();
         let name = std::str::from_utf8(&raw_name)
             .map_err(|_| "invalid UTF-8 name")?
             .trim_end_matches('/');
-        let kind = entry.header().entry_type();
-        if !kind.is_dir() && !kind.is_file() {
+        if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() && !kind.is_hard_link() {
             return Err(unsupported(format!("unsupported entry: {name}")));
         }
         if kind.is_dir() && name == "." {
             continue;
         }
         let name = relative(name, 0)?;
-        let mode = entry.header().mode().map_or(0o644, |mode| mode & 0o777);
-        let changed = entry.header().mtime().unwrap_or(0);
-        let offset = usize::try_from(entry.raw_file_position()).map_err(|_| "invalid offset")?;
-        let size = usize::try_from(entry.size()).map_err(|_| "invalid file size")?;
-        let end = offset.checked_add(size).ok_or("invalid file size")?;
-        let payload = data.get(offset..end).ok_or("truncated archive")?;
         if !t.operands.is_empty() {
             let mut include = false;
             for (i, operand) in t.operands.iter().enumerate() {
-                if Path::new(name).starts_with(operand) {
+                if Path::new(name).starts_with(operand.strip_prefix("./").unwrap_or(operand)) {
                     found[i] = true;
                     include = true;
                 }
@@ -423,49 +506,46 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>, through: 
         if t.verbose {
             let _ = writeln!(if t.to_stdout { &mut *err } else { &mut *out }, "{name}{}", if kind.is_dir() { "/" } else { "" });
         }
+        let size = entry.size();
+        let short = |copied: u64| if copied == size { Ok(()) } else { Err(format!("{name}: truncated archive")) };
         if t.to_stdout {
-            out.extend_from_slice(payload);
+            if kind.is_file() { short(copy(&mut entry, out, &mut piece).map_err(text)?)?; }
             continue;
         }
-        let path = target(&t.dir, name)?;
-        if path.exists() && path.is_dir() != kind.is_dir() {
-            return Err(format!("type mismatch: {name}"));
-        }
-        if members
-            .insert(path, (kind.is_file().then_some((payload, mode)), changed))
-            .is_some()
-        {
-            return Err(format!("duplicate destination: {name}"));
-        }
+        let path = to.at(name, kind.is_dir())?;
+        let say = |e: io::Error| format!("{name}: {e}");
+        let link = entry.link_name_bytes().map(|link| String::from_utf8(link.into_owned())).transpose().map_err(|_| "invalid UTF-8 name")?;
+        let changed = entry.header().mtime().unwrap_or(0);
+        let mode = if kind.is_symlink() {
+            crate::links::symlink(&link.ok_or_else(|| format!("{name}: a link to nothing"))?, &path.to_string_lossy()).map_err(say)?;
+            continue;
+        } else if kind.is_dir() {
+            0o644
+        } else if kind.is_hard_link() {
+            // There are none here: another name of a file is a copy of it
+            let link = link.ok_or_else(|| format!("{name}: a link to nothing"))?;
+            let from = target(&t.dir, relative(&link, t.strip)?)?;
+            if from != path { fs::copy(&from, &path).map_err(|e| format!("{name}: cannot link to {link}: {e}"))?; }
+            modes.get(&from).copied().unwrap_or(0o644)
+        } else {
+            let mut file = fs::File::create(&path).map_err(say)?;
+            short(copy(&mut entry, &mut file, &mut piece).map_err(say)?)?;
+            entry.header().mode().map_or(0o644, |mode| mode & 0o777)
+        };
+        if mode != 0o644 { modes.insert(path.clone(), mode); } else { modes.remove(&path); }
+        if changed > 0 { times.push((path, changed)); }
     }
+    // What follows the last member belongs to the archive too: a checksum may be wrong
+    copy(&mut reader.into_inner(), &mut io::sink(), &mut piece).map_err(text)?;
     if found.contains(&false) {
         return Err("requested member missing".into());
     }
-    for path in members.keys() {
-        if path
-            .ancestors()
-            .skip(1)
-            .any(|p| matches!(members.get(p), Some((Some(_), _))) || p.is_file())
-        {
-            return Err(format!("file blocks extraction: {}", path.display()));
-        }
-    }
-    // `create` leaves the times out, and what has none keeps that of now. A directory's comes after
-    // all that is put into it.
-    let times: Vec<(PathBuf, u64)> = members.iter().filter(|(_, (_, changed))| *changed > 0).map(|(path, (_, changed))| (path.clone(), *changed)).collect();
-    let mut modes = Vec::new();
-    for (path, (body, _)) in members {
-        let result = if let Some((bytes, mode)) = body {
-            fs::create_dir_all(path.parent().unwrap()).and_then(|_| fs::write(&path, bytes)).map(|()| {
-                if mode != 0o644 { modes.push((path.to_string_lossy().into_owned(), mode)); }
-            })
-        } else {
-            fs::create_dir_all(&path)
-        };
-        result.map_err(|e| format!("{}: {e}", path.display()))?;
-    }
     // Where modes cannot be changed the files are still extracted
+    let mut modes: Vec<(String, u32)> = modes.into_iter().map(|(path, mode)| (path.to_string_lossy().into_owned(), mode)).collect();
+    modes.sort_unstable();
     let _ = crate::access::set_modes(&modes);
+    // A directory's time comes after all that is put into it
+    times.sort();
     for (path, changed) in times.iter().rev() {
         let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*changed);
         crate::links::set_time(&path.to_string_lossy(), time).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -484,7 +564,7 @@ pub fn tar(args: &[String], cwd: &str, stdin: &Input, out: &mut Vec<u8>, err: &m
             return create(&t, cwd, out, err, through);
         }
         let data = input(cwd, t.file, stdin).map_err(|e| e.to_string())?;
-        unpack(&t, &data, out, err, through)
+        unpack(&t, data, out, err, through)
     });
     if let Err(e) = result {
         let _ = writeln!(err, "tar: {e}");
@@ -513,33 +593,137 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn bound_expansion_and_reject_bad_frames() {
-        let data = vec![0u8; LIMIT + 1];
-        let gz = encode(&data, Codec::Gzip).unwrap();
-        assert!(decode(&gz, Codec::Gzip).is_err());
-        for codec in [Codec::Zstd, Codec::Gzip] {
-            let encoded = encode(b"hello", codec).unwrap();
-            assert_eq!(&decode(&encoded, codec).unwrap()[..], b"hello");
-            assert!(decode(&encoded[..encoded.len() - 2], codec).is_err());
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("chronolog-archive-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn encoded(data: &[u8], codec: Codec) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode(Box::new(data), codec, &mut out).unwrap();
+        out
+    }
+
+    fn decoded_all(data: &[u8], codec: Codec) -> io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        decoded(Box::new(data), codec).read_to_end(&mut out).map(|_| out)
+    }
+
+    fn run_tar(dir: &Path, args: &[&str], stdin: &[u8]) -> (i32, Vec<u8>, String) {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = tar(&args, dir.to_str().unwrap(), &Input::Given(stdin), &mut out, &mut err, &mut |_, _, _| unreachable!());
+        (status, out, String::from_utf8(err).unwrap())
+    }
+
+    fn archive(entries: &[(tar::EntryType, &str, &str)]) -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        for (kind, name, body) in entries {
+            let mut h = tar::Header::new_gnu();
+            h.set_mode(if name.ends_with(".sh") { 0o755 } else { 0o644 });
+            h.set_entry_type(*kind);
+            h.set_mtime(1000);
+            h.set_size(0);
+            if kind.is_symlink() || kind.is_hard_link() { b.append_link(&mut h, name, body).unwrap(); continue; }
+            h.set_size(body.len() as u64);
+            b.append_data(&mut h, name, body.as_bytes()).unwrap();
         }
+        b.into_inner().unwrap()
     }
 
     #[test]
-    fn reject_links_before_extracting() {
-        let mut b = tar::Builder::new(Vec::new());
-        let mut h = tar::Header::new_gnu();
-        h.set_size(0);
-        h.set_mode(0o644);
-        h.set_entry_type(tar::EntryType::Symlink);
-        b.append_link(&mut h, "link", "../other").unwrap();
-        let data = b.into_inner().unwrap();
-        let t = parse(&[], ".").err().unwrap();
-        assert!(t.contains("specify"));
-        let args = ["-xf".into(), "-".into()];
-        let opts = parse(&args, ".").unwrap();
-        assert!(unpack(&opts, &data, &mut Vec::new(), &mut Vec::new(), &mut |_, _, _| unreachable!())
-            .unwrap_err()
-            .contains("unsupported entry"));
+    fn content_comes_back_and_a_cut_or_wrong_one_is_refused() {
+        for codec in [Codec::Zstd, Codec::Gzip] {
+            let whole = encoded(b"hello", codec);
+            assert_eq!(decoded_all(&whole, codec).unwrap(), b"hello");
+            assert_eq!(decoded_all(&[whole.clone(), encoded(b" you", codec)].concat(), codec).unwrap(), b"hello you");
+            assert!(decoded_all(&whole[..whole.len() - 2], codec).is_err());
+        }
+        let mut wrong = encoded(b"hello", Codec::Gzip);
+        let at = wrong.len() - 8;
+        wrong[at] ^= 1;
+        assert!(decoded_all(&wrong, Codec::Gzip).is_err());
+    }
+
+    #[test]
+    fn archives_have_no_size_that_is_too_large() {
+        let dir = temp("large");
+        // 20 MB that do not compress to nothing, and 5,000 members
+        let mut seed = 1u32;
+        let large: Vec<u8> = (0..20_000_000).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 28) as u8 }).collect();
+        fs::create_dir_all(dir.join("t/many")).unwrap();
+        fs::write(dir.join("t/large"), &large).unwrap();
+        for i in 0..5000 { fs::write(dir.join(format!("t/many/{i}")), i.to_string()).unwrap(); }
+        for name in ["a.tar", "a.tar.gz", "a.tar.zst"] {
+            let how = match name { "a.tar" => "-cf", "a.tar.gz" => "-czf", _ => "--zstd" };
+            let args = if how == "--zstd" { vec!["-c", how, "-f", name, "t"] } else { vec![how, name, "t"] };
+            assert_eq!(run_tar(&dir, &args, b""), (0, vec![], String::new()));
+            fs::create_dir(dir.join("x")).unwrap();
+            assert_eq!(run_tar(&dir, &["-xf", name, "-C", "x"], b""), (0, vec![], String::new()));
+            assert!(fs::read(dir.join("x/t/large")).unwrap() == large, "{name}");
+            assert_eq!(fs::read(dir.join("x/t/many/4999")).unwrap(), b"4999");
+            assert_eq!(fs::read_dir(dir.join("x/t/many")).unwrap().count(), 5000);
+            fs::remove_dir_all(dir.join("x")).unwrap();
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn links_come_out_as_links_and_other_names_as_copies() {
+        use tar::EntryType as T;
+        let dir = temp("links");
+        // As `git archive` begins, and with the top directory taken off as recipes do
+        let data = archive(&[(T::XGlobalHeader, "pax_global_header", "17 comment=abcde\n"), (T::Directory, "p-1/", ""), (T::Regular, "p-1/run.sh", "echo hi"),
+            (T::Symlink, "p-1/latest", "run.sh"), (T::Link, "p-1/again.sh", "p-1/run.sh"), (T::Symlink, "p-1/out", "../../elsewhere")]);
+        assert_eq!(run_tar(&dir, &["xf", "-", "--strip-components=1"], &data), (0, vec![], String::new()));
+        assert_eq!(fs::read_link(dir.join("latest")).unwrap(), Path::new("run.sh"));
+        assert_eq!(fs::read_link(dir.join("out")).unwrap(), Path::new("../../elsewhere"));
+        for name in ["run.sh", "again.sh"] {
+            let meta = fs::symlink_metadata(dir.join(name)).unwrap();
+            assert!(meta.is_file());
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777, 0o755);
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"echo hi");
+        }
+        // And back into an archive, over which a second run changes nothing
+        let (status, first, _) = run_tar(&dir, &["cf", "-", "latest", "run.sh"], b"");
+        assert_eq!((status, run_tar(&dir, &["tf", "-"], &first).1), (0, b"latest\nrun.sh\n".to_vec()));
+        assert_eq!(run_tar(&dir, &["xf", "-"], &first).0, 0);
+        assert_eq!(run_tar(&dir, &["cf", "-", "latest", "run.sh"], b"").1, first);
+        assert_eq!(fs::read_link(dir.join("latest")).unwrap(), Path::new("run.sh"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_written_outside_or_through_a_link() {
+        use tar::EntryType as T;
+        let dir = temp("outside");
+        fs::create_dir_all(dir.join("in")).unwrap();
+        fs::write(dir.join("kept"), "kept").unwrap();
+        let inside = dir.join("in");
+        for entries in [
+            &[(T::Symlink, "d", ".."), (T::Regular, "d/kept", "changed")][..],
+            &[(T::Symlink, "d", ".."), (T::Directory, "d/new", "")],
+            &[(T::Link, "k", "../kept")],
+            &[(T::Symlink, "d", ".."), (T::Link, "k", "d/kept")],
+            &[(T::Fifo, "pipe", "")],
+        ] {
+            let (status, _, err) = run_tar(&inside, &["xf", "-"], &archive(entries));
+            assert_eq!(status, 1, "{err}");
+            let _ = fs::remove_file(inside.join("d"));
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert!(!inside.join("k").exists());
+        // A link in a file's place goes, and what it led to stays
+        std::os::unix::fs::symlink("../kept", inside.join("f")).unwrap();
+        assert_eq!(run_tar(&inside, &["xf", "-"], &archive(&[(T::Regular, "f", "new")])).0, 0);
+        assert_eq!((fs::read(inside.join("f")).unwrap(), fs::read(dir.join("kept")).unwrap()), (b"new".to_vec(), b"kept".to_vec()));
+        // Cut off in the middle of a file
+        let data = archive(&[(T::Regular, "long", &"x".repeat(3000))]);
+        let (status, _, err) = run_tar(&inside, &["xf", "-"], &data[..2000]);
+        assert_eq!((status, err.contains("trunc") || err.contains("EOF") || err.contains("unexpected")), (1, true), "{err}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

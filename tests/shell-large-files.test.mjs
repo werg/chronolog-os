@@ -57,6 +57,9 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   assert.equal(await sh(`cat ${Array(17).fill('/mnt/big.txt').join(' ')} > /mnt/five.txt && wc -c < /mnt/five.txt`), `${five.length}\n`)
   assert.equal(await sh('cp /mnt/five.txt /mnt/copy.txt && cmp /mnt/five.txt /mnt/copy.txt && sha256sum /mnt/copy.txt'), `${sha256(five)}  /mnt/copy.txt\n`)
   assert.equal(await sh('tail -n 1 /mnt/copy.txt'), `${seed}\n`)
+  // 15 MB in an archive, with a link, as a source archive has them.
+  assert.equal(await sh(`mkdir /tmp/t && for i in 1 2 3; do cp /mnt/five.txt /tmp/t/$i; done && ln -s 1 /tmp/t/first && tar czf /mnt/t.tgz -C /tmp t && tar tzf /mnt/t.tgz | wc -l
+    mkdir /mnt/x && tar xzf /mnt/t.tgz -C /mnt/x --strip-components=1 && cmp /mnt/x/3 /mnt/five.txt && readlink /mnt/x/first && sha256sum < /mnt/x/first`), `5\n1\n${sha256(five)}  -\n`)
 
   // A file put in the drive by reference reads as its bytes, not as an empty file.
   const { hash } = await putBlobDag(app.cas, five, 'public')
