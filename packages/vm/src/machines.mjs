@@ -603,7 +603,7 @@ export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { nam
   if (!wait) return { operationId: id, factId: written.factId, queued: true, ephemeral: false, modified: true }
   await observeOperation(identity, 'caughtUp', () => app.caughtUp())
   // The sync may have found the run late: it is written again now, before its result is read
-  if (app.session.requeuePending?.(written.factId)) await observeOperation(identity, 'caughtUp', () => app.session.requeueQuotaWrites())
+  if (app.session.requeuePending?.(written.factId)) await observeOperation(identity, 'caughtUp', () => app.session.writeLateAgain())
   const found = await observeOperation(identity, 'readback', () => machineResult(app, { name, operationId: id }))
   if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
   return { operationId: id, result: null, code: written.provisionalOutcome?.reason ?? 'vm:not_settled', ephemeral: false, modified: false }
