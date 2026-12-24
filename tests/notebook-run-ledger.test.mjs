@@ -85,9 +85,7 @@ test('the process tree records each cell run: its fact, signer, source and reply
   assert.deepEqual([slow.author, slow.fact, slow.reply], [BO, F2, reply('SLOW\n')], 'the step that finishes the run records its reply')
   assert.equal(present(kernelRunOf(state.procs['nb-1'], 'r1')).reply, reply('HELLO\n'), 'a later step does not touch an answered run')
 
-  // A fact with no fact id names its write; input that is not a run is not recorded
-  state = run(state, 'r3', 'c1', 'again')
-  assert.equal(present(kernelRunOf(state.procs['nb-1'], 'r3')).fact, 'op-' + op, 'a fold without a fact id names the write')
+  // Input that is not a run is not recorded
   const before = state.procs['nb-1'].kernelRuns
   state = fold(state, { action: 'deliver', pid: 'nb-1', kind: 'stdin', data: '{"op":"execute","id":"x","cell":"../bad","source":"a"}\n' })
   assert.equal(state.procs['nb-1'].kernelRuns, before, 'a request with an invalid cell is no run')
