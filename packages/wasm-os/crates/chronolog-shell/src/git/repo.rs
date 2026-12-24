@@ -816,7 +816,11 @@ impl Repo {
         let email = pick("EMAIL").or_else(|| env.get("EMAIL").cloned()).unwrap_or_else(|| "user@chronolog.local".to_string());
         let (at, zone) = match env.get(&format!("GIT_{role}_DATE")).filter(|d| !d.is_empty()) {
             Some(date) => parse_date(date).ok_or_else(|| Fail::fatal(format!("invalid date format: {date}")))?,
-            None => (now(), "+0000".to_string()),
+            // Recorded as the clocks of `TZ` show it
+            None => {
+                let at = now();
+                (at, crate::text::date_text("%z", at, 0, &crate::zone::Zone::of(env)))
+            }
         };
         Ok(format!("{name} <{email}> {at} {zone}"))
     }

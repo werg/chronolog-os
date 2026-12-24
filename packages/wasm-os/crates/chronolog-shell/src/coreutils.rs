@@ -3,7 +3,6 @@
 //! Zero process spawn overhead: every core utility runs directly inside the shell Wasm
 //! instance over WASI `/mnt`, `/pkg`, `/tmp` and in-memory pipeline buffers.
 
-use sha2::Digest as _;
 use crate::input::Input;
 use chronolog_proc_sdk::{lookup_users, UserLookup};
 use crate::access;
@@ -13,7 +12,9 @@ pub use crate::glob::Glob;
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
 use crate::support::unsupported;
+use crate::zone::Zone;
 use std::borrow::Cow;
+use sha2::Digest;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -66,24 +67,24 @@ pub fn try_run(
         "true" | ":" => 0,
         "false" => 1,
         "cat" => cmd_cat(args, cwd, env, identity, stdin, stdout, stderr),
-        "ls" => cmd_ls(args, cwd, stdout, stderr),
+        "ls" => cmd_ls(args, cwd, env, stdout, stderr),
         "ll" => {
             let mut next = Vec::with_capacity(args.len() + 1);
             next.push("-la".to_string());
             next.extend_from_slice(args);
-            cmd_ls(&next, cwd, stdout, stderr)
+            cmd_ls(&next, cwd, env, stdout, stderr)
         }
         "la" => {
             let mut next = Vec::with_capacity(args.len() + 1);
             next.push("-a".to_string());
             next.extend_from_slice(args);
-            cmd_ls(&next, cwd, stdout, stderr)
+            cmd_ls(&next, cwd, env, stdout, stderr)
         }
         "help" => cmd_help(env, stdout),
         "mkdir" => cmd_mkdir(args, cwd, stdout, stderr),
         "rm" => cmd_rm(args, cwd, stdout, stderr),
         "rmdir" => cmd_rmdir(args, cwd, stdout, stderr),
-        "touch" => cmd_touch(args, cwd, stderr),
+        "touch" => cmd_touch(args, cwd, env, stderr),
         "cp" => cmd_cp(args, cwd, stdout, stderr),
         "mv" => cmd_mv(args, cwd, stdout, stderr),
         "head" => crate::text::ends(cmd, args, cwd, stdin, stdout, stderr),
@@ -104,11 +105,10 @@ pub fn try_run(
         "tac" | "nl" => crate::text::lines(cmd, args, cwd, stdin, stdout, stderr),
         "cut" => crate::text::cut(args, cwd, stdin, stdout, stderr),
         "tee" => cmd_tee(args, cwd, stdin, stdout, stderr),
-        "stat" => cmd_stat(args, cwd, stdout, stderr),
+        "stat" => cmd_stat(args, cwd, env, stdout, stderr),
         "uname" => cmd_uname(args, stdout, stderr),
-        "arch" if args.is_empty() => cmd_uname(&["-m".into()], stdout, stderr),
         "whoami" => {
-            let _ = writeln!(stdout, "{}", current_user(identity).0);
+            let _ = writeln!(stdout, "{}", access_names(identity).0);
             0
         }
         "id" => cmd_id(args, identity, stdout, stderr),
@@ -130,9 +130,9 @@ pub fn try_run(
             crate::archive::run(cmd, args, cwd, stdin, stdout, stderr),
         "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
         "realpath" => cmd_realpath(args, cwd, stdout, stderr),
-        "diff" => cmd_diff(args, cwd, stdin, stdout, stderr),
+        "diff" => cmd_diff(args, cwd, env, stdin, stdout, stderr),
         "patch" => crate::patch::patch(args, cwd, stdin, stdout, stderr),
-        "sha256sum" | "sha1sum" | "sha224sum" | "sha384sum" | "sha512sum" => cmd_hashsum(cmd, args, cwd, stdin, stdout, stderr),
+        "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" => cmd_hashsum(cmd, args, cwd, stdin, stdout, stderr),
         "base64" => cmd_base64(args, cwd, stdin, stdout, stderr),
         "sleep" => 0, // cposix/v1: logical no-op inside single-shot reducer
         "basename" => cmd_basename(args, stdout, stderr),
@@ -141,14 +141,14 @@ pub fn try_run(
         "rev" => cmd_rev(args, cwd, stdin, stdout, stderr),
         "sed" => crate::sed::run(args, cwd, stdin, stdout, stderr),
         "jq" => crate::jq::run(args, cwd, stdin, stdout, stderr),
-        "date" => crate::text::date(args, stdout, stderr),
+        "date" => crate::text::date(args, cwd, env, stdout, stderr),
         "which" => cmd_which(args, env, stdout),
         "chmod" => cmd_chmod(args, cwd, stderr),
-        "install" | "unlink" | "truncate" | "expand" | "fold" | "nproc" | "sync" => crate::install::run(cmd, args, cwd, stdin, stdout, stderr),
         "ln" => cmd_ln(args, cwd, stdout, stderr),
         "file" => cmd_file(args, cwd, stdout, stderr),
         "dd" => cmd_dd(args, cwd, stdin, stdout, stderr),
-        _ => return None,
+        _ => return crate::unix::run(cmd, args, cwd, env, identity, stdin, stdout, stderr)
+            .or_else(|| crate::textfiles::run(cmd, args, cwd, env, stdin, stdout, stderr)),
     };
     Some(rc)
 }
@@ -292,6 +292,11 @@ impl<'a> Given<'a> {
         self.found.iter().any(|(c, _)| *c == flag)
     }
 
+    /// The options with their values, as given.
+    pub fn all(&self) -> impl Iterator<Item = (char, &'a str)> + '_ {
+        self.found.iter().copied()
+    }
+
     pub fn value(&self, flag: char) -> Option<&'a str> {
         self.found.iter().rev().find(|(c, _)| *c == flag).map(|(_, v)| *v)
     }
@@ -358,11 +363,12 @@ fn seconds(meta: &fs::Metadata) -> std::time::Duration {
     meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default()
 }
 
-fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("ls", args, "aAldtSrRFph1", "", stderr) else { return 2 };
     let has = |flag: char| given.has(flag);
     let mut names = given.names.clone();
     if names.is_empty() { names.push(".".into()); }
+    let zone = Zone::of(env);
     type Entry = (String, String, fs::Metadata);
     let sort = |items: &mut Vec<Entry>| {
         items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -390,7 +396,7 @@ fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
                 let at = seconds(meta).as_secs() as i64;
                 // Half a year back the year says more than the hour
                 let format = if at > now - 15_778_476 && at <= now { "%b %e %R" } else { "%b %e  %Y" };
-                let _ = writeln!(stdout, "{kind}{} 1 chronolog chronolog {:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0));
+                let _ = writeln!(stdout, "{kind}{} 1 chronolog chronolog {:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, &zone));
             } else {
                 let _ = writeln!(stdout, "{name}{mark}");
             }
@@ -578,7 +584,7 @@ fn cmd_rmdir(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<
 }
 
 /// `touch [-c] [-r file | -d time] file...`: a file has one time here, so -a and -m are the same.
-fn cmd_touch(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_touch(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("touch", args, "camh", "rd", stderr) else { return 1 };
     let mut fail = |message: String| {
         let _ = writeln!(stderr, "touch: {message}");
@@ -590,7 +596,7 @@ fn cmd_touch(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
             Err(e) => return fail(format!("failed to get attributes of '{file}': {}", reason(&e))),
         }
     } else if let Some(text) = given.value('d') {
-        match crate::text::time_of(text) {
+        match crate::text::time_of(text, &Zone::of(env)) {
             Some(time) => time,
             None => return fail(unsupported(format!("invalid date format '{text}'"))),
         }
@@ -829,7 +835,7 @@ fn cmd_tee(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
 }
 
 /// `stat [-L] [-c format | --printf format]`, with the format's `%n`, `%s`, `%a`, `%A`, `%F`, `%Y` and `%y`.
-fn cmd_stat(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("stat", args, "L", "cp", stderr) else { return 1 };
     // `--printf` has escapes, and ends no line itself
     let printed = given.value('p').map(|format| String::from_utf8_lossy(&escapes(format, Escapes::Quotes).0).into_owned());
@@ -877,7 +883,7 @@ fn cmd_stat(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u
                 Some('A') => write!(stdout, "{}{}", if meta.is_symlink() { 'l' } else if meta.is_dir() { 'd' } else { '-' }, mode_text(mode)),
                 Some('F') => write!(stdout, "{kind}"),
                 Some('Y') => write!(stdout, "{}", seconds(&meta).as_secs()),
-                Some('y') => write!(stdout, "{}", crate::text::date_text("%F %T.%N %z", seconds(&meta).as_secs() as i64, seconds(&meta).subsec_nanos())),
+                Some('y') => write!(stdout, "{}", crate::text::date_text("%F %T.%N %z", seconds(&meta).as_secs() as i64, seconds(&meta).subsec_nanos(), &Zone::of(env))),
                 Some('%') => write!(stdout, "%"),
                 Some(other) => write!(stdout, "%{other}"),
                 None => write!(stdout, "%"),
@@ -895,7 +901,7 @@ fn mode_text(mode: u32) -> String {
 
 fn cmd_uname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("uname", args, "asnrvm", "", stderr) else { return 1 };
-    let known = [('s', "ChronologOS"), ('n', "chronolog-wasm"), ('r', "1.0.0"), ('v', "cposix/v1"), ('m', "wasm32-wasip1")];
+    let known = [('s', "ChronologOS"), ('n', crate::unix::HOSTNAME), ('r', "1.0.0"), ('v', "cposix/v1"), ('m', crate::unix::MACHINE)];
     let shown: Vec<&str> = known.iter().filter(|(c, _)| given.has('a') || given.has(*c) || (given.found.is_empty() && *c == 's')).map(|(_, text)| *text).collect();
     let _ = writeln!(stdout, "{}", shown.join(" "));
     0
@@ -1013,7 +1019,7 @@ fn test(words: &[&str], cwd: &str) -> Result<bool, String> {
     }
 }
 
-fn cmd_diff(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_diff(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("diff", args, "uqs", "U", stderr) else { return 2 };
     let [old, new] = given.names.as_slice() else {
         let _ = writeln!(stderr, "diff: expected two files");
@@ -1049,7 +1055,8 @@ fn cmd_diff(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         return 1;
     }
     if given.has('u') || given.has('U') {
-        let label = |name: &str, at: std::time::Duration| format!("{name}\t{}", crate::text::date_text("%F %T.%N %z", at.as_secs() as i64, at.subsec_nanos()));
+        let zone = Zone::of(env);
+        let label = |name: &str, at: std::time::Duration| format!("{name}\t{}", crate::text::date_text("%F %T.%N %z", at.as_secs() as i64, at.subsec_nanos(), &zone));
         crate::patch::unified(&label(old, a_at), &label(new, b_at), &a, &b, context, stdout);
     } else {
         crate::patch::normal(&a, &b, stdout);
@@ -1057,15 +1064,13 @@ fn cmd_diff(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     1
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(mut given) = Given::read(cmd, args, "cbtqS", "", stderr) else { return 1 };
+    let hex = |sum: &[u8]| sum.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let hash = |data: &[u8]| match cmd {
-        "sha256sum" => sdk::sha256_hex(data),
         "sha1sum" => sdk::sha1_hex(data),
+        "sha256sum" => sdk::sha256_hex(data),
+        "md5sum" => hex(&md5::Md5::digest(data)),
         "sha224sum" => hex(&sha2::Sha224::digest(data)),
         "sha384sum" => hex(&sha2::Sha384::digest(data)),
         _ => hex(&sha2::Sha512::digest(data)),
@@ -1227,7 +1232,8 @@ fn account_fields(user: &serde_json::Value) -> Option<(String, i32)> {
     Some((user.get("user")?.as_str()?.to_owned(), user.get("uid")?.as_i64()?.try_into().ok()?))
 }
 
-fn current_user(identity: &ProcessIdentity) -> (String, i32) {
+/// The name and number of who runs this.
+pub fn access_names(identity: &ProcessIdentity) -> (String, i32) {
     let uid = identity.uid.parse().unwrap_or(1001);
     lookup_users(UserLookup::Uid(uid)).ok().as_ref().and_then(account_fields)
         .unwrap_or_else(|| (identity.user.clone(), uid))
@@ -1251,7 +1257,7 @@ fn cmd_id(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, std
             lookup_users(selector).ok().as_ref().and_then(account_fields)
         }
     } else {
-        Some(current_user(identity))
+        Some(access_names(identity))
     };
     let Some((user, uid)) = account else {
         let _ = writeln!(stderr, "id: no such user");
@@ -1622,7 +1628,7 @@ fn cmd_file(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u
     rc
 }
 
-fn parse_dd_size(s: &str) -> Option<u64> {
+pub fn parse_size(s: &str) -> Option<u64> {
     let s = s.trim();
     if s.is_empty() { return None; }
     let (num, mult) = if let Some(n) = s.strip_suffix("GiB").or_else(|| s.strip_suffix('G')) { (n, 1024 * 1024 * 1024) }
@@ -1680,7 +1686,7 @@ fn dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>) -> Result
     let (mut status, mut notrunc) = ("", false);
     for a in args {
         let (k, v) = a.split_once('=').ok_or_else(|| format!("unrecognized operand '{a}'"))?;
-        let number = || parse_dd_size(v).ok_or_else(|| format!("invalid number: '{v}'"));
+        let number = || parse_size(v).ok_or_else(|| format!("invalid number: '{v}'"));
         let block = || number().and_then(|n| if n > 0 { Ok(n) } else { Err(format!("invalid number: '{v}'")) });
         match k {
             "if" => if_path = Some(v),
@@ -1756,8 +1762,9 @@ fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let _ = writeln!(stdout, "Chronolog OS shell (Wasm POSIX)");
     let _ = writeln!(stdout, "  Files:    ls, ll, la, cd, pwd, cat, head, tail, mkdir, touch, cp, mv, rm, find, stat, file, chmod, ln, realpath");
     let _ = writeln!(stdout, "  Text:     echo, printf, grep, rg, awk, sed, jq, sort, uniq, wc, cut, tr, diff, patch, tee, xargs");
-    let _ = writeln!(stdout, "  Archives: tar, gzip, gunzip, zcat, zstd, base64, sha256sum, sha1sum");
-    let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, git, chronolog, pkg, help");
+    let _ = writeln!(stdout, "  Archives: tar, gzip, gunzip, zcat, zstd, base64, cksum, md5sum, sha1sum, sha256sum, sha512sum");
+    let _ = writeln!(stdout, "  More:     split, csplit, join, fmt, pr, fold, expand, unexpand, shuf, tsort, factor, numfmt, strings, od, cal, column");
+    let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, nproc, getconf, ulimit, flock, ps, du, git, chronolog, pkg, help");
     let dynamic_pkgs: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
@@ -1777,8 +1784,9 @@ pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
         patch sha256sum sha1sum base64 sleep basename dirname seq rev sed jq date tar gzip gunzip zcat zstd unzstd zstdcat \
         which chronolog pkg sudo git chmod ln file dd timeout sh bash dash ash cd export unset set exit eval return local source . \
         shift read trap kill : break continue getopts command type let wait mapfile readarray shopt exec umask hash readonly \
-        declare typeset alias unalias pushd popd dirs jobs install unlink truncate expand fold nproc sync arch \
-        egrep fgrep sha224sum sha384sum sha512sum";
+        declare typeset alias unalias pushd popd dirs jobs md5sum sha224sum sha384sum sha512sum nproc getconf hostname logname arch tty stty sync \
+        locale tput factor numfmt tsort pathchk cksum envsubst link unlink chown chgrp truncate install split csplit join fmt pr expand unexpand \
+        fold strings od shuf cal nohup setsid nice flock ulimit yes pgrep pkill disown bg fg du column ps egrep fgrep";
     let packages: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())

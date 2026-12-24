@@ -150,9 +150,11 @@ export const putShellPackage = async (cas, wasmRef) => (await putWasiToolPackage
  * shell's package once more, which runs the command it is started as. So `subprocess.run(['ls'])`,
  * `make` and `find -exec rm` find them. A package with a program of the name comes before it.
  */
-export const SHELL_COMMANDS = Object.freeze(('arch awk base64 basename bash cat chmod cmp comm cp cut date dd diff dirname echo egrep env expand expr false fgrep file find fold git ' +
-  'grep groups gunzip gzip head id install jq ln ls mkdir mktemp mv nl nproc paste patch printf pwd readlink realpath rev rg rm rmdir sed seq sha1sum sha224sum sha256sum sha384sum sha512sum ' +
-  'sleep sort stat sync tac tail tar tee test timeout touch tr true truncate uname uniq unlink unzstd wc which whoami xargs zcat zstd zstdcat').split(' '))
+export const SHELL_COMMANDS = Object.freeze(('arch awk base64 basename bash cal cat chgrp chmod chown cksum cmp column comm cp csplit cut date dd diff dirname du ' +
+  'echo egrep env envsubst expand expr factor false fgrep file find flock fmt fold getconf git grep groups gunzip gzip head hostname id install join jq link ' +
+  'ln locale logname ls md5sum mkdir mktemp mv nice nl nohup nproc numfmt od paste patch pathchk pgrep pkill pr printf ps pwd readlink realpath rev ' +
+  'rg rm rmdir sed seq setsid sha1sum sha224sum sha256sum sha384sum sha512sum shuf sleep sort split stat strings stty sync tac tail tar tee ' +
+  'test timeout touch tput tr true truncate tsort tty uname unexpand uniq unlink unzstd wc which whoami xargs yes zcat zstd zstdcat').split(' '))
 const TEXT_DECODER = new TextDecoder()
 const TEXT_ENCODER = new TextEncoder()
 

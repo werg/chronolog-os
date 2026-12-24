@@ -3,9 +3,10 @@
 use crate::input::Input;
 use crate::coreutils::{escapes, resolve_path, Escapes};
 use crate::format::printf;
-use crate::text::regex_of;
+use crate::text::{date_text, days_of, regex_of};
+use crate::zone::Zone;
 use regex::Regex;
-use crate::support::unsupported;
+use crate::support::{unsupported, left_input};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
@@ -231,8 +232,8 @@ struct Program {
     globals: Vec<String>,
 }
 
-const BUILTINS: [&str; 20] = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt",
-    "int", "rand", "srand", "tolower", "toupper", "systime"];
+const BUILTINS: [&str; 22] = ["length", "substr", "index", "split", "sub", "gsub", "match", "sprintf", "sin", "cos", "atan2", "exp", "log", "sqrt",
+    "int", "rand", "srand", "tolower", "toupper", "systime", "strftime", "mktime"];
 /// A function's own variables are numbered from here.
 const LOCAL: usize = 1 << 30;
 /// How deep functions and expressions may nest before the program is refused.
@@ -678,7 +679,7 @@ impl Parser {
                 self.at += 1;
                 let args = self.unrestricted(|p| p.list(")"))?;
                 if let Some(at) = self.functions.get(&name) { Expr::Call(*at, args) } else if let Some(builtin) = BUILTINS.iter().find(|b| **b == name) {
-                    let least = match *builtin { "substr" | "index" | "split" | "sub" | "gsub" | "match" | "atan2" => 2, "length" | "rand" | "srand" | "systime" => 0, _ => 1 };
+                    let least = match *builtin { "substr" | "index" | "split" | "sub" | "gsub" | "match" | "atan2" => 2, "length" | "rand" | "srand" | "systime" | "strftime" => 0, _ => 1 };
                     if args.len() < least { return Err(format!("{name}: expected {least} arguments")); }
                     if *builtin == "split" && !matches!(args[1], Expr::Variable(_)) { return Err("split: the second argument is an array".into()); }
                     Expr::Builtin(builtin, args)
@@ -750,11 +751,34 @@ struct Machine<'a> {
     written: HashMap<String, Vec<u8>>,
     regexes: HashMap<Rc<str>, Rc<Regex>>,
     seed: u64,
+    /// Of `TZ`, for `strftime` and `mktime`
+    zone: Zone,
     status: i32,
     inside: Vec<bool>,
     cwd: &'a str,
     out: &'a mut Vec<u8>,
     err: &'a mut Vec<u8>,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// `YYYY MM DD HH MM SS [DST]`, out of range fields carried over, on the clocks of `zone` or in UTC.
+fn mktime(spec: &str, zone: Option<&Zone>) -> Option<i64> {
+    let fields: Vec<i64> = spec.split_whitespace().map_while(|f| f.parse::<i32>().ok().map(i64::from)).collect();
+    let [year, month, day, hour, minute, second, ..] = fields[..] else { return None };
+    let month = month - 1;
+    let days = days_of(year + month.div_euclid(12), month.rem_euclid(12) + 1, 1) + day - 1;
+    let local = days * 86_400 + hour * 3600 + minute * 60 + second;
+    let Some(zone) = zone else { return Some(local) };
+    // Whether summer time is meant: the offset of that kind from around then
+    if let Some(&dst) = fields.get(6).filter(|d| **d >= 0) {
+        let near = [0, -183, 183].iter().map(|days| zone.at(local + days * 86_400)).find(|l| l.dst == (dst > 0));
+        if let Some(found) = near { return Some(local - found.offset); }
+    }
+    // A time the clocks skipped is read with the offset from before
+    Some(zone.moment(local).unwrap_or_else(|| local - zone.at(local - 86_400).offset))
 }
 
 fn shown(n: f64, format: &str) -> String {
@@ -1153,7 +1177,18 @@ impl Machine<'_> {
             "log" => Value::Number(number(0).ln()),
             "sqrt" => Value::Number(number(0).sqrt()),
             "int" => Value::Number(number(0).trunc()),
-            "systime" => Value::Number(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs() as f64)),
+            "systime" => Value::Number(now() as f64),
+            "strftime" => {
+                let format = if values.is_empty() { "%a %b %e %H:%M:%S %Z %Y".to_string() } else { text(0).to_string() };
+                let at = if values.len() > 1 { number(1) as i64 } else { now() };
+                // As gawk, whose third argument asks for UTC
+                let gmt = values.get(2).is_some_and(Value::truth).then(|| Zone::named("GMT"));
+                Value::text(date_text(&format, at, 0, gmt.as_ref().unwrap_or(&self.zone)))
+            }
+            "mktime" => {
+                let utc = values.get(1).is_some_and(Value::truth);
+                Value::Number(mktime(&text(0), if utc { None } else { Some(&self.zone) }).map_or(-1.0, |at| at as f64))
+            }
             "rand" => {
                 self.seed ^= self.seed << 13;
                 self.seed ^= self.seed >> 7;
@@ -1490,10 +1525,12 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
     if files.is_empty() { inputs.push((String::new(), String::from_utf8_lossy(stdin).into_owned())); }
     let mut machine = Machine {
         program: &program, special, globals, frames: Vec::new(), record: "".into(), fields: Vec::new(), split: false, stale: false, inputs, input: 0, offset: 0,
-        reading: HashMap::new(), written: HashMap::new(), regexes: HashMap::new(), seed: 0x2545_f491_4f6c_dd1d, status: 0,
+        reading: HashMap::new(), written: HashMap::new(), regexes: HashMap::new(), seed: 0x2545_f491_4f6c_dd1d, zone: Zone::of(env), status: 0,
         inside: vec![false; program.rules.len()], cwd, out: stdout, err: stderr,
     };
     let result = machine.all();
+    // Ended without reading all of its input
+    if files.is_empty() && machine.input == 0 && machine.inputs.first().is_some_and(|(_, text)| machine.offset < text.len()) { left_input(stdin); }
     let status = machine.status;
     let written = std::mem::take(&mut machine.written);
     let mut fail = |message: &str| {
