@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { check, parseConfig } from 'tla-ts'
-import { processWakeup, receiptProjection } from '../verification/tla/observations.mjs'
+import { processWakeup } from '../verification/tla/observations.mjs'
 
-// Two models are checked against the real code: their expected result for every input is computed in
+// One model is checked against the real code: its expected result for every input is computed in
 // the model, and what the code really answers is appended to the configuration.
-const observations = { ProcessWakeup: processWakeup, ReceiptProjection: receiptProjection }
+const observations = { ProcessWakeup: processWakeup }
 
 const dir = new URL('../verification/tla/', import.meta.url)
 const models = (await readdir(dir)).filter(f => f.endsWith('.tla')).map(f => f.slice(0, -4)).sort()

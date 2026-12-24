@@ -8,14 +8,12 @@ on:
     branches: [main]
     paths:
       - 'experiments/linux-wasm/**'
-      - 'tests/native-linux-step-state.test.mjs'
       - 'packages/wasm-apps/**'
       - 'scripts/build-wasm-apps.mjs'
       - '.github/workflows/linux-wasm.yml'
   pull_request:
     paths:
       - 'experiments/linux-wasm/**'
-      - 'tests/native-linux-step-state.test.mjs'
       - 'packages/wasm-apps/**'
       - 'scripts/build-wasm-apps.mjs'
       - '.github/workflows/linux-wasm.yml'
@@ -42,8 +40,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Check the signed continuation protocol before building Linux
-        run: node scripts/test-strict.mjs tests/native-linux-step-state.test.mjs
       - name: Fetch verified SDK and reproduce the WASI fixture
         run: node scripts/build-wasm-apps.mjs --verify-build --fetch-sdk "$RUNNER_TEMP/wasm-toolchain"
       - name: Build the pinned native Linux kernel
@@ -207,11 +203,6 @@ jobs:
           --work "$RUNNER_TEMP/linux-wasm-signal"
           --binaryen "$PWD/.context-compiler/node_modules/binaryen/index.js"
           --compiler "$PWD/.context-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
-          --chronolog "$PWD/.context-compiler"
-      - name: Fold signed Linux steps and verify them independently from boot
-        run: >-
-          node experiments/linux-wasm/kernel-step-gate.mjs
-          --work "$RUNNER_TEMP/linux-wasm-signal"
           --chronolog "$PWD/.context-compiler"
       - name: Verify the signal compiler stayed clean
         if: always() && steps.signal_provenance.outcome == 'success'

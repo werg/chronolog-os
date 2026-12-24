@@ -34,7 +34,7 @@ test('a sound proof is accepted: by the host, by the zk command in a process and
   assert.equal(proof.certificate.format, ZK_PROOF_FORMAT)
   const verdict = await verifyProcessProof(proof, { expect: { module: MODULE, stdout: STDOUT } })
   assert.equal(verdict.statement.module, MODULE)
-  assert.equal(verdict.output.stdout, STDOUT)
+  assert.equal(/** @type {{ stdout?: unknown }} */ (verdict.output).stdout, STDOUT)
   assert.deepEqual((await verifyProcessProofInProcess(proof)).statement, verdict.statement)
   assert.deepEqual(await runCli(['zk', 'verify', path('base64.reference.bundle.json')]), verdict.statement)
 })

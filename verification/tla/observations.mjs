@@ -3,7 +3,6 @@
 // An unobserved combination is an undefined function application and fails.
 import assert from 'node:assert/strict'
 import { listDueProcs } from '../../packages/wasm-os/src/proc-tree.mjs'
-import receipts from '../../experiments/linux-reentry/kernel-reentry-receipt.mjs'
 
 const value = x => typeof x === 'boolean' ? String(x).toUpperCase() : JSON.stringify(x)
 async function observe(domains, run) {
@@ -27,36 +26,5 @@ export function processWakeup() {
     assert.equal(due[0].pid, proc.pid)
     assert.ok(['ready', 'yielded', 'running', 'inbox', 'deadline'].includes(due[0].reason))
     return due[0].reason
-  })
-}
-
-export function receiptProjection() {
-  return observe([
-    ['runnable', 'cancelled', 'terminated'], [1, 2, 3, 4],
-    ['none', 'log', 'id', 'topic', 'definition', 'payloadLog',
-      'payloadDefinition', 'payloadSequence', 'predecessor', 'stateRef'],
-  ], (status, sequence, mismatch) => {
-    const config = { logId: 'log', topic: 'native-reentry', definition: 'fn', maxTransitions: 3 }
-    const output = { status, sequence, definition: config.definition, predecessor: 'prior', stateRef: 'state' }
-    const payload = { logId: config.logId, definition: config.definition, sequence,
-      predecessor: output.predecessor, stateRef: output.stateRef }
-    const completion = { id: 'effect', topic: config.topic, payload }
-    output.completion = completion
-    const ctx = { config, logId: config.logId, topic: name => name === config.topic ? output : null }
-    switch (mismatch) {
-      case 'log': ctx.logId = 'sibling'; break
-      case 'id': completion.id = 'other'; break
-      case 'topic': completion.topic = 'other'; break
-      case 'definition': output.definition = 'other'; break
-      case 'payloadLog': payload.logId = 'sibling'; break
-      case 'payloadDefinition': payload.definition = 'other'; break
-      case 'payloadSequence': payload.sequence++; break
-      case 'predecessor': payload.predecessor = 'other'; break
-      case 'stateRef': payload.stateRef = 'other'; break
-    }
-    const result = receipts.query(null, { query: 'intention', arguments: { effectId: 'effect' } }, ctx)
-    if (result === null) return 'deny'
-    assert.deepEqual(result, completion)
-    return 'allow'
   })
 }

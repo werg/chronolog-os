@@ -42,7 +42,7 @@ const plans = {
 async function buildAll() {
   const { app } = await openScratchLog(['vfs', 'os/dev'])
   try {
-    await createOs(app, { name: 'dev', image: (await osImageRoot(app.cas, { exceptions: 'wasm-eh-v1' })).ref, exceptions: 'wasm-eh-v1' })
+    await createOs(app, { name: 'dev', image: (await osImageRoot(app.cas)).ref })
     const sandbox = await openSandbox(app, { name: 'dev' })
     /** @type {Record<string, string>} */
     const refs = {}
