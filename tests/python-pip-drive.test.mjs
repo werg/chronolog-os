@@ -30,7 +30,7 @@ import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-o
 import { PREINSTALLED_DIR, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
-import { interpreterJobProgram, openJobOs, osDevConfig } from './job-helpers.mjs'
+import { interpreterJobProgram, openJobOs, sharedImageContent, osDevConfig } from './job-helpers.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
@@ -81,10 +81,9 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   const builds = Object.values(committed.jobBuilds.programs).map(program => program.root)
   await storeImageBuilds(cas, builds)
   const descriptor = await putJobProgram(cas, await interpreterJobProgram(wasm), { image: await putWasiImage(cas, packages), maxFuel: CELL_FUEL })
-  const imageNodes = await cas.reachable([parseCasRef(descriptor), ...builds])
   // Applying the linked files to the drive is metered separately from Python.
   const g = await openJobOs(t, () => ({ python: { descriptor, maxFuel: CELL_FUEL } }),
-    { factFuel: 16_000_000, shared: { store: shared, holdsWhole: async hash => imageNodes.has(hash) } })
+    { factFuel: 16_000_000, shared: await sharedImageContent(shared, { roots: builds, descriptors: [descriptor] }) })
   // The Desktop starts with a shared directory. Without a drive root a
   // process has only its private overlay and cannot link files into a drive.
   const seeded = await (await g.app.submit({ updates: [{

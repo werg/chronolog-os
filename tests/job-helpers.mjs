@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
@@ -45,6 +46,24 @@ export function pythonJobProgram() {
 export async function interpreterJobProgram(/** @type {Uint8Array} */ wasm) {
   const { source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs.python3
   return createHash('sha256').update(wasm).digest('hex') === source ? pythonJobProgram() : buildJobProgram(wasm, PYTHON_JOB_LIMITS)
+}
+
+/**
+ * What a host that holds an OS image in `store` holds for every page (`openJobOs` `shared`): all that
+ * `roots` (images, builds) and `descriptors` reach, with the image each descriptor names, which it
+ * does not link. A host answers only for content it holds whole, so one node missing is refused
+ * here (SHARED_IMAGE_INCOMPLETE) and not in some later write that names it.
+ * @param {MemoryBytesStore} store
+ * @param {{ roots?: readonly string[], descriptors?: readonly string[] }} content refs or hashes
+ */
+export async function sharedImageContent(store, { roots = [], descriptors = [] }) {
+  const cas = new ContentAddressedStore({ store })
+  const images = await Promise.all(descriptors.map(async ref => (await readWasiProcV3Descriptor(cas, ref)).image ?? []))
+  const held = await cas.reachable([...roots, ...descriptors, ...images.flat()].map(ref => ref.startsWith('cas:') ? parseCasRef(ref) : ref))
+  const missing = []
+  for (const hash of held) if (!await cas.get(hash, 'any', { cache: false })) missing.push(hash)
+  if (missing.length > 0) throw new Error(`SHARED_IMAGE_INCOMPLETE:${missing.length} of ${held.size} nodes are not in the store, such as ${missing[0]}`)
+  return { store, holdsWhole: async (/** @type {string} */ hash) => held.has(hash) }
 }
 
 /**

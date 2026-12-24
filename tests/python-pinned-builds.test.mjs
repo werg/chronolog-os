@@ -12,7 +12,7 @@ import { LogService, createLogIdentity } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, runOnOs, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
-import { openJobOs, plain, PYTHON_IMAGE_INDEX } from './job-helpers.mjs'
+import { openJobOs, plain, PYTHON_IMAGE_INDEX, sharedImageContent } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 const index = JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8'))
@@ -28,8 +28,7 @@ async function sharedImage() {
   assert.ok(job.length > 1 && job.every(root => pinned.includes(root)))
   await storeImageBuilds(cas, job)
   const builds = [...job, ...Object.values(index.builds.programs).map(({ root }) => root)]
-  const nodes = await cas.reachable([ref.slice('cas:sha256-'.length), ...builds])
-  return { ref, shared: { store, holdsWhole: async hash => nodes.has(hash) } }
+  return { ref, shared: await sharedImageContent(store, { roots: [ref, ...builds] }) }
 }
 
 /** A device that fetches what it reads of the image from its host. */
