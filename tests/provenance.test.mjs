@@ -44,9 +44,10 @@ test('a file written by a command resolves to that command, its author and time,
   const first = await runOnOs(ada, { name: 'dev', cmd: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', operationId: 'write-notes' })
   assert.equal(first.result?.exitCode, 0, first.code ?? first.result?.stderr)
   const row = await ada.query('os/dev', { query: 'result', operationId: 'write-notes' })
-  assert.equal(row.opId, 'write-notes', 'a write is named by the id it was submitted with')
+  assert.equal(row.operationId, 'write-notes', 'a run keeps the id it was submitted with')
+  assert.match(row.opId, /^[0-9a-f]{64}$/u, 'and has one that no other command shares')
   assert.deepEqual(row.wrote, ['/shared', '/shared/notes.txt'])
-  assert.deepEqual(await ada.query('os/dev', { query: 'result', opId: row.opId }), row, 'the fact id finds the same run')
+  assert.deepEqual(await ada.query('os/dev', { query: 'result', opId: row.opId }), row, 'that id finds the same run')
   // The run also names the signed fact that carried it, as history and a moment link name it
   const runs = (await ada.history({ topics: ['os/dev'] })).commands
     .filter(c => c.parts.some(p => p.topic === 'os/dev' && (p.command ?? /** @type {any} */ (p.input)?.command) === 'run' && p.outcome === 'accepted'))
