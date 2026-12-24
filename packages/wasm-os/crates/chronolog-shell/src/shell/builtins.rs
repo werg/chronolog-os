@@ -40,6 +40,15 @@ impl Shell {
         child
     }
 
+    /// A child whose input is another one, or only what is left of this one's.
+    pub(super) fn child_of_rest(&self) -> Self {
+        let mut child = self.child();
+        child.input_offset = 0;
+        child.input_id = super::fds::new_id();
+        child.own_input = None;
+        child
+    }
+
     pub fn run_script(
         &mut self,
         script: &str,

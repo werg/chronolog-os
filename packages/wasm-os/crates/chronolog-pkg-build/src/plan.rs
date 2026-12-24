@@ -116,11 +116,7 @@ fn plain_name(name: &str) -> &str {
 }
 
 pub fn tool_of(drv_path: &str) -> Option<Tool> {
-    let name = name_of(drv_path);
-    if [".gz", ".xz", ".bz2", ".zst", ".patch"].iter().any(|ending| name.ends_with(ending)) {
-        return None; // its source
-    }
-    let plain = plain_name(name);
+    let plain = plain_name(name_of(drv_path));
     TOOLS.iter().find(|(tool, _)| *tool == plain).map(|(_, tool)| *tool)
 }
 
@@ -197,7 +193,8 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have) -> Result<Vec<Task
         }
         let drv = plan.derivations.get(&path).ok_or_else(|| format!("the plan lacks {path}"))?;
         // What is asked for by its own name is built, also a tool
-        let tool = tool_of(&path).filter(|_| !plan.roots.contains(&path));
+        // and `ed-1.22.6.tar.lz`, whose hash the recipe names, is the source of one
+        let tool = tool_of(&path).filter(|_| !plan.roots.contains(&path) && !drv.is_fixed());
         let step = match (tool, have(drv)) {
             (_, Have::Outputs) => Some(Step::Kept),
             (Some(tool), _) => Some(Step::Tool(tool)),
@@ -273,7 +270,7 @@ mod tests {
     fn plan(drvs: &[(&str, &[&str], &str)]) -> Plan {
         let path = |name: &str| format!("/nix/store/{HASH}-{name}");
         let derivations: Map<String, Value> = drvs.iter().map(|(name, inputs, extra)| {
-            let fixed = name.ends_with(".gz");
+            let fixed = name.contains(".tar.");
             let inputs_text: Vec<String> = inputs.iter().map(|i| format!(r#"("{}.drv",["out"])"#, path(i))).collect();
             (format!("{}.drv", path(name)), json!(format!(
                 r#"Derive([("out","{}","{}","{}")],[{}],[],"x86_64-linux","/bin/sh",[],[("allowedRequisites","{}"),("needs","{extra}")])"#,
@@ -288,8 +285,8 @@ mod tests {
     fn links_tools_fetches_sources_and_leaves_out_what_only_a_check_names() {
         let at = |name: &str| format!("/nix/store/{HASH}-{name}");
         let p = plan(&[
-            ("x-1.0", &["bash-5.3", "x.tar.gz", "glibc-2.44"], &format!("{} {}", at("bash-5.3"), at("x.tar.gz"))),
-            ("bash-5.3", &["glibc-2.44"], &at("glibc-2.44")), ("x.tar.gz", &[], ""), ("glibc-2.44", &[], ""),
+            ("x-1.0", &["bash-5.3", "ed-1.22.tar.lz", "glibc-2.44"], &format!("{} {}", at("bash-5.3"), at("ed-1.22.tar.lz"))),
+            ("bash-5.3", &["glibc-2.44"], &at("glibc-2.44")), ("ed-1.22.tar.lz", &[], ""), ("glibc-2.44", &[], ""),
         ]);
         let named = |have: Have| -> Vec<(String, Step)> {
             let tasks = tasks(&p, &|drv| if drv.is_fixed() { have } else { Have::Nothing }).unwrap();
@@ -297,10 +294,10 @@ mod tests {
         };
         let bash = ("bash-5.3".to_owned(), Step::Tool(tool_of(&format!("{}.drv", at("bash-5.3"))).unwrap()));
         for (have, step) in [(Have::Nothing, Step::Ask), (Have::Archive, Step::Archive), (Have::NoArchive, Step::Run), (Have::Outputs, Step::Kept)] {
-            assert_eq!(named(have), [bash.clone(), ("x.tar.gz".into(), step), ("x-1.0".into(), Step::Run)]);
+            assert_eq!(named(have), [bash.clone(), ("ed-1.22.tar.lz".into(), step), ("x-1.0".into(), Step::Run)]);
         }
         let all = tasks(&p, &|_| Have::Nothing).unwrap();
-        assert_eq!(fetching(&p, &all).iter().map(|path| name_of(path)).collect::<Vec<_>>(), ["x.tar.gz"]);
+        assert_eq!(fetching(&p, &all).iter().map(|path| name_of(path)).collect::<Vec<_>>(), ["ed-1.22.tar.lz"]);
     }
 
     #[test]
@@ -312,11 +309,11 @@ mod tests {
     }
 
     #[test]
-    fn knows_a_tool_by_its_name_and_not_its_source() {
+    fn knows_a_tool_by_its_name() {
         for name in ["gnused-4.10", "gnused-static-4.10", "bootstrap-stage1-gcc-wrapper-16.2.0", "bootstrap-stage-xgcc-gcc-wrapper-16.2.0", "bootstrap-coreutils-musl-9.11"] {
             assert!(tool_of(&format!("/nix/store/{HASH}-{name}.drv")).is_some(), "{name}");
         }
-        for name in ["sed-4.10.tar.xz", "bootstrap-stage1-stdenv-linux", "coreutils-9.11.tar.gz", "gnu-config-2024-01-01"] {
+        for name in ["bootstrap-stage1-stdenv-linux", "gnu-config-2024-01-01"] {
             assert!(tool_of(&format!("/nix/store/{HASH}-{name}.drv")).is_none(), "{name}");
         }
     }

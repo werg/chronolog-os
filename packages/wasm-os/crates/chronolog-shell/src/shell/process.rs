@@ -58,7 +58,7 @@ impl Shell {
             return 125;
         };
         // As a process of its own
-        let mut child = self.child();
+        let mut child = self.child_of_rest();
         child.env = self.exported();
         child.dispatch(command, &args[at + 1..], stdin, stdout, stderr)
     }
@@ -148,7 +148,7 @@ impl Shell {
             [flag, script] if flag == "-c" || flag == "--command" => vec!["sh".into(), "-c".into(), script.clone()],
             _ => rest.to_vec(),
         };
-        let mut child = self.child();
+        let mut child = self.child_of_rest();
         child.env = self.exported();
         Rc::make_mut(&mut child.env).insert(LOCKS.into(), format!("{held}{} {path}\n", if shared { 's' } else { 'x' }));
         child.dispatch(&command[0], &command[1..], stdin, stdout, stderr)

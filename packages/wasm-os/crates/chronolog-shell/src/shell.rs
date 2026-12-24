@@ -103,6 +103,8 @@ pub struct Shell {
     /// The input's number, and what `exec < file` put in its place.
     input_id: u32,
     own_input: Option<Rc<Vec<u8>>>,
+    /// The file that is the input of the one command that runs, for a program to seek in.
+    input_file: Option<fds::InputFile>,
     background: Vec<jobs::Job>,
     /// The seconds the shell has slept, which nothing waited for.
     clock: f64,
@@ -198,6 +200,7 @@ impl Shell {
             held: Rc::default(),
             input_id: fds::new_id(),
             own_input: None,
+            input_file: None,
             background: Vec::new(),
             clock: 0.0,
             deadline: None,
@@ -252,6 +255,7 @@ impl Shell {
             held: Rc::clone(&self.held),
             input_id: fds::new_id(),
             own_input: None,
+            input_file: None,
             background: Vec::new(),
             clock: 0.0,
             deadline: self.deadline,
@@ -437,12 +441,7 @@ impl Shell {
         let (mut endless, mut left) = (Vec::with_capacity(stages.len()), Vec::with_capacity(stages.len()));
         let outer = take_endless();
         for (idx, stage) in stages.iter().enumerate() {
-            let mut child = self.child();
-            if idx != 0 {
-                child.input_offset = 0;
-                child.input_id = fds::new_id();
-                child.own_input = None;
-            }
+            let mut child = if idx == 0 { self.child() } else { self.child_of_rest() };
             let last = idx + 1 == stages.len();
             child.ignore_errexit |= !last;
             child.piped |= !last;
@@ -843,6 +842,8 @@ impl Shell {
         // Prepare input/output buffers according to redirections
         let redirected = io.input.is_some();
         let copied = io.input.as_ref().and_then(fds::Input::copied);
+        // What a group or a function runs may put another file in its place
+        let path = io.input.as_ref().filter(|_| !grouped && !self.functions.contains_key(&argv[0])).and_then(|input| self.file_of(input));
         let effective_in = match io.input.map_or(Ok(Cow::Borrowed(stdin)), |input| self.input(input)) {
             Ok(bytes) => bytes,
             Err(why) => {
@@ -850,6 +851,8 @@ impl Shell {
                 return 1;
             }
         };
+
+        let input_file = std::mem::replace(&mut self.input_file, path.map(|path| fds::InputFile::new(path, &effective_in)));
 
         let mut local_out = Vec::new();
         let mut local_err = Vec::new();
@@ -918,6 +921,7 @@ impl Shell {
             self.to = to;
         }
 
+        self.input_file = input_file;
         self.give_back(saved_env);
 
         if direct {
@@ -972,7 +976,7 @@ impl Shell {
         // A directory of the script's own on PATH comes before the system's commands
         if !is_function && !cmd.contains('/') && !lookup::is_builtin(cmd) {
             if let Some((file, true)) = self.on_path(cmd).filter(|(file, _)| self.stands_for.as_deref() != Some(cmd) && own_command(file).as_deref() != Some(cmd)) {
-                return self.run_file(&file, &file, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr);
+                return self.run_file(cmd, &file, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr);
             }
         }
         if !is_function && crate::support::program_first(cmd, args) {
@@ -1247,6 +1251,21 @@ impl Shell {
             return git::run_with(args, &cwd, &env, &Input::Given(stdin), stdout, stderr, Some(&mut exec));
         }
 
+        if cmd == "tar" {
+            let cwd = self.cwd.clone();
+            let mut through = |name: &str, options: &[&str], bytes: &[u8]| {
+                let (mut out, mut err) = (Vec::new(), Vec::new());
+                let options: Vec<String> = options.iter().map(|option| option.to_string()).collect();
+                match self.child_of_rest().dispatch(name, &options, bytes, &mut out, &mut err) {
+                    0 => Ok(out),
+                    // As when tar cannot start it, for a tar that has it built in
+                    127 => Err(unsupported(format!("{name}: Cannot exec: No such file or directory"))),
+                    code => Err(format!("{}{name} ended with status {code}", String::from_utf8_lossy(&err))),
+                }
+            };
+            return crate::archive::tar(args, &cwd, &Input::Given(stdin), stdout, stderr, &mut through);
+        }
+
         // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
         // `/mnt/shared/bin/tool`): run that file, as POSIX shells do for a command with a slash.
         // `/pkg/<name>` stays the package's command.
@@ -1317,7 +1336,7 @@ impl Shell {
             }
         }
         if let Some((file, _)) = self.on_path(cmd) {
-            return self.run_file(&file, &file, args, stdin, stdout, stderr);
+            return self.run_file(cmd, &file, args, stdin, stdout, stderr);
         }
         let _ = writeln!(stderr, "sh: {cmd}: command not found");
         if let Some(say) = fs::read_to_string(crate::pkg::LIST).ok().and_then(|list| crate::pkg::absent(cmd, &list)) {
@@ -1335,10 +1354,12 @@ impl Shell {
     }
 
     /// Run the file at `path`, which `cmd` names: a Wasm program, or an executable script through
-    /// its `#!` line, or by this shell without one.
+    /// its `#!` line, or by this shell without one. A program is told the name it was called by, a
+    /// script the file that PATH led to.
     fn run_file(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let file = if cmd.contains('/') { cmd } else { path };
         let mut refuse = |code: i32, why: &str| {
-            let _ = writeln!(stderr, "sh: {cmd}: {why}");
+            let _ = writeln!(stderr, "sh: {file}: {why}");
             code
         };
         let mut head = Vec::new();
@@ -1369,7 +1390,7 @@ impl Shell {
         } else if !option.is_empty() {
             argv.push(option.into());
         }
-        argv.push(cmd.to_string());
+        argv.push(file.to_string());
         argv.extend_from_slice(args);
         if self.is_own_shell(&name) {
             return self.subshell(Vec::new(), name).invoke(&argv, stdin, stdout, stderr);
@@ -1400,7 +1421,8 @@ impl Shell {
         crate::access::program_started();
         let mut env = self.spawn_env();
         env.insert(STARTED_AS.into(), cmd.into());
-        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, stdin) {
+        let input = self.input_file.as_ref().and_then(|file| file.open(stdin)).map_or(sdk::Stdin::Bytes(stdin), sdk::Stdin::File);
+        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, input) {
             Ok(res) => return finished(cmd, res, stdout, stderr),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOEXEC) || code == format!("errno:{}", sdk::ERRNO_ACCES) =>

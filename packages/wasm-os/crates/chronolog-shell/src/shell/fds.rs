@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -66,6 +66,29 @@ impl Input<'_> {
             Self::Copy(file) => Some(Rc::clone(file)),
             _ => None,
         }
+    }
+}
+
+/// The file whose bytes are a command's input.
+#[derive(Clone)]
+pub(super) struct InputFile {
+    path: String,
+    len: usize,
+    /// Where its bytes end, which tells them from another input.
+    end: usize,
+}
+
+impl InputFile {
+    pub(super) fn new(path: String, bytes: &[u8]) -> Self {
+        Self { path, len: bytes.len(), end: bytes.as_ptr_range().end as usize }
+    }
+
+    /// The file at the place `rest`, what is left to read of the input, begins.
+    pub(super) fn open(&self, rest: &[u8]) -> Option<fs::File> {
+        if rest.as_ptr_range().end as usize != self.end { return None; }
+        let mut file = fs::File::open(&self.path).ok()?;
+        file.seek(SeekFrom::Start(self.len.checked_sub(rest.len())? as u64)).ok()?;
+        Some(file)
     }
 }
 
@@ -180,6 +203,19 @@ impl Shell {
         if held.is_empty() { return; }
         if let Some(bytes) = held.remove(&self.streams[0]) { stdout.extend(bytes); }
         if let Some(bytes) = held.remove(&self.streams[1]) { stderr.extend(bytes); }
+    }
+
+    /// The file an input is, where it is one and not text this shell makes up.
+    pub(super) fn file_of(&self, input: &Input) -> Option<String> {
+        let path = match input {
+            Input::File(name) => coreutils::resolve_path(&self.cwd, name),
+            Input::Copy(file) => match &file.source {
+                Source::File(path) => path.clone(),
+                _ => return None,
+            },
+            Input::Text(_) => return None,
+        };
+        (!["/dev/", "/proc/", "/etc/"].iter().any(|dir| path.starts_with(dir))).then_some(path)
     }
 
     /// The bytes of a command's input; `begin` says where a copy goes on.

@@ -23,7 +23,12 @@ enum Codec {
     Plain,
     Gzip,
     Zstd,
+    /// Of this program, which `tar` starts.
+    Program(&'static str),
 }
+
+/// Runs a program with options over bytes, and answers what it writes.
+pub type Through<'a> = &'a mut dyn FnMut(&str, &[&str], &[u8]) -> Result<Vec<u8>, String>;
 
 fn read_bounded(r: impl Read) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
@@ -54,6 +59,7 @@ fn encode(data: &[u8], codec: Codec) -> io::Result<Cow<'_, [u8]>> {
             Cow::Owned(gz.finish()?)
         }
         Codec::Zstd => Cow::Owned(compress_to_vec(data, CompressionLevel::Fastest)),
+        Codec::Program(_) => unreachable!("tar starts it"),
     })
 }
 
@@ -76,6 +82,7 @@ fn decode(data: &[u8], codec: Codec) -> io::Result<Cow<'_, [u8]>> {
             }
             Cow::Owned(bytes)
         }
+        Codec::Program(_) => unreachable!("tar starts it"),
     })
 }
 
@@ -165,6 +172,10 @@ struct Tar<'a> {
     operands: Vec<&'a str>,
     to_stdout: bool,
     verbose: bool,
+    /// `--format=ustar`, for a new archive.
+    ustar: bool,
+    /// `-h`: a new archive has the files that links lead to. Without it a link is refused.
+    follow: bool,
 }
 
 fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
@@ -177,6 +188,8 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
         operands: vec![],
         to_stdout: false,
         verbose: false,
+        ustar: false,
+        follow: false,
     };
     let mut args = args.iter().map(String::as_str).peekable();
     let mut first = true;
@@ -190,14 +203,22 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
             t.codec = Codec::Zstd;
         } else if s == "--gzip" {
             t.codec = Codec::Gzip;
+        } else if let Some(program) = ["xz", "bzip2", "lzip"].into_iter().find(|name| s.strip_prefix("--") == Some(name)) {
+            t.codec = Codec::Program(program);
         } else if let Some(n) = s.strip_prefix("--strip-components=") {
             t.strip = n.parse().map_err(|_| "expected component count")?;
+        } else if let Some(format) = s.strip_prefix("--format=") {
+            t.ustar = match format {
+                "ustar" => true,
+                "gnu" => false,
+                _ => return Err(unsupported(format!("unsupported format {format}"))),
+            };
         } else if s.starts_with("--warning=") {
             // Which warnings to show, and this shows none
         } else if s.starts_with("--mode=") {
             // GNU tar gives files their archive's modes all the same
             mode_asked = true;
-        } else if first || (s.starts_with('-') && !s.starts_with("--") && s != "-") {
+        } else if !s.starts_with("--") && (first || (s.starts_with('-') && s != "-")) {
             for flag in s.strip_prefix('-').unwrap_or(s).chars() {
                 match flag {
                     'c' | 'x' | 't' if t.action == ' ' => t.action = flag,
@@ -207,7 +228,10 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
                     }
                     'O' => t.to_stdout = true,
                     'z' => t.codec = Codec::Gzip,
+                    'J' => t.codec = Codec::Program("xz"),
+                    'j' => t.codec = Codec::Program("bzip2"),
                     'v' => t.verbose = true,
+                    'h' => t.follow = true,
                     _ => return Err(unsupported(format!("unsupported or repeated option -{flag}"))),
                 }
             }
@@ -233,7 +257,7 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
     Ok(t)
 }
 
-fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<(), String> {
+fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
     let mut writer = tar::Builder::new(Vec::new());
     // Where each file's header is
     let mut headers: Vec<(usize, String)> = Vec::new();
@@ -247,12 +271,13 @@ fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<()
         }
         let name = name.trim_end_matches('/');
         let name = if name == "." { "." } else { relative(name, 0)? };
-        let path = target(&t.dir, name)?;
+        let path = if t.follow { t.dir.join(name) } else { target(&t.dir, name)? };
         if Some(&path) == archive.as_ref() {
             continue;
         }
         let meta = fs::metadata(&path).map_err(|e| format!("{name}: {e}"))?;
-        let mut header = tar::Header::new_gnu();
+        let mut header = if t.ustar { tar::Header::new_ustar() } else { tar::Header::new_gnu() };
+        if t.ustar && header.set_path(name).is_err() { return Err(format!("{name}: file name is too long for this format")); }
         header.set_mtime(0);
         header.set_uid(0);
         header.set_gid(0);
@@ -319,7 +344,10 @@ fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<()
     if data.len() > LIMIT {
         return Err(unsupported("archive exceeds 8 MiB").into());
     }
-    let result = encode(&data, t.codec).map_err(|e| e.to_string())?;
+    let result = match t.codec {
+        Codec::Program(name) => through(name, &[], &data)?.into(),
+        codec => encode(&data, codec).map_err(|e| e.to_string())?,
+    };
     if let Some(path) = archive {
         fs::write(path, result).map_err(|e| e.to_string())?;
     } else {
@@ -328,13 +356,19 @@ fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<()
     Ok(())
 }
 
-fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result<(), String> {
+fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
     let codec = match t.codec {
         Codec::Plain if input.starts_with(&[31, 139]) => Codec::Gzip,
         Codec::Plain if input.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) => Codec::Zstd,
+        Codec::Plain if input.starts_with(b"\xfd7zXZ\0") => Codec::Program("xz"),
+        Codec::Plain if input.starts_with(b"BZh") => Codec::Program("bzip2"),
+        Codec::Plain if input.starts_with(b"LZIP") => Codec::Program("lzip"),
         c => c,
     };
-    let data = decode(input, codec).map_err(|e| e.to_string())?;
+    let data = match codec {
+        Codec::Program(name) => through(name, &["-d"], input)?.into(),
+        codec => decode(input, codec).map_err(|e| e.to_string())?,
+    };
     if data.len() < 512 {
         return Err("truncated archive".into());
     }
@@ -439,6 +473,27 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
     Ok(())
 }
 
+/// `tar`, which gets at the archives of other programs by `through`.
+pub fn tar(args: &[String], cwd: &str, stdin: &Input, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> i32 {
+    if args.first().is_some_and(|arg| arg == "--version") {
+        let _ = writeln!(out, "tar (chronolog-shell)");
+        return 0;
+    }
+    let result = parse(args, cwd).and_then(|t| {
+        if t.action == 'c' {
+            return create(&t, cwd, out, err, through);
+        }
+        let data = input(cwd, t.file, stdin).map_err(|e| e.to_string())?;
+        unpack(&t, &data, out, err, through)
+    });
+    if let Err(e) = result {
+        let _ = writeln!(err, "tar: {e}");
+        return 1;
+    }
+    0
+}
+
+/// `gzip`, `zstd` and their other names.
 pub fn run(
     cmd: &str,
     args: &[String],
@@ -447,21 +502,10 @@ pub fn run(
     out: &mut Vec<u8>,
     err: &mut Vec<u8>,
 ) -> i32 {
-    let result = if cmd == "tar" {
-        parse(args, cwd).and_then(|t| {
-            if t.action == 'c' {
-                return create(&t, cwd, out, err);
-            }
-            let data = input(cwd, t.file, stdin).map_err(|e| e.to_string())?;
-            unpack(&t, &data, out, err)
-        })
-    } else {
-        filter(cmd, args, cwd, stdin, out).map_err(|e| e.to_string())
-    };
-    if let Err(e) = result {
+    if let Err(e) = filter(cmd, args, cwd, stdin, out).map_err(|e| e.to_string()) {
         let _ = writeln!(err, "{cmd}: {e}");
         // What gzip only warns of
-        return if cmd != "tar" && (e.ends_with("already exists") || e.ends_with("ignored")) { 2 } else { 1 };
+        return if e.ends_with("already exists") || e.ends_with("ignored") { 2 } else { 1 };
     }
     0
 }
@@ -494,7 +538,7 @@ mod tests {
         assert!(t.contains("specify"));
         let args = ["-xf".into(), "-".into()];
         let opts = parse(&args, ".").unwrap();
-        assert!(unpack(&opts, &data, &mut Vec::new(), &mut Vec::new())
+        assert!(unpack(&opts, &data, &mut Vec::new(), &mut Vec::new(), &mut |_, _, _| unreachable!())
             .unwrap_err()
             .contains("unsupported entry"));
     }

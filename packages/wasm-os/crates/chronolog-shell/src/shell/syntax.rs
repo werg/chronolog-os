@@ -3,32 +3,117 @@ use super::{Shell, Token};
 use std::fs;
 use std::io::{self, Write};
 
-/// The parenthesis that closes the one at `start`.
+/// Where in a `case` the text is.
+enum Case {
+    Subject,
+    Pattern,
+    Commands,
+}
+
+/// The parenthesis that closes the one at `start`: not one in quotes, a comment or a here-document,
+/// nor the one after a pattern of `case`.
 pub(super) fn close_paren(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut quotes = vec![0u8];
+    close(bytes, start, bytes.get(start + 1) == Some(&b'('))
+}
+
+/// `close_paren`; what `((...))` calculates has quotes and parentheses only.
+fn close(bytes: &[u8], start: usize, arithmetic: bool) -> Option<usize> {
+    let mut cases: Vec<Case> = Vec::new();
+    let mut documents: Vec<(Vec<u8>, bool)> = Vec::new();
+    // Whether a command may begin here, and whether this goes on with a word
+    let (mut command, mut inside) = (true, false);
     let mut i = start + 1;
     while i < bytes.len() {
-        let quote = *quotes.last()?;
         match bytes[i] {
-            b'\\' if quote != b'\'' => i += 1,
-            c if c == quote => *quotes.last_mut()? = 0,
-            c @ (b'\'' | b'"') if quote == 0 => *quotes.last_mut()? = c,
-            // A comment may hold a lone quote or parenthesis
-            b'#' if quote == 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b';') => {
+            b'\\' | b'\'' | b'"' | b'`' | b'$' => {
+                i = skip_quoted(bytes, i, false)?;
+                (command, inside) = (false, true);
+                continue;
+            }
+            b'(' if inside || !matches!(cases.last(), Some(Case::Pattern)) => {
+                i = close(bytes, i, arithmetic || bytes.get(i + 1) == Some(&b'('))?;
+                command = true;
+            }
+            // The one that may stand before a pattern
+            b'(' => {}
+            b')' => match cases.last_mut() {
+                Some(case @ Case::Pattern) => {
+                    *case = Case::Commands;
+                    (command, inside) = (true, false);
+                }
+                _ => return Some(i),
+            },
+            _ if arithmetic => {}
+            b' ' | b'\t' | b'\r' => inside = false,
+            b'\n' => {
+                (command, inside) = (true, false);
+                for (end, tabs) in documents.drain(..) { i = document_end(bytes, i, &end, tabs); }
+            }
+            b'#' if !inside => {
                 while i + 1 < bytes.len() && bytes[i + 1] != b'\n' { i += 1; }
             }
-            b'(' if quote == 0 || (quote == b'"' && bytes[i - 1] == b'$') => quotes.push(0),
-            b')' if quote == 0 => {
-                quotes.pop();
-                if quotes.is_empty() {
-                    return Some(i);
+            b';' | b'|' | b'&' => {
+                if bytes[i..].starts_with(b";;") || bytes[i..].starts_with(b";&") {
+                    i += if bytes[i..].starts_with(b";;&") { 2 } else { 1 };
+                    if let Some(case) = cases.last_mut() { *case = Case::Pattern; }
                 }
+                (command, inside) = (true, false);
             }
-            _ => {}
+            b'<' if bytes[i..].starts_with(b"<<") => {
+                i += 2;
+                inside = false;
+                if bytes.get(i) == Some(&b'<') {
+                    i += 1;
+                    continue;
+                }
+                let tabs = bytes.get(i) == Some(&b'-');
+                i += usize::from(tabs);
+                while matches!(bytes.get(i), Some(b' ' | b'\t')) { i += 1; }
+                let word = i;
+                while bytes.get(i).is_some_and(|b| !b.is_ascii_whitespace() && !b";|&<>()".contains(b)) { i += 1; }
+                documents.push((bytes[word..i].iter().copied().filter(|b| !matches!(b, b'\'' | b'"' | b'\\')).collect(), tabs));
+                continue;
+            }
+            b'<' | b'>' => inside = false,
+            _ => {
+                let word = i;
+                while bytes.get(i).is_some_and(|b| !b.is_ascii_whitespace() && !b";|&<>()\\'\"`$".contains(b)) { i += 1; }
+                let whole = !inside && !matches!(bytes.get(i), Some(b'\\' | b'\'' | b'"' | b'`' | b'$'));
+                inside = true;
+                match &bytes[word..i] {
+                    b"in" if whole && matches!(cases.last(), Some(Case::Subject)) => *cases.last_mut()? = Case::Pattern,
+                    b"esac" if whole && command && matches!(cases.last(), Some(Case::Pattern | Case::Commands)) => {
+                        cases.pop();
+                        command = false;
+                    }
+                    b"case" if whole && command && !matches!(cases.last(), Some(Case::Pattern)) => {
+                        cases.push(Case::Subject);
+                        command = false;
+                    }
+                    b"if" | b"then" | b"elif" | b"else" | b"while" | b"until" | b"do" | b"{" | b"!" if whole => {}
+                    _ => command = false,
+                }
+                if matches!(cases.last(), Some(Case::Pattern)) { command = true; }
+                continue;
+            }
         }
         i += 1;
     }
     None
+}
+
+/// The end of the here-document that begins after the newline at `start`: the newline before what
+/// follows it, or `start` when nothing ends it.
+fn document_end(bytes: &[u8], start: usize, end: &[u8], tabs: bool) -> usize {
+    let mut from = start + 1;
+    while from < bytes.len() {
+        let to = bytes[from..].iter().position(|b| *b == b'\n').map_or(bytes.len(), |len| from + len);
+        let mut line = &bytes[from..to];
+        while tabs && line.first() == Some(&b'\t') { line = &line[1..]; }
+        if line == end { return to.min(bytes.len() - 1); }
+        from = to + 1;
+    }
+    start
 }
 
 /// The brace that closes the one at `start` in `${...}`. Inside double quotes `'` is a character.

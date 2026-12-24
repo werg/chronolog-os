@@ -1048,3 +1048,105 @@ fn a_descriptor_that_is_not_open_is_refused() {
         ("cd @; echo x >&9; echo $?; cat <&9; echo $?; echo kept > in; exec 3<in; echo no >&3; echo $?; echo x 2>/nosuch/f; echo $?; echo x > d/f; echo $?; cat in; read x <&3; echo $x", 0, "1\n1\n1\n1\n1\nkept\nkept\n"),
     ]);
 }
+
+#[test]
+fn ls_i_tells_files_apart_and_l_follows_links() {
+    as_bash("ls_i_tells_files_apart_and_l_follows_links", &[
+        (r#"cd @; mkdir d; echo x > d/f; ln -s d l; n() { ls -di$2 "$1" | cut -d " " -f 1; }; [ "$(n .)" = "$(n "$PWD")" ] && echo same; [ "$(n d)" != "$(n .)" ] && echo other; [ "$(n l)" != "$(n d)" ] && echo link; [ "$(n l L)" = "$(n d)" ] && echo followed; ls -dF l d; ls -lL | cut -c 1; ls -i d | sed "s/[0-9][0-9]*/N/""#, 0, "same\nother\nlink\nfollowed\nd/\nl@\nt\nd\nd\nN f\n"),
+    ]);
+}
+
+/// A pattern of `case` has one of its own.
+#[test]
+fn parentheses_end_after_case_comments_and_documents() {
+    as_bash("parentheses_end_after_case_comments_and_documents", &[
+        (r#"x=$(case b in a) echo 1;; b|c) echo 2;; esac); echo "$x"; (for v in a b; do case $v in #(
+ a) echo first ;; #(
+ *) echo "$(case $v in (b) echo "in )";; esac)" ;;
+esac; done); f() (case $1 in x) (echo sub);; *) echo other;; esac); f x; f y; y=`case a in a) echo q;; esac`; echo $y"#, 0, "2\nfirst\nin )\nsub\nother\nq\n"),
+        (r#"x=$(cat <<E
+a ) lone ' quote
+E
+cat <<-'F'
+	tabs )
+	F
+echo end); echo "$x""#, 0, "a ) lone ' quote\ntabs )\nend\n"),
+        (r#"(echo a # it's )
+ echo in; if :; then case x in x) echo esac;; esac; fi; echo case in) | tr a-z A-Z
+echo $((1<<2)) $(( (3+1) * 2 )) $(echo $((2))) $(echo a; (echo b)); a=(1 "$(case 1 in 1) echo z;; esac)" 3); echo "${#a[@]} ${a[1]}""#, 0, "A\nIN\nESAC\nCASE IN\n4 8 2 a b\n3 z\n"),
+    ]);
+}
+
+/// What it can not write is refused.
+#[test]
+fn tar_writes_ustar_and_follows_links() {
+    as_bash("tar_writes_ustar_and_follows_links", &[
+        ("cd @; mkdir t; echo x > t/f; ln -s t/f l; tar --version > v; echo $?; tar --format=ustar -chf - t l > a.tar; rm -r t l; tar xf a.tar; cat t/f l; [ -L l ] || echo file; dd if=a.tar bs=1 skip=257 count=8 2> /dev/null | od -An -c; tar --format=nosuch -cf b.tar t 2> /dev/null; [ $? = 0 ] || echo refused; ls t", 0, "0\nx\nx\nfile\n   u   s   t   a   r  \\0   0   0\nrefused\nf\n"),
+    ]);
+}
+
+/// A pattern repeated before there is one, and a file name left out, are refused.
+#[test]
+fn sed_reads_and_writes_files_and_repeats_a_pattern() {
+    as_bash("sed_reads_and_writes_files_and_repeats_a_pattern", &[
+        (r"cd @; printf 'in
+file
+' > f; printf open > o; printf '1
+2
+3
+' | sed -e '/2/r f' -e 's/3/three/'; printf '1
+2
+' | sed '1r o'; printf '1
+2' | sed '2r o'; echo .; printf '1
+2' | sed 'r nothere'; echo .; echo x | sed -n 'r f'; printf 'a
+b
+' | sed -e '1{r f' -e 'N' -e '}'", 0, "1\n2\nin\nfile\nthree\n1\nopen2\n1\n2\nopen.\n1\n2\n.\nin\nfile\nin\nfile\na\nb\n"),
+        (r"cd @; printf '1
+2
+3
+' | sed -n -e '/[13]/w odd' -e '2w /dev/stdout' -e '/9/w none'; cat odd; wc -c < none", 0, "2\n1\n3\n0\n"),
+        (r#"printf 'VPATH = $(srcdir)
+ab ab
+' | sed '/^V/{h
+s///
+s/^/:/
+x
+s/\(=[ ]*\).*/\1/
+G
+s/\n//
+}
+/a\(b\)/s//<\1>/g'; printf 'aXbX
+' | sed 's/X/1/;s//2/'"#, 0, "VPATH = :PATH = $(srcdir)\n<b> <b>\na1b2\n"),
+        ("echo a | sed 's//b/' 2> /dev/null; echo $?; echo a | sed r 2> /dev/null; echo $?; echo a | sed 'w' 2> /dev/null; echo $?", 0, "1\n1\n1\n"),
+    ]);
+}
+
+/// One that is not there, or fails, is said.
+#[test]
+fn tar_starts_the_program_an_archive_needs() {
+    as_bash("tar_starts_the_program_an_archive_needs", &[
+        (r"cd @; mkdir bin t; printf '#!/bin/sh
+case $1 in -d) exec tail -c +5;; esac; printf LZIP; exec cat
+' > bin/lzip; chmod +x bin/lzip; PATH=$PWD/bin:$PATH; echo x > t/f; tar --lzip -cf a.tar.lz t; head -c 4 a.tar.lz; echo; rm -r t; tar xf a.tar.lz; cat t/f; rm -r t; tar --lzip -xf a.tar.lz; cat t/f; echo 'exit 3' > bin/lzip; tar xf a.tar.lz 2> /dev/null; [ $? = 0 ] || echo failed; rm bin/lzip; tar tf a.tar.lz 2> /dev/null; [ $? = 0 ] || echo missing", 0, "LZIP\nx\nx\nfailed\nmissing\n"),
+    ]);
+}
+
+#[test]
+fn a_command_started_by_another_reads_on() {
+    as_bash("a_command_started_by_another_reads_on", &[
+        (r"printf 'a
+bcd
+efg
+h
+' | { read x; timeout 5 cat; }; printf 'a
+bcd
+efg
+' | { read x; nice cat; }; printf 'a
+bcd
+efg
+' | { read x; env cat; }; cd @; printf 'a
+bcd
+efg
+' | { read x; flock l cat; }", 0, "bcd\nefg\nh\nbcd\nefg\nbcd\nefg\nbcd\nefg\n"),
+    ]);
+}
