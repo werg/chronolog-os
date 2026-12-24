@@ -2,6 +2,7 @@
 //! end at once. Only `sleep` takes time, on a clock of the shell's own that nothing waits for, so a
 //! `sleep ... &` is still running until the shell has slept or waited past it. The one process a
 //! signal reaches beyond such a job is the shell itself.
+use crate::coreutils::access_names;
 use crate::support::unsupported;
 use std::time::{Duration, Instant};
 use super::{Shell, Token};
@@ -337,16 +338,20 @@ impl Shell {
         i32::from(found.is_empty())
     }
 
-    /// `ps [-e|-A|ax] [-p pid,...] [-o pid,ppid,stat,comm,args]`: the shell, its jobs that still
-    /// sleep and `ps` itself. No other process runs beside them, and none has a user, a terminal or
-    /// figures of its own.
+    /// `ps [-e|-A|-f|-ef|ax|aux] [-p pid,...] [-o pid,ppid,stat,comm,args]`: the shell, its jobs
+    /// that still sleep and `ps` itself. No other process runs beside them. The usual columns that
+    /// the shell has no figure for hold `-`.
     pub(super) fn ps(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut columns, mut pids): (Vec<(String, String)>, Option<Vec<usize>>) = (Vec::new(), None);
+        let (mut full, mut bsd, mut users) = (false, false, false);
         let mut i = 0;
         while let Some(arg) = args.get(i) {
             i += 1;
             match arg.as_str() {
-                "-e" | "-A" | "-a" | "-x" | "ax" | "-ax" => {}
+                "-e" | "-A" | "-a" | "-x" | "-ax" => {}
+                "-f" | "-ef" => full = true,
+                "ax" => bsd = true,
+                "aux" | "-aux" => users = true,
                 "-o" | "-p" => {
                     let Some(value) = args.get(i) else {
                         let _ = writeln!(stderr, "ps: option requires an argument -- '{}'", &arg[1..]);
@@ -379,12 +384,28 @@ impl Shell {
                     }
                 }
                 _ => {
-                    let _ = writeln!(stderr, "ps: {}", unsupported(format!("unsupported option {arg}: a process here has no user, terminal or CPU time")));
+                    let _ = writeln!(stderr, "ps: {}", unsupported(format!("unsupported option {arg}")));
                     return 1;
                 }
             }
         }
-        if columns.is_empty() { columns = vec![("pid".into(), "PID".into()), ("comm".into(), "CMD".into())]; }
+        if columns.is_empty() {
+            // A heading without a name here is a column of `-`
+            let usual = if users {
+                "USER:user PID:pid %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND:args"
+            } else if full {
+                "UID:user PID:pid PPID:ppid C STIME TTY TIME CMD:args"
+            } else if bsd {
+                "PID:pid TTY STAT TIME COMMAND:args"
+            } else {
+                "PID:pid TTY TIME CMD:comm"
+            };
+            columns = usual.split(' ').map(|column| {
+                let (heading, name) = column.split_once(':').unwrap_or((column, ""));
+                (name.into(), heading.into())
+            }).collect();
+        }
+        let user = access_names(&self.identity).0;
         // `$$` is 1; `ps` comes after every job
         let mut processes = vec![(1, 0, "S", "sh".to_string())];
         processes.extend(self.background.iter().enumerate()
@@ -393,6 +414,8 @@ impl Shell {
         processes.push((self.background.len() + 2, 1, "R", std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")));
         if let Some(pids) = &pids { processes.retain(|p| pids.contains(&p.0)); }
         let rows: Vec<Vec<String>> = processes.iter().map(|(pid, parent, state, line)| columns.iter().map(|(name, _)| match name.as_str() {
+            "" => "-".to_string(),
+            "user" => user.to_string(),
             "pid" => pid.to_string(),
             "ppid" => parent.to_string(),
             "stat" => (*state).to_string(),

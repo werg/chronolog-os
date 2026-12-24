@@ -195,7 +195,10 @@ fn sizes_tables_and_processes() {
         ("printf 'a,b;c\\n' | column --table -s ',;' -o '|'", 0, "a|b|c\n"),
         ("echo a | column", 1, ""),
         ("sleep 5 & ps -o pid,comm; ps -p 2 -o args=", 0, "    PID COMMAND\n      1 sh\n      2 sleep\n      3 ps\nsleep 5\n"),
-        ("ps -p 9 -o pid=; echo $?; ps aux", 1, "1\n"),
+        ("ps -p 9 -o pid=; echo $?; ps u", 1, "1\n"),
+        ("sleep 5 & ps aux | grep sle | awk '{print $2}'; ps -ef | grep sle | awk '{print $2}'", 0, "2\n2\n"),
+        ("ps aux | head -n 1 | tr -s ' '; ps -ef | head -n 1 | tr -s ' '; ps ax | head -n 1 | tr -s ' '; ps -A | head -n 1 | tr -s ' '", 0,
+            "USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND\nUID PID PPID C STIME TTY TIME CMD\n PID TTY STAT TIME COMMAND\n PID TTY TIME CMD\n"),
         ("df -h; echo $?; command -v df", 1, "1\n"),
     ]);
 }
