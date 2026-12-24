@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "type": "module",
   "license": "MIT",
   "description": "Chronolog-native Wasm OS reducers, host and browser helpers, and a deterministic Rust shell for wasi-proc-v3",
@@ -218,7 +218,7 @@
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
-    "@chronolog/peer-session": "0.3.10",
+    "@chronolog/peer-session": "0.3.11",
     "binaryen": "123.0.0"
   },
   "peerDependenciesMeta": {

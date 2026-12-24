@@ -30,7 +30,7 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### From 0.13.1 to 0.14.0
+### From 0.13.2 to 0.14.0
 
 0.14.0 needs Chronolog 0.4.0. Make pages, their logs and their OS anew: 0.4.0 reads no earlier log or
 device, and the prompt is a job of its image.
@@ -60,6 +60,11 @@ device, and the prompt is a job of its image.
 - `chronolog.sql` and `chronolog.query` in `node` use `/dev/chronolog`, so they work in both. A refused
   query throws an error whose message is its code alone.
 - `process.exit(code)` keeps the low 8 bits of `code`, as in Node.
+
+### From 0.13.1 to 0.13.2
+
+0.13.2 needs Chronolog 0.3.11: a device that opens a page for the first time can write one round trip
+sooner. The OS and its image are the same.
 
 ### From 0.13.0 to 0.13.1
 
