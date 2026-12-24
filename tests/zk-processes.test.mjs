@@ -5,7 +5,8 @@
 // proof until a new guest is pinned, so a sound one is refused too, on the host and in a process.
 // Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
 // Chronolog's prover: `base64` (the image's program) on the pinned reference image, which is
-// accepted, and `pipeline` on an earlier guest, which is refused.
+// accepted, `notes.jet` on a jet of a Chronolog test program (not of this image), accepted when its
+// image is trusted, and `pipeline` on an earlier guest, which is refused.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -18,6 +19,8 @@ const fixture = name => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.
 const path = name => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
 const proof = JSON.parse(fixture('base64.reference.bundle.json'))
 const earlier = JSON.parse(fixture('pipeline.reference.bundle.json'))
+const jet = JSON.parse(fixture('notes.jet.bundle.json'))
+const JET_IMAGE = '2f975426e39e73660bbd18613a577913167ad1c8dffbfeafaab76214311c2771'
 /** The program the bundle is about, and what it printed for "proved in the full image". */
 const MODULE = proof.certificate.executables[0].module
 const STDOUT = 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n'
@@ -46,6 +49,18 @@ test('nearest refusals: a changed output, read set or journal, another module or
   await assert.rejects(verifyProcessProof(proof, { expect: { stdout: 'other\n' } }), /ZK_PROOF_OUTPUT_MISMATCH/u)
   const jet = { ...proof, certificate: { ...proof.certificate, proof: { ...proof.certificate.proof, engine: 'jet' } } }
   await assert.rejects(verifyProcessProof(jet), /WASI_PROCESS_JET_UNTRUSTED/u)
+})
+
+test('a jet proof is accepted when its image is trusted and refused when it is not', async () => {
+  assert.equal(jet.certificate.proof.engine, 'jet')
+  assert.equal(jet.certificate.proof.image, JET_IMAGE)
+  const { statement } = await verifyProcessProof(jet, { trustedJetImage: JET_IMAGE })
+  assert.equal(statement.module, jet.certificate.proof.jet.modules[0])
+  assert.deepEqual((await verifyProcessProofInProcess(jet, { trustedJetImage: JET_IMAGE })).statement, statement)
+  assert.deepEqual(await runCli(['zk', 'verify', path('notes.jet.bundle.json'), '--jet-image', JET_IMAGE]), statement)
+  await assert.rejects(verifyProcessProof(jet), /WASI_PROCESS_JET_UNTRUSTED/u)
+  await assert.rejects(verifyProcessProof(jet, { trustedJetImage: '00'.repeat(32) }), /WASI_PROCESS_JET_UNTRUSTED/u)
+  await assert.rejects(verifyProcessProofInProcess(jet), /ZK_PROOF_INVALID/u)
 })
 
 test('a proof by an earlier guest is refused', async () => {
