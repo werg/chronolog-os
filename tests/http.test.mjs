@@ -13,7 +13,7 @@ import {
   createEgressGateway, httpRequestDigest, memoryHttpJournal, readHttpBody,
   tendrillerRelay, verifyHttpResponseFile,
 } from '../packages/wasm-os/src/http.mjs'
-import { TEST_SLACK_MS, neverAnchors, promptly, quickSettlement } from './helpers.mjs'
+import { TEST_QUIET_MS, neverAnchors, promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
@@ -247,7 +247,7 @@ test('a delivery refused as late is written again by the session under its id, w
   assert.ok(key, 'accepted here is not final: the row stays')
   const refused = /** @type {string} */ ((await journal.get(key))?.delivery)
   // The log's window closes over it before this device is back.
-  await new Promise(resolve => setTimeout(resolve, 2 * TEST_SLACK_MS))
+  await new Promise(resolve => setTimeout(resolve, 2 * TEST_QUIET_MS))
   await other.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/later', text: 'x' } })
   await other.sync()
   await other.whenFinal('os')

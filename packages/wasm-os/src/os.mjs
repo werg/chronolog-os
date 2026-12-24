@@ -55,7 +55,6 @@ import {
   whenFolded,
   upgradeOsServicesFromBytes,
   bindInstalledOs,
-  OS_SETTLEMENT_WINDOW_MS,
   OWNER_SETTLEMENT,
   osSettlement,
 } from './os-browser.mjs'
@@ -67,7 +66,6 @@ export {
   OS_IMAGE_ROOT_FORMAT,
   putOsImageRoot,
   readOsImageRoot,
-  OS_SETTLEMENT_WINDOW_MS,
   OWNER_SETTLEMENT,
   osSettlement,
   base64ToBytes,

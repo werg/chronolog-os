@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib'
 import { classifyEffectCommand } from '../packages/wasm-os/src/effect-jobs.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
-import { TEST_SLACK_MS } from './helpers.mjs'
+import { TEST_QUIET_MS } from './helpers.mjs'
 import { openJobOs } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
@@ -139,7 +139,7 @@ test('a command that reached the log late is written again, and exec still answe
   const late = new Proxy(g.app, {
     get(app, key) {
       if (key === 'caughtUp') return async () => {
-        await new Promise(resolve => setTimeout(resolve, TEST_SLACK_MS + 200))
+        await new Promise(resolve => setTimeout(resolve, TEST_QUIET_MS + 200))
         const barrier = await other.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/barrier', text: 'x' } } }] })
         assert.equal((await barrier.finalized()).outcome, 'accepted')
         app.setOnline(true)
