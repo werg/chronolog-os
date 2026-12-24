@@ -372,6 +372,6 @@ test('a file of megabytes is written in one call, and another device and the com
   // A write over a version that is gone is refused at this size too, and changes nothing
   const before = await sb.fs.stat('/in/big.bin')
   await sb.fs.write('/in/big.bin', 'small')
-  await assert.rejects(sb.fs.write('/in/big.bin', bytes, { expectedVersion: before.version }), /SANDBOX_WRITE_REFUSED|refused/u)
+  await assert.rejects(sb.fs.write('/in/big.bin', bytes, { expectedVersion: present(before).version }), /SANDBOX_WRITE_REFUSED|refused/u)
   assert.equal(await sb.fs.read('/in/big.bin'), 'small')
 })
