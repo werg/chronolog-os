@@ -195,7 +195,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
     const result = await sandbox.invoke({ moduleSpecifier: binding.module, exportName: 'default',
       imports: binding.imports, config: binding.config, builtins: DEFAULT_PROGRAM_BUILTINS, derive, method: 'reduce', state, logId: genesis.logId,
       topics: { vfs: drive }, payload: { command: { cmd } }, tx: { intent: 'run',
-        author: creator.id, operationId: 'account-lookup', opId: 'a'.repeat(64), authorTimestampMs: 42 },
+        author: creator.id, operationId: 'account-lookup', opId: 'a'.repeat(64), authorTimestampMs: 42, clockMs: 42 },
       cas, casPartition: 'public', readOnly: false, 
       maxMemoryBytes: 32 * 1024 * 1024, maxFuel: 5_000_000,
     })

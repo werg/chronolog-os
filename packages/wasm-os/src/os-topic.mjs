@@ -592,7 +592,9 @@ function runCommand(state, input, tx, ctx) {
     }
     const requests = /** @type {import('./os-services-topic.mjs').SudoState | undefined} */ (ctx.topic(/** @type {string} */ (ctx.config?.sudo)))?.requests
     const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] : null
-    const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, tx.authorTimestampMs)
+    // Refused before it runs when its time is over. That it isn't is for `execute` to say, the last part of
+    // this write: the deadline is the sudo topic's.
+    const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, timeMs => tx.authorTimestampMs < timeMs)
     if (denied !== null) return { ok: false, code: `os:${denied}` }
   }
 
@@ -621,7 +623,7 @@ function runCommand(state, input, tx, ctx) {
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
       // clang mounts libchronolog-posix's stdio.h ahead of wasi-libc's (#include_next).
       packageInodes: 'path-v1',
-      timeMs: pureMode ? 0 : tx.authorTimestampMs,
+      timeMs: pureMode ? 0 : tx.clockMs,
       intentId: pureMode ? '0'.repeat(64) : tx.opId,
       maxFuel,
     },

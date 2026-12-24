@@ -29,6 +29,7 @@ import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULT
 import { REDUCERS as OS_REDUCERS } from '../../wasm-os/src/reducers.generated.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
 import { observeOperation, submitOperation } from '../../wasm-os/src/operation.mjs'
+import { RUN_CLOCK } from '../../wasm-os/src/jobs.mjs'
 import { afterTrial } from '../../wasm-os/src/trial.mjs'
 import { ensureDefaultJets } from '../../wasm-os/src/jets.mjs'
 /** @import { Cas, OsOwner, Session, Submitted, TopicReader } from '../../wasm-os/src/shapes.mjs' */
@@ -180,6 +181,7 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
     derive: { descriptors: [descriptor] },
     // How many runs' records the topic keeps (vm-topic.mjs)
     results: RESULTS_KEPT,
+    ...RUN_CLOCK,
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: /** @type {const} */ ('claimed') } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),

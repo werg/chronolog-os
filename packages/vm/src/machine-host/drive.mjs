@@ -28,7 +28,7 @@ export const DRIVE_READS_FORMAT = 'chronolog-machine-drive-reads/v2'
  * @property {Record<string, unknown>} [basedOnReads]
  */
 /** @typedef {{ command: string, arguments?: VfsCommandArgs }} VfsCommand */
-/** @typedef {{ author: string, authorTimestampMs: number, opId: string, payload: unknown }} VfsTx `payload`: a command's `VfsCommandArgs` and its `action` */
+/** @typedef {{ author: string, authorTimestampMs: number, clockMs: number, opId: string, payload: unknown }} VfsTx `payload`: a command's `VfsCommandArgs` and its `action` */
 /**
  * The `chronolog/vfs` component, as far as a command uses it (its state is its own: only passed back).
  * Method syntax, so the component's wider parameter types fit.
@@ -261,7 +261,7 @@ export class Drive {
     /** @type {VfsTx} */
     const tx = {
       author: this.author,
-      authorTimestampMs: this.timeMs,
+      authorTimestampMs: this.timeMs, clockMs: this.timeMs,
       opId: this.opId,
       payload: { ...args, action: cmd.command },
     }

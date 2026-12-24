@@ -29,7 +29,7 @@ const config = osTopicConfig('cas:sha256-' + '1'.repeat(64))
 const ctx = { config, topic: () => ({}) }
 const run = rejected => {
   answer = { output: { rejected }, reads: null }
-  const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, intent: 'run',
+  const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0, intent: 'run',
     payload: { command: { cmd: 'python3 deep.py' } }, updates: [], updateIndex: 0 }
   return os.reduce(osTopicState(), tx, ctx)
 }
@@ -72,7 +72,7 @@ test('a run\'s fuel goes by who signed it, unless the page or its policy names a
   const member = {}, signedIn = { guest: { account: 'visitor' } }, anonymous = { guest: { account: null } }
   const fuelOf = (/** @type {object} */ who, { maxFuel = 0, config: own = 0, policy = 0 } = {}) => {
     globalThis.__osTopicStubs.derive = request => { asked = request.inputs.maxFuel; return { output: { rejected: 'wasi:fuel_exhausted' }, reads: null } }
-    const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, intent: 'run', ...who,
+    const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0, intent: 'run', ...who,
       payload: { command: { cmd: 'make' }, ...(maxFuel ? { maxFuel } : {}) }, updates: [], updateIndex: 0 }
     os.reduce({ ...osTopicState(), ...(policy ? { policy: { maxFuel: policy } } : {}) }, tx, { ...ctx, config: osTopicConfig('cas:sha256-' + '1'.repeat(64), own ? { maxFuel: own } : {}) })
     return asked

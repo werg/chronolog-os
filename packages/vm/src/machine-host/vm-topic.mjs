@@ -216,7 +216,7 @@ function run(state, input, tx, ctx) {
     inputs: {
       machine: current?.machine ?? state.image,
       command: { ...command, account: { principal, ...account } },
-      timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles, keep: session !== null,
+      timeMs: tx.clockMs, author: tx.author, opId: tx.opId, maxCycles, keep: session !== null,
       ...(writes.length > 0 ? { writes } : {}),
     },
     // What the run may read: a claim names what it did read, so a new user (or a drive write) it
@@ -266,7 +266,7 @@ function boot(state, input, tx, ctx) {
   const maxCycles = Number.isSafeInteger(asked) && asked > 0 ? Math.min(asked, BOOT_MAX_CYCLES) : BOOT_MAX_CYCLES
   const out = /** @type {MachineOutput} */ (derive({
     fn,
-    inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles },
+    inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.clockMs, author: tx.author, opId: tx.opId, maxCycles },
     context: { drive: ctx.topic(state.drive), users: [] },
   }))
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}`, detail: String(out.console ?? '').slice(-400) }

@@ -41,11 +41,18 @@ function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, v
   /** @type {any} */
   let ran = null
   const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
-  const ctx = () => ({ config, topic: name => name === 'os/dev' ? os : null, resultOf: i => i === 0 ? ran : null })
+  /** The deadlines this topic named, as the fold keeps them @type {Set<number>} */
+  const deadlines = new Set()
+  const ctx = (/** @type {number} */ at) => ({ config, topic: name => name === 'os/dev' ? os : null, resultOf: i => i === 0 ? ran : null,
+    deadline: (/** @type {number} */ time) => { deadlines.add(time); return time },
+    before: (/** @type {number} */ time) => {
+      assert.ok(deadlines.has(time), 'a rule goes only by a deadline the topic named')
+      return at < time
+    } })
   const act = (account, action, args, extra = {}) => {
     const tx = { author: 'k'.repeat(64), account, opId: extra.opId ?? `op-${account}-${action}`, operationId: extra.operationId ?? 'o',
-      authorTimestampMs: extra.at ?? T0, updateIndex: 0, payload: { action, ...args }, ...extra.tx }
-    const result = sudo.reduce(state, tx, ctx())
+      authorTimestampMs: extra.at ?? T0, clockMs: T0, updateIndex: 0, payload: { action, ...args }, ...extra.tx }
+    const result = sudo.reduce(state, tx, ctx(tx.authorTimestampMs))
     if (result.ok) state = result.state
     return result.ok ? 'ok' : result.code
   }
@@ -128,14 +135,14 @@ test('an approval executes only at the end of its own root run, and only for a b
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 
 /** @returns {Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }>} */
-async function openRoom(t) {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+async function openRoom(t, now = Date.now) {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
   const open = async (identity, /** @type {import('./helpers.mjs').DerivePolicy} */ policy = { mode: 'execute' }) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
-      syncIntervalMs: 0, prefetch: false, derive: { policy } })
+      syncIntervalMs: 0, prefetch: false, now, derive: { policy } })
     t.after(() => app.close())
     await app.sync()
     return app
@@ -188,7 +195,7 @@ test('a fresh OS and its pending account services share one binding batch and pr
   const read = app => [...app.session.authority.latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
     .map(([topic, { config }]) => [topic, { ...config }])
   const expected = [
-    ['mail', { accountsTopic: 'os/dev', takesFrom: ['os/dev'] }], ['sudo', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], minQuorum: 2, voters: 'members' }],
+    ['mail', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], clockBehindMs: 86_400_000 }], ['sudo', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], clockBehindMs: 86_400_000, minQuorum: 2, voters: 'members' }],
   ]
   assert.deepEqual(read(admin), expected)
   await admin.close()
@@ -313,6 +320,88 @@ test('a denied or expired request never runs as root, and shell votes are signed
   const live = await ask('whoami')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs } })).status, 'expired')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
+})
+
+test('when only the approval refuses, nothing of the finished root run stays', async t => {
+  const room = await openRoom(t)
+  const { admin, bob } = room
+  // An approval whose time limits its program never named: such a run could still be dated back into them
+  const { domain, exportName, imports, builtins, config } = /** @type {any} */ (admin.session.authority?.latest().registers.bindings.get('sudo'))
+  const read = file => readFileSync(resolve(src, file), 'utf8')
+  const unnamed = read('os-services-topic.mjs').replaceAll('ctx.deadline(', 'Number(')
+  assert.notEqual(unnamed, read('os-services-topic.mjs'))
+  const { ref: module } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
+    files: { 'index.mjs': unnamed, 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
+  assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module, exportName, imports, builtins, config })).ok, true)
+  await admin.sync()
+  await bob.sync()
+  assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', 'echo root > /mnt/left'], cwd: '/mnt', quorum: 1 })]), 'accepted')
+  await admin.sync()
+  assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
+  await bob.sync()
+  const [request] = await bob.query('sudo', { query: 'recent', arguments: {} })
+  assert.equal(request.status, 'approved')
+  const before = await bob.query('os/dev', null)
+
+  assert.match(await rootRun(bob, request, {}, 'refused-root'), /DEADLINE_NOT_SET:sudo/u)
+  await admin.sync()
+  for (const replica of [bob, admin, await room.trusting()]) {
+    assert.deepEqual(await replica.query('os/dev', null), before, 'no packages, account or run of it')
+    assert.equal(await replica.query('os/dev', { query: 'result', operationId: 'refused-root' }), null)
+    assert.equal(await replica.query('vfs', { query: 'readRange', arguments: { path: '/left' } }), null, 'and no file')
+    assert.equal((await replica.query('sudo', { query: 'get', arguments: { id: request.id } })).executed, null)
+  }
+})
+
+test('an approval that runs out during its root run leaves nothing of the run; one that ends in time counts', async t => {
+  const clock = { ms: Date.now() }
+  const room = await openRoom(t, () => clock.ms)
+  const { admin, bob } = room
+  // Where the clock stands once the program of a root run has begun
+  /** @type {number | null} */
+  let during = null
+  let begun = 0
+  const Instance = WebAssembly.Instance
+  WebAssembly.Instance = new Proxy(Instance, {
+    construct(target, args) {
+      if (during !== null && WebAssembly.Module.imports(args[0]).some(i => i.module === 'wasi_snapshot_preview1' && i.name === 'args_get')) {
+        begun++
+        clock.ms = during
+      }
+      return Reflect.construct(target, args)
+    },
+  })
+  t.after(() => { WebAssembly.Instance = Instance })
+  /** Asks for root and runs `cmd` with it: the run ends `beforeEnd` ms before the approval does. */
+  const run = async (/** @type {string} */ cmd, /** @type {number} */ beforeEnd) => {
+    clock.ms += 1000
+    assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', cmd], cwd: '/mnt', quorum: 1 })]), 'accepted')
+    const request = (await bob.query('sudo', { query: 'recent', arguments: {} })).find(r => r.argv[2] === cmd)
+    assert.equal(request.status, 'approved')
+    during = request.deadlineMs + SUDO_EXECUTE_MS - beforeEnd
+    begun = 0
+    const operationId = `root-${beforeEnd}`
+    const outcome = await rootRun(bob, request, {}, operationId)
+    during = null
+    assert.equal(begun, 1, 'the program ran, and once')
+    await admin.sync()
+    return { outcome, request, operationId }
+  }
+  const file = async (replica, path) => (await replica.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }))?.text ?? null
+
+  const intime = await run('echo root > /mnt/intime', 1000)
+  assert.equal(intime.outcome, 'accepted')
+  const before = await bob.query('os/dev', null)
+  const late = await run('echo root > /mnt/late', 0)
+  assert.match(late.outcome, /sudo[:_]expired/u)
+  for (const replica of [bob, admin, await room.trusting()]) {
+    assert.equal(await file(replica, '/intime'), 'root\n')
+    assert.equal(await file(replica, '/late'), null)
+    assert.deepEqual(await replica.query('os/dev', null), before)
+    assert.equal(await replica.query('os/dev', { query: 'result', operationId: late.operationId }), null)
+    assert.equal((await replica.query('sudo', { query: 'get', arguments: { id: late.request.id } })).executed, null)
+  }
 })
 
 test('upgradeOsServices binds an earlier sudo program again and keeps its requests and its rules', async t => {

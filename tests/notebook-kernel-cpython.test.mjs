@@ -139,7 +139,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
     const packages = await imagePythonPackages(cas)
     const descriptor = await putJobProgram(cas, pythonJobProgram(), { packages: { python3: packages.python3 }, maxFuel: PYTHON_FUEL })
     return { python: { descriptor, maxFuel: PYTHON_FUEL } }
-  }, { factFuel: 16_000_000 })
+  })
   assert.ok(g.app.session.authority)
 
   const descriptorRef = /** @type {any} */ (present(g.app.session.authority.latest().registers.bindings.get('os/dev')).config).jobs.python.descriptor // the config is a JSON value

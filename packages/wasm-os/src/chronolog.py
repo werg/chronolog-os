@@ -142,9 +142,15 @@ def http_all(urls):
 def link(source, target):
     """Make every file below the package directory source (/pkg/<package>/<dir>) a file below
     the drive directory target (/mnt/<dir>) without copying it: the drive names each file's
-    blob, and the step stages them as one command. A later write of the same path wins. Only a
+    blob, and a step stages those it links as one command. A later write of the same path wins. Only a
     process can (chronolog:unavailable in a one-shot run). Returns the number of files."""
-    return call('link', None, {'from': source, 'to': target})['files']
+    files = 0
+    while True:
+        # A step links no more files than it may change; the next one goes on from there.
+        part = call('link', None, {'from': source, 'to': target, **({'skip': files} if files else {})})
+        files += part['files']
+        if not part.get('left'):
+            return files
 
 
 def sql(query, params=(), topic='db'):

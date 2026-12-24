@@ -71,7 +71,7 @@ export async function runRiscv({ native = true } = {}) {
       machine: { emulators: [emulator], maxRamBytes: 1 << 20 },
       moduleSpecifier: 'app/loop', exportName: 'default', method: 'reduce', logId: 'a'.repeat(64), state: null,
       payload: { emulator: ref(emulator), ramRoot: ref(ramRoot), cycles: total },
-      tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: 1, operationId: 'b'.repeat(64) },
+      tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: 1, clockMs: 1, operationId: 'b'.repeat(64) },
       topics: {}, cas, casPartition: 'public',
       readOnly: false, maxMemoryBytes: 32 << 20, maxFuel: 1_000_000, reportUsage: true,
     })

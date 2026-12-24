@@ -48,7 +48,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
         context: { drive, users: [dave, erin] },
         inputs: { ...inputs, timeMs: T, author: 'c'.repeat(64), opId: 'd'.repeat(64) },
       },
-      tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: T, operationId: 'b'.repeat(64) },
+      tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: T, clockMs: T, operationId: 'b'.repeat(64) },
       topics: {},
       cas: store,
       casPartition: 'public',

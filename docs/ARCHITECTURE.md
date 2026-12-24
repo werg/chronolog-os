@@ -107,7 +107,7 @@ Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships tw
 
 With **`ephemeral: 'auto'`** (the default), a command `likelyReadOnlyShellCommand` classifies as read-only (`ls`, `cat`, `grep`, `git status`, no output redirection) runs as `app.simulate()` first:
 - **Zero modifications** (`isOsRunModifying`: nothing sent to the drive or another topic, no new account, not a root run): returns `{ ephemeral: true, modified: false }` with zero log facts.
-- **Modifying:** submitted under the simulation's operation ID and author time, so the logged write reuses the simulated run.
+- **Modifying:** submitted `from` the simulation, so what it ran stands and runs again only if somebody changed what it read. The write is dated when it goes out; its programs keep the clock they saw (`RUN_CLOCK` in the bindings).
 
 `ephemeral: 'always'` only simulates; `'never'` submits even a read-only command.
 

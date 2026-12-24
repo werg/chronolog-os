@@ -19,6 +19,13 @@ export const PROCESS_TREE_PREFIX = 'proc-tree/'
  * judged as its author's.
  */
 export const COMMAND_SENDERS = Object.freeze(['os/*', 'vm/*', 'procs', 'procs/*', 'proc-tree/*'])
+
+/**
+ * In the binding of every topic with a part in a write that runs programs, and of those it writes to: a write may go out up to a
+ * day after its programs saw the clock (`tx.clockMs`), so a long run, a trial somebody looked at and a write
+ * made offline are run once. Rules go by the write's date.
+ */
+export const RUN_CLOCK = Object.freeze({ clockBehindMs: 86_400_000 })
 const VALID_PID = /^[A-Za-z0-9._-]{1,64}$/u
 
 /** @returns {string} */
