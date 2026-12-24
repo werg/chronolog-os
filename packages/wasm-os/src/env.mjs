@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, decodePackageNode, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
-import { pythonPackages, putPythonLibrary, putWheelFiles } from './python-libs.mjs'
+import { pythonPackages, putPythonLibraries, putWheelFiles } from './python-libs.mjs'
 import { assertMount } from './converge.mjs'
 import { applyEnv as applyLock } from './converge.mjs'
 import { ASKED, joinRequiredBy } from './package-needs.mjs'
@@ -62,7 +62,6 @@ import { putWasiToolPackage } from './registry.mjs'
  * @property {string | null} [compiler]
  * @property {{ path: string, ref: string, sha256: string }[]} [wasmExtensions]
  * @property {{ nixpkgsRev: string, target: string, overlaySha256?: string, narHash?: string }} [nix] how a nixpkgs package was converted
- * @property {string} [exceptions] the exceptions profile the OS must be created with to run it
  * @property {string[]} [imports] what its program needs of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
  * @property {string} [catalogue] the catalogue root that holds it (nix-catalogue.mjs)
  * @property {readonly string[]} [requiredBy] the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)
@@ -449,8 +448,8 @@ export async function pythonLibraryDirs(cas, packages) {
  * - `image:python3` -> the image's Python (python.json), the same /pkg/python3 an OS runs
  * - `python-lib:<version>` / `pypi:<name>==<version>` -> a Python library at /pkg/<mount>/lib, which
  *   the lock names in `policy.env.CHRONOLOG_PYTHON_LIBDIRS` (as it does any library package, a Core
- *   one too) for the image's Python to put on its path; `precompile` adds its bytecode (needs
- *   python3.13 on the host)
+ *   one too) for the image's Python to put on its path; `precompile` adds its bytecode,
+ *   compiled by the image's Python
  * @param {EnvManifest} manifest
  * @param {LockEnvOptions} options
  * @returns {Promise<EnvLock>}
@@ -544,6 +543,9 @@ export async function lockEnv(manifest, {
   /** @type {Map<string, string>} */
   const starters = new Map()
   const sortedSpecs = Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  // Together, so that one run of the image's Python compiles all of them
+  const pythonLibraries = await putPythonLibraries(cas, sortedSpecs.filter(([, spec]) => typeof spec === 'string' && spec.startsWith('python-lib:')),
+    fetchFn, precompile)
   let specIndex = 0
   /** @type {{ key: string, spec: string, resolved: import('./nix/resolve.mjs').ResolvedNixPackage }[]} */
   const nixPackages = []
@@ -560,7 +562,7 @@ export async function lockEnv(manifest, {
     // A Python library at /pkg/<mount>/lib: the lock names it in CHRONOLOG_PYTHON_LIBDIRS, which
     // the image's Python appends to its path (sitecustomize); no PYTHONPATH.
     if (spec.startsWith('python-lib:')) {
-      lockedPackages[mountName] = await putPythonLibrary(cas, mountName, spec, fetchFn, precompile)
+      lockedPackages[mountName] = pythonLibraries[mountName]
       continue
     }
     // The image's Python (python.json), the one the OS runs: the same /pkg/python3 package.

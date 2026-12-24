@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: foreground jobs. A terminal runs a terminal program (nano, sqlite3, a REPL) as a
 // resumable process attached to its tty. `os/<name> exec` picks the program's job build and the
-// caller's account environment, and stages the spawn; `<procs> applyFrom os/<name>` applies it in
-// the same fact. From then on the process is an ordinary proc-tree process: keystrokes are stdin
+// caller's account environment, and sends the process tree its spawn; `<procs> start` runs it in the
+// same write. From then on the process is an ordinary proc-tree process: keystrokes are stdin
 // deliveries, the terminal size is `resize`, and it may be forked while it waits.
 // One small static import: a terminal page loads `foregroundArgv` alone.
 import { OS_PATH } from './accounts.mjs'
@@ -11,6 +11,14 @@ const kernel = () => import('@chronolog/peer-session/kernel')
 // A tree address is stable across retries and independent of window ownership.
 // A fork stays on its parent's topic, even though its own PID differs.
 export const PROCESS_TREE_PREFIX = 'proc-tree/'
+
+/**
+ * The topics whose programs write files, rows, pushes and messages to other topics of their domain: shell
+ * runs, machines and processes. A topic takes them only when its binding says so (`config.takesFrom`):
+ * every drive, database, source repository and process tree of an OS does. What they send is still
+ * judged as its author's.
+ */
+export const COMMAND_SENDERS = Object.freeze(['os/*', 'vm/*', 'procs', 'procs/*', 'proc-tree/*'])
 const VALID_PID = /^[A-Za-z0-9._-]{1,64}$/u
 
 /** @returns {string} */
@@ -94,6 +102,20 @@ export function parseProcessAddress(address, fallbackTopic = 'procs') {
   return { topic: fallbackTopic, pid: assertValidPid(address) }
 }
 
+/** `node` and `js` alone: one prompt. */
+const NODE_PROFILE = Object.freeze({
+  id: 'node',
+  title: 'Node.js',
+  inputModel: 'line-repl',
+  warmTemplate: 'node',
+  virtualHttp: false,
+  stagedEditor: false,
+  rebaseLineMode: true,
+  holdForBarrier: false,
+  frameLayout: 'stream',
+  predictMinCol: 0,
+})
+
 /**
  * Canonical interactive program profiles shared across Chronolog OS UIs (Desktop, CLI clients,
  * embedded terminals) so input mode, line-rebasing, staged editing, virtual HTTP, and warm-template
@@ -172,18 +194,8 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
     frameLayout: 'stream',
     predictMinCol: 0,
   }),
-  js: Object.freeze({
-    id: 'js',
-    title: 'JavaScript REPL',
-    inputModel: 'line-repl',
-    warmTemplate: 'js',
-    virtualHttp: false,
-    stagedEditor: false,
-    rebaseLineMode: true,
-    holdForBarrier: false,
-    frameLayout: 'stream',
-    predictMinCol: 0,
-  }),
+  js: NODE_PROFILE,
+  node: NODE_PROFILE,
   bc: Object.freeze({
     id: 'bc',
     title: 'Calculator (bc)',
@@ -344,23 +356,21 @@ export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, pack
 }
 
 /** @typedef {Parameters<typeof import('@chronolog/peer-session/kernel').putWasmContinuationProgram>[1]} ContinuationProgram */
-/** @typedef {{ file?: string, aliasOf?: string, requires?: string[], argv?: string[], env?: Record<string, string>, maxFuel?: number }} JobIndexEntry */
+/** @typedef {{ file?: string, aliasOf?: string, argv?: string[], env?: Record<string, string>, maxFuel?: number }} JobIndexEntry */
 /**
  * @typedef {object} ImageJobsOptions
  * @property {{ format: string, programs: Record<string, JobIndexEntry> }} index `jobs.json`
  * @property {(path: string) => Uint8Array | Promise<Uint8Array>} readFile
  * @property {number} [maxFuel]
- * @property {import('./shapes.mjs').PackageRefs} [packages]
- * @property {string | null} [image]
+ * @property {string} image
  */
 /**
  * Store an index's job programs (`chronolog-os-jobs/v1`) and return the OS `jobs` map: `{ command:
  * descriptorRef }`, or `{ descriptor, argv, env, maxFuel }` for an entry that sets them (a launcher
- * such as `ipython`). An entry whose `requires` names a package missing from `packages` is left out.
- * `readFile(path)` returns the bytes of a file the index names. With `image` (the image of
- * `packages`), each descriptor names the image instead of pinning `packages`.
+ * such as `ipython`). `readFile(path)` returns the bytes of a file the index names. Each
+ * descriptor names `image`, the OS's image.
  */
-export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /** @type {ImageJobsOptions} */ { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {}, image = null }) {
+export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /** @type {ImageJobsOptions} */ { index, readFile, maxFuel = JOB_MAX_FUEL, image }) {
   if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
   /** @type {import('./shapes.mjs').JobMap} */
   const out = {}
@@ -371,15 +381,13 @@ export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /
   const fuelOf = (/** @type {string} */ file) => Math.max(maxFuel, ...Object.values(index.programs)
     .filter(entry => fileOf(entry) === file && Number.isSafeInteger(entry.maxFuel)).map(entry => /** @type {number} */ (entry.maxFuel)))
   for (const [command, entry] of Object.entries(index.programs)) {
-    if ((entry.requires ?? []).some(name => !Object.hasOwn(packages, name))) continue
     const file = fileOf(entry)
     if (typeof file !== 'string') throw new Error(`JOBS_INDEX_INVALID:${command}`)
     if (!stored.has(file)) {
       const manifest = JSON.parse(new TextDecoder().decode(await readFile(file.replace(/\.wasm$/u, '.json'))))
       const bytes = await readFile(file)
       if (!(bytes instanceof Uint8Array)) throw new Error(`JOBS_FILE_MISSING:${file}`)
-      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, image !== null
-        ? { maxFuel: fuelOf(file), image } : { maxFuel: fuelOf(file), packages }))
+      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel: fuelOf(file), image }))
     }
     const extra = Object.fromEntries(/** @type {const} */ (['argv', 'env', 'maxFuel']).filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
     const descriptor = /** @type {string} */ (stored.get(file)) // set above
@@ -411,7 +419,7 @@ export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /
  * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
  * the process. `permissions` says who else may type into it, step it, signal it or fork it
  * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
- * (`["db"]` for `chronolog.execute`); a step that stages a write must apply that topic in its fact.
+ * (`["db"]` for `chronolog.execute`); what a step writes arrives there with that step.
  * @param {import('./shapes.mjs').OsApp} app
  * @param {ExecOnOsOptions} options
  * @returns {Promise<import('./shapes.mjs').ProcView | null>}
@@ -428,7 +436,7 @@ export async function execOnOs(app, {
   }
   const updates = [
     { topic, command: 'exec', input },
-    { topic: procs, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
+    { topic: procs, command: 'start', input: { command: 'start', arguments: { pid, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
   ]
   let phase = 'submit'
   try {

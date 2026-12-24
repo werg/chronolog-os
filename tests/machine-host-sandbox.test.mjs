@@ -28,7 +28,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
     const { emulator, host, hostImports: std } = await installMachineHost(cas)
     const snapshot = app.session.captureSnapshot()
     // A topic's state is open JSON
-    const drive = /** @type {any} */ (present(snapshot.domains.get(present(snapshot.topicToDomain.get('vfs')))).states.get('vfs'))
+    const drive = /** @type {any} */ (present(snapshot.domains.get(present(snapshot.domainOf('vfs')))).states.get('vfs'))
     const sandbox = new QuickJsSandbox()
     const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
     const bundle = await putBootBundle(cas, linux.bytes)
@@ -50,8 +50,6 @@ test('machine host in the sandbox: one command on the canonical machine against 
       },
       tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: T, operationId: 'b'.repeat(64) },
       topics: {},
-      executionState: null,
-      publicOnly: true,
       cas: store,
       casPartition: 'public',
       readOnly: false,

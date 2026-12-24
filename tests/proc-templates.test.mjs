@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Process templates: a booted program kept write-protected and forked for each launch.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { imagePython } from './image-python.mjs'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -247,9 +247,7 @@ def run_with(seed):
     return r['outputs'][0]['data']['text/plain']
 print(json.dumps({'a1': run_with('fork:child1:aaa'), 'a2': run_with('fork:child1:aaa'), 'b': run_with('fork:child2:bbb')}))
 `
-  const py = spawnSync('python3', ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
-  assert.equal(py.status, 0, py.stderr)
-  const draws = JSON.parse(py.stdout.trim())
+  const draws = JSON.parse((await imagePython(harness, { stdin: driver })).trim())
   assert.equal(draws.a1, draws.a2, 'same signed reseed is 100% deterministic across replicas')
   assert.notEqual(draws.a1, draws.b, 'distinct fork seeds produce independent PRNG streams')
 })

@@ -8,6 +8,7 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { RESULTS_KEPT } from '../packages/wasm-os/src/accounts.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 async function snapshot(app) {
   const os = await app.query('os/dev', null)
@@ -32,7 +33,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   const app = await open(creator)
   const imports = await seedStandardModules(app.cas)
   for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[name], imports })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[name], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })
@@ -87,16 +88,16 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   assert.notEqual(after.root, before.root)
   assert.equal(after.file.text, 'done\n')
   assert.deepEqual(after.rows, [[1], [2], [3]])
-  // The successful command still holds its staged outputs. A subsequent
-  // operation must never be able to apply either one a second time.
-  for (const [topic, expected] of [['vfs', 'vfs:nothing_to_apply'], ['db', 'sql:nothing_to_apply']]) {
+  // Nothing of what the command sent stays in its state, and nobody can sign that a topic take something again
+  assert.ok(!JSON.stringify(await app.query('os/dev', null)).includes('"statements"'), 'the state holds none of the commands it sent')
+  for (const { topic, command, args } of [{ topic: 'vfs', command: 'writeFile', args: { path: '/again.txt', text: 'x' } }, { topic: 'db', command: 'exec', args: { statements: ['DELETE FROM t'] } }]) {
     const stale = await app.submit({ operationId: 'reapply-' + topic, updates: [
-      { topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'os/dev' } } },
+      { topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { commands: [{ command, arguments: args }] } } },
     ] })
     await app.sync()
     const result = await stale.materialized()
     assert.equal(result.outcome, 'rejected')
-    assert.equal(result.rejectionCode, expected)
+    assert.equal(result.rejectionCode, 'APPLY_ONLY_BY_FOLD:' + topic)
     assert.deepEqual(await snapshot(app), after)
   }
   await replay.caughtUp()

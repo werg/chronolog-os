@@ -76,8 +76,6 @@ A nixpkgs package comes from the OS image if it is there, otherwise from the
 catalogue of packages converted in advance. If it is in neither and Nix is
 installed, the command converts it on this machine, which takes a minute or
 more and does not work for every package. Otherwise the error says what to do.
-Programs marked with an exceptions profile run only in an OS created with
-`exceptions: 'wasm-eh-v1'`.
 
 Code can skip the files: `applyEnv(app, { manifest })` from
 `@chronolog/wasm-os/env` locks the manifest itself, and `createSandbox` takes
@@ -258,6 +256,7 @@ The shell also supports `patch -p1`, `git apply --check`, `git apply --3way`,
 `cmp`, `comm`, `realpath`, `tar`, `gzip` and `zstd`. See the
 [shell examples](../tests/linux-shell.test.mjs) and
 [Tree-sitter examples](../tests/linux-tree-sitter.test.mjs).
+`flock` keeps a lock only inside one run: separate runs don't see each other's locks.
 
 For a signed channel, supply `channels` in the host session and use
 `env lock --session ./host.mjs`. Declare channels in lookup order with
@@ -393,7 +392,8 @@ cell and returns its outputs as MIME bundles. IPython needs about 4 billion
 fuel to start. For just the standard library use `"python3": "image:python3"`
 alone under `packages`.
 
-The optional `--precompile` needs CPython 3.13 on the build host. An OS
+The optional `--precompile` compiles the libraries' bytecode with the image's
+own CPython; it needs no Python on the build host. An OS
 gives a member's run up to 1,000 billion fuel by default, a visitor's 100
 billion, and either 1 GiB of memory. Who a run belongs to is in its
 signature, so every device applies the same limit. A number set for the OS
@@ -422,7 +422,7 @@ node --test tests/cpython.test.mjs
 ```
 
 It needs the image (the `@chronolog/wasm-os-nixpkgs` package or a checkout's
-`packages/nix-autoport`), CPython 3.13 on the host and either network access
+`packages/nix-autoport`) and either network access
 to PyPI or `CHRONOLOG_WHEEL_CACHE` set to a directory of the pinned archives.
 
 The tests run pytest in the guest, apply a lock twice, and read back a CSV
@@ -597,8 +597,21 @@ digest, the approved `origin`, the `approval` (`once`, `origin` or
 `denied`), `via` (`direct` or `tendriller-relay`), and either the status,
 SHA-256, content type and body (inline up to 4 KiB, otherwise in domain
 content storage), or an `error` (`denied`, `invalid`, `blocked`, `network`,
-`timeout`, `redirect`, `too_large`, `rate_limited`, `uncertain`). A
-refusal also ends the wait, so a guest never hangs on a denied request.
+`timeout`, `redirect`, `too_large`, `rate_limited`, `uncertain`,
+`undeliverable`). A refusal also ends the wait, so a guest never hangs on a
+denied request.
+
+Each wait is one signed delivery and one step of the program, about half a
+second however fast the site is. So a program that needs many files asks for
+them together: a GET names up to 63 more addresses of the same site in
+`also`. The person approves the site once (`approve` gets all of them in
+`urls`), the gateway has 16 fetches in flight, and one receipt holds a part
+for each address in the order they were named, whichever answered first. One
+that failed is an error in its part. The bodies together are limited to
+16 MiB; an address left over is answered `deferred`, and the program asks for
+it again. `npm` asks this way for what each round over the tree lacks and for
+the archives, `pip` for index pages, metadata and wheels, and Python programs
+with `chronolog.http_all(urls)`.
 The receipt travels in the owner device's ML-DSA-65 signed fact. A process
 receives it as one `deliver` with an exact continuation fence; a request
 file gets `/mnt/.chronolog/responses/<id>.json`, which
@@ -613,6 +626,13 @@ never fetched twice. In the background the gateway deletes a row once its
 delivery is final, and `start()` covers rows an earlier gateway left. This
 needs `app.operations` and the journal's `keys()`. A dispatch without a known
 outcome and rows a running fork's gateway shares stay.
+
+No wait goes on for ever. A delivery refused for a passing reason is written
+again under a new operation id, later each time; the fence lets one through.
+When the step that takes the answer can never pass (the program crashes on
+it, or does more with it than one write may), the gateway delivers the error
+`undeliverable` instead, and the program goes on as after a failed
+connection. A program that fails on the error too is killed.
 
 The journal marks a dispatch before the network call. After a restart a GET
 is asked and fetched again; an interrupted write completes with
@@ -651,7 +671,8 @@ node scripts/build-sqlite-wasi.mjs --check
 node scripts/build-tree-sitter.mjs --check
 ```
 
-Omit `--check` to update the corresponding artifacts. The Rust script always
+Omit `--check` to update the corresponding artifacts. After a change to `node` or `chronolog-tools`,
+`node scripts/build-tools-job.mjs` builds their job programs for the terminal again. The Rust script always
 runs Cargo. Repeat builds skip Binaryen for a command when its raw Wasm,
 installed artifact, optimizer, Node runtime and build script match the previous
 build. Each record lives beside Cargo’s output as `*.wasm.binaryen.sha256`.
@@ -746,10 +767,12 @@ through the session's own sync, which materializes them. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
 A program that runs can write files. They are saved with the operation that ran
-it, whoever submits that and however: the process tree names the drive, and the
-fold runs its `applyFrom` right after the step. A drive that refuses a file
-refuses the step. Nobody signs that `applyFrom`: an operation that
-names it as well is refused (`proc:applies_itself`).
+it, whoever submits that and however: the process tree sends them to the drive
+with its answer, and the fold hands them on right after the step. A drive that
+refuses a file refuses the step. The drive's binding must name the tree in
+`config.takesFrom` (`COMMAND_SENDERS` in `jobs.mjs`; the OS's own bindings do), or
+the step is refused with `APPLY_NOT_TAKEN:vfs`. A signed `applyFrom` is refused
+(`APPLY_ONLY_BY_FOLD:vfs`).
 
 The files are written with the rights of whoever signs the step, not of whoever
 started the program. Where only somebody stays who may not write there, the

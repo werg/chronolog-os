@@ -12,7 +12,6 @@
  * @property {'wasm' | 'elf'} [kind]
  * @property {string} [sourceSha256]
  * @property {number} [sourceBytes]
- * @property {'wasm-eh-v1' | null} [exceptions]
  * @property {string[]} [compatStubs]
  * @property {string} [forkBuild] the Chronolog whose `compileWasmFork` prepared a program that calls `fork`
  * @property {{ maxMemoryBytes: number }} [limits] the memory it needs, where an OS command's usual is too little
@@ -41,19 +40,6 @@
 export function fileKind(bytes) {
   const starts = (/** @type {number[]} */ ...magic) => magic.every((byte, i) => bytes[i] === byte)
   return starts(0, 0x61, 0x73, 0x6d) ? 'wasm' : starts(0x7f, 0x45, 0x4c, 0x46) ? 'elf' : starts(0x23, 0x21) ? 'script' : null
-}
-
-/** Whether a Wasm module has a tag section, so uses Wasm exceptions. @param {Uint8Array} bytes */
-export function usesWasmExceptions(bytes) {
-  let at = 8
-  while (at < bytes.length) {
-    const id = bytes[at++]
-    if (id === 13) return true
-    let size = 0, shift = 0, byte
-    do { byte = bytes[at++] ?? 0; size += (byte & 0x7f) * 2 ** shift; shift += 7 } while (byte & 0x80)
-    at += size
-  }
-  return false
 }
 
 /** An ELF file's machine, and whether it is static: no program interpreter, no shared libraries. @param {Uint8Array} bytes @returns {{ machine: number | null, static: boolean, reason?: string }} */

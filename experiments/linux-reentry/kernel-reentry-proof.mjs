@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import { CONTINUATION_PROFILE, ContinuationChain, DerivationTable, QuickJsSandbox } from '@chronolog/materializer'
-import { extractClaimAssertions } from '@chronolog/derivations'
+import { claimsIn } from '@chronolog/derivations'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/records'
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
 import { installReentry, planReentry } from './kernel-reentry-adapter.mjs'
@@ -36,11 +36,11 @@ export async function proveSignedReentry(configuration, anchor, expectedRef, ret
     const bound = await writer.bindTopic({ domain, topic, ...binding })
     assert.equal(bound.ok, true, JSON.stringify(bound))
     await writer.syncWithHost()
-    const submit = (commandId, input) => writer.authorCommand({ domain, topic, command: 'resume', commandId, input, attest: true })
+    const submit = (commandId, input) => writer.authorCommand({ domain, topic, command: 'resume', request: { id: commandId }, input, attest: true })
     const refused = async (commandId, input) => {
       const result = await submit(commandId, input)
       assert.ok(result.provisionalOutcomes.some(item => item.reason === 'reentry:stale_or_invalid_command'))
-      assert.equal(extractClaimAssertions(result.fact).length, 0)
+      assert.equal(claimsIn(/** @type {any} */ (result.entry)).length, 0)
     }
     await refused('changed-cut', { predecessor: request.inputs.stateRef })
     await refused('supplied-image', { predecessor: seedRef, stateRef: request.inputs.stateRef })
@@ -49,7 +49,7 @@ export async function proveSignedReentry(configuration, anchor, expectedRef, ret
     if (maxTransitions > 1) await refused('skipped-edge', { predecessor: binding.config.requests[1].predecessor })
     const written = await submit('resume', { predecessor: seedRef, through: maxTransitions })
     assert.ok(written.provisionalOutcomes.some(item => item.status === 'accepted'), JSON.stringify(written.provisionalOutcomes))
-    const claims = extractClaimAssertions(written.fact)
+    const claims = claimsIn(/** @type {any} */ (written.entry))
     assert.equal(claims.length, maxTransitions)
     assert.ok(claims.every(claim => claim.runtime === CONTINUATION_PROFILE))
     await writer.syncWithHost()
@@ -98,7 +98,7 @@ export async function proveSignedReentry(configuration, anchor, expectedRef, ret
     const cold = emptyCas()
     const reader = new LogSession({ logId, host, domains, identity: createLogIdentity(),
       modules: { cas: cold, sandbox: coldSandbox, derive: {
-        policy: { mode: 'trust', trustedSigners: new Set([identity.publicKeyHex]), threshold: 1 },
+        policy: { mode: 'trust', trustedSigners: new Set([identity.id]), threshold: 1 },
         continuationRunners: { [fn]: async (...args) => {
           const result = await verifier.runner(...args)
           executions++

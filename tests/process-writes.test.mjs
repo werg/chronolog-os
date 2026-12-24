@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { seedStandardModules } from '@chronolog/materializer'
-import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
+import { COMMAND_SENDERS, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { createProcTreeDriver, deliverToProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { openJobOs } from './job-helpers.mjs'
@@ -63,13 +63,12 @@ test('each part of an operation brings its own files once, and a drive that refu
   const once = await versions('/a', '/b')
   assert.equal((await submit(deliver('/mnt/c\n'))).outcome, 'accepted')
   assert.deepEqual(await versions('/a', '/b', '/c'), [...once, once[0]], 'a file written once has the version of one write')
-  // The tree names the drive: an operation that names it too would save the files twice
-  const twice = await submit(deliver('/mnt/d\n'), { topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
-  assert.equal(twice.outcome, 'rejected')
-  assert.equal(twice.rejectionCode, 'proc:applies_itself')
-  const shell = await submit({ topic: 'os/dev', command: 'run', input: { command: { cmd: 'echo hi > /mnt/e' } } },
-    { topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'os/dev' } } })
-  assert.equal(shell.rejectionCode, 'os:applies_itself', 'nor is it signed for a shell run')
+  // The files go to the drive with the step. Nobody signs that part, whichever way round they put it
+  const files = { topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { commands: [{ command: 'writeFile', arguments: { path: '/d', text: 'hi' } }] } } }
+  for (const first of [deliver('/mnt/d\n'), { topic: 'os/dev', command: 'run', input: { command: { cmd: 'echo hi > /mnt/d' } } }]) {
+    assert.equal((await submit(first, files)).rejectionCode, 'APPLY_ONLY_BY_FOLD:vfs')
+  }
+  assert.equal(await file('/d'), null)
 
   // The program is told that its file was written. The drive finds that /a is a file
   const before = present(await proc('lines'))
@@ -90,7 +89,7 @@ test('each part of an operation brings its own files once, and a drive that refu
 test('what a job writes to a topic arrives with the step that wrote it, its start included, or the step is refused', { timeout: 300_000 }, async t => {
   const { app, open, exec, proc } = await openJobOs(t, jobs)
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const migrated = await (await app.submit({ updates: [{ topic: 'db', command: 'migrate', input: { command: 'migrate', arguments: { statements: ['CREATE TABLE t (v INTEGER)'] } } }] })).materialized()
   assert.equal(migrated.outcome, 'accepted', migrated.rejectionCode ?? undefined)

@@ -74,7 +74,7 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
   // Retained and restored execution agree: a replica that executes every step and one that
   // trusts the signed claims end with the same file, exit and terminal output.
   for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -89,14 +89,14 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
   }
 })
 
-test('exec refuses a program with no job build, a fact that does not apply the spawn and a forbidden write', { timeout: 120_000 }, async t => {
+test('exec refuses a program with no job build, a write that does not start it and a forbidden write', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, { nano: program('nano', 'nano') })
   const before = await g.app.query('os/dev', null)
   await assert.rejects(g.exec(['ls'], 'ls-1'), /OS_EXEC_REFUSED:os:not_a_terminal_program/u, 'a program without a job build is refused')
   await assert.rejects(g.exec(['nano'], 'w', { writes: ['accounts'] }), /OS_EXEC_REFUSED:os:invalid_writes/u, 'a job writes only the topics a run may')
   const alone = await (await g.app.submit({ updates: [{ topic: 'os/dev', command: 'exec',
     input: { command: { argv: ['nano'] }, pid: 'alone', tty: TTY } }] })).materialized()
-  assert.equal(alone.rejectionCode, 'os:exec_unapplied', 'an exec whose spawn is not applied in its fact is refused')
+  assert.equal(alone.rejectionCode, 'os:exec_unstarted', 'an exec whose program is not started in its write is refused')
   await g.app.sync()
   assert.deepEqual((await g.app.query('os/dev', null)).results, before.results, 'a refused exec records nothing')
   assert.equal(await g.proc('ls-1'), null)
@@ -112,10 +112,14 @@ test('exec refuses a program with no job build, a fact that does not apply the s
   const again = await g.exec(['nano'], 'retry', { operationId: 'exec.retry' })
   assert.equal(again.stateRoot, once.stateRoot)
   assert.equal((await g.app.query('os/dev', null)).results.filter(r => r.operationId === 'exec.retry').length, records, 'a retried exec runs once')
-  // The spawn of an exec is applied only from an OS topic's staged writes.
-  const direct = await (await g.app.submit({ updates: [{ topic: 'procs', command: 'applyFrom',
-    input: { command: 'applyFrom', arguments: { topic: 'vfs' } } }] })).materialized()
-  assert.equal(direct.outcome, 'rejected')
+  // A process starts only from what an OS topic sent with the same write: nobody signs that themselves, and nothing is left to start again
+  const sent = await (await g.app.submit({ updates: [{ topic: 'procs', command: 'applyFrom',
+    input: { command: 'applyFrom', arguments: { commands: [{ command: 'spawn', arguments: { pid: 'forged' } }] } } }] })).materialized()
+  assert.equal(sent.rejectionCode, 'APPLY_ONLY_BY_FOLD:procs')
+  for (const pid of ['forged', 'plain']) {
+    const direct = await (await g.app.submit({ updates: [{ topic: 'procs', command: 'start', input: { command: 'start', arguments: { pid } } }] })).materialized()
+    assert.equal(direct.rejectionCode, 'proc:nothing_to_start')
+  }
 })
 
 test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', { timeout: 240_000 }, async t => {
@@ -215,7 +219,7 @@ test('Ctrl-C interrupts a waiting job through its own raise; a program without o
 
   // Retained and restored execution agree on the interrupted process.
   for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -292,7 +296,7 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   assert.equal(conflict.rejectionCode, 'proc:file_changed', 'concurrent destination changes abort the entire save')
   await g.app.sync()
   assert.equal((await g.proc('stale')).stateRoot, again.stateRoot)
-  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()

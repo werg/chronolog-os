@@ -58,8 +58,6 @@ test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on 
     payload: { inputs, context: { drive: null, users: [{ principal: 'alice', user: 'alice', uid: 1001 }] }, emulator: `cas:sha256-${emulator}` },
     tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: inputs.timeMs, operationId: 'b'.repeat(64) },
     topics: {},
-    executionState: null,
-    publicOnly: true,
     cas: useCas,
     casPartition: 'public',
     readOnly: false,

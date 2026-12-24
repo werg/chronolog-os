@@ -11,6 +11,7 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { zkDeriveOptions } from '../packages/wasm-os/src/zk.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const bundle = readFileSync(new URL('fixtures/zk/pipeline.reference.bundle.json', import.meta.url), 'utf8')
 
@@ -28,7 +29,7 @@ test('zk verify in the shell refuses a process proof alike on every replica, wit
   }
   const app = await open(identity, { policy: { mode: 'execute' }, attest: false, ...zkDeriveOptions() })
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })

@@ -7,7 +7,7 @@ import {
 import { putLinuxState, readLinuxState } from '../experiments/linux-wasm/kernel-step-state.mjs'
 import { bindLinuxPrefix } from '../experiments/linux-wasm/kernel-step.mjs'
 import { CONTINUATION_PROFILE, QuickJsSandbox, readContinuationDescriptor } from '@chronolog/materializer'
-import { extractClaimAssertions } from '@chronolog/derivations'
+import { claimsIn } from '@chronolog/derivations'
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
@@ -72,19 +72,19 @@ test('signed Linux runTo prefixes replay independently from boot under the curre
   await writer.syncWithHost()
   const submit = async (target, predecessor) => {
     const commandId = 'step-' + target + '-' + predecessor.slice(-12)
-    const op = await writer.authorCommand({ domain, topic, command: 'runTo', commandId, input: { target, predecessor }, attest: true })
+    const op = await writer.authorCommand({ domain, topic, command: 'runTo', request: { id: commandId }, input: { target, predecessor }, attest: true })
     await writer.syncWithHost()
     return op
   }
   const first = await submit(2, machine.seed)
-  assert.deepEqual(extractClaimAssertions(first.fact).map(item => item.runtime), [CONTINUATION_PROFILE, CONTINUATION_PROFILE])
+  assert.deepEqual(claimsIn(/** @type {any} */ (first.entry)).map(item => item.runtime), [CONTINUATION_PROFILE, CONTINUATION_PROFILE])
   const prefix = await writer.query(domain, topic, null)
   assert.equal(prefix.step, 2)
   const stale = await submit(3, machine.seed)
   assert.ok(stale.provisionalOutcomes.some(item => item.reason === 'linux:stale_predecessor'))
   assert.deepEqual(await writer.query(domain, topic, null), prefix)
   const next = await submit(3, prefix.resultRef)
-  assert.deepEqual(extractClaimAssertions(next.fact).map(item => item.runtime), [CONTINUATION_PROFILE])
+  assert.deepEqual(claimsIn(/** @type {any} */ (next.entry)).map(item => item.runtime), [CONTINUATION_PROFILE])
   const final = await writer.query(domain, topic, null)
   const fresh = store(), verifier = await install(fresh)
   assert.equal(await fresh.get(parseCasRef(final.resultRef), 'public'), null)

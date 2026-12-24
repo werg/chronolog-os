@@ -6,13 +6,13 @@
 // driver on the pinned CPython.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
   KERNEL_ARGS, KERNEL_PROTOCOL, KERNEL_TEMPLATE_PID, createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, kernelBasis,
   kernelLiveStatus, kernelProgress, kernelUpdates, kernelReply, procTreeKernelTransport, summarizeProgress,
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { imagePython } from './image-python.mjs'
 import { present } from './present.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
@@ -310,7 +310,7 @@ test('the process tree transport submits a cell under the identity of its previe
   const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
   assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver']], 'the process tree names the drive that takes its files')
   assert.equal(submitted[0].operationId, 'kernel.file')
-  assert.equal(submitted[0].authorTimeMs, 12345)
+  assert.equal('authorTimeMs' in submitted[0], false, 'the session dates it')
   assert.deepEqual(Object.keys(present(procs)), ['k'])
 })
 
@@ -640,9 +640,8 @@ reply_plain = driver.handle(kernel, json.dumps(req_plain))
 plain_raw = out2.getvalue()
 print(json.dumps({'streamed_raw': streamed_raw, 'reply_stream': reply_stream, 'plain_raw': plain_raw, 'reply_plain': reply_plain}))
 `
-  const run = spawnSync('python3', ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
-  assert.equal(run.status, 0, run.stderr)
-  const parsed = JSON.parse(present(run.stdout.trim().split('\n').at(-1)))
+  const stdout = await imagePython(harness, { stdin: driver })
+  const parsed = JSON.parse(present(stdout.trim().split('\n').at(-1)))
 
   // Without stream: true, zero progress frames are written
   assert.equal(parsed.plain_raw, '', 'non-streaming request emits no extra progress frames')

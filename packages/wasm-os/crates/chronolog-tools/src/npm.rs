@@ -1,8 +1,8 @@
-use crate::http::{chronolog_http, HttpResponse};
+use crate::http::{chronolog_get_all, Each, HttpResponse};
 use base64::Engine as _;
 use flate2::read::GzDecoder;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -10,6 +10,8 @@ use tar::Archive;
 
 const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
 const DOWNLOAD_COUNTS: &str = "https://api.npmjs.org/versions";
+/// The registry's listing with what an install needs of each version alone.
+const ABBREVIATED: &str = "application/vnd.npm.install-v1+json";
 
 // Pure-Rust FIPS 180-4 SHA-512 (zero external crate deps -> offline Cargo.lock compatible)
 const SHA512_K: [u64; 80] = [
@@ -188,9 +190,10 @@ fn satisfies(version: &str, range: &str) -> bool {
     })
 }
 
-pub fn extract_npm_tarball(data: &[u8], integrity: &str, dest_dir: &Path) -> Result<usize, String> {
+/// Unpack a package into each of `dirs`; returns how many files it has.
+pub fn extract_npm_tarball(data: &[u8], integrity: &str, dirs: &[PathBuf]) -> Result<usize, String> {
     verify_sri(data, integrity)?;
-    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    for dir in dirs { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
     let gz = GzDecoder::new(data);
     let mut ar = Archive::new(gz);
     let mut count = 0usize;
@@ -212,11 +215,13 @@ pub fn extract_npm_tarball(data: &[u8], integrity: &str, dest_dir: &Path) -> Res
         if !valid || clean.as_os_str().is_empty() {
             return Err(format!("NPM_INVALID_FILE: disallowed tarball entry {rel}"));
         }
-        let target = dest_dir.join(clean);
-        if let Some(p) = target.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
         let mut buf = Vec::new();
         entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        fs::write(&target, &buf).map_err(|e| e.to_string())?;
+        for dir in dirs {
+            let target = dir.join(&clean);
+            if let Some(p) = target.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+            fs::write(&target, &buf).map_err(|e| e.to_string())?;
+        }
         count += 1;
     }
     Ok(count)
@@ -247,83 +252,167 @@ fn names_one_version(range: &str) -> bool {
     parse_semver(range).is_some() || (parse_partial(range).is_none() && !range.contains(|c: char| c.is_whitespace() || "^~<>=|*/:".contains(c)))
 }
 
-/// The newest version in `range` of a package whose listing is larger than an OS response. npm's
-/// download counts name every version somebody fetched in the last week, in under 100 KiB.
-fn newest_downloaded<F>(name: &str, range: &str, registry: &str, http_fn: &mut F) -> Result<(String, Value), String>
-where
-    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
-{
-    let enc_name = name.replace('/', "%2F");
-    let refused = |why: &str| format!("NPM_LISTING_TOO_LARGE: {name} has too many versions to list them here for {range}, and {why}. Name one version in full, as {name}@1.2.3.");
-    if registry.trim_end_matches('/') != DEFAULT_REGISTRY { return Err(refused("this registry has no shorter list")); }
-    let counts = http_fn(&format!("{DOWNLOAD_COUNTS}/{enc_name}/last-week"), "GET", None).ok().filter(|res| res.status == 200)
-        .and_then(|res| serde_json::from_slice::<Value>(&res.body).ok())
-        .ok_or_else(|| refused(&format!("npm's shorter list ({DOWNLOAD_COUNTS}) did not answer")))?;
-    let mut fitting: Vec<&String> = counts.get("downloads").and_then(Value::as_object)
-        .map(|all| all.keys().filter(|v| satisfies(v, range)).collect()).unwrap_or_default();
-    fitting.sort_by_key(|v| std::cmp::Reverse(parse_semver(v)));
-    // One taken back since is still counted, so the next one is asked for
-    for version in fitting.into_iter().take(3) {
-        let res = http_fn(&format!("{DEFAULT_REGISTRY}/{enc_name}/{version}"), "GET", None)?;
-        if res.status == 404 { continue; }
-        if res.status != 200 { return Err(format!("NPM_FETCH_FAILED: HTTP {} for {name}@{version}", res.status)); }
-        return Ok((version.clone(), serde_json::from_slice(&res.body).map_err(|e| format!("bad packument: {e}"))?));
-    }
-    Err(refused("npm's shorter list names none that fits"))
+/// What a package's listing says: its tags, and its versions.
+struct Listing { tags: BTreeMap<String, String>, versions: BTreeMap<String, Package> }
+
+/// What is asked next for a range. One version answers in about 3 KiB, the listing of all of them in
+/// megabytes, which every replica keeps; and an OS response holds 8 MiB. npm takes `latest` whenever
+/// the range does, so that one is asked for first.
+enum Next {
+    /// `/<package>/<version>`, or `latest`.
+    One,
+    Listing,
+    /// The listing is larger than an OS response. npm's download counts name every version somebody
+    /// fetched in the last week, in under 100 KiB.
+    Counts,
+    /// Those of the counts that fit, the best one last. One taken back since is still counted.
+    Counted(Vec<String>),
 }
 
-fn fetch_version_metadata<F>(
-    name: &str,
-    range: &str,
-    registry: &str,
-    http_fn: &mut F,
-) -> Result<(String, Value), String>
-where
-    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
-{
-    let enc_name = name.replace('/', "%2F");
-    let base = registry.trim_end_matches('/');
-    let trimmed = if range.trim().is_empty() { "latest" } else { range.trim() };
+/// The registry as an install asks it: everything it wants to know at a time in one go (`look_up`).
+struct Registry<'a, G> {
+    base: String,
+    get: &'a mut G,
+    found: BTreeMap<(String, String), Result<Package, String>>,
+    asking: BTreeMap<(String, String), Next>,
+    latest: BTreeMap<String, Package>,
+    listings: BTreeMap<String, Listing>,
+    /// The bytes of the listings kept.
+    kept: usize,
+}
+/// Listings that are kept for the next range of the same package, in bytes. What is not is asked for again.
+const LISTINGS_KEPT: usize = 4 * 1024 * 1024;
 
-    // One version answers in about 3 KiB, the listing of all of them in up to 40 MiB, and an OS
-    // response holds 8 MiB. npm takes `latest` whenever the range does, so that one is asked for first.
-    let one = names_one_version(trimmed);
-    let direct_url = format!("{base}/{enc_name}/{}", if one { trimmed.strip_prefix('v').unwrap_or(trimmed) } else { "latest" });
-    if let Ok(res) = http_fn(&direct_url, "GET", None) {
-        if res.status >= 200 && res.status < 300 {
-            if let Ok(vobj) = serde_json::from_slice::<Value>(&res.body) {
-                let found = vobj.get("version").and_then(Value::as_str).filter(|v| one || satisfies(v, trimmed)).map(str::to_string);
-                if let Some(ver) = found.filter(|_| vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str).is_some()) {
-                    return Ok((ver, vobj));
-                }
-            }
+impl<G> Registry<'_, G>
+where
+    G: FnMut(&[String], &str, &mut Each) -> Result<(), String>,
+{
+    fn new<'a>(registry: &str, get: &'a mut G) -> Registry<'a, G> {
+        Registry { base: registry.trim_end_matches('/').to_string(), get, found: BTreeMap::new(), asking: BTreeMap::new(), latest: BTreeMap::new(), listings: BTreeMap::new(), kept: 0 }
+    }
+
+    /// The package `range` of `name` takes, or nothing while `look_up` has not found out.
+    fn find(&self, name: &str, range: &str) -> Result<Option<Package>, String> {
+        self.found.get(&(name.to_string(), range.to_string())).cloned().transpose()
+    }
+
+    fn url(&self, name: &str, range: &str, next: &Next) -> String {
+        let enc_name = name.replace('/', "%2F");
+        let version = |version: &str| format!("{}/{enc_name}/{version}", self.base);
+        match next {
+            Next::One => version(if names_one_version(range) { range.strip_prefix('v').unwrap_or(range) } else { "latest" }),
+            Next::Listing => format!("{}/{enc_name}", self.base),
+            Next::Counts => format!("{DOWNLOAD_COUNTS}/{enc_name}/last-week"),
+            Next::Counted(fitting) => version(fitting.last().map_or("", String::as_str)),
         }
     }
 
-    // The registry's abbreviated listing takes an Accept header, which an OS request cannot carry,
-    // so this is the full one.
-    let url = format!("{base}/{enc_name}");
-    let res = match http_fn(&url, "GET", None) {
-        Err(error) if error.contains("too_large") => return newest_downloaded(name, trimmed, registry, http_fn),
-        other => other?,
-    };
-    if res.status < 200 || res.status >= 300 {
-        return Err(format!("NPM_FETCH_FAILED: HTTP {} for {url}", res.status));
+    /// Ask one thing more for each of `wanted` (a name and a range): afterwards it is found, or its next question is known.
+    fn look_up(&mut self, wanted: Vec<(String, String)>) -> Result<(), String> {
+        let mut asked: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for key in wanted {
+            let range = version_range(&key.1);
+            let next = self.asking.remove(&key).unwrap_or(Next::One);
+            let next = match (next, self.listings.get(&key.0), self.latest.get(&key.0)) {
+                (Next::One | Next::Listing, Some(listing), _) => { self.found.insert(key.clone(), choose(&key.0, range, listing)); continue; }
+                (Next::One, _, Some(latest)) if !names_one_version(range) => {
+                    if satisfies(&latest.version, range) { self.found.insert(key, Ok(latest.clone())); continue; }
+                    Next::Listing
+                }
+                (next, _, _) => next,
+            };
+            let waiting = asked.entry(self.url(&key.0, range, &next)).or_default();
+            if !waiting.contains(&key) { waiting.push(key.clone()); }
+            self.asking.insert(key, next);
+        }
+        let (urls, waiting): (Vec<String>, Vec<_>) = asked.into_iter().unzip();
+        if urls.is_empty() { return Ok(()); }
+        let Registry { base, get, found, asking, latest, listings, kept } = self;
+        get(&urls, ABBREVIATED, &mut |at, answer| {
+            let name = &waiting[at][0].0;
+            let bytes = answer.as_ref().map_or(0, |res| res.body.len());
+            let about = read_answer(answer, &urls[at]);
+            // Read once for all who wait for it: they ask the same of the same package
+            let (mut one, mut listing) = (None, None);
+            match (&about, &asking[&waiting[at][0]]) {
+                (Ok(about), Next::One | Next::Counted(_)) => one = Some(Package::read(name, about)).filter(|p| !p.version.is_empty() && !p.resolved.is_empty()),
+                (Ok(about), Next::Listing) => listing = Listing::read(name, about),
+                _ => {}
+            }
+            for key in &waiting[at] {
+                let range = version_range(&key.1);
+                let told = match (asking.remove(key).unwrap_or(Next::One), &about) {
+                    // The person said no, and is not asked the same again
+                    (_, Err(error)) if error == "http:denied" => Err(error.clone()),
+                    (Next::One, _) => Ok(match &one {
+                        Some(package) if names_one_version(range) || satisfies(&package.version, range) => Told::Is(package.clone()),
+                        _ => Told::Ask(Next::Listing),
+                    }),
+                    (Next::Listing, Err(error)) if error.contains("too_large") =>
+                        if base == DEFAULT_REGISTRY { Ok(Told::Ask(Next::Counts)) } else { Err(too_many(name, range, "this registry has no shorter list")) },
+                    (Next::Listing, Err(error)) => Err(error.clone()),
+                    (Next::Listing, Ok(_)) => listing.as_ref().ok_or_else(|| format!("NPM_NO_VERSIONS: {name}"))
+                        .and_then(|listing| choose(name, range, listing)).map(Told::Is),
+                    (Next::Counts, about) => about.as_ref().ok().and_then(|about| about.get("downloads")?.as_object()).map(|all| {
+                        let mut fitting: Vec<String> = all.keys().filter(|v| satisfies(v, range)).cloned().collect();
+                        fitting.sort_by_key(|v| parse_semver(v));
+                        Told::Ask(Next::Counted(fitting.split_off(fitting.len().saturating_sub(3))))
+                    }).ok_or_else(|| too_many(name, range, &format!("npm's shorter list ({DOWNLOAD_COUNTS}) did not answer"))),
+                    (Next::Counted(_), Err(error)) if !error.contains("HTTP 404") => Err(error.clone()),
+                    (Next::Counted(mut fitting), _) => Ok(match &one {
+                        Some(package) => Told::Is(package.clone()),
+                        None => { fitting.pop(); Told::Ask(Next::Counted(fitting)) }
+                    }),
+                };
+                match told {
+                    Ok(Told::Ask(Next::Counted(fitting))) if fitting.is_empty() => { found.insert(key.clone(), Err(too_many(name, range, "npm's shorter list names none that fits"))); }
+                    Ok(Told::Ask(next)) => { asking.insert(key.clone(), next); }
+                    Ok(Told::Is(package)) => { found.insert(key.clone(), Ok(package)); }
+                    Err(error) => { found.insert(key.clone(), Err(error)); }
+                }
+            }
+            if let Some(package) = one.filter(|_| urls[at].ends_with("/latest")) { latest.insert(name.clone(), package); }
+            if let Some(listing) = listing.filter(|_| *kept + bytes <= LISTINGS_KEPT) { *kept += bytes; listings.insert(name.clone(), listing); }
+            Ok(())
+        })
     }
-    let doc: Value = serde_json::from_slice(&res.body).map_err(|e| format!("bad packument: {e}"))?;
-    let versions = doc.get("versions").and_then(Value::as_object)
-        .ok_or_else(|| format!("NPM_NO_VERSIONS: {name}"))?;
-    let tagged = |tag: &str| doc.get("dist-tags").and_then(|t| t.get(tag)).and_then(Value::as_str).map(str::to_string);
-    let latest = tagged("latest");
-    let chosen_ver = if one {
-        tagged(trimmed).or_else(|| versions.keys().find(|v| parse_semver(v) == parse_semver(trimmed)).cloned())
+}
+
+/// What an answer says about a range: the package it takes, or what to ask then.
+enum Told { Is(Package), Ask(Next) }
+
+fn read_answer(answer: Result<HttpResponse, String>, url: &str) -> Result<Value, String> {
+    let answer = answer?;
+    if !(200..300).contains(&answer.status) { return Err(format!("NPM_FETCH_FAILED: HTTP {} for {url}", answer.status)); }
+    serde_json::from_slice(&answer.body).map_err(|e| format!("bad packument: {e}"))
+}
+
+fn version_range(range: &str) -> &str { if range.trim().is_empty() { "latest" } else { range.trim() } }
+
+fn too_many(name: &str, range: &str, why: &str) -> String {
+    format!("NPM_LISTING_TOO_LARGE: {name} has too many versions to list them here for {range}, and {why}. Name one version in full, as {name}@1.2.3.")
+}
+
+impl Listing {
+    fn read(name: &str, about: &Value) -> Option<Listing> {
+        let versions = about.get("versions")?.as_object()?;
+        Some(Listing {
+            tags: strings(about.get("dist-tags")),
+            versions: versions.iter().map(|(version, about)| (version.clone(), Package { version: version.clone(), ..Package::read(name, about) })).collect(),
+        })
+    }
+}
+
+/// As npm chooses: `latest` when the range takes it, else the newest version it takes.
+fn choose(name: &str, range: &str, listing: &Listing) -> Result<Package, String> {
+    let versions = &listing.versions;
+    let version = if names_one_version(range) {
+        listing.tags.get(range).or_else(|| versions.keys().find(|v| parse_semver(v) == parse_semver(range)))
     } else {
-        // As npm chooses: `latest` when the range takes it, else the newest version it takes
-        latest.filter(|v| satisfies(v, trimmed))
-            .or_else(|| versions.keys().filter(|v| satisfies(v, trimmed)).max_by_key(|v| parse_semver(v)).cloned())
+        listing.tags.get("latest").filter(|v| satisfies(v, range))
+            .or_else(|| versions.keys().filter(|v| satisfies(v, range)).max_by_key(|v| parse_semver(v)))
     }.ok_or_else(|| format!("NPM_NO_MATCHING_VERSION: {name}@{range}"))?;
-    let vobj = versions.get(&chosen_ver).cloned().ok_or_else(|| format!("missing version {chosen_ver}"))?;
-    Ok((chosen_ver, vobj))
+    versions.get(version).cloned().ok_or_else(|| format!("missing version {version}"))
 }
 
 /// `node_modules/.bin/<command>`: a script that runs `entry` of the package, as pnpm writes it. The
@@ -438,15 +527,15 @@ fn asked(name: &str, range: &str) -> Result<(String, String), String> {
 
 /// Chooses a version for every dependency and a place for every version, as npm does: as high in the tree
 /// as it goes, and under the package that needs it where another version is in the way. What `lock` names
-/// and still fits is taken as it is; `find` asks the registry for the rest.
+/// and still fits is taken as it is; `find` has the rest from the registry. What it does not know yet
+/// is left out, and so is what that needs: the tree is whole once `find` knew all it was asked for.
 fn resolve<F>(roots: &BTreeMap<String, String>, lock: &Tree, mut find: F) -> Result<Tree, String>
 where
-    F: FnMut(&str, &str) -> Result<Package, String>,
+    F: FnMut(&str, &str) -> Result<Option<Package>, String>,
 {
     #[derive(Clone, Copy, PartialEq)]
     enum Kind { Needed, Optional, Peer }
     let mut tree = Tree::new();
-    let mut known: BTreeMap<(String, String), Package> = BTreeMap::new();
     // Who found which package where: a place between the two would hide it
     let mut found: Vec<(String, String, String)> = Vec::new();
     let mut wanted: VecDeque<(String, String, String, Kind)> = roots.iter().map(|(n, r)| (String::new(), n.clone(), r.clone(), Kind::Needed)).collect();
@@ -468,10 +557,11 @@ where
             }
         }
         let locked = levels.iter().map(|level| place_of(level, &name)).find_map(|place| lock.get(&place)).filter(|p| fits(p));
-        let package = match locked.or_else(|| known.get(&(real.clone(), range.clone()))) {
+        let package = match locked {
             Some(package) => package.clone(),
             None => match find(&real, &range) {
-                Ok(package) => { known.insert((real, range), package.clone()); package }
+                Ok(Some(package)) => package,
+                Ok(None) => continue,
                 Err(_) if kind == Kind::Optional => continue,
                 Err(error) => return Err(error),
             },
@@ -495,6 +585,25 @@ where
     Ok(tree)
 }
 
+/// `resolve`, with everything one round over the tree lacks asked of the registry at once: as many
+/// requests as the tree is deep, not as it has packages.
+fn resolve_from<G>(roots: &BTreeMap<String, String>, lock: &Tree, registry: &mut Registry<G>) -> Result<Tree, String>
+where
+    G: FnMut(&[String], &str, &mut Each) -> Result<(), String>,
+{
+    loop {
+        let mut unknown = Vec::new();
+        let tree = resolve(roots, lock, |name, range| {
+            let found = registry.find(name, range);
+            if let Ok(None) = found { unknown.push((name.to_string(), range.to_string())); }
+            found
+        });
+        // An error may be of a tree that lacks something still
+        if unknown.is_empty() { return tree; }
+        registry.look_up(unknown)?;
+    }
+}
+
 /// The packages a `package-lock.json` names, none if there is no such file or an older kind of it.
 fn read_lock(file: &Path) -> Tree {
     read_json(file).get("packages").and_then(Value::as_object).map(|all| all.iter()
@@ -504,32 +613,45 @@ fn read_lock(file: &Path) -> Tree {
 
 /// Makes `node_modules` hold `tree`: what is there already stays, and what `before` put there and
 /// nothing needs any more goes.
-fn write_tree<F>(tree: &Tree, before: &Tree, cwd: &Path, http_fn: &mut F) -> Result<usize, String>
+fn write_tree<G>(tree: &Tree, before: &Tree, cwd: &Path, get: &mut G) -> Result<usize, String>
 where
-    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
+    G: FnMut(&[String], &str, &mut Each) -> Result<(), String>,
 {
     for place in before.keys().filter(|place| !tree.contains_key(*place)) { let _ = fs::remove_dir_all(cwd.join(place)); }
     let bins = cwd.join("node_modules/.bin");
     for command in before.iter().filter(|(place, _)| parent_of(place).is_empty()).flat_map(|(_, p)| p.bin.keys()).filter(|c| !c.contains('/') && !c.starts_with('.')) {
         let _ = fs::remove_file(bins.join(command));
     }
-    let mut added = 0;
-    // A place comes before those under it, so one that is written anew takes them with it
+    // Each archive once, with every place its package goes to
+    let mut archives: BTreeMap<&str, (&Package, Vec<PathBuf>)> = BTreeMap::new();
+    let mut anew: BTreeSet<&str> = BTreeSet::new();
     for (place, package) in tree {
         let dir = cwd.join(place);
         let there = read_json(&dir.join("package.json"));
-        let at = format!("{}@{}", package.name, package.version);
-        if before.get(place).is_none_or(|old| old.integrity != package.integrity) || there.get("version").and_then(Value::as_str) != Some(&package.version) {
-            if package.resolved.is_empty() { return Err(format!("missing tarball for {at}")); }
-            let tgz = http_fn(&package.resolved, "GET", None).map_err(|error| if error.contains("too_large") {
-                format!("NPM_PACKAGE_TOO_LARGE: {at} is packed in more than the 8 MiB an OS response holds, so it cannot be installed here.")
-            } else { error })?;
-            if tgz.status < 200 || tgz.status >= 300 { return Err(format!("NPM_TARBALL_FAILED: HTTP {} for {}", tgz.status, package.resolved)); }
-            let _ = fs::remove_dir_all(&dir);
-            extract_npm_tarball(&tgz.body, &package.integrity, &dir).map_err(|e| format!("{at}: {e}"))?;
-            added += 1;
+        // A place comes before those under it, and one that is written anew takes them with it
+        if anew.contains(parent_of(place)) || before.get(place).is_none_or(|old| old.integrity != package.integrity) || there.get("version").and_then(Value::as_str) != Some(&package.version) {
+            if package.resolved.is_empty() { return Err(format!("missing tarball for {}@{}", package.name, package.version)); }
+            anew.insert(place);
+            archives.entry(&package.resolved).or_insert((package, Vec::new())).1.push(dir);
         }
     }
+    let added = archives.values().map(|(_, dirs)| dirs.len()).sum();
+    let (urls, archives): (Vec<String>, Vec<_>) = archives.into_iter().map(|(url, archive)| (url.to_string(), archive)).unzip();
+    let mut cleared = false;
+    get(&urls, "*/*", &mut |i, answer| {
+        let (package, dirs) = &archives[i];
+        let at = format!("{}@{}", package.name, package.version);
+        let tgz = answer.map_err(|error| if error.contains("too_large") {
+            format!("NPM_PACKAGE_TOO_LARGE: {at} is packed in more than the 8 MiB an OS response holds, so it cannot be installed here.")
+        } else { error })?;
+        if tgz.status < 200 || tgz.status >= 300 { return Err(format!("NPM_TARBALL_FAILED: HTTP {} for {}", tgz.status, package.resolved)); }
+        // Before the first is written, and not before the registry answered
+        if !std::mem::replace(&mut cleared, true) {
+            for dir in archives.iter().flat_map(|(_, dirs)| dirs) { let _ = fs::remove_dir_all(dir); }
+        }
+        extract_npm_tarball(&tgz.body, &package.integrity, dirs).map_err(|e| format!("{at}: {e}"))?;
+        Ok(())
+    })?;
     for (place, package) in tree {
         for (command, entry) in &package.bin {
             link_bin(&cwd.join(parent_of(place)).join("node_modules/.bin"), name_at(place), command, entry)
@@ -556,9 +678,9 @@ fn write_lock(cwd: &Path, pkg: &Value, tree: &Tree) -> Result<(), String> {
     write_json(&cwd.join("package-lock.json"), &lock)
 }
 
-pub fn run_npm_with<F, R>(args: &[String], cwd: &Path, mut http_fn: F, mut run_shell: R) -> i32
+pub fn run_npm_with<G, R>(args: &[String], cwd: &Path, mut get: G, mut run_shell: R) -> i32
 where
-    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
+    G: FnMut(&[String], &str, &mut Each) -> Result<(), String>,
     R: FnMut(&str, &Path) -> Result<i32, String>,
 {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
@@ -587,34 +709,47 @@ where
             let before = read_lock(&lock_path);
             let mut lock = before.clone();
             let mut done = || -> Result<(usize, usize), String> {
-                let mut find = |name: &str, range: &str| {
-                    if exact { return Err(format!("package.json and package-lock.json do not agree on {name}@{range}. Run npm install to bring them together.")); }
-                    fetch_version_metadata(name, range, &registry, &mut http_fn).map(|(version, about)| Package { version, ..Package::read(name, &about) })
-                };
+                let mut registry = Registry::new(&registry, &mut get);
+                // Named by hand without a version, it is looked up anew, and package.json then says what was found
+                let newest = |range: &str| names_one_version(range) && parse_semver(range).is_none();
+                let mut unknown = Vec::new();
+                for spec in named.iter().filter(|_| !removes) {
+                    let (name, range) = split_spec(spec);
+                    unknown.push(asked(name, range)?);
+                }
+                loop {
+                    unknown.retain(|(name, range)| newest(range) && matches!(registry.find(name, range), Ok(None)));
+                    if unknown.is_empty() { break; }
+                    registry.look_up(unknown.clone())?;
+                }
                 for spec in &named {
                     let (name, range) = split_spec(spec);
                     for section in ["dependencies", "devDependencies"] {
                         if let Some(m) = pkg.get_mut(section).and_then(Value::as_object_mut) { m.remove(name); }
                     }
                     if removes { continue; }
-                    // Named by hand it is looked up anew, and package.json then says what was found
                     let place = place_of("", name);
                     lock.remove(&place);
                     let (real, wanted) = asked(name, range)?;
-                    let range = if names_one_version(&wanted) && parse_semver(&wanted).is_none() {
-                        let package = find(&real, &wanted)?;
-                        let caret = format!("^{}", package.version);
-                        lock.insert(place, package);
-                        if real == name { caret } else { format!("npm:{real}@{caret}") }
-                    } else { range.to_string() };
+                    let range = match registry.find(&real, &wanted)? {
+                        Some(package) if newest(&wanted) => {
+                            let caret = format!("^{}", package.version);
+                            lock.insert(place, package);
+                            if real == name { caret } else { format!("npm:{real}@{caret}") }
+                        }
+                        _ => range.to_string(),
+                    };
                     let section = if save_dev { "devDependencies" } else { "dependencies" };
                     if !pkg.get(section).is_some_and(Value::is_object) { pkg[section] = json!({}); }
                     pkg[section][name] = json!(range);
                 }
-                let tree = resolve(&roots_of(&pkg, false), &lock, find)?;
+                let roots = roots_of(&pkg, false);
+                let tree = if exact {
+                    resolve(&roots, &lock, |name, range| Err(format!("package.json and package-lock.json do not agree on {name}@{range}. Run npm install to bring them together.")))?
+                } else { resolve_from(&roots, &lock, &mut registry)? };
                 if exact { let _ = fs::remove_dir_all(cwd.join("node_modules")); }
                 let installed = if production { resolve(&roots_of(&pkg, true), &tree, |name, range| Err(format!("{name}@{range} is not in the tree")))? } else { tree.clone() };
-                let added = write_tree(&installed, &before, cwd, &mut http_fn)?;
+                let added = write_tree(&installed, &before, cwd, &mut get)?;
                 if !named.is_empty() { write_json(&pkg_path, &pkg)?; }
                 if !exact { write_lock(cwd, &pkg, &tree)?; }
                 Ok((added, before.keys().filter(|place| !tree.contains_key(*place)).count()))
@@ -701,12 +836,13 @@ pub fn run_npx(args: &[String], cwd: &Path) -> i32 {
 }
 
 pub fn run_npm(args: &[String], cwd: &Path) -> i32 {
-    run_npm_with(args, cwd, chronolog_http, |script, dir| run_with_bins(&["sh".into(), "-c".into(), script.into()], dir))
+    run_npm_with(args, cwd, chronolog_get_all, |script, dir| run_with_bins(&["sh".into(), "-c".into(), script.into()], dir))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{interpreter, names_one_version, path_with_bins, resolve, satisfies, Package, Tree};
+    use super::{interpreter, names_one_version, path_with_bins, resolve, resolve_from, satisfies, Package, Registry, Tree, DEFAULT_REGISTRY};
+    use crate::http::{Each, HttpResponse};
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
     use std::path::Path;
@@ -718,7 +854,7 @@ mod tests {
         let tree = resolve(&roots, lock, |name, range| {
             asked.push(format!("{name}@{range}"));
             registry.iter().find(|(n, about)| *n == name && (range == "latest" || satisfies(about["version"].as_str().unwrap(), range)))
-                .map(|(n, about)| Package::read(n, about)).ok_or_else(|| format!("no {name}@{range}"))
+                .map(|(n, about)| Some(Package::read(n, about))).ok_or_else(|| format!("no {name}@{range}"))
         });
         (tree, asked)
     }
@@ -748,6 +884,49 @@ mod tests {
         assert_eq!((moved["node_modules/commander"].version.as_str(), moved["node_modules/cli/node_modules/commander"].version.as_str()), ("2.20.3", "15.1.0"));
         assert!(asked.contains(&"commander@^2".to_string()));
         assert!(!moved.contains_key("node_modules/terser/node_modules/commander"));
+    }
+
+    #[test]
+    fn what_the_tree_lacks_is_asked_for_together_and_nothing_twice() {
+        // a needs an old b and c; c needs another old b; big has a listing no response holds
+        let one = |name: &str, version: &str, needs: Value| json!({ "name": name, "version": version, "dependencies": needs, "dist": { "tarball": format!("https://r/{name}-{version}.tgz") } });
+        let pages = BTreeMap::from([
+            ("a/latest", one("a", "1.0.0", json!({ "b": "^1", "c": "^1" }))),
+            ("b/latest", one("b", "3.0.0", json!({}))),
+            ("b", json!({ "dist-tags": { "latest": "3.0.0" }, "versions": { "1.4.0": one("b", "1.4.0", json!({})), "2.0.0": one("b", "2.0.0", json!({})), "3.0.0": one("b", "3.0.0", json!({})) } })),
+            ("c/latest", one("c", "1.0.0", json!({ "b": "^2" }))),
+            ("big/latest", one("big", "9.0.0", json!({}))),
+            ("big/8.2.0", one("big", "8.2.0", json!({}))),
+        ]);
+        let mut rounds: Vec<Vec<String>> = Vec::new();
+        let mut get = |urls: &[String], _: &str, each: &mut Each| {
+            rounds.push(urls.iter().map(|url| url.replace(DEFAULT_REGISTRY, "")).collect());
+            // Answers come in any order
+            for (at, url) in urls.iter().enumerate().rev() {
+                let page = url.strip_prefix(DEFAULT_REGISTRY).map(|path| pages.get(&path[1..]));
+                each(at, match page {
+                    None => Ok((200, json!({ "downloads": { "8.2.0": 5, "8.3.0": 1, "9.0.0": 9 } }))),
+                    Some(Some(page)) => Ok((200, page.clone())),
+                    Some(None) if url.ends_with("/big") => Err("http:too_large".to_string()),
+                    Some(None) => Ok((404, json!({}))),
+                }.map(|(status, page)| HttpResponse { status, headers: BTreeMap::new(), body: page.to_string().into_bytes() }))?;
+            }
+            Ok(())
+        };
+        let roots = BTreeMap::from([("a".to_string(), "^1".to_string()), ("big".to_string(), "^8".to_string())]);
+        let tree = resolve_from(&roots, &Tree::new(), &mut Registry::new(DEFAULT_REGISTRY, &mut get)).unwrap();
+        assert_eq!(shown(&tree).join(" "), ">a@1.0.0 >b@1.4.0 >big@8.2.0 >c@1.0.0 >c/>b@2.0.0");
+        assert_eq!(rounds, [vec!["/a/latest", "/big/latest"], vec!["/b/latest", "/big", "/c/latest"],
+            vec!["https://api.npmjs.org/versions/big/last-week", "/b"], vec!["/big/8.3.0"], vec!["/big/8.2.0"]]);
+
+        // Nearest refusal: a person who says no is asked once
+        let mut asked = 0;
+        let mut denied = |urls: &[String], _: &str, each: &mut Each| {
+            asked += 1;
+            (0..urls.len()).try_for_each(|at| each(at, Err("http:denied".to_string())))
+        };
+        assert_eq!(resolve_from(&roots, &Tree::new(), &mut Registry::new(DEFAULT_REGISTRY, &mut denied)).unwrap_err(), "http:denied");
+        assert_eq!(asked, 1);
     }
 
     #[test]

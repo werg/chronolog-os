@@ -5,6 +5,7 @@
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, osSettlement, runOnOs } from '../os.mjs'
+import { COMMAND_SENDERS } from '../jobs.mjs'
 /** @import { Session } from '../shapes.mjs' */
 
 /** @typedef {{ pass: boolean, reason?: string, exitCode?: number | null, firstLine?: string, enosys?: boolean }} Judged */
@@ -43,40 +44,35 @@ export async function openScratchLog(/** @type {string[]} */ topics = ['vfs', 'o
     prefetch: false, derive: { policy: { mode: 'execute' }, attest: false } })
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })
+  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })
   if (!bound.ok) throw new Error('SMOKE_VFS_BIND_REFUSED')
   await app.sync()
   return { app, host, genesis, identity }
 }
 
 /**
- * Smoke-run converted WASI commands. `packages`: `[{ name, pkgRef, exceptions }]` already in
- * `app.cas` (from packageOutput on the same CAS). One OS per exception profile.
+ * Smoke-run converted WASI commands. `packages`: `[{ name, pkgRef }]` already in
+ * `app.cas` (from packageOutput on the same CAS).
  * @param {Session} app
- * @param {{ name: string, pkgRef: string, exceptions?: string | null }[]} packages
+ * @param {{ name: string, pkgRef: string }[]} packages
  */
 export async function smokeWasi(app, packages, { maxFuel = 2_000_000_000 } = {}) {
   /** @type {Record<string, CommandSmoke>} */
   const results = {}
-  for (const eh of [false, true]) {
-    const group = packages.filter(p => (p.exceptions === 'wasm-eh-v1') === eh)
-    if (!group.length) continue
-    const name = eh ? 'smoke-eh' : 'smoke'
-    await createOs(app, { name, packages: Object.fromEntries(group.map(p => [p.name, p.pkgRef])), maxFuel,
-      ...(eh ? { exceptions: 'wasm-eh-v1' } : {}) })
-    for (const p of group) {
-      /** @type {CommandSmoke['tries']} */
-      const tries = []
-      for (const flag of ['--version', '--help']) {
-        /** @type {SmokeRun} */
-        const run = await runOnOs(app, { name, cmd: `/pkg/${p.name} ${flag} </dev/null`, ephemeral: 'always' }).catch(error => ({ code: /** @type {Error} */ (error).message }))
-        const judged = judgeRun(run.result, run.code)
-        tries.push({ args: [flag], ...judged })
-        if (judged.pass) break
-      }
-      const last = /** @type {CommandSmoke['tries'][number]} both flags were tried or one passed */ (tries.at(-1))
-      results[p.name] = { pass: last.pass, runtime: 'wasi-proc-v3', tries }
+  if (!packages.length) return results
+  await createOs(app, { name: 'smoke', packages: Object.fromEntries(packages.map(p => [p.name, p.pkgRef])), maxFuel })
+  for (const p of packages) {
+    /** @type {CommandSmoke['tries']} */
+    const tries = []
+    for (const flag of ['--version', '--help']) {
+      /** @type {SmokeRun} */
+      const run = await runOnOs(app, { name: 'smoke', cmd: `/pkg/${p.name} ${flag} </dev/null`, ephemeral: 'always' }).catch(error => ({ code: /** @type {Error} */ (error).message }))
+      const judged = judgeRun(run.result, run.code)
+      tries.push({ args: [flag], ...judged })
+      if (judged.pass) break
     }
+    const last = /** @type {CommandSmoke['tries'][number]} both flags were tried or one passed */ (tries.at(-1))
+    results[p.name] = { pass: last.pass, runtime: 'wasi-proc-v3', tries }
   }
   return results
 }

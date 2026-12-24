@@ -14,6 +14,7 @@ import { createMachine, linuxBootBundle, runOnMachine } from '../packages/vm/src
 import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 let hasArtifacts = existsSync(REACTOR_WASM_PATH)
 if (hasArtifacts) {
@@ -47,11 +48,11 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
   }
 
   const submitter = await open(alice, { mode: 'execute' }, true)
-  const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.publicKeyHex]), threshold: 1 }, false)
+  const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 }, false)
   try {
     const std = await seedStandardModules(/** @type {any} */ (submitter.cas)) // each vendored package declares its own copy of the class
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await submitter.sync()
 
     await createMachine(submitter, { name: 'dev' })

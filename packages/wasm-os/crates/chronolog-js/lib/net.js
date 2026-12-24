@@ -109,5 +109,4 @@ const cluster = Object.assign(new EventEmitter(), { isPrimary: true, isMaster: t
   setupPrimary() {}, setupMaster() {}, fork: absent('second process beside this one'), disconnect(done) { if (done) process.nextTick(done) } })
 Object.assign(exports, { net, tls, dns, dnsPromises, dgram, http2, inspector, inspectorPromises: { ...inspector, Session: SessionPromises }, cluster,
   trace_events: { createTracing: ({ categories = [] } = {}) => ({ categories: categories.join(','), enabled: false, enable() {}, disable() {} }), getEnabledCategories: () => undefined },
-  wasi: { WASI: class WASI { constructor() { absent('WASI host in node')() } } },
-  repl: { start: absent('Node REPL (run `node -i`)'), REPLServer: class REPLServer {}, REPL_MODE_SLOPPY: Symbol('repl-sloppy'), REPL_MODE_STRICT: Symbol('repl-strict'), builtinModules: [], Recoverable: class Recoverable extends SyntaxError {} } })
+  wasi: { WASI: class WASI { constructor() { absent('WASI host in node')() } } } })

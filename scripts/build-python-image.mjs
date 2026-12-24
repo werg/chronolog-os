@@ -26,8 +26,9 @@
 // CHRONOLOG_WHEEL_CACHE when set. The wheelhouse (artifacts/python-wheels/, mounted at /pkg/wheels)
 // holds the image's wasm32-wasi builds and their pure dependencies as wheel files, which pip
 // installs offline and before asking PyPI (chronolog_pip). The interpreter and every extension
-// module must be within Chronolog's compile budget (PYTHON_IMAGE_TOO_COMPLEX otherwise). Bytecode is compiled by the builder's python3.13 (named in the
-// index), with hash-based .pyc files, so a rebuild gives the same bytes. The one-shot builds of
+// module must be within Chronolog's compile budget (PYTHON_IMAGE_TOO_COMPLEX otherwise). Bytecode is
+// compiled by the interpreter being shipped (its version is named in the index), with hash-based
+// .pyc files, so a rebuild gives the same bytes and needs no Python on the host. The one-shot builds of
 // the interpreter and of every extension module (artifacts/python-builds/<key>.wasm: each lowered
 // and metered as a run does it, `wasiProcV3Build`, for the memory a Python run has) are named in
 // the index next to the digest of their source (`builds.programs`), so the interpreter package pins
@@ -46,7 +47,7 @@ import { computeBlobDagHash } from '@chronolog/records'
 import { PYTHON_IMAGE_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { assertCompileBudget } from './build-job-programs.mjs'
-import { pythonBytecode, pythonLibraryFiles, pythonPackages } from '../packages/wasm-os/src/python-libs.mjs'
+import { compiledSources, pythonBytecode, pythonLibraryFiles, pythonPackages } from '../packages/wasm-os/src/python-libs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
 export const PYTHON_DIR = 'python3'
@@ -95,7 +96,7 @@ export function assertSlotBytes(files) {
  * The Chronolog modules below /pkg/python3, with their bytecode as the rest of the library has it:
  * every Python start runs sitecustomize, and compiling it took a quarter of the start.
  */
-const driverFiles = () => ({ ...under('lib/', PYTHON_DRIVERS), ...under('lib/', pythonBytecode(PYTHON_DIR, PYTHON_DRIVERS).files) })
+const driverFiles = bytecode => ({ ...under('lib/', PYTHON_DRIVERS), ...under('lib/', bytecode) })
 
 export function imageSlot(dir, { drivers = PYTHON_DRIVERS } = {}) {
   const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8'))
@@ -112,23 +113,31 @@ export function imageSlot(dir, { drivers = PYTHON_DRIVERS } = {}) {
   Object.assign(files, under('lib/', drivers))
   assertSlotBytes(files)
   return {
-    version: built.cpython.version, exceptions: manifest.exceptions ?? null, linking: manifest.linking?.mode ?? 'static',
+    version: built.cpython.version, linking: manifest.linking?.mode ?? 'static',
     source: { ...built, image: manifest.name, wasmSha256: manifest.wasm?.sha256 ?? null,
       packages: (manifest.packages ?? []).map(p => `${p.pname}@${p.version}`) },
     files,
   }
 }
 
-async function libraries(names) {
+/**
+ * The pinned libraries, each with its bytecode, and with `drivers` the Chronolog modules' own: one
+ * run of `interpreter` compiles all of it.
+ */
+async function libraries(names, interpreter, compiler, drivers) {
   const cache = process.env.CHRONOLOG_WHEEL_CACHE
   const fetchFn = cache ? async url => new Response(readFileSync(join(cache, basename(new URL(url).pathname)))) : fetch
-  const out = []
-  for (const name of names) {
-    const { pin, files, paths, compiler } = await pythonLibraryFiles(name, pythonPackages[name], fetchFn, true)
-    if (paths.length) throw new Error(`PYTHON_IMAGE_LIBRARY_NOT_PURE:${name}`)
-    out.push({ name, version: pin.version, wheel: { url: pin.url, sha256: pin.sha256 }, compiler, files: under('lib/', files) })
+  const fetched = await pythonLibraryFiles(names.map(name => [name, pythonPackages[name]]), fetchFn)
+  for (const { name, paths } of fetched) if (paths.length) throw new Error(`PYTHON_IMAGE_LIBRARY_NOT_PURE:${name}`)
+  const made = await pythonBytecode({
+    ...Object.fromEntries(fetched.map(({ name, files }) => [name, compiledSources(files)])),
+    ...(drivers && { [PYTHON_DIR]: PYTHON_DRIVERS }),
+  }, interpreter)
+  return {
+    driverBytecode: made[PYTHON_DIR] ?? {},
+    libs: fetched.map(({ name, pin, files }) => ({ name, version: pin.version, wheel: { url: pin.url, sha256: pin.sha256 }, compiler,
+      files: under('lib/', { ...files, ...made[name] }) })),
   }
-  return out
 }
 
 /** The index and every file (path below artifacts/ -> bytes). */
@@ -162,14 +171,14 @@ export function readWheelhouse(dir) {
 /**
  * The interpreter and each extension module a run of it can load (a dynamic interpreter's side
  * modules, in the slot and in the wheels; a static one loads none), each with its lowering
- * (`main`, `static`, `side`, or `none` for an interpreter without exceptions) and the one-shot
+ * (`main` or `static` for the interpreter, `side`) and the one-shot
  * build a run with `maxMemoryBytes` compiles of it: `source` is `<dir>/<path>`, or
  * `<wheel dir>/<wheel>!<path in it>`. A module that appears twice (by digest and lowering) is built
  * once.
  */
 export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes } = {}) {
   const sources = [[`${PYTHON_DIR}/bin/python3.wasm`, slot.files['bin/python3.wasm'],
-    slot.linking === 'dynamic' ? 'main' : slot.exceptions === 'wasm-eh-v1' ? 'static' : 'none']]
+    slot.linking === 'dynamic' ? 'main' : 'static']]
   if (slot.linking === 'dynamic') {
     for (const path of Object.keys(slot.files).sort()) if (path.endsWith('.so')) sources.push([`${PYTHON_DIR}/${path}`, slot.files[path], 'side'])
     for (const file of Object.keys(house?.files ?? {}).sort()) {
@@ -234,8 +243,8 @@ export async function buildPythonImage(/** @type {{ from?: any, libraryNames?: a
   // What a run compiles, made once: audited, and shipped when `builds`
   const modules = pythonModuleBuilds(slot, house)
   auditCompileBudget(modules)
-  const libs = await libraries(libraryNames)
-  if (bytecode) Object.assign(slot.files, driverFiles())
+  const { libs, driverBytecode } = await libraries(libraryNames, { home: from, wasm: slot.files['bin/python3.wasm'] }, slot.version, bytecode)
+  if (bytecode) Object.assign(slot.files, driverFiles(driverBytecode))
   // site puts every library on the path, so each import and pip see it, from one place.
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(libraryNames)
   const made = builds ? pythonBuilds(modules) : null
@@ -246,7 +255,7 @@ export async function buildPythonImage(/** @type {{ from?: any, libraryNames?: a
   }))
   const index = {
     format: PYTHON_IMAGE_FORMAT,
-    python: { dir: PYTHON_DIR, version: slot.version, exceptions: slot.exceptions, linking: slot.linking, source: slot.source,
+    python: { dir: PYTHON_DIR, version: slot.version, linking: slot.linking, source: slot.source,
       files: listed(PYTHON_DIR, slot.files) },
     libraries: libs.map(lib => {
       const dir = `${LIBRARIES_DIR}/${lib.name}`
@@ -268,7 +277,7 @@ export function sideModules(dir) {
  * Put the Chronolog modules as they are in the source, and the side `modules` (path below lib/ ->
  * bytes) with their one-shot builds, into the committed image and its index.
  */
-function refreshDrivers(modules = {}) {
+async function refreshDrivers(modules = {}) {
   const path = join(root, 'python.json')
   const index = JSON.parse(readFileSync(path, 'utf8'))
   const put = (entry, name, bytes) => {
@@ -278,7 +287,8 @@ function refreshDrivers(modules = {}) {
     entry.files = sorted({ ...entry.files, [name]: sha256(bytes) })
   }
   const added = assertSlotBytes(under('lib/', modules))
-  for (const [name, bytes] of Object.entries({ ...driverFiles(), ...added })) put(index.python, name, bytes)
+  const compiled = (await pythonBytecode({ [PYTHON_DIR]: PYTHON_DRIVERS }))[PYTHON_DIR]
+  for (const [name, bytes] of Object.entries({ ...driverFiles(compiled), ...added })) put(index.python, name, bytes)
   const sides = Object.keys(added).filter(name => name.endsWith('.so'))
   if (index.builds && sides.length) {
     const { maxMemoryBytes } = index.builds
@@ -308,7 +318,7 @@ function refreshBuilds() {
   const index = JSON.parse(readFileSync(path, 'utf8'))
   const held = entry => ({ files: Object.fromEntries(Object.keys(entry.files).filter(name => /\.(?:wasm|so|whl)$/u.test(name))
     .map(name => [name, readFileSync(join(root, 'artifacts', entry.dir, name))])) })
-  const modules = pythonModuleBuilds({ ...held(index.python), linking: index.python.linking, exceptions: index.python.exceptions }, index.wheelhouse ? held(index.wheelhouse) : null)
+  const modules = pythonModuleBuilds({ ...held(index.python), linking: index.python.linking }, index.wheelhouse ? held(index.wheelhouse) : null)
   auditCompileBudget(modules)
   const { files, ...made } = pythonBuilds(modules)
   rmSync(join(root, 'artifacts', BUILDS_DIR), { recursive: true, force: true })

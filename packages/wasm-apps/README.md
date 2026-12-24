@@ -4,7 +4,7 @@ This package contains a real C command, `chronolog-filter`, compiled with a pinn
 WASI SDK and wasi-libc. The committed module runs directly in a Wasm engine. It
 does not contain or invoke the RISC-V or ARM machine emulator.
 
-The execution profile is **`wasi-proc-v2`** with the core-module ABI
+The execution profile is **`wasi-proc-v3`** with the core-module ABI
 **`wasi_snapshot_preview1`**. This command demonstrates a portable application
 build and packaging lane. It is not a Linux kernel port or a claim that arbitrary
 Linux programs already implement this profile.
@@ -43,7 +43,7 @@ functions. The compiled memory starts at 256 KiB and has a 16 MiB maximum.
 The manifest's `module.path` and `source.path` are relative to this package, and
 `module.sha256` is the lowercase 64-character hash of the raw, uninstrumented
 module. Resource limits and runtime instrumentation policy belong to the job
-contract; the `wasi-proc-v2` name alone is not a complete computation identity.
+contract; the `wasi-proc-v3` name alone is not a complete computation identity.
 The manifest records the build recipe and toolchain descriptor hashes, so changing
 either invalidates the offline artifact check.
 
@@ -57,7 +57,7 @@ node --test packages/wasm-apps/tests/*.test.mjs
 ```
 
 The tests execute the real compiled command through Chronolog's canonical
-`runWasiProcess`, including bytecode fuel accounting, process exit behavior,
+`wasi-proc-v3` (`executeWasiProcV3`), including bytecode fuel accounting, process exit behavior,
 binary data, buffer boundaries, repeated deterministic results and exhaustion.
 
 ## Reproduce the build

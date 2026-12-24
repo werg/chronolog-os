@@ -122,7 +122,6 @@ export async function machineMoments(app, { topics = MACHINE_TOPICS, cursor, lim
   /** @type {Readonly<Moment>[]} */
   const moments = []
   for (const command of page?.commands ?? []) {
-    if (command.withdrawn) continue
     const parts = (command.parts ?? []).filter(p => topics.includes(p.topic))
     if (!parts.length || parts.some(p => p.outcome && p.outcome !== 'accepted')) continue
     const { label, kind, paths } = describeMoment({ parts })

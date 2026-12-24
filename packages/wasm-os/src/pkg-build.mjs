@@ -15,6 +15,7 @@ import { buildKey, casRef, compileWasmFork, decodePackageNode, putBlobDag, putPa
 import { releaseHttpRequest, readHttpBody } from './http.mjs'
 import { observeOperation, queryOptionalTopic, submitOperation } from './operation.mjs'
 import { osTopic } from './os-browser.mjs'
+import { principalOf } from './principal.mjs'
 import { putConvertedPackage } from './preinstalled.mjs'
 import { openSandbox } from './sandbox.mjs'
 import { validateWasiAbi } from './wasi-abi.mjs'
@@ -421,7 +422,7 @@ export function servePackageBuilds(app, { drive = 'vfs', onError = error => cons
     const names = new Set(entries.map(entry => entry.path.split('/').at(-1)))
     for (const entry of entries) {
       const id = /^([0-9a-f]{16})\.json$/u.exec(entry.path.split('/').at(-1) ?? '')?.[1]
-      if (!id || taken.has(id) || names.has(id) || entry.createdBy !== app.publicKeyHex) continue
+      if (!id || taken.has(id) || names.has(id) || entry.createdBy !== principalOf(app.publicKeyHex)) continue
       taken.add(id)
       line = line.then(() => unsubscribe ? serve(id) : undefined).catch(onError)
     }

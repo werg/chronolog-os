@@ -76,8 +76,8 @@ async function harness(t) {
   const pkg = await putPackageDag(cas, { name: 'test/drive', version: '1.0.0', runtime: 'esm-quickjs',
     files, exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
   const base = { imports: { ...imports, 'test/drive': pkg.ref }, builtins: DEFAULT_RUNTIME_MANIFEST.builtins,
-    moduleSpecifier: 'test/drive', exportName: 'default', logId: null, topics: {}, executionState: null,
-    publicOnly: true, cas, casPartition: /** @type {const} */ ('public'), maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 1_000_000_000 }
+    moduleSpecifier: 'test/drive', exportName: 'default', logId: null, topics: {}, 
+    cas, casPartition: /** @type {const} */ ('public'), maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 1_000_000_000 }
   /** @type {(method: 'derive' | 'query', state: any, payload: any) => Promise<any>} */ // the reducer's value is open JSON
   const invoke = async (method, state, payload) => {
     const result = await sandbox.invoke({ ...base, method, state, payload, readOnly: method === 'query' })

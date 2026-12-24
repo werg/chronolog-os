@@ -6,7 +6,7 @@ import binaryen from 'binaryen'
 import { createHash } from 'node:crypto'
 import { ContentAddressedStore, MemoryBytesStore, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/peer-session/kernel'
 import pins from '../packages/wasm-os/src/python-libs.json' with { type: 'json' }
-import { putPythonLibrary } from '../packages/wasm-os/src/python-libs.mjs'
+import { putPythonLibraries } from '../packages/wasm-os/src/python-libs.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT } from '../packages/wasm-os/src/env.mjs'
 import { present } from './present.mjs'
 
@@ -63,7 +63,7 @@ function elf(machine) {
   return bytes
 }
 
-test('putPythonLibrary locks loadable Wasm PIC members and rejects native wheels', async () => {
+test('putPythonLibraries locks loadable Wasm PIC members and rejects native wheels', async () => {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
   const path = 'demo/demo.cpython-313-wasm32-wasi.so'
@@ -72,7 +72,8 @@ test('putPythonLibrary locks loadable Wasm PIC members and rejects native wheels
   const spec = 'python-lib:1'
   const install = async archive => {
     pin.sha256 = digest(archive)
-    return putPythonLibrary(cas, pin.name, spec, async () => new Response(archive), false)
+    return putPythonLibraries(cas, [[pin.name, spec]], async () => new Response(archive), false)
+      .then(libraries => libraries[pin.name])
   }
   pins.push(pin)
   try {

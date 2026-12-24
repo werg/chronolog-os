@@ -2,15 +2,15 @@
 // A computation that outlasts the settlement window is never refused as late. A write's author
 // time is what its signers' window is measured from, so the OS queues the intent at once and runs
 // a long command afterwards (`attest: 'deferred'`, the execution claim recorded as its own fact
-// authored when the run ends), and a submit after a long simulation (a read-only command that wrote) takes a fresh author time.
+// authored when the run ends), and a submit after a simulation (a read-only command that wrote) is dated when it goes out.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
+import { quickSettlement, TEST_QUIET_MS } from './helpers.mjs'
 
-const SLOW_MS = TEST_SLACK_MS * 2
+const SLOW_MS = TEST_QUIET_MS * 2
 
 async function setup(t, { claim = true } = {}) {
   // One clock for the service and both devices, which the test moves forward to stand for a long run
@@ -46,7 +46,7 @@ async function setup(t, { claim = true } = {}) {
         meanwhile = meanwhile.then(async () => {
           await other.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/meanwhile-' + at, text: 'x' } })
           await other.sync()
-          await host.anchor(genesis.logId)
+          await host.vote(genesis.logId)
         })
       }
       return Reflect.construct(target, args)
@@ -76,7 +76,7 @@ test('a command that runs longer than the settlement window is accepted', { time
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/slow', encoding: 'utf8' } }))?.text, 'slow\n')
 })
 
-test('a submit after a simulation longer than the window takes a fresh author time', { timeout: 180_000 }, async t => {
+test('a submit after a simulation longer than the window is dated when it goes out', { timeout: 180_000 }, async t => {
   // A read-only command runs as a simulation first; an account's first one writes (it creates the
   // account), so it is submitted after the simulation
   const { app } = await setup(t, { claim: false })

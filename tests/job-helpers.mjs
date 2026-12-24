@@ -53,7 +53,7 @@ export async function interpreterJobProgram(/** @type {Uint8Array} */ wasm) {
  * `roots` (images, builds) and `descriptors` reach, with the image each descriptor names, which it
  * does not link. A host answers only for content it holds whole, so one node missing is refused
  * here (SHARED_IMAGE_INCOMPLETE) and not in some later write that names it.
- * @param {MemoryBytesStore} store
+ * @param {import('@chronolog/peer-session').SharedContentSource['store']} store
  * @param {{ roots?: readonly string[], descriptors?: readonly string[] }} content refs or hashes
  */
 export async function sharedImageContent(store, { roots = [], descriptors = [] }) {
@@ -69,8 +69,7 @@ export async function sharedImageContent(store, { roots = [], descriptors = [] }
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
  * tree admits their descriptors. `os` is the rest of createOs's options: by default a bare image
- * (`packages: {}`); `{}` binds the preinstalled image with its job builds, and `{ exceptions:
- * 'wasm-eh-v1' }` that image's exceptions profile. `shared` is what the host holds for every page
+ * (`packages: {}`); `{}` binds the preinstalled image with its job builds. `shared` is what the host holds for every page
  * (`LogService` `sharedContent`), as it holds the OS image and the builds the image pins.
  */
 export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any, shared?: NonNullable<ConstructorParameters<typeof LogService>[0]>['sharedContent'] }} */ { os: osOptions = { packages: {} }, factFuel, shared } = {}) {

@@ -118,7 +118,7 @@ export async function runRealUses(cas, attr, commands) {
         if ('argv' in use && !missing.length) jobs[use.argv[0]] ??= await putJobProgram(own, await terminalProgram(await moduleOf(own, packages[use.argv[0]])), { packages })
       }
       return jobs
-    }, { os: { packages, exceptions: 'wasm-eh-v1' } })
+    }, { os: { packages } })
     // Where people work: a folder of the drive, entered with cd, whose name has a space.
     const shell = async (/** @type {string} */ script, /** @type {string} */ folder) =>
       present((await runOnOs(os.app, { name: 'dev', cmd: `mkdir -p '/mnt/${folder}'; cd '/mnt/${folder}'\n` + scriptFor(script, BIN), cwd: '/mnt' })).result)

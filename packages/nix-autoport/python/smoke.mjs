@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Run a built python image under the OS runtime (`wasi-proc-v3`, with `wasm-eh-v1` when the image
-// throws or catches) and check exact output. Each case runs twice from a fresh descriptor; the two
+// Run a built python image under the OS runtime (`wasi-proc-v3`) and check exact output. Each case runs twice from a fresh descriptor; the two
 // results must be identical (stdout, stderr, exit status), which is the determinism check: numpy's
 // generator is seeded in the program, there is no wall clock and no thread.
 //
@@ -87,7 +86,7 @@ export async function smokeImage(dir, { cases = null, memoryMiB = 256, maxFuel =
   const image = await putPythonImage(cas, dir)
   const have = new Set(image.manifest.packages.map(p => p.attr))
   const chosen = Object.entries(CASES).filter(([name, c]) => (cases ? cases.includes(name) : true) && c.needs.every(n => have.has(n)))
-  const report = { image: image.manifest.name, ref: image.ref, wasmBytes: image.wasmBytes, exceptions: image.exceptions, cases: {} }
+  const report = { image: image.manifest.name, ref: image.ref, wasmBytes: image.wasmBytes, cases: {} }
   const shell = chosen.some(([, c]) => c.shell) ? await putShell(cas) : null
   for (const [name, c] of chosen) {
     const run = () => executeWasiProcV3({
@@ -95,7 +94,6 @@ export async function smokeImage(dir, { cases = null, memoryMiB = 256, maxFuel =
       descriptor: {
         format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: image.ref,
         packages: { python3: image.ref, ...(c.shell ? { sh: shell } : {}) }, maxMemoryBytes: memoryMiB * 1024 * 1024, maxFuel,
-        ...(image.exceptions ? { exceptions: image.exceptions } : {}),
       },
     })
     /** @type {{ output?: any, usage?: any, error?: string }} */

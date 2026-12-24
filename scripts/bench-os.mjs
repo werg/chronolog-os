@@ -23,6 +23,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ownedTempDir } from './owned-temp-dir.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_BUDGETS = resolve(import.meta.dirname, 'bench-os-budgets.json')
@@ -114,7 +115,7 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
   let store = new CountingStore()
   const hostStore = new CountingStore()
   const identity = createLogIdentity()
-  const neverAnchors = notaryPolicy(createLogIdentity().publicKeyHex, { slackMs: 120_000, intervalMs: 10_000 })
+  const neverAnchors = notaryPolicy(createLogIdentity().id)
   const results = {}
   let scenarioStart = null
   // --profile-dir: one CPU profile per scenario (open in Chrome DevTools or summarise by self time)
@@ -536,7 +537,7 @@ export async function vmBootGroup(/** @type {{ engine?: any }} */ { engine }) {
     method: 'derive', logId: 'a'.repeat(64), state: null,
     payload: { inputs, context: { drive: null, users }, emulator: `cas:sha256-${emulator}` },
     tx: { logId: 'a'.repeat(64), opId: inputs.opId, author: 'c'.repeat(64), authorTimestampMs: inputs.timeMs, operationId: inputs.opId },
-    topics: {}, executionState: null, publicOnly: true, cas, casPartition: 'public', readOnly: false,
+    topics: {}, cas, casPartition: 'public', readOnly: false,
     maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 1_000_000_000, reportUsage: true,
   })
   try {
@@ -588,13 +589,13 @@ export async function vmCreateGroup() {
   })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
-  const neverAnchors = notaryPolicy(createLogIdentity().publicKeyHex, { slackMs: 120_000, intervalMs: 10_000 })
+  const neverAnchors = notaryPolicy(createLogIdentity().id)
   const genesis = await createLog(host, { finality: neverAnchors, creator: identity, creatorAccountId: 'bench', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sandbox: counted, derive: { policy: { mode: 'execute' }, attest: true } })
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
     await app.sync()
     const results = {}
     for (const [name, result, expected] of [['a', 'vm-create-boot', 'boot'], ['b', 'vm-create-image', 'image']]) {

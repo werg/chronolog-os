@@ -80,6 +80,65 @@ def http(url, method='GET', body=None):
     return Response(value['status'], value.get('headers') or {}, content)
 
 
+# The addresses one request names at most, and the bytes they take in it.
+BATCH = (64, 7500)
+
+
+def http_all(urls):
+    """GET many addresses, those of one site in one request: the owner's device fetches them
+    beside each other, and one receipt has every answer. Yields (url, Response or
+    ChronologError) for each distinct address, site by site."""
+    sites = {}
+    for url in dict.fromkeys(urls):
+        sites.setdefault('/'.join(url.split('/', 3)[:3]), []).append(url)
+    batches = []
+    for asked in sites.values():
+        size = BATCH[1]
+        for url in asked:
+            if size + len(url) + 3 > BATCH[1] or len(batches[-1]) == BATCH[0]:
+                batches.append([])
+                size = 0
+            size += len(url) + 3
+            batches[-1].append(url)
+    batches.reverse()
+    while batches:
+        batch = batches.pop()
+        if len(batch) == 1:
+            try:
+                yield batch[0], http(batch[0])
+            except ChronologError as error:
+                yield batch[0], error
+            continue
+        raw = _exchange({'call': 'http', 'request': {'method': 'GET', 'url': batch[0], 'also': batch[1:]}})
+        head, _, content = raw.partition(b'\n')
+        del raw
+        try:
+            value = _value(head)
+        except ChronologError as error:
+            if error.args[0] == 'http:undeliverable':
+                # A step could not take in all of them; it may take half
+                half = len(batch) // 2
+                batches += [batch[half:], batch[:half]]
+            else:
+                for url in batch:
+                    yield url, error
+            continue
+        if len(value['parts']) != len(batch) or len(content) != value['length']:
+            raise ChronologError('http:truncated')
+        at, left = 0, []
+        for url, part in zip(batch, value['parts']):
+            if part.get('error') == 'http:deferred':
+                left.append(url)  # the body of the receipt was full
+            elif 'error' in part:
+                yield url, ChronologError(part['error'])
+            else:
+                end = at + part['length']
+                yield url, Response(part['status'], part.get('headers') or {}, content[at:end])
+                at = end
+        if left:
+            batches.append(left)
+
+
 def link(source, target):
     """Make every file below the package directory source (/pkg/<package>/<dir>) a file below
     the drive directory target (/mnt/<dir>) without copying it: the drive names each file's

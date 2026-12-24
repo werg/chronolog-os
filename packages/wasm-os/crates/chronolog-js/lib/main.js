@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The command line: -e, -p, -c, --test, a script file, or a program on stdin.
+// The command line: -e, -p, -c, --test, a script file, a program on stdin, or a prompt on a terminal.
 const process = globalThis.process
 
 const fail = text => { native.write(2, text + '\n'); native.exit(1) }
@@ -76,7 +76,7 @@ function discover(roots) {
 }
 
 function main(args) {
-  let asModule = false, testing = false, check = false
+  let asModule = false, testing = false, check = false, prompt = false
   const preload = []
   process.argv = ['/pkg/node']
   let i = 0
@@ -91,6 +91,7 @@ function main(args) {
     }
     if (arg === '-v' || arg === '--version') { native.write(1, process.version + '\n'); return false }
     if (arg === '--test') testing = true
+    else if (arg === '-i' || arg === '--interactive') prompt = true
     else if (arg === '-c' || arg === '--check') check = true
     else if (arg === '-r' || arg === '--require' || arg === '--import') preload.push(args[++i])
     else if (arg === '--input-type=module') asModule = true
@@ -115,6 +116,11 @@ function main(args) {
   if (rest.length && rest[0] !== '-') {
     process.argv.push(load('path').resolve(rest[0]), ...rest.slice(1))
     return run(rest[0])
+  }
+  if (prompt || !rest.length && native.isatty(0)) {
+    globals('repl')
+    load('repl').terminal()
+    return false
   }
   process.argv.push(...rest.slice(1))
   const source = new TextDecoder().decode(load('fs').readFileSync(0))

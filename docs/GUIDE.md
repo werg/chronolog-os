@@ -54,7 +54,7 @@ await claimMachineAccount(app, { name: 'commons', user: 'ada' })   // { user: 'a
 
 Without `claimedAccounts`, a signer's first command takes a user named after `accountName`; when
 `ada` is taken, it gets `ada2`. With `claimedAccounts`, only `claimMachineAccount` makes users.
-`owners: [{ account } | { key }]` limits who may use the machine at all.
+`owners: [{ account } | { key }]` limits who may use the machine at all; `key` is a key's id (`identity.id`).
 
 A command's machine has its own user in `/etc/passwd`. Every other user is answered one lookup at a
 time by `chronolog nscd`, which musl asks for users it does not find. So a command depends only on

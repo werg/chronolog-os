@@ -15,6 +15,7 @@ import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const tools = new URL('../packages/wasm-os-tools/artifacts/', import.meta.url)
 
@@ -89,7 +90,7 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name })

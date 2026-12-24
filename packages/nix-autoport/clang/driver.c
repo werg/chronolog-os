@@ -14,7 +14,7 @@
 //                               pipes, signals, terminals), and on links -lchronolog-posix
 //   -mexception-handling -mllvm -wasm-enable-sjlj, -lsetjmp
 //                               setjmp/longjmp; code that never calls setjmp gets no Wasm
-//                               exception instructions, so it runs on an OS without wasm-eh-v1
+//                               exception instructions
 //   -mllvm -wasm-use-legacy-eh=false
 //                               the standard exception instructions, as the sysroot's libraries
 //   c++: -fwasm-exceptions, -lunwind

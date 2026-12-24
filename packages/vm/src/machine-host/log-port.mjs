@@ -7,8 +7,8 @@
 //!   queries answer the same, and only there. A replica checks that (`logReadsHold`) before it
 //!   takes someone's attestation, so a write the command never read leaves it valid.
 //! - Writes are staged (`staged`: topic -> commands) and applied with the command: the vm topic
-//!   keeps them for its fact, whose `applyFrom` part on each topic applies them, all or none. A
-//!   command writes only the topics it declares (`writes`), since each needs its part in the fact.
+//!   hands them to each topic right after it (`applies`), all or none. A command writes only the
+//!   topics it declares (`writes`).
 //!   A read of a topic after this command wrote it is refused: it would not see the write.
 //! A command's output depends on nothing else: there are no other control files.
 

@@ -2844,10 +2844,8 @@ isAdmin,
 mayWrite,
 resolveAccountForRun,
 signerPrincipal as resolveSignerPrincipal,
-signsApply,
+sending,
 } from './accounts.mjs'
-
-
 
 
 
@@ -2993,27 +2991,19 @@ const undeclared = Object.keys(staged).find(t => !writes.includes(t))
 if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
 const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: (out.machine), step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
 const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
-const driveCommands = Array.isArray(out.commands) ? out.commands : []
-const stagedTopics = Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort()
-
-
-const applies = [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
-
-const stagesDrive = driveCommands.length > 0
-const stagesTopics = Object.keys(staged).length > 0
-const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid)) ||
-stagesDrive || stagesTopics
+const driveCommands = (Array.isArray(out.commands) ? out.commands : [])
+const saves = input.applyDrive !== false
+const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid))
 return {
 ok: true,
 ...(changes ? { state: {
 ...state,
 ...(shared === null ? { accounts, nextUid } : {}),
 sessions,
-...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
-...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
 } } : { keep: true }),
-result: { opId: tx.opId, session, principal, user: account.user, command: ran, result: out.result, cycles: out.cycles },
-...(applies.length > 0 ? { applies } : {}),
+result: { opId: tx.opId, session, principal, user: account.user, command: ran,
+...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}), result: out.result, cycles: out.cycles },
+...sending(state.drive, saves ? driveCommands : [], staged),
 }
 }
 
@@ -3042,17 +3032,16 @@ inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.authorTim
 context: { drive: ctx.topic(state.drive), users: [] },
 }))
 if (out.rejected !== undefined) return { ok: false, code: \`vm:\${out.rejected}\`, detail: String(out.console ?? '').slice(-400) }
-const driveCommands = Array.isArray(out.commands) ? out.commands : []
+const driveCommands = (Array.isArray(out.commands) ? out.commands : [])
 return {
 ok: true,
 state: {
 ...state,
 image: out.machine,
 sessions: {},
-...(driveCommands.length > 0 ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
 },
 result: { opId: tx.opId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, result: out.result, cycles: out.cycles },
-...(driveCommands.length > 0 ? { applies: [state.drive] } : {}),
+...sending(state.drive, driveCommands),
 }
 }
 
@@ -3080,7 +3069,6 @@ const input = tx.payload && typeof tx.payload === 'object' ? tx.payload : {}
 const action = typeof tx.intent === 'string' ? tx.intent : input.action
 if (!mayWrite(tx, ctx)) return { ok: false, code: 'vm:not_owner' }
 if (state?.format !== VM_TOPIC_FORMAT) return { ok: false, code: 'vm:not_initialized' }
-if (signsApply(tx)) return { ok: false, code: 'vm:applies_itself' }
 if (action === 'run') return run(state, input, tx, ctx)
 if (action === 'boot') {
 if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }
@@ -3090,12 +3078,12 @@ if (action === 'account') {
 if (ctx.config?.accountsFrom !== undefined) return { ok: false, code: 'vm:accounts_elsewhere' }
 const claimed = claimAccount(state, tx, ctx, input.name, { systemNames: SYSTEM_NAMES, codePrefix: 'vm', sha256 })
 if (!claimed.ok) return { ok: false, code: claimed.code }
-return { ok: true, state: { ...state, accounts: claimed.accounts, nextUid: claimed.nextUid, driveOutput: null, staged: null } }
+return { ok: true, state: { ...state, accounts: claimed.accounts, nextUid: claimed.nextUid } }
 }
 if (action === 'image') {
 if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }
 if (!isMachine(input.machine)) return { ok: false, code: 'vm:invalid_machine' }
-return { ok: true, state: { ...state, image: input.machine, driveOutput: null, staged: null } }
+return { ok: true, state: { ...state, image: input.machine } }
 }
 if (action === 'promote' || action === 'end') {
 const s = typeof input.session === 'string' ? state.sessions[input.session] : undefined
@@ -3104,7 +3092,7 @@ if (action === 'promote' ? !isAdmin(tx, ctx) : (s.owner !== undefined && s.owner
 return { ok: false, code: action === 'promote' ? 'vm:admin_only' : 'vm:not_your_session' }
 }
 const { [(input.session)]: _gone, ...rest } = state.sessions
-return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }), driveOutput: null, staged: null } }
+return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }) } }
 }
 return { ok: false, code: 'vm:unknown_command' }
 },

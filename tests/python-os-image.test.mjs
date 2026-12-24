@@ -50,7 +50,7 @@ const PROVENANCE = Object.freeze({ kind: 'cpython-source-build',
   sdk: { version: '34.0', build: '/nix/store/bbbb-wasi-sdk-34.0' }, libffi: '/nix/store/cccc-chronolog-libffi-wasi-0.1.0',
   posix: '/nix/store/dddd-chronolog-posix-wasi-sdk-0.1.0', zlib: '/nix/store/eeee-chronolog-zlib-wasi-1.3.2' })
 
-function imageDir(t, wasm, /** @type {{ exceptions?: string | null, linking?: { mode: string }, source?: typeof PROVENANCE | null }} */ { exceptions = null, linking = { mode: 'static' }, source = PROVENANCE } = {}) {
+function imageDir(t, wasm, /** @type {{ linking?: { mode: string }, source?: typeof PROVENANCE | null }} */ { linking = { mode: 'static' }, source = PROVENANCE } = {}) {
   const dir = tempDir(t, 'python-image-')
   mkdirSync(join(dir, 'bin'))
   mkdirSync(join(dir, 'lib/python3.13/site-packages/numpy'), { recursive: true })
@@ -58,7 +58,7 @@ function imageDir(t, wasm, /** @type {{ exceptions?: string | null, linking?: { 
   writeFileSync(join(dir, 'lib/python3.13/os.py'), 'sep = "/"\n')
   writeFileSync(join(dir, 'lib/python3.13/site-packages/numpy/__init__.py'), '__version__ = "2.3.0"\n')
   writeFileSync(join(dir, 'python-image.json'), JSON.stringify({ format: 'chronolog-python-image/v1', name: 'numpy', python: '3.13',
-    prefix: '/pkg/python3', exceptions, linking, ...(source !== null && { source }), wasm: { sha256: sha256(wasm) },
+    prefix: '/pkg/python3', linking, ...(source !== null && { source }), wasm: { sha256: sha256(wasm) },
     packages: [{ pname: 'numpy', version: '2.3.0' }] }))
   return dir
 }
@@ -177,12 +177,12 @@ test('the index names each one-shot build next to its source\'s digest, and the 
   const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
   const source = new Uint8Array(present(files.get('python3/bin/python3.wasm')))
   const maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes
-  const key = wasiProcV3BuildKey(wasiProcV3BuildSource(source, 'none'), { maxMemoryBytes, lowering: 'none' })
-  const build = wasiProcV3Build(source, { maxMemoryBytes, lowering: 'none' })
+  const key = wasiProcV3BuildKey(wasiProcV3BuildSource(source, 'static'), { maxMemoryBytes, lowering: 'static' })
+  const build = wasiProcV3Build(source, { maxMemoryBytes, lowering: 'static' })
   const root = computeBlobDagHash(build)
   // A build is what a run makes of the source, named by its key, next to the source's digest
   assert.equal(present(index.builds).maxMemoryBytes, maxMemoryBytes)
-  assert.deepEqual(present(index.builds).programs, { [key]: { lowering: 'none', source: 'python3/bin/python3.wasm', sourceSha256: sha256(source), root } },
+  assert.deepEqual(present(index.builds).programs, { [key]: { lowering: 'static', source: 'python3/bin/python3.wasm', sourceSha256: sha256(source), root } },
     'the build is lowered as a run lowers it')
   assert.deepEqual(new Uint8Array(present(files.get(`python-builds/${key}.wasm`))), build)
   assert.equal(present(index.builds).files[`${key}.wasm`], sha256(build))

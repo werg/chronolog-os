@@ -17,7 +17,7 @@
 // - the Chronolog pin with demo-flagship eb5a0549 and abe05d85 (jobs of an interpreter with
 //   exceptions, dlopen in resident processes) and the job builder ported to it.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { imagePython } from './image-python.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -39,7 +39,7 @@ const BUILT = /Created wheel for mmh3: filename=mmh3-5\.3\.2-cp313-cp313-wasi_0_
 
 async function buildOs(t) {
   const g = await openJobOs(t, async cas => {
-    const packages = await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' })
+    const packages = await preinstalledPackages(cas)
     assert.ok(packages.python3 && packages.cc && packages.pip && packages.wheels, Object.keys(packages).join(' '))
     const wasm = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', index.python.dir, 'bin/python3.wasm')))
     const program = await interpreterJobProgram(wasm)
@@ -90,7 +90,7 @@ test('pip builds mmh3 from its sdist in the OS with the image\'s cc; the next Py
   assert.equal(BUILT.exec(again.stdout)?.[1], wheelSha, 'the same wheel, bit for bit')
 
   // A trusting replica reads the same processes without building anything.
-  const truster = await g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } })
+  const truster = await g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } })
   t.after(() => truster.close())
   await truster.caughtUp()
   for (const pid of ['pip-1', 'py-1', 'pip-2']) {
@@ -108,14 +108,14 @@ test('nearest refusal: a project whose C does not compile fails with Clang\'s di
     'PyMODINIT_FUNC PyInit_broken(void) { greet(); return PyModule_Create(&m); }\n'
   // Exercise the same sdist path as mmh3. Building a directory in place would
   // require changing timestamps on the shared drive, which it refuses.
-  const archive = execFileSync('python3', ['-c', `
-import io, sys, zipfile
+  const archive = Buffer.from(await imagePython(`
+import base64, io, sys, zipfile
 out = io.BytesIO()
 with zipfile.ZipFile(out, 'w') as archive:
     for name, text in zip(('pyproject.toml', 'broken.c'), sys.argv[1:]):
         archive.writestr(zipfile.ZipInfo('broken-1.0/' + name), text)
-sys.stdout.buffer.write(out.getvalue())
-`, project, source])
+print(base64.b64encode(out.getvalue()).decode())
+`, { args: [project, source] }), 'base64')
   await g.put('/src/broken-1.0.zip', archive)
   const failed = await g.run(['pip', 'install', '--no-index', '--find-links', '/pkg/wheels', '/mnt/src/broken-1.0.zip'], 'pip-broken')
   assert.equal(failed.exitCode, 1)

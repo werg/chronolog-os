@@ -36,7 +36,6 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering and
     shell: `cas:sha256-${hB}`,
     descriptor: `cas:sha256-${hRoot}`,
     jobs: {},
-    exceptions: null,
     builds: [hBuild],
   }
   const key = '1'.repeat(64)
@@ -75,12 +74,12 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering and
   writeFileSync(join(srcCopy, 'accounts.mjs'), 'export const b = 1\n')
   writeFileSync(join(srcCopy, 'os-browser.mjs'), 'export const c = 1\n')
   const kSrc1 = computeImageCacheKey({
-    dir: PREINSTALLED_DIR, exceptions: undefined, shellWasmPath: SHELL_WASM_PATH,
+    dir: PREINSTALLED_DIR, shellWasmPath: SHELL_WASM_PATH,
     osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs'),
   })
   writeFileSync(join(srcCopy, 'os-browser.mjs'), 'export const c = 2\n')
   const kSrc2 = computeImageCacheKey({
-    dir: PREINSTALLED_DIR, exceptions: undefined, shellWasmPath: SHELL_WASM_PATH,
+    dir: PREINSTALLED_DIR, shellWasmPath: SHELL_WASM_PATH,
     osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs'),
   })
   assert.notEqual(kSrc1, kSrc2, 'os-browser.mjs changes must invalidate the image cache key')
@@ -118,7 +117,7 @@ test('saving a pack reads each node of the image once, with its links, and no se
       return typeof value === 'function' ? value.bind(target) : value
     },
   })
-  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${left}`, jobs: {}, exceptions: null, builds: [] }
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${left}`, jobs: {}, builds: [] }
   assert.equal(await saveImageCasPack(counted, '3'.repeat(64), root, { cacheDir: join(base, 'cache') }), true)
   assert.equal(walks, 0, 'the save walks the image by the links it reads, not in a second pass')
   assert.deepEqual([...reads.keys()].sort(), [rootHash, left, right, shared].sort())
@@ -156,7 +155,7 @@ test('the cache keeps the most recently used packs within its budget; a hit or a
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const leaf = await cas.put(new TextEncoder().encode('leaf'), [], 'public')
   const rootHash = await cas.put(new TextEncoder().encode('root'), [leaf], 'public')
-  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, exceptions: null, builds: [] }
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, builds: [] }
   const real = join(dir, `${'e'.repeat(64)}.cimg`)
   assert.equal(await saveImageCasPack(cas, 'e'.repeat(64), root, { cacheDir: dir }), true)
   utimesSync(real, at(60), at(60))
@@ -207,13 +206,14 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   assert.equal(logged.ephemeral, false)
   assert.equal(logged.result?.stdout, 'first-ok\n')
 
-  // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote
+  // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote, and holds it
   const kept = await (await app.submit({ operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',
     input: { command: { cmd: 'echo kept > /mnt/kept.txt' }, applyDrive: false } }] })).materialized()
   assert.equal(kept.outcome, 'accepted', kept.rejectionCode ?? undefined)
   const keptResult = await app.query('os/dev', { query: 'result', operationId: 'os.kept' })
   assert.equal(keptResult?.result?.exitCode, 0)
   assert.ok(keptResult.wrote.some(p => p.endsWith('kept.txt')), 'the run wrote the file')
+  assert.deepEqual(keptResult.unsaved?.map(c => [c.command, c.arguments.path]), [['writeFile', '/kept.txt']])
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/kept.txt', encoding: 'utf8' } }).catch(() => null))?.text, undefined,
     'applyDrive: false leaves the drive')
   // The nearest applied case: the same command without it writes the file

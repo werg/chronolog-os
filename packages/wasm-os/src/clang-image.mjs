@@ -7,8 +7,6 @@
 //   bin/llvm.wasm  Clang, LLD and binutils as one program that picks its tool from argv[0]: llvm
 //                  (which the driver runs), wasm-ld, ar, ranlib, nm, objdump, objcopy, strip, size
 //                  and readelf.
-// Neither program uses Wasm exceptions, so both run in an OS without the wasm-eh-v1 profile. A C++
-// program they build does use them, and runs where the profile is on (or as a job, which lowers them).
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { toolLimits } from './wasi-package.mjs'
 

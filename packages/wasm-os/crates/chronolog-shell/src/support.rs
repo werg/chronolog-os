@@ -3,6 +3,7 @@
 //! The builtin answers wherever it supports what it is asked: that is faster than starting a
 //! program. Where it does not it says so with `unsupported`, before it has changed anything, and the
 //! shell drops its message and starts the installed program. Without one the message stands.
+use crate::input::Input;
 use std::borrow::Cow;
 use std::cell::Cell;
 
@@ -21,6 +22,25 @@ pub fn unsupported<T>(message: T) -> T {
 pub fn take_unsupported() -> bool {
     UNSUPPORTED.replace(false)
 }
+
+thread_local! {
+    /// `yes` wrote all it writes, and a pipeline has yet to see whether its reader wanted more.
+    static ENDLESS: Cell<bool> = const { Cell::new(false) };
+    /// Where the input ends that a command last left partly unread.
+    static LEFT: Cell<usize> = const { Cell::new(0) };
+}
+
+pub fn endless() { ENDLESS.set(true) }
+
+pub fn take_endless() -> bool { ENDLESS.replace(false) }
+
+/// The command that runs ends without reading the rest of `input`: a `yes` behind it was closed on.
+pub fn left_input(input: &Input) {
+    if let Input::Given(bytes) = input { LEFT.set(bytes.as_ptr_range().end as usize) }
+}
+
+/// Where the input ends that was left partly unread since this was last asked, or 0.
+pub fn take_left() -> usize { LEFT.replace(0) }
 
 /// Where the builtin only comes close to what the program prints or does, the program is first.
 pub fn program_first(cmd: &str, args: &[String]) -> bool {
@@ -78,7 +98,29 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
         "mktemp" => &[("directory", "-d"), ("quiet", "-q"), ("dry-run", "-u"), ("tmpdir=", "-p")],
         "readlink" => &[("canonicalize", "-f"), ("canonicalize-existing", "-e"), ("canonicalize-missing", "-m"), ("no-newline", "-n")],
         "realpath" => &[("canonicalize-existing", "-e"), ("canonicalize-missing", "-m"), ("no-symlinks", "-s")],
-        "sha256sum" | "sha1sum" => &[("check", "-c"), ("quiet", "-q"), ("status", "-S"), ("binary", "-b"), ("text", "-t")],
+        "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" => &[("check", "-c"), ("quiet", "-q"), ("status", "-S"), ("binary", "-b"), ("text", "-t")],
+        "date" => &[("date=", "-d"), ("reference=", "-r")],
+        "getconf" | "hostname" => &[("short", "-s"), ("fqdn", "-f"), ("long", "-f")],
+        "tty" => &[("silent", "-s"), ("quiet", "-s")],
+        "envsubst" => &[("variables", "-v")],
+        "chown" | "chgrp" => &[("recursive", "-R"), ("no-dereference", "-h"), ("silent", "-f"), ("quiet", "-f")],
+        "truncate" => &[("size=", "-s"), ("no-create", "-c")],
+        "install" => &[("directory", "-d"), ("mode=", "-m"), ("target-directory=", "-t"), ("no-target-directory", "-T"), ("owner=", "-o"),
+            ("group=", "-g"), ("verbose", "-v"), ("compare", "-C")],
+        "split" => &[("lines=", "-l"), ("bytes=", "-b"), ("number=", "-n"), ("numeric-suffixes", "-d"), ("hex-suffixes", "-x"),
+            ("suffix-length=", "-a"), ("elide-empty-files", "-e")],
+        "csplit" => &[("prefix=", "-f"), ("digits=", "-n"), ("keep-files", "-k"), ("silent", "-s"), ("quiet", "-q"), ("elide-empty-files", "-z")],
+        "fmt" => &[("width=", "-w"), ("goal=", "-g"), ("crown-margin", "-c"), ("uniform-spacing", "-u"), ("split-only", "-s")],
+        "pr" => &[("omit-header", "-t"), ("header=", "-h"), ("length=", "-l"), ("number-lines", "-n"), ("double-space", "-d"), ("indent=", "-o")],
+        "expand" => &[("tabs=", "-t"), ("initial", "-i")],
+        "unexpand" => &[("tabs=", "-t"), ("all", "-a")],
+        "fold" => &[("width=", "-w"), ("bytes", "-b"), ("spaces", "-s")],
+        "strings" => &[("all", "-a"), ("print-file-name", "-f"), ("bytes=", "-n"), ("radix=", "-t")],
+        "du" => &[("summarize", "-s"), ("human-readable", "-h"), ("all", "-a"), ("total", "-c"), ("bytes", "-b"), ("max-depth=", "-d"), ("apparent-size", "")],
+        "column" => &[("table", "-t"), ("separator=", "-s"), ("output-separator=", "-o")],
+        "od" => &[("address-radix=", "-A"), ("format=", "-t"), ("skip-bytes=", "-j"), ("read-bytes=", "-N"), ("width=", "-w"),
+            ("output-duplicates", "-v")],
+        "shuf" => &[("echo", "-e"), ("input-range=", "-i"), ("head-count=", "-n"), ("output=", "-o"), ("repeat", "-r"), ("zero-terminated", "-z")],
         "base64" => &[("decode", "-d"), ("ignore-garbage", "-i"), ("wrap=", "-w")],
         "basename" => &[("multiple", "-a"), ("suffix=", "-s")],
         "seq" => &[("separator=", "-s"), ("equal-width", "-w")],

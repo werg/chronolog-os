@@ -47,7 +47,7 @@ export async function checkWasi(bytes, /** @type {{ jetRegistry?: any }} */ { je
   const pkg = await putWasiToolPackage(cas, { name: 'duckdb', wasmBytes: bytes })
   const shell = readFileSync(new URL('../../wasm-os/artifacts/chronolog-shell.wasm', import.meta.url))
   const program = casRef((await putBlobDag(cas, shell, 'public')).hash)
-  const descriptor = /** @satisfies {Parameters<typeof executeWasiProcV3>[0]['descriptor']} */ ({ format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', exceptions: 'wasm-eh-v1', program,
+  const descriptor = /** @satisfies {Parameters<typeof executeWasiProcV3>[0]['descriptor']} */ ({ format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program,
     packages: { duckdb: pkg.ref }, maxFuel: 5_000_000_000, maxMemoryBytes })
   // Exercise the package in the guest shell against an invocation-local /mnt overlay.
   const setup = Object.entries(fixtures).map(([name, data]) =>

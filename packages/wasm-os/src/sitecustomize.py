@@ -43,8 +43,8 @@ class _Hook:
     """What chronolog_adapt changes as it loads."""
     names = frozenset(('pip', 'pip._internal.cli.index_command', 'pip._internal.commands.install',
                        'pip._internal.index.collector', 'pip._internal.index.package_finder',
-                       'pip._internal.models.search_scope', 'pip._internal.network.session',
-                       'pip._internal.operations.install.wheel', 'asyncio.base_events', 'asyncio.selector_events', 'asyncio.unix_events',
+                       'pip._internal.models.search_scope', 'pip._internal.network.download', 'pip._internal.network.session',
+                       'pip._internal.operations.install.wheel', 'pip._internal.resolution.resolvelib.resolver', 'asyncio.base_events', 'asyncio.selector_events', 'asyncio.unix_events',
                        'shutil'))
 
     @classmethod

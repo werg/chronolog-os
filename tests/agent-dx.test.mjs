@@ -16,6 +16,7 @@ import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { suggestRecovery } from '../packages/wasm-os/src/friendly-errors.mjs'
 import { openSandbox, parseDiagnostics } from '../packages/wasm-os/src/sandbox.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 async function openTestSandbox(t, { packages = ['js', 'node'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -31,7 +32,7 @@ async function openTestSandbox(t, { packages = ['js', 'node'] } = {}) {
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   if (packages.length > 0) await installStarterPackages(app, { name: 'dev', packages })

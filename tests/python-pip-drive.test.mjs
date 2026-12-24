@@ -51,13 +51,12 @@ const timeout = 3_600_000
  */
 async function imagePackages(cas) {
   const slot = imageSlot(imageDir)
-  assert.equal(slot.exceptions, 'wasm-eh-v1')
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(committed.libraries.map(lib => lib.name))
   const house = readWheelhouse(wheelhouseDir)
   const listed = files => Object.fromEntries(Object.keys(files).map(path => [path, '']))
   const index = {
     format: PYTHON_IMAGE_FORMAT,
-    python: { dir: 'python3', version: slot.version, exceptions: slot.exceptions, source: slot.source, files: listed(slot.files) },
+    python: { dir: 'python3', version: slot.version, source: slot.source, files: listed(slot.files) },
     libraries: committed.libraries,
     wheelhouse: { dir: 'python-wheels', source: house.source, files: listed(house.files) },
     jobBuilds: committed.jobBuilds,
@@ -67,7 +66,7 @@ async function imagePackages(cas) {
     if (path.startsWith('python-wheels/')) return new Uint8Array(house.files[path.slice('python-wheels/'.length)])
     return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
   }
-  const map = await pythonImagePackages(cas, { index, readFile, exceptions: 'wasm-eh-v1' })
+  const map = await pythonImagePackages(cas, { index, readFile })
   assert.ok(map.python3 && map.pip && map.wheels && map['wheel-files'], Object.keys(map).join(','))
   return { packages: map, wasm: new Uint8Array(slot.files['bin/python3.wasm']) }
 }

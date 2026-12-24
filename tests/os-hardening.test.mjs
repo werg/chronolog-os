@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { extractClaimAssertions, signClaimFact } from '@chronolog/derivations'
+import { claimNote, claimsIn } from '@chronolog/derivations'
+import { decodeAnyEntry, decodeEntry, draftParts, readEntry } from '@chronolog/kernel'
 import { DerivationClaimIndex, DerivationTable, QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { admitPrincipal, createLog, DEFAULT_PROGRAM_BUILTINS, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { compileWasmContinuation, getDefaultJetRegistry, putPackageDag } from '@chronolog/peer-session/kernel'
@@ -9,10 +10,10 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { bindProcTree, deliverToProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
-import { createHash } from 'node:crypto'
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { openGuestWrites, promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -74,7 +75,8 @@ async function commandClaims(app, operationId) {
   assert.equal((await operation.materialized()).outcome, 'accepted')
   const history = await app.exportHistory({ factIds: [operation.id] })
   assert.equal(history.facts.length, 1)
-  return extractClaimAssertions(history.facts[0].fact)
+  // Each vendored package declares its own copy of the entry types
+  return claimsIn(/** @type {any} */ (readEntry(decodeEntry(history.facts[0].entry))))
 }
 
 test('runOnOs submits a mutating command at once, and a read-only one that wrote reuses its simulation: one Wasm execution each', async t => {
@@ -82,11 +84,8 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   await createOs(app, { packages: {}, name: 'dev' })
   const executions = countShellExecutions(t)
   // A read-only command runs as a simulation first. An account's first command creates its account,
-  // so this one wrote: it is submitted under the simulation's id and time and reuses its run. An
-  // explicit author time is kept for the submit however long the simulation takes (see
-  // submitAuthorTime for the default).
-  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true,
-    authorTimeMs: app.session.nextAuthorTime('os') })
+  // so this one wrote: it is submitted as the simulated request and reuses its run.
+  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true })
   assert.equal(first.ephemeral, false)
   assert.equal(first.modified, true)
   assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
@@ -125,7 +124,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   for (const [method, upload] of uploads) {
     host[method] = async (...args) => {
       if (method === 'putContent' || args[1]?.content !== undefined ||
-          args[1]?.items?.some(i => i.publicFact?.parts?.some(p => p.kind === 'assertion'))) {
+          args[1]?.items?.some(i => readEntry(/** @type {any} a public domain's entry is in the clear */ (decodeAnyEntry(i.entry))).notes.some(note => note.relation === 'claim'))) {
         await release.promise
       }
       return upload.apply(host, args)
@@ -148,7 +147,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   assert.equal((await commandClaims(app, 'default-write')).length, 0, 'the deferred claim is its own fact')
 
   const reader = await openPeer(t, fixture, createLogIdentity(),
-    { policy: { mode: 'claims-only', trustedSigners: new Set([Buffer.from(creator.publicKey).toString('hex')]), threshold: 1 } })
+    { policy: { mode: 'claims-only', trustedSigners: new Set([creator.id]), threshold: 1 } })
   await reader.session.fetchContent([created.descriptor.slice('cas:sha256-'.length)], undefined, { links: false })
   await reader.caughtUp()
   assert.equal(reader.session.interruptedFolds.size, 0, JSON.stringify([...reader.session.interruptedFolds.values()].map(e => e.message)))
@@ -196,8 +195,8 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
     const result = await sandbox.invoke({ moduleSpecifier: binding.module, exportName: 'default',
       imports: binding.imports, config: binding.config, builtins: DEFAULT_PROGRAM_BUILTINS, derive, method: 'reduce', state, logId: genesis.logId,
       topics: { vfs: drive }, payload: { command: { cmd } }, tx: { intent: 'run',
-        author: creator.publicKeyHex, operationId: 'account-lookup', opId: 'a'.repeat(64), authorTimestampMs: 42 },
-      cas, casPartition: 'public', publicOnly: false, readOnly: false, executionState: null,
+        author: creator.id, operationId: 'account-lookup', opId: 'a'.repeat(64), authorTimestampMs: 42 },
+      cas, casPartition: 'public', readOnly: false, 
       maxMemoryBytes: 32 * 1024 * 1024, maxFuel: 5_000_000,
     })
     assert.equal(result.ok, true, result.ok === false ? result.detail ?? result.code : undefined)
@@ -212,11 +211,11 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   assert.equal(current.outputRoot, original.outputRoot)
   assert.equal(current.readsRoot, original.readsRoot, 'unchanged user lookups must preserve the claim read root')
   assert.deepEqual(Object.keys(original.reads.users).sort(), ['user:name:alice', 'user:uid:1001'])
-  claims.ingest(signClaimFact({ target: { kind: 'log', logId: genesis.logId }, label: 'public',
-    authorPublicKey: creator.publicKey, signingSeed: creator.signingSeed,
-    claim: { kind: 'execution', derivationHash: original.keys.drvHash, outputRoot: original.outputRoot,
-      runtime: original.profile, context: { reads: original.readsRoot } },
-  }))
+  // The index reads an entry that a log has already checked
+  const seed = new Uint8Array(32)
+  claims.ingest(/** @type {any} */ (readEntry({ head: { log: Buffer.from(genesis.logId, 'hex'), domain: 'os', by: Buffer.from(creator.id, 'hex'), at: 1 }, seed,
+    parts: draftParts({ notes: [claimNote({ kind: 'execution', derivationHash: original.keys.drvHash, outputRoot: original.outputRoot,
+      runtime: original.profile, context: { reads: original.readsRoot } })] }, seed) })), 'public')
   const trusted = await invoke(after, driveAfter, cmd, { mode: 'claims-only', trustedSigners: '*', threshold: 1 })
   assert.equal(trusted.basis, 'claimed')
   assert.deepEqual(trusted.output, structuredClone(original.output))
@@ -262,7 +261,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
 test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'db', 'source', 'mail', 'sudo'] })
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', claimedAccounts: true })
   await bindOsServices(app)
@@ -350,7 +349,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   await assert.rejects(stepProc(guest, { pid: 'open' }), /proc:compute_denied/)
   assert.equal((await run(member, 'chronolog proc send writer member')).result?.exitCode, 0)
   await app.sync()
-  assert.ok((await get('writer')).inbox[0].author === memberId.publicKeyHex, 'signed delivery must record the member’s key')
+  assert.ok((await get('writer')).inbox[0].author === memberId.id, 'signed delivery must record the member’s key')
   assert.equal((await get('open')).inbox[0].data, 'guest')
   assert.deepEqual((await get('private')).inbox, [])
   assert.equal((await run(member, 'chronolog proc signal writer SIGKILL')).result?.exitCode, 0)
@@ -401,25 +400,25 @@ test('a precompiled program binds with the memory it was compiled for', async t 
   await bindProcTree(app, { programs: [{ name: 'big', compiledProgram: program, maxFuel: 100_000 }] })
 })
 
-test('applyFrom accepts live signed output but refuses a replay of an earlier staged proc command', async t => {
-  const { app } = await openSession(t, { topics: ['source', 'procs'] })
+test('a process tree takes a message once, with the write that sent it, and only from the topics its binding names', async t => {
+  const { app } = await openSession(t, { topics: ['os/sender', 'other', 'procs'] })
   const { ref: module } = await putPackageDag(app.cas, {
-    name: 'test/staged-source', version: '1.0.0', runtime: 'esm-quickjs', exports: { '.': 'index.mjs' },
+    name: 'test/sender', version: '1.0.0', runtime: 'esm-quickjs', exports: { '.': 'index.mjs' },
     files: { 'index.mjs': `export default { reduce(state, tx) {
       if (tx.intent === 'hold') return { ok: true, state }
-      return { ok: true, state: { staged: { opId: tx.opId, topics: { procs: [
+      return { ok: true, state: {}, applies: [{ topic: 'procs', commands: [
         { command: 'deliver', arguments: { pid: 'receiver', data: 'once' } },
-      ] } } } }
+      ] }] }
     } }` },
   }, 'public')
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module })).ok, true)
+  for (const topic of ['os/sender', 'other']) assert.equal((await app.session.bindTopic({ domain: 'os', topic, module })).ok, true)
   const bound = await bindProcTree(app, { compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 })
   await spawnProc(app, { pid: 'receiver', descriptorRef: bound.descriptorRef })
-  const apply = update('procs', 'applyFrom', { topic: 'source' })
-  const batch = command => [update('source', command, {}), apply]
-  assert.equal((await submitUpdates(app, batch('stage'))).outcome, 'accepted')
-  assert.equal((await submitUpdates(app, batch('hold'))).rejectionCode, 'proc:nothing_to_apply',
-    'an earlier fact cannot replay an already consumed staged proc command')
+  assert.equal((await submitUpdates(app, [update('os/sender', 'send', {})])).outcome, 'accepted')
+  assert.equal((await submitUpdates(app, [update('os/sender', 'hold', {})])).outcome, 'accepted')
+  const commands = [{ command: 'deliver', arguments: { pid: 'receiver', data: 'again' } }]
+  assert.equal((await submitUpdates(app, [update('os/sender', 'hold', {}), update('procs', 'applyFrom', { commands })])).rejectionCode, 'APPLY_ONLY_BY_FOLD:procs')
+  assert.match((await submitUpdates(app, [update('other', 'send', {})])).rejectionCode ?? '', /^APPLY_NOT_TAKEN:procs/u)
   const receiver = await app.query('procs', { query: 'get', arguments: { pid: 'receiver' } })
   assert.deepEqual(receiver.inbox.map(item => item.data), ['once'])
 })
@@ -456,8 +455,8 @@ test('anonymous participants get friendly anon word-list names by default and ca
   assert.match(runRes.result.stdout, /No mail for bob\./u, 'staged mail is not readable before commit')
   assert.match(runRes.result.stderr, /vm:read_after_write/, 'a staged service topic cannot be queried again in the same run')
   assert.equal(runRes.result.stdout.trim().split('\n').at(-1), assigned)
-  const principal = `sha256-${createHash('sha256').update(anonId.publicKeyHex).digest('hex')}`
-  const identity = { user: assigned, uid: 1002, principal, identity: 'anonymous', author: anonId.publicKeyHex }
+  const principal = anonId.id // a signer without an account is named by its own id
+  const identity = { user: assigned, uid: 1002, principal, identity: 'anonymous', author: anonId.id }
   const mailbox = () => anonApp.query('mail', { query: 'mailbox', arguments: { to: 'bob' } })
   const [message] = await mailbox()
   assert.deepEqual(message.from, identity)
@@ -471,7 +470,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   const forge = await submitUpdates(anonApp, [writeFile('/var/mail/bob.mbox', 'From alice\nforgery')])
   assert.equal(forge.outcome, 'accepted')
   assert.equal((await submitUpdates(anonApp, [writeFile('/var/spool/sudo/approved.json', '{"status":"approved"}')])).outcome, 'accepted')
-  assert.equal((await submitUpdates(anonApp, [writeFile('/var/mail/invalid', 'fake'), update('mail', 'applyFrom', { topic: 'vfs' })])).rejectionCode, 'mail:source_denied', 'mail applyFrom may only read its configured signed OS source')
+  assert.equal((await submitUpdates(anonApp, [writeFile('/var/mail/invalid', 'fake'), update('mail', 'applyFrom', { commands: [{ command: 'send', arguments: { to: 'bob', body: 'fake' } }] })])).rejectionCode, 'APPLY_ONLY_BY_FOLD:mail', 'mail takes messages only from what a run of its OS sent')
   const shellRead = await runOnOs(anonApp, { name: 'guarded', cmd: 'chronolog mail read bob' })
   assert.ok(shellRead.result)
   assert.deepEqual(JSON.parse(shellRead.result.stdout), [message], 'raw VFS mail must not appear in the signed mailbox')
@@ -510,7 +509,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
   await app.sync()
   const created = await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
   // Guests decide derivations only by a grant of a role with `decide` to @anyone or @signed-in

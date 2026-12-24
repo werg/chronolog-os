@@ -4,7 +4,7 @@ import { componentProgram } from 'chronolog/reducer'
 import {
   identityKind, signerPrincipal, sudoGrantCode, sudoView, SUDO_MAX_QUORUM, SUDO_VOTE_MS, USER_RE,
 } from './accounts.mjs'
-import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
+import { applySent, fieldsMatch } from './staged-topic.mjs'
 
 /** @import { StagedOutcome } from './staged-topic.mjs' */
 /** @typedef {import('./shapes.mjs').OsTx<Record<string, unknown> & { action?: string }>} ServiceTx */
@@ -137,7 +137,7 @@ function executeSudo(state, input, tx, ctx) {
       updates[0]?.topic !== osTopic) return fail('sudo', 'execute_outside_run')
   // What that run answered: its record, as the OS's program made it
   const row = /** @type {import('./shapes.mjs').OsState['root'] | null} */ (ctx.resultOf(0))
-  if (row?.opId !== tx.opId || row.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
+  if (row?.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
   const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, tx.authorTimestampMs)
   if (code !== null) return fail('sudo', code.slice('sudo_'.length))
   const executed = { opId: tx.opId, operationId: tx.operationId, timeMs: tx.authorTimestampMs }
@@ -186,17 +186,14 @@ function signedTopic(kind, version, initialFields, { commands, staged, queries, 
       state ??= initial
       const { action, ...args } = tx.payload
       if (action === 'applyFrom') {
-        if (args.topic !== ctx.config.accountsTopic) return fail(kind, 'source_denied')
-        return applyStagedTopic(state, tx, ctx, { source: args.topic, code: kind,
-          apply: (next, command, input, index) => stagedCommands.has(command)
-            ? apply(next, command, input, tx, ctx, index) : fail(kind, 'invalid_staged_write'),
-        })
+        return applySent(state, tx, (next, command, input, index) => stagedCommands.has(command)
+          ? apply(next, command, input, tx, ctx, index) : fail(kind, 'invalid_staged_write'))
       }
       return apply(state, action, args, tx, ctx, 0)
     },
     /** @param {S | null} state @param {ServiceQuery | null} req */
     query(state, req) { return req === null ? state ?? initial : query(state ?? initial, req) },
-    describe() { return { commands: [...commands, nameOf('applyFrom', 'Apply this operation’s signed OS writes')], queries } },
+    describe() { return { commands: [...commands, nameOf('applyFrom', 'What a run of the OS sent with this write (only the fold)')], queries } },
   })
 }
 

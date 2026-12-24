@@ -31,7 +31,6 @@ jobs:
       - run: npm run typecheck
       - uses: ./.github/actions/os-image
       - run: npm run test:models
-      - uses: ./.github/actions/portable-tools
       - name: Recover the VFS ledger after faults and compare cold replicas
         env:
           CHAOS_SEEDS: ${{ github.event_name == 'schedule' && '7,31,13,23,91' || '7,31' }}
@@ -89,7 +88,6 @@ jobs:
         run: |
           rustup toolchain install
           node tools/protocol-cargo.mjs fetch --locked --manifest-path protocols/Cargo.toml
-      - uses: ./os/.github/actions/portable-tools
       - uses: ./os/.github/actions/os-image
       - name: Verify against a clean build of the upstream packages
         working-directory: os

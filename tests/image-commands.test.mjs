@@ -10,7 +10,7 @@ import { present } from './present.mjs'
 test('commands of the shipped image take their directory, environment, input, arguments and status from the shell', { timeout: 300_000 }, async t => {
   const { app } = await openScratchLog(['vfs', 'os/dev', 'procs'])
   t.after(() => app.close())
-  await createOs(app, { name: 'dev', exceptions: 'wasm-eh-v1' })
+  await createOs(app, { name: 'dev' })
   const run = async (/** @type {string} */ cmd, cwd = '/mnt') => {
     const { stdout, stderr, exitCode } = present((await runOnOs(app, { name: 'dev', cmd, cwd })).result)
     return { stdout, stderr, exitCode }

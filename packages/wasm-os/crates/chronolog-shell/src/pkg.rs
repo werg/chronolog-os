@@ -21,8 +21,6 @@ struct Command {
     cas_ref: String,
     /// The OS image mounts this very package.
     image: bool,
-    /// It needs the exceptions profile, which this OS lacks.
-    refused: bool,
     /// No command, but files the package's commands read.
     tree: bool,
 }
@@ -38,7 +36,6 @@ struct Package {
 
 fn parse_list(text: &str) -> Option<Vec<Package>> {
     let list: Value = serde_json::from_str(text).ok()?;
-    let profile = list["exceptions"].as_str();
     let field = |v: &Value, key: &str| v[key].as_str().map(str::to_string);
     list["packages"].as_array()?.iter().map(|p| {
         Some(Package {
@@ -47,8 +44,7 @@ fn parse_list(text: &str) -> Option<Vec<Package>> {
             description: field(p, "description")?,
             unavailable: field(p, "unavailable"),
             commands: p["commands"].as_array()?.iter().map(|c| {
-                let needs = c["exceptions"].as_str();
-                Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true, refused: needs.is_some() && needs != profile, tree: c["tree"] == true })
+                Some(Command { name: field(c, "name")?, cas_ref: field(c, "ref")?, image: c["image"] == true, tree: c["tree"] == true })
             }).collect::<Option<_>>()?,
         })
     }).collect()
@@ -178,7 +174,7 @@ pub(crate) fn run(args: &[String], cwd: &str, env: &Env, list: Option<&str>, std
 /// commands is the one made for it.
 pub(crate) fn provider(cmd: &str, list: &str) -> Option<String> {
     let packages = parse_list(list)?;
-    let has = |p: &&Package| p.unavailable.is_none() && p.commands.iter().any(|c| c.name == cmd && !c.refused);
+    let has = |p: &&Package| p.unavailable.is_none() && p.commands.iter().any(|c| c.name == cmd);
     packages.iter().filter(has).min_by_key(|p| p.commands.len()).map(|p| p.attr.clone())
 }
 
@@ -248,10 +244,6 @@ fn add(specs: &[&str], cwd: &str, env: &Env, pkgs: &Env, catalogue: &[Package], 
         }
         if let Some(why) = &package.unavailable {
             let _ = writeln!(stderr, "pkg add: {attr} {why}; add it again once this one is updated, or look for another with: pkg search <word>");
-            return 1;
-        }
-        if let Some(c) = package.commands.iter().find(|c| c.refused) {
-            let _ = writeln!(stderr, "pkg add: {} of {attr} uses Wasm exceptions, which this OS was created without (exceptions: 'wasm-eh-v1')", c.name);
             return 1;
         }
         for c in package.commands.iter().filter(|c| !c.installed(pkgs)) {

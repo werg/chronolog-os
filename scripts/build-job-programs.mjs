@@ -6,8 +6,7 @@
 // A terminal program is one that asks for its terminal: it imports `wasi_ext.tty_get` or
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
 // (TERMINAL_INTERPRETERS). compileWasmContinuation lowers exception handling, so programs built
-// with `wasm-eh-v1` (less, lua, gawk, ed) get job programs too; each requires its command, which
-// only an OS with that profile mounts. CPython's job program is built from the interpreter the
+// with it (less, lua, gawk, ed) get job programs too. CPython's job program is built from the interpreter the
 // image ships, a dynamic main with exception handling: a job builds the side modules it loads
 // (wheels' extension modules) the same way,
 // unless the image has their builds (build-python-job-builds.mjs). A name two packages provide is the first one's, as
@@ -17,8 +16,8 @@
 // its input reads through function pointers, so nearly all of it is instrumented (7 MiB -> 24 MiB
 // under `io`, built in about 2.5 minutes with 1.5 GB; PROVISIONAL for `io+fuel` until rebuilt). Writes
 // packages/nix-autoport/jobs/<file>.continuation.{wasm,json} and packages/nix-autoport/jobs.json.
-// `--changed` keeps the job programs whose command and limits are the ones they were built from: for a refreshed
-// package on the same Chronolog, whose compiler makes them. Without it all are built.
+// `--changed` keeps the job programs built from the same command, with the same limits, by this
+// Chronolog's compiler. Without it all are built.
 // `--check` rebuilds in memory and fails on any difference from the committed files. Each program
 // is built in a child process of its own (`buildJobProgramIsolated`): binaryen's heap never shrinks,
 // so one instance building every program left CPython a large, fragmented heap to fail in. A
@@ -28,8 +27,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
+import { isContinuationBuildOf } from '@chronolog/materializer'
 import { compileWasmContinuation, WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
-import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
@@ -102,10 +102,9 @@ export function assertCompileBudget(/** @type {Uint8Array} */ bytes, /** @type {
  * default cleanup, which keeps frames small. Its memory is at most `maxMemoryBytes`.
  */
 export async function buildJobProgram(/** @type {Uint8Array} */ bytes, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
-  return compileWasmContinuation(await withoutMissingImports(bytes), {
-    maxMemoryBytes, stackMemoryBytes, allowWasi: true, polls: 'io+fuel',
-  })
+  return compileWasmContinuation(await withoutMissingImports(bytes), compileOptions({ stackMemoryBytes, maxMemoryBytes }))
 }
+const compileOptions = (/** @type {{ stackMemoryBytes: number, maxMemoryBytes: number }} */ limits) => ({ ...limits, allowWasi: true, polls: /** @type {const} */ ('io+fuel') })
 
 /**
  * `buildJobProgram` of the binary at `path`, run in a child process so it starts on a fresh
@@ -137,19 +136,18 @@ async function buildOne(/** @type {string[]} */ [path, stack, memory, out]) {
 // The Python jobs: one CPython interpreter. `python` and `python3` run it on the terminal (its REPL
 // when given no script, and `input()` waits for the terminal); `ipython` is a launcher for the
 // IPython session driver, and `pip`/`pip3` for the image's pip, which fetches through the owner's
-// approval and so runs as a job. They run only where the image ships /pkg/python3 (and the
-// library a launcher needs): each entry names the packages it requires.
+// approval and so runs as a job.
 export function pythonJobs(/** @type {string} */ file, /** @type {string} */ source) {
   const env = pythonEnv()
   // Each starts the interpreter by its path (PYTHON_EXECUTABLE), as argv[0].
-  const python = { file, source, argv: [PYTHON_EXECUTABLE], requires: ['python3'], env, maxFuel: PYTHON_FUEL }
-  const launcher = (/** @type {string[]} */ args, /** @type {readonly string[]} */ requires) => ({ aliasOf: 'python3', argv: [PYTHON_EXECUTABLE, ...args], requires: ['python3', ...requires], env, maxFuel: PYTHON_FUEL })
+  const python = { file, source, argv: [PYTHON_EXECUTABLE], env, maxFuel: PYTHON_FUEL }
+  const launcher = (/** @type {string[]} */ ...args) => ({ aliasOf: 'python3', argv: [PYTHON_EXECUTABLE, ...args], env, maxFuel: PYTHON_FUEL })
   return {
     python3: python,
-    python: launcher([], []),
-    ipython: launcher(['-m', 'chronolog_ipython'], IPYTHON_LIBS),
-    pip: launcher(['-m', 'pip'], ['pip']),
-    pip3: launcher(['-m', 'pip'], ['pip']),
+    python: launcher(),
+    ipython: launcher('-m', 'chronolog_ipython'),
+    pip: launcher('-m', 'pip'),
+    pip3: launcher('-m', 'pip'),
   }
 }
 
@@ -163,9 +161,7 @@ function pythonInterpreter() {
 /**
  * The image's commands (preinstalled.json) that get job programs, in order: each terminal program,
  * with its package, binary and bytes (`readBinary(attr, binary)`). A name two packages provide is
- * the first one's, as in the image. A command built with `wasm-eh-v1` requires its program's own
- * name, so its job is offered only in an OS that mounts it: another name of it may be one the shell
- * answers itself (`awk`).
+ * the first one's, as in the image.
  */
 export function terminalCommands(/** @type {any} preinstalled.json */ image, /** @type {(attr: string, binary: string) => Uint8Array<ArrayBuffer>} */ readBinary) {
   const seen = new Set()
@@ -177,7 +173,7 @@ export function terminalCommands(/** @type {any} preinstalled.json */ image, /**
       const binary = command.aliasOf ?? command.name
       const bytes = readBinary(pkg.attr, binary)
       if (!isTerminalProgram(bytes, binary) && !isTerminalProgram(bytes, command.name)) continue
-      out.push({ name: command.name, attr: pkg.attr, binary, bytes, ...(command.exceptions === 'wasm-eh-v1' ? { requires: [binary] } : {}) })
+      out.push({ name: command.name, attr: pkg.attr, binary, bytes })
     }
   }
   return out
@@ -186,7 +182,7 @@ export function terminalCommands(/** @type {any} preinstalled.json */ image, /**
 async function main() {
   const check = process.argv.includes('--check')
   const image = JSON.parse(readFileSync(join(root, 'preinstalled.json'), 'utf8'))
-  /** @type {Record<string, { file: string, source: string, requires?: any }>} */
+  /** @type {Record<string, { file: string, source: string }>} */
   const programs = {}
   const files = new Map()
   /** @type {{ file: string, source: string }[]} */
@@ -197,7 +193,7 @@ async function main() {
       const started = Date.now()
       const built = kept.some(p => p.file === file && p.source === source) && existsSync(join(root, file))
         ? { wasm: readFileSync(join(root, file)), manifest: JSON.parse(readFileSync(join(root, file.replace(/\.wasm$/u, '.json')), 'utf8')) } : null
-      const same = built !== null && Object.entries(limits).every(([name, value]) => built.manifest[name] === value)
+      const same = built !== null && isContinuationBuildOf({ ...built.manifest, bytes: built.wasm }, built.manifest.sourceHash, compileOptions(limits))
       const { wasm, manifest } = same ? built : buildJobProgramIsolated(path, limits)
       files.set(file, { wasm, manifest })
       console.log(`${name}: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB ${same ? 'kept' : `in ${Date.now() - started} ms`}`)
@@ -205,9 +201,9 @@ async function main() {
     return source
   }
   const binaryPath = (/** @type {string} */ attr, /** @type {string} */ binary) => join(root, 'artifacts', attr, 'bin', binary)
-  for (const { name, attr, binary, requires } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
+  for (const { name, attr, binary } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
     const file = `jobs/${attr}-${binary}.continuation.wasm`
-    programs[name] = { file, source: jobProgram(name, file, binaryPath(attr, binary)), ...(requires ? { requires } : {}) }
+    programs[name] = { file, source: jobProgram(name, file, binaryPath(attr, binary)) }
   }
   {
     const file = 'jobs/cpython-python3.continuation.wasm'

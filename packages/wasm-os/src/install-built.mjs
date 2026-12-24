@@ -5,7 +5,6 @@ import { instrumentWasmModule, lowerWasmExceptions } from '@chronolog/peer-sessi
 import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
 import { readDriveFile } from './drive-read.mjs'
-import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 import { POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
 
@@ -17,7 +16,6 @@ import { POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
  * @property {string} path a `/mnt/…` file
  * @property {string} sha256 the digest the person approved
  * @property {string} [version]
- * @property {string} [exceptions]
  */
 /**
  * Install a digest-approved WASI command from a /mnt file in one fact.
@@ -28,14 +26,11 @@ import { POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
  * bytes. The install is this device's own write and reports its own outcome.
  */
 export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @type {InstallOsPackageFromVfsOptions} */ {
-  name = 'dev', pkgName, path, sha256, version = '1.0.0', exceptions,
+  name = 'dev', pkgName, path, sha256, version = '1.0.0',
 } = /** @type {InstallOsPackageFromVfsOptions} */ ({})) {
   const topic = osTopic(name)
   if (typeof pkgName !== 'string') throw new Error('OS_BUILD_NAME_REQUIRED')
   assertMount(pkgName)
-  if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
-    throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
-  }
   if (typeof path !== 'string' || !path.startsWith('/mnt/') || path.length > 512 ||
       /[\\\u0000-\u001f]/u.test(path) || path.slice(5).split('/').some(p => !p || p === '.' || p === '..')) {
     throw new Error('OS_BUILD_PATH_INVALID')
@@ -62,9 +57,9 @@ export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @t
     throw new Error('OS_BUILD_ABI_INVALID')
   }
   // A program with exceptions runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
-  // checked the way it will run; without the OS's exceptions profile it is checked as it is.
+  // checked the way it will run.
   try {
-    instrumentWasmModule(exceptions === WASI_PROC_V3_EXCEPTIONS_V1 ? lowerWasmExceptions(bytes) : bytes, {
+    instrumentWasmModule(lowerWasmExceptions(bytes), {
       allowWasiImports: true,
       allowProcImports: true,
       memoryMaxBytes: 64 * 1024 * 1024,

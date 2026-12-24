@@ -54,8 +54,8 @@ const yieldTurns = async n => {
 
 /** Methods whose effect the service keeps (a lost response must be retried idempotently). */
 const MUTATING = new Set([
-  'submitEntry', 'submitEntries', 'submitAuthorityFact', 'selfAdmit', 'storeLockboxes', 'publishCheckpoint',
-  'putContent', 'sendSignal', 'registerSubscription', 'updateSubscriptionTags', 'reconcileUnsequenced',
+  'submitEntries', 'submitTogether', 'selfAdmit', 'storeLockboxes', 'publishCheckpoint', 'putCertificates',
+  'putContent', 'relaySignalFrame', 'reconcileUnsequenced',
 ])
 
 export class ChaosNet {
@@ -96,7 +96,7 @@ export class ChaosNet {
     let result = await invoke()
     // Deterministically cut a writer off after the host commits its batch.
     // Block automatic retries until the test heals or restarts that writer.
-    if (link.loseNextSubmitReply && (method === 'submitEntries' || method === 'submitEntry')) {
+    if (link.loseNextSubmitReply && method === 'submitEntries') {
       link.loseNextSubmitReply = false
       link.partitioned = true
       this.stats.droppedAfter++

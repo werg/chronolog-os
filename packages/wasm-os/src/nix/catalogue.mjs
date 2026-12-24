@@ -45,7 +45,7 @@ export function catalogueEntry(pkg, meta, include = () => true) {
   if (pkg.target !== 'wasi' && pkg.target !== 'wasi-posix') throw new Error(`NIX_CATALOGUE_TARGET:${pkg.attr}:${pkg.target}`)
   if (!pkg.output.narHash) throw new Error('NIX_CATALOGUE_NAR_HASH_MISSING:' + pkg.attr)
   const commands = pkg.commands.filter(c => include(c.name)).map(c => ({ name: c.name, ref: c.pkgRef, sha256: c.sha256, bytes: c.bytes,
-    ...(c.exceptions ? { exceptions: c.exceptions } : {}), ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) }))
+    ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) }))
   if (!commands.length) throw new Error('NIX_CATALOGUE_NO_COMMANDS:' + pkg.attr)
   const imports = [...new Set(pkg.commands.filter(c => include(c.name)).flatMap(c => c.imports ?? []))].sort()
   return { attr: pkg.attr, pname: pkg.pname, version: pkg.version, description: meta.description,

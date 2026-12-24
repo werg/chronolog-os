@@ -14,6 +14,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { createMachine, installMachineHost, linuxBootBundle, putBootBundle, runOnMachine, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession, quickSettlement } from './helpers.mjs'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
@@ -53,7 +54,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     }
     const submitter = await session(alice, { mode: 'execute' })
     const std = await seedStandardModules(cas)
-    for (const [topic, module, imports, config, initialState] of /** @type {any[][]} mixed bindings */ ([['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]])) {
+    for (const [topic, module, imports, config, initialState] of /** @type {any[][]} mixed bindings */ ([['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true, takesFrom: COMMAND_SENDERS }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true, takesFrom: COMMAND_SENDERS }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]])) {
       const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config, ...(initialState !== undefined ? { initialState } : {}) })
       assert.equal(r.ok, true, `bind ${topic}: ${/** @type {any} */ (r).code}`)
     }
@@ -87,7 +88,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     const first = await run(submitter.s, 'cat /mnt/input.txt; echo made > /mnt/made.txt')
     console.log(`# attested run: ${Date.now() - t} ms, ${submitter.counter.runs} run(s)`)
     assert.deepEqual(first.provisionalOutcomes.map(o => o.status), ['accepted'], JSON.stringify(first.provisionalOutcomes))
-    assert.equal(first.fact.parts.filter(p => p.kind === 'assertion' && p.relation === 'claim').length, 1, 'the fact carries its claim')
+    assert.equal(first.entry.notes.filter(note => note.relation === 'claim').length, 1, 'the fact carries its claim')
     assert.equal(submitter.counter.runs, 1)
     assert.equal((await vm(submitter.s)).results.at(-1).result.stdout, 'first\n')
     assert.equal((await vm(submitter.s)).results.at(-1).result.user, 'alice', 'the signer\'s account')
@@ -98,7 +99,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
 
     // 2. A replica that trusts the submitter takes the output; one that trusts nobody runs it
-    const truster = await session(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex')]), threshold: 1 })
+    const truster = await session(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 })
     const executor = await session(createLogIdentity(), { mode: 'execute' })
     assert.equal(truster.counter.runs, 0, 'the trusting replica ran nothing')
     assert.equal(executor.counter.runs, 2, 'the executing replica ran the boot and the command')
@@ -194,7 +195,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
     const attester = await session(erin, { mode: 'execute' }, true)
     await attester.s.syncWithHost() // what it ran for others while catching up, attested
-    const reader = await session(createLogIdentity(), { mode: 'claims-only', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex'), Buffer.from(erin.publicKey).toString('hex')]), threshold: 1 })
+    const reader = await session(createLogIdentity(), { mode: 'claims-only', trustedSigners: new Set([alice.id, erin.id]), threshold: 1 })
     assert.equal(reader.counter.runs, 0, 'a claims-only replica never runs a machine')
     assert.deepEqual(await vm(reader.s), await vm(executor.s), 'every earlier command was attested')
     await other.s.syncWithHost()
@@ -317,7 +318,7 @@ test('createMachine: a second machine with a boot key this device booted starts 
   try {
     await app.sync()
     const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
     await app.sync()
     const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
     let t0 = Date.now()

@@ -71,7 +71,7 @@ async function page(t, visibility) {
   const open = async (identity, /** @type {any} */ derive) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
     t.after(() => app.close())
-    if (visibility === 'private') app.session.setGroupKey(group, 1, key)
+    if (visibility === 'private') app.session.setGroupKey(group, key)
     await app.sync()
     return app
   }

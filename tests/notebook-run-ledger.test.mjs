@@ -24,14 +24,13 @@ const F1 = '1'.repeat(64), F2 = '2'.repeat(64)
 // reply at once, unless the source is `slow` (it yields; the next `step` prints it)
 globalThis.__procTreeStubs = {
   sha256,
-  appliesOf: () => [],
   component: {
     reduce(state, tx) {
       const { action, pid } = tx.payload
       const procs = { ...(state?.procs ?? {}) }
       if (action === 'spawn') procs[pid] = { pid, status: 'waiting', stdout: '' }
       else if (action === 'deliver' || action === 'step') {
-        const proc = { ...procs[pid], deltaOp: tx.opId, stdoutDelta: '' }
+        const proc = { ...procs[pid], deltaFact: tx.factId, stdoutDelta: '' }
         const request = action === 'deliver' ? JSON.parse(tx.payload.data) : proc.yielded
         if (request && (request.source !== 'slow' || action === 'step')) {
           const outputs = [{ output_type: 'stream', name: 'stdout', text: request.source.toUpperCase() + '\n' }]
@@ -48,7 +47,7 @@ globalThis.__procTreeStubs = {
   },
 }
 const source = readFileSync(resolve(src, 'proc-tree-topic.mjs'), 'utf8')
-  .replace("import { appliesOf, procTreeComponent as component } from 'chronolog/proc-tree'", 'const { appliesOf, component } = globalThis.__procTreeStubs')
+  .replace("import { procTreeComponent as component } from 'chronolog/proc-tree'", 'const { component } = globalThis.__procTreeStubs')
   .replace("import { componentProgram } from 'chronolog/reducer'", 'const componentProgram = program => program')
   .replace("import { get as prollyGet } from 'chronolog:prolly'", 'const prollyGet = () => null')
   .replace("import { canonicalJson, sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__procTreeStubs; const canonicalJson = JSON.stringify')
@@ -59,7 +58,7 @@ const { default: procTree } = await import(`data:text/javascript,${encodeURIComp
 
 const ctx = { can: () => true, config: {}, topic: () => null }
 let op = 0
-function fold(state, payload, /** @type {{ author?: string, factId?: string }} */ { author = ADA, factId } = {}) {
+function fold(state, payload, /** @type {{ author?: string, factId?: string }} */ { author = ADA, factId = 'fact-' + (op + 1) } = {}) {
   op += 1
   const result = procTree.reduce(state, { opId: 'op-' + op, factId, author, authorTimestampMs: 1000 + op, operationId: 'kernel.' + op,
     payload, updates: [{ topic: 'proc-tree/nb-1' }], updateIndex: 0 }, ctx)
@@ -86,9 +85,7 @@ test('the process tree records each cell run: its fact, signer, source and reply
   assert.deepEqual([slow.author, slow.fact, slow.reply], [BO, F2, reply('SLOW\n')], 'the step that finishes the run records its reply')
   assert.equal(present(kernelRunOf(state.procs['nb-1'], 'r1')).reply, reply('HELLO\n'), 'a later step does not touch an answered run')
 
-  // A fact with no fact id names its write; input that is not a run is not recorded
-  state = run(state, 'r3', 'c1', 'again')
-  assert.equal(present(kernelRunOf(state.procs['nb-1'], 'r3')).fact, 'op-' + op, 'a fold without a fact id names the write')
+  // Input that is not a run is not recorded
   const before = state.procs['nb-1'].kernelRuns
   state = fold(state, { action: 'deliver', pid: 'nb-1', kind: 'stdin', data: '{"op":"execute","id":"x","cell":"../bad","source":"a"}\n' })
   assert.equal(state.procs['nb-1'].kernelRuns, before, 'a request with an invalid cell is no run')
@@ -126,9 +123,9 @@ test("a cell's outputs compare with its run's digest: an honest run matches, sto
 test('the ledger stays bounded, and a reply another write printed is not taken for this run', () => {
   let proc = { pid: 'p', stdout: '' }
   for (let i = 0; i <= KERNEL_RUNS_KEPT; i++) {
-    proc = noteKernelRuns(proc, { opId: 'o' + i, author: ADA }, { action: 'deliver', kind: 'stdin', data: encodeKernelRequest({ id: 'r' + i, cell: 'c', source: '' }) }, sha256)
+    proc = noteKernelRuns(proc, { factId: 'f' + i, author: ADA }, { action: 'deliver', kind: 'stdin', data: encodeKernelRequest({ id: 'r' + i, cell: 'c', source: '' }) }, sha256)
   }
   assert.equal(proc.kernelRuns.length, KERNEL_RUNS_KEPT)
-  const stale = { ...proc, deltaOp: 'other', stdoutDelta: frame({ type: 'execute_reply', id: 'r' + KERNEL_RUNS_KEPT, outputs: [] }) }
-  assert.equal(noteKernelRuns(stale, { opId: 'o-next', author: BO }, { action: 'step' }, sha256), stale)
+  const stale = { ...proc, deltaFact: 'other', stdoutDelta: frame({ type: 'execute_reply', id: 'r' + KERNEL_RUNS_KEPT, outputs: [] }) }
+  assert.equal(noteKernelRuns(stale, { factId: 'f-next', author: BO }, { action: 'step' }, sha256), stale)
 })

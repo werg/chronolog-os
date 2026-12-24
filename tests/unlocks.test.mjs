@@ -41,6 +41,7 @@ import {
 } from '../packages/wasm-os/src/registry.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 function wasmFromWat(wat) {
   const m = binaryen.parseText(wat)
@@ -153,9 +154,9 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   try {
     await app.sync()
     const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
 
     await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
@@ -369,7 +370,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     })
     await app.sync()
     const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
     await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
     return app
@@ -390,7 +391,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     })
     assert.equal(pub.name, 'shout')
     assert.equal(pub.version, '1.0.0')
-    assert.equal(pub.publisherKey, alice.publicKeyHex)
+    assert.equal(pub.publisherKey, alice.id)
 
     // Reject untrusted publisher
     await assert.rejects(

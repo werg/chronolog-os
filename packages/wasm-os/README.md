@@ -30,9 +30,68 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### From 0.12.0 to the next
+### From 0.13.2 to 0.14.0
 
-The next release needs Chronolog 0.3.9. Make pages and their OS anew.
+0.14.0 needs Chronolog 0.4.0. Make pages, their logs and their OS anew: 0.4.0 reads no earlier log or
+device, and the prompt is a job of its image.
+
+- People and devices are named by their key's id (`identity.id`, 64 hex), not by the key: authors,
+  members, `createdBy`, a release's `publisher`, `trustedSigners` and `owners: [{ key }]`.
+  `verifyRelease` takes ids or whole keys and returns builders' keys, as attestations name them.
+- `osSettlement(info)` reads `info.voterId`, and `OS_SETTLEMENT_WINDOW_MS` is gone: there is no
+  two-minute window any more, a write is final after about a second.
+- Programs in `@chronolog/wasm-apps` are `wasi-proc-v3`: run them with `executeWasiProcV3`.
+- A moment's history lists no withdrawn write.
+- One binding for every process tree is named `proc-tree/*` (`bindTopic({ topic: 'proc-tree/*' })`), not `proc-tree`.
+- What a run, a machine or a process writes to other topics goes out with its answer, in the same write.
+  Its state keeps nothing of it: `driveOutput`, `staged` and `deltaOp` are gone (a process has `deltaFact`).
+  A trial shows it as `applies: [{ topic, commands }]` in the outcomes of `simulate` and of a branch's `submit`.
+  With `applyDrive: false` the drive's commands are in the result, as `unsaved`.
+- A topic that takes such writes names who sends them: bind it with
+  `config: { takesFrom: COMMAND_SENDERS }` (from `./jobs`), else the run is refused as
+  `APPLY_NOT_TAKEN:<topic>`. `createOs`, `bindOsVfs` and the rest of this package do so for their topics.
+  A program of your own gets them as `applyFrom { commands }`, and the sender is `tx.from.topic`.
+- `exec` is followed by `start { pid, protectFile, useTemplate }` to the process tree in the same write, else
+  it is refused as `os:exec_unstarted`. `execOnOs` does both. `terminalJobStart(argv, pid, cwd)` gives its
+  arguments, in place of `terminalJobApply`.
+- `upgradeOsServices` updates the mail and sudo programs and keeps the page's rules. `setSudoRules(app, { minQuorum, voters })`
+  changes those.
+- `isOsRunModifying(state, outcome, before)` and `isMachineRunModifying` take the whole outcome.
+- The session dates every write. `submitAuthorTime` is gone, and so is `authorTimeMs` in `runOnOs`,
+  `runOnMachine`, `prepareProcessSubmission` and `planProcOperation`: a write with a date of its own is refused for good
+  when it comes too late, any other is written again.
+- There is one OS image, the whole one: `awk`, `bc`, `dc`, `diff`, `ed`, `less` and `lua` are in every OS.
+  The option `exceptions` is gone from `createOs`, `upgradeOs`, `installOsHost`, `osImageRoot`,
+  `osImageDigest`, `preinstalledPackages`, `installOsPackageFromVfs` and the rest: leave it out.
+  Programs that throw and catch run without it. A host stores one image root in place of two.
+- `node` (or `js`) alone in a terminal is a prompt like Node's: it keeps names between entries, reads on
+  where an entry is not finished, waits for `await` and timers, stops at Ctrl-C and ends at Ctrl-D.
+  `execOnOs(app, { argv: ['node'], … })` starts it.
+- A script can ask the person at the terminal (`readline`, `process.stdin`, key by key with
+  `setRawMode`). `classifyEffectCommand` answers `mode: 'oneshot', terminal: true` for `node script.js`:
+  run its `argv` with `runOnOs(app, { argv, terminal: true, … })`. Once the script turns to its input
+  that run is refused as `os:needs_terminal` and nothing of it applies; start the same `argv` with
+  `execOnOs` then. Any other script stays the one fast run it was.
+- As a job a script nests about 200 calls (50 callbacks or brackets in source) instead of thousands, and
+  it is up to ten times slower.
+  Only one program has the terminal: a script behind a pipe, `npm run` or another program cannot ask.
+- `chronolog.sql` and `chronolog.query` in `node` use `/dev/chronolog`, so they work in both. A refused
+  query throws an error whose message is its code alone.
+- `process.exit(code)` keeps the low 8 bits of `code`, as in Node.
+
+### From 0.13.1 to 0.13.2
+
+0.13.2 needs Chronolog 0.3.11: a device that opens a page for the first time can write one round trip
+sooner. The OS and its image are the same.
+
+### From 0.13.0 to 0.13.1
+
+0.13.1 needs Chronolog 0.3.10: a member always gets its keys, whoever let it in, and loading ahead that
+is stopped leaves no error in the page. The OS and its image are the same.
+
+### From 0.12.0 to 0.13.0
+
+0.13.0 needs Chronolog 0.3.9. Make pages and their OS anew.
 
 - `node` nests calls, JSON, source text and callbacks thousands deep, then throws a `RangeError` that a
   program can catch. It died at 500 nested calls before.
@@ -112,7 +171,6 @@ so `npx` runs tools written as ES modules and not CommonJS ones.
 - `rg` and `fd` choose files and answer as the real tools do: ignored and hidden files stay out of a
   search, a path that does not exist and an option they do not know are errors (exit status 2), and
   line numbers need `-n`. A search of a single file names it only with `-H`.
-- `bc`, `dc` and `re2c` are in the image of an OS created with `exceptions: 'wasm-eh-v1'` only.
 - `pkg add figlet` installs one of the converted nixpkgs packages, and `pkg add nix` a `nix` command
   that evaluates and runs packages inside the sandbox.
 
@@ -125,7 +183,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 ## Wasm runtimes and tools
 
 - **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
-- **`js.wasm`** (1.2 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and native `chronolog.*` bindings.
+- **`js.wasm`** (1.2 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and `chronolog.*` for the log. `js.continuation.wasm` is the same as a job program, for a terminal.
 - **`jq.wasm`** (949 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (551 KiB) & **`fd.wasm`** (530 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
 - **`tendril-build.wasm`** (2.3 MiB): Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner.
@@ -171,9 +229,9 @@ later refuses is an ordinary rejection. Finality is an opt-in hook (`op.finalize
 `whenFinal`, `factStatus`, `queryFinal`) for a transaction that needs global agreement. The
 package uses it only for registry `name@version` claims, which show as pending at once. Create
 the log's OS domain with `settlement: osSettlement(host.info())` (exported here and from
-`/browser`): a host with an anchor key (a Tendriller page service) is the notary; without one
-the owner and admin devices anchor (`OWNER_SETTLEMENT`). Either way a write may reach the
-signers up to 2 minutes late. See
+`/browser`): a host with a voter key (a Tendriller page service) is the notary; without one
+the owner and admin devices vote (`OWNER_SETTLEMENT`). A write that reaches the signers after
+they closed its time is written again by its device. See
 [order and finality](../../docs/ARCHITECTURE.md#order-and-finality).
 
 ## Signed mail, root by consensus and process commands
@@ -188,7 +246,7 @@ It does not replace a prebound drive. To compose the policy before binding, use
 ```js
 import { bindOsServices, runOnOs } from '@chronolog/wasm-os'
 
-await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo (pass `minQuorum` to raise every quorum)
+await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo (pass `minQuorum` to raise every quorum; later: `setSudoRules`)
 await runOnOs(app, { name: 'dev', cmd: 'chronolog mail send alice "Hello"', writes: ['mail'] })
 const mail = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
 ```
@@ -246,11 +304,11 @@ Set either service topic to `null` to omit it. The CLI accepts
 - **Foreground jobs:** a terminal runs a terminal program (nano, sqlite3, bc)
   as a resumable process on its tty. `execOnOs(app, { name, argv, pid, tty:
   {cols, rows} })` submits `[os/<name> exec {command: {argv, cwd?, env?}, pid,
-  tty, permissions?}, procs applyFrom os/<name>]`. The OS topic picks the
+  tty, permissions?}, procs start {pid}]`. The OS topic picks the
   program's job build (an installed package's `job`, else the binding's
-  `jobs`), the caller's account environment and the fuel budget, and stages the
-  spawn; the process tree applies it in the same fact or the exec is refused
-  (`os:exec_unapplied`). A program with no job build is refused
+  `jobs`), the caller's account environment and the fuel budget, and sends the
+  process tree the spawn, which `start` runs in the same write; without it the exec is refused
+  (`os:exec_unstarted`). A program with no job build is refused
   (`os:not_a_terminal_program`); run it with `run`. Every input then is one
   `procs deliver {kind: 'stdin', step: true}` operation: the terminal's line
   discipline echoes and edits in cooked mode, passes bytes in raw mode, and
@@ -270,11 +328,12 @@ Set either service topic to `null` to omit it. The CLI accepts
   `PYTHON_FUEL` (32 billion, enough for a pip install) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
   `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
-All staged actions apply through the target topic's `applyFrom` in the same
-write, or roll back with the rest of the operation. A `run` returns the topics
-it wrote as derived applies (the drive when it wrote files, each topic it
-staged writes to), so its signed write is the run alone; signing one of them as
-well is refused (`os:applies_itself`). `writes` is what a
+What a run or process writes to other topics (files for the drive, rows, pushes,
+messages) goes to them with its answer (`applies`) and applies in the same write,
+or the whole write is refused. So its signed write is the run alone. A topic takes
+such commands only from the topics its binding names: bind your own database or
+process tree with `config: { takesFrom: COMMAND_SENDERS }` (`jobs.mjs`), or its
+part is refused with `APPLY_NOT_TAKEN:<topic>`. `writes` is what a
 run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
 `sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are

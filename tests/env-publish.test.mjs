@@ -9,7 +9,7 @@ import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
 import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
 import { osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
-import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
+import { quickSettlement, TEST_QUIET_MS } from './helpers.mjs'
 import { ownedTempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
@@ -41,7 +41,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const owner = { openSession: async () => /** @type {any} a partial session */ ({ channels }) }
   const args = ['pkg', 'publish', '--channel', 'core', '--name', name, '--lock', file]
   const result = await runCli(args, owner)
-  assert.deepEqual(result, { changed: true, logId: app.logId, publisher: app.publicKeyHex, topic, name, version, ref })
+  assert.deepEqual(result, { changed: true, logId: app.logId, publisher: app.id, topic, name, version, ref })
   assert.deepEqual(await runCli(args, owner), { ...result, changed: false })
   const installed = await lockEnv({
     format, packages: { filter: 'core:filter@' + version },
@@ -63,7 +63,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   const domain = 'tools'
   const topic = 'releases'
   // The serverless alternative: the owner's own device signs (no service key), with the test window.
-  const settlement = osSettlement(null, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
+  const settlement = osSettlement(null, { quietMs: TEST_QUIET_MS, intervalMs: TEST_QUIET_MS })
   const genesis = await createLog(host, { finality: settlement,
     creator: identity, creatorAccountId: 'maintainer',
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
@@ -104,7 +104,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   const final = /** @type {{ kind: string, value: any }} */ (await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } }))
   assert.equal(final.kind, 'final')
   assert.equal(final.value.pkgRef, ref)
-  const publishes = app.history({ topics: [topic] }).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
+  const publishes = (await app.history({ topics: [topic] })).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
   assert.equal(publishes.length, 1, 'the re-run must not publish a second fact')
 })
 
@@ -144,11 +144,11 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   const outcomes = [outA.status, outB.status].sort()
   assert.deepEqual(outcomes, ['confirmed', 'taken'], 'exactly one racing claim must win the name')
   const [winner, loser] = outA.status === 'confirmed' ? [a, outB] : [b, outA]
-  assert.equal(/** @type {{ by?: string | null }} */ (loser).by, winner.publicKeyHex, 'the losing publisher must learn who took the name')
+  assert.equal(/** @type {{ by?: string | null }} */ (loser).by, winner.id, 'the losing publisher must learn who took the name')
   for (const replica of [a, b]) {
     await replica.sync()
     const final = /** @type {{ kind: string, value: any }} */ (await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } }))
-    assert.equal(final.value.publisher, winner.publicKeyHex, 'every replica must agree on the winner')
+    assert.equal(final.value.publisher, winner.id, 'every replica must agree on the winner')
   }
 })
 
@@ -160,7 +160,7 @@ test('an OS log hosted by an anchoring service is notarized by it', { timeout: 6
   const writer = createLogIdentity()
   const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, { finality: osSettlement(host.info(), { slackMs: TEST_SLACK_MS, intervalMs: 0 }),
+  const genesis = await createLog(host, { finality: osSettlement(host.info(), { quietMs: TEST_QUIET_MS, intervalMs: TEST_QUIET_MS }),
     creator: owner, creatorAccountId: 'maintainer', domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const ownerApp = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await ownerApp.sync()
@@ -173,7 +173,7 @@ test('an OS log hosted by an anchoring service is notarized by it', { timeout: 6
   await app.sync()
   const lock = await lockEnv({ format, packages: { filter: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
   const result = await publishLockedStarter(app, { name: 'filter', topic, lock })
-  assert.equal(result.publisher, app.publicKeyHex)
+  assert.equal(result.publisher, app.id)
   assert.equal((await result.settlement).status, 'confirmed')
   const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: result.version } })
   assert.equal(final.kind, 'final', 'final with no owner or admin device online')

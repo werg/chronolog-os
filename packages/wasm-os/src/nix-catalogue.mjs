@@ -24,7 +24,6 @@ export const NIX_CATALOGUE_MOUNT = 'catalogue'
  * @property {CasRef} ref
  * @property {string} sha256
  * @property {number} bytes
- * @property {'wasm-eh-v1'} [exceptions] it runs only in an OS created with this exceptions profile
  * @property {string} [aliasOf]
  * @property {true} [tree]
  */
@@ -77,7 +76,7 @@ function validPackage(v) {
     (v.imports === undefined || (Array.isArray(v.imports) && v.imports.every(text))) &&
     (v.data === null || (object(v.data) && isRef(v.data.ref))) &&
     Array.isArray(v.commands) && v.commands.length > 0 && v.commands.every(c => object(c) && text(c.name) && isRef(c.ref) &&
-      HEX64.test(String(c.sha256)) && size(c.bytes) && (c.tree === undefined || c.tree === true) && (c.exceptions === undefined || c.exceptions === 'wasm-eh-v1')) &&
+      HEX64.test(String(c.sha256)) && size(c.bytes) && (c.tree === undefined || c.tree === true)) &&
     (v.objects === undefined || (object(v.objects) && size(v.objects.offset) && size(v.objects.bytes) && HEX64.test(String(v.objects.sha256)) &&
       (v.objects.archive === undefined || (object(v.objects.archive) && v.objects.offset === 0 && text(v.objects.archive.name) && text(v.objects.archive.url)))))
 }
@@ -151,7 +150,7 @@ export function nixCatalogueEntries(catalogue, pkg) {
   assertRuntimeProvides({ ['nixpkgs:' + pkg.attr]: pkg })
   return Object.fromEntries(pkg.commands.map(command => [command.name, {
     ref: command.ref, source: 'nixpkgs:' + pkg.attr, version: pkg.version, description: pkg.description,
-    sha256: command.sha256, ...(command.exceptions ? { exceptions: command.exceptions } : {}),
+    sha256: command.sha256,
     ...(pkg.imports ? { imports: pkg.imports } : {}),
     nix: { nixpkgsRev: pkg.nixpkgsRev, target: pkg.target, ...(pkg.overlaySha256 ? { overlaySha256: pkg.overlaySha256 } : {}), ...(pkg.narHash ? { narHash: pkg.narHash } : {}) },
     catalogue: catalogue.root,
@@ -213,15 +212,14 @@ export function unavailable(imports) {
  * this runtime, the one the image is made for, cannot start says so in `unavailable`: the shell cannot ask it.
  * @param {Cas} cas
  * @param {NixCatalogue} catalogue
- * @param {{ image?: Readonly<Record<string, CasRef>>, exceptions?: string }} [os] the packages the OS image
- *   mounts itself, and its exceptions profile
+ * @param {{ image?: Readonly<Record<string, CasRef>> }} [os] the packages the OS image mounts itself
  * @returns {Promise<CasRef>}
  */
-export async function putNixCatalogueMount(cas, catalogue, { image = {}, exceptions } = {}) {
-  const list = { format: NIX_CATALOGUE_FORMAT, root: catalogue.root, exceptions: exceptions ?? null, ...(catalogue.absent ? { absent: catalogue.absent } : {}),
+export async function putNixCatalogueMount(cas, catalogue, { image = {} } = {}) {
+  const list = { format: NIX_CATALOGUE_FORMAT, root: catalogue.root, ...(catalogue.absent ? { absent: catalogue.absent } : {}),
     packages: catalogue.packages.map(({ attr, version, description, imports, program, nixpkgsRev, drvPath, commands }) => ({ attr, version, description,
       ...(imports ? { imports } : {}), ...unavailable(imports), ...(drvPath ? { program, nixpkgsRev, drvPath } : {}),
-      commands: commands.map(c => ({ name: c.name, ref: c.ref, ...(c.tree ? { tree: true } : {}), ...(c.exceptions ? { exceptions: c.exceptions } : {}),
+      commands: commands.map(c => ({ name: c.name, ref: c.ref, ...(c.tree ? { tree: true } : {}),
         ...(image[c.name] === c.ref ? { image: true } : {}) })) })) }
   return (await putTreeDag(cas, { 'packages.json': JSON.stringify(list) }, 'public')).ref
 }
