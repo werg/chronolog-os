@@ -10,6 +10,7 @@ import { applyEnv, diffEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src
 import { importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 test('one signed environment fact, stale diffs, idempotence and multi-topic rollback', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -26,7 +27,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[module], imports })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })

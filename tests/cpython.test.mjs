@@ -14,6 +14,7 @@ import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
 import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { quickSettlement } from './helpers.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const PYTHON_VERSION = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
 
@@ -70,7 +71,7 @@ async function openOs(t) {
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })
+  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })
   assert.equal(bound.ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })

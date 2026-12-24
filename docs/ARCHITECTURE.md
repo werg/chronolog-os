@@ -106,7 +106,7 @@ Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships tw
 `runOnOs` (and Tendriller's Commons UI & MCP `page_tool_run`) signs and submits a command at once: no dry run gates it. The submitting device's fold runs it once, and its result is the answer; commit reuses that run (the derivation table keeps an answer by its inputs and read set, so a fold over a drive changed only where the run did not read uses it again). The fact has one signed part, `os/<name> run`; the run returns the topics it wrote, and the fold applies each (`vfs` for drive writes, `db`, `source`, `wm`, ... for staged writes) right after it, in the same atomic write (derived applies, Chronolog `docs/PARALLEL_FOLDS.md`). `writes` is a capability (the domain's standard topics, or the OS policy's `writes`), not an inference from the command text.
 
 With **`ephemeral: 'auto'`** (the default), a command `likelyReadOnlyShellCommand` classifies as read-only (`ls`, `cat`, `grep`, `git status`, no output redirection) runs as `app.simulate()` first:
-- **Zero modifications** (`isOsRunModifying`: no drive commands, no staged topics, no new account, not a root run): returns `{ ephemeral: true, modified: false }` with zero log facts.
+- **Zero modifications** (`isOsRunModifying`: nothing sent to the drive or another topic, no new account, not a root run): returns `{ ephemeral: true, modified: false }` with zero log facts.
 - **Modifying:** submitted under the simulation's operation ID and author time, so the logged write reuses the simulated run.
 
 `ephemeral: 'always'` only simulates; `'never'` submits even a read-only command.

@@ -6,7 +6,7 @@
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
 import { observeOperation, submitOperation, refusalReason } from './operation.mjs'
-import { processTreeTopic } from './jobs.mjs'
+import { COMMAND_SENDERS, processTreeTopic } from './jobs.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
@@ -182,6 +182,7 @@ export async function bindProcTree(app, {
     imports: std,
     config: {
       derive: { descriptors },
+      takesFrom: COMMAND_SENDERS,
       ...(capabilities ? { capabilities } : {}),
       ...(allowPublicWrite ? { allowPublicWrite: true } : {}),
     },

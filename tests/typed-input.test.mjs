@@ -11,6 +11,7 @@ import { bindProcTree, deliverToProc, spawnProc } from '../packages/wasm-os/src/
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
 import { createTypedInput, foregroundProcess, INPUT_PIECE_BYTES, isLongInput } from '../packages/wasm-os/src/typed-input.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const jsonBytes = text => Buffer.byteLength(JSON.stringify(text)) - 2
 
@@ -159,7 +160,7 @@ test('200 KB delivered to a running process, again under the same id, and stoppe
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const module = binaryen.parseText(CAT)
   module.setFeatures(binaryen.Features.All)

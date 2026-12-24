@@ -9,7 +9,7 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, SHELL_WASM_PATH, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { PYTHON_FUEL } from '../packages/wasm-os/src/jobs.mjs'
+import { COMMAND_SENDERS, PYTHON_FUEL } from '../packages/wasm-os/src/jobs.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -28,7 +28,7 @@ test('!cmd in IPython runs through subprocess: its output joins the cell and _ex
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   // IPython's start takes billions of instructions: the OS's ceiling is the Python budget.
   await createOs(app, { name: 'dev', maxFuel: PYTHON_FUEL })

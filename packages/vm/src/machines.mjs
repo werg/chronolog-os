@@ -159,7 +159,7 @@ export function installMachineHost(cas) {
  */
 export function vmTopicState(machine, { drive = 'vfs' } = {}) {
   if (machine !== null && machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
-  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {}, driveOutput: null, staged: null }
+  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {} }
 }
 
 /**
@@ -465,20 +465,15 @@ export async function claimMachineAccount(app, /** @type {{ name: string, user: 
 }
 
 /**
- * Return `true` iff a simulated `vm/<name>` run (`run`: its record, `outcomes[0].result`) mutated VFS, staged SQL/source writes, a stateful
- * VM session, or accounts.
- * @param {(Partial<Pick<VmState, 'accounts' | 'driveOutput' | 'staged'>>) | null | undefined} simState
- * @param {{ opId?: string } | null | undefined} run
+ * Return `true` iff a simulated `vm/<name>` run sent anything to the drive or another topic, kept a session, or made an account.
+ * @param {Partial<Pick<VmState, 'accounts'>> | null | undefined} simState
+ * @param {{ applies?: readonly unknown[] } | null | undefined} outcome the run's (`outcomes[0]`)
  * @param {{ count?: number, accounts?: object | null } | null} [beforeState] an `accountCount` answer, or a state
  */
-export function isMachineRunModifying(simState, run, beforeState = null, /** @type {{ session?: string | null }} */ { session = null } = {}) {
+export function isMachineRunModifying(simState, outcome, beforeState = null, /** @type {{ session?: string | null }} */ { session = null } = {}) {
   if (session !== null) return true
   if (!simState || typeof simState !== 'object') return false
-  // What the run staged names its write (`opId`): an earlier command's stays in the state
-  const opId = run?.opId
-  const own = (/** @type {{ opId?: string } | null | undefined} */ staged) => staged?.opId === opId
-  if (own(simState.driveOutput) && Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
-  if (own(simState.staged) && simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
+  if ((outcome?.applies?.length ?? 0) > 0) return true
   const beforeAccounts = typeof beforeState?.count === 'number'
     ? beforeState.count
     : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
@@ -572,7 +567,7 @@ export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { nam
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = /** @type {VmState | undefined} */ (sim.states?.[topic]), ran = /** @type {VmRunRecord | undefined} */ (sim.outcomes?.[0]?.result)
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isMachineRunModifying(simState, ran, before, { session })
+    const modified = ephemeral !== 'always' && allAccepted && isMachineRunModifying(simState, sim.outcomes[0], before, { session })
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason

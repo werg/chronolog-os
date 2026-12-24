@@ -14,6 +14,7 @@ import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
 import { stepRefusals } from '../packages/wasm-os/src/step-refusals.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const REQUEST = { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' }
 // Each waits, and with what it waits for traps: every device refuses that step.
@@ -43,7 +44,7 @@ async function page(t, programs) {
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const bound = await bindProcTree(app, { maxMemoryBytes: 262144,
     programs: Object.entries(programs).map(([name, text]) => ({ name, wasmBytes: wasm(text), maxMemoryBytes: 262144 })) })

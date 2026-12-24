@@ -286,11 +286,11 @@ Set either service topic to `null` to omit it. The CLI accepts
 - **Foreground jobs:** a terminal runs a terminal program (nano, sqlite3, bc)
   as a resumable process on its tty. `execOnOs(app, { name, argv, pid, tty:
   {cols, rows} })` submits `[os/<name> exec {command: {argv, cwd?, env?}, pid,
-  tty, permissions?}, procs applyFrom os/<name>]`. The OS topic picks the
+  tty, permissions?}, procs start {pid}]`. The OS topic picks the
   program's job build (an installed package's `job`, else the binding's
-  `jobs`), the caller's account environment and the fuel budget, and stages the
-  spawn; the process tree applies it in the same fact or the exec is refused
-  (`os:exec_unapplied`). A program with no job build is refused
+  `jobs`), the caller's account environment and the fuel budget, and sends the
+  process tree the spawn, which `start` runs in the same write; without it the exec is refused
+  (`os:exec_unstarted`). A program with no job build is refused
   (`os:not_a_terminal_program`); run it with `run`. Every input then is one
   `procs deliver {kind: 'stdin', step: true}` operation: the terminal's line
   discipline echoes and edits in cooked mode, passes bytes in raw mode, and
@@ -310,11 +310,12 @@ Set either service topic to `null` to omit it. The CLI accepts
   `PYTHON_FUEL` (32 billion, enough for a pip install) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
   `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
-All staged actions apply through the target topic's `applyFrom` in the same
-write, or roll back with the rest of the operation. A `run` returns the topics
-it wrote as derived applies (the drive when it wrote files, each topic it
-staged writes to), so its signed write is the run alone; signing one of them as
-well is refused (`os:applies_itself`). `writes` is what a
+What a run or process writes to other topics (files for the drive, rows, pushes,
+messages) goes to them with its answer (`applies`) and applies in the same write,
+or the whole write is refused. So its signed write is the run alone. A topic takes
+such commands only from the topics its binding names: bind your own database or
+process tree with `config: { takesFrom: COMMAND_SENDERS }` (`jobs.mjs`), or its
+part is refused with `APPLY_NOT_TAKEN:<topic>`. `writes` is what a
 run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
 `sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are

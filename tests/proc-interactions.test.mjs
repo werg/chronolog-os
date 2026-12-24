@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   checkedInteraction, guardSave, interactionUpdates, planProcOperation, posixTerminalInputPolicy, prepareProcessSubmission,
-  roomTemplatePermissions, terminalJobApply, validProcSubmission,
+  roomTemplatePermissions, terminalJobStart, validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.mjs'
 import { createProcessCoprocessor, PROC_ACTIVITY_FORMAT, processLiveStatus } from '../packages/wasm-os/src/proc-coprocessor.mjs'
 import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, kernelTemplateProfile, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
@@ -44,7 +44,7 @@ test('interactions and saves guard process basis, file protection, and reject st
   assert.equal(validProcSubmission(task, 'proc-tree/other'), false)
 
   // nano's file is protected from concurrent changes, and Enter in a line program saves to the drive
-  assert.deepEqual(terminalJobApply(['nano', '/mnt/shared/a.txt'], 'os/desktop', '/mnt/shared'), { topic: 'os/desktop', protectFile: '/shared/a.txt' })
+  assert.deepEqual(terminalJobStart(['nano', '/mnt/shared/a.txt'], 'nano-1', '/mnt/shared'), { pid: 'nano-1', protectFile: '/shared/a.txt' })
   assert.equal(posixTerminalInputPolicy({ data: '\r', tty: { cols: 80, rows: 24, raw: false, echo: true, blockingStdin: true } }).flushVfs, true)
   // A room closed to guests lets only writers fork its templates, and nobody but administrators type into them
   assert.deepEqual(roomTemplatePermissions({ who: 'none', topics: null }), { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' })

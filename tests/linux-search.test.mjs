@@ -5,6 +5,7 @@ import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/k
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronolog pkg|env CLI', async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -25,7 +26,7 @@ test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronol
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })
+    await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })
     await app.sync()
 
     const os = await createOs(app, { name: 'search', domain: 'os', drive: 'vfs' })

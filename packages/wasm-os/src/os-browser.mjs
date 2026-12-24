@@ -20,6 +20,7 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
+import { COMMAND_SENDERS } from './jobs.mjs'
 import { binaryOutputNote, readRunOutput } from './run-output.mjs'
 import { notRecorded } from './stopped.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
@@ -170,8 +171,6 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
     accounts: {},
     nextUid: FIRST_UID,
     packages,
-    driveOutput: null,
-    staged: null,
   }
 }
 
@@ -395,7 +394,7 @@ function osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }) {
   }
   const builtins = Object.fromEntries(['chronolog:crypto', 'chronolog:pages', 'chronolog:prolly', 'chronolog:blob']
     .map(name => [name, DEFAULT_PROGRAM_BUILTINS[name]]))
-  return { domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy) } }
+  return { domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS } }
 }
 
 /** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. @param {string} topic */
@@ -422,7 +421,7 @@ export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', im
     await bindOsVfs(app, { accountsTopic, drive: topic, domain, imports, sync })
     return true
   }
-  const bound = await app.session.bindTopic({ domain, topic, module: imports[module], imports,
+  const bound = await app.session.bindTopic({ domain, topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS },
     ...(module === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}) })
   if (bound.ok === false) throw new Error(`OS_TOPIC_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   if (sync) await app.sync()
@@ -519,8 +518,8 @@ function checkSudoRules(/** @type {{ minQuorum: number, voters: string }} */ { m
 }
 
 const osServiceConfig = (/** @type {string} */ exportName, /** @type {{ accountsTopic: string, minQuorum: number, voters: string }} */ { accountsTopic, minQuorum, voters }) => exportName === 'sudo'
-  ? { accountsTopic, ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
-  : { accountsTopic }
+  ? { accountsTopic, takesFrom: [accountsTopic], ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
+  : { accountsTopic, takesFrom: [accountsTopic] }
 
 const canonicalJson = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v)
@@ -787,24 +786,19 @@ export async function claimOsAccount(app, { name, accountName, operationId, doma
 }
 
 /**
- * Return `true` iff a simulated `os/<name>` run actually mutated VFS, staged writes, or accounts,
- * or ran as root.
+ * Return `true` iff a simulated `os/<name>` run sent anything to the drive or another topic, made an
+ * account, or ran as root.
  */
 /**
  * @param {Partial<OsState> | null | undefined} simState
- * @param {Partial<RunRecord> | null | undefined} run the run's record (`outcomes[0].result`)
+ * @param {{ result?: Partial<RunRecord> | null, applies?: readonly import('./shapes.mjs').SentCommands[] } | null | undefined} outcome the run's (`outcomes[0]`)
  * @param {{ count?: number, accounts?: OsAccounts | null } | null} [beforeState]
  */
-export function isOsRunModifying(simState, run, beforeState = null) {
+export function isOsRunModifying(simState, outcome, beforeState = null) {
   if (!simState || typeof simState !== 'object') return false
-  // What the run staged names its write (`opId`): an earlier command's stays in the state
-  const opId = run?.opId
-  /** @template {{ opId: string }} S @param {S | null | undefined} staged @returns {staged is S} */
-  const own = staged => Boolean(staged) && /** @type {S} */ (staged).opId === opId
-  if (own(simState.driveOutput) && Array.isArray(simState.driveOutput.commands) && simState.driveOutput.commands.length > 0) return true
-  if (own(simState.staged) && simState.staged.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
+  if ((outcome?.applies?.length ?? 0) > 0) return true
   // A root run always commits: it consumes its sudo approval even when it changes nothing else.
-  if (typeof run?.sudo === 'string') return true
+  if (typeof outcome?.result?.sudo === 'string') return true
   const beforeAccounts = typeof beforeState?.count === 'number'
     ? beforeState.count
     : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
@@ -906,7 +900,7 @@ async function runCommand(app, {
     ...(terminal ? { terminal: true } : {}),
   }
   // The run is the write's one signed part: the OS applies the drive and every topic the run
-  // staged writes to right after it (derived applies), so its signed write set is exact.
+  // writes to right after it (derived applies), so its signed write set is exact.
   const updates = [{ topic, command: 'run', input: runInput }]
   const stoppable = signal === undefined ? {} : { signal }
   if (typeof app.sync !== 'function') {
@@ -916,7 +910,7 @@ async function runCommand(app, {
     }
     const st = /** @type {Partial<OsState>} */ (/** @type {LogBranchSubmitResult} */ (preview).states?.[topic] ?? await app.query(topic, null))
     const run = /** @type {RunRecord | undefined} */ (preview.outcomes?.[0]?.result)
-    return { operationId: id, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, run) }
+    return { operationId: id, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, preview.outcomes?.[0]) }
   }
   const simulateFirst = typeof app.simulate === 'function' && (ephemeral === 'always' ||
     (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
@@ -928,7 +922,7 @@ async function runCommand(app, {
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = /** @type {OsState | undefined} */ (sim.states?.[topic]), ran = /** @type {RunRecord | undefined} */ (sim.outcomes?.[0]?.result)
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, ran, before)
+    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, sim.outcomes[0], before)
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = refusalReason(sim) ?? 'os:refused'

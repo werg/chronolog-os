@@ -115,12 +115,8 @@
 /** @typedef {{ path?: string, offset?: number, length?: number, encoding?: 'utf8' | 'text' | 'base64' }} VfsRangeRequest */
 /** @typedef {{ format?: string, treeRoot: CasRef | null, nextIno?: number }} VfsState */
 /** @typedef {{ topic: string, command: string, input: { command: string, arguments: Record<string, unknown> } }} CommandUpdate a named command as a part of a write */
-/** @typedef {{ command: string, arguments: Record<string, unknown> }} StagedCommand a command a run or process left for another topic to apply */
-/**
- * What a write left for its own fact to apply: drive commands. `opId` names that write.
- * @typedef {{ opId: string, commands: readonly StagedCommand[], topics?: readonly string[] }} DriveOutput
- */
-/** @typedef {{ opId: string, topics: Record<string, readonly StagedCommand[]> }} StagedWrites the same for other topics */
+/** @typedef {{ command: string, arguments: Record<string, unknown> }} StagedCommand a command a run or process sends to another topic */
+/** @typedef {{ topic: string, commands: readonly StagedCommand[] }} SentCommands what a command sent to another topic with its answer (`applies`) */
 
 // ---- Processes (`chronolog/proc-tree`) -----------------------------------------------------------
 
@@ -209,10 +205,10 @@
  * @property {ProcInboxItem[]} inbox
  * @property {string} stdout all it printed, or the end of it: then `stdoutBytes` is the whole length (run-output.mjs `followOutput`)
  * @property {number} [stdoutBytes]
- * @property {string} stdoutDelta what the write `deltaOp` added, or the end of it: then `stdoutDeltaBytes` is the whole length
+ * @property {string} stdoutDelta what the write `deltaFact` added, or the end of it: then `stdoutDeltaBytes` is the whole length
  * @property {number} [stdoutDeltaBytes]
  * @property {CasRef} [stdoutDeltaRef] and this the bytes, of its last step that was cut (`readStepOutput`)
- * @property {string} [deltaOp]
+ * @property {string} [deltaFact]
  * @property {string} stderr
  * @property {number} [stderrBytes]
  * @property {ProcFrame | null} frame
@@ -235,14 +231,12 @@
 /** @typedef {Partial<ProcRecord>} ProcView a record, or the part of one an inspector is shown */
 /** @typedef {Record<string, ProcRecord>} ProcMap */
 /**
- * A process tree's state: its `list` answer, and what the last command left to apply.
+ * A process tree's state: its `list` answer.
  * @typedef {object} ProcTreeState
  * @property {string} [format]
  * @property {string} [drive]
  * @property {ProcMap} procs
  * @property {string[]} [order]
- * @property {DriveOutput | null} [driveOutput]
- * @property {StagedWrites | null} [staged]
  */
 /** @typedef {{ incarnation?: number, expectedCheckpointRoot?: CasRef, consumedStepId?: string }} ProcFence */
 /** @typedef {{ stateRoot: string, incarnation: number }} ExpectedProcess the exact process state a delivery was made for */
@@ -275,8 +269,6 @@
  * @property {OsPolicy} [policy]
  * @property {number} [envRevision]
  * @property {string} [migration]
- * @property {DriveOutput | null} driveOutput
- * @property {StagedWrites | null} staged
  * @property {{ opId: string, sudo: string, user: string, command: RanCommand }} [root]
  */
 /**
@@ -342,6 +334,7 @@
  * @property {RanCommand} command
  * @property {string} [sudo]
  * @property {readonly string[]} [wrote] the drive paths it wrote
+ * @property {readonly StagedCommand[]} [unsaved] with `applyDrive: false`: the drive commands it left out
  * @property {RunResult} result
  */
 /** @typedef {RunRecord & { factId: string, operationId: string, timeMs: number }} KeptRun a record the topic keeps, with its write's ids */

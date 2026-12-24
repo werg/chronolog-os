@@ -31,6 +31,7 @@ import {
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, async t => {
   const canvasProg = await canvasFixtureProgram()
@@ -53,7 +54,7 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
 
   const canvasRef = await putWasmContinuationProgram(app.cas, canvasProg, 'public')
   const canvasDesc = await putWasiProcV3Descriptor(app.cas, {
@@ -118,7 +119,7 @@ async function openGuests(t, programs) {
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   const { programs: descriptors } = await bindProcTree(app, {
     programs: [...programs].map(([name, compiledProgram]) => {
       assert.ok(compiledProgram, `${name} artifact is required`)

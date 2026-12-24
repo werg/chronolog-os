@@ -17,9 +17,10 @@
 //! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
 //! tree (`config.procs`, default `procs`) attached to the caller's terminal. It runs the
 //! program's job build (`config.jobs[name]` for the image, `packages[name].job` for an installed
-//! package), with the same account, environment and fuel ceiling as `run`, and stages the
-//! `spawn` that `<procs> applyFrom os/<name>` applies in the same fact. Keystrokes, resizes and
-//! signals then go to the process like any proc-tree process; it may be forked while it waits.
+//! package), with the same account, environment and fuel ceiling as `run`, and sends the process tree
+//! its `spawn`. The same write signs `<procs> start { pid }`, which runs it: a topic that only takes
+//! commands could not hand the program's files on. Keystrokes, resizes and signals then go to the
+//! process like any proc-tree process; it may be forked while it waits.
 //!
 //! `run { terminal: true }` is a program somebody starts in a terminal without knowing whether it will
 //! ask them something. A run is faster than a job and its calls nest deeper, so it is one until the
@@ -37,16 +38,15 @@
 //!
 //! A run answers with its record (`result`), of which the topic keeps the newest RESULTS_KEPT
 //! (`config.results`, `osTopicConfig`): queries read them (`ctx.results`), commands never do. A run
-//! that creates no account, needs no root and stages nothing keeps the state as it was, so runs on
-//! one OS go on at once (Chronolog docs/PARALLEL_FOLDS.md). `driveOutput` and `staged` are written
-//! only by a command that stages something; their `opId` names its write. A later update of the same
-//! write reads the run's record with `ctx.resultOf` (the sudo topic's `execute`).
+//! that creates no account and needs no root keeps the state as it was, so runs on one OS go on at
+//! once (Chronolog docs/PARALLEL_FOLDS.md). A later update of the same write reads the run's record
+//! with `ctx.resultOf` (the sudo topic's `execute`).
 //!
-//! A run's writes beyond this topic (drive files, staged topic writes) apply in the same write as
-//! derived applies: the run returns `applies`, and the fold runs each topic's `applyFrom` this
-//! topic right after it. A caller signs the run alone; `writes` is what the run may write, and
-//! only the topics it did write are applied (Chronolog docs/PARALLEL_FOLDS.md). `account` and
-//! `applyEnv` bring the drive the same way. Only an `exec`'s job start is signed (`<procs> applyFrom`).
+//! What a run writes beyond this topic (drive files, other topics) it returns as `applies`: the fold
+//! hands each topic its commands right after it, in the same write, and nothing of them stays in this
+//! state. A caller signs the run alone; `writes` is what the run may write. Each of those topics names
+//! this one in its binding (`config.takesFrom`, COMMAND_SENDERS). `account` and `applyEnv` write to the
+//! drive the same way.
 //!
 //! Root by consensus: with `config.sudo` naming the sudo vote topic, a `run` whose fact ends with
 //! `<sudo> execute {id}` runs as root (`USER=root`, `UID=0`, `HOME=/root`) when that request
@@ -86,16 +86,16 @@ import {
   signerPrincipal as resolveSignerPrincipal,
   sudoExecution,
   sudoGrantCode,
-  signsApply,
+  sending,
 } from './accounts.mjs'
 
-/** @import { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, StagedCommand, StagedWrites, Tty } from './shapes.mjs' */
+/** @import { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, SentCommands, StagedCommand, Tty } from './shapes.mjs' */
 /** @typedef {import('./shapes.mjs').OsTx<Record<string, unknown>>} RunTx */
 /** @typedef {import('./shapes.mjs').OsContext<OsConfig | undefined>} RunContext */
 /**
  * What a command answers: the state after it, or `keep` for the state as it was; a run's record as
- * `result`; and the topics that apply what it staged for them.
- * @typedef {Refusal | { ok: true, state?: OsState, keep?: true, result?: import('./shapes.mjs').RunRecord, applies?: string[] }} OsOutcome
+ * `result`; and the commands it sends to other topics.
+ * @typedef {Refusal | { ok: true, state?: OsState, keep?: true, result?: import('./shapes.mjs').RunRecord, applies?: SentCommands[] }} OsOutcome
  */
 /** @typedef {Record<string, { kind: unknown, contentRef?: unknown, size?: unknown, target?: unknown } | null>} ReadSet what a derivation looked up on its drive, by path */
 /**
@@ -110,7 +110,7 @@ import {
  * @property {string} [cwd]
  * @property {RunUsage} [usage]
  * @property {readonly StagedCommand[]} [commands] for the drive
- * @property {StagedWrites['topics']} [writes] for other topics
+ * @property {Record<string, readonly StagedCommand[]>} [writes] for other topics
  */
 /** @typedef {Record<string, unknown> & { query?: string, path?: string, opId?: string, operationId?: string, includeDescriptors?: boolean }} OsQuery */
 /** @typedef {{ descriptor: CasRef, argv: readonly string[], env: Readonly<Record<string, string>>, maxFuel?: number, effects?: readonly string[] }} Job a checked job build */
@@ -393,8 +393,7 @@ function applyEnvironment(state, input, tx, ctx) {
     ...state, packages, envRevision: (state.envRevision ?? 0) + 1,
     ...(policy !== undefined ? { policy: /** @type {OsPolicy} */ (policy) } : {}),
     ...(migration !== undefined ? { migration: /** @type {string} */ (migration) } : {}),
-    driveOutput: commands.length ? { opId: tx.opId, commands } : null, staged: null,
-  }, ...(commands.length ? { applies: [state.drive] } : {}) }
+  }, ...sending(state.drive, commands) }
 }
 
 // Layer order: caller env (lowest, reserved keys stripped) < admin policy.env < system identity & package map (highest).
@@ -522,14 +521,12 @@ function execCommand(state, input, tx, ctx) {
   if (job === null) return { ok: false, code: 'os:not_a_terminal_program' }
   const argv = [...job.argv, ...command.argv.slice(1)]
   if (argv.length > 256) return { ok: false, code: 'os:invalid_command' }
-  // Only the OS binding decides how to address jobs. Never trust a caller's
-  // applyFrom destination, even when it also runs the process component.
+  // Only the OS binding decides how to address jobs, never the caller
   const route = ctx.config?.procs ?? 'procs'
   const procs = route === 'proc-tree/' ? route + input.pid : route
-  // The spawn applies in this fact or not at all, so no exec result names a missing process.
-  const self = tx.updates?.[tx.updateIndex]?.topic
-  if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'applyFrom' &&
-      u.input?.arguments?.topic === self)) return { ok: false, code: 'os:exec_unapplied' }
+  // The program starts in this write or not at all, so no exec result names a process that never ran
+  if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'start' &&
+      u.input?.arguments?.pid === input.pid)) return { ok: false, code: 'os:exec_unstarted' }
 
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
   if (!resolved.ok) return { ok: false, code: /** @type {string} */ (resolved.code) }
@@ -554,12 +551,8 @@ function execCommand(state, input, tx, ctx) {
   }
   return {
     ok: true,
-    state: {
-      ...state,
-      accounts,
-      nextUid,
-      staged: { opId: tx.opId, topics: { [procs]: [{ command: 'spawn', arguments: spawn }] } },
-    },
+    ...(accounts !== state.accounts || nextUid !== state.nextUid ? { state: { ...state, accounts, nextUid } } : { keep: true }),
+    applies: [{ topic: procs, commands: [{ command: 'spawn', arguments: spawn }] }],
     result: {
       // This write's id, which the drive stamps on what it wrote
       opId: tx.opId,
@@ -639,7 +632,7 @@ function runCommand(state, input, tx, ctx) {
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
   if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 
-  /** @type {StagedWrites['topics']} */
+  /** @type {Record<string, readonly StagedCommand[]>} */
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
   const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries,
     /** @type {{ treeRoot?: string | null } | null | undefined} */ (drive))
@@ -658,15 +651,9 @@ function runCommand(state, input, tx, ctx) {
 
   const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
   const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
-  // Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the fold runs `<t> applyFrom` this topic
-  // right after the run, for the drive when it wrote files and for each topic it staged writes to.
-  // The signed write is the run alone, so runs that write nothing else never conflict on the drive.
-  // `applyDrive: false` leaves the drive as it was (a preview build that reads its outputs from
-  // `driveOutput` and never needs them on the drive); the result still lists them
-  const applies = [
-    ...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []),
-    ...Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort(),
-  ].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
+  // `applyDrive: false` leaves the drive as it was: a preview build that takes its outputs from the
+  // answer (`unsaved`) and never needs them on the drive
+  const saves = input.applyDrive !== false
   const result = {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
@@ -679,12 +666,9 @@ function runCommand(state, input, tx, ctx) {
     usage: out.usage ?? null,
     ...runReads(answer.reads),
   }
-  // The run changes the rest of the state only for a new account, root's packages, or what it
-  // stages for this fact (drive commands, topic writes); otherwise the state stays as it was, and
-  // runs on this OS go on at once (Chronolog docs/PARALLEL_FOLDS.md)
-  const stagesDrive = driveCommands.length > 0
-  const stagesTopics = Object.keys(staged).length > 0
-  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics
+  // The run changes the state only for a new account or root's packages; otherwise it stays as it
+  // was, and runs on this OS go on at once (Chronolog docs/PARALLEL_FOLDS.md)
+  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages
   return {
     ok: true,
     ...(changes ? { state: {
@@ -692,9 +676,6 @@ function runCommand(state, input, tx, ctx) {
       accounts,
       nextUid,
       ...(packages !== state.packages ? { packages } : {}),
-      // Written only when it stages something: `opId` tells this fact's from an earlier one's
-      ...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
-      ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
     } } : { keep: true }),
     result: {
       // This write's id, which the drive stamps on what it wrote
@@ -705,9 +686,10 @@ function runCommand(state, input, tx, ctx) {
       ...(sudo !== null ? { sudo } : {}),
       // The drive paths this run wrote (provenance: which command made a file)
       wrote: wrotePaths(driveCommands),
+      ...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}),
       result,
     },
-    ...(applies.length > 0 ? { applies } : {}),
+    ...sending(state.drive, saves ? driveCommands : [], staged),
   }
 }
 
@@ -720,7 +702,6 @@ export default {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'os:invalid_input' }
 
     if (tx.intent === 'exec') return execCommand(state, input, tx, ctx)
-    if (signsApply(tx)) return { ok: false, code: 'os:applies_itself' }
     if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
     if (tx.intent === 'applyEnv') return applyEnvironment(state, input, tx, ctx)
 
@@ -729,11 +710,8 @@ export default {
       if (!claimed.ok) return { ok: false, code: /** @type {string} */ (claimed.code) }
       // ok: the fields are set
       const { user, accounts, nextUid } = /** @type {Required<typeof claimed>} */ (claimed)
-      const driveOutput = {
-        opId: tx.opId,
-        commands: [{ command: 'mkdir', arguments: { path: `/home/${user}`, recursive: true } }],
-      }
-      return { ok: true, state: { ...state, accounts, nextUid, driveOutput, staged: null }, applies: [state.drive] }
+      return { ok: true, state: { ...state, accounts, nextUid },
+        ...sending(state.drive, [{ command: 'mkdir', arguments: { path: `/home/${user}`, recursive: true } }]) }
     }
 
     if (tx.intent === 'installPackage') {
@@ -743,7 +721,7 @@ export default {
       // A job build runs only if the process tree also lists its descriptor (an admin binding).
       if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
       const packages = { ...(state.packages || {}), [input.name]: packageEntry({ ...input, ref: input.ref }, state.packages?.[input.name], tx) }
-      return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
+      return { ok: true, state: { ...state, packages } }
     }
 
     if (tx.intent === 'removePackage') {
@@ -753,7 +731,7 @@ export default {
       }
       const packages = { ...state.packages }
       delete packages[input.name]
-      return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
+      return { ok: true, state: { ...state, packages } }
     }
 
     return { ok: false, code: 'os:unknown_command' }

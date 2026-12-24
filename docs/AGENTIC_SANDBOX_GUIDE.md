@@ -767,10 +767,12 @@ through the session's own sync, which materializes them. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
 A program that runs can write files. They are saved with the operation that ran
-it, whoever submits that and however: the process tree names the drive, and the
-fold runs its `applyFrom` right after the step. A drive that refuses a file
-refuses the step. Nobody signs that `applyFrom`: an operation that
-names it as well is refused (`proc:applies_itself`).
+it, whoever submits that and however: the process tree sends them to the drive
+with its answer, and the fold hands them on right after the step. A drive that
+refuses a file refuses the step. The drive's binding must name the tree in
+`config.takesFrom` (`COMMAND_SENDERS` in `jobs.mjs`; the OS's own bindings do), or
+the step is refused with `APPLY_NOT_TAKEN:vfs`. A signed `applyFrom` is refused
+(`APPLY_ONLY_BY_FOLD:vfs`).
 
 The files are written with the rights of whoever signs the step, not of whoever
 started the program. Where only somebody stays who may not write there, the

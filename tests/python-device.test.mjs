@@ -11,6 +11,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, SHELL_WASM_PATH, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const needs = (!existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first') ||
   (!existsSync(`${PREINSTALLED_DIR}/python.json`) && 'build the Python image: node scripts/build-python-image.mjs')
@@ -28,7 +29,7 @@ test('python3, python and py are the image CPython, whose chronolog module write
     await app.sync()
     const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
     for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-      assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: std[name], imports: std })).ok, true)
+      assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: std[name], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     }
     await app.sync()
     await createOs(app, { name: 'dev' })

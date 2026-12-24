@@ -23,6 +23,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ownedTempDir } from './owned-temp-dir.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_BUDGETS = resolve(import.meta.dirname, 'bench-os-budgets.json')
@@ -594,7 +595,7 @@ export async function vmCreateGroup() {
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
     await app.sync()
     const results = {}
     for (const [name, result, expected] of [['a', 'vm-create-boot', 'boot'], ['b', 'vm-create-image', 'image']]) {

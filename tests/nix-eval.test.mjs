@@ -15,6 +15,7 @@ import { bindOsServices, claimOsAccount, createOs, preinstalledPackages, runOnOs
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 import { runApproved } from '../packages/wasm-os/src/root-run.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 /** @type {LogApplicationSession} */
 let app
@@ -38,7 +39,7 @@ before(async () => {
   app = await open(creator)
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   // The catalogue with the nix built here, whose release may not be published yet.
   const { catalogue } = await loadNixCatalogue()

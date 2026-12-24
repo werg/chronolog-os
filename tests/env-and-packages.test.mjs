@@ -44,6 +44,7 @@ import {
   lockEnv,
 } from '../packages/wasm-os/src/env.mjs'
 import { present } from './present.mjs';
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 /** Build a valid minimal ZIP/wheel archive in memory (STORE + DEFLATE entries) for testing PyPI `.whl` ingestion. */
 function buildTestZip(entries) {
@@ -150,8 +151,8 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     // Setup user workspace OS
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
     // Only the wheel import needs a preinstalled tool. Everything else must
     // come from the tested environment or the shell itself.
@@ -397,7 +398,7 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   const library = await importLibraryTreeToCas(app.cas, {
