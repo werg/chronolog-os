@@ -46,7 +46,7 @@ export async function compareEngines(name, options) {
 
 /** The descriptor of an OS with the whole image, as its commands run on a host. @param {Parameters<typeof openJobOs>[0]} t */
 export async function imageOs(t) {
-  const { app } = await openJobOs(t, () => ({}), { os: { exceptions: 'wasm-eh-v1' } })
+  const { app } = await openJobOs(t, () => ({}))
   const ref = osDevConfig(app).derive.descriptors[0]
   const descriptor = JSON.parse(new TextDecoder().decode((await app.cas.get(k.parseCasRef(ref.ref ?? ref), 'public'))?.bytes))
   const commands = new Set(Object.keys(await k.wasiProcV3Packages(app.cas, descriptor, 'public')))

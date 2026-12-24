@@ -160,7 +160,7 @@ impl Shell {
             let _ = writeln!(stderr, "sh: {file}: Is a directory");
             return 126;
         }
-        match fs::read_to_string(&path) {
+        match super::read_script(file, &path, stderr) {
             Ok(script) => {
                 self.arg0 = file.clone();
                 self.frames = Rc::new(vec![super::Frame { name: "main".into(), source: file.as_str().into() }]);
