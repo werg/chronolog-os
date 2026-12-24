@@ -70,7 +70,7 @@ export class ChaosNet {
   /** A per-peer endpoint; `link.partitioned` / `link.fenced` cut it off. */
   endpoint(name) {
     const link = { name, partitioned: false, fenced: false, loseNextSubmitReply: false }
-    const api = {}
+    const api = { address: this.service.address }
     for (const method of LOG_SERVICE_METHODS) {
       if (typeof this.service[method] !== 'function') continue
       api[method] = async (...args) => this.#call(link, method, args)
@@ -96,7 +96,7 @@ export class ChaosNet {
     let result = await invoke()
     // Deterministically cut a writer off after the host commits its batch.
     // Block automatic retries until the test heals or restarts that writer.
-    if (link.loseNextSubmitReply && method === 'submitEntries') {
+    if (link.loseNextSubmitReply && (method === 'submitEntries' || method === 'submitTogether')) {
       link.loseNextSubmitReply = false
       link.partitioned = true
       this.stats.droppedAfter++
