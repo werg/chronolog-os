@@ -20,6 +20,7 @@ mod input;
 #[path = "../../chronolog-search/src/ignore.rs"]
 mod ignore;
 mod jq;
+mod links;
 mod patch;
 mod pkg;
 mod pkg_build;
@@ -42,6 +43,9 @@ use std::io::{self, Write};
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut env_map: BTreeMap<String, String> = env::vars().collect();
+    // `/mnt/tools/bash`, a copy of this program: another one started that file, so its name is this
+    // program's. From the host, the same words ask for the file to be run.
+    let this_file = env_map.remove(shell::STARTED_AS).is_some_and(|name| Some(&name) == args.first());
     let cwd = env_map
         .get("PWD")
         .cloned()
@@ -64,8 +68,13 @@ fn main() {
         // A program of a directory (`/mnt/build.sh`) keeps its path; `/bin/ls` is the shell's own
         let own = args[0].rsplit_once('/').is_none_or(|(dir, _)| matches!(dir, "" | "/bin" | "/usr/bin"));
         let prog = if own { args[0].rsplit('/').next().unwrap_or(&args[0]) } else { args[0].as_str() };
+        // `/mnt/tools/ls`, a copy of `/bin/ls`
+        let copy = args[0].rsplit('/').next().filter(|name| this_file && support::is_shell_name(name) && !sh.is_own_shell(name));
         // Whoever started this program as `sh` wants this one; `bash` may be a package
-        if matches!(args[0].as_str(), "sh" | "chronolog-shell") || sh.is_own_shell(prog) {
+        if let Some(name) = copy {
+            sh.stands_for = Some(name.into());
+            sh.start(name, &args[1..], &stdin, &mut stdout_buf, &mut stderr_buf)
+        } else if this_file || matches!(args[0].as_str(), "sh" | "chronolog-shell") || sh.is_own_shell(prog) {
             sh.arg0 = prog.into();
             sh.invoke(&args[1..], &stdin, &mut stdout_buf, &mut stderr_buf)
         } else {

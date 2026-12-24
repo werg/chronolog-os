@@ -322,7 +322,7 @@ fn dispatch(io: &mut Io, args: &[String], exec: Option<&mut Exec>) -> Res {
         "stash" => sequence::stash(io, rest),
         "format-patch" => apply::format_patch(io, rest),
         "am" => apply::am(io, rest),
-        "apply" => crate::patch::apply(rest, &io.ctx.cwd, io.stdin, true).map_err(|e| Fail::new(1, format!("error: {e}"))),
+        "apply" => crate::patch::apply(rest, &io.ctx.cwd, io.stdin, true).map(|_| ()).map_err(|e| Fail::new(1, format!("error: {e}"))),
         "remote" => remote::remote(io, rest),
         "clone" => remote::clone(io, rest),
         "push" => remote::push(io, rest),

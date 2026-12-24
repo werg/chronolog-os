@@ -139,7 +139,7 @@ export const putShellPackage = async (cas, wasmRef) => (await putWasiToolPackage
  * `make` and `find -exec rm` find them. A package with a program of the name comes before it.
  */
 export const SHELL_COMMANDS = Object.freeze(('arch awk base64 basename bash cal cat chgrp chmod chown cksum cmp column comm cp csplit cut date dd diff dirname du ' +
-  'echo env envsubst expand expr factor false file find flock fmt fold getconf git grep groups gunzip gzip head hostname id install join jq link ' +
+  'echo egrep env envsubst expand expr factor false fgrep file find flock fmt fold getconf git grep groups gunzip gzip head hostname id install join jq link ' +
   'ln locale logname ls md5sum mkdir mktemp mv nice nl nohup nproc numfmt od paste patch pathchk pgrep pkill pr printf ps pwd readlink realpath rev ' +
   'rg rm rmdir sed seq setsid sha1sum sha224sum sha256sum sha384sum sha512sum shuf sleep sort split stat strings stty sync tac tail tar tee ' +
   'test timeout touch tput tr true truncate tsort tty uname unexpand uniq unlink unzstd wc which whoami xargs yes zcat zstd zstdcat').split(' '))

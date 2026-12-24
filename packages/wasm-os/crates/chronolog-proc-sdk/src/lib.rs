@@ -398,6 +398,7 @@ pub const ERRNO_ACCES: i32 = 2;
 pub const ERRNO_AGAIN: i32 = 6;
 pub const ERRNO_NOENT: i32 = 44;
 pub const ERRNO_NOEXEC: i32 = 45;
+pub const ERRNO_ROFS: i32 = 69;
 
 /// A pipe's read and write ends, each closed when dropped.
 fn pipe_pair() -> Result<(std::fs::File, std::fs::File), String> {

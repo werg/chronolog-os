@@ -152,6 +152,10 @@ let
             "-DLIBCXX_ENABLE_FILESYSTEM=ON"
             "-DLIBCXXABI_LIBUNWIND_INCLUDES=../../libunwind/include"
           ];
+          # Its assertions name source files. As in cc-wrapper-hook.sh, which this is built without.
+          preConfigure = (o.preConfigure or "") + "\n" + ''
+            NIX_CFLAGS_COMPILE+=" -ffile-prefix-map=$NIX_BUILD_TOP=/build"
+          '';
           # The WebAssembly unwinder is one file: the engine unwinds, this keeps the personality state.
           postInstall = (o.postInstall or "") + ''
             $CC -O2 ${toString ehCflags} -DNDEBUG -D_LIBUNWIND_HIDE_SYMBOLS -I../../libunwind/include -c ../../libunwind/src/Unwind-wasm.c -o Unwind-wasm.o

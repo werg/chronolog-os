@@ -35,6 +35,10 @@ use std::fs;
 use std::io::{Read, Write};
 use std::rc::Rc;
 
+/// The name a program file was started by, in that program's environment. Such a program may be a
+/// copy of this shell, which would otherwise take its own name for the command to run.
+pub const STARTED_AS: &str = "CHRONOLOG_STARTED_AS";
+
 #[derive(Clone, Debug)]
 pub struct ProcessIdentity {
     pub user: String,
@@ -64,12 +68,16 @@ pub struct Shell {
     pub env: Rc<BTreeMap<String, String>>,
     pub identity: Rc<ProcessIdentity>,
     pub pos_args: Vec<String>,
-    pub functions: Rc<BTreeMap<String, Rc<[Token]>>>,
-    pub local_scopes: Vec<BTreeMap<String, vars::Outer>>,
+    pub functions: Rc<BTreeMap<String, Function>>,
+    pub local_scopes: Vec<vars::Scope>,
+    /// The functions and sourced files that run, the innermost last, and first the script itself.
+    frames: Rc<Vec<Frame>>,
     pub last_status: i32,
     pub errexit: bool,
     pub pipefail: bool,
     pub arg0: String,
+    /// The command a copy of this program was started as: found on PATH, it is this one.
+    pub stands_for: Option<String>,
     nounset: bool,
     /// The shell `-c` started, outside its subshells: without -e an unset parameter ends it with 127.
     command_string: bool,
@@ -80,13 +88,21 @@ pub struct Shell {
     piped: bool,
     substitution_status: Option<i32>,
     noglob: bool,
-    nullglob: bool,
+    shopts: session::Shopts,
     /// Loops around the command that runs, and the jump out of them a `break` or `continue` made:
     /// how many levels, and whether the last one goes on.
     loops: usize,
     jump: Option<(usize, bool)>,
-    /// Inside a block with `2>&1`: what each command writes to stderr goes to stdout as it ends.
-    merged: bool,
+    /// Where output goes, and the numbers (fds.rs) of the places the two buffers a command gets
+    /// belong to: others after an `exec > file`.
+    to: [Rc<fds::OpenFile>; 2],
+    streams: [u32; 2],
+    /// The `streams` around these, which are written to again later, and what is held for them.
+    around: Vec<u32>,
+    held: fds::Held,
+    /// The input's number, and what `exec < file` put in its place.
+    input_id: u32,
+    own_input: Option<Rc<Vec<u8>>>,
     background: Vec<jobs::Job>,
     /// The seconds the shell has slept, which nothing waited for.
     clock: f64,
@@ -105,7 +121,6 @@ pub struct Shell {
     descriptors: Rc<fds::Descriptors>,
     dir_stack: Rc<Vec<String>>,
     aliases: Rc<BTreeMap<String, String>>,
-    globstar: bool,
     umask: Option<u32>,
     /// `${PIPESTATUS[@]}`: the statuses of the last pipeline's commands.
     pipe_status: Vec<i32>,
@@ -113,6 +128,20 @@ pub struct Shell {
     dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
     pub return_requested: Option<i32>,
+}
+
+#[derive(Clone)]
+pub struct Function {
+    body: Rc<[Token]>,
+    /// The file that defines it, for `BASH_SOURCE`.
+    source: Rc<str>,
+}
+
+/// What `FUNCNAME` and `BASH_SOURCE` say of a function or a file that runs.
+#[derive(Clone)]
+struct Frame {
+    name: Rc<str>,
+    source: Rc<str>,
 }
 
 /// A word as `set -x` shows it: quoted when the shell would otherwise read it differently.
@@ -137,17 +166,21 @@ impl Shell {
                 .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
                 .unwrap_or_default(),
         );
+        let (env, attributes) = vars::first(Rc::new(env));
+        let to = [fds::OpenFile::stream(), fds::OpenFile::stream()];
         Self {
             cwd,
-            env: Rc::new(env),
+            env,
             identity,
             pos_args,
             functions: Rc::new(BTreeMap::new()),
             local_scopes: Vec::new(),
+            frames: Rc::default(),
             last_status: 0,
             errexit: false,
             pipefail: false,
             arg0: "sh".into(),
+            stands_for: None,
             nounset: false,
             command_string: false,
             xtrace: false,
@@ -156,24 +189,28 @@ impl Shell {
             piped: false,
             substitution_status: None,
             noglob: false,
-            nullglob: false,
+            shopts: session::Shopts::default(),
             loops: 0,
             jump: None,
-            merged: false,
+            streams: [to[0].id, to[1].id],
+            to,
+            around: Vec::new(),
+            held: Rc::default(),
+            input_id: fds::new_id(),
+            own_input: None,
             background: Vec::new(),
             clock: 0.0,
             deadline: None,
             option_at: 0,
             exit_trap: None,
             traps: Rc::default(),
-            arrays: Rc::new(BTreeMap::new()),
+            arrays: Rc::new(vars::version()),
             assocs: Rc::default(),
-            attributes: Rc::default(),
+            attributes,
             allexport: false,
             descriptors: Rc::default(),
             dir_stack: Rc::default(),
             aliases: Rc::default(),
-            globstar: false,
             umask: None,
             pipe_status: Vec::new(),
             dynamic_packages,
@@ -184,17 +221,20 @@ impl Shell {
     }
 
     fn subshell(&self, pos_args: Vec<String>, arg0: String) -> Self {
+        let (env, attributes) = vars::first(self.exported());
         Self {
             cwd: self.cwd.clone(),
-            env: self.exported(),
+            env,
             identity: Rc::clone(&self.identity),
             pos_args,
             functions: Rc::new(BTreeMap::new()),
             local_scopes: Vec::new(),
+            frames: Rc::default(),
             last_status: 0,
             errexit: false,
             pipefail: false,
             arg0,
+            stands_for: self.stands_for.clone(),
             nounset: false,
             command_string: false,
             xtrace: false,
@@ -203,24 +243,28 @@ impl Shell {
             piped: self.piped,
             substitution_status: None,
             noglob: false,
-            nullglob: false,
+            shopts: session::Shopts::default(),
             loops: 0,
             jump: None,
-            merged: false,
+            streams: self.streams,
+            to: self.to.clone(),
+            around: self.around.clone(),
+            held: Rc::clone(&self.held),
+            input_id: fds::new_id(),
+            own_input: None,
             background: Vec::new(),
             clock: 0.0,
             deadline: self.deadline,
             option_at: 0,
             exit_trap: None,
             traps: Rc::default(),
-            arrays: Rc::new(BTreeMap::new()),
+            arrays: Rc::new(vars::version()),
             assocs: Rc::default(),
-            attributes: Rc::default(),
+            attributes,
             allexport: false,
             descriptors: Rc::clone(&self.descriptors),
             dir_stack: Rc::default(),
             aliases: Rc::default(),
-            globstar: false,
             umask: self.umask,
             pipe_status: Vec::new(),
             dynamic_packages: Rc::clone(&self.dynamic_packages),
@@ -276,7 +320,7 @@ impl Shell {
             if *pos >= tokens.len() {
                 break;
             }
-            if matches!(tokens[*pos], Token::DoubleSemi) {
+            if matches!(tokens[*pos], Token::ArmEnd(_)) {
                 break;
             }
             if let Token::Word(w) = &tokens[*pos] {
@@ -285,20 +329,6 @@ impl Shell {
                 }
             }
             let start = *pos;
-            if let Some(end) = redirecting_exec(tokens, start) {
-                // The rest of the script runs with them, as a block does
-                let word = |w: &str| Token::Word(w.into());
-                let mut block = vec![word("{")];
-                block.extend_from_slice(&tokens[end..]);
-                block.extend([Token::Semi, word("}")]);
-                block.extend_from_slice(&tokens[start + 1..end]);
-                if !stop_words.is_empty() {
-                    self.fail(2, "exec: redirections are only supported outside of if, for and while", stderr);
-                    return 2;
-                }
-                *pos = tokens.len();
-                return self.exec_simple(&block, stdin, stdout, stderr);
-            }
             if let Some(end) = background_end(tokens, start) {
                 let status = {
                     let mut child = self.child();
@@ -345,7 +375,8 @@ impl Shell {
         stderr: &mut Vec<u8>,
     ) -> i32 {
         if let Some((name, body)) = function_definition(tokens, pos) {
-            Rc::make_mut(&mut self.functions).insert(name, Rc::from(body));
+            let source = self.frames.last().map_or_else(|| "environment".into(), |frame| Rc::clone(&frame.source));
+            Rc::make_mut(&mut self.functions).insert(name, Function { body: Rc::from(body), source });
             return 0;
         }
 
@@ -407,12 +438,16 @@ impl Shell {
         let outer = take_endless();
         for (idx, stage) in stages.iter().enumerate() {
             let mut child = self.child();
-            if idx != 0 { child.input_offset = 0; }
+            if idx != 0 {
+                child.input_offset = 0;
+                child.input_id = fds::new_id();
+                child.own_input = None;
+            }
             let last = idx + 1 == stages.len();
             child.ignore_errexit |= !last;
             child.piped |= !last;
-            child.merged &= last;
-            if last && self.merged { stdout.append(stderr); }
+            if !last { child.capture(); }
+            if last && self.merged() { stdout.append(stderr); }
             let read: &[u8] = if idx == 0 { stdin } else { &input };
             let end = read.as_ptr_range().end as usize;
             take_left();
@@ -433,7 +468,7 @@ impl Shell {
             left.push(idx > 0 && (stopped || take_left() == end));
             // The last stage's `yes` is for the pipeline around this one to judge
             endless.push(!last && take_endless());
-            if idx == 0 { self.input_offset = child.input_offset; }
+            if idx == 0 && child.input_id == self.input_id { self.input_offset = child.input_offset; }
             statuses.push(rc);
             std::mem::swap(&mut input, &mut output);
         }
@@ -605,11 +640,14 @@ impl Shell {
         if matches!(tokens.get(pos), Some(Token::Word(w)) if w == "in") {
             pos += 1;
         }
+        let mut rc = 0;
+        // The arm before ended with `;&`
+        let mut runs_on = false;
         while pos < tokens.len() {
             skip_newlines(tokens, &mut pos);
             if matches!(tokens.get(pos), Some(Token::Word(w)) if w == "esac") { break; }
             // The patterns of an arm: `a|b)` or `(a|b)`
-            let mut matched = false;
+            let mut matched = std::mem::take(&mut runs_on);
             while let Some(token) = tokens.get(pos) {
                 pos += 1;
                 let (text, last) = match token {
@@ -621,7 +659,7 @@ impl Shell {
                 while !matched && !text.is_empty() {
                     let end = syntax::find_unquoted(rest, b'|').unwrap_or(rest.len());
                     let pattern = self.expand_pattern(rest[..end].trim(), stdin, stderr);
-                    matched = coreutils::Glob::new(&pattern).matches(&subject);
+                    matched = self.pattern(&pattern).matches(&subject);
                     match rest.get(end + 1..) {
                         Some(more) => rest = more,
                         None => break,
@@ -632,12 +670,18 @@ impl Shell {
             if let Some(code) = self.exit_requested { return code; }
             let end = syntax::skip_until(tokens, pos, &[";;", "esac"]);
             if matched {
-                return self.exec_list(&tokens[pos..end], &mut 0, &[], stdin, stdout, stderr);
+                let arm = &tokens[pos..end];
+                rc = if arm.iter().all(|t| *t == Token::Newline) { 0 } else { self.exec_list(arm, &mut 0, &[], stdin, stdout, stderr) };
             }
             pos = end;
-            if matches!(tokens.get(pos), Some(Token::DoubleSemi)) { pos += 1; }
+            if let Some(Token::ArmEnd(then)) = tokens.get(pos) {
+                if matched && *then == ArmEnd::Leave { break; }
+                runs_on = matched && *then == ArmEnd::Run;
+                pos += 1;
+            }
+            if self.stopped() { break; }
         }
-        0
+        rc
     }
 
     fn exec_simple(
@@ -649,9 +693,40 @@ impl Shell {
     ) -> i32 {
         let compound = syntax::compound_len(stage);
         let (block, tail) = stage.split_at(compound);
-        if tail.iter().any(fds::redirects_descriptors) {
-            return self.exec_with_descriptors(stage, compound, stdin, stdout, stderr);
+        let descriptors = tail.iter().any(fds::redirects_descriptors).then(|| Rc::clone(&self.descriptors));
+        let ids = [self.to[0].id, self.to[1].id];
+        let rc = if ids == self.streams && self.own_input.is_none() {
+            self.exec_one(block, tail, stdin, stdout, stderr)
+        } else {
+            // An `exec` has put the shell's input or output elsewhere
+            let input = self.own_input.take();
+            let (to, outside) = (self.to.clone(), self.streams);
+            self.around.extend(outside);
+            self.streams = ids;
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let rc = self.exec_one(block, tail, input.as_ref().map_or(stdin, |bytes| bytes), &mut out, &mut err);
+            self.streams = outside;
+            self.around.truncate(self.around.len() - 2);
+            if self.own_input.is_none() { self.own_input = input; }
+            let written = self.deliver(&to[0], &out, stdout, stderr).and(self.deliver(&to[1], &err, stdout, stderr));
+            self.said(rc, written, stderr)
+        };
+        self.release(stdout, stderr);
+        if let Some(descriptors) = descriptors {
+            if rc != 0 || !fds::lone_exec(stage) { self.descriptors = descriptors; }
         }
+        rc
+    }
+
+    /// A command's status, or that what it wrote could not be kept.
+    fn said(&self, rc: i32, written: Result<(), String>, stderr: &mut Vec<u8>) -> i32 {
+        let Err(why) = written else { return rc };
+        let _ = writeln!(stderr, "sh: {why}");
+        1
+    }
+
+    /// `exec_simple` for a command that is `block` or the words of `tail`, whose output goes to the buffers.
+    fn exec_one(&mut self, block: &[Token], tail: &[Token], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut process_files = syntax::ProcessFiles::default();
         let mut stage = Cow::Borrowed(tail);
         if tail.iter().any(|t| matches!(t, Token::Process(_))) {
@@ -664,90 +739,19 @@ impl Shell {
         self.substitution_status = None;
         // Parse redirections and words
         let mut raw_words: Vec<&str> = Vec::new();
-        let mut redir_in: Option<String> = None;
-        let mut heredoc_in: Option<(&str, bool)> = None;
-        let mut here_string: Option<String> = None;
-        let mut redir_out: Option<(String, bool)> = None;
-        let mut redir_err: Option<(String, bool)> = None;
-        let mut err_to_out = false;
-        let mut out_to_err = false;
+        let mut io = fds::Redirected { input: None, to: self.to.clone() };
 
         let mut i = 0;
         while i < stage.len() {
+            match self.redirect(&stage, &mut i, &mut io, stdin, stderr) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err((status, why)) => {
+                    let _ = writeln!(stderr, "sh: {why}");
+                    return status;
+                }
+            }
             match &stage[i] {
-                Token::RedirOut => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), false));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirAppend => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), true));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirIn => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_in = Some(self.expand_single(w, stdin, stderr));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirErr => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_err = Some((self.expand_single(w, stdin, stderr), false));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirErrAppend => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_err = Some((self.expand_single(w, stdin, stderr), true));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirBoth => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), false));
-                        err_to_out = true;
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirBothAppend => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), true));
-                        err_to_out = true;
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::ErrToOut => {
-                    err_to_out = true;
-                    i += 1;
-                    continue;
-                }
-                Token::OutToErr => {
-                    out_to_err = true;
-                    i += 1;
-                    continue;
-                }
-                Token::Heredoc { body, expand } => {
-                    heredoc_in = Some((body.as_str(), *expand));
-                    i += 1;
-                    continue;
-                }
-                Token::HereString => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        here_string = Some(self.expand_single(w, stdin, stderr) + "\n");
-                        i += 2;
-                        continue;
-                    }
-                }
                 Token::Word(w) => raw_words.push(w.as_str()),
                 Token::Group(_) | Token::Condition(_) | Token::Arithmetic(_) if group.is_none() => group = Some(&stage[i]),
                 _ => {
@@ -764,6 +768,22 @@ impl Shell {
         }
         let grouped = group.is_some() || !block.is_empty();
         if grouped && !raw_words.is_empty() { return 2; }
+        if !grouped && raw_words == ["exec"] && tail.len() > 1 {
+            // They are the shell's from here on
+            if let Some(input) = io.input {
+                let copied = input.copied();
+                match self.input(input) {
+                    Ok(bytes) => self.own_input = Some(Rc::new(bytes.into_owned())),
+                    Err(why) => {
+                        let _ = writeln!(stderr, "sh: {why}");
+                        return 1;
+                    }
+                }
+                self.begin(copied.as_deref());
+            }
+            self.to = io.to;
+            return 0;
+        }
         let mut cmd_start = 0;
         while let Some(rc) = raw_words.get(cmd_start).and_then(|w| self.array_assign(w, stdin, stderr)) {
             if rc != 0 { return rc; }
@@ -776,15 +796,15 @@ impl Shell {
         while let Some((name, append, value)) = raw_words.get(cmd_start).and_then(|w| assignment(w)) {
             let mut value = self.expand_single(value, stdin, stderr);
             if let Some(code) = self.exit_requested { return code; }
-            if append { value.insert_str(0, &self.value_of(name)); }
+            if append { value = self.added(name, &value); }
             cmd_start += 1;
             if !pure {
                 assigns.push((name.to_string(), value));
                 continue;
             }
             if self.xtrace { let _ = writeln!(stderr, "+ {name}={}", quoted(&value)); }
-            if !self.assign(name, value) {
-                self.fail(1, &format!("{name}: readonly variable"), stderr);
+            if let Err(e) = self.assign(name, value) {
+                self.fail(1, &e, stderr);
                 return 1;
             }
         }
@@ -797,14 +817,15 @@ impl Shell {
         for &w in &raw_words[cmd_start..] {
             match declares.then(|| assignment(w)).flatten() {
                 Some((name, _, value)) if value.starts_with('(') => {
-                    self.prepare_array(raw_words[cmd_start], argv.get(1..).unwrap_or_default(), name, stderr);
-                    self.array_assign(w, stdin, stderr);
+                    if self.prepare_array(raw_words[cmd_start], argv.get(1..).unwrap_or_default(), name, stderr) {
+                        self.array_assign(w, stdin, stderr);
+                    }
                     // The builtin gives the name its attributes
                     argv.push(name.into());
                 }
                 Some((name, append, value)) => {
-                    let before = if append { self.value_of(name).into_owned() } else { String::new() };
-                    argv.push(format!("{name}={before}{}", self.expand_single(value, stdin, stderr)));
+                    let value = self.expand_single(value, stdin, stderr);
+                    argv.push(format!("{name}={}", if append { self.added(name, &value) } else { value }));
                 }
                 None => self.expand_word_into(w, stdin, stderr, &mut argv),
             }
@@ -820,34 +841,14 @@ impl Shell {
         }
 
         // Prepare input/output buffers according to redirections
-        let redirected = heredoc_in.is_some() || here_string.is_some() || redir_in.is_some();
-        let effective_in = if let Some(text) = here_string {
-            Cow::Owned(text.into_bytes())
-        } else if let Some((body, expand)) = heredoc_in {
-            if expand {
-                Cow::Owned(self.expand_heredoc(body, stdin, stderr).into_bytes())
-            } else {
-                Cow::Borrowed(body.as_bytes())
+        let redirected = io.input.is_some();
+        let copied = io.input.as_ref().and_then(fds::Input::copied);
+        let effective_in = match io.input.map_or(Ok(Cow::Borrowed(stdin)), |input| self.input(input)) {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                let _ = writeln!(stderr, "sh: {why}");
+                return 1;
             }
-        } else if let Some(ref in_file) = redir_in {
-            if in_file == "/dev/null" {
-                Cow::Borrowed(&[][..])
-            } else {
-                let abs = coreutils::resolve_path(&self.cwd, in_file);
-                if let Some(v) = coreutils::read_virtual_file(&abs, &self.cwd, &self.env, &self.identity) {
-                    Cow::Owned(v)
-                } else {
-                    match fs::read(&abs) {
-                        Ok(b) => Cow::Owned(b),
-                        Err(e) => {
-                            let _ = writeln!(stderr, "sh: {in_file}: {e}");
-                            return 1;
-                        }
-                    }
-                }
-            }
-        } else {
-            Cow::Borrowed(stdin)
         };
 
         let mut local_out = Vec::new();
@@ -858,11 +859,22 @@ impl Shell {
 
         // Most commands can append directly to the next pipeline buffer.
         // Only isolate outputs that will be redirected or combined.
-        let direct = redir_out.is_none() && redir_err.is_none() && !out_to_err && !err_to_out;
-        let offset = self.input_offset;
-        if redirected { self.input_offset = 0; }
-        let merged = self.merged;
-        if !direct { self.merged = err_to_out; }
+        let ids = [io.to[0].id, io.to[1].id];
+        let direct = ids == self.streams;
+        self.release(stdout, stderr);
+        let (offset, input_id) = (self.input_offset, self.input_id);
+        let own_input = if redirected {
+            self.begin(copied.as_deref());
+            self.own_input.take()
+        } else {
+            None
+        };
+        let (outside, to) = (self.streams, self.to.clone());
+        if !direct {
+            self.around.extend(outside);
+            self.streams = ids;
+            self.to = io.to.clone();
+        }
         let out = if direct { &mut *stdout } else { &mut local_out };
         let err = if direct { &mut *stderr } else { &mut local_err };
         let rc = if let Some(code) = self.exit_requested {
@@ -870,7 +882,7 @@ impl Shell {
         } else if let Some(Token::Group(script)) = group {
             let mut child = self.child();
             let rc = child.run_script(script, &effective_in, out, err);
-            self.input_offset = child.input_offset;
+            if child.input_id == self.input_id { self.input_offset = child.input_offset; }
             rc
         } else if let Some(Token::Condition(test)) = group {
             self.condition(test, &effective_in, err)
@@ -888,73 +900,34 @@ impl Shell {
         } else {
             self.dispatch(&argv[0], &argv[1..], &effective_in, out, err)
         };
-        if redirected { self.input_offset = offset; }
-        self.merged = merged;
+        if redirected {
+            let read = self.input_offset;
+            self.input_offset = offset;
+            self.input_id = input_id;
+            self.own_input = own_input;
+            self.find_place();
+            if let Some(file) = copied {
+                // These leave what they did not read to the next command
+                let partly = grouped || self.functions.contains_key(&argv[0]) || lookup::is_builtin(&argv[0]);
+                self.read_to(&file, if partly { read } else { effective_in.len() });
+            }
+        }
+        if !direct {
+            self.around.truncate(self.around.len() - 2);
+            self.streams = outside;
+            self.to = to;
+        }
 
         self.give_back(saved_env);
 
         if direct {
-            if merged { stdout.append(stderr); }
+            if self.merged() { stdout.append(stderr); }
             return rc;
         }
 
-        // Route stdout/stderr according to redirections
-        if err_to_out {
-            local_out.extend_from_slice(&local_err);
-            local_err.clear();
-        }
-        if out_to_err {
-            local_err.extend_from_slice(&local_out);
-            local_out.clear();
-        }
-
-        if let Some((path, append)) = redir_out {
-            if path != "/dev/null" {
-                let abs = coreutils::resolve_path(&self.cwd, &path);
-                let new = self.makes(&abs);
-                let write_res = if append {
-                    fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&abs)
-                        .and_then(|mut f| f.write_all(&local_out))
-                } else {
-                    fs::write(&abs, &local_out)
-                };
-                if new && write_res.is_ok() { self.made(&abs, false); }
-                if let Err(e) = write_res {
-                    let _ = writeln!(stderr, "sh: {path}: {e}");
-                    return 1;
-                }
-            }
-        } else {
-            stdout.extend_from_slice(&local_out);
-        }
-
-        if let Some((path, append)) = redir_err {
-            if path != "/dev/null" {
-                let abs = coreutils::resolve_path(&self.cwd, &path);
-                let new = self.makes(&abs);
-                let write_res = if append {
-                    fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&abs)
-                        .and_then(|mut f| f.write_all(&local_err))
-                } else {
-                    fs::write(&abs, &local_err)
-                };
-                if new && write_res.is_ok() { self.made(&abs, false); }
-                if let Err(e) = write_res {
-                    let _ = writeln!(stderr, "sh: {path}: {e}");
-                    return 1;
-                }
-            }
-        } else {
-            stderr.extend_from_slice(&local_err);
-        }
-        if merged { stdout.append(stderr); }
-
+        let written = self.deliver(&io.to[0], &local_out, stdout, stderr).and(self.deliver(&io.to[1], &local_err, stdout, stderr));
+        let rc = self.said(rc, written, stderr);
+        if self.merged() { stdout.append(stderr); }
         rc
     }
 
@@ -998,7 +971,7 @@ impl Shell {
         let unread = self.input_offset;
         // A directory of the script's own on PATH comes before the system's commands
         if !is_function && !cmd.contains('/') && !lookup::is_builtin(cmd) {
-            if let Some((file, true)) = self.on_path(cmd) {
+            if let Some((file, true)) = self.on_path(cmd).filter(|(file, _)| self.stands_for.as_deref() != Some(cmd) && own_command(file).as_deref() != Some(cmd)) {
                 return self.run_file(&file, &file, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr);
             }
         }
@@ -1048,9 +1021,30 @@ impl Shell {
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
+        // A function comes before a builtin of its name, which it may itself call with `builtin`
+        if let Some(function) = self.functions.get(cmd).cloned() {
+            let saved_args = std::mem::replace(&mut self.pos_args, args.to_vec());
+            let saved_ret = self.return_requested.take();
+            let saved_loops = std::mem::take(&mut self.loops);
+            self.local_scopes.push(vars::Scope::default());
+            Rc::make_mut(&mut self.frames).push(Frame { name: cmd.into(), source: function.source });
+            let mut fp = 0;
+            let rc = self.exec_list(&function.body, &mut fp, &[], stdin, stdout, stderr);
+            Rc::make_mut(&mut self.frames).pop();
+            let final_rc = self.return_requested.take().unwrap_or(rc);
+            let scope = self.local_scopes.pop().unwrap_or_default();
+            self.restore(scope);
+            self.pos_args = saved_args;
+            self.loops = saved_loops;
+            self.return_requested = saved_ret;
+            return final_rc;
+        }
+
         match cmd {
             "cd" => {
-                let explicit = args.first().map(String::as_str);
+                let args = &args[usize::from(args.first().is_some_and(|a| a == "--"))..];
+                let back = args.first().is_some_and(|a| a == "-").then(|| self.value_of("OLDPWD").into_owned());
+                let explicit = back.as_deref().or(args.first().map(String::as_str));
                 let target = explicit
                     .or_else(|| self.env.get("HOME").map(String::as_str))
                     .unwrap_or("/mnt");
@@ -1063,8 +1057,10 @@ impl Shell {
                     _ => false,
                 };
                 if ok {
-                    self.cwd = abs.clone();
+                    if back.is_some() { let _ = writeln!(stdout, "{abs}"); }
+                    let from = std::mem::replace(&mut self.cwd, abs.clone());
                     Rc::make_mut(&mut self.env).insert("PWD".to_string(), abs);
+                    let _ = self.assign("OLDPWD", from);
                     return 0;
                 }
                 let _ = writeln!(stderr, "cd: {target}: No such directory");
@@ -1075,6 +1071,9 @@ impl Shell {
                     let _ = writeln!(stderr, "sh: {cmd}: filename argument required");
                     return 2;
                 };
+                let found = (!file.contains('/')).then(|| self.value_of("PATH").split(':').map(|dir| format!("{dir}/{file}"))
+                    .find(|path| fs::metadata(coreutils::resolve_path(&self.cwd, path)).is_ok_and(|m| m.is_file()))).flatten();
+                let file = found.as_ref().unwrap_or(file);
                 let abs = coreutils::resolve_path(&self.cwd, file);
                 let Ok(script) = fs::read_to_string(&abs) else {
                     let _ = writeln!(stderr, "sh: {file}: No such file or directory");
@@ -1085,7 +1084,13 @@ impl Shell {
                 } else {
                     None
                 };
+                let saved_return = self.return_requested.take();
+                Rc::make_mut(&mut self.frames).push(Frame { name: "source".into(), source: file.as_str().into() });
                 let rc = self.eval(&script, stdin, stdout, stderr);
+                Rc::make_mut(&mut self.frames).pop();
+                // `return` ends the file, not what it is read from
+                let rc = self.return_requested.take().unwrap_or(rc);
+                self.return_requested = saved_return;
                 if let Some(prev) = saved_args {
                     self.pos_args = prev;
                 }
@@ -1134,8 +1139,20 @@ impl Shell {
             "break" | "continue" => return self.jump_out(cmd == "continue", args, stderr),
             "getopts" => return self.getopts(args, stderr),
             "command" => return self.command(args, stdin, stdout, stderr),
-            "type" if args.first().is_some_and(|a| a == "-t") => return self.type_words(&args[1..], stdout),
-            "type" => return self.command(&[&["-V".to_string()], args].concat(), stdin, stdout, stderr),
+            "type" => return self.type_words(args, stdout, stderr),
+            "builtin" => {
+                let Some(name) = args.first() else { return 0 };
+                if !lookup::is_builtin(name) {
+                    let _ = writeln!(stderr, "sh: builtin: {name}: not a shell builtin");
+                    return 1;
+                }
+                return self.command(args, stdin, stdout, stderr);
+            }
+            // A run has no processor time of its own to tell
+            "times" => {
+                stdout.extend_from_slice(b"0m0.000s 0m0.000s\n0m0.000s 0m0.000s\n");
+                return 0;
+            }
             "which" if args.iter().any(|a| self.on_path(a).is_some()) => {
                 let mut rc = 0;
                 for name in args.iter().filter(|a| *a != "-a") {
@@ -1160,7 +1177,7 @@ impl Shell {
             }
             "wait" => return self.wait(args, stderr),
             "mapfile" | "readarray" => return self.mapfile(args, stdin, stderr),
-            "shopt" => return self.shopt(args, stderr),
+            "shopt" => return self.shopt(args, stdout, stderr),
             "pushd" | "popd" | "dirs" => return self.directories(cmd, args, stdout, stderr),
             "alias" | "unalias" => return self.alias(cmd, args, stdout, stderr),
             "umask" => return self.umask(args, stdout, stderr),
@@ -1197,23 +1214,6 @@ impl Shell {
                 return sub.invoke(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr);
             }
             _ => {}
-        }
-
-        // 1b. User-defined shell functions
-        if let Some(fn_body) = self.functions.get(cmd).cloned() {
-            let saved_args = std::mem::replace(&mut self.pos_args, args.to_vec());
-            let saved_ret = self.return_requested.take();
-            let saved_loops = std::mem::take(&mut self.loops);
-            self.local_scopes.push(BTreeMap::new());
-            let mut fp = 0;
-            let rc = self.exec_list(&fn_body, &mut fp, &[], stdin, stdout, stderr);
-            let final_rc = self.return_requested.take().unwrap_or(rc);
-            let scope = self.local_scopes.pop().unwrap_or_default();
-            self.restore(scope);
-            self.pos_args = saved_args;
-            self.loops = saved_loops;
-            self.return_requested = saved_ret;
-            return final_rc;
         }
 
         let stdin = stdin.get(self.input_offset..).unwrap_or_default();
@@ -1348,7 +1348,7 @@ impl Shell {
             Ok(_) => {}
         }
         if let Err(e) = fs::File::open(path).and_then(|f| f.take(512).read_to_end(&mut head)) { return refuse(126, &e.to_string()); }
-        if head.starts_with(b"\0asm") { return self.run_wasm(cmd, path, args, stdin, stdout, stderr); }
+        if head.starts_with(b"\0asm") { return self.run_program(cmd, path, args, stdin, stdout, stderr); }
         match crate::access::access(path) {
             Ok(bits) if bits & crate::access::EXECUTE == 0 => return refuse(126, "Permission denied (chmod +x makes it executable)"),
             Ok(_) => {}
@@ -1372,13 +1372,13 @@ impl Shell {
         argv.push(cmd.to_string());
         argv.extend_from_slice(args);
         if self.is_own_shell(&name) {
-            return self.subshell(Vec::new(), cmd.into()).invoke(&argv, stdin, stdout, stderr);
+            return self.subshell(Vec::new(), name).invoke(&argv, stdin, stdout, stderr);
         }
         let program = coreutils::resolve_path(&self.cwd, &name);
         let package = package_command(&name).is_some();
         if name.contains('/') && !package && fs::metadata(&program).is_ok() {
             // An interpreter is a program, not another script
-            return self.run_wasm(&name, &program, &argv, stdin, stdout, stderr);
+            return self.run_program(&name, &program, &argv, stdin, stdout, stderr);
         }
         if name.is_empty() || (name.contains('/') && !package) || coreutils::locate(&name, &self.env).is_none() {
             return refuse(127, &format!("{line}: bad interpreter: No such file or directory"));
@@ -1386,10 +1386,21 @@ impl Shell {
         self.dispatch(&name, &argv, stdin, stdout, stderr)
     }
 
+    /// Run the Wasm program at `path`, or this shell's own command it is a link to.
+    fn run_program(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        match own_command(path) {
+            Some(name) if self.is_own_shell(&name) => self.subshell(Vec::new(), cmd.into()).invoke(args, stdin, stdout, stderr),
+            Some(name) => self.dispatch(&name, args, stdin, stdout, stderr),
+            None => self.run_wasm(cmd, path, args, stdin, stdout, stderr),
+        }
+    }
+
     fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let argv: Vec<String> = std::iter::once(cmd.to_string()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
-        let (code, why) = match sdk::spawn_path(path, &argv, &self.spawn_env(), &self.cwd, stdin) {
+        let mut env = self.spawn_env();
+        env.insert(STARTED_AS.into(), cmd.into());
+        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, stdin) {
             Ok(res) => return finished(cmd, res, stdout, stderr),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOEXEC) || code == format!("errno:{}", sdk::ERRNO_ACCES) =>
@@ -1585,6 +1596,13 @@ fn package_command(path: &str) -> Option<&str> {
     path.strip_prefix("/pkg/").filter(|name| !name.is_empty() && !name.contains('/'))
 }
 
+/// The command of this shell's own that `path`, a file elsewhere, is a link to: `ls` for a link to
+/// `/bin/ls`. The file behind it is this program, which goes by the name it is started by.
+fn own_command(path: &str) -> Option<String> {
+    let real = crate::access::real_path(path).filter(|real| real != path)?;
+    system_command(&real).filter(|name| crate::support::is_shell_name(name)).map(str::to_string)
+}
+
 /// The command's name in a path of the system's own directories, which this shell stands for.
 fn system_command(path: &str) -> Option<&str> {
     let (dir, name) = path.rsplit_once('/')?;
@@ -1626,24 +1644,6 @@ fn finished(cmd: &str, res: sdk::SpawnResult, stdout: &mut Vec<u8>, stderr: &mut
         let _ = writeln!(stderr, "sh: {cmd}: {}", sdk::signal_description(signal));
     }
     res.exit_code
-}
-
-/// Where an `exec` with redirections and no command ends.
-fn redirecting_exec(tokens: &[Token], start: usize) -> Option<usize> {
-    if !matches!(&tokens[start], Token::Word(w) if w == "exec") { return None; }
-    let len = tokens[start..].iter().position(|t| matches!(t, Token::Semi | Token::Newline)).unwrap_or(tokens.len() - start);
-    let mut words = tokens[start + 1..start + len].iter();
-    while let Some(token) = words.next() {
-        match token {
-            Token::ErrToOut | Token::OutToErr | Token::Heredoc { .. } => {}
-            Token::Word(_) | Token::Semi | Token::Pipe | Token::AndIf | Token::OrIf | Token::Background => return None,
-            // These are kept by `exec` itself
-            Token::OpenFd { .. } | Token::DupFd { .. } => return None,
-            // The file's name
-            _ => { words.next(); }
-        }
-    }
-    (len > 1).then_some(start + len)
 }
 
 /// Where a list that runs in the background (`a && b &`) ends, at its `&`.
@@ -1708,6 +1708,44 @@ fn assignment(word: &str) -> Option<(&str, bool, &str)> {
 
 // --- Lexer ---------------------------------------------------------------------------------------
 
+/// What follows an arm of `case` that ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmEnd {
+    /// `;;`: nothing.
+    Leave,
+    /// `;&`: the next arm, whatever its pattern.
+    Run,
+    /// `;;&`: the next arm whose pattern matches.
+    Test,
+}
+
+/// The descriptor a redirection is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fd {
+    Number(u8),
+    /// `{name}>`: the variable has its number, or gets a free one.
+    Named(String),
+}
+
+impl std::fmt::Display for Fd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fd::Number(number) => write!(f, "{number}"),
+            Fd::Named(name) => write!(f, "{{{name}}}"),
+        }
+    }
+}
+
+/// What `>&` and `<&` name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dup {
+    /// `-`
+    Close,
+    Number(u8),
+    /// The word that follows: `>&"$fd"`
+    Word,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
     Word(String),
@@ -1721,7 +1759,7 @@ pub enum Token {
     AndIf,
     OrIf,
     Semi,
-    DoubleSemi,
+    ArmEnd(ArmEnd),
     Background,
     Newline,
     RedirOut,
@@ -1733,10 +1771,10 @@ pub enum Token {
     RedirBothAppend,
     ErrToOut,
     OutToErr,
-    /// `3> file`, `3>> file` and `3< file`
-    OpenFd { fd: u8, reads: bool, append: bool },
-    /// `>&3`, `2>&3`, `<&3`, and `3>&-`, which has no `from`
-    DupFd { fd: u8, from: Option<u8> },
+    /// `3> file`, `3>> file` and `{name}< file`
+    OpenFd { fd: Fd, reads: bool, append: bool },
+    /// `>&3`, `2>&3`, `<&"$fd"` and `3>&-`
+    DupFd { fd: Fd, from: Dup },
     Heredoc { body: String, expand: bool },
     HereString,
 }
@@ -1790,9 +1828,9 @@ fn tokenize(input: &str) -> Vec<Token> {
             continue;
         }
         if b == b';' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b';' {
-                tokens.push(Token::DoubleSemi);
-                i += 2;
+            if let Some((end, text)) = [(ArmEnd::Test, ";;&"), (ArmEnd::Leave, ";;"), (ArmEnd::Run, ";&")].into_iter().find(|(_, text)| input[i..].starts_with(text)) {
+                tokens.push(Token::ArmEnd(end));
+                i += text.len();
             } else {
                 tokens.push(Token::Semi);
                 i += 1;
@@ -1854,9 +1892,12 @@ fn tokenize(input: &str) -> Vec<Token> {
             i += 2;
             continue;
         }
-        if input[i..].starts_with("1>") { i += 1; }
+        if input[i..].starts_with("1>") || input[i..].starts_with("0<") { i += 1; }
         if bytes[i] == b'>' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'>' {
+            if input[i..].starts_with(">|") {
+                tokens.push(Token::RedirOut);
+                i += 2;
+            } else if i + 1 < bytes.len() && bytes[i + 1] == b'>' {
                 tokens.push(Token::RedirAppend);
                 i += 2;
             } else {
@@ -1865,14 +1906,14 @@ fn tokenize(input: &str) -> Vec<Token> {
             }
             continue;
         }
-        if b == b'(' || input[i..].starts_with("<(") {
-            let open = i + usize::from(b == b'<');
+        if bytes[i] == b'(' || input[i..].starts_with("<(") {
+            let open = i + usize::from(bytes[i] == b'<');
             let Some(close) = syntax::close_paren(bytes, open) else {
                 return vec![Token::Invalid];
             };
             let script = input[open + 1..close].to_string();
             tokens.push(match syntax::arithmetic(input, open, close) {
-                _ if b == b'<' => Token::Process(script),
+                _ if bytes[i] == b'<' => Token::Process(script),
                 Some(expr) => Token::Arithmetic(expr.to_string()),
                 None => Token::Group(script),
             });
@@ -1884,7 +1925,7 @@ fn tokenize(input: &str) -> Vec<Token> {
             i += 3;
             continue;
         }
-        if b == b'<' {
+        if bytes[i] == b'<' {
             if i + 1 < bytes.len() && bytes[i + 1] == b'<' {
                 i += 2;
                 let mut strip_tabs = false;
@@ -1946,25 +1987,33 @@ fn tokenize(input: &str) -> Vec<Token> {
     tokens
 }
 
-/// A redirection of a descriptor from 3 on that `bytes` begins with, and its length.
+/// A redirection of a descriptor from 3 on, or of one a variable names, that `bytes` begins with, and its length.
 fn descriptor_redirection(bytes: &[u8]) -> Option<(Token, usize)> {
+    let name = bytes.strip_prefix(b"{").and_then(|rest| rest.iter().position(|b| *b == b'}').map(|end| String::from_utf8_lossy(&rest[..end]).into_owned()))
+        .filter(|name| builtins::identifier(name));
     let number = bytes.first().filter(|b| b.is_ascii_digit()).map(|b| b - b'0');
-    let at = usize::from(number.is_some());
+    let at = name.as_ref().map_or(usize::from(number.is_some()), |name| name.len() + 2);
     let reads = match bytes.get(at)? {
         b'<' => true,
         b'>' => false,
         _ => return None,
     };
-    let fd = number.unwrap_or(u8::from(!reads));
+    let number = number.unwrap_or(u8::from(!reads));
+    let own = name.is_some() || number > 2;
+    let fd = name.map_or(Fd::Number(number), Fd::Named);
     if bytes.get(at + 1) == Some(&b'&') {
         return match bytes.get(at + 2)? {
-            b'-' if fd > 2 => Some((Token::DupFd { fd, from: None }, at + 3)),
-            from @ b'3'..=b'9' => Some((Token::DupFd { fd, from: Some(from - b'0') }, at + 3)),
+            b'-' => Some((Token::DupFd { fd, from: Dup::Close }, at + 3)),
+            b'$' | b'"' => Some((Token::DupFd { fd, from: Dup::Word }, at + 2)),
+            // These two have tokens of their own
+            b'1' if !own && number == 2 => None,
+            b'2' if !own && number == 1 => None,
+            from if from.is_ascii_digit() => Some((Token::DupFd { fd, from: Dup::Number(from - b'0') }, at + 3)),
             _ => None,
         };
     }
     let append = !reads && bytes.get(at + 1) == Some(&b'>');
-    if fd < 3 || matches!(bytes.get(at + 1), Some(b'<' | b'(')) { return None; }
+    if !own || matches!(bytes.get(at + 1), Some(b'<' | b'(')) { return None; }
     Some((Token::OpenFd { fd, reads, append }, at + 1 + usize::from(append)))
 }
 

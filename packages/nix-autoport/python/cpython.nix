@@ -61,6 +61,8 @@ in native.stdenv.mkDerivation {
     cp -r $prefix/include $out/include
     mkdir -p $out/$config
     cp -r $prefix/$config/. $out/$config/
+    # This and _sysconfigdata record configure's flags and paths, and so the directory this build ran in
+    sed -i "s|$PWD|/src|g" $out/$config/Makefile
     mv $out/$config/libpython3.13.a $out/lib/libpython3.13.a
     # The bundled static libraries MODLIBS names relative to the build directory.
     find Modules -name '*.a' | while read -r a; do install -Dm444 "$a" "$out/$config/$a"; done
@@ -69,8 +71,8 @@ in native.stdenv.mkDerivation {
     ${native.lib.concatMapStringsSep "\n" (p: "rm -rf $out/lib/python3.13/${p}") dropLib}
     find $out/lib/python3.13 -name __pycache__ -prune -exec rm -rf {} +
     pybuilddir=$(cat pybuilddir.txt)
-    cp $pybuilddir/_sysconfigdata__wasi_wasm32-wasi.py $out/lib/python3.13/
-    sed "s|/pkg/python3|$out|g" $pybuilddir/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/cross/_sysconfigdata__wasi_wasm32-wasi.py
+    sed "s|$PWD|/src|g" $pybuilddir/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py
+    sed "s|/pkg/python3|$out|g" $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/cross/_sysconfigdata__wasi_wasm32-wasi.py
     sed "s|^prefix=.*|prefix=$out|" $prefix/lib/pkgconfig/python-3.13.pc > $out/lib/pkgconfig/python-3.13.pc
     cp python.wasm $out/bin/python3.wasm
     runHook postInstall

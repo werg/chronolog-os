@@ -180,6 +180,7 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
     };
     let mut args = args.iter().map(String::as_str).peekable();
     let mut first = true;
+    let mut mode_asked = false;
     while let Some(s) = args.next() {
         if s == "--" {
             t.operands.extend(args);
@@ -191,7 +192,12 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
             t.codec = Codec::Gzip;
         } else if let Some(n) = s.strip_prefix("--strip-components=") {
             t.strip = n.parse().map_err(|_| "expected component count")?;
-        } else if first || (s.starts_with('-') && s != "-") {
+        } else if s.starts_with("--warning=") {
+            // Which warnings to show, and this shows none
+        } else if s.starts_with("--mode=") {
+            // GNU tar gives files their archive's modes all the same
+            mode_asked = true;
+        } else if first || (s.starts_with('-') && !s.starts_with("--") && s != "-") {
             for flag in s.strip_prefix('-').unwrap_or(s).chars() {
                 match flag {
                     'c' | 'x' | 't' if t.action == ' ' => t.action = flag,
@@ -205,6 +211,8 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
                     _ => return Err(unsupported(format!("unsupported or repeated option -{flag}"))),
                 }
             }
+        } else if s.starts_with("--") {
+            return Err(unsupported(format!("unsupported option {s}")));
         } else {
             t.operands.push(s);
         }
@@ -212,6 +220,9 @@ fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
     }
     if t.action == ' ' {
         return Err("specify -c, -t or -x".into());
+    }
+    if t.action == 'c' && mode_asked {
+        return Err(unsupported("--mode is not supported for a new archive".into()));
     }
     if t.action == 'c' && t.operands.is_empty() {
         return Err("missing file operand".into());
@@ -330,7 +341,7 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
     let mut reader = tar::Archive::new(&data[..]);
     // Validate paths/types, bounds and conflicts before extracting. Borrow
     // payload slices, avoiding a second archive-sized allocation.
-    let mut members = BTreeMap::<PathBuf, Option<(&[u8], u32)>>::new();
+    let mut members = BTreeMap::<PathBuf, (Option<(&[u8], u32)>, u64)>::new();
     let mut found = vec![false; t.operands.len()];
     for (i, entry) in reader.entries().map_err(|e| e.to_string())?.enumerate() {
         if i >= MAX_MEMBERS {
@@ -350,6 +361,7 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
         }
         let name = relative(name, 0)?;
         let mode = entry.header().mode().map_or(0o644, |mode| mode & 0o777);
+        let changed = entry.header().mtime().unwrap_or(0);
         let offset = usize::try_from(entry.raw_file_position()).map_err(|_| "invalid offset")?;
         let size = usize::try_from(entry.size()).map_err(|_| "invalid file size")?;
         let end = offset.checked_add(size).ok_or("invalid file size")?;
@@ -386,7 +398,7 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
             return Err(format!("type mismatch: {name}"));
         }
         if members
-            .insert(path, kind.is_file().then_some((payload, mode)))
+            .insert(path, (kind.is_file().then_some((payload, mode)), changed))
             .is_some()
         {
             return Err(format!("duplicate destination: {name}"));
@@ -399,21 +411,30 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
         if path
             .ancestors()
             .skip(1)
-            .any(|p| matches!(members.get(p), Some(Some(_))) || p.is_file())
+            .any(|p| matches!(members.get(p), Some((Some(_), _))) || p.is_file())
         {
             return Err(format!("file blocks extraction: {}", path.display()));
         }
     }
-    for (path, body) in members {
+    // `create` leaves the times out, and what has none keeps that of now. A directory's comes after
+    // all that is put into it.
+    let times: Vec<(PathBuf, u64)> = members.iter().filter(|(_, (_, changed))| *changed > 0).map(|(path, (_, changed))| (path.clone(), *changed)).collect();
+    let mut modes = Vec::new();
+    for (path, (body, _)) in members {
         let result = if let Some((bytes, mode)) = body {
             fs::create_dir_all(path.parent().unwrap()).and_then(|_| fs::write(&path, bytes)).map(|()| {
-                // Where modes cannot be changed the file is still extracted
-                if mode != 0o644 { let _ = crate::access::set_mode(&path.to_string_lossy(), mode); }
+                if mode != 0o644 { modes.push((path.to_string_lossy().into_owned(), mode)); }
             })
         } else {
             fs::create_dir_all(&path)
         };
         result.map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    // Where modes cannot be changed the files are still extracted
+    let _ = crate::access::set_modes(&modes);
+    for (path, changed) in times.iter().rev() {
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*changed);
+        crate::links::set_time(&path.to_string_lossy(), time).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
 }

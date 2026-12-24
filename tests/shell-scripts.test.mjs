@@ -16,7 +16,7 @@ import { quickSettlement } from './helpers.mjs'
 
 /** @import { TestContext } from 'node:test' */
 
-/** @param {TestContext} t @param {(app: LogApplicationSession) => Promise<Record<string, import('../packages/wasm-os/src/shapes.mjs').CasRef>>} [packages] the image's own, as in createOs */
+/** @param {TestContext} t @param {(app: LogApplicationSession) => Promise<Record<string, import('../packages/wasm-os/src/shapes.mjs').CasRef> | undefined>} [packages] the image's own, as in createOs */
 async function openOs(t, packages = async () => ({})) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
@@ -168,6 +168,29 @@ const stager = app => async (/** @type {string} */ path, /** @type {Array<{ path
   await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64'), mode: 0o755 } } }] })).materialized()
 }
 
+test('every program of a run sees the mode the shell gave a file outside the drive, in the store too', async t => {
+  const { app } = await openOs(t)
+  // Ends with the owner's bits of /tmp/s, as the runtime has them
+  const module = binaryen.parseText(`(module
+    (import "wasi_ext" "path_stat" (func $stat (param i32 i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 0) "tmp/s")
+    (func (export "_start")
+      (drop (call $stat (i32.const 3) (i32.const 1) (i32.const 0) (i32.const 5) (i32.const 16)))
+      (call $exit (i32.shr_u (i32.load (i32.const 80)) (i32.const 6)))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  const program = { path: '/owner', base64: Buffer.from(bytes).toString('base64'), mode: 0o755 }
+  await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: program } }] })).materialized()
+  assert.deepEqual(await run(app, 'echo "echo hi" > /tmp/s; ./owner; echo $?; chmod 755 /tmp/s; ./owner; echo $?; mv /tmp/s /tmp/r; cp -p /tmp/r /tmp/s; chmod u-w /tmp/r; ./owner; echo $?; stat -c %a /tmp/r'),
+    { exitCode: 0, stdout: '6\n7\n7\n555\n', stderr: '' })
+  assert.deepEqual(await run(app, 'd=/nix/store/x; mkdir -p $d; echo "echo built" > /tmp/s; install -m 755 /tmp/s $d/run; $d/run; stat -c %a $d/run; chmod 4755 $d/run; stat -c %a $d/run; chmod 644 /pkg/sh'), {
+    exitCode: 1, stdout: 'built\n755\n755\n',
+    stderr: "chmod: changing permissions of '/nix/store/x/run': Operation not supported\nchmod: changing permissions of '/pkg/sh': Read-only file system\n",
+  })
+})
+
 test('a mode staged for a file its run then removed is dropped, and one that is no mode refuses the run', async t => {
   const { app, put } = await openOs(t)
   await put('/kept', 'x', 0o644)
@@ -244,6 +267,43 @@ test('bash, dash and sh are the installed package of that name by every spelling
   await check('sh', true)
   // The terminal's own command line stays this shell's
   assert.deepEqual(await run(app, 'x=1; echo "$x"'), { exitCode: 0, stdout: '1\n', stderr: '' })
+})
+
+test('a copy of bash runs its own arguments under any name, a copy of a command is that command, and a file that is no program is refused', async t => {
+  // With the image's own packages, /bin/bash among them
+  const { app, put } = await openOs(t, async () => undefined)
+  await put('/tools/greet', '#!/mnt/tools/shell -e\necho "$0 $1"; false; echo unreached\n', 0o755)
+  await put('/tools/linked', '#!/mnt/store/bash -e\necho "$0 $1"; false; echo unreached\n', 0o755)
+  await put('/tools/build.sh', 'echo "built $1"\n', 0o755)
+  await put('/tools/not-a-program', '\0\u0001\u0002', 0o755)
+  // Copies and links
+  const made = await run(app, 'cp /bin/bash /mnt/tools/shell && chmod +x /mnt/tools/shell && ln -s /bin/bash /mnt/tools/bash && ' +
+    'mkdir /mnt/store && ln -s /bin/bash /bin/xargs /bin/mkdir /mnt/store')
+  assert.deepEqual(made, { exitCode: 0, stdout: '', stderr: '' })
+  for (const [cmd, stdout, exitCode] of /** @type {Array<[string, string, number]>} */ ([
+    [`/mnt/tools/shell -c 'echo "$0 $1"; exit 3' me one`, 'me one\n', 3],
+    [`/mnt/tools/bash -c 'echo "[$CHRONOLOG_STARTED_AS]"'`, '[]\n', 0],
+    [`cd /mnt/tools && ./shell -c './shell -c "echo nested"'`, 'nested\n', 0],
+    ['cd /mnt/tools && ./shell build.sh two', 'built two\n', 0],
+    ['PATH=/mnt/tools:$PATH; shell -c "echo found"', 'found\n', 0],
+    ['echo "echo read" | /mnt/tools/shell', 'read\n', 0],
+    // As a recipe finds its tools: in a directory of its own, first on the PATH
+    ['/mnt/store/mkdir /mnt/made && ls -d /mnt/made', '/mnt/made\n', 0],
+    ['PATH=/mnt/store; mkdir /mnt/more && echo /mnt/more | xargs /bin/ls -d; command -v mkdir', '/mnt/more\n/mnt/store/mkdir\n', 0],
+    ['/mnt/tools/linked four', '/mnt/tools/linked four\n', 1],
+    ['/mnt/tools/greet three', '/mnt/tools/greet three\n', 1],
+  ])) assert.deepEqual(await run(app, cmd), { exitCode, stdout, stderr: '' }, cmd)
+
+  // The host names a file to run, a script or a program
+  for (const [argv, stdout] of /** @type {Array<[string[], string]>} */ ([
+    [['/mnt/tools/build.sh', 'four'], 'built four\n'],
+    [['/mnt/tools/shell', '-c', 'echo five'], 'five\n'],
+  ])) {
+    const { result } = await runOnOs(app, { name: 'dev', argv })
+    assert.deepEqual([result.exitCode, result.stdout, result.stderr], [0, stdout, ''], argv.join(' '))
+  }
+  assert.deepEqual(await run(app, '/mnt/tools/shell -c /mnt/tools/not-a-program'),
+    { exitCode: 126, stdout: '', stderr: 'sh: /mnt/tools/not-a-program: cannot execute binary file\n' })
 })
 
 test('a builtin leaves what it does not support to the installed program, and says what is missing without one', async t => {

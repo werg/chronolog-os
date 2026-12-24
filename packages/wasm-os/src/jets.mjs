@@ -8,10 +8,13 @@
 //!
 //! On by default in Node: the Node host APIs (`os.mjs`, `packages/vm/src/machines.mjs`) call
 //! `ensureDefaultJets()` when they load, so every session opened afterwards without a
-//! `jetRegistry` runs the local native jets, with compiled WASI code cached in a private directory
-//! (`$CHRONOLOG_WASI_JET_CACHE`, else `$XDG_CACHE_HOME/chronolog-os/wasi-jet`, else
-//! `~/.cache/chronolog-os/wasi-jet`). Opt out with `CHRONOLOG_JETS=0` (every jet) or
-//! `CHRONOLOG_WASI_JET=0` (the WASI jet), or per session with `jetRegistry: null` or `auditMode: true`.
+//! `jetRegistry` runs the local native jets. Opt out with `CHRONOLOG_JETS=0`, or per session with
+//! `jetRegistry: null` or `auditMode: true`.
+//!
+//! The WASI jet is not among them unless `CHRONOLOG_WASI_JET=1` says so: it is a second engine that
+//! must give the same results, and V8 runs the OS's commands as fast (docs/JETS.md has the figures).
+//! Its compiled code is cached in a private directory (`$CHRONOLOG_WASI_JET_CACHE`, else
+//! `$XDG_CACHE_HOME/chronolog-os/wasi-jet`, else `~/.cache/chronolog-os/wasi-jet`).
 //! The browser entry (`os-browser.mjs`) never loads this module.
 
 import { createHash } from 'node:crypto'
@@ -85,6 +88,13 @@ const WASI_JET_DIR = resolve(import.meta.dirname, '..', '..', 'wasi-jet')
 const WASI_JET_MODULE = resolve(WASI_JET_DIR, 'index.mjs')
 const WASI_JET_BINARY = `wasmtime-${process.platform}-${process.arch}.node`
 const hasLocalWasiJet = () => existsSync(WASI_JET_MODULE) && existsSync(join(WASI_JET_DIR, WASI_JET_BINARY))
+/** Whether sessions that name no registry run commands on the WASI jet. */
+const wasiJetByDefault = () => !['', '0', undefined].includes(process.env.CHRONOLOG_WASI_JET)
+/**
+ * How many of the short WASI runs are compared with the canonical engine before they are answered:
+ * one in 20 (docs/JETS.md says what that costs).
+ */
+export const JET_AUDIT_SAMPLE_RATE = 1 / 20
 const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 
 const DEFAULT_REACTOR_WASM = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'reactor', 'target', 'wasm32-unknown-unknown', 'release', 'chronolog_riscv_reactor.wasm')
@@ -166,11 +176,12 @@ function initWasiJetEngine(native, dir) {
 
 /**
  * Call before the first native execution: the addon initializes one engine per process.
+ * Null unless `enabled` or `CHRONOLOG_WASI_JET` asks for it.
  * `wasiJetDir`: where the addon is built (a checkout's `packages/wasi-jet`), for an installed
  * package, which has none beside it. The programs registered are always this package's own.
  */
-export async function createDefaultJetRegistry(/** @type {{ cacheDir?: string, enabled?: boolean, wasiJetDir?: string }} */ { cacheDir, enabled, wasiJetDir } = {}) {
-  if (enabled === false || process.env.CHRONOLOG_WASI_JET === '0' || !detectHostJetAbi()?.startsWith('napi-')) return null
+export async function createDefaultJetRegistry(/** @type {{ cacheDir?: string, enabled?: boolean, wasiJetDir?: string }} */ { cacheDir, enabled = wasiJetByDefault(), wasiJetDir } = {}) {
+  if (!enabled || !detectHostJetAbi()?.startsWith('napi-')) return null
   try {
     const require = createRequire(import.meta.url)
     const entry = wasiJetDir !== undefined ? resolve(wasiJetDir, 'index.mjs') : hasLocalWasiJet() ? WASI_JET_MODULE : require.resolve('@chronolog/wasi-jet')
@@ -179,7 +190,7 @@ export async function createDefaultJetRegistry(/** @type {{ cacheDir?: string, e
     if (dir === null) return null
     initWasiJetEngine(native, dir)
     const { registerJets } = await import(pathToFileURL(entry).href)
-    const registry = new JetRegistry()
+    const registry = new JetRegistry({ auditSampleRate: JET_AUDIT_SAMPLE_RATE })
     registerJets(registry, { programHashes: await wasiProgramRoots() })
     return registry
   } catch {
@@ -200,9 +211,10 @@ export function ensureDefaultJets() {
   if (getDefaultJetRegistry() !== null) return Promise.resolve(getDefaultJetRegistry())
   // The shell's jet is there before the first session; the starter tools' join in the background
   // (the first process on a machine hashes them, then their roots are cached)
-  defaultJets ??= createAutoJetRegistry({ autoWasiTools: false }).then(({ registry, loaded }) => {
+  const wasi = wasiJetByDefault()
+  defaultJets ??= createAutoJetRegistry(wasi ? { autoWasiTools: false } : { wasiProgramHashes: [], auditSampleRate: 0 }).then(({ registry, loaded }) => {
     if (getDefaultJetRegistry() === null && loaded.length > 0) setDefaultJetRegistry(registry)
-    if (getDefaultJetRegistry() === registry) registerToolJets(registry).catch(() => {})
+    if (wasi && getDefaultJetRegistry() === registry) registerToolJets(registry).catch(() => {})
     return getDefaultJetRegistry()
   }, () => null)
   return defaultJets
@@ -210,7 +222,7 @@ export function ensureDefaultJets() {
 
 /** Register the WASI jet for the starter tools (`STARTER_PACKAGES`) in `registry`. */
 async function registerToolJets(/** @type {import('@chronolog/peer-session/kernel').JetRegistry} */ registry) {
-  if (!detectHostJetAbi()?.startsWith('napi-') || !hasLocalWasiJet() || process.env.CHRONOLOG_WASI_JET === '0') return []
+  if (!detectHostJetAbi()?.startsWith('napi-') || !hasLocalWasiJet()) return []
   const programHashes = await wasiProgramRoots(false, true)
   if (programHashes.length === 0) return []
   const { registerJets } = await import(pathToFileURL(WASI_JET_MODULE).href)
@@ -224,7 +236,7 @@ async function registerToolJets(/** @type {import('@chronolog/peer-session/kerne
  * @property {string[]} [wasiProgramHashes]
  * @property {boolean} [autoWasiShell]
  * @property {boolean} [autoWasiTools]
- * @property {number} [auditSampleRate]
+ * @property {number} [auditSampleRate] default `JET_AUDIT_SAMPLE_RATE`; 1 compares every run
  * @property {import('@chronolog/peer-session/kernel').JetRegistryOptions['onDivergence']} [onDivergence]
  * @property {string[] | null} [extraModules]
  * @property {boolean} [setDefault]
@@ -244,7 +256,7 @@ export async function createAutoJetRegistry(/** @type {CreateAutoJetRegistryOpti
   wasiProgramHashes,
   autoWasiShell = true,
   autoWasiTools = autoWasiShell,
-  auditSampleRate = 0,
+  auditSampleRate = JET_AUDIT_SAMPLE_RATE,
   onDivergence = undefined,
   extraModules = null,
   setDefault = false,

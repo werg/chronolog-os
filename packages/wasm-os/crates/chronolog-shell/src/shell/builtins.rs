@@ -12,6 +12,9 @@ pub(super) fn identifier(name: &str) -> bool {
         && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }
 
+/// What `set -o` turns on.
+pub(super) const SET_OPTIONS: [&str; 6] = ["allexport", "errexit", "noglob", "nounset", "pipefail", "xtrace"];
+
 /// The `set -o` name of a one-letter option.
 fn flag_name(letter: char) -> Option<&'static str> {
     Some(match letter {
@@ -64,20 +67,24 @@ impl Shell {
         self.exit_requested.unwrap_or(status)
     }
 
+    /// A `set -o` option by its name.
+    pub(super) fn set_slot(&mut self, name: &str) -> Option<&mut bool> {
+        Some(match name {
+            "allexport" => &mut self.allexport,
+            "errexit" => &mut self.errexit,
+            "noglob" => &mut self.noglob,
+            "nounset" => &mut self.nounset,
+            "pipefail" => &mut self.pipefail,
+            "xtrace" => &mut self.xtrace,
+            _ => return None,
+        })
+    }
+
     /// Turn a `set -o` option on or off; false when there is no such option.
     fn set_option(&mut self, name: &str, enabled: bool) -> bool {
-        match name {
-            "errexit" => self.errexit = enabled,
-            "nounset" => self.nounset = enabled,
-            "pipefail" => self.pipefail = enabled,
-            "noglob" => self.noglob = enabled,
-            "allexport" => self.allexport = enabled,
-            // There is no ERR trap to inherit
-            "errtrace" => {}
-            "xtrace" => self.xtrace = enabled,
-            _ => return false,
-        }
-        true
+        // There is no ERR trap to inherit
+        if name == "errtrace" { return true; }
+        self.set_slot(name).map(|slot| *slot = enabled).is_some()
     }
 
     /// Run this new shell as `sh args...` does: `sh [options] [script [args...]]`,
@@ -85,6 +92,8 @@ impl Shell {
     /// `self.arg0` is the name it was started by.
     pub fn invoke(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut commands, mut from_stdin) = (false, false);
+        // As bash has it when it is started as `sh`
+        self.shopts.inherit_errexit = self.arg0.rsplit('/').next() != Some("bash");
         let mut i = 0;
         while let Some(arg) = args.get(i).map(String::as_str) {
             if arg == "--" || arg == "-" {
@@ -145,6 +154,7 @@ impl Shell {
         match fs::read_to_string(&path) {
             Ok(script) => {
                 self.arg0 = file.clone();
+                self.frames = Rc::new(vec![super::Frame { name: "main".into(), source: file.as_str().into() }]);
                 self.pos_args = operands[1..].to_vec();
                 self.run_script(&script, stdin, stdout, stderr)
             }
@@ -300,17 +310,28 @@ impl Shell {
         if assigned { rc } else { 2 }
     }
 
-    /// `mapfile [-t] name`: the lines of its input as an array.
+    /// `mapfile [-t] [-d delimiter] [array]`: the lines of its input as an array.
     pub(super) fn mapfile(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
-        let strip = args.first().is_some_and(|a| a == "-t");
-        let name = args.get(usize::from(strip)).map_or("MAPFILE", String::as_str);
-        if !identifier(name) || args.len() > 1 + usize::from(strip) {
-            let _ = writeln!(stderr, "mapfile: usage: mapfile [-t] [array]");
+        let (found, names) = match crate::text::options(args, "t", "d") {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                // No program stands in for a builtin
+                crate::support::take_unsupported();
+                let _ = writeln!(stderr, "sh: mapfile: {e}");
+                return 2;
+            }
+        };
+        let strip = found.iter().any(|(c, _)| *c == 't');
+        let end = found.iter().rev().find(|(c, _)| *c == 'd').map_or(b'\n', |(_, value)| value.bytes().next().unwrap_or(0));
+        let name = names.first().map_or("MAPFILE", String::as_str);
+        if !identifier(name) || names.len() > 1 {
+            let _ = writeln!(stderr, "mapfile: usage: mapfile [-t] [-d delimiter] [array]");
             return 2;
         }
-        let text = String::from_utf8_lossy(stdin.get(self.input_offset..).unwrap_or_default());
-        let lines = text.split_inclusive('\n').map(|l| if strip { l.strip_suffix('\n').unwrap_or(l) } else { l }.to_string());
-        let array = lines.enumerate().collect();
+        let target = self.target(name);
+        let name = target.as_deref().unwrap_or(name);
+        let lines = stdin.get(self.input_offset..).unwrap_or_default().split_inclusive(|b| *b == end);
+        let array = lines.map(|l| String::from_utf8_lossy(if strip { l.strip_suffix(&[end]).unwrap_or(l) } else { l }).into_owned()).enumerate().collect();
         self.input_offset = stdin.len();
         if self.is_readonly(name) {
             let _ = writeln!(stderr, "mapfile: {name}: readonly variable");
@@ -323,7 +344,7 @@ impl Shell {
 
     /// `read [-r] [-p prompt] [-d delimiter] [-a array] [name...]`
     pub(super) fn read_line(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
-        let (mut raw, mut delimiter, mut array, mut from) = (false, b'\n', None, None);
+        let (mut raw, mut delimiter, mut array, mut from, mut most) = (false, b'\n', None, None, usize::MAX);
         let mut i = 0;
         while let Some(arg) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
             i += 1;
@@ -343,6 +364,13 @@ impl Shell {
                     'p' => {}
                     'd' => delimiter = value.bytes().next().unwrap_or(0),
                     'a' => array = Some(value),
+                    'n' => match value.parse() {
+                        Ok(n) => most = n,
+                        Err(_) => {
+                            let _ = writeln!(stderr, "read: {value}: invalid number");
+                            return 1;
+                        }
+                    },
                     'u' => match value.parse::<u8>().ok().and_then(|fd| self.reader(fd)) {
                         Some(file) => from = Some(file),
                         None => {
@@ -364,15 +392,24 @@ impl Shell {
             return 2;
         }
         // `-u` reads its descriptor's file instead of the input
-        let data = from.as_ref().map(|file| file.rest());
+        let data = from.as_ref().map(|file| self.rest(file));
         let outer = self.input_offset;
         if data.is_some() { self.input_offset = 0; }
         let stdin = data.as_deref().unwrap_or(stdin);
         // Characters a backslash quoted separate nothing
         let mut text: Vec<(u8, bool)> = Vec::new();
         let mut ended = false;
+        // `-n` counts characters, which are bytes where the locale says so
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().map(|name| self.value_of(name)).find(|value| !value.is_empty());
+        let bytewise = locale.is_some_and(|value| matches!(&*value, "C" | "POSIX"));
         while let Some(&b) = stdin.get(self.input_offset) {
+            if most == 0 && (bytewise || b & 0xc0 != 0x80) {
+                ended = true;
+                break;
+            }
             self.input_offset += 1;
+            if b == 0 && delimiter != 0 { continue; }
+            if b != delimiter && (bytewise || b & 0xc0 != 0x80) { most = most.saturating_sub(1); }
             if b == delimiter {
                 ended = true;
                 break;
@@ -386,9 +423,10 @@ impl Shell {
                 text.push((b, false));
             }
         }
+        ended |= most == 0;
         if let Some(file) = &from {
-            file.took(self.input_offset);
-            self.input_offset = outer;
+            let read = std::mem::replace(&mut self.input_offset, outer);
+            self.took(file, read);
         }
         let string = |part: &[(u8, bool)]| String::from_utf8_lossy(&part.iter().map(|(b, _)| *b).collect::<Vec<_>>()).into_owned();
         if names.is_empty() && array.is_none() {
@@ -416,6 +454,7 @@ impl Shell {
         if let Some(array) = array {
             let mut items = BTreeMap::new();
             while !rest.is_empty() { items.insert(items.len(), field(&mut rest)); }
+            let array = self.target(&array).unwrap_or(array);
             if self.is_readonly(&array) {
                 let _ = writeln!(stderr, "read: {array}: readonly variable");
                 return 1;

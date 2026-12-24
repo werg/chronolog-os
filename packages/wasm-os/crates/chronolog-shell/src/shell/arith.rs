@@ -244,7 +244,7 @@ impl<'a> Parser<'a> {
         let Some(name) = self.peek().filter(|t| super::builtins::identifier(t)) else { return Ok(None) };
         self.at += 1;
         if !self.eat("[") { return Ok(Some((name, Sub::Whole))); }
-        if self.shell.assocs.contains_key(name) {
+        if self.shell.assocs.contains_key(self.shell.target(name).as_deref().unwrap_or(name)) {
             // The key is the text up to the `]`, as it stands
             let offset = |token: &str| token.as_ptr() as usize - self.expr.as_ptr() as usize;
             let start = offset(self.tokens[self.at - 1]) + 1;
@@ -267,9 +267,11 @@ impl<'a> Parser<'a> {
 
     fn get(&mut self, (name, sub): &(&str, Sub)) -> Number {
         if self.skip { return Ok(0); }
+        let target = self.shell.target(name);
+        let name = target.as_deref().unwrap_or(name);
         let text = match sub {
-            Sub::Index(i) => self.shell.arrays.get(*name).and_then(|a| a.get(i)).cloned().unwrap_or_default(),
-            Sub::Key(key) => self.shell.assocs.get(*name).and_then(|a| a.get(key)).cloned().unwrap_or_default(),
+            Sub::Index(i) => self.shell.arrays.get(name).and_then(|a| a.get(i)).cloned().unwrap_or_default(),
+            Sub::Key(key) => self.shell.assocs.get(name).and_then(|a| a.get(key)).cloned().unwrap_or_default(),
             Sub::Whole => self.shell.value_of(name).into_owned(),
         };
         let text = text.trim();
@@ -283,18 +285,19 @@ impl<'a> Parser<'a> {
     fn set(&mut self, (name, sub): &(&str, Sub), value: i64) -> Result<(), String> {
         if self.skip { return Ok(()); }
         let value = value.to_string();
-        let kept = match sub {
-            _ if self.shell.is_readonly(name) => false,
+        let target = self.shell.target(name);
+        let name = target.as_deref().unwrap_or(name);
+        match sub {
+            _ if self.shell.is_readonly(name) => Err(format!("{name}: {READONLY}")),
             Sub::Index(i) => {
                 std::rc::Rc::make_mut(&mut self.shell.arrays).entry(name.to_string()).or_default().insert(*i, value);
-                true
+                Ok(())
             }
             Sub::Key(key) => {
                 std::rc::Rc::make_mut(&mut self.shell.assocs).entry(name.to_string()).or_default().insert(key.clone(), value);
-                true
+                Ok(())
             }
             Sub::Whole => self.shell.assign(name, value),
-        };
-        if kept { Ok(()) } else { Err(format!("{name}: {READONLY}")) }
+        }
     }
 }
