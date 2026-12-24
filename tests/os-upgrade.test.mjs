@@ -103,7 +103,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   })))
   const expected = await procs(g.app)
   for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     assert.ok(replica.session.authority)
     t.after(() => replica.close())
@@ -145,7 +145,7 @@ test('template reuse requires the original protected boot and launch profile', {
   assert.equal(present((await start('new-image'))).parentPid, null, 'replacement job must cold boot')
   assert.match((await g.send('new-image', 'line\r')).stdout, /b:line/u)
   for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -244,7 +244,7 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   const std = await seedStandardModules(g.app.cas)
   const bound = await g.app.session.bindTopic({
     domain: 'os',
-    topic: 'proc-tree',
+    topic: 'proc-tree/*',
     module,
     imports: std,
     config: { instanceCommands: ['spawn', 'applyFrom'], derive: { descriptors: [oldDesc] } },
@@ -257,7 +257,7 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   const newDesc = await putJobProgram(g.app.cas, await echo('b:'))
   const up = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: { echo: newDesc } })
   assert.equal(up.upgraded, true)
-  const descs = bindings().get('proc-tree')?.config?.derive?.descriptors ?? []
+  const descs = bindings().get('proc-tree/*')?.config?.derive?.descriptors ?? []
   assert.ok(descs.includes(oldDesc), 'proc-tree keeps old descriptor for existing jobs')
   assert.ok(descs.includes(newDesc), 'proc-tree gains new descriptor after upgradeOs')
 
@@ -283,7 +283,7 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
     files: { 'index.mjs': 'export default { reduce(state) { return { ok: true, state } }, query(state) { return state } }\n' },
     exports: { '.': 'index.mjs' }, builtins: [],
   }, 'public')).ref
-  const bound = await g.app.session.bindTopic({ domain: 'os', topic: 'proc-tree', module, imports: {},
+  const bound = await g.app.session.bindTopic({ domain: 'os', topic: 'proc-tree/*', module, imports: {},
     config: { derive: { descriptors: [oldDesc] } } })
   assert.equal(bound.ok, true, bound.ok === false ? bound.code : undefined)
 
@@ -291,6 +291,6 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
   const up = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: { echo: newDesc } })
   assert.equal(up.upgraded, true, 'the OS itself is still upgraded')
   assert.equal(bindings().get('os/dev').config.jobs.echo, newDesc)
-  assert.equal(bindings().get('proc-tree').module, module)
-  assert.deepEqual([...bindings().get('proc-tree').config.derive.descriptors], [oldDesc], 'an unrelated program gains no job build')
+  assert.equal(bindings().get('proc-tree/*').module, module)
+  assert.deepEqual([...bindings().get('proc-tree/*').config.derive.descriptors], [oldDesc], 'an unrelated program gains no job build')
 })

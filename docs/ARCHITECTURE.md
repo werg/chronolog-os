@@ -139,16 +139,16 @@ const settlement = op.finalized()                // reported later, never awaite
   .then(done => done.outcome === 'accepted' ? 'confirmed' : 'taken')
 ```
 
-Who signs the anchor statements that make a cut final is the domain's settlement policy. Create a log (or a domain) that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
+Whose votes make a cut final is the domain's settlement policy. Create a log (or a domain) that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
 
 | Host | Policy | Meaning |
 | --- | --- | --- |
-| Offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) | `notaryPolicy(anchorKeyHex)`, window 2 min, statements at most every 10 s | The host's time notary is trusted for finality. It anchors alone, only when the log changed, so a registry claim settles without the owner online |
-| No anchor key (self-hosted, serverless) | `OWNER_SETTLEMENT`: owner and admin devices, majority, window 2 min, every 10 s | No service is trusted. A registry claim stays pending, and usable, while too few admin devices are online |
+| Offers a voter key (`info.voterKeyHex`, e.g. a Tendriller page service) | `notaryPolicy(voterKeyHex)`, window 2 min, votes at most every 10 s | The host's time notary is trusted for finality. It votes alone, only when the log changed, so a registry claim settles without the owner online |
+| No voter key (self-hosted, serverless) | `OWNER_SETTLEMENT`: owner and admin devices, majority, window 2 min, every 10 s | No service is trusted. A registry claim stays pending, and usable, while too few admin devices are online |
 
 The log never depends on the notary: order is authored, every OS operation runs without finality, and a log created with `OWNER_SETTLEMENT` runs with no service at all. The window (`OS_SETTLEMENT_WINDOW_MS`, 2 minutes) is how late a write may reach the signers and still be accepted, generous for flaky networks and short offline spells. It also bounds backdating: a sudo vote (120 s period) can be dated at most one window before it reached the notary. Chronolog's own default is 10 minutes.
 
-The trial registry in `packages/core/release.mjs` and the OS scripts use `osSettlement` with their in-process service. Tests use a 2.5 s window anchored by that service (`tests/helpers.mjs`). `tests/optimistic-os.test.mjs` runs installs, deferred commands, SQL writes and process steps on a log whose only signer never anchors, and the HTTP and driver tests do the same for gateway deliveries and watches; mutations that reintroduce a finality wait fail them. `tests/env-publish.test.mjs` checks that a registry claim returns pending and usable at once, settles under both policies, and that of two racing claims the earlier wins on every replica.
+The trial registry in `packages/core/release.mjs` and the OS scripts use `osSettlement` with their in-process service. Tests use a 2.5 s window that service votes on (`tests/helpers.mjs`). `tests/optimistic-os.test.mjs` runs installs, deferred commands, SQL writes and process steps on a log whose only signer never votes, and the HTTP and driver tests do the same for gateway deliveries and watches; mutations that reintroduce a finality wait fail them. `tests/env-publish.test.mjs` checks that a registry claim returns pending and usable at once, settles under both policies, and that of two racing claims the earlier wins on every replica.
 
 ---
 

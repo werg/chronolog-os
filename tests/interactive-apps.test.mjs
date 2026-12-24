@@ -141,7 +141,7 @@ async function openGuests(t, programs) {
   const reopen = async (read, trust = true) => {
     const replica = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-      derive: { policy: trust ? { mode: 'trust', trustedSigners: new Set([identity.publicKeyHex]), threshold: 1 } : { mode: 'execute' } },
+      derive: { policy: trust ? { mode: 'trust', trustedSigners: new Set([identity.id]), threshold: 1 } : { mode: 'execute' } },
     })
     try { await replica.caughtUp(); return await read(replica) }
     finally { await replica.close() }

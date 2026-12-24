@@ -17,6 +17,7 @@
 //!   await spec.publish() // or spec.discard()
 
 import { observeOperation, submitOperation, queryOptionalTopic, refusalReason } from './operation.mjs'
+import { principalOf } from './principal.mjs'
 import { bytesToBase64 } from './base64.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { forkComputer, snapshotVfsEntries } from './fork.mjs'
@@ -2060,7 +2061,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
     return {
       get pid() { return current?.pid ?? attachedPid },
       get named() { return current },
-      async state({ deviceKey = rootApp?.publicKeyHex ?? null } = {}) {
+      async state({ deviceKey = rootApp?.publicKeyHex ? principalOf(rootApp.publicKeyHex) : null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) return null
         const proc = await transport.get(pid)

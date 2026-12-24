@@ -99,7 +99,7 @@ export const OS_SETTLEMENT_WINDOW_MS = 120_000
  * Self-hosted or serverless settlement: the log's owner and admin devices anchor it (majority),
  * so no service is trusted. Nothing becomes final while too few of them are online, which only
  * delays transactions that opt into finality (registry claims). `osSettlement`
- * falls back to it only when the host offers no anchor key.
+ * falls back to it only when the host offers no voter key.
  * @type {OsSettlementPolicy}
  */
 export const OWNER_SETTLEMENT = Object.freeze({
@@ -113,17 +113,17 @@ export const OWNER_SETTLEMENT = Object.freeze({
  * Settlement for a log (or a domain) that hosts an OS: pass the result as `createLog`'s `finality` or
  * as a domain's `finality` in the genesis.
  *
- * A host that offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) is the
+ * A host that offers a voter key (`info.voterKeyHex`, e.g. a Tendriller page service) is the
  * notary by default: it anchors alone, debounced (at most every 10 s, only when the log changed),
  * so finality never depends on the owner being online. The log does not depend on it: its order
  * is authored, and with no host key this returns `OWNER_SETTLEMENT`. `overrides` adjusts the
  * window (tests use a short one).
- * @param {{ anchorKeyHex?: string } | null} [info]
+ * @param {{ voterKeyHex?: string } | null} [info]
  * @param {Omit<Partial<OsSettlementPolicy>, 'signers' | 'quorum'>} [overrides]
  * @returns {OsSettlementPolicy}
  */
 export function osSettlement(info, overrides = {}) {
-  const key = info?.anchorKeyHex
+  const key = info?.voterKeyHex
   if (typeof key !== 'string' || !key) return Object.keys(overrides).length ? { ...OWNER_SETTLEMENT, ...overrides } : OWNER_SETTLEMENT
   return /** @type {OsSettlementPolicy} */ (notaryPolicy(key, { slackMs: OS_SETTLEMENT_WINDOW_MS, intervalMs: 10_000, ...overrides }))
 }

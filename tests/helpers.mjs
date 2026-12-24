@@ -45,7 +45,7 @@ export const TEST_SLACK_MS = 2_500
  * waits for `finalized()` or reads final state does not wait Chronolog's default 10 minutes.
  * Production OS logs use osSettlement (the host's notary, or OWNER_SETTLEMENT without one) and a two-minute window.
  */
-export const quickSettlement = (/** @type {Pick<LogService, 'info'>} */ host) => notaryPolicy(host.info().anchorKeyHex, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
+export const quickSettlement = (/** @type {Pick<LogService, 'info'>} */ host) => notaryPolicy(host.info().voterKeyHex, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
 
 /**
  * A settlement whose only signer is a key nobody holds: no write ever becomes final. A log on it

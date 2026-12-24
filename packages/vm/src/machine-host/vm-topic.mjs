@@ -36,7 +36,7 @@
 //!   unless the binding says users are claimed (`vm:no_account`). A command past its cycle budget
 //!   is rejected and changes nothing. The topic keeps the last `RESULTS_KEPT` results, a shared
 //!   transcript: who ran what, when, and what it printed; one is readable by its request's id
-//!   (`query { query: 'result', operationId }`: the fact's `commandId`).
+//!   (`query { query: 'result', operationId }`: the fact's `request.id`).
 //!   Inside, the command reads the log as its fact sees it (`chronolog query`, `chronolog sql`:
 //!   see `log-port.mjs`); what it read is part of its claim. It writes the drive, and the SQL
 //!   topics it may (`writes: ['db', 'db/<name>']`): their writes are staged here (`staged`) and the

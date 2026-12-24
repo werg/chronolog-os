@@ -5,8 +5,11 @@
 // registry reducer verifies before recording it. verifyRelease decides from that settled state:
 // it does no cryptography of its own and trusts nothing a cache or the caller asserts.
 
+import { principalOf } from './principal.mjs'
+
 export const ATTESTATION_FORMAT = 'chronolog-attestation/v1'
-const KEY = /^[0-9a-f]{3904}$/u
+/** A trust list names a key or its id. */
+const KEY_OR_ID = /^(?:[0-9a-f]{64}|[0-9a-f]{3904})$/u
 
 /**
  * One attestation as the registry records it.
@@ -79,13 +82,16 @@ export function verifyRelease(release, { publishers = [], builders = [], quorum 
   const reject = (/** @type {string} */ reason) => ({ ok: false, reason, builders: [] })
   if (!release || typeof release.pkgRef !== 'string') return reject('release-missing')
   if (!Number.isSafeInteger(quorum) || quorum < 0) throw new Error('RELEASE_QUORUM_INVALID')
-  for (const key of [...publishers, ...builders]) if (!KEY.test(key)) throw new Error('RELEASE_KEY_INVALID')
-  if (!publishers.includes(release.publisher)) return reject('untrusted-publisher')
+  for (const key of [...publishers, ...builders]) if (!KEY_OR_ID.test(key)) throw new Error('RELEASE_KEY_INVALID')
+  const publisherIds = new Set(publishers.map(principalOf))
+  if (!publisherIds.has(release.publisher)) return reject('untrusted-publisher')
   const attestations = Array.isArray(release.attestations) ? release.attestations : []
-  const trusted = new Set(builders)
+  const trusted = new Set(builders.map(principalOf))
+  // An attestation carries the whole key that signed it
+  const trusts = (/** @type {RegistryAttestation} */ a) => trusted.has(principalOf(a.signer))
   if (release.revoked || attestations.some(a => a.kind === 'audit' && a.verdict === 'revoked' &&
-    (trusted.has(a.signer) || publishers.includes(a.signer)))) return reject('revoked')
-  const rebuilt = new Set(attestations.filter(a => a.kind === 'build' && trusted.has(a.signer) &&
+    (trusts(a) || publisherIds.has(principalOf(a.signer))))) return reject('revoked')
+  const rebuilt = new Set(attestations.filter(a => a.kind === 'build' && trusts(a) &&
     a.drvRef === (release.drvRef ?? null) && a.runtime === release.runtime).map(a => a.signer))
   if (quorum > 0 && release.drvRef == null) return reject('no-recipe')
   if (rebuilt.size < quorum) return { ok: false, reason: 'rebuild-quorum', builders: [...rebuilt] }

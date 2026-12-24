@@ -106,7 +106,7 @@ test('the terminal runs less (pages, searches, forks at its prompt, quits), ed (
   const procs = {}
   for (const pid of ['less-1', 'less-fork', 'ed-1']) procs[pid] = await g.proc(pid)
   for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()

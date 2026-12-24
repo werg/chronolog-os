@@ -125,7 +125,7 @@ test('an approved request resumes the owner\'s process with a receipt every repl
     origin: 'https://api.example.org', approval: 'origin', via: 'direct', status: 200,
     sha256: '2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df',
     headers: { 'content-type': 'text/plain' }, base64: 'b2s=', fetchedAtMs: receipt.fetchedAtMs,
-    signer: app.publicKeyHex, logId: app.logId,
+    signer: app.id, logId: app.logId,
   })
   assert.equal(new TextDecoder().decode(await readHttpBody(app, /** @type {import('../packages/wasm-os/src/http.mjs').HttpReceipt} checked above */ (receipt))), 'ok')
   // Bob's process waits for bob, untouched.
@@ -231,7 +231,7 @@ test('a journal row goes once its delivery is final, never while dispatching, an
   assert.equal(fetchFn.calls.length, 3, 'a delivered request is not sent again')
 })
 
-test('a delivery the log refuses as late is delivered again from its row, without a second fetch', { timeout: 180000 }, async t => {
+test('a delivery refused as late is written again by the session under its id, without a second fetch', { timeout: 180000 }, async t => {
   const { app, other, spawn, get } = await setup(t)
   await spawn(app, 'writer', 'post')
   const fetchFn = fetchStub(() => new Response('ok'))
@@ -252,8 +252,9 @@ test('a delivery the log refuses as late is delivered again from its row, withou
   await other.whenFinal('os')
   app.setOnline(true)
   await app.sync()
-  await until(async () => (await present(await app.operations.get(refused)).inspect()).status === 'refused', 'the first delivery is refused')
-  await until(async () => { await app.sync(); return (await keysOf(journal)).length === 0 }, 'the second delivery becomes final')
+  await until(async () => { await app.sync(); return (await keysOf(journal)).length === 0 }, 'the rewritten delivery becomes final')
+  const delivery = await present(await app.operations.get(refused)).inspect()
+  assert.deepEqual([delivery.status, delivery.revisions.map(r => r.code)], ['final', ['late']], 'the refused entry is one of its revisions')
   assert.equal(fetchFn.calls.length, 1, 'the journaled response is delivered again')
   const done = await get('writer')
   assert.equal(done.status, 'exited')
@@ -361,7 +362,7 @@ test('a staged request file is released only for the device that wrote it', { ti
   }), true)
   // A response file another device wrote does not verify.
   assert.equal(await verifyHttpResponseFile({
-    request: requests.get, receipt, logId: app.logId, requestEntry, responseEntry: { createdBy: other.publicKeyHex },
+    request: requests.get, receipt, logId: app.logId, requestEntry, responseEntry: { createdBy: other.id },
   }), false)
   assert.equal(await read('/.chronolog/responses/closed.json'), null)
 })
@@ -424,7 +425,7 @@ test('a fork\'s request is released into the fork, only for its owner and only w
   assert.equal(fetchFn.calls.length, 1)
   const done = await forked('reader')
   assert.equal(done.status, 'exited')
-  assert.equal(JSON.parse(done.stdout).signer, app.publicKeyHex)
+  assert.equal(JSON.parse(done.stdout).signer, app.id)
   assert.equal((await forked('bobs')).status, 'waiting')
   assert.equal((await get('reader')).status, 'waiting', 'the receipt went to the fork, not the parent')
   // The parent's gateway, with the same journal, delivers the same response without a second fetch.

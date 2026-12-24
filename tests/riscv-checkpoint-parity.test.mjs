@@ -100,7 +100,7 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
       state: prior && { snapshot: prior.snapshot, ramRoot: prior.ramRoot },
       payload: { emulator: ref(emulator), ramRoot: ref(ramRoot), cycles },
       tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: 1, operationId: 'b'.repeat(64) },
-      topics: {}, executionState: null, publicOnly: true, cas: cache, casPartition: 'public',
+      topics: {}, cas: cache, casPartition: 'public',
       readOnly: false, maxMemoryBytes: 32 << 20, maxFuel: 1_000_000, reportUsage: true,
     })
     assert.ok(r.ok, r.code + ' ' + r.detail)

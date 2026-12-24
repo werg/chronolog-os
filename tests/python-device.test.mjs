@@ -53,7 +53,7 @@ except chronolog.ChronologError as e:
     print("refused", e.args[0])'`), /^refused \S+$/u, 'a refused call raises ChronologError with its code')
 
     // The write is the command's fact: a trusting replica reads the same rows without running Python.
-    const truster = await open({ policy: { mode: 'trust', trustedSigners: new Set([alice.publicKeyHex]), threshold: 1 } })
+    const truster = await open({ policy: { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 } })
     try {
       await truster.caughtUp()
       const rows = await truster.query('db', { query: 'sql', arguments: { sql: 'SELECT id, title FROM tasks ORDER BY id', params: [] } })

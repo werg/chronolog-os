@@ -148,7 +148,7 @@ async function openRoom(t) {
   const keys = {}
   for (const name of ['bob', 'cat']) {
     const identity = createLogIdentity()
-    keys[name] = identity.publicKeyHex
+    keys[name] = identity.id
     await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: identity.publicKeyHex, role: 'writer' })
     peers[name] = await open(identity)
     await claimOsAccount(peers[name], { name: 'dev', accountName: name })

@@ -390,7 +390,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     })
     assert.equal(pub.name, 'shout')
     assert.equal(pub.version, '1.0.0')
-    assert.equal(pub.publisherKey, alice.publicKeyHex)
+    assert.equal(pub.publisherKey, alice.id)
 
     // Reject untrusted publisher
     await assert.rejects(

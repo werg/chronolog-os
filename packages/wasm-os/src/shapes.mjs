@@ -393,10 +393,9 @@
  * What a reducer reads besides its state: its configuration as `C`, other topics' states and queries
  * as the caller names them.
  * @template [C=unknown]
- * @typedef {Omit<ReducerContext, 'config' | 'views' | 'topic' | 'query' | 'can' | 'results' | 'resultOf' | 'importLocalView'> & { config: C, views: unknown,
+ * @typedef {Omit<ReducerContext, 'config' | 'topic' | 'query' | 'can' | 'results' | 'resultOf'> & { config: C,
  *   topic<T = unknown>(name: string): T | undefined, query<T = unknown>(topic: string, input?: unknown): T,
- *   can(capability: string, actor?: string): boolean, results<T = unknown>(): readonly WriteResult<T>[] | null, resultOf<T = unknown>(updateIndex: number): T | null,
- *   importLocalView<T = unknown>(domain: string, viewName: string, key: string): T | undefined }} OsContext
+ *   can(capability: string, actor?: string): boolean, results<T = unknown>(): readonly WriteResult<T>[] | null, resultOf<T = unknown>(updateIndex: number): T | null }} OsContext
  */
 /** @typedef {{ ok: false, code: string, detail?: string }} Refusal */
 /** @typedef {{ type?: string, payload?: Record<string, unknown> }} TopicEvent */

@@ -3,6 +3,7 @@ import semver from 'semver'
 import { parseCasRef } from '@chronolog/peer-session/kernel'
 import { ensurePackages } from './converge.mjs'
 import { releaseRevoked } from './release-trust.mjs'
+import { principalOf } from './principal.mjs'
 
 /** @import { CasSource, TopicReader } from './shapes.mjs' */
 /** @import { RegistryEntry } from './release-trust.mjs' */
@@ -124,9 +125,9 @@ export function channelResolver({ cas, declarations = [], channels, verifyPublis
       const audits = (entry.attestations ?? []).filter(a => a.kind === 'audit')
       if (releaseRevoked(entry)) throw new Error('ENV_PACKAGE_REVOKED:' + spec)
       const check = verifyPublishers[channel]
-      if ((typeof check === 'string' && entry.publisher !== check) ||
+      if ((typeof check === 'string' && entry.publisher !== principalOf(check)) ||
           (typeof check === 'function' && await check(entry) !== true) ||
-          (config?.publisher !== undefined && config.publisher !== entry.publisher)) {
+          (config?.publisher !== undefined && principalOf(config.publisher) !== entry.publisher)) {
         throw new Error('ENV_PUBLISHER_UNTRUSTED:' + channel)
       }
       const quorum = config?.auditQuorum ?? 0
@@ -134,7 +135,8 @@ export function channelResolver({ cas, declarations = [], channels, verifyPublis
       if (!Number.isSafeInteger(quorum) || quorum < 0 || (quorum > 0 && !Array.isArray(trusted))) {
         throw new Error('ENV_AUDIT_POLICY_INVALID:' + channel)
       }
-      const signers = [...new Set(audits.filter(a => a.verdict === 'approved' && !!trusted?.includes(a.signer) &&
+      const auditorIds = new Set(trusted?.map(principalOf))
+      const signers = [...new Set(audits.filter(a => a.verdict === 'approved' && auditorIds.has(principalOf(a.signer)) &&
         (entry.drvRef ?? null) === (a.drvRef ?? null)).map(a => a.signer))].sort()
       if (signers.length < quorum) throw new Error('ENV_AUDIT_QUORUM:' + spec)
       if (entry.drvRef) parseCasRef(entry.drvRef)

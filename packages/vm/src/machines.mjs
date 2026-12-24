@@ -597,7 +597,7 @@ export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { nam
 
   const identity = { operationId: id }
   const written = await observeOperation(identity, 'submit', () => app.session.authorCommand({
-    domain, topic, command: 'run', commandId: id, authorTimeMs: submitAtMs, attest,
+    domain, topic, command: 'run', request: { id }, authorTimeMs: submitAtMs, attest,
     input: runInput,
   }))
   if (!wait) return { operationId: id, factId: written.factId, queued: true, ephemeral: false, modified: true }

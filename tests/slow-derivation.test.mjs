@@ -46,7 +46,7 @@ async function setup(t, { claim = true } = {}) {
         meanwhile = meanwhile.then(async () => {
           await other.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/meanwhile-' + at, text: 'x' } })
           await other.sync()
-          await host.anchor(genesis.logId)
+          await host.vote(genesis.logId)
         })
       }
       return Reflect.construct(target, args)

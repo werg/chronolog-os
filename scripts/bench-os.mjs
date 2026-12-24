@@ -536,7 +536,7 @@ export async function vmBootGroup(/** @type {{ engine?: any }} */ { engine }) {
     method: 'derive', logId: 'a'.repeat(64), state: null,
     payload: { inputs, context: { drive: null, users }, emulator: `cas:sha256-${emulator}` },
     tx: { logId: 'a'.repeat(64), opId: inputs.opId, author: 'c'.repeat(64), authorTimestampMs: inputs.timeMs, operationId: inputs.opId },
-    topics: {}, executionState: null, publicOnly: true, cas, casPartition: 'public', readOnly: false,
+    topics: {}, cas, casPartition: 'public', readOnly: false,
     maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 1_000_000_000, reportUsage: true,
   })
   try {

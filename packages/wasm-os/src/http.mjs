@@ -10,6 +10,7 @@
 // records the decision and the response in one receipt. The receipt travels in
 // the owner device's signed fact, so every replica replays the same response.
 import { queryOptionalTopic, writeAndWatch } from './operation.mjs'
+import { principalOf } from './principal.mjs'
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
 import { readDriveRange } from './drive-read.mjs'
@@ -262,7 +263,7 @@ export async function releaseHttpRequest(app, request, /** @type {ReleaseHttpReq
   const payload = /** @type {HttpRequestPayload} */ (request) // checked by checkHttpRequest before it is used
   const base = {
     format: HTTP_RECEIPT_FORMAT, id: request?.id, requestDigest: await httpRequestDigest(request),
-    origin: httpRequestOrigin(request?.url), signer: app.publicKeyHex, logId: app.logId,
+    origin: httpRequestOrigin(request?.url), signer: principalOf(app.publicKeyHex), logId: app.logId,
   }
   const refuse = (/** @type {string} */ error) => ({ ...base, approval: /** @type {const} */ ('denied'), error, fetchedAtMs: now() })
   let checked
@@ -562,7 +563,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
   async function uncertainReceipt(request) {
     return { format: HTTP_RECEIPT_FORMAT, id: request.id, requestDigest: await httpRequestDigest(request),
       origin: httpRequestOrigin(request.url), approval: 'once', via: 'direct', error: 'uncertain',
-      fetchedAtMs: Date.now(), signer: app.publicKeyHex, logId: app.logId }
+      fetchedAtMs: Date.now(), signer: principalOf(app.publicKeyHex), logId: app.logId }
   }
 
   /** @param {string} id @param {VfsEntry} requestEntry */
@@ -624,7 +625,9 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     /** @type {string[]} */
     const jobs = []
     const state = /** @type {import('./shapes.mjs').ProcTreeState | null} */ (await queryOptionalTopic(target, procTopic, { query: 'list', arguments: {} }))
-    for (const proc of ownedHttpWaits(state?.procs, owner, app.publicKeyHex)) {
+    // Without a key nothing in the log is this device's own
+    const me = app.publicKeyHex === undefined ? null : principalOf(app.publicKeyHex)
+    for (const proc of ownedHttpWaits(state?.procs, owner, me)) {
       const key = 'proc:' + proc.pid + ':' + /** @type {import('./shapes.mjs').PendingContinuation} */ (proc.pendingContinuation).stepId
       jobs.push(key)
       launch(key, () => processJob(proc))
@@ -636,7 +639,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
       for (const row of requests ?? []) {
         const name = /** @type {string} */ (row.path.split('/').at(-1))
         const id = name.slice(0, -5)
-        if (row.kind !== 'file' || !name.endsWith('.json') || !validId(id) || answered.has(name) || row.createdBy !== app.publicKeyHex) continue
+        if (row.kind !== 'file' || !name.endsWith('.json') || !validId(id) || answered.has(name) || row.createdBy !== me) continue
         const key = 'file:' + id
         jobs.push(key)
         launch(key, () => fileJob(id, row))

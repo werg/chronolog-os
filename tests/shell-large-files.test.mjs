@@ -105,7 +105,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
 
   const executing = await open(createLogIdentity(), { policy: { mode: 'execute' } })
   const trusting = await open(createLogIdentity(),
-    { policy: { mode: 'claims-only', trustedSigners: new Set([Buffer.from(owner.publicKey).toString('hex')]), threshold: 1 } })
+    { policy: { mode: 'claims-only', trustedSigners: new Set([owner.id]), threshold: 1 } })
   const store = new MemoryBytesStore()
   const first = await open(createLogIdentity(), { policy: { mode: 'execute' } }, store)
   await first.close()

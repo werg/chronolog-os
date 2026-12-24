@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { QuickJsSandbox, CONTINUATION_PROFILE } from '@chronolog/materializer'
-import { extractClaimAssertions } from '@chronolog/derivations'
+import { claimsIn } from '@chronolog/derivations'
 import { blobDagIndex, ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/records'
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
 import { prepareAutomaticUserProbe } from './kernel-auto-transform.mjs'
@@ -55,10 +55,10 @@ try {
   assert.equal(bound.ok, true, JSON.stringify(bound))
   await session.syncWithHost()
   const submit = (target, predecessor) => session.authorCommand({ domain, topic, command: 'runTo',
-    commandId: 'linux-' + target + '-' + predecessor.slice(-12), input: { target, predecessor }, attest: true })
+    request: { id: 'linux-' + target + '-' + predecessor.slice(-12) }, input: { target, predecessor }, attest: true })
   const written = await submit(2, machine.seed)
   assert.ok(written.provisionalOutcomes.every(item => item.status === 'accepted'), JSON.stringify(written.provisionalOutcomes))
-  assert.deepEqual(extractClaimAssertions(written.fact).map(item => item.runtime),
+  assert.deepEqual(claimsIn(/** @type {any} */ (written.entry)).map(item => item.runtime),
     [CONTINUATION_PROFILE, CONTINUATION_PROFILE])
   await session.syncWithHost()
   const result = await session.query(domain, topic, null)
@@ -75,7 +75,7 @@ try {
   assert.deepEqual(await session.query(domain, topic, null), result)
   const continued = await submit(3, result.resultRef)
   assert.ok(continued.provisionalOutcomes.every(item => item.status === 'accepted'), JSON.stringify(continued.provisionalOutcomes))
-  assert.deepEqual(extractClaimAssertions(continued.fact).map(item => item.runtime), [CONTINUATION_PROFILE])
+  assert.deepEqual(claimsIn(/** @type {any} */ (continued.entry)).map(item => item.runtime), [CONTINUATION_PROFILE])
   await session.syncWithHost()
   const final = await session.query(domain, topic, null)
   assert.equal(final.step, 3)

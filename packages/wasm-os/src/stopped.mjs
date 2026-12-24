@@ -5,6 +5,7 @@
 // until an update of the page can finish the command, or until somebody who may moderate takes that
 // one command back. Here is which command it is, who may take it back, and doing it.
 import { ERROR_MESSAGES, passesByItself } from './friendly-errors.mjs'
+import { principalOf } from './principal.mjs'
 
 /** @import { OsApp } from './shapes.mjs' */
 /** @import { FoldInterruption, LogOperation } from '@chronolog/peer-session' */
@@ -38,9 +39,6 @@ function plain(value, max = SHOWN) {
   const chars = [...text]
   return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : text
 }
-
-/** @param {Uint8Array} bytes */
-const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 
 /** @param {OsApp} app @returns {Interruption[]} */
 function interruptions(app) {
@@ -88,11 +86,11 @@ function describe(app, { domain, factId, message }) {
       factId: null, what: null, topics: [], author: null, atMs: null, takeBack: { allowed: false, confirm: '', by: [] } }
   }
   const fact = app.session?.knownFact?.(domain, factId)
-  const commands = /** @type {{ kind: string, topic?: string, command?: string, input?: unknown }[]} */ (fact?.parts ?? []).filter(part => part.kind === 'command')
+  const commands = fact?.commands ?? []
   const what = commands.length ? asked(commands[0]) : null
-  const authorHex = fact ? hex(fact.author) : null
-  const author = authorHex === null ? null : { principalHex: authorHex, name: nameOf(app, authorHex), you: authorHex === app.publicKeyHex }
-  const atMs = fact?.authorTime ?? null
+  const authorHex = fact?.by ?? null
+  const author = authorHex === null ? null : { principalHex: authorHex, name: nameOf(app, authorHex), you: app.publicKeyHex !== undefined && authorHex === principalOf(app.publicKeyHex) }
+  const atMs = fact?.head.at ?? null
   const allowed = mayTakeBack(app, app.publicKeyHex)
   // A keyring stands for an account's devices and takes nothing back itself
   const by = (app.members?.() ?? []).filter(m => m.keyringScope === undefined && mayTakeBack(app, m.principalHex))

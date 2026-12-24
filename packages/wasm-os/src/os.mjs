@@ -744,9 +744,9 @@ export async function upgradeOs(app, {
     await rebind(topic, bound, { module: host.module, imports: host.imports, config })
     upgraded = true
   }
-  // The process tree may run every job build, old and new — including prefix-bound `proc-tree/`.
+  // The process tree may run every job build, old and new, also one bound for all of `proc-tree/*`.
   const procs = config.procs ?? 'procs'
-  const procTarget = procs === PROCESS_TREE_PREFIX ? procs.slice(0, -1) : procs
+  const procTarget = procs === PROCESS_TREE_PREFIX ? procs + '*' : procs
   const tree = bindings()?.get(procTarget)
   // Only the OS's process-tree reducer (any version) gets job builds and this build's program; an
   // unrelated program bound at that address is left as it is. The tree keeps its state: a running
@@ -756,11 +756,11 @@ export async function upgradeOs(app, {
     const treeConfig = /** @type {{ derive?: { descriptors?: readonly CasRef[] } } | null | undefined} */ (tree.config)
     const granted = Array.isArray(treeConfig?.derive?.descriptors) ? treeConfig.derive.descriptors : []
     const missing = jobDescriptors(config).filter(ref => !granted.includes(ref))
-    const [{ putProcTreeProgram }, { supersededStandardModule }] = await Promise.all([import('./proc-tree.mjs'), import('@chronolog/peer-session/log-service')])
+    const [{ putProcTreeProgram }, { standardProgramStanding }] = await Promise.all([import('./proc-tree.mjs'), import('@chronolog/peer-session/log-service')])
     const [std, module] = await Promise.all([seedStandardModules(app.cas), putProcTreeProgram(app.cas)])
     const ref = tree.imports?.[PROC_TREE_PROGRAM]
     // A program this build does not know is a newer build's: a device with an older one leaves it.
-    const newer = ref !== undefined && ref !== std[PROC_TREE_PROGRAM] && !supersededStandardModule(PROC_TREE_PROGRAM, ref)
+    const newer = ref !== undefined && !['current', 'older'].includes(await standardProgramStanding(app, PROC_TREE_PROGRAM, ref))
     const moves = !newer && (tree.module !== module || ref !== std[PROC_TREE_PROGRAM])
     if (missing.length > 0 || moves) {
       await rebind(procTarget, tree, { ...(moves ? { module, imports: { ...tree.imports, ...std } } : { module: tree.module, imports: tree.imports }),

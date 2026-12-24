@@ -10,6 +10,7 @@
 //! `/pkg/<name>/`, where a reducer machine runs them (`runMachineCommand`).
 
 import { observeOperation, submitOperation } from './operation.mjs'
+import { principalOf } from './principal.mjs'
 import { createHash } from 'node:crypto'
 import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { assertMount, copyDags, ensurePackages } from './converge.mjs'
@@ -164,7 +165,7 @@ async function pendingPublication(/** @type {Session} */ app, /** @type {LogOper
   const local = await observeOperation(op)
   if (local.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${local.rejectionCode ?? 'refused'}`)
   const release = await observeOperation(op, 'readback', () => localRelease(app, { topic, name, version }))
-  if (release?.pkgRef !== pkgRef || release.publisher !== app.publicKeyHex) throw new Error('REGISTRY_RELEASE_MISMATCH:' + name)
+  if (release?.pkgRef !== pkgRef || release.publisher !== principalOf(app.publicKeyHex)) throw new Error('REGISTRY_RELEASE_MISMATCH:' + name)
   const settlement = settlePublication(app, op, { topic, name, version }).then(result => {
     if (typeof onSettled === 'function') onSettled(result)
     return result
@@ -233,7 +234,7 @@ export async function publishLockedStarter(/** @type {Session} */ app, /** @type
   /** @type {{ status: 'pending' | 'confirmed', settlement: Promise<PublicationSettlement> } | null} */
   let publication
   if (existing) {
-    if (existing.pkgRef !== ref || existing.runtime !== 'wasi-proc-v3' || existing.publisher !== app.publicKeyHex ||
+    if (existing.pkgRef !== ref || existing.runtime !== 'wasi-proc-v3' || existing.publisher !== principalOf(app.publicKeyHex) ||
         existing.drvRef != null || existing.describeSchema != null) throw new Error('REGISTRY_VERSION_CONFLICT:' + name)
     publication = await ownPublication(app, { topic, name, version, pkgRef: ref, onSettled })
     if (!publication) {
@@ -245,7 +246,7 @@ export async function publishLockedStarter(/** @type {Session} */ app, /** @type
   } else {
     publication = await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description, onSettled })
   }
-  return { logId: app.logId, topic, name, version, ref, publisher: app.publicKeyHex, changed: !existing,
+  return { logId: app.logId, topic, name, version, ref, publisher: principalOf(app.publicKeyHex), changed: !existing,
     status: publication.status, settlement: publication.settlement }
 }
 
@@ -295,7 +296,7 @@ export async function installFromRegistry(/** @type {Session} */ targetApp, /** 
   if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}${version ? `@${version}` : ''}`)
   if (releaseRevoked(entry)) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
   const normalized = { ...entry, ref: entry.pkgRef, publisherKey: entry.publisher }
-  if (typeof verifyPublisher === 'string' && entry.publisher !== verifyPublisher) {
+  if (typeof verifyPublisher === 'string' && entry.publisher !== principalOf(verifyPublisher)) {
     throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
   }
   if (typeof verifyPublisher === 'function' && await verifyPublisher(normalized) !== true) {

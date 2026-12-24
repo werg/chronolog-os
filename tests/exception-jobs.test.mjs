@@ -56,7 +56,7 @@ test('a C++ job throws and catches across terminal waits, forks mid-unwind, and 
 
   // Replicas that execute every step and that trust the signed claims reach the same processes.
   for (const derive of /** @type {import('./helpers.mjs').DeriveOptions[]} */ ([{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }])) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()

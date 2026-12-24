@@ -87,7 +87,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     const first = await run(submitter.s, 'cat /mnt/input.txt; echo made > /mnt/made.txt')
     console.log(`# attested run: ${Date.now() - t} ms, ${submitter.counter.runs} run(s)`)
     assert.deepEqual(first.provisionalOutcomes.map(o => o.status), ['accepted'], JSON.stringify(first.provisionalOutcomes))
-    assert.equal(first.fact.parts.filter(p => p.kind === 'assertion' && p.relation === 'claim').length, 1, 'the fact carries its claim')
+    assert.equal(first.entry.notes.filter(note => note.relation === 'claim').length, 1, 'the fact carries its claim')
     assert.equal(submitter.counter.runs, 1)
     assert.equal((await vm(submitter.s)).results.at(-1).result.stdout, 'first\n')
     assert.equal((await vm(submitter.s)).results.at(-1).result.user, 'alice', 'the signer\'s account')
@@ -98,7 +98,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
 
     // 2. A replica that trusts the submitter takes the output; one that trusts nobody runs it
-    const truster = await session(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex')]), threshold: 1 })
+    const truster = await session(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 })
     const executor = await session(createLogIdentity(), { mode: 'execute' })
     assert.equal(truster.counter.runs, 0, 'the trusting replica ran nothing')
     assert.equal(executor.counter.runs, 2, 'the executing replica ran the boot and the command')
@@ -194,7 +194,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
     const attester = await session(erin, { mode: 'execute' }, true)
     await attester.s.syncWithHost() // what it ran for others while catching up, attested
-    const reader = await session(createLogIdentity(), { mode: 'claims-only', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex'), Buffer.from(erin.publicKey).toString('hex')]), threshold: 1 })
+    const reader = await session(createLogIdentity(), { mode: 'claims-only', trustedSigners: new Set([alice.id, erin.id]), threshold: 1 })
     assert.equal(reader.counter.runs, 0, 'a claims-only replica never runs a machine')
     assert.deepEqual(await vm(reader.s), await vm(executor.s), 'every earlier command was attested')
     await other.s.syncWithHost()

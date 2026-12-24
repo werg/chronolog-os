@@ -318,7 +318,7 @@ test('kernel state says when another owner\'s device must release the HTTP reque
     async apply() { return {} },
   } })
   assert.equal(present((await waiting('f'.repeat(64)).state())).waitingForOtherOwner, true)
-  assert.equal(present((await waiting(app.publicKeyHex).state())).waitingForOtherOwner, false, 'this device releases its own')
+  assert.equal(present((await waiting(app.id).state())).waitingForOtherOwner, false, 'this device releases its own')
 })
 
 // Reads its standard input until it ends.

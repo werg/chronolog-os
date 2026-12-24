@@ -32,8 +32,16 @@ nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to anot
 
 ### From 0.13.1 to 0.14.0
 
-0.14.0 needs Chronolog 0.4.0. Make pages and their OS anew: the prompt is a job of its image.
+0.14.0 needs Chronolog 0.4.0. Make pages, their logs and their OS anew: 0.4.0 reads no earlier log or
+device, and the prompt is a job of its image.
 
+- People and devices are named by their key's id (`identity.id`, 64 hex), not by the key: authors,
+  members, `createdBy`, a release's `publisher`, `trustedSigners` and `owners: [{ key }]`.
+  `verifyRelease` takes ids or whole keys and returns builders' keys, as attestations name them.
+- `osSettlement(info)` needs `info.voterKeyHex` (was `anchorKeyHex`): the host votes.
+- Programs in `@chronolog/wasm-apps` are `wasi-proc-v3`: run them with `executeWasiProcV3`.
+- A moment's history lists no withdrawn write.
+- One binding for every process tree is named `proc-tree/*` (`bindTopic({ topic: 'proc-tree/*' })`), not `proc-tree`.
 - There is one OS image, the whole one: `awk`, `bc`, `dc`, `diff`, `ed`, `less` and `lua` are in every OS.
   The option `exceptions` is gone from `createOs`, `upgradeOs`, `installOsHost`, `osImageRoot`,
   `osImageDigest`, `preinstalledPackages`, `installOsPackageFromVfs` and the rest: leave it out.
@@ -198,8 +206,8 @@ later refuses is an ordinary rejection. Finality is an opt-in hook (`op.finalize
 `whenFinal`, `factStatus`, `queryFinal`) for a transaction that needs global agreement. The
 package uses it only for registry `name@version` claims, which show as pending at once. Create
 the log's OS domain with `settlement: osSettlement(host.info())` (exported here and from
-`/browser`): a host with an anchor key (a Tendriller page service) is the notary; without one
-the owner and admin devices anchor (`OWNER_SETTLEMENT`). Either way a write may reach the
+`/browser`): a host with a voter key (a Tendriller page service) is the notary; without one
+the owner and admin devices vote (`OWNER_SETTLEMENT`). Either way a write may reach the
 signers up to 2 minutes late. See
 [order and finality](../../docs/ARCHITECTURE.md#order-and-finality).
 

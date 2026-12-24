@@ -2,7 +2,7 @@
   "format": "chronolog-wasm-app/v1",
   "name": "chronolog-filter",
   "version": "1.0.0",
-  "profile": "wasi-proc-v2",
+  "profile": "wasi-proc-v3",
   "abi": "wasi_snapshot_preview1",
   "module": {
     "path": "artifacts/chronolog-filter.wasm",
@@ -19,7 +19,7 @@
     "host": "x86_64-linux",
     "archiveSha256": "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c",
     "toolchainSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
-    "recipeSha256": "15d79a067b3750a64ab3e8980aec1dad51e9cd18748f79ec661553a0fda2f502",
+    "recipeSha256": "5981c7b1ff316200e22e1569bb003345dc7b6ce3dcb86882468abee87620ce72",
     "flags": [
       "--target=wasm32-wasi",
       "-std=c11",

@@ -32,7 +32,7 @@ async function openRoom(t) {
   const bob = await open(bobId)
   await claimOsAccount(bob, { name: 'dev', accountName: 'bob' })
   await ada.sync()
-  return { ada, bob, keys: { ada: creator.publicKeyHex, bob: bobId.publicKeyHex }, open,
+  return { ada, bob, keys: { ada: creator.id, bob: bobId.id }, open,
     trusting: (identity, store) => open(identity, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }, store) }
 }
 
@@ -44,7 +44,7 @@ test('a file written by a command resolves to that command, its author and time,
   const first = await runOnOs(ada, { name: 'dev', cmd: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', operationId: 'write-notes' })
   assert.equal(first.result?.exitCode, 0, first.code ?? first.result?.stderr)
   const row = await ada.query('os/dev', { query: 'result', operationId: 'write-notes' })
-  assert.match(row.opId, /^[0-9a-f]{64}$/u, 'the run keeps the id of its fact')
+  assert.equal(row.opId, 'write-notes', 'a write is named by the id it was submitted with')
   assert.deepEqual(row.wrote, ['/shared', '/shared/notes.txt'])
   assert.deepEqual(await ada.query('os/dev', { query: 'result', opId: row.opId }), row, 'the fact id finds the same run')
   // The run also names the signed fact that carried it, as history and a moment link name it

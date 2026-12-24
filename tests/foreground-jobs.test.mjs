@@ -74,7 +74,7 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
   // Retained and restored execution agree: a replica that executes every step and one that
   // trusts the signed claims end with the same file, exit and terminal output.
   for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -215,7 +215,7 @@ test('Ctrl-C interrupts a waiting job through its own raise; a program without o
 
   // Retained and restored execution agree on the interrupted process.
   for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -292,7 +292,7 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   assert.equal(conflict.rejectionCode, 'proc:file_changed', 'concurrent destination changes abort the entire save')
   await g.app.sync()
   assert.equal((await g.proc('stale')).stateRoot, again.stateRoot)
-  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()

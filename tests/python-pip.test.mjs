@@ -183,7 +183,7 @@ async function pipOs(t) {
   }
   return { ...g, fetchFn, gateway, until }
 }
-const trusting = g => g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } })
+const trusting = g => g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } })
 
 test('pip install in a job fetches from PyPI through the owner\'s receipts; pip list and a new Python see it, and so does a trusting replica', deviceGate, async t => {
   const g = await pipOs(t)

@@ -54,7 +54,7 @@ async function page(t, programs) {
 }
 
 /** The processes stepped by a fact the log holds, refused facts among them. */
-const stepFacts = app => app.session.heldFacts('os').flatMap(fact => fact.parts).map(part => part.input)
+const stepFacts = app => app.session.heldEntries('os').flatMap(held => held.said.commands).map(command => command.input)
   .filter(input => input?.command === 'step' || input?.arguments?.step === true).map(input => input.arguments.pid).sort()
 
 test('a driver submits a step its program makes fail once, however often the page updates, and steps the others', { timeout: 120_000 }, async t => {
