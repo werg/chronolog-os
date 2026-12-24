@@ -206,3 +206,10 @@ test('a coprocessor stops at a step that always fails until the process moves, a
   const lost = stepRefusals({ now: () => 0 })
   assert.deepEqual([1, 2].map(() => lost.note('py', 's', new Error('offline'))), [1000, 1000])
 })
+
+test('a program built for an earlier version is refused with a sentence that says so', () => {
+  const old = explainFailure('OS_EXEC_REFUSED:proc:wasi:wasm_continuation_program_identity')
+  assert.match(old?.title ?? '', /made for an earlier version/u)
+  assert.equal(old?.kind, 'unavailable', 'and not as a crash')
+  assert.equal(explainFailure('OS_EXEC_REFUSED:proc:wasi:trapped')?.title, 'The program crashed.', 'one that crashes still says that')
+})

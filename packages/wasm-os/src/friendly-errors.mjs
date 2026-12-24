@@ -158,6 +158,8 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   TOOL_BUILD_MISMATCH: internal('A prebuilt tool file did not match its expected checksum.'),
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
+  // The program's resumable build is of a transformation this Chronolog does not run.
+  'wasi:wasm_continuation_program_identity': unavailable('This program was made for an earlier version of the OS, so it was not started.', 'Update the OS if the program came with it. Otherwise build or install the program again.'),
   // Chronolog's compile budget: one function's locals times its blocks would take the engine too long to compile.
   'wasi:module_too_complex': denied('This program is too complex to compile safely here (a function in it has too many local variables and blocks), so it was not started.',
     'Rebuild it with optimizations (-O2, or wasm-opt --coalesce-locals), or use an up-to-date build.'),
