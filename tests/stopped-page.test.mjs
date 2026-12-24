@@ -4,16 +4,16 @@
 // one command back. The failure is injected (this device's proof verifier does not load), so the
 // tests hold whatever a run can or cannot record by itself.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import binaryen from 'binaryen'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { connectLogApplication, serveLogApplication } from '@chronolog/peer-session/log-service'
-import { ContentAddressedStore, MemoryBytesStore, putBlobDag } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore, putBlobDag, RECEIPT_VERIFIER_METERED_SHA256 } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
 import { createOs, execOnOs, openSandbox, readRunOutput, runOnOs, stoppedCommands, takeBackCommand, whenFolded } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
-import { loadZkVerifier } from '../packages/wasm-os/src/zk.mjs'
 import { promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -22,20 +22,23 @@ import { present } from './present.mjs'
 
 const STOPS = 'check > /mnt/checked'
 
+// The verifier of proofs compiles on no device until `repair`; then it stays loaded in this process
+const compile = WebAssembly.compile
+WebAssembly.compile = async (/** @type {any[]} */ ...args) => {
+  if (createHash('sha256').update(/** @type {Uint8Array} */ (args[0])).digest('hex') === RECEIPT_VERIFIER_METERED_SHA256) throw new Error('INJECTED_FAILURE')
+  return Reflect.apply(compile, WebAssembly, args)
+}
+const repair = () => { WebAssembly.compile = compile }
+
 /** A page with a program `check` that asks for the proof verifier, which loads on no device until `repair`. @param {TestContext} t */
 async function openPage(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, creatorAccountId: 'owner',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
-  let broken = true
-  const loadVerifier = async () => {
-    if (broken) throw new Error('INJECTED_FAILURE')
-    return loadZkVerifier()
-  }
   const open = async (identity = owner, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0,
-      derive: { policy: { mode: 'execute' }, processProofs: { loadVerifier } } })
+      derive: { policy: { mode: 'execute' } } })
     t.after(() => app.close())
     await app.caughtUp()
     return app
@@ -56,7 +59,7 @@ async function openPage(t) {
   const { ref } = await putWasiToolPackage(app.cas, { name: 'check', wasmBytes: bytes })
   await createOs(app, { name: 'dev', packages: { check: ref } })
   await run(app, 'echo ready') // takes the owner's account
-  return { app, open, member, repair: () => { broken = false } }
+  return { app, open, member }
 }
 
 /** @param {LogApplicationSession} app @param {string} cmd @param {Partial<Parameters<typeof runOnOs>[1]>} [options] */
@@ -131,18 +134,6 @@ test('a page stopped at a command answers what follows, and taking that command 
   const last = await app.submit({ updates: [{ topic: 'vfs', command: 'mkdir', input: { command: 'mkdir', arguments: { path: '/last' } } }] })
   await promptly(last.finalized(), 'the page settles again', 60_000)
   assert.equal((await app.publishCheckpoint('os')).length, 1, 'a checkpoint can be made')
-})
-
-test('an update that can finish the command frees the page without taking anything back', async t => {
-  const { app, open, repair } = await openPage(t)
-  const stopped = present((await failureOf(run(app, STOPS, { operationId: 'stops' }))).stopped)
-  repair()
-  await app.sync()
-  assert.deepEqual(stoppedCommands(app), [])
-  // The same command again, by its operation id, answers what it did
-  assert.equal((await run(app, STOPS, { operationId: 'stops' })).result?.exitCode, 0)
-  assert.equal((await failureOf(takeBackCommand(app, present(stopped.factId), { confirmed: true }))).code, 'OS_TAKE_BACK_NOT_STOPPED')
-  assert.deepEqual(await files(await open()), ['/checked'])
 })
 
 test('a command this device tried first and could not finish is not recorded, and the page goes on', async t => {
@@ -238,4 +229,17 @@ test('a shell session keeps its directory and variables past output that is not 
   const printed = await shell.exec('cd /pkg; export WORD=größe; echo BIN', { ephemeral: 'always' })
   assert.match(printed.stdout, /^4 bytes of binary output/u)
   assert.equal((await shell.exec('echo "$PWD $WORD"', { ephemeral: 'always' })).stdout, '/pkg größe\n')
+})
+
+// Last: what it repairs stays repaired
+test('an update that can finish the command frees the page without taking anything back', async t => {
+  const { app, open } = await openPage(t)
+  const stopped = present((await failureOf(run(app, STOPS, { operationId: 'stops' }))).stopped)
+  repair()
+  await app.sync()
+  assert.deepEqual(stoppedCommands(app), [])
+  // The same command again, by its operation id, answers what it did
+  assert.equal((await run(app, STOPS, { operationId: 'stops' })).result?.exitCode, 0)
+  assert.equal((await failureOf(takeBackCommand(app, present(stopped.factId), { confirmed: true }))).code, 'OS_TAKE_BACK_NOT_STOPPED')
+  assert.deepEqual(await files(await open()), ['/checked'])
 })

@@ -65,8 +65,7 @@ budget. `--portable` interprets the verifier in the process instead (over 500 M)
 On the host, `packages/wasm-os/src/zk.mjs` offers two equivalent checks:
 - `verifyProcessProof(bundle, { trustedJetImage, expect })` loads the bundle's blobs (each must
   hash to its reference) and runs Chronolog's `verifyWasiProcessProof` with the pinned verifier
-  (`@chronolog/peer-session/receipt-verifier.wasm`, read from the pinned Chronolog package
-  when first needed; about 100 ms), binding the statement to
+  (a part of its package, loaded when first needed; about 100 ms), binding the statement to
   an expected module and stdout;
 - `verifyProcessProofInProcess(bundle, { trustedJetImage })` runs the pinned `zk.wasm` as a
   `wasi-proc-v3` process with the verifier behind `zk_verify`, on the default budget.
@@ -97,10 +96,8 @@ Replicas do not take process proofs instead of running a command. Chronolog's `D
 session hands it proofs before a guest image without them is pinned. The current state is in
 Chronolog's `docs/WASI_PROCESS_PROOFS.md`, "Adoption" and "Known false proofs".
 
-The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. A replica that executes
-such a run needs the pinned verifier: without it, it stops at that write with a host fault until it is
-opened with one. `derive: { policy, ...zkDeriveOptions() }` (`zk.mjs`) gives a session the verifier
-as Chronolog's `modules.derive.processProofs`. Install the command with
+The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. The verifier is a part of
+Chronolog, so every device that executes such a run has it, with no option to set. Install the command with
 `installStarterPackages(app, { name, packages: ['zk'] })`. A bundle (about 300 KB) can reach
 the drive any way a file can, for instance as one vfs `writeFile { casRef }` of its blob; shell
 commands read files stored by reference like any other.

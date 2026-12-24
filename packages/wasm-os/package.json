@@ -185,10 +185,6 @@
       "types": "./types/notebook-outputs.d.mts",
       "default": "./src/notebook-outputs.mjs"
     },
-    "./zk-verifier": {
-      "types": "./types/zk-verifier.d.mts",
-      "default": "./src/zk-verifier.mjs"
-    },
     "./jobs": {
       "types": "./types/jobs.d.mts",
       "default": "./src/jobs.mjs"

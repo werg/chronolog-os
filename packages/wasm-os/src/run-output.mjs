@@ -156,7 +156,7 @@ export function followOutput(seen, proc, stream = 'stdout') {
 /** @typedef {Pick<OsApp, 'content'> & Partial<Pick<OsApp, 'genesis'>>} OutputApp a session, or anything that reads content as one does */
 
 /** Whether a domain's content is sealed; an attachment's session does not say, its log does. @param {OutputApp} app @param {string | undefined} domain */
-function isSealed(app, domain) {
+export function isSealed(app, domain) {
   if (app.content?.visibilityFor) return app.content.visibilityFor(domain) === 'private'
   const domains = app.genesis?.domains ?? []
   const held = domains.find(d => d.domain === domain) ?? domains.find(d => d.isDefaultDomain) ?? domains[0]

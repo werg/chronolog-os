@@ -21,7 +21,7 @@ import {
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
 import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.mjs'
-import { binaryOutputNote, readRunOutput } from './run-output.mjs'
+import { binaryOutputNote, isSealed, readRunOutput } from './run-output.mjs'
 import { notRecorded } from './stopped.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 import READ_ONLY_COMMANDS from './read-only-commands.mjs'
@@ -1132,8 +1132,9 @@ export async function installWasiToolPackage(app, {
   operationId = `os.installPkg.${globalThis.crypto.randomUUID()}`,
 } = /** @type {InstallWasiToolPackageOptions} */ ({})) {
   const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  const part = isSealed(app, domain) ? 'private' : 'public'
   const entryPath = `bin/${name}.wasm`
-  const { hash } = await putBlobDag(app.cas, raw, 'public')
+  const { hash } = await putBlobDag(app.cas, raw, part)
   const wasmRef = casRef(hash)
   const pkg = await putPackageDag(app.cas, {
     name,
@@ -1145,7 +1146,7 @@ export async function installWasiToolPackage(app, {
       bin: { [name]: entryPath },
       ...(description ? { description } : {}),
     },
-  }, 'public')
+  }, part)
   const op = await submitOperation(app, {
     domain,
     operationId,
@@ -1154,6 +1155,7 @@ export async function installWasiToolPackage(app, {
       command: 'installPackage',
       input: { name, ref: pkg.ref, ...(description ? { description } : {}) },
     }],
+    content: [pkg.hash],
   })
   const settled = await observeOperation(op)
   if (settled.outcome !== 'accepted') {

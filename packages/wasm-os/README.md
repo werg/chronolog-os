@@ -79,8 +79,8 @@ device, and the prompt is a job of its image.
   query throws an error whose message is its code alone.
 - `process.exit(code)` keeps the low 8 bits of `code`, as in Node.
 - Process proofs are taken again, by the guest Chronolog 0.4.0 names; prove again what was proved
-  before. A session that executes others' runs needs the verifier (`zkDeriveOptions`, or a page's
-  `zkVerifierLoader`), or it stops at a `zk verify` with a host fault.
+  before. The verifier is a part of Chronolog: `zkDeriveOptions`, `zkVerifierLoader` and the
+  `./zk-verifier` export are gone, and nothing replaces them.
 
 ### From 0.13.1 to 0.13.2
 

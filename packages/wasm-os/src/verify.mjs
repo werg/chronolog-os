@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Cohesive public entrypoint `@chronolog/wasm-os/verify` (browser-safe).
-export * from './zk-verifier.mjs'
 export * from './build-claims.mjs'
 export * from './release-trust.mjs'
 export * from './provenance.mjs'

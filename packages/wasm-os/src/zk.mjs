@@ -20,7 +20,6 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import {
   executeWasiProcV3, putWasiProcessProof, runWasiProcessForProof, wasiProcessProofModule, verifyWasiProcessProof, wasiProcessProofBundle,
@@ -34,13 +33,9 @@ const run = promisify(execFile)
 
 export const ZK_PROOF_FORMAT = 'chronolog-wasi-process-proof/v2'
 export const ZK_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'zk.wasm')
-// The verifier ships with the pinned Chronolog release (its provenance manifest lists the digest
-// the materializer pins), so it always matches the materializer that checks it.
-export const ZK_VERIFIER_WASM_PATH = fileURLToPath(import.meta.resolve('@chronolog/peer-session/receipt-verifier.wasm'))
 /**
- * The pinned `zk` command and verifier, built by Chronolog's `tools/build-wasi-process-proof.mjs`
- * (they embed the reference image id) and pinned by the vendored Chronolog release. Verification
- * never runs other bytes.
+ * The pinned `zk` command, built by Chronolog's `tools/build-wasi-process-proof.mjs` (it embeds the
+ * reference image id), and Chronolog's own verifier, a part of its package. Verification never runs other bytes.
  */
 export const ZK_WASM_SHA256 = WASI_PROCESS_ZK_COMMAND_SHA256
 export const ZK_VERIFIER_SHA256 = RECEIPT_VERIFIER_SHA256
@@ -75,38 +70,7 @@ const pinned = (/** @type {string} */ path, /** @type {string} */ sha256, /** @t
 }
 /** @type {Uint8Array | undefined} */
 let zkBytes
-/** @type {Uint8Array | undefined} */
-let verifierBytes
 const zkWasm = () => (zkBytes ??= pinned(ZK_WASM_PATH, ZK_WASM_SHA256, 'COMMAND'))
-/** The pinned process-proof verifier (Chronolog also refuses any other bytes). */
-export const zkVerifierWasm = () => (verifierBytes ??= pinned(ZK_VERIFIER_WASM_PATH, ZK_VERIFIER_SHA256, 'VERIFIER'))
-
-/** @type {Promise<Uint8Array> | null} */
-let verifierLoad = null
-/** The pinned verifier, read and checked when first asked for (a failed read is not kept). */
-export function loadZkVerifier() {
-  if (verifierBytes) return Promise.resolve(verifierBytes)
-  return (verifierLoad ??= readFile(ZK_VERIFIER_WASM_PATH).then(buf => {
-    if (createHash('sha256').update(buf).digest('hex') !== ZK_VERIFIER_SHA256) throw new Error('ZK_VERIFIER_MISMATCH')
-    return (verifierBytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
-  }).catch(error => {
-    verifierLoad = null
-    throw error.code === 'ENOENT' ? new Error(`Missing ${ZK_VERIFIER_WASM_PATH}; install @chronolog/wasm-os-tools`) : error
-  }))
-}
-
-/**
- * Session options that let this replica's derivations verify process proofs in-process: pass them
- * in `derive` (`LogApplicationSession.open({ derive: { policy, ...zkDeriveOptions() } })`), and the
- * shell's `/pkg/zk verify` answers through `chronolog_proc.zk_verify`. The verifier is read only
- * when a run first calls `zk_verify` or a process proof is adopted (`processProofs.loadVerifier`),
- * not at open. A replica that executes such a run without these options stops there with a host fault,
- * so every session that executes others' runs needs them. (A page passes `zkVerifierLoader` from
- * `zk-verifier.mjs`.)
- */
-export function zkDeriveOptions(/** @type {{ trustedJetImages?: Iterable<string> }} */ { trustedJetImages } = {}) {
-  return { processProofs: { loadVerifier: loadZkVerifier, ...(trustedJetImages ? { trustedJetImages: new Set(trustedJetImages) } : {}) } }
-}
 
 /**
  * @typedef {object} ProveProcessOptions
@@ -201,7 +165,7 @@ export async function verifyProcessProof(bundle, { trustedJetImage, expect = {} 
   let verdict
   try {
     verdict = await verifyWasiProcessProof(cas, certificate, {
-      verifierWasm: zkVerifierWasm(), ...(trustedJetImage ? { trustedJetImages: new Set([trustedJetImage]) } : {}),
+      ...(trustedJetImage ? { trustedJetImages: new Set([trustedJetImage]) } : {}),
     })
   } catch (error) {
     throw new Error(`ZK_PROOF_INVALID: ${/** @type {Error} */ (error).message}`, { cause: error })
@@ -224,7 +188,7 @@ export async function verifyProcessProofInProcess(bundle, { trustedJetImage, max
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef((await putBlobDag(cas, zkWasm(), 'public')).hash)
   const ran = await executeWasiProcV3({
-    cas, partition: 'public', context: {}, zkVerifier: { verifierWasm: zkVerifierWasm() },
+    cas, partition: 'public', context: {},
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes: ZK_VERIFY_MEMORY },
     inputs: { args: ['zk', 'verify', '-', ...(trustedJetImage ? ['--jet-image', trustedJetImage] : [])], stdin: text },
   })
