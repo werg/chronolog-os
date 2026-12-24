@@ -81,14 +81,17 @@ pub fn settle() {
     }
 }
 
-/// A copy of `from`, which was read as `bytes`, is executable when `from` is.
-pub fn copied(from: &str, to: &str, bytes: &[u8]) -> Result<(), String> {
-    if !looks_executable(bytes) { return Ok(()); }
-    let found = modes(&[from.to_string(), to.to_string()])?;
-    match (found[0], found[1]) {
-        (Some(from), Some(old)) if from & 0o111 != 0 && old & 0o111 == 0 => set_mode(to, old | (from & 0o111)).map(|_| ()),
-        _ => Ok(()),
+/// Give copies the modes of the files they were made from: all of a mode, or only that a file is
+/// executable. One program start at most.
+pub fn copied(pairs: &[(String, String)], all: bool) -> Result<(), String> {
+    if pairs.is_empty() { return Ok(()); }
+    let paths: Vec<String> = pairs.iter().flat_map(|(from, to)| [from.clone(), to.clone()]).collect();
+    for ((_, to), found) in pairs.iter().zip(modes(&paths)?.chunks_exact(2)) {
+        let (Some(from), Some(old)) = (found[0], found[1]) else { continue };
+        let new = if all { from } else if old & 0o111 == 0 { old | (from & 0o111) } else { old };
+        if new != old { set_mode(to, new)?; }
     }
+    Ok(())
 }
 
 /// A Wasm program or a `#!` script.

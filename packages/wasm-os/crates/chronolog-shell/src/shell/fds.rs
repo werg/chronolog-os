@@ -1,12 +1,16 @@
-//! Descriptors 3 to 9, which stand for files: `exec 3> f`, `done 3< f`, `>&3`, `<&3` and `read -u 3`.
+//! Descriptors from 3 on, which stand for files: `exec 3> f`, `done 3< f`, `>&3`, `<&3` and
+//! `read -u 3`; from 10 on `exec {name}< f` finds one, for `read -u "$name"` and `exec {name}<&-`.
 //! A write appends to the file at once, and a reader takes it from where the last one stopped.
-use super::{lookup, quoted, Shell, Token};
+use super::{lookup, quoted, Dup, Fd, Shell, Token};
 use crate::coreutils;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::rc::Rc;
+
+/// The first number that `{name}<` gives.
+const FIRST_FREE: u8 = 10;
 
 pub(super) struct OpenFile {
     path: String,
@@ -48,24 +52,65 @@ impl Shell {
                 Token::OpenFd { fd, reads, append } => {
                     let Some(Token::Word(word)) = tokens.next() else { break };
                     let name = self.expand_single(word, stdin, stderr);
-                    self.open(*fd, &name, *reads, *append).err().map(|e| format!("{name}: {e}"))
+                    let number = match fd {
+                        Fd::Number(number) => Some(*number),
+                        Fd::Named(_) => (FIRST_FREE..u8::MAX).find(|n| !self.descriptors.contains_key(n)),
+                    };
+                    match number {
+                        None => Some("too many open files".into()),
+                        Some(number) => match self.open(number, &name, *reads, *append) {
+                            Err(e) => Some(format!("{name}: {}", coreutils::reason(&e))),
+                            Ok(()) => match fd {
+                                Fd::Named(name) => self.assign(name, number.to_string()).err(),
+                                Fd::Number(_) => None,
+                            },
+                        },
+                    }
                 }
-                Token::DupFd { fd, from: None } => {
-                    Rc::make_mut(&mut self.descriptors).remove(fd);
-                    None
-                }
-                Token::DupFd { fd, from: Some(from) } => {
-                    match self.descriptors.get(from).filter(|f| *fd > 2 || f.writes != (*fd == 0)).cloned() {
-                        Some(file) => {
-                            match fd {
-                                0 => input = Some(file),
-                                1 => rest.extend([Token::RedirAppend, Token::Word(quoted(&file.path).into_owned())]),
-                                2 => rest.extend([Token::RedirErrAppend, Token::Word(quoted(&file.path).into_owned())]),
-                                _ => { Rc::make_mut(&mut self.descriptors).insert(*fd, file); }
+                Token::DupFd { fd, from } => {
+                    let from = match from {
+                        Dup::Close => "-".to_string(),
+                        Dup::Number(number) => number.to_string(),
+                        Dup::Word => {
+                            let Some(Token::Word(word)) = tokens.next() else { break };
+                            self.expand_single(word, stdin, stderr)
+                        }
+                    };
+                    let number = match fd {
+                        Fd::Number(number) => Ok(*number),
+                        Fd::Named(name) => self.value_of(name).parse().map_err(|_| format!("{name}: ambiguous redirect")),
+                    };
+                    match (number, from.parse::<u8>()) {
+                        (Err(e), _) => Some(e),
+                        (Ok(fd), _) if from == "-" => {
+                            if fd < 3 { Some(format!("{fd}: closing it is not supported here")) } else {
+                                Rc::make_mut(&mut self.descriptors).remove(&fd);
+                                None
                             }
+                        }
+                        (Ok(_), Err(_)) => Some(format!("{from}: ambiguous redirect")),
+                        (Ok(fd), Ok(from)) if fd == from => None,
+                        (Ok(1), Ok(2)) => {
+                            rest.push(Token::OutToErr);
                             None
                         }
-                        None => Some(format!("{from}: Bad file descriptor")),
+                        (Ok(2), Ok(1)) => {
+                            rest.push(Token::ErrToOut);
+                            None
+                        }
+                        (Ok(_), Ok(0..=2)) => Some(format!("{from}: only a file's descriptor can be copied here")),
+                        (Ok(fd), Ok(from)) => match self.descriptors.get(&from).filter(|f| fd > 2 || f.writes != (fd == 0)).cloned() {
+                            Some(file) => {
+                                match fd {
+                                    0 => input = Some(file),
+                                    1 => rest.extend([Token::RedirAppend, Token::Word(quoted(&file.path).into_owned())]),
+                                    2 => rest.extend([Token::RedirErrAppend, Token::Word(quoted(&file.path).into_owned())]),
+                                    _ => { Rc::make_mut(&mut self.descriptors).insert(fd, file); }
+                                }
+                                None
+                            }
+                            None => Some(format!("{from}: Bad file descriptor")),
+                        },
                     }
                 }
                 other => {

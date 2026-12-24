@@ -1,13 +1,14 @@
 //! Word expansion as POSIX orders it: parameters, commands and arithmetic, then field splitting of
 //! what an unquoted expansion gave, then pathnames. Also the brace lists, `$'...'`, substrings and
 //! replacements that scripts written for bash use.
+use crate::glob::Glob;
 use super::{syntax, Shell};
 use crate::coreutils;
 use std::borrow::Cow;
 use std::fs;
 use std::io::Write;
 
-const DEFAULT_IFS: &str = " \t\n";
+pub(super) const DEFAULT_IFS: &str = " \t\n";
 
 /// What the text being expanded stands in.
 #[derive(Clone, Copy, PartialEq)]
@@ -139,8 +140,9 @@ impl Shell {
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         for field in fields.finish() {
             if field.magic && !self.noglob {
-                let paths = pathnames(&self.cwd, &field.pattern, self.globstar);
-                if !paths.is_empty() || self.nullglob {
+                let paths = pathnames(&self.cwd, &field.pattern, self.shopts);
+                // `[` alone is a command and no pattern
+                if !paths.is_empty() || self.shopts.nullglob && Glob::new(&field.pattern).literal().is_none() {
                     out.extend(paths);
                     continue;
                 }
@@ -302,6 +304,7 @@ impl Shell {
         let mut bytes = Vec::new();
         let mut child = self.child();
         child.merged = false;
+        child.errexit &= self.shopts.inherit_errexit;
         self.substitution_status = Some(child.run_script(script, stdin, &mut bytes, stderr));
         let text = String::from_utf8_lossy(&bytes);
         text.trim_end_matches('\n').to_string()
@@ -343,8 +346,9 @@ impl Shell {
     /// `name` with an optional `[subscript]` after it, as a parameter.
     fn read(&mut self, name: &str, subscript: Option<&str>, stdin: &[u8], stderr: &mut Vec<u8>) -> Value {
         let one = |s: String| Value::One(Some(s));
-        if name == "PIPESTATUS" {
-            let items = self.pipe_status.iter().map(i32::to_string).collect::<Vec<_>>();
+        let target = self.target(name);
+        let name = target.as_deref().unwrap_or(name);
+        if let Some(items) = self.computed(name) {
             return match subscript {
                 Some(star @ ("@" | "*")) => Value::List { items, star: star == "*" },
                 _ => {
@@ -394,6 +398,18 @@ impl Shell {
         }
     }
 
+    /// The arrays that the shell itself keeps: what the last pipeline and the functions that run are.
+    fn computed(&self, name: &str) -> Option<Vec<String>> {
+        // The script's own frame has a name only while something runs from it
+        let named = self.frames.iter().any(|frame| &*frame.name != "main");
+        Some(match name {
+            "PIPESTATUS" => self.pipe_status.iter().map(i32::to_string).collect(),
+            "FUNCNAME" => self.frames.iter().rev().filter(|_| named).map(|frame| frame.name.to_string()).collect(),
+            "BASH_SOURCE" => self.frames.iter().rev().map(|frame| frame.source.to_string()).collect(),
+            _ => return None,
+        })
+    }
+
     /// What is between the braces of `${...}`, or the name after a bare `$`.
     fn parameter(&mut self, expr: &str, quoted: bool, none: &mut bool, out: &mut Fields, stdin: &[u8], stderr: &mut Vec<u8>) {
         let (length, body) = match expr.strip_prefix('#') {
@@ -417,16 +433,30 @@ impl Shell {
             op = &op[close + 1..];
         }
         let value = if keys.is_some() && matches!(subscript, Some("@" | "*")) {
+            let target = self.target(name);
+            let name = target.as_deref().unwrap_or(name);
             let items = match self.assocs.get(name) {
                 Some(assoc) => assoc.keys().cloned().collect(),
-                None => self.arrays.get(name).map(|a| a.keys().map(usize::to_string).collect()).unwrap_or_default(),
+                None => match self.arrays.get(name) {
+                    Some(array) => array.keys().map(usize::to_string).collect(),
+                    None => (0..self.computed(name).map_or(usize::from(self.env.contains_key(name)), |items| items.len())).map(|i| i.to_string()).collect(),
+                },
             };
             Value::List { items, star: subscript == Some("*") }
+        } else if let Some(target) = keys.filter(|_| subscript.is_none()).and_then(|_| self.target(name)) {
+            // `${!reference}`: the name it stands for
+            Value::One(Some(target))
         } else {
             let value = self.read(name, subscript, stdin, stderr);
             match (keys, value) {
-                // `${!name}`: the parameter whose name the value is
-                (Some(_), Value::One(Some(target))) => self.read(&target, None, stdin, stderr),
+                // `${!name}`: the parameter whose name, or `name[subscript]`, the value is
+                (Some(_), Value::One(Some(target))) => {
+                    let element = target.strip_suffix(']').and_then(|t| t.split_once('[')).filter(|(name, _)| super::builtins::identifier(name));
+                    match element {
+                        Some((name, subscript)) => self.read(name, Some(subscript), stdin, stderr),
+                        None => self.read(&target, None, stdin, stderr),
+                    }
+                }
                 (_, value) => value,
             }
         };
@@ -522,7 +552,16 @@ impl Shell {
                 let split = syntax::find_unquoted(rest, b'/').unwrap_or(rest.len());
                 let pattern = self.expand_pattern(&rest[..split], stdin, stderr);
                 let with = rest.get(split + 1..).map(|w| self.expand_single(w, stdin, stderr)).unwrap_or_default();
-                each(value, &|text| replace(text, &pattern, &with, anchor, twice))
+                let glob = self.pattern(&pattern);
+                if pattern.is_empty() {
+                    // An anchor alone is where the text goes
+                    return Some(each(value, &|text| match anchor {
+                        Some('#') => format!("{with}{text}"),
+                        Some(_) => format!("{text}{with}"),
+                        None => text.to_string(),
+                    }));
+                }
+                each(value, &|text| replace(text, &glob, &with, anchor, twice))
             }
             '^' if rest.is_empty() => each(value, &|text| change_case(text, twice, |c| c.to_uppercase().collect())),
             ',' if rest.is_empty() => each(value, &|text| change_case(text, twice, |c| c.to_lowercase().collect())),
@@ -548,6 +587,12 @@ impl Shell {
                     }
                 }
             }
+            '@' if rest == "Q" => match value {
+                Value::One(None) => Value::One(None),
+                value => each(value, &|text| if text.contains(char::is_control) { crate::format::shell_word(text) } else {
+                    format!("'{}'", text.replace('\'', "'\\''"))
+                }),
+            },
             _ => return None,
         })
     }
@@ -609,9 +654,7 @@ fn trim<'a>(text: &'a str, pattern: &str, end: bool, longest: bool) -> &'a str {
     text
 }
 
-fn replace(text: &str, pattern: &str, with: &str, anchor: Option<char>, all: bool) -> String {
-    let glob = coreutils::Glob::new(pattern);
-    if pattern.is_empty() { return text.to_string(); }
+fn replace(text: &str, glob: &coreutils::Glob, with: &str, anchor: Option<char>, all: bool) -> String {
     let cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
     let mut out = String::new();
     let mut i = 0;
@@ -709,11 +752,11 @@ fn sequence(inner: &str) -> Option<Vec<String>> {
 }
 
 /// Every directory below `base`, each ending in `/`; with `files`, every path, as it stands.
-fn below(cwd: &str, base: &str, files: bool, found: &mut Vec<String>) {
+fn below(cwd: &str, base: &str, files: bool, dots: bool, found: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(coreutils::resolve_path(cwd, if base.is_empty() { "." } else { base })) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') { continue; }
+        if name.starts_with('.') && !dots { continue; }
         // A link is not followed, so that none leads back up
         let directory = entry.file_type().is_ok_and(|t| t.is_dir());
         let path = format!("{base}{name}");
@@ -721,13 +764,14 @@ fn below(cwd: &str, base: &str, files: bool, found: &mut Vec<String>) {
         if directory {
             let path = path + "/";
             if !files { found.push(path.clone()); }
-            below(cwd, &path, files, found);
+            below(cwd, &path, files, dots, found);
         }
     }
 }
 
-/// The paths that match `pattern`, sorted; a name that begins with a dot only when the pattern's does.
-fn pathnames(cwd: &str, pattern: &str, globstar: bool) -> Vec<String> {
+/// The paths that match `pattern`, sorted; a name that begins with a dot only when the pattern's
+/// does, or with `shopt -s dotglob`.
+fn pathnames(cwd: &str, pattern: &str, options: super::session::Shopts) -> Vec<String> {
     let mut found = vec![if pattern.starts_with('/') { "/".to_string() } else { String::new() }];
     let parts: Vec<&str> = pattern.split('/').filter(|p| !p.is_empty()).collect();
     for (at, part) in parts.iter().enumerate() {
@@ -736,10 +780,10 @@ fn pathnames(cwd: &str, pattern: &str, globstar: bool) -> Vec<String> {
         let mut next = Vec::new();
         for base in &found {
             // `**` is any number of directories, and at the end also what they hold
-            if globstar && *part == "**" {
+            if options.globstar && *part == "**" {
                 let files = last && !pattern.ends_with('/');
                 if !last || !base.is_empty() { next.push(base.clone()); }
-                below(cwd, base, files, &mut next);
+                below(cwd, base, files, options.dotglob, &mut next);
                 continue;
             }
             let mut take = |name: &str| {
@@ -757,7 +801,7 @@ fn pathnames(cwd: &str, pattern: &str, globstar: bool) -> Vec<String> {
             }
             let Ok(entries) = fs::read_dir(coreutils::resolve_path(cwd, if base.is_empty() { "." } else { base })) else { continue };
             let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| (!n.starts_with('.') || part.starts_with('.') || part.starts_with("\\.")) && glob.matches(n)).collect();
+                .filter(|n| (options.dotglob || !n.starts_with('.') || part.starts_with('.') || part.starts_with("\\.")) && glob.matches(n)).collect();
             names.sort();
             names.iter().for_each(|n| take(n));
         }

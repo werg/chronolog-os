@@ -19,7 +19,9 @@ mod input;
 /// The search programs' walk, so that the built-in `rg` leaves out what they do.
 #[path = "../../chronolog-search/src/ignore.rs"]
 mod ignore;
+mod install;
 mod jq;
+mod links;
 mod patch;
 mod pkg;
 mod pkg_build;

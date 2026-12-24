@@ -3,9 +3,11 @@
 //! Zero process spawn overhead: every core utility runs directly inside the shell Wasm
 //! instance over WASI `/mnt`, `/pkg`, `/tmp` and in-memory pipeline buffers.
 
+use sha2::Digest as _;
 use crate::input::Input;
 use chronolog_proc_sdk::{lookup_users, UserLookup};
 use crate::access;
+use crate::links;
 pub use crate::format::{escapes, Escapes};
 pub use crate::glob::Glob;
 use crate::shell::ProcessIdentity;
@@ -88,6 +90,11 @@ pub fn try_run(
         "tail" => crate::text::ends(cmd, args, cwd, stdin, stdout, stderr),
         "wc" => cmd_wc(args, cwd, stdin, stdout, stderr),
         "grep" => crate::text::grep(args, cwd, stdin, stdout, stderr),
+        "egrep" | "fgrep" => {
+            let kind = if cmd == "egrep" { "-E" } else { "-F" };
+            let args: Vec<String> = std::iter::once(kind.to_string()).chain(args.iter().cloned()).collect();
+            crate::text::grep(&args, cwd, stdin, stdout, stderr)
+        }
         "rg" => crate::text::rg(args, cwd, stdin, stdout, stderr),
         "awk" => crate::awk::run(args, cwd, env, stdin, stdout, stderr),
         "sort" => crate::text::sort(args, cwd, stdin, stdout, stderr),
@@ -99,6 +106,7 @@ pub fn try_run(
         "tee" => cmd_tee(args, cwd, stdin, stdout, stderr),
         "stat" => cmd_stat(args, cwd, stdout, stderr),
         "uname" => cmd_uname(args, stdout, stderr),
+        "arch" if args.is_empty() => cmd_uname(&["-m".into()], stdout, stderr),
         "whoami" => {
             let _ = writeln!(stdout, "{}", current_user(identity).0);
             0
@@ -109,7 +117,7 @@ pub fn try_run(
             0
         }
         "who" | "w" => cmd_who(identity, stdout),
-        "mktemp" => cmd_mktemp(args, cwd, stdout, stderr),
+        "mktemp" => cmd_mktemp(args, cwd, env, stdout, stderr),
         "readlink" => cmd_readlink(args, cwd, stdout, stderr),
         "env" => {
             for (k, v) in env {
@@ -123,8 +131,8 @@ pub fn try_run(
         "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
         "realpath" => cmd_realpath(args, cwd, stdout, stderr),
         "diff" => cmd_diff(args, cwd, stdin, stdout, stderr),
-        "patch" => crate::patch::patch(args, cwd, stdin, stderr),
-        "sha256sum" | "sha1sum" => cmd_hashsum(cmd, args, cwd, stdin, stdout, stderr),
+        "patch" => crate::patch::patch(args, cwd, stdin, stdout, stderr),
+        "sha256sum" | "sha1sum" | "sha224sum" | "sha384sum" | "sha512sum" => cmd_hashsum(cmd, args, cwd, stdin, stdout, stderr),
         "base64" => cmd_base64(args, cwd, stdin, stdout, stderr),
         "sleep" => 0, // cposix/v1: logical no-op inside single-shot reducer
         "basename" => cmd_basename(args, stdout, stderr),
@@ -136,6 +144,7 @@ pub fn try_run(
         "date" => crate::text::date(args, stdout, stderr),
         "which" => cmd_which(args, env, stdout),
         "chmod" => cmd_chmod(args, cwd, stderr),
+        "install" | "unlink" | "truncate" | "expand" | "fold" | "nproc" | "sync" => crate::install::run(cmd, args, cwd, stdin, stdout, stderr),
         "ln" => cmd_ln(args, cwd, stdout, stderr),
         "file" => cmd_file(args, cwd, stdout, stderr),
         "dd" => cmd_dd(args, cwd, stdin, stdout, stderr),
@@ -283,7 +292,7 @@ impl<'a> Given<'a> {
         self.found.iter().any(|(c, _)| *c == flag)
     }
 
-    fn value(&self, flag: char) -> Option<&'a str> {
+    pub fn value(&self, flag: char) -> Option<&'a str> {
         self.found.iter().rev().find(|(c, _)| *c == flag).map(|(_, v)| *v)
     }
 }
@@ -371,15 +380,17 @@ fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
             let halves: u64 = items.iter().map(|i| i.2.len().div_ceil(512)).sum();
             let _ = writeln!(stdout, "total {}", if has('h') { human(halves * 512) } else { halves.div_ceil(2).to_string() });
         }
-        for (i, (name, _, meta)) in items.iter().enumerate() {
-            let mode = modes.get(i).copied().flatten().unwrap_or(if meta.is_dir() { 0o755 } else { 0o644 });
-            let mark = if meta.is_dir() && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
+        for (i, (name, path, meta)) in items.iter().enumerate() {
+            let link = if has('l') || has('F') { fs::read_link(path).ok() } else { None };
+            let mode = if link.is_some() { 0o777 } else { modes.get(i).copied().flatten().unwrap_or(if meta.is_dir() { 0o755 } else { 0o644 }) };
+            let mark = if link.is_some() { if has('F') && !has('l') { "@" } else { "" } } else if meta.is_dir() && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
             if has('l') {
-                let kind = if meta.is_dir() { 'd' } else { '-' };
+                let kind = if link.is_some() { 'l' } else if meta.is_dir() { 'd' } else { '-' };
+                let leads = link.map(|to| format!(" -> {}", to.display())).unwrap_or_default();
                 let at = seconds(meta).as_secs() as i64;
                 // Half a year back the year says more than the hour
                 let format = if at > now - 15_778_476 && at <= now { "%b %e %R" } else { "%b %e  %Y" };
-                let _ = writeln!(stdout, "{kind}{} 1 chronolog chronolog {:>width$} {} {name}{mark}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0));
+                let _ = writeln!(stdout, "{kind}{} 1 chronolog chronolog {:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0));
             } else {
                 let _ = writeln!(stdout, "{name}{mark}");
             }
@@ -390,7 +401,9 @@ fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
     let several = names.len() > 1;
     for name in names {
         let path = resolve_path(cwd, &name);
-        match fs::metadata(&path) {
+        // With -l a link is shown, not what it leads to
+        let meta = if has('l') || has('d') { fs::symlink_metadata(&path) } else { fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) };
+        match meta {
             Ok(meta) if meta.is_dir() && !has('d') => dirs.push((name, path, meta)),
             Ok(meta) => files.push((name, path, meta)),
             Err(_) => {
@@ -427,7 +440,7 @@ fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
             if child.starts_with('.') && !has('a') && !has('A') { continue; }
             let at = format!("{}/{child}", path.trim_end_matches('/'));
             // A link that leads nowhere is still an entry
-            let Ok(meta) = fs::metadata(&at).or_else(|_| fs::symlink_metadata(&at)) else { continue };
+            let Ok(meta) = (if has('l') { fs::symlink_metadata(&at) } else { fs::metadata(&at).or_else(|_| fs::symlink_metadata(&at)) }) else { continue };
             items.push((child, at, meta));
         }
         sort(&mut items);
@@ -545,13 +558,15 @@ fn cmd_rm(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
 }
 
 fn cmd_rmdir(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("rmdir", args, "pv", "", stderr) else { return 1 };
+    let Some(given) = Given::read("rmdir", args, "pvI", "", stderr) else { return 1 };
     let mut rc = 0;
     for a in &given.names {
         let mut name = a.trim_end_matches('/');
         while !name.is_empty() {
             if given.has('v') { let _ = writeln!(stdout, "rmdir: removing directory, '{name}'"); }
-            if let Err(e) = fs::remove_dir(resolve_path(cwd, name)) {
+            let path = resolve_path(cwd, name);
+            if let Err(e) = fs::remove_dir(&path) {
+                if given.has('I') && fs::read_dir(&path).is_ok_and(|mut entries| entries.next().is_some()) { break; }
                 let _ = writeln!(stderr, "rmdir: failed to remove '{name}': {}", reason(&e));
                 rc = 1;
                 break;
@@ -562,50 +577,85 @@ fn cmd_rmdir(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<
     rc
 }
 
-/// WASI has no call here that sets a file's time, so one that exists stays as it is.
+/// `touch [-c] [-r file | -d time] file...`: a file has one time here, so -a and -m are the same.
 fn cmd_touch(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("touch", args, "cam", "", stderr) else { return 1 };
+    let Some(given) = Given::read("touch", args, "camh", "rd", stderr) else { return 1 };
+    let mut fail = |message: String| {
+        let _ = writeln!(stderr, "touch: {message}");
+        1
+    };
+    let time = if let Some(file) = given.value('r') {
+        match fs::metadata(resolve_path(cwd, file)).and_then(|m| m.modified()) {
+            Ok(time) => time,
+            Err(e) => return fail(format!("failed to get attributes of '{file}': {}", reason(&e))),
+        }
+    } else if let Some(text) = given.value('d') {
+        match crate::text::time_of(text) {
+            Some(time) => time,
+            None => return fail(unsupported(format!("invalid date format '{text}'"))),
+        }
+    } else {
+        std::time::SystemTime::now()
+    };
     let mut rc = 0;
     for a in &given.names {
         let abs = resolve_path(cwd, a);
-        if Path::new(&abs).exists() || given.has('c') { continue; }
-        if let Err(e) = fs::write(&abs, b"") {
-            let _ = writeln!(stderr, "touch: cannot touch '{a}': {}", reason(&e));
-            rc = 1;
-        }
+        let new = !Path::new(&abs).exists();
+        if new && given.has('c') { continue; }
+        let made = if new { fs::write(&abs, b"") } else { Ok(()) };
+        // A new file has the time it is made at
+        let set = |()| if new && given.value('r').or(given.value('d')).is_none() { Ok(()) } else { links::set_time(&abs, time) };
+        if let Err(e) = made.and_then(set) { rc = fail(format!("cannot touch '{a}': {}", reason(&e))); }
     }
     rc
 }
 
-/// With `keep`, what is there already stays as it is.
-fn copy_recursive(src: &str, dst: &str, keep: bool) -> std::io::Result<()> {
-    let md = fs::metadata(src)?;
+/// What `cp` does besides copying the bytes.
+#[derive(Clone, Copy, Default)]
+struct Copying {
+    /// What is there already stays as it is.
+    keep: bool,
+    /// A link is copied as one.
+    links: bool,
+    times: bool,
+    /// All of a file's mode, not only that it is executable.
+    modes: bool,
+}
+
+/// Copy `src` with all below it. Each file whose mode may matter is added to `done`.
+fn copy_recursive(src: &str, dst: &str, how: Copying, done: &mut Vec<(String, String)>) -> std::io::Result<()> {
+    let md = if how.links { fs::symlink_metadata(src)? } else { fs::metadata(src)? };
+    if md.is_symlink() {
+        return if how.keep && links::is_there(dst) { Ok(()) } else { links::copy_link(src, dst) };
+    }
     if md.is_dir() {
         fs::create_dir_all(dst)?;
         for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            copy_recursive(&format!("{src}/{name}"), &format!("{dst}/{name}"), keep)?;
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            copy_recursive(&format!("{src}/{name}"), &format!("{dst}/{name}"), how, done)?;
         }
-        Ok(())
-    } else if keep && Path::new(dst).exists() {
-        Ok(())
+    } else if how.keep && Path::new(dst).exists() {
+        return Ok(());
     } else {
-        copy_file(src, dst)
+        let data = fs::read(src)?;
+        fs::write(dst, &data)?;
+        if how.modes || access::looks_executable(&data) { done.push((src.into(), dst.into())); }
     }
+    if how.times { links::set_time(dst, md.modified()?)?; }
+    Ok(())
 }
 
-/// The copy of a program or script is executable when that is, where modes can be changed.
+/// A copy, which is executable when that is.
 fn copy_file(src: &str, dst: &str) -> std::io::Result<()> {
-    let data = fs::read(src)?;
-    fs::write(dst, &data)?;
-    let _ = access::copied(src, dst, &data);
+    let mut done = Vec::new();
+    copy_recursive(src, dst, Copying::default(), &mut done)?;
+    let _ = access::copied(&done, false);
     Ok(())
 }
 
 /// Where `cp`, `mv` and `ln` put each source, with the names they show: into the directory that
 /// `-t` or the last operand names, or at that operand.
-fn destinations(cmd: &str, given: &Given, cwd: &str, stderr: &mut Vec<u8>) -> Option<Vec<(String, String)>> {
+pub fn destinations(cmd: &str, given: &Given, cwd: &str, stderr: &mut Vec<u8>) -> Option<Vec<(String, String)>> {
     let mut names = given.names.clone();
     let mut fail = |message: String| {
         let _ = writeln!(stderr, "{cmd}: {message}");
@@ -630,8 +680,17 @@ fn destinations(cmd: &str, given: &Given, cwd: &str, stderr: &mut Vec<u8>) -> Op
 }
 
 fn cmd_cp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("cp", args, "rRafpnvT", "t", stderr) else { return 1 };
+    let Some(given) = Given::read("cp", args, "rRafpnvTdPLH", "tM", stderr) else { return 1 };
     let recursive = given.has('r') || given.has('R') || given.has('a');
+    // `--preserve=list`; the rest of what a list may name does not exist here
+    let kept = |what: &str| given.has('a') || given.has('p') || given.value('M').is_some_and(|list| list.split(',').any(|part| part == what || part == "all"));
+    let how = Copying {
+        keep: given.has('n'),
+        links: !given.has('L') && (recursive || given.has('d') || given.has('P')),
+        times: kept("timestamps"),
+        modes: kept("mode"),
+    };
+    let mut done = Vec::new();
     let Some(pairs) = destinations("cp", &given, cwd, stderr) else { return 1 };
     let mut rc = 0;
     for (from, to) in pairs {
@@ -640,7 +699,8 @@ fn cmd_cp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
             let _ = writeln!(stderr, "cp: {message}");
             rc = 1;
         };
-        let Ok(meta) = fs::metadata(&src) else {
+        let of_link = how.links && !given.has('H');
+        let Ok(meta) = (if of_link { fs::symlink_metadata(&src) } else { fs::metadata(&src) }) else {
             fail(format!("cannot stat '{from}': No such file or directory"));
             continue;
         };
@@ -657,18 +717,23 @@ fn cmd_cp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
             continue;
         }
         if given.has('n') && Path::new(&dst).exists() && !meta.is_dir() { continue; }
-        if let Err(e) = copy_recursive(&src, &dst, given.has('n')) {
+        // -H: what the command itself names is followed
+        let src = if of_link { src } else { links::resolved(&src).unwrap_or(src) };
+        if let Err(e) = copy_recursive(&src, &dst, how, &mut done) {
             fail(format!("cannot copy '{from}' to '{to}': {}", reason(&e)));
         } else if given.has('v') {
             let _ = writeln!(stdout, "'{from}' -> '{to}'");
         }
     }
+    // Where modes cannot be changed the files are still copied
+    let _ = access::copied(&done, how.modes);
     rc
 }
 
 fn cmd_mv(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("mv", args, "fnvT", "t", stderr) else { return 1 };
     let Some(pairs) = destinations("mv", &given, cwd, stderr) else { return 1 };
+    let mut copied = Vec::new();
     let mut rc = 0;
     for (from, to) in pairs {
         let (src, dst) = (resolve_path(cwd, &from), resolve_path(cwd, &to));
@@ -691,7 +756,8 @@ fn cmd_mv(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
         if given.has('n') && Path::new(&dst).exists() { continue; }
         if fs::rename(&src, &dst).is_ok() {
             access::moved(&src, &dst);
-        } else if let Err(e) = copy_recursive(&src, &dst, false).and_then(|()| remove_recursive(&src)) {
+        } else if let Err(e) = copy_recursive(&src, &dst, Copying { links: true, times: true, modes: true, keep: false }, &mut copied)
+            .and_then(|()| access::copied(&copied, true).map_err(std::io::Error::other)).and_then(|()| remove_recursive(&src)) {
             fail(format!("cannot move '{from}' to '{to}': {}", reason(&e)));
             continue;
         }
@@ -762,19 +828,21 @@ fn cmd_tee(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
     rc
 }
 
-/// `stat [-c format]`, with the format's `%n`, `%s`, `%a`, `%A`, `%F` and `%Y`.
+/// `stat [-L] [-c format | --printf format]`, with the format's `%n`, `%s`, `%a`, `%A`, `%F`, `%Y` and `%y`.
 fn cmd_stat(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("stat", args, "L", "c", stderr) else { return 1 };
-    let (format, files) = (given.value('c'), &given.names);
+    let Some(given) = Given::read("stat", args, "L", "cp", stderr) else { return 1 };
+    // `--printf` has escapes, and ends no line itself
+    let printed = given.value('p').map(|format| String::from_utf8_lossy(&escapes(format, Escapes::Quotes).0).into_owned());
+    let (format, files) = (printed.as_deref().or(given.value('c')), &given.names);
     let mut letters = format.unwrap_or_default().split('%').skip(1).map(|part| part.chars().next());
-    if let Some(Some(letter)) = letters.find(|c| c.is_some_and(|c| !"nsaAFY".contains(c))) {
+    if let Some(Some(letter)) = letters.find(|c| c.is_some_and(|c| !"nsaAFYy%".contains(c))) {
         let _ = writeln!(stderr, "stat: {}", unsupported(format!("unsupported format %{letter}")));
         return 1;
     }
     let mut rc = 0;
     for name in files {
         let path = resolve_path(cwd, name);
-        let meta = match fs::metadata(&path) {
+        let meta = match if given.has('L') { fs::metadata(&path) } else { fs::symlink_metadata(&path) } {
             Ok(meta) => meta,
             Err(_) => {
                 let _ = writeln!(stderr, "stat: cannot stat '{name}': No such file or directory");
@@ -782,12 +850,12 @@ fn cmd_stat(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u
                 continue;
             }
         };
-        let kind = if meta.is_dir() { "directory" } else if meta.len() == 0 { "regular empty file" } else { "regular file" };
+        let kind = if meta.is_symlink() { "symbolic link" } else if meta.is_dir() { "directory" } else if meta.len() == 0 { "regular empty file" } else { "regular file" };
         let Some(format) = format else {
             let _ = writeln!(stdout, "  File: {name}\n  Size: {}\tType: {kind}", meta.len());
             continue;
         };
-        let mode = if format.contains(['a', 'A']) {
+        let mode = if meta.is_symlink() { 0o777 } else if format.contains(['a', 'A']) {
             match access::modes(std::slice::from_ref(&path)) {
                 Ok(modes) => modes[0].unwrap_or(0),
                 Err(e) => {
@@ -806,14 +874,16 @@ fn cmd_stat(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u
                 Some('n') => write!(stdout, "{name}"),
                 Some('s') => write!(stdout, "{}", meta.len()),
                 Some('a') => write!(stdout, "{mode:o}"),
-                Some('A') => write!(stdout, "{}{}", if meta.is_dir() { 'd' } else { '-' }, mode_text(mode)),
+                Some('A') => write!(stdout, "{}{}", if meta.is_symlink() { 'l' } else if meta.is_dir() { 'd' } else { '-' }, mode_text(mode)),
                 Some('F') => write!(stdout, "{kind}"),
-                Some('Y') => write!(stdout, "{}", meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())),
+                Some('Y') => write!(stdout, "{}", seconds(&meta).as_secs()),
+                Some('y') => write!(stdout, "{}", crate::text::date_text("%F %T.%N %z", seconds(&meta).as_secs() as i64, seconds(&meta).subsec_nanos())),
+                Some('%') => write!(stdout, "%"),
                 Some(other) => write!(stdout, "%{other}"),
                 None => write!(stdout, "%"),
             };
         }
-        stdout.push(b'\n');
+        if printed.is_none() { stdout.push(b'\n'); }
     }
     rc
 }
@@ -868,7 +938,7 @@ pub fn test_binary(a: &str, op: &str, b: &str, cwd: &str) -> Result<bool, String
         // A file that is not there is older than any
         "-nt" => changed(a) > changed(b),
         "-ot" => changed(a) < changed(b),
-        "-ef" => resolve_path(cwd, a) == resolve_path(cwd, b),
+        "-ef" => links::resolved(&resolve_path(cwd, a)).is_some_and(|a| Path::new(&a).exists() && Some(a) == links::resolved(&resolve_path(cwd, b))),
         "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {
             let number = |s: &str| s.trim().parse::<i64>().map_err(|_| format!("{s}: integer expected"));
             compare(op, number(a)?, number(b)?)
@@ -987,9 +1057,19 @@ fn cmd_diff(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     1
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(mut given) = Given::read(cmd, args, "cbtqS", "", stderr) else { return 1 };
-    let hash = |data: &[u8]| if cmd == "sha256sum" { sdk::sha256_hex(data) } else { sdk::sha1_hex(data) };
+    let hash = |data: &[u8]| match cmd {
+        "sha256sum" => sdk::sha256_hex(data),
+        "sha1sum" => sdk::sha1_hex(data),
+        "sha224sum" => hex(&sha2::Sha224::digest(data)),
+        "sha384sum" => hex(&sha2::Sha384::digest(data)),
+        _ => hex(&sha2::Sha512::digest(data)),
+    };
     let read = |name: &str| if name == "-" { Ok(stdin.to_vec()) } else { fs::read(resolve_path(cwd, name)) };
     if given.names.is_empty() { given.names.push("-".into()); }
     let mut rc = 0;
@@ -1005,7 +1085,7 @@ fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mu
         }
         return rc;
     }
-    let digits = if cmd == "sha256sum" { 64 } else { 40 };
+    let digits = hash(b"").len();
     for list in &given.names {
         let text = match read(list) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -1199,28 +1279,29 @@ fn cmd_who(identity: &ProcessIdentity, stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
-fn cmd_mktemp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_mktemp(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let Some(given) = Given::read("mktemp", args, "dqut", "p", stderr) else { return 1 };
     let template = given.names.first().map_or("tmp.XXXXXXXXXX", String::as_str);
     let stem = template.trim_end_matches('X');
-    if template.len() - stem.len() < 3 {
+    let width = template.len() - stem.len();
+    if width < 3 {
         let _ = writeln!(stderr, "mktemp: {}", unsupported(format!("too few X's in template '{template}'")));
         return 1;
     }
     // A template is a path from here, but without one or with -p or -t it is a name in that directory
     let dir = match given.value('p') {
         Some(dir) => resolve_path(cwd, dir),
-        None if given.names.is_empty() || given.has('t') => "/tmp".into(),
+        None if given.names.is_empty() || given.has('t') => env.get("TMPDIR").filter(|dir| !dir.is_empty()).map_or("/tmp".into(), |dir| resolve_path(cwd, dir)),
         None => cwd.to_string(),
     };
     let relative = given.value('p').is_none() && !given.names.is_empty() && !given.has('t') && !stem.starts_with('/');
-    for n in 1..=9999u32 {
-        let path = resolve_path(&dir, &format!("{stem}{n:04}"));
+    for n in 1..=999u32 {
+        let path = resolve_path(&dir, &format!("{stem}{n:0width$}"));
         if Path::new(&path).exists() { continue; }
         let made = if given.has('u') { Ok(()) } else if given.has('d') { fs::create_dir(&path) } else { fs::write(&path, b"") };
         return match made {
             Ok(()) => {
-                let _ = if relative { writeln!(stdout, "{stem}{n:04}") } else { writeln!(stdout, "{path}") };
+                let _ = if relative { writeln!(stdout, "{stem}{n:0width$}") } else { writeln!(stdout, "{path}") };
                 0
             }
             Err(e) => {
@@ -1243,10 +1324,8 @@ fn cmd_readlink(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut V
     let end = if given.has('n') && given.names.len() == 1 { "" } else { "\n" };
     for t in &given.names {
         let abs = resolve_path(cwd, t);
-        let shown = if given.has('m') || (given.has('f') && above_exists(&abs)) || (given.has('e') && Path::new(&abs).exists()) {
-            Some(abs)
-        } else if given.has('f') || given.has('e') {
-            None
+        let shown = if given.has('m') || given.has('f') || given.has('e') {
+            links::resolved(&abs).filter(|path| given.has('m') || given.has('f') && above_exists(path) || Path::new(path).exists())
         } else {
             fs::read_link(&abs).ok().map(|to| to.display().to_string())
         };
@@ -1272,6 +1351,7 @@ fn cmd_realpath(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut V
     let mut rc = 0;
     for name in &given.names {
         let path = resolve_path(cwd, name);
+        let path = if given.has('s') { path } else { links::resolved(&path).unwrap_or(path) };
         if given.has('m') || Path::new(&path).exists() || (!given.has('e') && above_exists(&path)) {
             let _ = writeln!(stdout, "{path}");
         } else {
@@ -1283,7 +1363,7 @@ fn cmd_realpath(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut V
 }
 
 /// `chmod`'s new mode for a file that has `old`; None when `spec` is no mode.
-fn new_mode(spec: &str, old: u32, is_dir: bool) -> Option<u32> {
+pub fn new_mode(spec: &str, old: u32, is_dir: bool) -> Option<u32> {
     if spec.starts_with(|c: char| c.is_ascii_digit()) {
         return u32::from_str_radix(spec, 8).ok().filter(|mode| *mode <= 0o7777);
     }
@@ -1414,46 +1494,67 @@ fn below(name: &str, path: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
-/// A link becomes a copy: the runtime keeps no links that a program makes.
+/// `ln [-sfnrvT]`. Without -s it would be a second name of one file, which the file system does not
+/// have: that becomes a copy, and is said.
 fn cmd_ln(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("ln", args, "sfnvT", "t", stderr) else { return 1 };
-    let Some(pairs) = destinations("ln", &given, cwd, stderr) else { return 1 };
+    let Some(given) = Given::read("ln", args, "sfnvTr", "t", stderr) else { return 1 };
+    // -n: a link to a directory is what to replace, not where to put the new one
+    let last = given.names.last().map(|to| resolve_path(cwd, to)).unwrap_or_default();
+    let replaces = given.has('n') && given.names.len() == 2 && fs::symlink_metadata(&last).is_ok_and(|m| m.is_symlink());
+    let pairs = if replaces { Some(vec![(given.names[0].clone(), given.names[1].clone())]) } else { destinations("ln", &given, cwd, stderr) };
+    let Some(pairs) = pairs else { return 1 };
     let mut rc = 0;
     for (from, to) in pairs {
-        let dst = resolve_path(cwd, &to);
-        // What a symbolic link names is found from where the link is
-        let src = if given.has('s') { resolve_path(dst.rsplit_once('/').map_or("/", |(dir, _)| if dir.is_empty() { "/" } else { dir }), &from) } else { resolve_path(cwd, &from) };
+        let (src, dst) = (resolve_path(cwd, &from), resolve_path(cwd, &to));
         let mut fail = |message: String| {
             let _ = writeln!(stderr, "ln: {message}");
             rc = 1;
         };
-        match fs::metadata(&src) {
-            Err(_) => {
-                fail(if given.has('s') { format!("target '{from}' does not exist, and links to nothing cannot be made here") } else { format!("failed to access '{from}': No such file or directory") });
-                continue;
+        if !given.has('s') {
+            match fs::metadata(&src) {
+                Err(_) => {
+                    fail(format!("failed to access '{from}': No such file or directory"));
+                    continue;
+                }
+                Ok(meta) if meta.is_dir() => {
+                    fail(format!("{from}: hard link not allowed for directory"));
+                    continue;
+                }
+                Ok(_) => {}
             }
-            Ok(meta) if meta.is_dir() => {
-                fail(if given.has('s') { format!("'{from}' is a directory, and links to directories cannot be made here") } else { format!("{from}: hard link not allowed for directory") });
-                continue;
-            }
-            Ok(_) => {}
         }
-        if src != dst && Path::new(&dst).exists() {
+        let kind = if given.has('s') { "symbolic link" } else { "hard link" };
+        if links::is_there(&dst) {
             if !given.has('f') {
-                fail(format!("failed to create {} '{to}': File exists", if given.has('s') { "symbolic link" } else { "hard link" }));
+                fail(format!("failed to create {kind} '{to}': File exists"));
                 continue;
             }
-            let _ = fs::remove_file(&dst);
+            if src == dst {
+                fail(format!("'{from}' and '{to}' are the same file"));
+                continue;
+            }
+            if let Err(e) = fs::remove_file(&dst) {
+                fail(format!("cannot remove '{to}': {}", reason(&e)));
+                continue;
+            }
+            access::forget(&dst);
         }
-        if let Err(e) = copy_file(&src, &dst) {
-            fail(format!("failed to create '{to}': {}", reason(&e)));
+        let says = if given.has('r') {
+            let real = |path: &str| links::resolved(path).unwrap_or_else(|| path.to_string());
+            links::relative(&real(links::directory(&dst)), &real(&src))
+        } else {
+            from.clone()
+        };
+        let made = if given.has('s') { links::symlink(&says, &dst) } else { copy_file(&src, &dst) };
+        if let Err(e) = made {
+            fail(format!("failed to create {kind} '{to}': {}", reason(&e)));
         } else {
             // Who asked for a second name of one file is told that there are two files now
             if !given.has('s') {
                 let _ = writeln!(stderr, "ln: warning: the file system has no hard links, so '{to}' is a copy of '{from}'");
             }
             if given.has('v') {
-                let _ = writeln!(stdout, "'{to}' {} '{from}'", if given.has('s') { "->" } else { "=>" });
+                let _ = writeln!(stdout, "'{to}' {} '{says}'", if given.has('s') { "->" } else { "=>" });
             }
         }
     }
@@ -1676,7 +1777,8 @@ pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
         patch sha256sum sha1sum base64 sleep basename dirname seq rev sed jq date tar gzip gunzip zcat zstd unzstd zstdcat \
         which chronolog pkg sudo git chmod ln file dd timeout sh bash dash ash cd export unset set exit eval return local source . \
         shift read trap kill : break continue getopts command type let wait mapfile readarray shopt exec umask hash readonly \
-        declare typeset alias unalias pushd popd dirs jobs";
+        declare typeset alias unalias pushd popd dirs jobs install unlink truncate expand fold nproc sync arch \
+        egrep fgrep sha224sum sha384sum sha512sum";
     let packages: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())

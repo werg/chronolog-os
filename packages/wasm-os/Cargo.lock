@@ -180,10 +180,12 @@ dependencies = [
  "chronolog-proc-sdk",
  "diffy",
  "flate2",
+ "libc",
  "regex",
  "ruzstd",
  "serde",
  "serde_json",
+ "sha2",
  "tar",
  "wat",
 ]

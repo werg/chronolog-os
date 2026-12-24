@@ -702,3 +702,308 @@ fn printf_q_quotes_as_bash_does_and_pipestatus_has_each_status() {
     );
     assert_eq!(run("false | true; echo ${PIPESTATUS[@]}; true | false | true; echo ${#PIPESTATUS[@]} ${PIPESTATUS[1]}; false; echo $PIPESTATUS ${PIPESTATUS[5]-none}", "", 0), "1 0\n3 1\n1 none\n");
 }
+// What nixpkgs' setup.sh, its builder and its hooks ask of bash. What is expected is what bash 5.3
+// and GNU's tools print; `@` stands for a directory of the test's own.
+
+fn as_bash(name: &str, cases: &[(&str, i32, &str)]) {
+    for (at, (script, status, expected)) in cases.iter().enumerate() {
+        let dir = std::env::temp_dir().join(format!("chronolog-bash-{name}-{at}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = std::fs::canonicalize(&dir).unwrap().display().to_string();
+        let env = [("PATH", "/bin:/usr/bin"), ("LANG", "C.UTF-8")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let mut sh = Shell::new("/".into(), env, vec![]);
+        let (mut out, mut err) = (vec![], vec![]);
+        let code = sh.run_script(&script.replace("@/", &format!("{path}/")).replace("cd @;", &format!("cd {path};")), b"", &mut out, &mut err);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let out = String::from_utf8_lossy(&out).replace(&path, "@");
+        assert_eq!((code, out.as_str()), (*status, *expected), "{script}: {}", String::from_utf8_lossy(&err));
+    }
+}
+
+/// `shopt -s inherit_errexit`
+#[test]
+fn a_substitution_keeps_errexit_only_with_inherit_errexit() {
+    as_bash("a_substitution_keeps_errexit_only_with_inherit_errexit", &[
+        (r#"set -e; x=$(false; echo on); echo "got $x""#, 0, "got on\n"),
+        (r#"shopt -s inherit_errexit; set -e; x=$(false; echo on) || echo "failed [$x]"; x=$(false; echo on); echo never"#, 1, ""),
+        (r#"shopt -s inherit_errexit; x=$(false; echo on); echo "without -e $x""#, 0, "without -e on\n"),
+    ]);
+}
+
+/// An unknown option is refused, and those beside it still count.
+#[test]
+fn shopt_lists_sets_and_refuses_what_it_does_not_have() {
+    as_bash("shopt_lists_sets_and_refuses_what_it_does_not_have", &[
+        ("shopt nullglob dotglob; echo $?; shopt -s nullglob; shopt -p nullglob dotglob; echo $?; shopt -q nullglob; echo $?; shopt -q nullglob dotglob; echo $?", 0, "nullglob            \toff\ndotglob             \toff\n1\nshopt -s nullglob\nshopt -u dotglob\n1\n0\n1\n"),
+        (r#"shopt -s nosuchoption nullglob 2>&1 | sed "s/.*shopt/shopt/"; shopt -s nosuchoption nullglob 2> /dev/null; echo $?; shopt nullglob"#, 0, "shopt: nosuchoption: invalid shell option name\n1\nnullglob            \ton\n"),
+        ("set -u; shopt -qo nounset; echo $?; shopt -o errexit; shopt -po nounset; shopt -so nosuch 2> /dev/null; shopt -su nullglob 2> /dev/null; echo $?; shopt -x 2> /dev/null; echo $?", 0, "0\nerrexit             \toff\nset -o nounset\n1\n2\n"),
+    ]);
+}
+
+/// Not for `test`, `${x#pattern}` or pathnames.
+#[test]
+fn nocasematch_is_for_case_conditions_and_replacements() {
+    as_bash("nocasematch_is_for_case_conditions_and_replacements", &[
+        (r#"shopt -s nocasematch; case ABC in a[b]c) echo case;; esac; [[ ABC == a*C ]] && echo pattern; [[ ABC != abc ]] || echo unequal; [[ ABC =~ ^a(b)c$ ]] && echo "${BASH_REMATCH[1]}"; x=ABab; echo "${x//b/-}"; case B in [^b]) echo no;; *) echo set;; esac"#, 0, "case\npattern\nunequal\nB\nA-a-\nset\n"),
+        (r#"shopt -s nocasematch; [ ABC = abc ] || echo test; x=ABab; echo "${x#a}"; shopt -u nocasematch; case ABC in abc) echo no;; *) echo off;; esac; [[ ABC == abc ]] || echo off"#, 0, "test\nABab\noff\noff\n"),
+    ]);
+}
+
+#[test]
+fn dotglob_takes_names_that_begin_with_a_dot() {
+    as_bash("dotglob_takes_names_that_begin_with_a_dot", &[
+        ("cd @; mkdir a; touch a/.hidden a/shown; echo a/*; shopt -s dotglob; echo a/*; shopt -u dotglob; echo a/*", 0, "a/shown\na/.hidden a/shown\na/shown\n"),
+    ]);
+}
+
+/// `-p` is silent of what is no file, and `-P` looks past it.
+#[test]
+fn type_finds_files_functions_and_builtins() {
+    as_bash("type_finds_files_functions_and_builtins", &[
+        (r##"cd @; mkdir b; printf "#!/bin/sh\n" > b/tool; chmod +x b/tool; PATH=@/b:/bin; type -p tool; type -P tool; type tool"##, 0, "@/b/tool\n@/b/tool\ntool is @/b/tool\n"),
+        ("f() { :; }; type -p f; echo $?; type -P f; echo $?; type -p cd; echo $?; type -t f cd if nosuch; echo $?; cd() { :; }; type -ft cd; type cd | head -n 1; type -x cd 2> /dev/null; echo $?", 0, "0\n1\n0\nfunction\nbuiltin\nkeyword\n1\nbuiltin\ncd is a function\n2\n"),
+        (r##"cd @; mkdir b; printf "#!/bin/sh\n" > b/tool; chmod +x b/tool; f=$(PATH=@/b type -P tool); echo "$f"; f=$(PATH=@/b type -P cat || true); echo "[$f]""##, 0, "@/b/tool\n[]\n"),
+        ("f() { echo hi; }; type f; declare -f f; declare -F f; declare -F nosuch; echo $?; declare -F", 0, "f is a function\nf () \n{ \n    echo hi\n}\nf () \n{ \n    echo hi\n}\nf\n1\ndeclare -f f\n"),
+    ]);
+}
+
+#[test]
+fn a_function_is_told_as_commands_that_define_it_again() {
+    as_bash("a_function_is_told_as_commands_that_define_it_again", &[
+        (r#"f() {
+  local x="$1"  # said
+  case $x in a|b) cat <<END; echo "$((x ? 1 : 2))" ;; *) for i in 1 2; do [[ $i == 1 ]] || echo "$i" >&2; done 2>&1 ;; esac
+$x and
+END
+}
+text=$(declare -f f); unset -f f; eval "$text"; f a; f c"#, 0, "a and\n2\n2\n"),
+    ]);
+}
+
+/// With `nullglob` a pattern that matches nothing goes, and `[` is a command.
+#[test]
+fn a_lone_bracket_is_no_pattern() {
+    as_bash("a_lone_bracket_is_no_pattern", &[
+        (r#"shopt -s nullglob; [ -z "" ] && echo z; echo [ [a [b] a] x* "[b]" \[b]; shopt -u nullglob; echo [b] x*"#, 0, "z\n[ [a a] [b] [b]\n[b] x*\n"),
+    ]);
+}
+
+#[test]
+fn a_condition_goes_over_several_lines() {
+    as_bash("a_condition_goes_over_several_lines", &[
+        (r#"a=1; b=
+[[ $a == 1 \
+  && -z "$b" ]] && echo one
+[[ "$a" \
+  != x ]] 2> /dev/null || echo two"#, 0, "one\n"),
+        ("[[ ! -o noglob ]] && echo off; set -f; [[ -o noglob && ! -o nosuch ]] && echo on", 0, "off\non\n"),
+        (r"[[
+ 1 == 1 &&
+ 2 == 2
+]] && echo lines", 0, "lines\n"),
+    ]);
+}
+
+/// `;&` runs the next arm, `;;&` tests the next ones.
+#[test]
+fn case_runs_on_after_its_arm() {
+    as_bash("case_runs_on_after_its_arm", &[
+        ("for x in a b c; do case $x in a) echo 1;& b) echo 2;; [ac]) echo 3;;& c) echo 4;; *) echo 5;; esac; done", 0, "1\n2\n2\n3\n4\n"),
+    ]);
+}
+
+#[test]
+fn a_function_defined_in_another() {
+    as_bash("a_function_defined_in_another", &[
+        (r#"f() { local -r h=$1; function g() { if (( $1 <= 0 )); then echo $(($1 + h)); else echo "$1"; fi; }; g -1; }; f 3; g 7"#, 0, "2\n7\n"),
+    ]);
+}
+
+/// `unset -n` takes the reference alone, and one to itself is refused.
+#[test]
+fn a_reference_is_the_variable_it_names() {
+    as_bash("a_reference_is_the_variable_it_names", &[
+        (r#"f() { local -n r=$1; r=5; r+=6; echo "${#r} ${!r}"; }; f x; echo $x"#, 0, "2 x\n56\n"),
+        (r#"f() { local -n r=$1; r+=(c "d e"); r[0]=z; echo "${#r[@]} ${!r[@]} ${r[*]}"; unset "r[1]"; }; a=(a b); f a; declare -p a"#, 0, "4 0 1 2 3 z b c d e\ndeclare -a a=([0]=\"z\" [2]=\"c\" [3]=\"d e\")\n"),
+        (r#"f() { local -n r=$1; r[k]=v; for k in "${!r[@]}"; do echo "$k ${r[$k]}"; done; }; declare -A m; f m; echo "${m[k]}""#, 0, "k v\nv\n"),
+        (r#"declare -n r=x; x=1; (( r += 2 )); echo $x; unset -n r; echo "$x ${r-none}"; declare -n r=x; unset r; echo "${x-gone}""#, 0, "3\n3 none\ngone\n"),
+        ("for n in a b; do declare -n r=$n; r=of-$n; done; echo $a $b; declare -n s=s 2> /dev/null; echo $?; declare -n t=2x 2> /dev/null; echo $?", 0, "of-a of-b\n1\n1\n"),
+        (r#"out() { local -n o=$2; o=$(($1 * 2)); }; mid() { local o2; out 4 o2; echo $o2; }; mid; echo "${o2-local}""#, 0, "8\nlocal\n"),
+    ]);
+}
+
+#[test]
+fn an_integer_variable_is_calculated() {
+    as_bash("an_integer_variable_is_calculated", &[
+        (r#"declare -i n=0; n+=1; n+=1; echo $n; n=3*4; echo $n; f() { local -i k; k=n+1; echo $k; }; f; k=n+1; echo "$k""#, 0, "2\n12\n13\nn+1\n"),
+        (r#"declare -ia a=(1+1 2); a[1]+=5; echo "${a[*]}"; declare -i n; n=5+ 2> /dev/null; echo "never""#, 1, "2 7\n"),
+    ]);
+}
+
+#[test]
+fn declare_p_says_how_a_variable_is_declared() {
+    as_bash("declare_p_says_how_a_variable_is_declared", &[
+        (r#"a="x \$y\"z"; b=(1 "2 3"); declare -A c=([k]=v); declare -ir d=4; export e=5; f() { local g=6 h; declare -p g h; }; declare -p a b c d e; f; declare -n i=a; declare -p i"#, 0, "declare -- a=\"x \\$y\\\"z\"\ndeclare -a b=([0]=\"1\" [1]=\"2 3\")\ndeclare -A c=([k]=\"v\" )\ndeclare -ir d=\"4\"\ndeclare -x e=\"5\"\ndeclare -- g=\"6\"\ndeclare -- h\ndeclare -n i=\"a\"\n"),
+        (r#"t=$(declare -p nosuch 2> /dev/null); echo "$? [$t]"; x=$'a\nb'; declare -p x; declare -a none; declare -p none | cut -c1-15; [[ -v none ]] || echo unset"#, 0, "1 []\ndeclare -- x=$'a\\nb'\ndeclare -a none\nunset\n"),
+    ]);
+}
+
+#[test]
+fn local_dash_brings_the_options_back() {
+    as_bash("local_dash_brings_the_options_back", &[
+        ("cd @; touch q; f() { local -; set -f; set +e; echo *; }; set -e; f; echo *; case $- in *e*) echo again;; esac", 0, "*\nq\nagain\n"),
+    ]);
+}
+
+/// One of the script itself stays.
+#[test]
+fn a_local_may_hide_a_read_only_one_of_its_caller() {
+    as_bash("a_local_may_hide_a_read_only_one_of_its_caller", &[
+        (r#"r() { local -r x=$1; [ "$x" = 0 ] || r $((x - 1)); echo $x; }; r 2; x=free; echo $x"#, 0, "0\n1\n2\nfree\n"),
+        (r#"readonly x=1; f() { local x=2; echo "$? $x"; }; f 2> /dev/null; echo "${x}""#, 0, "1 1\n1\n"),
+    ]);
+}
+
+#[test]
+fn indirect_expansion_reaches_arrays() {
+    as_bash("indirect_expansion_reaches_arrays", &[
+        (r#"a=(x "y z"); s="a[@]"; for i in "${!s}"; do echo "<$i>"; done; s="a[1]"; echo "${!s}"; s="a[2 - 1]"; echo "${!s}"; s="no[@]"; for i in one ${!s+"${!s}"}; do echo "$i"; done; s="no[*]"; echo "[${!s-}]""#, 0, "<x>\n<y z>\ny z\ny z\none\n[]\n"),
+    ]);
+}
+
+#[test]
+fn funcname_and_bash_source_say_where_a_command_is() {
+    as_bash("funcname_and_bash_source_say_where_a_command_is", &[
+        (r#"cd @; echo "g() { echo \"\${FUNCNAME[*]} \${BASH_SOURCE[0]##*/}\"; }; echo \"\${BASH_SOURCE##*/}\"" > lib.sh; . ./lib.sh; f() { g; }; f; echo "[${FUNCNAME[0]-none}]"; [[ ${BASH_VERSINFO[0]} -ge 5 && -n $BASH_VERSION ]] && echo bash"#, 0, "lib.sh\ng f lib.sh\n[none]\nbash\n"),
+    ]);
+}
+
+/// A name without a slash is looked for on PATH.
+#[test]
+fn return_ends_only_the_file_that_is_sourced() {
+    as_bash("return_ends_only_the_file_that_is_sourced", &[
+        (r#"cd @; mkdir p; printf "echo in \$1\nreturn 3\necho never\n" > p/lib; PATH=@/p:$PATH; f() { source lib a; echo "then $?"; }; f; . lib b; echo "after $?"; . ./nosuch 2> /dev/null; echo $?"#, 0, "in a\nthen 3\nin b\nafter 3\n1\n"),
+    ]);
+}
+
+/// A number that is not open is an error.
+#[test]
+fn exec_opens_a_file_at_a_free_descriptor() {
+    as_bash("exec_opens_a_file_at_a_free_descriptor", &[
+        (r#"cd @; printf "ab\ncd\n" > in; exec {fd}< in; read -r -n 1 -u "$fd" x; read -r -u $fd y; echo "$x $y $((fd >= 10))"; read -r z <&"$fd"; echo $z; exec {fd}<&-; read -r -u "$fd" x 2> /dev/null; echo $?"#, 0, "a b 1\ncd\n1\n"),
+        (r#"cd @; exec {log}> out; echo one >&"$log"; { echo two; echo three; } >&"$log"; exec {log}>&-; cat out; echo four >&"$log"; echo $?; n=2; echo err >&"$n""#, 0, "one\ntwo\nthree\n1\n"),
+    ]);
+}
+
+#[test]
+fn read_takes_so_many_characters() {
+    as_bash("read_takes_so_many_characters", &[
+        (r#"cd @; printf '\177ELF\2\1' > e; LANG=C read -r -n 4 m < e; echo $?; [ "$m" = $'\177ELF' ] && echo elf; read -n 5 x <<< abc; echo "$? $x"; read -n 2 x <<< abc; echo "$? $x"; read -n no x 2> /dev/null <<< a; echo $?"#, 0, "0\nelf\n0 abc\n0 ab\n1\n"),
+    ]);
+}
+
+#[test]
+fn mapfile_reads_up_to_a_delimiter() {
+    as_bash("mapfile_reads_up_to_a_delimiter", &[
+        (r#"mapfile -d '' -t m < <(printf 'a b\0c\0'); echo "${#m[@]} ${m[1]}"; readarray -td: n <<< 'x:y'; echo "${n[1]}"; mapfile -q x 2> /dev/null; echo $?"#, 0, "2 c\ny\n\n2\n"),
+    ]);
+}
+
+#[test]
+fn quoting_and_anchors_in_expansions() {
+    as_bash("quoting_and_anchors_in_expansions", &[
+        (r#"x="it's"; echo "${x@Q}"; y=(a 'b c'); echo "${y[@]@Q}"; z=$'a\tb'; echo "${z@Q}"; echo "[${none@Q}]"; echo "${y[@]/#/-}" "${y[@]/%/.}""#, 0, "'it'\\''s'\n'a' 'b c'\n$'a\\tb'\n[]\n-a -b c a. b c.\n"),
+    ]);
+}
+
+#[test]
+fn times_and_builtin() {
+    as_bash("times_and_builtin", &[
+        (r#"times | sed "s/[0-9]/N/g" | wc -l; echo() { printf "own\n"; }; echo x; builtin echo x; builtin nosuch 2> /dev/null; printf "%s\n" $?"#, 0, "2\nown\nx\n1\n"),
+    ]);
+}
+
+/// No command gets it.
+#[test]
+fn ifs_is_set_and_can_be_put_back() {
+    as_bash("ifs_is_set_and_can_be_put_back", &[
+        ("old=$IFS; IFS=:; x=a:b; echo $x; IFS=$old; for i in $(echo c d); do echo $i; done; env | grep -c ^IFS; export IFS; env | grep -c ^IFS", 0, "a b\nc\nd\n0\n1\n"),
+    ]);
+}
+
+#[test]
+fn cd_goes_back() {
+    as_bash("cd_goes_back", &[
+        (r#"cd @; mkdir a; cd -- a; echo "${PWD##*/}"; cd -; cd - > /dev/null; echo "${PWD##*/}"; cd ./nosuch 2> /dev/null; echo "$? ${PWD##*/}""#, 0, "a\n@\na\n1 a\n"),
+    ]);
+}
+
+#[test]
+fn files_keep_the_times_they_are_given() {
+    as_bash("files_keep_the_times_they_are_given", &[
+        (r#"cd @; touch -d @1000 a; touch -r a b; cp -p a c; mkdir d; cp -r --preserve=timestamps --reflink=auto -- a d; cp a e; stat -c %Y a b c d/a; [ e -nt a ] && echo new; touch a; [ a -nt b ] && echo touched; touch -d "2001-02-03 04:05:06.5 +0100" a; stat -c %Y a; TZ=UTC stat --printf "%y|\n" a; touch -d nonsense a 2> /dev/null; echo $?; stat -c %Y a; touch -c no; ls no 2> /dev/null; echo $?"#, 0, "1000\n1000\n1000\n1000\nnew\ntouched\n981169506\n2001-02-03 03:05:06.500000000 +0000|\n1\n981169506\n2\n"),
+    ]);
+}
+
+/// A link may lead nowhere; one that is there is replaced only with -f.
+#[test]
+fn links_are_links() {
+    as_bash("links_are_links", &[
+        (r#"cd @; mkdir -p o/lib o/bin; echo x > o/lib/f; ln -s lib o/lib64; ls o/lib64; readlink o/lib64; ln -s "$PWD/o/lib/f" o/bin/f; ln -snrf "$PWD/o/lib/f" o/bin/f; readlink o/bin/f; cat o/bin/f; ln -s nowhere o/none; [ -L o/none ] && [ ! -e o/none ] && echo dangling; ln -s x o/none 2> /dev/null; echo $?; ln -sfn bin o/lib64; readlink o/lib64; ls -l o/lib64 | sed "s/.* o/o/""#, 0, "f\nlib\n../lib/f\nx\ndangling\n1\nbin\no/lib64 -> bin\n"),
+        (r#"cd @; echo x > f; ln -s f l; cp l c; cp -d l d; [ -L c ] || echo file; readlink d; mkdir s; ln -s ../f s/l; cp -r s t; readlink t/l; cp -rL s u; [ -L u/l ] || echo followed; rm l; cat f; mv d m; readlink m; [ "$(readlink -f t/l)" = "$(realpath f)" ] && echo same; readlink f; echo $?; stat -c %F m f"#, 0, "file\nf\n../f\nfollowed\nx\nf\nsame\n1\nsymbolic link\nregular file\n"),
+    ]);
+}
+
+/// A letter `-printf` does not have is refused before anything runs.
+#[test]
+fn find_prints_and_tests_as_asked() {
+    as_bash("find_prints_and_tests_as_asked", &[
+        (r#"cd @; mkdir -p t/s; printf abc > t/s/a.gz; touch t/b.1 t/c.1.gz; touch -d @5 t/b.1; chmod 755 t/b.1; ln -s b.1 t/l; find t -type f -printf '%f %h %P %s %d\n' | sort; find t -name b.1 -printf '%T@ %y %m %%\0' | tr '\0' '\n'; find t -type l -printf '%p -> %l\n'"#, 0, "a.gz t/s s/a.gz 3 2\nb.1 t b.1 0 1\nc.1.gz t c.1.gz 0 1\n5.0000000000 f 755 %\nt/l -> b.1\n"),
+        (r#"cd @; mkdir t; touch t/a.1 t/b.1.gz t/c.xz; find t -type f ! -regex '.*\.\(gz\|xz\)$'; find t -regextype posix-extended -regex '.*(gz|xz)' | sort; find t -regex 'a.1'; chmod 640 t/a.1; chmod 700 t/c.xz; find t -type f -perm 640; find t -type f -perm -0100; find t -type f -perm /040 | sort | head -n 1; [ "$(find t -type f -printf '%D-%i\n' | sort -u | wc -l)" = 3 ] && echo apart; find t -printf '%Z' > /dev/null 2>&1 || true; find t -perm nonsense 2> /dev/null; echo $?"#, 0, "t/a.1\nt/b.1.gz\nt/c.xz\nt/a.1\nt/c.xz\nt/a.1\napart\n1\n"),
+    ]);
+}
+
+#[test]
+fn tools_that_end_lines_with_nothing() {
+    as_bash("tools_that_end_lines_with_nothing", &[
+        (r#"printf '3,a b\0001,c\0002,d,e\0' | sort -t, -k1,1 -z | cut -d, -f2- -z | tr '\0' '\n'; printf 'a\0b\0c' | tail -n1 --zero-terminated; echo; printf 'a\0b\0c' | head -z -n 2 | tr '\0' '\n'; printf abc | head -c -1; echo"#, 0, "c\nd,e\na b\nc\na\nb\nab\n"),
+    ]);
+}
+
+#[test]
+fn rmdir_and_mktemp_as_the_hooks_call_them() {
+    as_bash("rmdir_and_mktemp_as_the_hooks_call_them", &[
+        (r#"cd @; mkdir -p a/b/c d; touch a/f d/f; rmdir -p --ignore-fail-on-non-empty a/b/c; echo "$? $(ls a)"; rmdir d 2> /dev/null; echo $?; rmdir --ignore-fail-on-non-empty nosuch 2> /dev/null; echo $?; export TMPDIR=@/d; f=$(mktemp -t x.XXXXXXXX); f=${f#@/d/}; echo ${#f}; f=$(mktemp --tmpdir=@/a y.XXXXXX); f=${f#@/a/}; echo ${#f}; mktemp x.XX 2> /dev/null; echo $?"#, 0, "0 f\n1\n1\n10\n8\n1\n"),
+    ]);
+}
+
+/// What is no file is refused, and a link at the place is replaced.
+#[test]
+fn install_copies_with_a_mode() {
+    as_bash("install_copies_with_a_mode", &[
+        ("cd @; echo a > a; echo b > b; chmod 600 a; install -Dm644 a x/y/c; install a b x; install -d -m 700 d/e; install -D -t n/m a; install -m u=rw,go=r -v b x/z; stat -c '%a %n' x/y/c x/a x/b d/e n/m/a x/z; ln -s ../a x/l; install b x/l; cat a x/l; [ -L x/l ] || echo file; install d x 2> /dev/null; echo $?; install a nosuch/b 2> /dev/null; echo $?; install -m 9 a c 2> /dev/null; echo $?; install a b nosuch 2> /dev/null; echo $?; install a a 2> /dev/null; echo $?", 0, "'b' -> 'x/z'\n644 x/y/c\n755 x/a\n755 x/b\n700 d/e\n755 n/m/a\n644 x/z\na\nb\nfile\n1\n1\n1\n1\n1\n"),
+        ("cd @; echo a > a; touch -d @1000 a; install -p a b; install a c; stat -c %Y b; [ c -nt b ] && echo now; touch -d @5 c; install -C a c; stat -c %Y c; install -Z a d 2> /dev/null || true; install -c a e/ 2> /dev/null; echo $?", 0, "1000\nnow\n5\n1\n"),
+    ]);
+}
+
+#[test]
+fn small_commands_that_builds_call() {
+    as_bash("small_commands_that_builds_call", &[
+        ("cd @; ln -s f l; echo abc > f; unlink l; ls; unlink nosuch 2> /dev/null; echo $?; unlink f f 2> /dev/null; echo $?; truncate -s 2 f; cat f; echo; truncate -s +3 f; wc -c < f; truncate -s 1K g; truncate -r g f; wc -c < f; truncate -c -s 1 no; ls; truncate -s x f 2> /dev/null; echo $?; truncate f 2> /dev/null; echo $?", 0, "f\n1\n1\nab\n5\n1024\nf\ng\n1\n1\n"),
+        (r#"printf 'a\tb\n\tc\td\n' | expand; printf 'a\tb\n\tc\td\n' | expand -t 4 | expand -i; printf 'one two three\nfour\n' | fold -w 6; printf 'one two three\nfour' | fold -s -w 8; echo; echo x | fold -w 0 2> /dev/null; echo $?; echo 'a+b' | egrep 'a\+b|c'; echo 'a.b' | fgrep -c .b; for h in 224 384 512; do printf abc | sha${h}sum; done; echo x | sha512sum | cut -c1-9; sync; echo $?"#, 0, "a       b\n        c       d\na   b\n    c   d\none tw\no thre\ne\nfour\none two \nthree\nfour\n1\na+b\n1\n23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7  -\ncb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7  -\nddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f  -\n45843648e\n0\n"),
+    ]);
+}
+
+#[test]
+fn patch_names_the_files_it_changes() {
+    as_bash("patch_names_the_files_it_changes", &[
+        (r#"cd @; printf 'one\ntwo\n' > f; printf -- '--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n one\n-two\n+zwei\n' > p; patch -p1 --dry-run < p; cat f; patch -p1 < p; cat f; patch -p1 -R -i p"#, 0, "checking file f\none\ntwo\npatching file f\none\nzwei\npatching file f\n"),
+    ]);
+}
+
+#[test]
+fn tar_gives_files_their_times() {
+    as_bash("tar_gives_files_their_times", &[
+        ("cd @; mkdir t; touch -d @1000 t/f; printf 'x' > new; tar cf a.tar t; rm -r t; tar xf - --mode=+w --warning=no-timestamp < a.tar; ls t; tar xf a.tar --nonsense 2> /dev/null; [ $? != 0 ] && echo refused", 0, "f\nrefused\n"),
+    ]);
+}

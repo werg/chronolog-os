@@ -150,9 +150,9 @@ export const putShellPackage = async (cas, wasmRef) => (await putWasiToolPackage
  * shell's package once more, which runs the command it is started as. So `subprocess.run(['ls'])`,
  * `make` and `find -exec rm` find them. A package with a program of the name comes before it.
  */
-export const SHELL_COMMANDS = Object.freeze(('awk base64 basename bash cat chmod cmp comm cp cut date dd diff dirname echo env expr false file find git ' +
-  'grep groups gunzip gzip head id jq ln ls mkdir mktemp mv nl paste patch printf pwd readlink realpath rev rg rm rmdir sed seq sha1sum sha256sum ' +
-  'sleep sort stat tac tail tar tee test timeout touch tr true uname uniq unzstd wc which whoami xargs zcat zstd zstdcat').split(' '))
+export const SHELL_COMMANDS = Object.freeze(('arch awk base64 basename bash cat chmod cmp comm cp cut date dd diff dirname echo egrep env expand expr false fgrep file find fold git ' +
+  'grep groups gunzip gzip head id install jq ln ls mkdir mktemp mv nl nproc paste patch printf pwd readlink realpath rev rg rm rmdir sed seq sha1sum sha224sum sha256sum sha384sum sha512sum ' +
+  'sleep sort stat sync tac tail tar tee test timeout touch tr true truncate uname uniq unlink unzstd wc which whoami xargs zcat zstd zstdcat').split(' '))
 const TEXT_DECODER = new TextDecoder()
 const TEXT_ENCODER = new TextEncoder()
 

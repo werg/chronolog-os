@@ -8,7 +8,10 @@ enum Part {
     Set(bool, Vec<(char, char)>, Vec<fn(char) -> bool>),
 }
 
-pub struct Glob(Vec<Part>);
+pub struct Glob {
+    parts: Vec<Part>,
+    any_case: bool,
+}
 
 impl Glob {
     pub fn new(pattern: &str) -> Self {
@@ -26,11 +29,16 @@ impl Glob {
             parts.push(part);
             i = next;
         }
-        Self(parts)
+        Self { parts, any_case: false }
+    }
+
+    /// With `yes`, a letter matches in either case, as `shopt -s nocasematch` has it.
+    pub fn any_case(self, yes: bool) -> Self {
+        Self { any_case: yes, ..self }
     }
 
     pub fn matches(&self, text: &str) -> bool {
-        let parts = &self.0;
+        let parts = &self.parts;
         let (mut p, mut rest) = (0, text);
         // Where to go on when what follows the last star does not match
         let mut star: Option<(usize, &str)> = None;
@@ -42,7 +50,7 @@ impl Glob {
                     p += 1;
                 }
                 (None, None) => return true,
-                (Some(part), Some(c)) if part.holds(c) => {
+                (Some(part), Some(c)) if part.holds(c, self.any_case) => {
                     p += 1;
                     rest = chars.as_str();
                 }
@@ -59,18 +67,20 @@ impl Glob {
 
     /// The one text a pattern without wildcards matches.
     pub fn literal(&self) -> Option<String> {
-        self.0.iter().map(|part| if let Part::Char(c) = part { Some(*c) } else { None }).collect()
+        self.parts.iter().map(|part| if let Part::Char(c) = part { Some(*c) } else { None }).collect()
     }
 }
 
 impl Part {
-    fn holds(&self, c: char) -> bool {
+    fn holds(&self, c: char, any_case: bool) -> bool {
+        let cases = [c, c.to_lowercase().next().unwrap_or(c), c.to_uppercase().next().unwrap_or(c)];
+        let cases = if any_case { &cases[..] } else { &cases[..1] };
         match self {
-            Part::Char(own) => *own == c,
+            Part::Char(own) => cases.contains(own),
             Part::Any => true,
             Part::Star => false,
             Part::Set(negated, ranges, classes) =>
-                (ranges.iter().any(|(a, b)| (*a..=*b).contains(&c)) || classes.iter().any(|class| class(c))) != *negated,
+                cases.iter().any(|&c| ranges.iter().any(|(a, b)| (*a..=*b).contains(&c)) || classes.iter().any(|class| class(c))) != *negated,
         }
     }
 }

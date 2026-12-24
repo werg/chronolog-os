@@ -253,7 +253,7 @@ test('a copy of bash runs its own arguments under any name, a copy of a command 
   await put('/tools/linked', '#!/mnt/store/bash -e\necho "$0 $1"; false; echo unreached\n', 0o755)
   await put('/tools/build.sh', 'echo "built $1"\n', 0o755)
   await put('/tools/not-a-program', '\0\u0001\u0002', 0o755)
-  // `ln -s` makes copies on the drive
+  // Copies and links
   const made = await run(app, 'cp /bin/bash /mnt/tools/shell && chmod +x /mnt/tools/shell && ln -s /bin/bash /mnt/tools/bash && ' +
     'mkdir /mnt/store && ln -s /bin/bash /bin/xargs /bin/mkdir /mnt/store')
   assert.deepEqual(made, { exitCode: 0, stdout: '', stderr: '' })

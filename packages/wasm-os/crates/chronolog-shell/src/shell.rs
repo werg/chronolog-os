@@ -66,8 +66,10 @@ pub struct Shell {
     pub env: Rc<BTreeMap<String, String>>,
     pub identity: Rc<ProcessIdentity>,
     pub pos_args: Vec<String>,
-    pub functions: Rc<BTreeMap<String, Rc<[Token]>>>,
-    pub local_scopes: Vec<BTreeMap<String, vars::Outer>>,
+    pub functions: Rc<BTreeMap<String, Function>>,
+    pub local_scopes: Vec<vars::Scope>,
+    /// The functions and sourced files that run, the innermost last, and first the script itself.
+    frames: Rc<Vec<Frame>>,
     pub last_status: i32,
     pub errexit: bool,
     pub pipefail: bool,
@@ -82,7 +84,7 @@ pub struct Shell {
     input_offset: usize,
     substitution_status: Option<i32>,
     noglob: bool,
-    nullglob: bool,
+    shopts: session::Shopts,
     /// Loops around the command that runs, and the jump out of them a `break` or `continue` made:
     /// how many levels, and whether the last one goes on.
     loops: usize,
@@ -107,7 +109,6 @@ pub struct Shell {
     descriptors: Rc<fds::Descriptors>,
     dir_stack: Rc<Vec<String>>,
     aliases: Rc<BTreeMap<String, String>>,
-    globstar: bool,
     umask: Option<u32>,
     /// `${PIPESTATUS[@]}`: the statuses of the last pipeline's commands.
     pipe_status: Vec<i32>,
@@ -115,6 +116,20 @@ pub struct Shell {
     dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
     pub return_requested: Option<i32>,
+}
+
+#[derive(Clone)]
+pub struct Function {
+    body: Rc<[Token]>,
+    /// The file that defines it, for `BASH_SOURCE`.
+    source: Rc<str>,
+}
+
+/// What `FUNCNAME` and `BASH_SOURCE` say of a function or a file that runs.
+#[derive(Clone)]
+struct Frame {
+    name: Rc<str>,
+    source: Rc<str>,
 }
 
 /// A word as `set -x` shows it: quoted when the shell would otherwise read it differently.
@@ -139,13 +154,15 @@ impl Shell {
                 .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
                 .unwrap_or_default(),
         );
+        let (env, attributes) = vars::first(Rc::new(env));
         Self {
             cwd,
-            env: Rc::new(env),
+            env,
             identity,
             pos_args,
             functions: Rc::new(BTreeMap::new()),
             local_scopes: Vec::new(),
+            frames: Rc::default(),
             last_status: 0,
             errexit: false,
             pipefail: false,
@@ -158,7 +175,7 @@ impl Shell {
             input_offset: 0,
             substitution_status: None,
             noglob: false,
-            nullglob: false,
+            shopts: session::Shopts::default(),
             loops: 0,
             jump: None,
             merged: false,
@@ -168,14 +185,13 @@ impl Shell {
             option_at: 0,
             exit_trap: None,
             traps: Rc::default(),
-            arrays: Rc::new(BTreeMap::new()),
+            arrays: Rc::new(vars::version()),
             assocs: Rc::default(),
-            attributes: Rc::default(),
+            attributes,
             allexport: false,
             descriptors: Rc::default(),
             dir_stack: Rc::default(),
             aliases: Rc::default(),
-            globstar: false,
             umask: None,
             pipe_status: Vec::new(),
             dynamic_packages,
@@ -186,13 +202,15 @@ impl Shell {
     }
 
     fn subshell(&self, pos_args: Vec<String>, arg0: String) -> Self {
+        let (env, attributes) = vars::first(self.exported());
         Self {
             cwd: self.cwd.clone(),
-            env: self.exported(),
+            env,
             identity: Rc::clone(&self.identity),
             pos_args,
             functions: Rc::new(BTreeMap::new()),
             local_scopes: Vec::new(),
+            frames: Rc::default(),
             last_status: 0,
             errexit: false,
             pipefail: false,
@@ -205,7 +223,7 @@ impl Shell {
             input_offset: 0,
             substitution_status: None,
             noglob: false,
-            nullglob: false,
+            shopts: session::Shopts::default(),
             loops: 0,
             jump: None,
             merged: false,
@@ -215,14 +233,13 @@ impl Shell {
             option_at: 0,
             exit_trap: None,
             traps: Rc::default(),
-            arrays: Rc::new(BTreeMap::new()),
+            arrays: Rc::new(vars::version()),
             assocs: Rc::default(),
-            attributes: Rc::default(),
+            attributes,
             allexport: false,
             descriptors: Rc::clone(&self.descriptors),
             dir_stack: Rc::default(),
             aliases: Rc::default(),
-            globstar: false,
             umask: self.umask,
             pipe_status: Vec::new(),
             dynamic_packages: Rc::clone(&self.dynamic_packages),
@@ -278,7 +295,7 @@ impl Shell {
             if *pos >= tokens.len() {
                 break;
             }
-            if matches!(tokens[*pos], Token::DoubleSemi) {
+            if matches!(tokens[*pos], Token::ArmEnd(_)) {
                 break;
             }
             if let Token::Word(w) = &tokens[*pos] {
@@ -347,7 +364,8 @@ impl Shell {
         stderr: &mut Vec<u8>,
     ) -> i32 {
         if let Some((name, body)) = function_definition(tokens, pos) {
-            Rc::make_mut(&mut self.functions).insert(name, Rc::from(body));
+            let source = self.frames.last().map_or_else(|| "environment".into(), |frame| Rc::clone(&frame.source));
+            Rc::make_mut(&mut self.functions).insert(name, Function { body: Rc::from(body), source });
             return 0;
         }
 
@@ -591,11 +609,14 @@ impl Shell {
         if matches!(tokens.get(pos), Some(Token::Word(w)) if w == "in") {
             pos += 1;
         }
+        let mut rc = 0;
+        // The arm before ended with `;&`
+        let mut runs_on = false;
         while pos < tokens.len() {
             skip_newlines(tokens, &mut pos);
             if matches!(tokens.get(pos), Some(Token::Word(w)) if w == "esac") { break; }
             // The patterns of an arm: `a|b)` or `(a|b)`
-            let mut matched = false;
+            let mut matched = std::mem::take(&mut runs_on);
             while let Some(token) = tokens.get(pos) {
                 pos += 1;
                 let (text, last) = match token {
@@ -607,7 +628,7 @@ impl Shell {
                 while !matched && !text.is_empty() {
                     let end = syntax::find_unquoted(rest, b'|').unwrap_or(rest.len());
                     let pattern = self.expand_pattern(rest[..end].trim(), stdin, stderr);
-                    matched = coreutils::Glob::new(&pattern).matches(&subject);
+                    matched = self.pattern(&pattern).matches(&subject);
                     match rest.get(end + 1..) {
                         Some(more) => rest = more,
                         None => break,
@@ -618,12 +639,18 @@ impl Shell {
             if let Some(code) = self.exit_requested { return code; }
             let end = syntax::skip_until(tokens, pos, &[";;", "esac"]);
             if matched {
-                return self.exec_list(&tokens[pos..end], &mut 0, &[], stdin, stdout, stderr);
+                let arm = &tokens[pos..end];
+                rc = if arm.iter().all(|t| *t == Token::Newline) { 0 } else { self.exec_list(arm, &mut 0, &[], stdin, stdout, stderr) };
             }
             pos = end;
-            if matches!(tokens.get(pos), Some(Token::DoubleSemi)) { pos += 1; }
+            if let Some(Token::ArmEnd(then)) = tokens.get(pos) {
+                if matched && *then == ArmEnd::Leave { break; }
+                runs_on = matched && *then == ArmEnd::Run;
+                pos += 1;
+            }
+            if self.stopped() { break; }
         }
-        0
+        rc
     }
 
     fn exec_simple(
@@ -762,15 +789,15 @@ impl Shell {
         while let Some((name, append, value)) = raw_words.get(cmd_start).and_then(|w| assignment(w)) {
             let mut value = self.expand_single(value, stdin, stderr);
             if let Some(code) = self.exit_requested { return code; }
-            if append { value.insert_str(0, &self.value_of(name)); }
+            if append { value = self.added(name, &value); }
             cmd_start += 1;
             if !pure {
                 assigns.push((name.to_string(), value));
                 continue;
             }
             if self.xtrace { let _ = writeln!(stderr, "+ {name}={}", quoted(&value)); }
-            if !self.assign(name, value) {
-                self.fail(1, &format!("{name}: readonly variable"), stderr);
+            if let Err(e) = self.assign(name, value) {
+                self.fail(1, &e, stderr);
                 return 1;
             }
         }
@@ -783,14 +810,15 @@ impl Shell {
         for &w in &raw_words[cmd_start..] {
             match declares.then(|| assignment(w)).flatten() {
                 Some((name, _, value)) if value.starts_with('(') => {
-                    self.prepare_array(raw_words[cmd_start], argv.get(1..).unwrap_or_default(), name, stderr);
-                    self.array_assign(w, stdin, stderr);
+                    if self.prepare_array(raw_words[cmd_start], argv.get(1..).unwrap_or_default(), name, stderr) {
+                        self.array_assign(w, stdin, stderr);
+                    }
                     // The builtin gives the name its attributes
                     argv.push(name.into());
                 }
                 Some((name, append, value)) => {
-                    let before = if append { self.value_of(name).into_owned() } else { String::new() };
-                    argv.push(format!("{name}={before}{}", self.expand_single(value, stdin, stderr)));
+                    let value = self.expand_single(value, stdin, stderr);
+                    argv.push(format!("{name}={}", if append { self.added(name, &value) } else { value }));
                 }
                 None => self.expand_word_into(w, stdin, stderr, &mut argv),
             }
@@ -1034,9 +1062,30 @@ impl Shell {
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
+        // A function comes before a builtin of its name, which it may itself call with `builtin`
+        if let Some(function) = self.functions.get(cmd).cloned() {
+            let saved_args = std::mem::replace(&mut self.pos_args, args.to_vec());
+            let saved_ret = self.return_requested.take();
+            let saved_loops = std::mem::take(&mut self.loops);
+            self.local_scopes.push(vars::Scope::default());
+            Rc::make_mut(&mut self.frames).push(Frame { name: cmd.into(), source: function.source });
+            let mut fp = 0;
+            let rc = self.exec_list(&function.body, &mut fp, &[], stdin, stdout, stderr);
+            Rc::make_mut(&mut self.frames).pop();
+            let final_rc = self.return_requested.take().unwrap_or(rc);
+            let scope = self.local_scopes.pop().unwrap_or_default();
+            self.restore(scope);
+            self.pos_args = saved_args;
+            self.loops = saved_loops;
+            self.return_requested = saved_ret;
+            return final_rc;
+        }
+
         match cmd {
             "cd" => {
-                let explicit = args.first().map(String::as_str);
+                let args = &args[usize::from(args.first().is_some_and(|a| a == "--"))..];
+                let back = args.first().is_some_and(|a| a == "-").then(|| self.value_of("OLDPWD").into_owned());
+                let explicit = back.as_deref().or(args.first().map(String::as_str));
                 let target = explicit
                     .or_else(|| self.env.get("HOME").map(String::as_str))
                     .unwrap_or("/mnt");
@@ -1049,8 +1098,10 @@ impl Shell {
                     _ => false,
                 };
                 if ok {
-                    self.cwd = abs.clone();
+                    if back.is_some() { let _ = writeln!(stdout, "{abs}"); }
+                    let from = std::mem::replace(&mut self.cwd, abs.clone());
                     Rc::make_mut(&mut self.env).insert("PWD".to_string(), abs);
+                    let _ = self.assign("OLDPWD", from);
                     return 0;
                 }
                 let _ = writeln!(stderr, "cd: {target}: No such directory");
@@ -1061,6 +1112,9 @@ impl Shell {
                     let _ = writeln!(stderr, "sh: {cmd}: filename argument required");
                     return 2;
                 };
+                let found = (!file.contains('/')).then(|| self.value_of("PATH").split(':').map(|dir| format!("{dir}/{file}"))
+                    .find(|path| fs::metadata(coreutils::resolve_path(&self.cwd, path)).is_ok_and(|m| m.is_file()))).flatten();
+                let file = found.as_ref().unwrap_or(file);
                 let abs = coreutils::resolve_path(&self.cwd, file);
                 let Ok(script) = fs::read_to_string(&abs) else {
                     let _ = writeln!(stderr, "sh: {file}: No such file or directory");
@@ -1071,7 +1125,13 @@ impl Shell {
                 } else {
                     None
                 };
+                let saved_return = self.return_requested.take();
+                Rc::make_mut(&mut self.frames).push(Frame { name: "source".into(), source: file.as_str().into() });
                 let rc = self.eval(&script, stdin, stdout, stderr);
+                Rc::make_mut(&mut self.frames).pop();
+                // `return` ends the file, not what it is read from
+                let rc = self.return_requested.take().unwrap_or(rc);
+                self.return_requested = saved_return;
                 if let Some(prev) = saved_args {
                     self.pos_args = prev;
                 }
@@ -1104,8 +1164,20 @@ impl Shell {
             "break" | "continue" => return self.jump_out(cmd == "continue", args, stderr),
             "getopts" => return self.getopts(args, stderr),
             "command" => return self.command(args, stdin, stdout, stderr),
-            "type" if args.first().is_some_and(|a| a == "-t") => return self.type_words(&args[1..], stdout),
-            "type" => return self.command(&[&["-V".to_string()], args].concat(), stdin, stdout, stderr),
+            "type" => return self.type_words(args, stdout, stderr),
+            "builtin" => {
+                let Some(name) = args.first() else { return 0 };
+                if !lookup::is_builtin(name) {
+                    let _ = writeln!(stderr, "sh: builtin: {name}: not a shell builtin");
+                    return 1;
+                }
+                return self.command(args, stdin, stdout, stderr);
+            }
+            // A run has no processor time of its own to tell
+            "times" => {
+                stdout.extend_from_slice(b"0m0.000s 0m0.000s\n0m0.000s 0m0.000s\n");
+                return 0;
+            }
             "which" if args.iter().any(|a| self.on_path(a).is_some()) => {
                 let mut rc = 0;
                 for name in args.iter().filter(|a| *a != "-a") {
@@ -1130,7 +1202,7 @@ impl Shell {
             }
             "wait" => return self.wait(args, stderr),
             "mapfile" | "readarray" => return self.mapfile(args, stdin, stderr),
-            "shopt" => return self.shopt(args, stderr),
+            "shopt" => return self.shopt(args, stdout, stderr),
             "pushd" | "popd" | "dirs" => return self.directories(cmd, args, stdout, stderr),
             "alias" | "unalias" => return self.alias(cmd, args, stdout, stderr),
             "umask" => return self.umask(args, stdout, stderr),
@@ -1167,23 +1239,6 @@ impl Shell {
                 return sub.invoke(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr);
             }
             _ => {}
-        }
-
-        // 1b. User-defined shell functions
-        if let Some(fn_body) = self.functions.get(cmd).cloned() {
-            let saved_args = std::mem::replace(&mut self.pos_args, args.to_vec());
-            let saved_ret = self.return_requested.take();
-            let saved_loops = std::mem::take(&mut self.loops);
-            self.local_scopes.push(BTreeMap::new());
-            let mut fp = 0;
-            let rc = self.exec_list(&fn_body, &mut fp, &[], stdin, stdout, stderr);
-            let final_rc = self.return_requested.take().unwrap_or(rc);
-            let scope = self.local_scopes.pop().unwrap_or_default();
-            self.restore(scope);
-            self.pos_args = saved_args;
-            self.loops = saved_loops;
-            self.return_requested = saved_ret;
-            return final_rc;
         }
 
         let stdin = stdin.get(self.input_offset..).unwrap_or_default();
@@ -1342,7 +1397,7 @@ impl Shell {
         argv.push(cmd.to_string());
         argv.extend_from_slice(args);
         if self.is_own_shell(&name) {
-            return self.subshell(Vec::new(), cmd.into()).invoke(&argv, stdin, stdout, stderr);
+            return self.subshell(Vec::new(), name).invoke(&argv, stdin, stdout, stderr);
         }
         let program = coreutils::resolve_path(&self.cwd, &name);
         let package = package_command(&name).is_some();
@@ -1696,6 +1751,44 @@ fn assignment(word: &str) -> Option<(&str, bool, &str)> {
 
 // --- Lexer ---------------------------------------------------------------------------------------
 
+/// What follows an arm of `case` that ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmEnd {
+    /// `;;`: nothing.
+    Leave,
+    /// `;&`: the next arm, whatever its pattern.
+    Run,
+    /// `;;&`: the next arm whose pattern matches.
+    Test,
+}
+
+/// The descriptor a redirection is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fd {
+    Number(u8),
+    /// `{name}>`: the variable has its number, or gets a free one.
+    Named(String),
+}
+
+impl std::fmt::Display for Fd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fd::Number(number) => write!(f, "{number}"),
+            Fd::Named(name) => write!(f, "{{{name}}}"),
+        }
+    }
+}
+
+/// What `>&` and `<&` name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dup {
+    /// `-`
+    Close,
+    Number(u8),
+    /// The word that follows: `>&"$fd"`
+    Word,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
     Word(String),
@@ -1709,7 +1802,7 @@ pub enum Token {
     AndIf,
     OrIf,
     Semi,
-    DoubleSemi,
+    ArmEnd(ArmEnd),
     Background,
     Newline,
     RedirOut,
@@ -1721,10 +1814,10 @@ pub enum Token {
     RedirBothAppend,
     ErrToOut,
     OutToErr,
-    /// `3> file`, `3>> file` and `3< file`
-    OpenFd { fd: u8, reads: bool, append: bool },
-    /// `>&3`, `2>&3`, `<&3`, and `3>&-`, which has no `from`
-    DupFd { fd: u8, from: Option<u8> },
+    /// `3> file`, `3>> file` and `{name}< file`
+    OpenFd { fd: Fd, reads: bool, append: bool },
+    /// `>&3`, `2>&3`, `<&"$fd"` and `3>&-`
+    DupFd { fd: Fd, from: Dup },
     Heredoc { body: String, expand: bool },
     HereString,
 }
@@ -1778,9 +1871,9 @@ fn tokenize(input: &str) -> Vec<Token> {
             continue;
         }
         if b == b';' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b';' {
-                tokens.push(Token::DoubleSemi);
-                i += 2;
+            if let Some((end, text)) = [(ArmEnd::Test, ";;&"), (ArmEnd::Leave, ";;"), (ArmEnd::Run, ";&")].into_iter().find(|(_, text)| input[i..].starts_with(text)) {
+                tokens.push(Token::ArmEnd(end));
+                i += text.len();
             } else {
                 tokens.push(Token::Semi);
                 i += 1;
@@ -1934,25 +2027,30 @@ fn tokenize(input: &str) -> Vec<Token> {
     tokens
 }
 
-/// A redirection of a descriptor from 3 on that `bytes` begins with, and its length.
+/// A redirection of a descriptor from 3 on, or of one a variable names, that `bytes` begins with, and its length.
 fn descriptor_redirection(bytes: &[u8]) -> Option<(Token, usize)> {
+    let name = bytes.strip_prefix(b"{").and_then(|rest| rest.iter().position(|b| *b == b'}').map(|end| String::from_utf8_lossy(&rest[..end]).into_owned()))
+        .filter(|name| builtins::identifier(name));
     let number = bytes.first().filter(|b| b.is_ascii_digit()).map(|b| b - b'0');
-    let at = usize::from(number.is_some());
+    let at = name.as_ref().map_or(usize::from(number.is_some()), |name| name.len() + 2);
     let reads = match bytes.get(at)? {
         b'<' => true,
         b'>' => false,
         _ => return None,
     };
-    let fd = number.unwrap_or(u8::from(!reads));
+    let number = number.unwrap_or(u8::from(!reads));
+    let own = name.is_some() || number > 2;
+    let fd = name.map_or(Fd::Number(number), Fd::Named);
     if bytes.get(at + 1) == Some(&b'&') {
         return match bytes.get(at + 2)? {
-            b'-' if fd > 2 => Some((Token::DupFd { fd, from: None }, at + 3)),
-            from @ b'3'..=b'9' => Some((Token::DupFd { fd, from: Some(from - b'0') }, at + 3)),
+            b'-' if own => Some((Token::DupFd { fd, from: Dup::Close }, at + 3)),
+            b'$' | b'"' => Some((Token::DupFd { fd, from: Dup::Word }, at + 2)),
+            from if own && from.is_ascii_digit() || matches!(from, b'3'..=b'9') => Some((Token::DupFd { fd, from: Dup::Number(from - b'0') }, at + 3)),
             _ => None,
         };
     }
     let append = !reads && bytes.get(at + 1) == Some(&b'>');
-    if fd < 3 || matches!(bytes.get(at + 1), Some(b'<' | b'(')) { return None; }
+    if !own || matches!(bytes.get(at + 1), Some(b'<' | b'(')) { return None; }
     Some((Token::OpenFd { fd, reads, append }, at + 1 + usize::from(append)))
 }
 

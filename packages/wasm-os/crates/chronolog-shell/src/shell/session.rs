@@ -1,9 +1,36 @@
 //! What a session keeps between commands: the directory stack, aliases, `shopt` and `umask`.
+use super::builtins::SET_OPTIONS;
 use super::{quoted, Shell};
 use crate::coreutils::resolve_path;
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
+
+/// The options of `shopt` that this shell has.
+const SHOPTS: [&str; 5] = ["dotglob", "globstar", "inherit_errexit", "nocasematch", "nullglob"];
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Shopts {
+    pub dotglob: bool,
+    pub globstar: bool,
+    /// `$(...)` keeps `set -e`.
+    pub inherit_errexit: bool,
+    pub nocasematch: bool,
+    pub nullglob: bool,
+}
+
+impl Shopts {
+    fn slot(&mut self, name: &str) -> Option<&mut bool> {
+        Some(match name {
+            "dotglob" => &mut self.dotglob,
+            "globstar" => &mut self.globstar,
+            "inherit_errexit" => &mut self.inherit_errexit,
+            "nocasematch" => &mut self.nocasematch,
+            "nullglob" => &mut self.nullglob,
+            _ => return None,
+        })
+    }
+}
 
 impl Shell {
     /// `pushd [directory]`, `popd` and `dirs [-c|-p|-l|-v]`.
@@ -100,30 +127,52 @@ impl Shell {
         rc
     }
 
-    /// `shopt [-s|-u|-q] name...`
-    pub(super) fn shopt(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
-        let action = args.first().map_or("", String::as_str);
-        let names = args.get(1..).unwrap_or_default();
-        let mut rc = 0;
-        for name in names {
-            let option = match name.as_str() {
-                "nullglob" => &mut self.nullglob,
-                "globstar" => &mut self.globstar,
-                _ => break,
-            };
-            match action {
-                "-s" => *option = true,
-                "-u" => *option = false,
-                "-q" => rc |= i32::from(!*option),
-                _ => break,
-            }
+    /// `shopt [-pqsu] [-o] [name...]`. An option this shell does not have is refused, never ignored.
+    pub(super) fn shopt(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let flags = args.iter().take_while(|a| a.len() > 1 && a.starts_with('-') && *a != "--").count();
+        let (flags, names) = args.split_at(flags);
+        let names = &names[usize::from(names.first().is_some_and(|a| a == "--"))..];
+        let has = |letter| flags.iter().any(|f| f.contains(letter));
+        if let Some(letter) = flags.iter().flat_map(|f| f.chars().skip(1)).find(|c| !"pqsuo".contains(*c)) {
+            let _ = writeln!(stderr, "sh: shopt: -{letter}: invalid option\nshopt: usage: shopt [-pqsu] [-o] [optname ...]");
+            return 2;
         }
-        let known = matches!(action, "-s" | "-u" | "-q") && !names.is_empty() && names.iter().all(|n| n == "nullglob" || n == "globstar");
-        if !known {
-            let _ = writeln!(stderr, "shopt: only -s, -u and -q of nullglob and globstar are supported");
+        if has('s') && has('u') {
+            let _ = writeln!(stderr, "sh: shopt: cannot set and unset shell options simultaneously");
             return 1;
         }
+        let of_set = has('o');
+        let sets = has('s') || has('u');
+        let all = if of_set { &SET_OPTIONS[..] } else { &SHOPTS[..] };
+        let names: Vec<&str> = if names.is_empty() { all.to_vec() } else { names.iter().map(String::as_str).collect() };
+        let listed = args.len() == flags.len();
+        let mut rc = 0;
+        for name in names {
+            let slot = if of_set { self.set_slot(name) } else { self.shopts.slot(name) };
+            let Some(slot) = slot else {
+                let _ = writeln!(stderr, "sh: shopt: {name}: invalid {}option name", if of_set { "" } else { "shell " });
+                rc = 1;
+                continue;
+            };
+            if sets && !listed {
+                *slot = has('s');
+                continue;
+            }
+            let on = *slot;
+            if !listed && !on { rc = 1; }
+            if has('q') || sets && on != has('s') { continue; }
+            let _ = match (has('p'), of_set) {
+                (true, true) => writeln!(stdout, "set {}o {name}", if on { '-' } else { '+' }),
+                (true, false) => writeln!(stdout, "shopt -{} {name}", if on { 's' } else { 'u' }),
+                (false, _) => writeln!(stdout, "{name:<20}\t{}", if on { "on" } else { "off" }),
+            };
+        }
         rc
+    }
+
+    /// The pattern as this shell's options have it match text.
+    pub(super) fn pattern(&self, pattern: &str) -> crate::glob::Glob {
+        crate::glob::Glob::new(pattern).any_case(self.shopts.nocasematch)
     }
 
     /// `umask [-S] [mode]`

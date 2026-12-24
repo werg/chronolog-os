@@ -158,6 +158,12 @@ pub(super) fn skip_until(tokens: &[Token], mut pos: usize, stops: &[&str]) -> us
                 if stops.contains(&w.as_str()) {
                     return pos;
                 }
+                // `function name {` or `function name () {`
+                if w == "function" {
+                    pos += 2;
+                    pos += usize::from(matches!(tokens.get(pos), Some(Token::Group(_))));
+                    continue;
+                }
                 if block_end(w).is_some() {
                     pos += compound_len(&tokens[pos..]);
                     command = false;
@@ -167,10 +173,10 @@ pub(super) fn skip_until(tokens: &[Token], mut pos: usize, stops: &[&str]) -> us
             }
             // `name () {`, or a pattern `(a|b)`
             Token::Group(_) => in_case || !command,
-            Token::DoubleSemi if stops.contains(&";;") => return pos,
+            Token::ArmEnd(_) if stops.contains(&";;") => return pos,
             Token::Semi
             | Token::Newline
-            | Token::DoubleSemi
+            | Token::ArmEnd(_)
             | Token::Background
             | Token::AndIf
             | Token::OrIf
@@ -180,6 +186,84 @@ pub(super) fn skip_until(tokens: &[Token], mut pos: usize, stops: &[&str]) -> us
         pos += 1;
     }
     pos
+}
+
+/// The command that defines a function, as `type` and `declare -f` print it: what its commands say,
+/// not how they were laid out.
+pub(super) fn definition(name: &str, body: &[Token]) -> String {
+    let mut out = format!("{name} () \n{{ \n    ");
+    let mut bodies = String::new();
+    let mut fresh = true;
+    let body = &body[body.iter().take_while(|t| matches!(t, Token::Newline)).count()..];
+    let end = body.iter().rposition(|t| !matches!(t, Token::Newline | Token::Semi)).map_or(0, |at| at + 1);
+    for token in &body[..end] {
+        let text = match token {
+            Token::Newline => {
+                out.push('\n');
+                out.push_str(&std::mem::take(&mut bodies));
+                out.push_str("    ");
+                fresh = true;
+                continue;
+            }
+            Token::Semi => {
+                out.push(';');
+                fresh = false;
+                continue;
+            }
+            Token::Word(word) => word.clone(),
+            Token::Group(script) => format!("({script})"),
+            Token::Condition(test) => format!("[[{test}]]"),
+            Token::Arithmetic(expr) => format!("(({expr}))"),
+            Token::Process(script) => format!("<({script})"),
+            Token::Pipe => "|".into(),
+            Token::AndIf => "&&".into(),
+            Token::OrIf => "||".into(),
+            Token::Background => "&".into(),
+            Token::ArmEnd(end) => match end {
+                super::ArmEnd::Leave => ";;",
+                super::ArmEnd::Run => ";&",
+                super::ArmEnd::Test => ";;&",
+            }.into(),
+            Token::RedirOut => ">".into(),
+            Token::RedirAppend => ">>".into(),
+            Token::RedirIn => "<".into(),
+            Token::RedirErr => "2>".into(),
+            Token::RedirErrAppend => "2>>".into(),
+            Token::RedirBoth => "&>".into(),
+            Token::RedirBothAppend => "&>>".into(),
+            Token::ErrToOut => "2>&1".into(),
+            Token::OutToErr => "1>&2".into(),
+            Token::OpenFd { fd, reads, append } => format!("{fd}{}", if *reads { "<" } else if *append { ">>" } else { ">" }),
+            Token::DupFd { fd, from } => {
+                let sign = if *fd == super::Fd::Number(0) { "<&" } else { ">&" };
+                match from {
+                    super::Dup::Close => format!("{fd}{sign}-"),
+                    super::Dup::Number(from) => format!("{fd}{sign}{from}"),
+                    // Its word follows at once
+                    super::Dup::Word => {
+                        if !fresh { out.push(' '); }
+                        out.push_str(&format!("{fd}{sign}"));
+                        fresh = true;
+                        continue;
+                    }
+                }
+            }
+            Token::HereString => "<<<".into(),
+            Token::Heredoc { body, expand } => {
+                let end = (0..).map(|n| format!("EOF{n}")).find(|end| !body.lines().any(|line| line == end)).unwrap_or_default();
+                bodies.push_str(&format!("{body}{end}\n"));
+                if *expand { format!("<<{end}") } else { format!("<<'{end}'") }
+            }
+            Token::Invalid => continue,
+        };
+        if !fresh { out.push(' '); }
+        out.push_str(&text);
+        fresh = false;
+    }
+    out.push('\n');
+    out.push_str(&bodies);
+    out.push('}');
+    out
 }
 
 pub(super) fn stages<'a>(tokens: &'a [Token], pos: &mut usize) -> Vec<&'a [Token]> {
@@ -194,7 +278,7 @@ pub(super) fn stages<'a>(tokens: &'a [Token], pos: &mut usize) -> Vec<&'a [Token
                     | Token::AndIf
                     | Token::OrIf
                     | Token::Semi
-                    | Token::DoubleSemi
+                    | Token::ArmEnd(_)
                     | Token::Background
                     | Token::Newline
             )
