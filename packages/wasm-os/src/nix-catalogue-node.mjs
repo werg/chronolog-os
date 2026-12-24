@@ -176,11 +176,11 @@ export async function provideNixPackages(cas, source, refs, options = {}) {
 /**
  * Store the whole catalogue in `cas` and return its root: what a host does once, so that every page
  * it serves installs catalogue packages by ref (`applyEnv` `hostRoots`). Fetches the archive if it is
- * not on this machine. A host keeps the older roots its pages still name. `holdsWhole` tells what is
- * under the root, as Chronolog's `LogServiceOptions.sharedContent` wants it: `{ store, holdsWhole }`.
+ * not on this machine. A host keeps the older roots its pages still name. `whole` tells what is
+ * under the root, for Chronolog's `contentInStore({ store, whole })` in `LogServiceOptions.content`.
  * @param {Cas} cas
  * @param {FetchOptions & { source?: NixCatalogueSource }} [options]
- * @returns {Promise<{ root: CasRef, catalogue: NixCatalogue, holdsWhole: (hash: string) => Promise<boolean> }>}
+ * @returns {Promise<{ root: CasRef, catalogue: NixCatalogue, whole: (hashes: readonly string[]) => Promise<boolean[]> }>}
  */
 export async function storeNixCatalogue(cas, { source: given, ...options } = {}) {
   const source = given ?? await loadNixCatalogue(options)
@@ -199,5 +199,5 @@ export async function storeNixCatalogue(cas, { source: given, ...options } = {})
   const root = await putNixCatalogueRoot(cas, catalogue)
   if (root !== catalogue.root) throw new Error(`NIX_CATALOGUE_ROOT_MISMATCH:${root}`)
   const held = await cas.reachable([parseCasRef(root)])
-  return { root, catalogue, holdsWhole: async hash => held.has(hash) }
+  return { root, catalogue, whole: async hashes => hashes.map(hash => held.has(hash)) }
 }

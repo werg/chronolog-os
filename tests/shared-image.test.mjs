@@ -20,8 +20,8 @@ test('a host that holds a descriptor vouches for the files of the image it names
     return putJobProgram(cas, stored, { image: await putWasiImage(cas, { tool: tree }) })
   }
   const descriptor = await describe([file])
-  const { holdsWhole } = await sharedImageContent(store, { descriptors: [descriptor] })
-  assert.deepEqual([await holdsWhole(file), await holdsWhole(parseCasRef(descriptor)), await holdsWhole('0'.repeat(64))], [true, true, false])
+  const { whole } = await sharedImageContent(store, { descriptors: [descriptor] })
+  assert.deepEqual(await whole([file, parseCasRef(descriptor), '0'.repeat(64)]), [true, true, false])
   const absent = 'e'.repeat(64)
   await assert.rejects(sharedImageContent(store, { descriptors: [await describe([file, absent])] }), new RegExp(`SHARED_IMAGE_INCOMPLETE:1 of \\d+ nodes are not in the store, such as ${absent}`, 'u'))
 })

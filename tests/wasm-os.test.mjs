@@ -17,6 +17,7 @@ import {
   admitPrincipal,
   createLog,
   createLogIdentity,
+  contentInStore,
 } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
@@ -83,14 +84,14 @@ test.before(async () => {
   const cas = new ContentAddressedStore({ store })
   image = (await osImageRoot(cas)).ref
   const held = await cas.reachable([image.slice('cas:sha256-'.length)])
-  sharedContent = { store, holdsWhole: async hash => held.has(hash) }
+  sharedContent = contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
 }, { timeout: 300_000 })
 
 test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg spawn, branch preview, and zero-exec trust', {
   skip: !existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first',
   timeout: 60_000,
 }, async () => {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content: [sharedContent] })
   const alice = createLogIdentity()
   const bob = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -129,7 +130,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     // 1. Instant zero-boot OS creation + unified chronolog-tool/v1 contract
     await createOs(submitter, { name: 'dev', image })
     const shellHash = computeBlobDagHash(new Uint8Array(readFileSync(SHELL_WASM_PATH)))
-    assert.ok(await sharedContent.holdsWhole(shellHash), 'host image contains the shell under test')
+    assert.deepEqual(await sharedContent.whole([shellHash]), [true], 'host image contains the shell under test')
 
     // 2. Shell pipelines, redirections, loops, globs, coreutils on demand-paged /mnt VFS
     const r1 = await runOnOs(submitter, {

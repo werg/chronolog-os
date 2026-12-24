@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { createLog, createLogIdentity, LogApplicationSession, LogService, contentInStore } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
@@ -53,7 +53,7 @@ export async function interpreterJobProgram(/** @type {Uint8Array} */ wasm) {
  * `roots` (images, builds) and `descriptors` reach, with the image each descriptor names, which it
  * does not link. A host answers only for content it holds whole, so one node missing is refused
  * here (SHARED_IMAGE_INCOMPLETE) and not in some later write that names it.
- * @param {import('@chronolog/peer-session').SharedContentSource['store']} store
+ * @param {import('@chronolog/records').BytesStore} store
  * @param {{ roots?: readonly string[], descriptors?: readonly string[] }} content refs or hashes
  */
 export async function sharedImageContent(store, { roots = [], descriptors = [] }) {
@@ -63,17 +63,17 @@ export async function sharedImageContent(store, { roots = [], descriptors = [] }
   const missing = []
   for (const hash of held) if (!await cas.get(hash, 'any', { cache: false })) missing.push(hash)
   if (missing.length > 0) throw new Error(`SHARED_IMAGE_INCOMPLETE:${missing.length} of ${held.size} nodes are not in the store, such as ${missing[0]}`)
-  return { store, holdsWhole: async (/** @type {string} */ hash) => held.has(hash) }
+  return contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
 }
 
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
  * tree admits their descriptors. `os` is the rest of createOs's options: by default a bare image
  * (`packages: {}`); `{}` binds the preinstalled image with its job builds. `shared` is what the host holds for every page
- * (`LogService` `sharedContent`), as it holds the OS image and the builds the image pins.
+ * (`LogService` `content`), as it holds the OS image and the builds the image pins.
  */
-export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any, shared?: NonNullable<ConstructorParameters<typeof LogService>[0]>['sharedContent'] }} */ { os: osOptions = { packages: {} }, factFuel, shared } = {}) {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { sharedContent: shared }) })
+export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any, shared?: import('@chronolog/peer-session').ContentHost }} */ { os: osOptions = { packages: {} }, factFuel, shared } = {}) {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { content: [shared] }) })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
     domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs', 'db'] }] })

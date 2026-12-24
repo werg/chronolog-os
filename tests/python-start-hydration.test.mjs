@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import * as kernel from '@chronolog/peer-session/kernel'
 import * as records from '@chronolog/records'
-import { LogService, createLogIdentity } from '@chronolog/peer-session'
+import { LogService, createLogIdentity, contentInStore } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { createOs, jobDescriptors, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
@@ -59,7 +59,7 @@ async function imageOs(t) {
   const root = await osImageRoot(hostCas)
   const imageNodes = await hostCas.reachable([root.ref.slice('cas:sha256-'.length)])
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
-    sharedContent: { store: shared, holdsWhole: async hash => imageNodes.has(hash) } })
+    content: [contentInStore({ store: shared, whole: async hashes => hashes.map(hash => imageNodes.has(hash)) })] })
   const { app } = await createOsTestSession({ host })
   t.after(() => app.close())
   watch(app.cas)

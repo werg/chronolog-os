@@ -70,7 +70,7 @@ export function perfReport(/** @type {Record<string, number>} */ counted) {
 
 export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shellOnly?: boolean }} */ { rounds, shared = false, shellOnly = false }) {
   const tImport = performance.now()
-  const [{ LogApplicationSession, LogService, createLog, createLogIdentity, notaryPolicy, perfCounters, resetPerfCounters },
+  const [{ LogApplicationSession, LogService, createLog, createLogIdentity, contentInStore, notaryPolicy, perfCounters, resetPerfCounters },
     { MemoryBytesStore, ContentAddressedStore }, { bindOsTopic }, os, pkgs, procTree] = await Promise.all([
     import('@chronolog/peer-session'), import('@chronolog/records'), import('../packages/wasm-os/src/os-browser.mjs'),
     import('../packages/wasm-os/src/os.mjs'), import('../packages/wasm-os/src/packages.mjs'),
@@ -159,11 +159,11 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
     const cas = new ContentAddressedStore({ store })
     image = (await os.osImageRoot(/** @type {any} each vendored package declares its own copy of the class */ (cas))).ref
     const held = await cas.reachable([image.slice('cas:sha256-'.length)])
-    sharedContent = { store, holdsWhole: async hash => held.has(hash) }
+    sharedContent = contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
     results['prepare-os-image'] = { wallMs: round2(performance.now() - start), counters: await counters() }
     store = new CountingStore()
   }
-  const host = new LogService({ identity: createLogIdentity(), store: hostStore, sharedContent })
+  const host = new LogService({ identity: createLogIdentity(), store: hostStore, ...(sharedContent === undefined ? {} : { content: [sharedContent] }) })
   const scenario = shellOnly ? 'create-os-shell' : shared ? 'create-os-shared' : 'create-os-cold'
   await begin(scenario)
   const t0 = performance.now()

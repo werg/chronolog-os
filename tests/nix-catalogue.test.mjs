@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService, contentInStore } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { applyEnv as applyLock } from '../packages/wasm-os/src/converge.mjs'
@@ -51,9 +51,9 @@ async function catalogueFiles(t, attrs) {
 }
 
 /** @param {TestContext} t @param {string[]} names the first is the administrator */
-async function openRoom(t, names, sharedContent = /** @type {import('@chronolog/peer-session').SharedContentSource | undefined} */ (undefined)) {
+async function openRoom(t, names, content = /** @type {import('@chronolog/peer-session').ContentHost[]} */ ([])) {
   const topics = ['vfs', 'os/dev', 'sudo']
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: 'os', isDefaultDomain: true, topics }] })
   const apps = []
@@ -162,14 +162,14 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
   const manifest = { format: ENV_MANIFEST_FORMAT, packages: { figlet: 'nixpkgs:test-figlet' } }
   const figlet = parseCasRef(nixCatalogue.catalogue.packages[1].commands[1].ref)
   const shared = new MemoryBytesStore()
-  const { holdsWhole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source: nixCatalogue, cacheDir: null })
+  const { whole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source: nixCatalogue, cacheDir: null })
   const letters = async (/** @type {any} an app session */ app) => {
     const run = await runOnOs(app, { name: 'dev', cmd: 'figlet Hi' })
     assert.equal(run.result?.exitCode, 0, run.result?.stderr)
     return run.result?.stdout ?? ''
   }
 
-  const [there] = await openRoom(t, ['ann'], { store: shared, holdsWhole })
+  const [there] = await openRoom(t, ['ann'], [contentInStore({ store: shared, whole })])
   await createOs(there, { name: 'dev', packages: {} })
   const named = await applyLock(there, { lock: lockNixCatalogue(nixCatalogue.catalogue, ['test-figlet']), hostRoots: [root] })
   assert.deepEqual(named.installed.map(i => i.name), ['chkfont', 'figlet'])
@@ -236,9 +236,9 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
 test('an approved run without the packages is refused by a host that lacks them, and needs nothing from one that has them', { timeout: 120_000 }, async t => {
   const { source } = await catalogueFiles(t)
   const shared = new MemoryBytesStore()
-  const { holdsWhole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source, cacheDir: null })
+  const { whole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source, cacheDir: null })
   const figlet = parseCasRef(source.catalogue.packages[1].commands[1].ref)
-  for (const content of [undefined, { store: shared, holdsWhole }]) {
+  for (const content of [[], [contentInStore({ store: shared, whole })]]) {
     const [app] = await openRoom(t, ['ann'], content)
     await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue: await putNixCatalogueMount(app.cas, source.catalogue) } })
     await bindOsServices(app, { name: 'dev', mail: null })

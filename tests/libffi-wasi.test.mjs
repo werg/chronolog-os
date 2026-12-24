@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
+import { LogApplicationSession, LogService, createLog, createLogIdentity, contentInStore } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -26,7 +26,7 @@ async function openOs(t) {
   const image = (await osImageRoot(cas)).ref
   const held = await cas.reachable([image.slice('cas:sha256-'.length)])
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
-    sharedContent: { store, holdsWhole: async hash => held.has(hash) } })
+    content: [contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })] })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })

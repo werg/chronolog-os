@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
-import { createLogIdentity, LogService } from '@chronolog/peer-session'
+import { createLogIdentity, LogService, contentInStore } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, readWasiImage } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
@@ -71,7 +71,7 @@ test('a device without the image creates an OS from the root alone, uploading on
   const root = await osImageRoot(hostCas)
   const imageNodes = await hostCas.reachable([hashOf(root.ref)])
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
-    sharedContent: { store: shared, holdsWhole: async hash => imageNodes.has(hash) } })
+    content: [contentInStore({ store: shared, whole: async hashes => hashes.map(hash => imageNodes.has(hash)) })] })
 
   const pages = []
   for (const name of ['first', 'second']) {

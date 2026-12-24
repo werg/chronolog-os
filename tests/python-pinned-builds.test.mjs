@@ -34,7 +34,7 @@ async function sharedImage() {
 /** A device that fetches what it reads of the image from its host. */
 async function imageOs(t) {
   const { ref, shared } = await sharedImage()
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent: shared })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content: [shared] })
   const { app } = await createOsTestSession({ host })
   t.after(() => app.close())
   await createOs(app, { name: 'dev', image: ref })
