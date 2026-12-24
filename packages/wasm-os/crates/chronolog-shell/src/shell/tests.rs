@@ -1354,3 +1354,54 @@ fn commands_come_from_the_input() {
         (r##"source /dev/stdin <<< 'x=5; f() { echo f; }'; echo $x; f; echo 'echo $1' | . /dev/stdin arg"##, 0, "5\nf\narg\n"),
     ]);
 }
+
+// What build scripts ask of the tools, as GNU's answer it.
+
+#[test]
+fn the_text_tools_take_their_other_options() {
+    as_bash("the_text_tools_take_their_other_options", &[
+        (r##"printf 'a\t\n\n\n\001b\303\251\177\n' | cat -A; printf 'a\n\n\nb' | cat -bs; echo; printf 'a\n' | cat -E; printf '\ta\n' | cat -nT; printf 'a\n' | cat --show-all"##, 0, "a^I$\n$\n$\n^AbM-CM-)^?$\n     1\ta\n\n     2\tb\na$\n     1\t^Ia\na$\n"),
+        (r##"printf 'Feb 2\nfoo\nJan 1\ndec\n' | sort -M; printf '1e3\n20\n-1\nx\n' | sort -g; printf 'a-c\nab\na d\n' | sort -d; printf '2 Mar\n1 Mar\n3 Jan\n' | sort -k2,2M -k1,1n"##, 0, "foo\nJan 1\nFeb 2\ndec\nx\n-1\n20\n1e3\na d\nab\na-c\n3 Jan\n1 Mar\n2 Mar\n"),
+        (r##"printf '1 a\n2 a\n3 b\n' | uniq -f1; printf 'xa\nya\nyb\n' | uniq -s1 -c; printf 'aab\naac\n' | uniq -w2; printf 'a\na\nb\nc\nc\n' | uniq -D; printf 'a\0a\0b\0' | uniq -z | tr '\0' ,; printf 'A\na\nb\n' | uniq --all-repeated -i"##, 0, "1 a\n3 b\n      2 xa\n      1 yb\naab\na\na\nc\nc\na,b,A\na\n"),
+        (r##"echo aXbXc | tr -t Xbc -_; printf 'abc\nde\n' | wc -L; printf 'a\n\nb\n' | nl -w3 -s:; printf 'a\nb\n' | nl -v5 -i5 -nrz; printf 'a\n\n' | nl -ba -nln -w2 -s'|'; printf 'a\nb' | tac; echo; seq -f 'n%03g' 2; seq --format=%.2f 1 .5 2"##, 0, "a-_-c\n3\n  1:a\n    \n  2:b\n000005\ta\n000010\tb\n1 |a\n2 |\nba\n\nn001\nn002\n1.00\n1.50\n2.00\n"),
+        (r##"printf 'a\nb\n' | sed '1i\  two'; printf 'a\n' | sed '1a\   x'; printf '#n\n1p\n' > @/n; printf 'a\nb\n' | sed -f @/n; printf 'a\nb\n' | sed --expression=1d; printf 'a\nb\n' | sed --file=@/n"##, 0, "  two\na\nb\na\n   x\na\nb\na\n"),
+        (r##"cd @; printf '\0bin\nx\n' > b; grep bin b 2> /dev/null; echo $?; grep -c bin b; grep -I bin b; echo $?; grep -a bin b | wc -c; grep -l bin b; printf 'a\0b\n' | grep b 2> /dev/null | wc -c"##, 0, "0\n1\n1\n5\nb\n0\n"),
+        (r##"cd @; echo a > f; sha224sum --tag f | tee s; sha224sum -c s; md5sum -z f | tr '\0' '\n'; echo b > f; sha224sum -c s 2> /dev/null; echo $?; echo aBc | dd conv=ucase 2> /dev/null; echo aBc | dd conv=lcase status=none"##, 0, "SHA224 (f) = 7c297c1793fdad2ac52a68bdd6b8fde3eb59b99c3f8c44710fde5fd7\nf: OK\n60b725f10c9c85c70d97880dfe8191b3  f\nf: FAILED\n1\nABC\nabc\n"),
+    ]);
+}
+
+#[test]
+fn dates_are_shown_and_read_as_date_does() {
+    as_bash("dates_are_shown_and_read_as_date_does", &[
+        (r##"date -u -d @0 '+%c|%x|%X|%r|%e|%k|%l|%-d|%_H|%3N|%P|%^a|%^B|%U|%W|%V|%G|%g|%C|%q|%5Y|%010s|%h|%_5d|%-j|%Ey|%Od|%#p|%:z|%Q|%'"##, 0, "Thu Jan  1 00:00:00 1970|01/01/70|00:00:00|12:00:00 AM| 1| 0|12|1| 0|000|am|THU|JANUARY|00|00|01|1970|70|19|1|01970|0000000000|Jan|    1|1|70|01|am|+00:00|%Q|%\n"),
+        (r##"for d in 2019-12-30 2020-12-31 2021-01-03 2024-12-29 2016-01-01; do date -u -d $d '+%F %V %G %U %W %u %w %j'; done"##, 0, "2019-12-30 01 2020 52 52 1 1 364\n2020-12-31 53 2020 52 52 4 4 366\n2021-01-03 53 2020 01 00 7 0 003\n2024-12-29 52 2024 52 52 7 0 364\n2016-01-01 53 2015 00 00 5 5 001\n"),
+        (r##"date -u -d '2024-02-28 +2 days' +%F; date -u -d '1 Jan 2020 1 month ago' +%F; date -u -d '2024-01-31 12:00:01 UTC + 1 month' '+%F %T'; date -u -d 'Thu, 1 Feb 2024 10:00:00 +0200' +%s; date -u -d '2024-01-01 -1 week' +%F; date -u -d 'nonsense' 2> /dev/null; echo $?; date -u -d '2024-02-30' 2> /dev/null; echo $?; [ $(date -d '1 hour ago' +%s) -lt $(date +%s) ] && echo earlier"##, 0, "2024-03-01\n2019-12-01\n2024-03-02 12:00:01\n1706774400\n2023-12-25\n1\n1\nearlier\n"),
+        (r##"cd @; export TZ=UTC; touch -t 202101020304.05 f; date -r f '+%F %T'; touch -t 9901010000 f; date -r f +%Y; touch -d '2020-01-01 +1 day' f; date -r f +%F; touch -t 2021 f 2> /dev/null; echo $?"##, 0, "2021-01-02 03:04:05\n1999\n2020-01-02\n1\n"),
+    ]);
+}
+
+#[test]
+fn expr_and_the_file_tools_take_the_rest() {
+    as_bash("expr_and_the_file_tools_take_the_rest", &[
+        (r##"expr index hello l; expr '' \| b; expr 0 \| 0; expr a \& 0; expr a \& b; expr \( 1 + 2 \) \* 3 = 9; expr 2 + 3 \* 4; expr match abc 'a\(.\)'; expr substr hello 2 3; expr 10 \< 9; expr a \< b; expr 1 + a 2> /dev/null; echo $?; expr 1 / 0 2> /dev/null; echo $?; expr 1 2 2> /dev/null; echo $?; expr abc : 'x'; echo $?; expr -- 5 - 7; expr length ab + 1"##, 0, "3\nb\n0\n0\na\n1\n14\nb\nell\n0\n1\n2\n2\n2\n0\n1\n-2\n3\n"),
+        (r##"cd @; mkdir -p p/q t; echo 1 > p/q/f; cp --parents p/q/f t; find t | sort; echo old > a; echo new > b; touch -d @100 a; touch -d @200 b; cp -u a b; cat b; cp -u b a; cat a; cp --update a c; cat c"##, 0, "t\nt/p\nt/p/q\nt/p/q/f\nnew\nnew\nnew\n"),
+        (r##"cd @; mkdir -p x/y z; touch x/f; realpath --relative-to=z x/f; realpath --relative-to=x x/y x; realpath --relative-base=x x/y z | sed 's,.*/,,'; [ -O x/f ] && echo mine; [ -G none ] || echo none"##, 0, "../x/f\ny\n.\ny\nz\nmine\nnone\n"),
+        (r##"cd @; a=$(mktemp a.XXXX.c); case $a in a.????.c) echo $a | wc -c;; esac; b=$(mktemp -p . XXXXXX); case $b in ./??????) echo here;; esac; mktemp --suffix=.txt x.XXX | sed 's/\....\./.N./'; mktemp -d -p . --suffix .d | sed 's,.*\.,.,'; mktemp x.XX 2> /dev/null; echo $?; stat -c '%h %f %F' x.*.txt | sed 's/ 81../ 81NN/'"##, 0, "9\nhere\nx.N.txt\n.d\n1\n1 81NN regular empty file\n"),
+    ]);
+}
+
+#[test]
+fn awk_reads_its_files_as_argv_says() {
+    as_bash("awk_reads_its_files_as_argv_says", &[
+        (r##"cd @; echo 1 > f; echo 2 > g; awk '{print x, $1, FILENAME}' x=1 f x=2 g; awk 'BEGIN{print ARGC, ARGV[1], ARGV[2]}' nothere y=1; awk 'BEGIN{ARGV[1]=""} {print FILENAME}' f g; awk 'BEGIN{ARGV[ARGC++]="g"} {s+=$1} END{print s, NR}' f; echo in | awk '{print v, $0}' v=3; awk '{print} END{print v}' f v=9; awk 1 nothere f 2> /dev/null; echo $?"##, 0, "1 1 f\n2 2 g\n3 nothere y=1\ng\n3 2\n3 in\n1\n9\n1\n2\n"),
+    ]);
+}
+
+#[test]
+fn tar_leaves_out_renames_and_appends() {
+    as_bash("tar_leaves_out_renames_and_appends", &[
+        (r##"cd @; mkdir -p t/d/o t/n; echo a > t/a; echo b > t/d/b; echo o > t/d/x.o; echo s > t/n/s; tar -cf a.tar --exclude='*.o' --exclude=n --exclude t/d/o t; tar -tf a.tar | sort; tar -cf b.tar --exclude=./d -C t .; tar -tf b.tar | sed 's,^\./,,' | grep . | sort; printf 'd\n*.o\n' > ex; tar -cf - -X ex t | tar -t | sort; mkdir u; tar --extract --file=a.tar --directory=u --exclude=b; find u | sort"##, 0, "t/\nt/a\nt/d/\nt/d/b\na\nn/\nn/s\nt/\nt/a\nt/n/\nt/n/s\nu\nu/t\nu/t/a\nu/t/d\n"),
+        (r##"cd @; mkdir t; echo a > t/a; ln -s a t/l; tar -cf a.tar --transform 's,^t,pkg-1.0,' t; tar -tf a.tar | sort; tar -tvf a.tar | grep -o 'l -> .*'; mkdir o; tar -xf a.tar -C o --transform='s/pkg-\([0-9.]*\)/v\1/' --xform 's,/a$,/A,'; find o | sort; printf 't/a\n' > names; tar -cf n.tar -T names; tar -tf n.tar; printf 't/a\0t\0' | tar -c --no-recursion --null -T - | tar -t; tar -rf n.tar t/l; tar --list -f n.tar; tar rf new.tar t/a; tar tf new.tar"##, 0, "pkg-1.0/\npkg-1.0/a\npkg-1.0/l\nl -> a\no\no/v1.0\no/v1.0/A\no/v1.0/l\nt/a\nt/a\nt/\nt/a\nt/l\nt/a\n"),
+        (r##"cd @; export TZ=UTC; echo abc > f; chmod 640 f; mkdir d; chmod 755 d; tar --sort=name --mtime='2020-01-02 03:04' --owner=0 --group=0 --numeric-owner -cf a.tar f d; tar -tvf a.tar; rm f; tar -xpf a.tar; date -r f '+%F %T'; touch -d @5 f; echo keep > f; tar -xf a.tar --skip-old-files; cat f; tar -xmf a.tar; [ $(date -r f +%Y) -gt 2020 ] && echo now; tar -caf a.tgz f; gzip -dc a.tgz | tar -t; tar -tf nothere 2> /dev/null; echo $?; tar -czf c.tgz f; tar -rzf c.tgz f 2> /dev/null; echo $?"##, 0, "-rw-r----- 0/0               4 2020-01-02 03:04 f\ndrwxr-xr-x 0/0               0 2020-01-02 03:04 d/\n2020-01-02 03:04:00\nkeep\nnow\nf\n2\n2\n"),
+    ]);
+}

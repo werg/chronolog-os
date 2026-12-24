@@ -28,7 +28,7 @@ fn system() {
         ("nproc --frob", 1, ""),
         ("getconf PAGESIZE; getconf PATH_MAX /", 0, "65536\n4096\n"),
         ("getconf GNU_LIBC_VERSION", 2, ""),
-        ("hostname; uname -n; arch", 0, "chronolog-wasm\nchronolog-wasm\nwasm32-wasip1\n"),
+        ("hostname; uname -n; arch; uname -sm; uname -o", 0, "chronolog-wasm\nchronolog-wasm\nwasm32\nLinux wasm32\nGNU/Linux\n"),
         ("hostname other", 1, ""),
         ("logname; arch -x", 1, "chronolog\n"),
         ("tty; echo $?; tty -s", 1, "not a tty\n1\n"),

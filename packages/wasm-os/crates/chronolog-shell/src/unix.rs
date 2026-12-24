@@ -14,7 +14,7 @@ use std::path::Path;
 /// What `uname -n` and `hostname` say.
 pub const HOSTNAME: &str = "chronolog-wasm";
 /// What `uname -m` and `arch` say.
-pub const MACHINE: &str = "wasm32-wasip1";
+pub const MACHINE: &str = "wasm32";
 /// A run's programs run one at a time.
 pub const PROCESSORS: u32 = 1;
 

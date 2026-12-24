@@ -1301,7 +1301,7 @@ impl Shell {
                 }
                 return rc;
             }
-            "expr" => return self.expr(args, stdout, stderr),
+            "expr" => return crate::expr::run(args, stdout, stderr),
             "printenv" => {
                 let Some(name) = args.first() else { return self.env(args, stdin, stdout, stderr) };
                 let Some(value) = self.env.get(name).filter(|_| self.is_exported(name)) else { return 1 };
@@ -1391,7 +1391,7 @@ impl Shell {
         }
 
         if cmd == "tar" {
-            let cwd = self.cwd.clone();
+            let (cwd, env) = (self.cwd.clone(), Rc::clone(&self.env));
             let mut through = |name: &str, options: &[&str], bytes: &[u8]| {
                 let (mut out, mut err) = (Vec::new(), Vec::new());
                 let options: Vec<String> = options.iter().map(|option| option.to_string()).collect();
@@ -1402,7 +1402,7 @@ impl Shell {
                     code => Err(format!("{}{name} ended with status {code}", String::from_utf8_lossy(&err))),
                 }
             };
-            return crate::archive::tar(args, &cwd, &Input::Given(stdin), stdout, stderr, &mut through);
+            return crate::archive::tar(args, &cwd, &env, &Input::Given(stdin), stdout, stderr, &mut through);
         }
 
         // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
@@ -1650,40 +1650,6 @@ impl Shell {
             child.cwd = path;
         }
         child.dispatch(command, &args[i + 1..], stdin, stdout, stderr)
-    }
-
-    /// `expr`: text comparison, `:` with a pattern, or arithmetic. Its status is 1 for 0 and for nothing.
-    fn expr(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-        let words: Vec<&str> = args.iter().map(String::as_str).collect();
-        let number = |s: &str| s.parse::<i64>().is_ok();
-        let value = match words[..] {
-            ["length", text] => Ok(text.chars().count().to_string()),
-            ["substr", text, from, len] => Ok(text.chars().skip(from.parse::<usize>().unwrap_or(1).max(1) - 1).take(len.parse().unwrap_or(0)).collect()),
-            [text, ":", pattern] | ["match", text, pattern] => regex::Regex::new(&format!("^(?:{})", crate::text::regex_of(pattern, false))).map_err(|e| e.to_string()).map(|regex| {
-                let found = regex.captures(text);
-                if regex.captures_len() > 1 { found.and_then(|c| Some(c.get(1)?.as_str().to_string())).unwrap_or_default() }
-                else { found.map_or(0, |c| c[0].chars().count()).to_string() }
-            }),
-            [text] => Ok(text.to_string()),
-            [a, op @ ("=" | "!=" | "<" | ">" | "<=" | ">="), b] if !number(a) || !number(b) => Ok(i32::from(match op {
-                "=" => a == b, "!=" => a != b, "<" => a < b, ">" => a > b, "<=" => a <= b, _ => a >= b,
-            }).to_string()),
-            [] => Err("missing operand".into()),
-            _ => {
-                let words: Vec<&str> = words.iter().map(|w| if *w == "=" { "==" } else { w }).collect();
-                self.calculate(&words.join(" ")).map(|n| n.to_string())
-            }
-        };
-        match value {
-            Ok(value) => {
-                let _ = writeln!(stdout, "{value}");
-                i32::from(value.is_empty() || value == "0")
-            }
-            Err(e) => {
-                let _ = writeln!(stderr, "expr: {e}");
-                2
-            }
-        }
     }
 
     fn builtin_xargs(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {

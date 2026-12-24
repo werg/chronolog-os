@@ -12,6 +12,8 @@ mod awk;
 mod chronolog_cli;
 mod compare;
 mod coreutils;
+mod dates;
+mod expr;
 mod format;
 mod git;
 mod glob;

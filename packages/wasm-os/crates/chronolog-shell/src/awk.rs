@@ -743,7 +743,13 @@ struct Machine<'a> {
     split: bool,
     /// NF or a field changed since `$0` was last put together
     stale: bool,
-    inputs: Vec<(String, String)>,
+    /// The files that are read, by name: opened once their turn comes. `name=value` sets a variable then.
+    inputs: Vec<String>,
+    /// The text of the one that is read now.
+    text: Option<String>,
+    stdin: &'a Input<'a>,
+    argv: [Place; 2],
+    unread: bool,
     /// The input that is read, how far, and the files `getline < file` reads
     input: usize,
     offset: usize,
@@ -1352,16 +1358,45 @@ impl Machine<'_> {
         Ok(Flow::On)
     }
 
+    /// What ARGV names now, which BEGIN may have changed.
+    fn name_inputs(&mut self) -> Result<(), Fault> {
+        let count = self.value(self.argv[0]).number() as usize;
+        let names: Vec<String> = {
+            let given = self.array(self.argv[1])?;
+            let given: Vec<Value> = (1..count.min(1 << 20)).filter_map(|i| given.get(i.to_string().as_str()).cloned()).collect();
+            given.iter().map(|value| self.text(value).to_string()).collect()
+        };
+        self.inputs = names.into_iter().filter(|name| !name.is_empty()).collect();
+        // Without a file the input is read, after the variables are set
+        if self.inputs.iter().all(|name| assignment(name).is_some()) { self.inputs.push(String::new()); }
+        Ok(())
+    }
+
     /// The next record of the inputs, counted in NR and FNR.
     fn next_input(&mut self) -> Option<String> {
         loop {
-            let separator = self.separator(self.special.rs);
-            let (name, text) = self.inputs.get(self.input)?;
-            if self.offset == 0 {
+            let name = self.inputs.get(self.input)?.clone();
+            if self.text.is_none() {
+                if let Some((variable, value)) = assignment(&name) {
+                    let program = self.program;
+                    if let Some(at) = program.globals.iter().position(|global| global == variable) { self.globals[at] = Cell::Value(Value::Input(text_of(value).into())); }
+                    self.input += 1;
+                    continue;
+                }
+                let bytes = if name.is_empty() || name == "-" { Ok(self.stdin.to_vec()) } else { fs::read(resolve_path(self.cwd, &name)) };
+                let Ok(bytes) = bytes else {
+                    let _ = writeln!(self.err, "awk: cannot open {name} (No such file or directory)");
+                    self.unread = true;
+                    self.input += 1;
+                    continue;
+                };
+                self.text = Some(String::from_utf8_lossy(&bytes).into_owned());
+                self.offset = 0;
                 self.globals[self.special.filename] = Cell::Value(Value::text(name.as_str()));
                 self.globals[self.special.fnr] = Cell::Value(Value::Number(0.0));
             }
-            if let Some(record) = next_record(text, &mut self.offset, &separator) {
+            let separator = self.separator(self.special.rs);
+            if let Some(record) = next_record(self.text.as_deref()?, &mut self.offset, &separator) {
                 for place in [self.special.nr, self.special.fnr] {
                     let count = self.value(place).number() + 1.0;
                     self.globals[place] = Cell::Value(Value::Number(count));
@@ -1369,7 +1404,7 @@ impl Machine<'_> {
                 return Some(record);
             }
             self.input += 1;
-            self.offset = 0;
+            self.text = None;
         }
     }
 
@@ -1421,11 +1456,19 @@ impl Machine<'_> {
         let program = self.program;
         let reads = program.rules.iter().any(|(p, _)| !matches!(p, Pattern::Begin));
         let mut goes_on = ran(self.rules(true))?;
+        if goes_on && reads { self.name_inputs()?; }
         if goes_on && reads { goes_on = ran(self.records())?; }
         // `exit` in a rule still runs END, but not in BEGIN of a program that reads nothing
         if reads || goes_on { ran(self.rules(false))?; }
         Ok(())
     }
+}
+
+/// `name=value` among the files.
+fn assignment(word: &str) -> Option<(&str, &str)> {
+    let (name, value) = word.split_once('=')?;
+    let first = name.bytes().next()?;
+    (!first.is_ascii_digit() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then_some((name, value))
 }
 
 /// The next record of `text`, from `offset` on; an empty separator splits at blank lines.
@@ -1497,14 +1540,8 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
         filename: place("FILENAME"), rstart: place("RSTART"), rlength: place("RLENGTH"), convfmt: place("CONVFMT"),
     };
     let environ = place("ENVIRON");
-    // `name=value` among the files sets a variable before the program reads any
-    let mut files = Vec::new();
-    for arg in args.get(i..).unwrap_or_default() {
-        match arg.split_once('=') {
-            Some((name, value)) if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => given.push((name.into(), text_of(value))),
-            _ => files.push(arg.clone()),
-        }
-    }
+    let argv = [place("ARGC"), place("ARGV")];
+    let operands: Vec<&String> = args.get(i..).unwrap_or_default().iter().collect();
     let given: Vec<(Place, String)> = given.into_iter().map(|(name, value)| (place(&name), value)).collect();
     let mut globals = vec![Cell::Value(Value::Unset); program.globals.len()];
     for (at, value) in [(special.fs, separator.as_deref().unwrap_or(" ")), (special.ofs, " "), (special.ors, "\n"), (special.rs, "\n"), (special.subsep, "\x1c"), (special.convfmt, "%.6g")] {
@@ -1513,25 +1550,19 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
     globals[special.nr] = Cell::Value(Value::Number(0.0));
     globals[environ] = Cell::Array(env.iter().map(|(k, v)| (k.as_str().into(), Value::Input(v.as_str().into()))).collect());
     for (at, value) in given { globals[at] = Cell::Value(Value::Input(value.into())); }
-    let mut inputs = Vec::new();
-    let mut unread = Vec::new();
-    for file in &files {
-        let bytes = if file == "-" { Ok(stdin.to_vec()) } else { fs::read(resolve_path(cwd, file)) };
-        match bytes {
-            Ok(bytes) => inputs.push((file.clone(), String::from_utf8_lossy(&bytes).into_owned())),
-            Err(_) => { unread.push(fail(&format!("cannot open {file} (No such file or directory)"))); }
-        }
-    }
-    if files.is_empty() { inputs.push((String::new(), String::from_utf8_lossy(stdin).into_owned())); }
+    globals[argv[0]] = Cell::Value(Value::Number(operands.len() as f64 + 1.0));
+    globals[argv[1]] = Cell::Array(std::iter::once("awk").chain(operands.iter().map(|name| name.as_str())).enumerate()
+        .map(|(i, name)| (i.to_string().as_str().into(), Value::Input(name.into()))).collect());
     let mut machine = Machine {
-        program: &program, special, globals, frames: Vec::new(), record: "".into(), fields: Vec::new(), split: false, stale: false, inputs, input: 0, offset: 0,
+        program: &program, special, globals, frames: Vec::new(), record: "".into(), fields: Vec::new(), split: false, stale: false, inputs: Vec::new(), text: None, stdin, argv, unread: false, input: 0, offset: 0,
         reading: HashMap::new(), written: HashMap::new(), regexes: HashMap::new(), seed: 0x2545_f491_4f6c_dd1d, zone: Zone::of(env), status: 0,
         inside: vec![false; program.rules.len()], cwd, out: stdout, err: stderr,
     };
     let result = machine.all();
     // Ended without reading all of its input
-    if files.is_empty() && machine.input == 0 && machine.inputs.first().is_some_and(|(_, text)| machine.offset < text.len()) { left_input(stdin); }
-    let status = machine.status;
+    let from_stdin = machine.inputs.get(machine.input).is_some_and(|name| name.is_empty() || name == "-");
+    if from_stdin && machine.text.as_ref().is_some_and(|text| machine.offset < text.len()) { left_input(stdin); }
+    let (status, unread) = (machine.status, machine.unread);
     let written = std::mem::take(&mut machine.written);
     let mut fail = |message: &str| {
         let _ = writeln!(stderr, "awk: {message}");
@@ -1542,7 +1573,7 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
     }
     match result {
         Err(e) => fail(&e),
-        Ok(()) if status == 0 && !unread.is_empty() => 2,
+        Ok(()) if status == 0 && unread => 2,
         Ok(()) => status,
     }
 }

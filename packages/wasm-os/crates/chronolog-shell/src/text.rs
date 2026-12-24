@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
-use crate::zone::{Local, Zone};
+use crate::zone::Zone;
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -112,6 +112,7 @@ pub fn regex_of(pattern: &str, extended: bool) -> String {
 }
 
 #[derive(Default)]
+#[derive(Clone, Copy)]
 struct Grep {
     invert: bool,
     count: bool,
@@ -213,10 +214,10 @@ impl Choice {
 }
 
 pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut fail = |message: &str| {
+    fn failed(stderr: &mut Vec<u8>, message: &str) -> i32 {
         let _ = writeln!(stderr, "grep: {message}");
         2
-    };
+    }
     let (mut include, mut exclude, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
     let mut plain = Vec::new();
     for arg in args {
@@ -229,7 +230,7 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     }
     let (found, mut operands) = match options(&plain, "ivcnqFEGPolLrRwxshHaIU0123456789", "efABCm") {
         Ok(parsed) => parsed,
-        Err(e) => return fail(&e),
+        Err(e) => return failed(stderr, &e),
     };
     let has = |flag: char| found.iter().any(|(c, _)| *c == flag);
     let number = |flags: &str| found.iter().rev().find(|(c, _)| flags.contains(*c)).map(|(_, v)| v.parse::<usize>());
@@ -239,13 +240,13 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
             'e' => patterns.extend(value.split('\n').map(str::to_string)),
             'f' => match read_inputs(&[value.to_string()], cwd, stdin, &mut Vec::new(), "grep") {
                 Ok(bytes) => patterns.extend(String::from_utf8_lossy(&bytes).lines().map(str::to_string)),
-                Err(_) => return fail(&format!("{value}: No such file or directory")),
+                Err(_) => return failed(stderr, &format!("{value}: No such file or directory")),
             },
             _ => {}
         }
     }
     if !has('e') && !has('f') {
-        if operands.is_empty() { return fail("missing pattern"); }
+        if operands.is_empty() { return failed(stderr, "missing pattern"); }
         patterns = operands.remove(0).split('\n').map(str::to_string).collect();
     }
     let extended = has('E') || has('P');
@@ -255,18 +256,27 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     if has('x') { pattern = format!("^(?:{pattern})$"); }
     let regex = match RegexBuilder::new(if patterns.is_empty() { "[^\\s\\S]" } else { &pattern }).case_insensitive(has('i')).build() {
         Ok(regex) => regex,
-        Err(e) => return fail(&unsupported(format!("invalid regular expression: {e}"))),
+        Err(e) => return failed(stderr, &unsupported(format!("invalid regular expression: {e}"))),
     };
     let (Ok(before), Ok(after), Ok(most)) = (number("BC").unwrap_or(Ok(0)), number("AC").unwrap_or(Ok(0)), number("m").transpose()) else {
-        return fail("invalid number of lines");
+        return failed(stderr, "invalid number of lines");
     };
     let search = Grep {
         invert: has('v'), count: has('c'), numbers: has('n'), only: has('o'), files_with: has('l'), files_without: has('L'),
         quiet: has('q'), before, after, most,
     };
     let recursive = has('r') || has('R');
+    // Of a file that is no text only whether it matches is said
+    let silent = Grep { quiet: true, ..search };
+    let shows = !(search.quiet || search.count || search.files_with || search.files_without);
+    let find = |data: &[u8], name: Option<&str>, label: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>| {
+        if has('a') || !(shows || has('I')) || !data.contains(&0) { return search.search(data, name, &regex, stdout); }
+        let matched = if has('I') { 0 } else { silent.search(data, None, &regex, stdout) };
+        if matched > 0 { let _ = writeln!(stderr, "grep: {label}: binary file matches"); }
+        matched
+    };
     if operands.is_empty() && !recursive {
-        let matched = search.search(stdin, None, &regex, stdout);
+        let matched = find(stdin, None, "(standard input)", stdout, stderr);
         let done = matched > 0 && (search.quiet || search.files_with || search.files_without) || search.most.is_some_and(|most| matched >= most);
         if done { left_input(stdin); }
         return i32::from(matched == 0);
@@ -281,9 +291,9 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         match fs::metadata(&path) {
             _ if operand == "-" => files.push((operand, path)),
             Ok(_) if recursive => choice.search(&operand, &path, &mut files),
-            Ok(meta) if meta.is_dir() => rc = if has('s') { 2 } else { fail(&format!("{operand}: Is a directory")) },
+            Ok(meta) if meta.is_dir() => rc = if has('s') { 2 } else { failed(stderr, &format!("{operand}: Is a directory")) },
             Ok(_) => files.push((operand, path)),
-            Err(_) => rc = if has('s') { 2 } else { fail(&format!("{operand}: No such file or directory")) },
+            Err(_) => rc = if has('s') { 2 } else { failed(stderr, &format!("{operand}: No such file or directory")) },
         }
     }
     names = (names || has('H')) && !has('h');
@@ -292,8 +302,8 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     for (name, path) in files {
         let bytes = if name == "-" { Ok(stdin.to_vec()) } else { fs::read(&path) };
         match bytes {
-            Ok(bytes) => total += search.search(&bytes, (names || lists).then_some(name.as_str()), &regex, stdout),
-            Err(e) => rc = fail(&format!("{name}: {e}")),
+            Ok(bytes) => total += find(&bytes, (names || lists).then_some(name.as_str()), &name, stdout, stderr),
+            Err(e) => rc = failed(stderr, &format!("{name}: {e}")),
         }
     }
     // A match decides `-q` whatever else failed
@@ -318,6 +328,10 @@ pub fn rg(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
 #[derive(Clone, Copy, Default)]
 struct Order {
     numeric: bool,
+    general: bool,
+    month: bool,
+    /// Only blanks, letters and digits count.
+    words: bool,
     human: bool,
     version: bool,
     fold: bool,
@@ -329,7 +343,10 @@ struct Order {
 impl Order {
     fn set(&mut self, flag: char) -> bool {
         match flag {
-            'n' | 'g' => self.numeric = true,
+            'n' => self.numeric = true,
+            'g' => self.general = true,
+            'M' => self.month = true,
+            'd' => self.words = true,
             'h' => self.human = true,
             'V' => self.version = true,
             'f' => self.fold = true,
@@ -342,7 +359,21 @@ impl Order {
 
     fn compare(self, a: &str, b: &str) -> Ordering {
         let (a, b) = if self.blanks { (a.trim_start(), b.trim_start()) } else { (a, b) };
-        let order = if self.numeric || self.human {
+        let order = if self.general {
+            // What is no number comes first
+            let value = |s: &str| {
+                let s = s.trim_start();
+                (1..=s.len()).rev().filter(|&end| s.is_char_boundary(end)).find_map(|end| s[..end].parse::<f64>().ok()).unwrap_or(f64::NEG_INFINITY)
+            };
+            value(a).total_cmp(&value(b))
+        } else if self.month {
+            const NAMES: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+            let value = |s: &str| s.trim_start().get(..3).and_then(|s| NAMES.iter().position(|name| s.eq_ignore_ascii_case(name)));
+            value(a).cmp(&value(b))
+        } else if self.words {
+            let kept = |s: &str| s.chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).map(|c| if self.fold { c.to_ascii_uppercase() } else { c }).collect::<String>();
+            kept(a).cmp(&kept(b))
+        } else if self.numeric || self.human {
             let value = |s: &str| {
                 let s = s.trim_start();
                 let sign = usize::from(s.starts_with('-'));
@@ -440,7 +471,7 @@ pub fn sort(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         let _ = writeln!(stderr, "sort: {message}");
         2
     };
-    let (found, files) = match options(args, "ngrufhVsbcCz", "kto") {
+    let (found, files) = match options(args, "ngrufhVsbcCzMdm", "kto") {
         Ok(parsed) => parsed,
         Err(e) => return fail(&e),
     };
@@ -500,7 +531,7 @@ pub fn sort(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
 }
 
 pub fn uniq(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (found, files) = match options(args, "cdui", "") {
+    let (found, files) = match options(args, "cduiDz", "fsw") {
         Ok(parsed) => parsed,
         Err(e) => {
             let _ = writeln!(stderr, "uniq: {e}");
@@ -512,22 +543,39 @@ pub fn uniq(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
         Ok(data) => data,
         Err(rc) => return rc,
     };
+    let mut sizes = [0, 0, usize::MAX];
+    for (flag, value) in found.iter().filter(|(c, _)| "fsw".contains(*c)) {
+        let Ok(size) = value.parse() else {
+            let _ = writeln!(stderr, "uniq: {value}: invalid number");
+            return 1;
+        };
+        sizes["fsw".find(*flag).unwrap_or(0)] = size;
+    }
+    // What of a line is compared: not its first fields and characters, and only so many after those
+    let part = |line: &str| {
+        let mut rest = line;
+        for _ in 0..sizes[0] {
+            let field = rest.trim_start_matches([' ', '\t']);
+            rest = &field[field.find([' ', '\t']).unwrap_or(field.len())..];
+        }
+        let kept: String = rest.chars().skip(sizes[1]).take(sizes[2]).collect();
+        if has('i') { kept.to_lowercase() } else { kept }
+    };
     let text = String::from_utf8_lossy(&data);
+    let end = if has('z') { '\0' } else { '\n' };
     let mut out = Vec::new();
     let mut show = |line: Option<&str>, count: usize| {
         let Some(line) = line.filter(|_| !(has('d') && count < 2) && !(has('u') && count > 1)) else { return };
-        let _ = if has('c') { writeln!(out, "{count:>7} {line}") } else { writeln!(out, "{line}") };
+        let _ = if has('c') { write!(out, "{count:>7} {line}{end}") } else { write!(out, "{line}{end}") };
     };
-    let (mut before, mut count): (Option<&str>, usize) = (None, 0);
-    for line in text.lines() {
-        if before.is_some_and(|b| b == line || (has('i') && b.to_lowercase() == line.to_lowercase())) {
-            count += 1;
-            continue;
-        }
-        show(before, count);
-        (before, count) = (Some(line), 1);
+    let lines: Vec<&str> = text.split_terminator(end).collect();
+    let whole = !has('i') && sizes == [0, 0, usize::MAX];
+    for group in lines.chunk_by(|a, b| if whole { a == b } else { part(a) == part(b) }) {
+        // -D: all of them
+        if has('D') {
+            if group.len() > 1 { group.iter().for_each(|line| show(Some(line), 2)); }
+        } else { show(group.first().copied(), group.len()); }
     }
-    show(before, count);
     let Some(to) = files.get(1) else {
         stdout.extend(out);
         return 0;
@@ -567,7 +615,7 @@ fn tr_set(text: &str) -> Option<Vec<char>> {
 
 pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     // Sets may begin with a dash, so only the first arguments are options
-    let split = args.iter().position(|a| a.len() < 2 || !a.starts_with('-') || !a[1..].chars().all(|c| "dscC".contains(c))).unwrap_or(args.len());
+    let split = args.iter().position(|a| a.len() < 2 || !a.starts_with('-') || !a[1..].chars().all(|c| "dscCt".contains(c))).unwrap_or(args.len());
     let flags: String = args[..split].concat();
     let has = |flag: char| flags.contains(flag);
     let names = &args[split + usize::from(args.get(split).is_some_and(|a| a == "--"))..];
@@ -591,6 +639,10 @@ pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec
         return 1;
     }
     let complement = has('c') || has('C');
+    if has('t') && translates {
+        let len = sets[1].len();
+        sets[0].truncate(len);
+    }
     let first: BTreeSet<char> = sets[0].iter().copied().collect();
     let place = |c: char| if complement { (!first.contains(&c)).then_some(usize::MAX) } else { sets[0].iter().position(|x| *x == c) };
     let change = |c: char| -> Option<char> {
@@ -706,49 +758,59 @@ pub fn paste(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, st
     0
 }
 
-/// `tac`, and `nl` with its usual numbering of the lines that are not empty.
+/// `tac`, and `nl [-b a|t|n] [-w width] [-s separator] [-v first] [-i step] [-n ln|rn|rz]`.
 pub fn lines(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (found, files) = match options(args, "", if cmd == "nl" { "b" } else { "" }) {
-        Ok((found, _)) if found.iter().any(|(_, v)| !matches!(*v, "a" | "t")) => {
-            let _ = writeln!(stderr, "nl: {}", unsupported("unsupported numbering"));
-            return 1;
-        }
-        Ok(parsed) => parsed,
-        Err(e) => {
-            let _ = writeln!(stderr, "{cmd}: {e}");
-            return 1;
-        }
+    let mut fail = |message: &str| {
+        let _ = writeln!(stderr, "{cmd}: {message}");
+        1
     };
-    let all = found.last().is_some_and(|(_, v)| *v == "a");
+    let (found, files) = match options(args, "", if cmd == "nl" { "bwsvin" } else { "" }) {
+        Ok(parsed) => parsed,
+        Err(e) => return fail(&e),
+    };
+    let value = |flag: char, usual: &'static str| found.iter().rev().find(|(c, _)| *c == flag).map_or(usual, |(_, v)| *v);
+    let (body, form) = (value('b', "t"), value('n', "rn"));
+    let (Ok(width), Ok(mut n), Ok(step)) = (value('w', "6").parse::<usize>(), value('v', "1").parse::<i64>(), value('i', "1").parse::<i64>()) else {
+        return fail("invalid number");
+    };
+    if !matches!(body, "a" | "t" | "n") { return fail(&unsupported("unsupported numbering")); }
+    if !matches!(form, "ln" | "rn" | "rz") { return fail(&format!("invalid line numbering format: '{form}'")); }
+    let (width, separator) = (width.clamp(1, 1024), String::from_utf8_lossy(&escapes(value('s', "\t"), Escapes::Quotes).0).into_owned());
     let data = match read_inputs(&files, cwd, stdin, stderr, cmd) {
         Ok(data) => data,
         Err(rc) => return rc,
     };
     let text = String::from_utf8_lossy(&data);
     if cmd == "tac" {
-        for line in text.lines().rev() { let _ = writeln!(stdout, "{line}"); }
+        // A last line without its end is joined to the one before it
+        for line in text.split_inclusive('\n').rev() { stdout.extend(line.bytes()); }
         return 0;
     }
-    let mut n = 0;
     for line in text.lines() {
-        if line.is_empty() && !all {
-            let _ = writeln!(stdout, "       ");
+        if body == "n" || line.is_empty() && body != "a" {
+            let _ = writeln!(stdout, "{:len$}{line}", "", len = width + separator.chars().count());
             continue;
         }
-        n += 1;
-        let _ = writeln!(stdout, "{n:>6}\t{line}");
+        let _ = match form {
+            "ln" => writeln!(stdout, "{n:<width$}{separator}{line}"),
+            "rn" => writeln!(stdout, "{n:>width$}{separator}{line}"),
+            _ => writeln!(stdout, "{n:0>width$}{separator}{line}"),
+        };
+        n = n.saturating_add(step);
     }
     0
 }
 
 /// `seq [-s text] [-w] [first [step]] last`
 pub fn seq(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (mut separator, mut wide) = ("\n".to_string(), false);
+    let (mut separator, mut wide, mut format) = ("\n".to_string(), false, None);
     let mut i = 0;
     while let Some(arg) = args.get(i).filter(|a| a.starts_with('-') && !a[1..].starts_with(|c: char| c.is_ascii_digit() || c == '.')) {
         i += 1;
         if arg == "-w" { wide = true; } else if let Some(text) = arg.strip_prefix("-s") {
             separator = if text.is_empty() { i += 1; args.get(i - 1).cloned().unwrap_or_default() } else { text.into() };
+        } else if let Some(text) = arg.strip_prefix("-f") {
+            format = Some(if text.is_empty() { i += 1; args.get(i - 1).cloned().unwrap_or_default() } else { text.to_string() });
         } else {
             let _ = writeln!(stderr, "seq: {}", unsupported(format!("unsupported option {arg}")));
             return 1;
@@ -773,7 +835,10 @@ pub fn seq(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut i = 0.0;
     while i <= count {
         if i > 0.0 { stdout.extend(separator.bytes()); }
-        let _ = write!(stdout, "{:0>width$}", text(i));
+        match &format {
+            Some(format) => { crate::format::printf(&[format.clone(), text(i)], &BTreeMap::new(), stdout, stderr); }
+            None => { let _ = write!(stdout, "{:0>width$}", text(i)); }
+        }
         i += 1.0;
     }
     stdout.push(b'\n');
@@ -847,9 +912,6 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
     rc
 }
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
 /// The year, month and day so many days after 1970-01-01.
 pub fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
@@ -873,128 +935,14 @@ pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
 
 /// The time that `touch -d` is given.
 pub fn time_of(text: &str, zone: &Zone) -> Option<SystemTime> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-    let (seconds, nanos) = moment(text, now, zone)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let (seconds, nanos) = crate::dates::moment(text, (now.as_secs() as i64, now.subsec_nanos()), zone)?;
     let whole = std::time::Duration::from_secs(seconds.unsigned_abs());
     let time = if seconds < 0 { UNIX_EPOCH.checked_sub(whole) } else { UNIX_EPOCH.checked_add(whole) }?;
     time.checked_add(std::time::Duration::from_nanos(nanos.into()))
 }
 
-/// `@seconds`, `now`, `today`, `yesterday`, `tomorrow`, or `YYYY-MM-DD[THH:MM[:SS[.fraction]]]` with
-/// `Z`, `UTC` or `+hhmm` after it, without one a time of `zone`: the second and the nanoseconds in it.
-fn moment(text: &str, now: i64, zone: &Zone) -> Option<(i64, u32)> {
-    const DAY: i64 = 86_400;
-    // The same time on the clock, so many days on
-    let days_on = |days: i64| zone.moment(now + zone.at(now).offset + days * DAY).or(Some(now + days * DAY));
-    match text {
-        "now" | "today" => return Some((now, 0)),
-        "yesterday" => return days_on(-1).map(|at| (at, 0)),
-        "tomorrow" => return days_on(1).map(|at| (at, 0)),
-        _ => {}
-    }
-    let fraction = |text: &str| text.get(..text.len().min(9)).filter(|t| t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| format!("{t:0<9}").parse::<u32>().ok());
-    if let Some(at) = text.strip_prefix('@') {
-        let (seconds, part) = at.split_once('.').unwrap_or((at, "0"));
-        return Some((seconds.parse().ok()?, fraction(part)?));
-    }
-    let mut text = text.trim();
-    let mut offset = None;
-    if let Some(rest) = text.strip_suffix("UTC").or_else(|| text.strip_suffix('Z')) {
-        (text, offset) = (rest.trim_end(), Some(0));
-    } else if let Some(at) = text.rfind(['+', '-']).filter(|&at| text[..at].contains(':')) {
-        let digits = text[at + 1..].replace(':', "");
-        if !matches!(digits.len(), 2 | 4) || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
-        let n: i64 = digits.parse().ok()?;
-        let east = if digits.len() == 2 { n * 3600 } else { n / 100 * 3600 + n % 100 * 60 };
-        offset = Some(if &text[at..=at] == "-" { -east } else { east });
-        text = text[..at].trim_end();
-    }
-    let (date, time) = text.split_once(['T', ' ']).unwrap_or((text, "0:0"));
-    let date: Vec<i64> = date.split('-').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-    let (time, part) = time.split_once('.').unwrap_or((time, "0"));
-    let time: Vec<i64> = time.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-    let ([year, month @ 1..=12, day @ 1..=31], 2..=3) = (&date[..], time.len()) else { return None };
-    let local = days_of(*year, *month, *day) * DAY + time[0] * 3600 + time[1] * 60 + time.get(2).unwrap_or(&0);
-    let second = match offset {
-        Some(east) => local - east,
-        None => zone.moment(local)?,
-    };
-    Some((second, fraction(part)?))
-}
-
-/// `at` (seconds since 1970) as `zone`'s clocks show it.
-pub fn date_text(format: &str, at: i64, nanos: u32, zone: &Zone) -> String {
-    let Local { offset, name: zone_name, .. } = zone.at(at);
-    let local = at + offset;
-    let (days, second) = (local.div_euclid(86_400), local.rem_euclid(86_400));
-    let (year, month, day) = civil(days);
-    let (hour, minute, second) = (second / 3600, second / 60 % 60, second % 60);
-    let weekday = (days + 4).rem_euclid(7);
-    let half = if hour % 12 == 0 { 12 } else { hour % 12 };
-    let of_year = days - days_of(year, 1, 1) + 1;
-    let (month_name, day_name) = (MONTHS[month as usize - 1], DAYS[weekday as usize]);
-    let mut out = String::new();
-    let mut chars = format.chars();
-    while let Some(c) = chars.next() {
-        if c != '%' {
-            out.push(c);
-            continue;
-        }
-        let mut kind = chars.next();
-        let bare = kind == Some('-');
-        if bare { kind = chars.next(); }
-        let two = |n: i64| if bare { n.to_string() } else { format!("{n:02}") };
-        // `%:z` and `%::z`
-        let mut colons = 0;
-        while kind == Some(':') {
-            colons += 1;
-            kind = chars.next();
-        }
-        let east = format!("{}{:02}", if offset < 0 { '-' } else { '+' }, offset.abs() / 3600);
-        // `%3N`: so many digits
-        if let Some(digits) = kind.and_then(|k| k.to_digit(10)).filter(|d| *d > 0) {
-            if chars.next() == Some('N') { out.push_str(&format!("{nanos:09}")[..(digits as usize).min(9)]); }
-            continue;
-        }
-        out.push_str(&match kind {
-            Some('Y') => year.to_string(),
-            Some('y') => two(year.rem_euclid(100)),
-            Some('m') => two(month),
-            Some('d') => two(day),
-            Some('e') => if bare { day.to_string() } else { format!("{day:>2}") },
-            Some('H') => two(hour),
-            Some('I') => two(half),
-            Some('M') => two(minute),
-            Some('S') => two(second),
-            Some('N') => format!("{nanos:09}"),
-            Some('s') => at.to_string(),
-            Some('j') => if bare { of_year.to_string() } else { format!("{of_year:03}") },
-            Some('F') => format!("{year}-{month:02}-{day:02}"),
-            Some('T') => format!("{hour:02}:{minute:02}:{second:02}"),
-            Some('R') => format!("{hour:02}:{minute:02}"),
-            Some('D') => format!("{month:02}/{day:02}/{:02}", year.rem_euclid(100)),
-            Some('a') => day_name[..3].into(),
-            Some('A') => day_name.into(),
-            Some('b' | 'h') => month_name[..3].into(),
-            Some('B') => month_name.into(),
-            Some('p') => if hour < 12 { "AM" } else { "PM" }.into(),
-            Some('u') => if weekday == 0 { 7 } else { weekday }.to_string(),
-            Some('w') => weekday.to_string(),
-            Some('Z') => zone_name.clone(),
-            Some('z') => match colons {
-                0 => format!("{east}{:02}", offset.abs() / 60 % 60),
-                1 => format!("{east}:{:02}", offset.abs() / 60 % 60),
-                _ => format!("{east}:{:02}:{:02}", offset.abs() / 60 % 60, offset.abs() % 60),
-            },
-            Some('n') => "\n".into(),
-            Some('t') => "\t".into(),
-            Some('%') => "%".into(),
-            Some(other) => format!("%{other}"),
-            None => "%".into(),
-        });
-    }
-    out
-}
+pub use crate::dates::shown as date_text;
 
 /// `date`, in the zone `TZ` names: the clock is the time the run was signed at.
 pub fn date(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -1012,7 +960,7 @@ pub fn date(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
             format = text.into();
         } else if let Some(mut text) = value("--date=", "-d") {
             if text.is_empty() { text = args.next().cloned().unwrap_or_default(); }
-            let Some(moment) = moment(&text, at, &zone) else {
+            let Some(moment) = crate::dates::moment(&text, (at, nanos), &zone) else {
                 let _ = writeln!(stderr, "date: {}", unsupported(format!("invalid date '{text}'")));
                 return 1;
             };

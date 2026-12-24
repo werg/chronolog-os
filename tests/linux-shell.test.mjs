@@ -120,7 +120,7 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   await run('tar --zstd -cf bundle.tar.zst -C tree .')
   assert.equal(await run('tar -xOf bundle.tar.zst a/first'), 'a\n')
   assert.equal(await run('tar cf - tree | tar -xOf - tree/a/first'), 'a\n')
-  await run('tar -xf -', 'bad data', 1)
+  await run('tar -xf -', 'bad data', 2)
 
   // A hard link is a copy, and says so
   const linked = (await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd: 'ln tree/second twin && cat twin' })).result

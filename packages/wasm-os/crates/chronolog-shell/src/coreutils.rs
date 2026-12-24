@@ -127,7 +127,7 @@ pub fn try_run(
         }
         "test" | "[" => cmd_test(cmd, args, cwd, stderr),
         // The shell starts what this asks for
-        "tar" => crate::archive::tar(args, cwd, stdin, stdout, stderr, &mut |name, _, _| Err(unsupported(format!("it needs {name}")))),
+        "tar" => crate::archive::tar(args, cwd, env, stdin, stdout, stderr, &mut |name, _, _| Err(unsupported(format!("it needs {name}")))),
         "gzip" | "gunzip" | "zcat" | "zstd" | "unzstd" | "zstdcat" =>
             crate::archive::run(cmd, args, cwd, stdin, stdout, stderr),
         "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
@@ -311,12 +311,12 @@ pub fn reason(e: &std::io::Error) -> String {
 }
 
 fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(mut given) = Given::read("cat", args, "nu", "", stderr) else { return 1 };
+    let Some(mut given) = Given::read("cat", args, "nubsvetAET", "", stderr) else { return 1 };
     let mut rc = 0;
-    let mut numbered = Vec::new();
+    let mut read = Vec::new();
     if given.names.is_empty() { given.names.push("-".into()); }
-    let number = given.has('n');
-    let out = if number { &mut numbered } else { &mut *stdout };
+    let changes = "nbsvetAET".chars().any(|flag| given.has(flag));
+    let out = if changes { &mut read } else { &mut *stdout };
     for f in &given.names {
         if f == "-" {
             out.extend_from_slice(stdin);
@@ -339,13 +339,36 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
             }
         }
     }
-    if number {
-        for (i, line) in numbered.split_inclusive(|b| *b == b'\n').enumerate() {
-            let _ = write!(stdout, "{:6}\t", i + 1);
-            stdout.extend_from_slice(line);
+    if changes { show_all(&given, &read, stdout); }
+    rc
+}
+
+/// What `cat` is asked to add to its input: numbers, and signs for what is not seen.
+fn show_all(given: &Given, data: &[u8], stdout: &mut Vec<u8>) {
+    let any = |flags: &str| flags.chars().any(|flag| given.has(flag));
+    let (signs, ends, tabs) = (any("vAet"), any("EAe"), any("TAt"));
+    let (mut n, mut empty) = (0, false);
+    for line in data.split_inclusive(|b| *b == b'\n') {
+        let blank = line == b"\n";
+        if blank && empty && given.has('s') { continue; }
+        empty = blank;
+        if given.has('b') && !blank || given.has('n') && !given.has('b') {
+            n += 1;
+            let _ = write!(stdout, "{n:6}\t");
+        }
+        for &b in line {
+            match b {
+                b'\n' => stdout.extend_from_slice(if ends { b"$\n" } else { b"\n" }),
+                b'\t' => stdout.extend_from_slice(if tabs { b"^I" } else { b"\t" }),
+                _ if !signs => stdout.push(b),
+                _ => {
+                    let low = b & 0x7f;
+                    if b >= 0x80 { stdout.extend_from_slice(b"M-"); }
+                    match low { 0..=31 => stdout.extend([b'^', low + 64]), 127 => stdout.extend_from_slice(b"^?"), _ => stdout.push(low) }
+                }
+            }
         }
     }
-    rc
 }
 
 /// `1.5K`: rounded up, with one digit after the point below ten.
@@ -591,7 +614,7 @@ fn cmd_rmdir(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<
 
 /// `touch [-c] [-r file | -d time] file...`: a file has one time here, so -a and -m are the same.
 fn cmd_touch(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("touch", args, "camh", "rd", stderr) else { return 1 };
+    let Some(given) = Given::read("touch", args, "camh", "rdt", stderr) else { return 1 };
     let mut fail = |message: String| {
         let _ = writeln!(stderr, "touch: {message}");
         1
@@ -606,6 +629,21 @@ fn cmd_touch(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stderr:
             Some(time) => time,
             None => return fail(unsupported(format!("invalid date format '{text}'"))),
         }
+    } else if let Some(stamp) = given.value('t') {
+        // [[CC]YY]MMDDhhmm[.ss]
+        let (digits, seconds) = stamp.split_once('.').unwrap_or((stamp, "00"));
+        let year = match digits.len() {
+            8 => crate::text::date_text("%Y", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64, 0, &Zone::of(env)),
+            10 => format!("{}{}", if digits < "69" { 20 } else { 19 }, digits.get(..2).unwrap_or_default()),
+            _ => digits.get(..digits.len().saturating_sub(8)).unwrap_or_default().into(),
+        };
+        let rest = digits.get(digits.len().saturating_sub(8)..).unwrap_or_default();
+        let whole = rest.len() == 8 && year.len() == 4 && digits.bytes().chain(seconds.bytes()).all(|b| b.is_ascii_digit());
+        let text = whole.then(|| format!("{year}-{}-{} {}:{}:{seconds}", &rest[..2], &rest[2..4], &rest[4..6], &rest[6..]));
+        match text.and_then(|text| crate::text::time_of(&text, &Zone::of(env))) {
+            Some(time) => time,
+            None => return fail(format!("invalid date format '{stamp}'")),
+        }
     } else {
         std::time::SystemTime::now()
     };
@@ -616,7 +654,7 @@ fn cmd_touch(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stderr:
         if new && given.has('c') { continue; }
         let made = if new { fs::write(&abs, b"") } else { Ok(()) };
         // A new file has the time it is made at
-        let set = |()| if new && given.value('r').or(given.value('d')).is_none() { Ok(()) } else { links::set_time(&abs, time) };
+        let set = |()| if new && given.value('r').or(given.value('d')).or(given.value('t')).is_none() { Ok(()) } else { links::set_time(&abs, time) };
         if let Err(e) = made.and_then(set) { rc = fail(format!("cannot touch '{a}': {}", reason(&e))); }
     }
     rc
@@ -627,6 +665,8 @@ fn cmd_touch(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stderr:
 struct Copying {
     /// What is there already stays as it is.
     keep: bool,
+    /// But for what is older.
+    newer: bool,
     /// A link is copied as one.
     links: bool,
     times: bool,
@@ -646,7 +686,7 @@ fn copy_recursive(src: &str, dst: &str, how: Copying, done: &mut Vec<(String, St
             let name = entry?.file_name().to_string_lossy().into_owned();
             copy_recursive(&format!("{src}/{name}"), &format!("{dst}/{name}"), how, done)?;
         }
-    } else if how.keep && Path::new(dst).exists() {
+    } else if how.keep && Path::new(dst).exists() || how.newer && fs::metadata(dst).and_then(|there| there.modified()).is_ok_and(|there| md.modified().is_ok_and(|time| time <= there)) {
         return Ok(());
     } else {
         let data = fs::read(src)?;
@@ -692,12 +732,13 @@ pub fn destinations(cmd: &str, given: &Given, cwd: &str, stderr: &mut Vec<u8>) -
 }
 
 fn cmd_cp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("cp", args, "rRafpnvTdPLH", "tM", stderr) else { return 1 };
+    let Some(given) = Given::read("cp", args, "rRafpnvTdPLHuK", "tM", stderr) else { return 1 };
     let recursive = given.has('r') || given.has('R') || given.has('a');
     // `--preserve=list`; the rest of what a list may name does not exist here
     let kept = |what: &str| given.has('a') || given.has('p') || given.value('M').is_some_and(|list| list.split(',').any(|part| part == what || part == "all"));
     let how = Copying {
         keep: given.has('n'),
+        newer: given.has('u'),
         links: !given.has('L') && (recursive || given.has('d') || given.has('P')),
         times: kept("timestamps"),
         modes: kept("mode"),
@@ -705,7 +746,13 @@ fn cmd_cp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
     let mut done = Vec::new();
     let Some(pairs) = destinations("cp", &given, cwd, stderr) else { return 1 };
     let mut rc = 0;
-    for (from, to) in pairs {
+    for (from, mut to) in pairs {
+        if given.has('K') {
+            // --parents: with the directories its name has
+            let target = given.value('t').or(given.names.last().map(String::as_str)).unwrap_or(".");
+            to = format!("{}/{}", target.trim_end_matches('/'), from.trim_start_matches('/'));
+            if let Some((above, _)) = resolve_path(cwd, &to).rsplit_once('/') { let _ = fs::create_dir_all(above); }
+        }
         let (src, dst) = (resolve_path(cwd, &from), resolve_path(cwd, &to));
         let mut fail = |message: String| {
             let _ = writeln!(stderr, "cp: {message}");
@@ -768,7 +815,7 @@ fn cmd_mv(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
         if given.has('n') && Path::new(&dst).exists() { continue; }
         if fs::rename(&src, &dst).is_ok() {
             access::moved(&src, &dst);
-        } else if let Err(e) = copy_recursive(&src, &dst, Copying { links: true, times: true, modes: true, keep: false }, &mut copied)
+        } else if let Err(e) = copy_recursive(&src, &dst, Copying { links: true, times: true, modes: true, ..Copying::default() }, &mut copied)
             .and_then(|()| access::copied(&copied, true).map_err(std::io::Error::other)).and_then(|()| remove_recursive(&src)) {
             fail(format!("cannot move '{from}' to '{to}': {}", reason(&e)));
             continue;
@@ -779,29 +826,29 @@ fn cmd_mv(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
 }
 
 fn cmd_wc(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("wc", args, "lwmc", "", stderr) else { return 1 };
+    let Some(given) = Given::read("wc", args, "lwmcL", "", stderr) else { return 1 };
     let files = &given.names;
-    let shown: Vec<usize> = match "lwmc".chars().enumerate().filter(|(_, c)| given.has(*c)).map(|(i, _)| i).collect::<Vec<_>>() {
+    let shown: Vec<usize> = match "lwmcL".chars().enumerate().filter(|(_, c)| given.has(*c)).map(|(i, _)| i).collect::<Vec<_>>() {
         none if none.is_empty() => vec![0, 1, 3],
         some => some,
     };
     // Several numbers stand in columns, as wide as the largest needs
     let known: u64 = files.iter().filter_map(|f| fs::metadata(resolve_path(cwd, f)).ok()).map(|m| m.len()).sum();
     let width = if shown.len() == 1 && files.len() < 2 { 1 } else if files.is_empty() || files.iter().any(|f| f == "-") { 7 } else { known.to_string().len() };
-    let mut line = |counts: [usize; 4], label: Option<&str>| {
+    let mut line = |counts: [usize; 5], label: Option<&str>| {
         let mut parts: Vec<String> = shown.iter().map(|i| format!("{:>width$}", counts[*i])).collect();
         parts.extend(label.map(str::to_string));
         let _ = writeln!(stdout, "{}", parts.join(" "));
     };
     let count = |data: &[u8]| {
         let text = String::from_utf8_lossy(data);
-        [data.iter().filter(|&&b| b == b'\n').count(), text.split_whitespace().count(), text.chars().count(), data.len()]
+        [data.iter().filter(|&&b| b == b'\n').count(), text.split_whitespace().count(), text.chars().count(), data.len(), text.lines().map(|line| line.chars().count()).max().unwrap_or(0)]
     };
     if files.is_empty() {
         line(count(stdin), None);
         return 0;
     }
-    let mut total = [0; 4];
+    let mut total = [0; 5];
     let mut rc = 0;
     for f in files {
         let counts = if f == "-" { count(stdin) } else {
@@ -814,7 +861,9 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
                 }
             }
         };
+        let longest = total[4].max(counts[4]);
         for (sum, n) in total.iter_mut().zip(counts) { *sum += n; }
+        total[4] = longest;
         line(counts, Some(f));
     }
     if files.len() > 1 { line(total, Some("total")); }
@@ -847,7 +896,7 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
     let printed = given.value('p').map(|format| String::from_utf8_lossy(&escapes(format, Escapes::Quotes).0).into_owned());
     let (format, files) = (printed.as_deref().or(given.value('c')), &given.names);
     let mut letters = format.unwrap_or_default().split('%').skip(1).map(|part| part.chars().next());
-    if let Some(Some(letter)) = letters.find(|c| c.is_some_and(|c| !"nsaAFYy%".contains(c))) {
+    if let Some(Some(letter)) = letters.find(|c| c.is_some_and(|c| !"nsaAFYyXZfhugUG%".contains(c))) {
         let _ = writeln!(stderr, "stat: {}", unsupported(format!("unsupported format %{letter}")));
         return 1;
     }
@@ -867,7 +916,7 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
             let _ = writeln!(stdout, "  File: {name}\n  Size: {}\tType: {kind}", meta.len());
             continue;
         };
-        let mode = if meta.is_symlink() { 0o777 } else if format.contains(['a', 'A']) {
+        let mode = if meta.is_symlink() { 0o777 } else if format.contains(['a', 'A', 'f']) {
             match access::modes(std::slice::from_ref(&path)) {
                 Ok(modes) => modes[0].unwrap_or(0),
                 Err(e) => {
@@ -888,7 +937,12 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
                 Some('a') => write!(stdout, "{mode:o}"),
                 Some('A') => write!(stdout, "{}{}", if meta.is_symlink() { 'l' } else if meta.is_dir() { 'd' } else { '-' }, mode_text(mode)),
                 Some('F') => write!(stdout, "{kind}"),
-                Some('Y') => write!(stdout, "{}", seconds(&meta).as_secs()),
+                // A file has one time, one name and one owner
+                Some('Y' | 'X' | 'Z') => write!(stdout, "{}", seconds(&meta).as_secs()),
+                Some('f') => write!(stdout, "{:x}", mode | if meta.is_symlink() { 0o120_000 } else if meta.is_dir() { 0o040_000 } else { 0o100_000 }),
+                Some('h') => write!(stdout, "1"),
+                Some('u' | 'g') => write!(stdout, "{}", env.get("UID").map_or("1001", String::as_str)),
+                Some('U' | 'G') => write!(stdout, "{}", env.get("USER").map_or("chronolog", String::as_str)),
                 Some('y') => write!(stdout, "{}", crate::text::date_text("%F %T.%N %z", seconds(&meta).as_secs() as i64, seconds(&meta).subsec_nanos(), &Zone::of(env))),
                 Some('%') => write!(stdout, "%"),
                 Some(other) => write!(stdout, "%{other}"),
@@ -901,31 +955,34 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
 }
 
 /// `rwxr-xr-x`
-fn mode_text(mode: u32) -> String {
+pub fn mode_text(mode: u32) -> String {
     (0..9).map(|bit| if mode >> (8 - bit) & 1 == 1 { ['r', 'w', 'x'][bit % 3] } else { '-' }).collect()
 }
 
 fn cmd_uname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("uname", args, "asnrvm", "", stderr) else { return 1 };
-    let known = [('s', "ChronologOS"), ('n', crate::unix::HOSTNAME), ('r', "1.0.0"), ('v', "cposix/v1"), ('m', crate::unix::MACHINE)];
+    let Some(given) = Given::read("uname", args, "asnrvmo", "", stderr) else { return 1 };
+    // Scripts ask which commands and files they may count on, and those are a Linux system's; the
+    // machine is what a program's own `uname` says
+    let known = [('s', "Linux"), ('n', crate::unix::HOSTNAME), ('r', "1.0.0"), ('v', "Chronolog OS"), ('m', crate::unix::MACHINE), ('o', "GNU/Linux")];
     let shown: Vec<&str> = known.iter().filter(|(c, _)| given.has('a') || given.has(*c) || (given.found.is_empty() && *c == 's')).map(|(_, text)| *text).collect();
     let _ = writeln!(stdout, "{}", shown.join(" "));
     0
 }
 
-/// `test`'s and `[[`'s operators on one word.
 /// `test` with the arguments of a shell that has looked at them.
 pub fn dispatch_test(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
     cmd_test(cmd, args, cwd, stderr)
 }
 
+/// `test`'s and `[[`'s operators on one word.
 pub fn test_unary(op: &str, value: &str, cwd: &str) -> Result<bool, String> {
     let path = || resolve_path(cwd, value);
     let is = |check: fn(&fs::Metadata) -> bool| !value.is_empty() && fs::metadata(path()).is_ok_and(|m| check(&m));
     Ok(match op {
         "-z" => value.is_empty(),
         "-n" => !value.is_empty(),
-        "-e" | "-a" => is(|_| true),
+        // Every file is its reader's own
+        "-e" | "-a" | "-O" | "-G" => is(|_| true),
         "-f" => is(|m| m.is_file()),
         "-d" => is(|m| m.is_dir()),
         "-s" => is(|m| m.len() > 0),
@@ -1076,7 +1133,7 @@ fn cmd_diff(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &
 }
 
 fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(mut given) = Given::read(cmd, args, "cbtqS", "", stderr) else { return 1 };
+    let Some(mut given) = Given::read(cmd, args, "cbtqSgz", "", stderr) else { return 1 };
     let hex = |sum: &[u8]| sum.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let hash = |data: &[u8]| match cmd {
         "sha1sum" => sdk::sha1_hex(data),
@@ -1088,11 +1145,16 @@ fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mu
     };
     let read = |name: &str| if name == "-" { Ok(stdin.to_vec()) } else { fs::read(resolve_path(cwd, name)) };
     if given.names.is_empty() { given.names.push("-".into()); }
+    let tag = cmd.trim_end_matches("sum").to_uppercase();
     let mut rc = 0;
     if !given.has('c') {
         for f in &given.names {
             match read(f) {
-                Ok(bytes) => { let _ = writeln!(stdout, "{} {}{f}", hash(&bytes), if given.has('b') { '*' } else { ' ' }); }
+                Ok(bytes) => {
+                    let end = if given.has('z') { '\0' } else { '\n' };
+                    let _ = if given.has('g') { write!(stdout, "{tag} ({f}) = {}{end}", hash(&bytes)) }
+                        else { write!(stdout, "{} {}{f}{end}", hash(&bytes), if given.has('b') { '*' } else { ' ' }) };
+                }
                 Err(e) => {
                     let _ = writeln!(stderr, "{cmd}: {f}: {}", reason(&e));
                     rc = 1;
@@ -1114,7 +1176,9 @@ fn cmd_hashsum(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mu
         let (mut read_any, mut malformed, mut unread, mut wrong) = (false, 0, 0, 0);
         for line in text.lines().filter(|l| !l.is_empty()) {
             let entry = line.split_once(' ').filter(|(sum, _)| sum.len() == digits && sum.bytes().all(|b| b.is_ascii_hexdigit()));
-            let Some((sum, name)) = entry.and_then(|(sum, name)| Some((sum, name.strip_prefix([' ', '*'])?))) else {
+            // Also `SHA256 (name) = sum`
+            let tagged = line.strip_prefix(&tag).and_then(|rest| rest.strip_prefix(" (")?.rsplit_once(") = ")).map(|(name, sum)| (sum, name));
+            let Some((sum, name)) = tagged.or(entry.and_then(|(sum, name)| Some((sum, name.strip_prefix([' ', '*'])?)))) else {
                 malformed += 1;
                 continue;
             };
@@ -1297,32 +1361,34 @@ fn cmd_who(identity: &ProcessIdentity, stdout: &mut Vec<u8>) -> i32 {
 }
 
 fn cmd_mktemp(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("mktemp", args, "dqut", "p", stderr) else { return 1 };
-    let template = given.names.first().map_or("tmp.XXXXXXXXXX", String::as_str);
-    let stem = template.trim_end_matches('X');
-    let width = template.len() - stem.len();
-    if width < 3 {
-        let _ = writeln!(stderr, "mktemp: {}", unsupported(format!("too few X's in template '{template}'")));
+    let Some(given) = Given::read("mktemp", args, "dqut", "pS", stderr) else { return 1 };
+    let template = given.names.first().map_or("tmp.XXXXXXXXXX", String::as_str).to_string() + given.value('S').unwrap_or_default();
+    // The last row of X is filled in; what comes after it stays
+    let end = template.rfind('X').map_or(0, |at| at + 1);
+    let stem = template[..end].trim_end_matches('X');
+    let (width, ending) = (end - stem.len(), &template[end..]);
+    if width < 3 || ending.contains('/') {
+        let _ = writeln!(stderr, "mktemp: too few X's in template '{template}'");
         return 1;
     }
     // A template is a path from here, but without one or with -p or -t it is a name in that directory
     let dir = match given.value('p') {
-        Some(dir) => resolve_path(cwd, dir),
-        None if given.names.is_empty() || given.has('t') => env.get("TMPDIR").filter(|dir| !dir.is_empty()).map_or("/tmp".into(), |dir| resolve_path(cwd, dir)),
-        None => cwd.to_string(),
+        Some(dir) if !dir.is_empty() => dir.trim_end_matches('/').to_string() + "/",
+        None if !given.names.is_empty() && !given.has('t') => String::new(),
+        _ => env.get("TMPDIR").filter(|dir| !dir.is_empty()).map_or("/tmp", String::as_str).trim_end_matches('/').to_string() + "/",
     };
-    let relative = given.value('p').is_none() && !given.names.is_empty() && !given.has('t') && !stem.starts_with('/');
     for n in 1..=999u32 {
-        let path = resolve_path(&dir, &format!("{stem}{n:0width$}"));
+        let name = format!("{dir}{stem}{n:0width$}{ending}");
+        let path = resolve_path(cwd, &name);
         if Path::new(&path).exists() { continue; }
         let made = if given.has('u') { Ok(()) } else if given.has('d') { fs::create_dir(&path) } else { fs::write(&path, b"") };
         return match made {
             Ok(()) => {
-                let _ = if relative { writeln!(stdout, "{stem}{n:0width$}") } else { writeln!(stdout, "{path}") };
+                let _ = writeln!(stdout, "{name}");
                 0
             }
             Err(e) => {
-                if !given.has('q') { let _ = writeln!(stderr, "mktemp: {path}: {}", reason(&e)); }
+                if !given.has('q') { let _ = writeln!(stderr, "mktemp: {name}: {}", reason(&e)); }
                 1
             }
         };
@@ -1359,8 +1425,17 @@ fn above_exists(path: &str) -> bool {
     Path::new(path).parent().is_none_or(Path::exists)
 }
 
+/// The way from the directory `from` to `to`.
+fn relative_path(from: &str, to: &str) -> String {
+    let parts = |path: &str| path.split('/').filter(|part| !part.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let (from, to) = (parts(from), parts(to));
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let way: Vec<&str> = from[shared..].iter().map(|_| "..").chain(to[shared..].iter().map(String::as_str)).collect();
+    if way.is_empty() { ".".into() } else { way.join("/") }
+}
+
 fn cmd_realpath(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("realpath", args, "ems", "", stderr) else { return 1 };
+    let Some(given) = Given::read("realpath", args, "emsqz", "RB", stderr) else { return 1 };
     if given.names.is_empty() {
         let _ = writeln!(stderr, "realpath: missing operand");
         return 1;
@@ -1370,7 +1445,12 @@ fn cmd_realpath(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut V
         let path = resolve_path(cwd, name);
         let path = if given.has('s') { path } else { links::resolved(&path).unwrap_or(path) };
         if given.has('m') || Path::new(&path).exists() || (!given.has('e') && above_exists(&path)) {
-            let _ = writeln!(stdout, "{path}");
+            let real = |dir: &str| { let dir = resolve_path(cwd, dir); links::resolved(&dir).unwrap_or(dir) };
+            // --relative-base: only what is below it is said from there
+            let base = given.value('B').map(real);
+            let inside = base.as_ref().is_none_or(|base| Path::new(&path).starts_with(base));
+            let from = given.value('R').map(real).or(base).filter(|_| inside);
+            let _ = write!(stdout, "{}{}", from.map_or(path.clone(), |from| relative_path(&from, &path)), if given.has('z') { '\0' } else { '\n' });
         } else {
             let _ = writeln!(stderr, "realpath: {name}: No such file or directory");
             rc = 1;
@@ -1695,7 +1775,7 @@ fn dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>) -> Result
     let (mut if_path, mut of_path) = (None::<&str>, None::<&str>);
     let (mut ibs, mut obs) = (512u64, 512u64);
     let (mut count, mut skip, mut seek) = (None::<u64>, 0u64, 0u64);
-    let (mut status, mut notrunc) = ("", false);
+    let (mut status, mut notrunc, mut case) = ("", false, None);
     for a in args {
         let (k, v) = a.split_once('=').ok_or_else(|| format!("unrecognized operand '{a}'"))?;
         let number = || parse_size(v).ok_or_else(|| format!("invalid number: '{v}'"));
@@ -1710,7 +1790,10 @@ fn dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>) -> Result
             "skip" => skip = number()?,
             "seek" => seek = number()?,
             "status" if matches!(v, "none" | "noxfer" | "progress") => status = v,
-            "conv" if v.split(',').all(|c| matches!(c, "fsync" | "fdatasync" | "notrunc")) => notrunc |= v.split(',').any(|c| c == "notrunc"),
+            "conv" if v.split(',').all(|c| matches!(c, "fsync" | "fdatasync" | "notrunc" | "ucase" | "lcase")) => {
+                notrunc |= v.split(',').any(|c| c == "notrunc");
+                case = v.split(',').find(|c| c.ends_with("case"));
+            }
             "iflag" if v == "fullblock" => {}
             _ => return Err(unsupported(format!("unsupported operand {a}")).to_string()),
         }
@@ -1755,6 +1838,7 @@ fn dd(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>) -> Result
         if room == 0 { break; }
         let read = input.read(&mut buffer[..room]).map_err(|e| format!("error reading '{}': {e}", if_path.unwrap_or("standard input")))?;
         if read == 0 { break; }
+        match case { Some("ucase") => buffer[..read].make_ascii_uppercase(), Some(_) => buffer[..read].make_ascii_lowercase(), None => {} }
         if let Some((p, file)) = &mut output {
             file.write_all(&buffer[..read]).map_err(|e| format!("error writing '{p}': {e}"))?;
         } else if of_path.is_none() {

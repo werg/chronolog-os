@@ -194,96 +194,208 @@ fn filter(
     Ok(())
 }
 
-struct Tar<'a> {
+/// `--transform`: a `sed` substitution for the names, and whether links lead to changed names too.
+struct Rename {
+    script: String,
+    extended: bool,
+    links: bool,
+}
+
+impl Rename {
+    fn parse(text: &str) -> Result<Self, String> {
+        let mark = text.strip_prefix('s').and_then(|rest| rest.chars().next()).ok_or_else(|| format!("invalid transform expression: {text}"))?;
+        let end = text.rfind(mark).unwrap_or(0) + mark.len_utf8();
+        let (script, flags) = text.split_at(end);
+        if text.starts_with("flags=") || flags.contains(['R', 'H']) || script.contains(';') && flags.is_empty() && text.contains(";s") {
+            return Err(unsupported(format!("unsupported transform expression: {text}")));
+        }
+        let kept: String = flags.chars().filter(|c| !"rsShx".contains(*c)).collect();
+        Ok(Self { script: format!("{script}{kept}"), extended: flags.contains('x'), links: !flags.contains('S') })
+    }
+
+    /// The names after it, all at once.
+    fn change(&self, names: &[String], cwd: &str) -> Result<Vec<String>, String> {
+        let args = [if self.extended { "-E" } else { "-s" }, "-e", &self.script].map(str::to_string);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        if names.is_empty() { return Ok(Vec::new()); }
+        let status = crate::sed::run(&args, cwd, &Input::Given((names.join("\n") + "\n").as_bytes()), &mut out, &mut err);
+        let changed: Vec<String> = String::from_utf8_lossy(&out).lines().map(str::to_string).collect();
+        if status != 0 || changed.len() != names.len() { return Err(format!("--transform: {}", String::from_utf8_lossy(&err).trim())); }
+        Ok(changed)
+    }
+}
+
+struct Tar {
     action: char,
     codec: Codec,
-    file: &'a str,
+    /// `-a`: how it is compressed is said by its name.
+    by_name: bool,
+    file: String,
+    cwd: String,
     dir: PathBuf,
     strip: usize,
-    operands: Vec<&'a str>,
+    operands: Vec<String>,
     to_stdout: bool,
     verbose: bool,
     /// `--format=ustar`, for a new archive.
     ustar: bool,
     /// `-h`: a new archive has the files that links lead to, and not the links.
     follow: bool,
+    /// `--exclude`, and whether it holds only from the start of a name on.
+    exclude: Vec<(crate::glob::Glob, bool)>,
+    renames: Vec<Rename>,
+    /// `--mtime`: the time of all that a new archive has. Without it there is none.
+    time: u64,
+    /// `-m`: what is unpacked has the time of now.
+    now: bool,
+    recursive: bool,
+    /// `--skip-old-files`
+    skip_old: bool,
+    /// Of `TZ`, for a listing with `-v`
+    zone: crate::zone::Zone,
 }
 
-fn parse<'a>(args: &'a [String], cwd: &str) -> Result<Tar<'a>, String> {
+impl Tar {
+    fn excluded(&self, name: &str) -> bool {
+        if self.exclude.is_empty() { return false; }
+        let starts = || std::iter::once(0).chain(name.match_indices('/').map(|(at, _)| at + 1));
+        let ends = || name.match_indices('/').map(|(at, _)| at).chain([name.len()]);
+        self.exclude.iter().any(|(glob, anchored)| starts().filter(|start| *start == 0 || !anchored).any(|start| ends().any(|end| end > start && glob.matches(&name[start..end]))))
+    }
+
+    fn exclude(&mut self, pattern: &str) {
+        let pattern = pattern.trim_end_matches('/');
+        let (pattern, anchored) = pattern.strip_prefix("./").map_or((pattern, false), |rest| (rest, true));
+        if !pattern.is_empty() { self.exclude.push((crate::glob::Glob::new(pattern), anchored)); }
+    }
+
+    /// The names after every `--transform`.
+    fn renamed(&self, mut names: Vec<String>, links: bool) -> Result<Vec<String>, String> {
+        for rename in self.renames.iter().filter(|rename| rename.links || !links) { names = rename.change(&names, &self.cwd)?; }
+        Ok(names)
+    }
+}
+
+fn parse(args: &[String], cwd: &str, env: &std::collections::BTreeMap<String, String>, stdin: &Input) -> Result<Tar, String> {
+    let zone = crate::zone::Zone::of(env);
     let mut t = Tar {
-        action: ' ',
-        codec: Codec::Plain,
-        file: "-",
-        dir: cwd.into(),
-        strip: 0,
-        operands: vec![],
-        to_stdout: false,
-        verbose: false,
-        ustar: false,
-        follow: false,
+        action: ' ', codec: Codec::Plain, by_name: false, file: "-".into(), cwd: cwd.into(), dir: cwd.into(), strip: 0, operands: vec![], to_stdout: false, verbose: false,
+        ustar: false, follow: false, exclude: vec![], renames: vec![], time: 0, now: false, recursive: true, skip_old: false, zone,
     };
-    let mut args = args.iter().map(String::as_str).peekable();
+    let lines = |name: &str, end: char| -> Result<Vec<String>, String> {
+        let bytes = if name == "-" { stdin.to_vec() } else { fs::read(resolve_path(cwd, name)).map_err(|e| format!("{name}: {e}"))? };
+        Ok(String::from_utf8_lossy(&bytes).split(end).filter(|line| !line.is_empty()).map(str::to_string).collect())
+    };
+    let null = if args.iter().any(|arg| arg == "--null") { '\0' } else { '\n' };
+    let mut args = args.iter().map(String::as_str);
     let mut first = true;
     let mut mode_asked = false;
     while let Some(s) = args.next() {
+        let bundled = std::mem::take(&mut first);
         if s == "--" {
-            t.operands.extend(args);
+            t.operands.extend(args.map(str::to_string));
             break;
         }
-        if s == "--zstd" {
-            t.codec = Codec::Zstd;
-        } else if s == "--gzip" {
-            t.codec = Codec::Gzip;
-        } else if let Some(program) = ["xz", "bzip2", "lzip"].into_iter().find(|name| s.strip_prefix("--") == Some(name)) {
-            t.codec = Codec::Program(program);
-        } else if let Some(n) = s.strip_prefix("--strip-components=") {
-            t.strip = n.parse().map_err(|_| "expected component count")?;
-        } else if let Some(format) = s.strip_prefix("--format=") {
-            t.ustar = match format {
-                "ustar" => true,
-                "gnu" => false,
-                _ => return Err(unsupported(format!("unsupported format {format}"))),
+        // Each option as its letter, or by its name when it has none
+        let mut options: Vec<(String, Option<String>)> = Vec::new();
+        if let Some(long) = s.strip_prefix("--") {
+            let (name, value) = long.split_once('=').map_or((long, None), |(name, value)| (name, Some(value.to_string())));
+            let letter = match name {
+                "create" => "c", "extract" | "get" => "x", "list" => "t", "append" => "r", "file" => "f", "directory" => "C", "to-stdout" => "O", "verbose" => "v",
+                "gzip" | "gunzip" | "ungzip" => "z", "xz" => "J", "bzip2" => "j", "auto-compress" => "a", "dereference" => "h", "touch" => "m", "files-from" => "T",
+                "exclude-from" => "X", "preserve-permissions" | "same-permissions" => "p", other => other,
             };
-        } else if s.starts_with("--warning=") {
-            // Which warnings to show, and this shows none
-        } else if s.starts_with("--mode=") {
-            // GNU tar gives files their archive's modes all the same
-            mode_asked = true;
-        } else if !s.starts_with("--") && (first || (s.starts_with('-') && s != "-")) {
-            for flag in s.strip_prefix('-').unwrap_or(s).chars() {
-                match flag {
-                    'c' | 'x' | 't' if t.action == ' ' => t.action = flag,
-                    'f' => t.file = args.next().ok_or("expected archive path")?,
-                    'C' => {
-                        t.dir = resolve_path(cwd, args.next().ok_or("expected directory")?).into()
-                    }
-                    'O' => t.to_stdout = true,
-                    'z' => t.codec = Codec::Gzip,
-                    'J' => t.codec = Codec::Program("xz"),
-                    'j' => t.codec = Codec::Program("bzip2"),
-                    'v' => t.verbose = true,
-                    'h' => t.follow = true,
-                    _ => return Err(unsupported(format!("unsupported or repeated option -{flag}"))),
+            options.push((letter.into(), value));
+        } else if bundled || s.starts_with('-') && s != "-" {
+            let letters = s.strip_prefix('-').unwrap_or(s);
+            for (at, letter) in letters.char_indices() {
+                // `-fname`; in `czf name` the letters take their values in turn from what follows
+                let rest = &letters[at + letter.len_utf8()..];
+                if s.starts_with('-') && "fCTX".contains(letter) && !rest.is_empty() {
+                    options.push((letter.into(), Some(rest.into())));
+                    break;
                 }
+                options.push((letter.into(), None));
             }
-        } else if s.starts_with("--") {
-            return Err(unsupported(format!("unsupported option {s}")));
         } else {
-            t.operands.push(s);
+            t.operands.push(s.into());
+            continue;
         }
-        first = false;
+        for (option, given) in options {
+            let has_value = given.is_some();
+            let mut value = |what: &str| given.clone().or_else(|| args.next().map(str::to_string)).ok_or_else(|| format!("expected {what}"));
+            match option.as_str() {
+                "c" | "x" | "t" | "r" if t.action == ' ' && !has_value => t.action = option.chars().next().unwrap_or(' '),
+                "f" => t.file = value("archive path")?,
+                "C" => t.dir = resolve_path(cwd, &value("directory")?).into(),
+                "T" => t.operands.extend(lines(&value("file of names")?, null)?),
+                "X" => for pattern in lines(&value("file of patterns")?, '\n')? { t.exclude(&pattern); },
+                "O" => t.to_stdout = true,
+                "z" => t.codec = Codec::Gzip,
+                "zstd" => t.codec = Codec::Zstd,
+                "J" => t.codec = Codec::Program("xz"),
+                "j" => t.codec = Codec::Program("bzip2"),
+                "lzip" => t.codec = Codec::Program("lzip"),
+                "a" => t.by_name = true,
+                "v" => t.verbose = true,
+                "h" => t.follow = true,
+                "m" => t.now = true,
+                "strip-components" => t.strip = value("component count")?.parse().map_err(|_| "expected component count")?,
+                "format" => t.ustar = match value("format")?.as_str() {
+                    "ustar" => true,
+                    "gnu" => false,
+                    format => return Err(unsupported(format!("unsupported format {format}"))),
+                },
+                "exclude" => { let pattern = value("pattern")?; t.exclude(&pattern); }
+                "exclude-vcs" => for name in [".git", ".gitignore", ".gitattributes", ".gitmodules", ".svn", ".hg", ".hgignore", ".bzr", "CVS"] { t.exclude(name); },
+                "transform" | "xform" => t.renames.push(Rename::parse(&value("expression")?)?),
+                "mtime" => {
+                    let text = value("time")?;
+                    let time = crate::text::time_of(&text, &t.zone).ok_or_else(|| unsupported(format!("invalid time '{text}'")))?;
+                    t.time = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                }
+                "no-recursion" => t.recursive = false,
+                "skip-old-files" => t.skip_old = true,
+                "owner" | "group" => {
+                    let owner = value("owner")?;
+                    if !matches!(owner.as_str(), "0" | "root" | "root:0" | "0:0") { return Err(unsupported(format!("unsupported owner {owner}: an archive names none"))); }
+                }
+                "sort" => {
+                    let order = value("order")?;
+                    if !matches!(order.as_str(), "name" | "none") { return Err(unsupported(format!("unsupported order {order}"))); }
+                }
+                // GNU tar gives files their archive's modes all the same
+                "mode" => { value("mode")?; mode_asked = true; }
+                // Which warnings to show, and this shows none
+                "warning" => { value("warning")?; }
+                // As it is here without them
+                "p" | "o" | "null" | "numeric-owner" | "no-same-owner" | "no-same-permissions" | "overwrite" | "wildcards" | "no-xattrs" | "no-acls" | "no-selinux"
+                    | "delay-directory-restore" | "recursion" if !has_value => {}
+                _ if s.starts_with("--") => return Err(unsupported(format!("unsupported option {s}"))),
+                flag => return Err(unsupported(format!("unsupported or repeated option -{flag}"))),
+            }
+        }
     }
+    if t.by_name && t.codec == Codec::Plain {
+        let ends = |names: &[&str]| names.iter().any(|name| t.file.ends_with(name));
+        t.codec = if ends(&[".gz", ".tgz"]) { Codec::Gzip } else if ends(&[".zst", ".tzst"]) { Codec::Zstd } else if ends(&[".xz", ".txz"]) { Codec::Program("xz") }
+            else if ends(&[".bz2", ".tbz2", ".tbz"]) { Codec::Program("bzip2") } else if ends(&[".lz"]) { Codec::Program("lzip") } else { Codec::Plain };
+    }
+    let new = matches!(t.action, 'c' | 'r');
     if t.action == ' ' {
-        return Err("specify -c, -t or -x".into());
+        return Err("specify -c, -r, -t or -x".into());
     }
-    if t.action == 'c' && mode_asked {
+    if new && mode_asked {
         return Err(unsupported("--mode is not supported for a new archive".into()));
     }
-    if t.action == 'c' && t.operands.is_empty() {
+    if new && t.operands.is_empty() {
         return Err("missing file operand".into());
     }
-    if t.action == 'c' && (t.to_stdout || t.strip > 0) {
+    if new && (t.to_stdout || t.strip > 0) {
         return Err("invalid create option".into());
+    }
+    if t.action == 'r' && (t.codec != Codec::Plain || t.file == "-") {
+        return Err("cannot update compressed archives".into());
     }
     Ok(t)
 }
@@ -297,7 +409,7 @@ enum Member {
 
 fn members(t: &Tar, archive: Option<&PathBuf>, listing: &mut Vec<u8>) -> Result<Vec<(String, PathBuf, Member)>, String> {
     let mut found = Vec::new();
-    let mut pending: Vec<String> = t.operands.iter().rev().map(|s| s.to_string()).collect();
+    let mut pending: Vec<String> = t.operands.iter().rev().cloned().collect();
     while let Some(name) = pending.pop() {
         let name = name.trim_end_matches('/');
         let name = if name == "." { "." } else { relative(name, 0)? };
@@ -305,13 +417,13 @@ fn members(t: &Tar, archive: Option<&PathBuf>, listing: &mut Vec<u8>) -> Result<
         let path = if t.follow { t.dir.join(name) } else {
             match name.rsplit_once('/') { Some((above, last)) => target(&t.dir, above)?.join(last), None => t.dir.join(name) }
         };
-        if Some(&path) == archive {
+        if Some(&path) == archive || t.excluded(name) {
             continue;
         }
         let meta = if t.follow || name == "." { fs::metadata(&path) } else { fs::symlink_metadata(&path) }.map_err(|e| format!("{name}: {e}"))?;
         let member = if meta.is_dir() {
             let mut children = Vec::new();
-            for entry in fs::read_dir(&path).map_err(|e| e.to_string())? {
+            for entry in fs::read_dir(&path).into_iter().filter(|_| t.recursive).flatten() {
                 let file = entry
                     .map_err(|e| e.to_string())?
                     .file_name()
@@ -341,7 +453,38 @@ fn members(t: &Tar, archive: Option<&PathBuf>, listing: &mut Vec<u8>) -> Result<
         }
         found.push((name.to_string(), path, member));
     }
+    if !t.renames.is_empty() {
+        let names = t.renamed(found.iter().map(|(name, ..)| name.clone()).collect(), false)?;
+        for ((name, ..), new) in found.iter_mut().zip(names) { *name = new; }
+        for (_, _, member) in &mut found {
+            if let Member::Link(to) = member { *to = t.renamed(vec![to.clone()], true)?.remove(0); }
+        }
+        found.retain(|(name, ..)| !name.is_empty());
+    }
     Ok(found)
+}
+
+/// Where the members of an archive end.
+fn end_of(path: &Path) -> Result<u64, String> {
+    let mut reader = tar::Archive::new(BufReader::with_capacity(PIECE, fs::File::open(path).map_err(|e| e.to_string())?));
+    let mut end = 0;
+    for entry in reader.entries().map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        end = entry.raw_file_position() + entry.header().entry_size().map_err(|e| e.to_string())?.next_multiple_of(512);
+    }
+    Ok(end)
+}
+
+/// `-r`: put new members after those an archive has.
+fn append(t: &Tar, out: &mut Vec<u8>) -> Result<(), String> {
+    let path = PathBuf::from(resolve_path(&t.cwd, &t.file));
+    let members = members(t, Some(&path), out)?;
+    let end = if path.exists() { end_of(&path)? } else { 0 };
+    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{}: {e}", t.file))?;
+    file.set_len(end).and_then(|()| io::Seek::seek(&mut file, io::SeekFrom::Start(end))).map_err(|e| format!("{}: {e}", t.file))?;
+    let mut sink = BufWriter::with_capacity(PIECE, file);
+    write_members(t, &members, &mut sink)?;
+    sink.flush().map_err(|e| e.to_string())
 }
 
 fn write_members(t: &Tar, members: &[(String, PathBuf, Member)], sink: &mut dyn Write) -> Result<(), String> {
@@ -352,7 +495,7 @@ fn write_members(t: &Tar, members: &[(String, PathBuf, Member)], sink: &mut dyn 
     for (name, path, member) in members {
         let mut header = if t.ustar { tar::Header::new_ustar() } else { tar::Header::new_gnu() };
         if t.ustar && header.set_path(name).is_err() { return Err(format!("{name}: file name is too long for this format")); }
-        header.set_mtime(0);
+        header.set_mtime(t.time);
         header.set_uid(0);
         header.set_gid(0);
         header.set_size(0);
@@ -379,7 +522,7 @@ fn write_members(t: &Tar, members: &[(String, PathBuf, Member)], sink: &mut dyn 
 }
 
 fn create(t: &Tar, cwd: &str, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
-    let archive = (t.file != "-").then(|| PathBuf::from(resolve_path(cwd, t.file)));
+    let archive = (t.file != "-").then(|| PathBuf::from(resolve_path(cwd, &t.file)));
     let members = members(t, archive.as_ref(), if archive.is_some() { &mut *out } else { err })?;
     let mut write = |sink: &mut dyn Write| {
         let text = |e: io::Error| e.to_string();
@@ -437,6 +580,20 @@ impl Destination<'_> {
     }
 }
 
+/// Mode, owner, size and time of a member, before its name in `tar -tv`.
+fn described(entry: &tar::Entry<impl Read>, zone: &crate::zone::Zone, wide: &mut usize, out: &mut Vec<u8>) {
+    let header = entry.header();
+    let kind = header.entry_type();
+    let sign = if kind.is_dir() { 'd' } else if kind.is_symlink() { 'l' } else if kind.is_hard_link() { 'h' } else { '-' };
+    let owner = |name: Option<&str>, id: io::Result<u64>| name.filter(|name| !name.is_empty()).map_or_else(|| id.unwrap_or(0).to_string(), str::to_string);
+    let owner = format!("{}/{}", owner(header.username().ok().flatten(), header.uid()), owner(header.groupname().ok().flatten(), header.gid()));
+    let size = if kind.is_file() { entry.size() } else { 0 }.to_string();
+    *wide = (*wide).max(owner.len() + size.len() + 1);
+    let mode = crate::coreutils::mode_text(header.mode().unwrap_or(0));
+    let time = crate::text::date_text("%F %R", header.mtime().unwrap_or(0) as i64, 0, zone);
+    let _ = write!(out, "{sign}{mode} {owner} {size:>width$} {time} ", width = *wide - owner.len() - 1);
+}
+
 fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> Result<(), String> {
     let text = |e: io::Error| e.to_string();
     let (head, mut source) = peek(source, 6).map_err(text)?;
@@ -467,6 +624,8 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
     // `create` leaves the times out, and what has none keeps that of now
     let mut times: Vec<(PathBuf, u64)> = Vec::new();
     let mut piece = Vec::new();
+    // How wide owner and size are together in a listing
+    let mut wide = 19;
     for entry in reader.entries().map_err(text)? {
         let mut entry = entry.map_err(text)?;
         let kind = entry.header().entry_type();
@@ -495,8 +654,16 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
                 continue;
             }
         }
+        if t.excluded(name) { continue; }
+        let changed = if t.renames.is_empty() { None } else { Some(t.renamed(vec![name.to_string()], false)?.remove(0)) };
+        let name = match &changed { Some(name) if name.is_empty() => continue, Some(name) => relative(name.trim_end_matches('/'), 0)?, None => name };
         if t.action == 't' {
-            let _ = writeln!(out, "{name}{}", if kind.is_dir() { "/" } else { "" });
+            if t.verbose { described(&entry, &t.zone, &mut wide, out); }
+            let _ = write!(out, "{name}{}", if kind.is_dir() { "/" } else { "" });
+            if let Some(to) = entry.link_name_bytes().filter(|_| t.verbose) {
+                let _ = write!(out, "{}{}", if kind.is_symlink() { " -> " } else { " link to " }, String::from_utf8_lossy(&to));
+            }
+            out.push(b'\n');
             continue;
         }
         if name.split('/').count() <= t.strip {
@@ -512,12 +679,16 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
             if kind.is_file() { short(copy(&mut entry, out, &mut piece).map_err(text)?)?; }
             continue;
         }
+        if t.skip_old && !kind.is_dir() && crate::links::is_there(&t.dir.join(name).to_string_lossy()) { continue; }
         let path = to.at(name, kind.is_dir())?;
         let say = |e: io::Error| format!("{name}: {e}");
         let link = entry.link_name_bytes().map(|link| String::from_utf8(link.into_owned())).transpose().map_err(|_| "invalid UTF-8 name")?;
-        let changed = entry.header().mtime().unwrap_or(0);
+        let time = entry.header().mtime().unwrap_or(0);
         let mode = if kind.is_symlink() {
-            crate::links::symlink(&link.ok_or_else(|| format!("{name}: a link to nothing"))?, &path.to_string_lossy()).map_err(say)?;
+            crate::links::symlink(&{
+                let link = link.ok_or_else(|| format!("{name}: a link to nothing"))?;
+                if t.renames.is_empty() { link } else { t.renamed(vec![link], true)?.remove(0) }
+            }, &path.to_string_lossy()).map_err(say)?;
             continue;
         } else if kind.is_dir() {
             0o644
@@ -533,7 +704,7 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
             entry.header().mode().map_or(0o644, |mode| mode & 0o777)
         };
         if mode != 0o644 { modes.insert(path.clone(), mode); } else { modes.remove(&path); }
-        if changed > 0 { times.push((path, changed)); }
+        if time > 0 && !t.now { times.push((path, time)); }
     }
     // What follows the last member belongs to the archive too: a checksum may be wrong
     copy(&mut reader.into_inner(), &mut io::sink(), &mut piece).map_err(text)?;
@@ -554,21 +725,22 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
 }
 
 /// `tar`, which gets at the archives of other programs by `through`.
-pub fn tar(args: &[String], cwd: &str, stdin: &Input, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> i32 {
+pub fn tar(args: &[String], cwd: &str, env: &std::collections::BTreeMap<String, String>, stdin: &Input, out: &mut Vec<u8>, err: &mut Vec<u8>, through: Through) -> i32 {
     if args.first().is_some_and(|arg| arg == "--version") {
         let _ = writeln!(out, "tar (chronolog-shell)");
         return 0;
     }
-    let result = parse(args, cwd).and_then(|t| {
+    let result = parse(args, cwd, env, stdin).and_then(|t| {
+        if t.action == 'r' { return append(&t, out); }
         if t.action == 'c' {
             return create(&t, cwd, out, err, through);
         }
-        let data = input(cwd, t.file, stdin).map_err(|e| e.to_string())?;
+        let data = input(cwd, &t.file, stdin).map_err(|e| e.to_string())?;
         unpack(&t, data, out, err, through)
     });
     if let Err(e) = result {
         let _ = writeln!(err, "tar: {e}");
-        return 1;
+        return 2;
     }
     0
 }
@@ -615,7 +787,7 @@ mod tests {
     fn run_tar(dir: &Path, args: &[&str], stdin: &[u8]) -> (i32, Vec<u8>, String) {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = tar(&args, dir.to_str().unwrap(), &Input::Given(stdin), &mut out, &mut err, &mut |_, _, _| unreachable!());
+        let status = tar(&args, dir.to_str().unwrap(), &Default::default(), &Input::Given(stdin), &mut out, &mut err, &mut |_, _, _| unreachable!());
         (status, out, String::from_utf8(err).unwrap())
     }
 
@@ -711,7 +883,7 @@ mod tests {
             &[(T::Fifo, "pipe", "")],
         ] {
             let (status, _, err) = run_tar(&inside, &["xf", "-"], &archive(entries));
-            assert_eq!(status, 1, "{err}");
+            assert_eq!(status, 2, "{err}");
             let _ = fs::remove_file(inside.join("d"));
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
@@ -723,7 +895,7 @@ mod tests {
         // Cut off in the middle of a file
         let data = archive(&[(T::Regular, "long", &"x".repeat(3000))]);
         let (status, _, err) = run_tar(&inside, &["xf", "-"], &data[..2000]);
-        assert_eq!((status, err.contains("trunc") || err.contains("EOF") || err.contains("unexpected")), (1, true), "{err}");
+        assert_eq!((status, err.contains("trunc") || err.contains("EOF") || err.contains("unexpected")), (2, true), "{err}");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

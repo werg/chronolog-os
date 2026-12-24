@@ -200,8 +200,9 @@ impl Parser {
                     self.skip(|c| c == ' ' || c == '\t');
                     if self.peek() == Some('\\') {
                         self.at += 1;
-                        self.skip(|c| c == ' ' || c == '\t');
-                        if self.peek() == Some('\n') { self.at += 1; }
+                        // The text may follow on the same line, with its leading blanks
+                        let blanks = self.chars[self.at..].iter().take_while(|c| matches!(c, ' ' | '\t')).count();
+                        if self.chars.get(self.at + blanks) == Some(&'\n') { self.at += blanks + 1; }
                     }
                     let mut text = String::new();
                     while let Some(c) = self.peek().filter(|c| *c != '\n') {
@@ -525,8 +526,14 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
             "--quiet" | "--silent" => "-n",
             "--regexp-extended" => "-E",
             "--in-place" => "-i",
+            "--separate" => "-s",
+            "--unbuffered" => "-u",
+            "--expression" => "-e",
+            "--file" => "-f",
             other => other,
         };
+        let valued = [("--expression=", "-e"), ("--file=", "-f"), ("--in-place=", "-i")].iter().find_map(|(name, short)| Some(format!("{short}{}", long.strip_prefix(name)?)));
+        let long = valued.as_deref().unwrap_or(long);
         if long.len() < 2 || !long.starts_with('-') {
             files.push(arg.clone());
             continue;
@@ -562,6 +569,8 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
         None if files.is_empty() => return fail("missing expression"),
         None => files.remove(0),
     };
+    // Its first line may say -n
+    silent |= script == "#n" || script.starts_with("#n\n");
     let mut commands = match (Parser { chars: script.chars().collect(), at: 0, extended }).commands() {
         Ok(commands) => commands,
         Err(e) => return fail(&unsupported(format!("-e expression: {e}"))),

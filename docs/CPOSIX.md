@@ -27,7 +27,8 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 - `cmd &` runs to its end at once, and `wait` reports its status.
 - What bash adds is there too: `declare -A`, `shopt -s extglob`, `$LINENO`, `$RANDOM`, `$SECONDS`, `time`, `trap … ERR`, `<(…)` and `>(…)`, `|&`, `<>`, `select`, `export -f`. There are no named pipes, `coproc`, `shopt -s failglob` or `enable -n`.
 - Time is what the run did and slept, not what the computer took, so `time` and `$SECONDS` are the same wherever it is run again.
-- `awk` has no `cmd | getline` or `print | cmd`.
+- The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `print | cmd`, `diffutils` for `diff -r`, `grep` for a pattern that refers back.
+- `uname` says `Linux` and `wasm32`: scripts ask it which commands and files they may count on.
 - `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode through a small helper program. A run that does so cannot be proved until the proof host answers `path_stat`.
 
 Many commands (`diff`, `sort`, `sed`, `awk`, `tar`, `jq`, …) are built into the shell, because that is faster than starting a program.
