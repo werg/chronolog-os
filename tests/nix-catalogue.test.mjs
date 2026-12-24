@@ -246,8 +246,8 @@ test('an approved run without the packages is refused by a host that lacks them,
     await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
     assert.equal((await runOnOs(app, { name: 'dev', cmd: 'pkg add test-figlet', writes: ['sudo'] })).result?.exitCode, 0)
     const [{ id }] = await app.query('sudo', { query: 'recent', arguments: {} })
-    assert.deepEqual(await runApproved(app, { id }), content ? { outcome: 'accepted', code: null } : { outcome: 'rejected', code: 'CONTENT_UNAVAILABLE' })
-    assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages), content ? ['chkfont', 'figlet'] : [])
+    assert.deepEqual(await runApproved(app, { id }), content.length > 0 ? { outcome: 'accepted', code: null } : { outcome: 'rejected', code: 'CONTENT_UNAVAILABLE' })
+    assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages), content.length > 0 ? ['chkfont', 'figlet'] : [])
     assert.equal(await app.cas.get(figlet, 'public'), null, 'this device never had them')
   }
 })

@@ -121,8 +121,10 @@ test('a device without the image creates an OS from the root alone, uploading on
     // The unpacked wheel index is a flat tree of file references. Count
     // it separately so it cannot hide growth in unrelated packages.
     const wheelIndex = hash === hashOf(packages['wheel-files'])
+    // The interpreter pins the finished build of each of its extension modules by key
+    const interpreter = hash === hashOf(packages.python3)
     const node = present(await hostCas.get(hash, 'public'))
-    assert.ok(node.links.length > 0 && node.bytes.length <= (wheelIndex ? 1_250_000 : 65_536), 'only bounded linked manifests may be prefetched')
+    assert.ok(node.links.length > 0 && node.bytes.length <= (wheelIndex ? 1_250_000 : interpreter ? 98_304 : 65_536), 'only bounded linked manifests may be prefetched')
   }
   const allowed = new Set([...manifests, hashOf(root.image), hashOf(root.descriptor), ...await hostCas.reachable([hashOf(root.shell)]), ...helloNodes])
   const fetched = new Set(seen.got.filter(hash => imageNodes.has(hash)))
