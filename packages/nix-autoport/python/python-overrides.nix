@@ -142,6 +142,13 @@ in
       s, n = re.subn(r"(?m)^dependencies = \[\n", 'dependencies = [\n    "scipy-openblas32",\n', p.read_text(), count=1)
       assert n == 1, "scipy's dependencies list moved"
       p.write_text(s)
+      # scipy takes a library called scipy-openblas to have a prefix on its names and gives _fblas and
+      # _flapack functions of the plain names that call those. Ours has no prefix, so each called
+      # itself and never ended: leave them out, and the modules import the library's.
+      p = pathlib.Path("scipy/_build_utils/meson.build")
+      s = p.read_text()
+      assert s.count("uses_accelerate or blas_name == 'scipy-openblas'") == 2, "scipy's BLAS forwarders moved"
+      p.write_text(s.replace("uses_accelerate or blas_name == 'scipy-openblas'", "uses_accelerate"))
       # wasi-libc has only round-to-nearest, so its fenv.h names no other rounding mode. The test
       # helper scipy.special._test_internal names two; give them values fesetround() refuses, so
       # its have_fenv() answers False and the rounding tests skip.
