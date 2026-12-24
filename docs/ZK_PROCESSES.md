@@ -1,11 +1,7 @@
 # Zero-knowledge process proofs
 
-> **Process proofs are off.** The pinned proof guest follows the rules of an earlier runtime, so
-> Chronolog takes no process proof until a new guest is pinned. `chronolog zk verify` fails with
-> `WASI_PROCESS_PROOFS_OFF`, and `zk verify` in the shell says `zk: receipt does not verify` of every
-> receipt, on every replica. `zk verify --portable` still checks a receipt against the earlier guest.
-> `chronolog zk prove` still makes proofs, but nothing takes them. The rest of this page describes
-> the proofs themselves.
+> A proof is checked against the one guest the pinned Chronolog release names. A proof by an
+> earlier guest is refused, so prove again after an update of Chronolog.
 
 A process proof shows that Chronolog's pinned proof guest, a copy of the runtime, ran a command and
 got this output, without anyone re-running it. The copy differs from the runtime in a few known
@@ -101,10 +97,10 @@ Replicas do not take process proofs instead of running a command. Chronolog's `D
 session hands it proofs before a guest image without them is pinned. The current state is in
 Chronolog's `docs/WASI_PROCESS_PROOFS.md`, "Adoption" and "Known false proofs".
 
-The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. While process proofs are
-off, every replica folds the same refusal, with the pinned verifier or without it
-(`tests/zk-shell.test.mjs`). `derive: { policy, ...zkDeriveOptions() }` (`zk.mjs`) gives a session
-the verifier as Chronolog's `modules.derive.processProofs`. Install the command with
+The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. A replica that executes
+such a run needs the pinned verifier: without it, it stops at that write with a host fault until it is
+opened with one. `derive: { policy, ...zkDeriveOptions() }` (`zk.mjs`) gives a session the verifier
+as Chronolog's `modules.derive.processProofs`. Install the command with
 `installStarterPackages(app, { name, packages: ['zk'] })`. A bundle (about 300 KB) can reach
 the drive any way a file can, for instance as one vfs `writeFile { casRef }` of its blob; shell
 commands read files stored by reference like any other.

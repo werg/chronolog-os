@@ -13,7 +13,7 @@
 //! bytes the shell's `/pkg/zk` runs, as a `wasi-proc-v3` process whose `chronolog_proc.zk_verify`
 //! host call runs the pinned verifier for a fixed charge: about 70 M of the default 500 M fuel.
 //!
-//! Process proofs are off until Chronolog pins a new guest: both refuse every bundle.
+//! Both take proofs of the guest the pinned Chronolog names, and refuse one by an earlier guest.
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -100,7 +100,9 @@ export function loadZkVerifier() {
  * in `derive` (`LogApplicationSession.open({ derive: { policy, ...zkDeriveOptions() } })`), and the
  * shell's `/pkg/zk verify` answers through `chronolog_proc.zk_verify`. The verifier is read only
  * when a run first calls `zk_verify` or a process proof is adopted (`processProofs.loadVerifier`),
- * not at open. While process proofs are off, a replica without these options folds the same refusal. (A page passes `zkVerifierLoader` from `zk-verifier.mjs`.)
+ * not at open. A replica that executes such a run without these options stops there with a host fault,
+ * so every session that executes others' runs needs them. (A page passes `zkVerifierLoader` from
+ * `zk-verifier.mjs`.)
  */
 export function zkDeriveOptions(/** @type {{ trustedJetImages?: Iterable<string> }} */ { trustedJetImages } = {}) {
   return { processProofs: { loadVerifier: loadZkVerifier, ...(trustedJetImages ? { trustedJetImages: new Set(trustedJetImages) } : {}) } }

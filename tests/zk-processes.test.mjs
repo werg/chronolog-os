@@ -3,6 +3,9 @@
 // Chronolog's prover: `pipeline` on the reference image (drive read, pipe, /pkg child, waitpid,
 // drive write) and `notes` on a jet (drive read and write). Chronolog takes no process
 // proof until a new guest is pinned, so a sound one is refused too, on the host and in a process.
+// Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
+// Chronolog's prover: `base64` (the image's program) on the pinned reference image, which is
+// accepted, and `pipeline` on an earlier guest, which is refused.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -12,43 +15,41 @@ import {
 } from '../packages/wasm-os/src/zk.mjs'
 
 const fixture = name => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.url), 'utf8')
-const reference = JSON.parse(fixture('pipeline.reference.bundle.json'))
-const jet = JSON.parse(fixture('notes.jet.bundle.json'))
-const JET_IMAGE = '0e3eb838a600efced447f41119e20a00d161cdd64dc2f33d8984e8c0318fbd6a'
+const path = name => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
+const proof = JSON.parse(fixture('base64.reference.bundle.json'))
+const earlier = JSON.parse(fixture('pipeline.reference.bundle.json'))
+/** The program the bundle is about, and what it printed for "proved in the full image". */
+const MODULE = proof.certificate.executables[0].module
+const STDOUT = 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n'
 /** A copy of a bundle with one blob's bytes changed (and re-keyed, so only the content is wrong). */
 function withBlob(bundle, ref, edit) {
   const bytes = Buffer.from(bundle.blobs[ref], 'base64')
   return { ...bundle, blobs: { ...bundle.blobs, [ref]: Buffer.from(edit(bytes)).toString('base64') } }
 }
 
-test('a sound proof is refused: process proofs are off', async () => {
-  assert.equal(reference.certificate.format, ZK_PROOF_FORMAT)
-  await assert.rejects(verifyProcessProof(reference), /ZK_PROOF_INVALID: WASI_PROCESS_PROOFS_OFF/u)
-  // So is one on a jet the caller trusts
-  assert.equal(jet.certificate.proof.image, JET_IMAGE)
-  await assert.rejects(verifyProcessProof(jet, { trustedJetImage: JET_IMAGE }), /ZK_PROOF_INVALID: WASI_PROCESS_PROOFS_OFF/u)
+test('a sound proof is accepted: by the host, by the zk command in a process and by chronolog zk verify', async () => {
+  assert.equal(proof.certificate.format, ZK_PROOF_FORMAT)
+  const verdict = await verifyProcessProof(proof, { expect: { module: MODULE, stdout: STDOUT } })
+  assert.equal(verdict.statement.module, MODULE)
+  assert.equal(verdict.output.stdout, STDOUT)
+  assert.deepEqual((await verifyProcessProofInProcess(proof)).statement, verdict.statement)
+  assert.deepEqual(await runCli(['zk', 'verify', path('base64.reference.bundle.json')]), verdict.statement)
 })
 
-test('a bundle with a changed output, read set or journal is refused for that', async () => {
-  const { outputRef, readsRef, proof: { journalRef } } = reference.certificate
+test('nearest refusals: a changed output, read set or journal, another module or stdout, a jet nobody trusts', async () => {
+  const { outputRef, readsRef, proof: { journalRef } } = proof.certificate
   // Re-keyed blobs: the certificate still names the old references.
-  await assert.rejects(verifyProcessProof(withBlob(reference, outputRef, b => Buffer.from(b.toString().replace('ALPHA', 'OMEGA')))), /ZK_PROOF_BLOB_MISMATCH/u)
-  await assert.rejects(verifyProcessProof(withBlob(reference, readsRef, b => Buffer.from(b.toString().replace('a.txt', 'b.txt')))), /ZK_PROOF_BLOB_MISMATCH/u)
-  await assert.rejects(verifyProcessProof(withBlob(reference, journalRef, b => Buffer.from(b.toString().replace('"exitCode":0', '"exitCode":1')))), /ZK_PROOF_BLOB_MISMATCH/u)
-})
-
-test('a jet proof without its image trusted is refused for that', async () => {
-  assert.equal(jet.certificate.proof.engine, 'jet')
+  for (const ref of [outputRef, readsRef, journalRef]) {
+    await assert.rejects(verifyProcessProof(withBlob(proof, ref, b => Buffer.concat([b, Buffer.from(' ')]))), /ZK_PROOF_BLOB_MISMATCH/u)
+  }
+  await assert.rejects(verifyProcessProof(proof, { expect: { module: 'cas:sha256-' + '0'.repeat(64) } }), /ZK_PROOF_MODULE_MISMATCH/u)
+  await assert.rejects(verifyProcessProof(proof, { expect: { stdout: 'other\n' } }), /ZK_PROOF_OUTPUT_MISMATCH/u)
+  const jet = { ...proof, certificate: { ...proof.certificate, proof: { ...proof.certificate.proof, engine: 'jet' } } }
   await assert.rejects(verifyProcessProof(jet), /WASI_PROCESS_JET_UNTRUSTED/u)
-  await assert.rejects(verifyProcessProof(jet, { trustedJetImage: '00'.repeat(32) }), /WASI_PROCESS_JET_UNTRUSTED/u)
 })
 
-test('the zk command says of a sound receipt that it does not verify', async () => {
-  await assert.rejects(verifyProcessProofInProcess(reference), /ZK_PROOF_INVALID: zk: receipt does not verify/u)
-  await assert.rejects(verifyProcessProofInProcess(jet, { trustedJetImage: JET_IMAGE }), /ZK_PROOF_INVALID: zk: receipt does not verify/u)
-})
-
-test('chronolog zk verify says that process proofs are off', async () => {
-  await assert.rejects(runCli(['zk', 'verify', new URL('fixtures/zk/pipeline.reference.bundle.json', import.meta.url).pathname]), /WASI_PROCESS_PROOFS_OFF/u)
-  await assert.rejects(runCli(['zk', 'verify', new URL('fixtures/zk/notes.jet.bundle.json', import.meta.url).pathname]), /JET_UNTRUSTED/u)
+test('a proof by an earlier guest is refused', async () => {
+  await assert.rejects(verifyProcessProof(earlier), /ZK_PROOF_INVALID: WASI_PROCESS_PROOF_FORMAT/u)
+  await assert.rejects(verifyProcessProofInProcess(earlier), /ZK_PROOF_INVALID: zk: receipt does not verify/u)
+  await assert.rejects(runCli(['zk', 'verify', path('pipeline.reference.bundle.json')]), /WASI_PROCESS_PROOF_FORMAT/u)
 })
