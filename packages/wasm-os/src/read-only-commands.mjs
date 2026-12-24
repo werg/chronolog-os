@@ -11,7 +11,8 @@ export default Object.freeze({
     'cd', 'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'stat', 'file', 'du', 'df', 'tree', 'pwd', 'whoami', 'id',
     'uname', 'date', 'echo', 'printf', 'true', 'false', 'test', '[', 'diff', 'cmp', 'comm', 'cut', 'tr', 'jq',
     'sha256sum', 'sha1sum', 'md5sum', 'base64', 'realpath', 'readlink', 'basename', 'dirname', 'printenv', 'which',
-    'type', 'nl', 'od', 'hexdump', 'xxd', 'zcat', 'zstdcat', 'column', 'fold', 'expand', 'rev', 'seq', 'less', 'more',
+    'type', 'nproc', 'getconf', 'hostname', 'logname', 'arch', 'locale', 'cksum', 'sha224sum', 'sha384sum', 'sha512sum', 'factor', 'numfmt',
+    'tsort', 'join', 'strings', 'cal', 'nl', 'od', 'hexdump', 'xxd', 'zcat', 'zstdcat', 'column', 'fold', 'expand', 'rev', 'seq', 'less', 'more',
   ]),
   /** Programs that only read with one of these subcommands. */
   subcommands: Object.freeze({

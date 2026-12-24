@@ -256,6 +256,7 @@ The shell also supports `patch -p1`, `git apply --check`, `git apply --3way`,
 `cmp`, `comm`, `realpath`, `tar`, `gzip` and `zstd`. See the
 [shell examples](../tests/linux-shell.test.mjs) and
 [Tree-sitter examples](../tests/linux-tree-sitter.test.mjs).
+`flock` keeps a lock only inside one run: separate runs don't see each other's locks.
 
 For a signed channel, supply `channels` in the host session and use
 `env lock --session ./host.mjs`. Declare channels in lookup order with
