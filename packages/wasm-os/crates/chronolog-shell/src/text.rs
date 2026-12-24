@@ -629,7 +629,7 @@ pub fn cut(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
         let _ = writeln!(stderr, "cut: {message}");
         1
     };
-    let (found, files) = match options(args, "snC", "dfcbO") {
+    let (found, files) = match options(args, "snCz", "dfcbO") {
         Ok(parsed) => parsed,
         Err(e) => return fail(&e),
     };
@@ -646,15 +646,17 @@ pub fn cut(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
         Err(rc) => return rc,
     };
     let join = joined.unwrap_or_else(|| delimiter.to_string());
-    for line in String::from_utf8_lossy(&data).lines() {
+    let end = if value("z").is_some() { '\0' } else { '\n' };
+    for line in String::from_utf8_lossy(&data).split_terminator(end) {
+        let line = if end == '\n' { line.strip_suffix('\r').unwrap_or(line) } else { line };
         if *kind != 'f' {
             let kept: String = line.chars().enumerate().filter(|(i, _)| holds(i + 1)).map(|(_, c)| c).collect();
-            let _ = writeln!(stdout, "{kept}");
+            let _ = write!(stdout, "{kept}{end}");
         } else if line.contains(delimiter) {
             let kept: Vec<&str> = line.split(delimiter).enumerate().filter(|(i, _)| holds(i + 1)).map(|(_, f)| f).collect();
-            let _ = writeln!(stdout, "{}", kept.join(&join));
+            let _ = write!(stdout, "{}{end}", kept.join(&join));
         } else if !only_delimited {
-            let _ = writeln!(stdout, "{line}");
+            let _ = write!(stdout, "{line}{end}");
         }
     }
     0
@@ -785,7 +787,7 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
         Some(n) if (i == 0 || !matches!(args[i - 1].as_str(), "-n" | "-c")) && n.starts_with(|c: char| c.is_ascii_digit()) => format!("-n{n}"),
         _ => a.clone(),
     }).collect();
-    let (found, files) = match options(&short, "qvfF", "nc") {
+    let (found, files) = match options(&short, "qvfFz", "nc") {
         Ok(parsed) => parsed,
         Err(e) => {
             let _ = writeln!(stderr, "{cmd}: {e}");
@@ -798,6 +800,7 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
         return 1;
     };
     let (quiet, verbose) = (found.iter().any(|(c, _)| *c == 'q'), found.iter().any(|(c, _)| *c == 'v'));
+    let ends_line = if found.iter().any(|(c, _)| *c == 'z') { b'\0' } else { b'\n' };
     let mut rc = 0;
     let inputs = if files.is_empty() { vec!["-".to_string()] } else { files };
     for (i, file) in inputs.iter().enumerate() {
@@ -822,14 +825,14 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
         let from_start = |n: usize| match (unit, n) {
             ('c', n) => n.min(data.len()),
             (_, 0) => 0,
-            (_, n) => data.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(n - 1).map_or(data.len(), |(i, _)| i + 1),
+            (_, n) => data.iter().enumerate().filter(|(_, b)| **b == ends_line).nth(n - 1).map_or(data.len(), |(i, _)| i + 1),
         };
         let from_end = |n: usize| match (unit, n) {
             ('c', n) => data.len().saturating_sub(n),
             (_, 0) => data.len(),
             (_, n) => {
-                let body = data.strip_suffix(b"\n").unwrap_or(&data);
-                body.iter().enumerate().rev().filter(|(_, b)| **b == b'\n').nth(n - 1).map_or(0, |(i, _)| i + 1)
+                let body = data.strip_suffix(&[ends_line]).unwrap_or(&data);
+                body.iter().enumerate().rev().filter(|(_, b)| **b == ends_line).nth(n - 1).map_or(0, |(i, _)| i + 1)
             }
         };
         // `head -n N` stops at its last line; `-n -N` reads to the end to find where that is
@@ -868,19 +871,32 @@ pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-/// `@seconds`, `now`, `today`, `yesterday`, `tomorrow`, or `YYYY-MM-DD[THH:MM[:SS]]` with `Z`,
-/// `UTC` or `+hhmm` after it, without one a time of `zone`.
-fn moment(text: &str, now: i64, zone: &Zone) -> Option<i64> {
+/// The time that `touch -d` is given.
+pub fn time_of(text: &str, zone: &Zone) -> Option<SystemTime> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let (seconds, nanos) = moment(text, now, zone)?;
+    let whole = std::time::Duration::from_secs(seconds.unsigned_abs());
+    let time = if seconds < 0 { UNIX_EPOCH.checked_sub(whole) } else { UNIX_EPOCH.checked_add(whole) }?;
+    time.checked_add(std::time::Duration::from_nanos(nanos.into()))
+}
+
+/// `@seconds`, `now`, `today`, `yesterday`, `tomorrow`, or `YYYY-MM-DD[THH:MM[:SS[.fraction]]]` with
+/// `Z`, `UTC` or `+hhmm` after it, without one a time of `zone`: the second and the nanoseconds in it.
+fn moment(text: &str, now: i64, zone: &Zone) -> Option<(i64, u32)> {
     const DAY: i64 = 86_400;
     // The same time on the clock, so many days on
     let days_on = |days: i64| zone.moment(now + zone.at(now).offset + days * DAY).or(Some(now + days * DAY));
     match text {
-        "now" | "today" => return Some(now),
-        "yesterday" => return days_on(-1),
-        "tomorrow" => return days_on(1),
+        "now" | "today" => return Some((now, 0)),
+        "yesterday" => return days_on(-1).map(|at| (at, 0)),
+        "tomorrow" => return days_on(1).map(|at| (at, 0)),
         _ => {}
     }
-    if let Some(seconds) = text.strip_prefix('@') { return seconds.split('.').next()?.parse().ok(); }
+    let fraction = |text: &str| text.get(..text.len().min(9)).filter(|t| t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| format!("{t:0<9}").parse::<u32>().ok());
+    if let Some(at) = text.strip_prefix('@') {
+        let (seconds, part) = at.split_once('.').unwrap_or((at, "0"));
+        return Some((seconds.parse().ok()?, fraction(part)?));
+    }
     let mut text = text.trim();
     let mut offset = None;
     if let Some(rest) = text.strip_suffix("UTC").or_else(|| text.strip_suffix('Z')) {
@@ -895,13 +911,15 @@ fn moment(text: &str, now: i64, zone: &Zone) -> Option<i64> {
     }
     let (date, time) = text.split_once(['T', ' ']).unwrap_or((text, "0:0"));
     let date: Vec<i64> = date.split('-').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-    let time: Vec<i64> = time.split('.').next()?.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    let (time, part) = time.split_once('.').unwrap_or((time, "0"));
+    let time: Vec<i64> = time.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
     let ([year, month @ 1..=12, day @ 1..=31], 2..=3) = (&date[..], time.len()) else { return None };
     let local = days_of(*year, *month, *day) * DAY + time[0] * 3600 + time[1] * 60 + time.get(2).unwrap_or(&0);
-    match offset {
-        Some(east) => Some(local - east),
-        None => zone.moment(local),
-    }
+    let second = match offset {
+        Some(east) => local - east,
+        None => zone.moment(local)?,
+    };
+    Some((second, fraction(part)?))
 }
 
 /// `at` (seconds since 1970) as `zone`'s clocks show it.
@@ -998,7 +1016,7 @@ pub fn date(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
                 let _ = writeln!(stderr, "date: {}", unsupported(format!("invalid date '{text}'")));
                 return 1;
             };
-            (at, nanos) = (moment, 0);
+            (at, nanos) = moment;
         } else if let Some(mut name) = value("--reference=", "-r") {
             if name.is_empty() { name = args.next().cloned().unwrap_or_default(); }
             let changed = std::fs::metadata(crate::coreutils::resolve_path(cwd, &name)).and_then(|m| m.modified());

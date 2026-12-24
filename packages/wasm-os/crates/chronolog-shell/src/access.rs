@@ -2,9 +2,11 @@
 //! A file's mode: what `chmod` sets, and what `test -x`, `ls -l` and `./script` ask.
 //!
 //! WASI's own file status carries no mode and WASI cannot change one. So the shell starts a small
-//! program that reads modes (modes.wat), and leaves the changes to the OS: it stages each for the
-//! drive, where they apply after the files this run writes, and keeps them in `/tmp` for the rest
-//! of the run, which this shell and those it starts see.
+//! program that reads modes (modes.wat). Where the runtime keeps modes (a command of an OS), another
+//! sets those outside the drive (chmod.wat), and every program of the run sees them. The drive's are
+//! left to the OS: the shell stages each, to apply after the files this run writes, and keeps it in
+//! `/tmp` for the rest of the run, which this shell and those it starts see. So are all of them in a
+//! program that keeps running, whose runtime has no modes to set.
 use crate::coreutils::resolve_path;
 use std::fs;
 use std::io::{self, Read};
@@ -49,11 +51,16 @@ pub fn modes(paths: &[String]) -> Result<Vec<Option<u32>>, String> {
 /// Give the file at the absolute `path` its mode; false when only this program and those it starts
 /// will see it, because a resident program has no way to change the drive's modes.
 pub fn set_mode(path: &str, mode: u32) -> Result<bool, String> {
-    let (path, _) = follow(path).ok_or("No such file or directory")?;
-    if !["/mnt/", "/tmp/"].iter().any(|root| path.starts_with(root)) && cfg!(target_os = "wasi") {
-        return Err("Read-only file system".into());
-    }
-    system::set_mode(&path, mode)
+    set_modes(&[(path.to_string(), mode)]).remove(0)
+}
+
+/// `set_mode` for each of the files, with one program start for up to a thousand of them.
+pub fn set_modes(files: &[(String, u32)]) -> Vec<Result<bool, String>> {
+    let mut done: Vec<Result<bool, String>> = files.iter().map(|_| Err("No such file or directory".into())).collect();
+    let (at, there): (Vec<usize>, Vec<(String, u32)>) = files.iter().enumerate()
+        .filter_map(|(i, (path, mode))| Some((i, (follow(path)?.0, *mode)))).unzip();
+    for (i, result) in at.into_iter().zip(system::set_modes(&there)) { done[i] = result; }
+    done
 }
 
 /// A file or directory moved: a mode this run set goes with it.
@@ -81,14 +88,18 @@ pub fn settle() {
     }
 }
 
-/// A copy of `from`, which was read as `bytes`, is executable when `from` is.
-pub fn copied(from: &str, to: &str, bytes: &[u8]) -> Result<(), String> {
-    if !looks_executable(bytes) { return Ok(()); }
-    let found = modes(&[from.to_string(), to.to_string()])?;
-    match (found[0], found[1]) {
-        (Some(from), Some(old)) if from & 0o111 != 0 && old & 0o111 == 0 => set_mode(to, old | (from & 0o111)).map(|_| ()),
-        _ => Ok(()),
+/// Give copies the modes of the files they were made from: all of a mode, or only that a file is
+/// executable. One program start at most.
+pub fn copied(pairs: &[(String, String)], all: bool) -> Result<(), String> {
+    if pairs.is_empty() { return Ok(()); }
+    let paths: Vec<String> = pairs.iter().flat_map(|(from, to)| [from.clone(), to.clone()]).collect();
+    let mut changes = Vec::new();
+    for ((_, to), found) in pairs.iter().zip(modes(&paths)?.chunks_exact(2)) {
+        let (Some(from), Some(old)) = (found[0], found[1]) else { continue };
+        let new = if all { from } else if old & 0o111 == 0 { old | (from & 0o111) } else { old };
+        if new != old { changes.push((to.clone(), new)); }
     }
+    set_modes(&changes).into_iter().try_for_each(|set| set.map(|_| ()))
 }
 
 /// A Wasm program or a `#!` script.
@@ -115,6 +126,12 @@ fn follow(path: &str) -> Option<(String, bool)> {
     None
 }
 
+/// `path` without links, in its directories either. None where one leads nowhere.
+pub fn real_path(path: &str) -> Option<String> {
+    path.split('/').filter(|part| !part.is_empty())
+        .try_fold(String::new(), |dir, part| Some(follow(&format!("{}/{part}", dir.trim_end_matches('/')))?.0))
+}
+
 #[cfg(target_os = "wasi")]
 mod system {
     use chronolog_proc_sdk as sdk;
@@ -122,7 +139,8 @@ mod system {
     use std::fs;
     use std::path::Path;
 
-    const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/modes.wasm"));
+    const READ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/modes.wasm"));
+    const SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chmod.wasm"));
     // `/tmp` is the run's own and is gone with it
     const FILE: &str = "/tmp/.chronolog_modes.wasm";
     const TABLE: &str = "/tmp/.chronolog_modes";
@@ -140,23 +158,34 @@ mod system {
         fs::write(TABLE, serde_json::to_vec(table).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     }
 
+    /// Whether the runtime keeps modes. Where it does, a program finds its own descriptors under
+    /// `/dev/fd`, and 3 is always `/`.
+    fn keeps_modes() -> bool {
+        static KEEPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *KEEPS.get_or_init(|| fs::symlink_metadata("/dev/fd/3").is_ok())
+    }
+
+    /// The number `program` answers for each argument.
+    fn ask(program: &[u8], args: &[String]) -> Result<Vec<u32>, String> {
+        fs::write(FILE, program).map_err(|e| e.to_string())?;
+        let ran = sdk::spawn_path(FILE, args, &Default::default(), "/", b"");
+        let _ = fs::remove_file(FILE);
+        match ran {
+            Ok(res) if res.exit_code == 0 && res.stdout.len() == args.len() * 4 =>
+                Ok(res.stdout.chunks_exact(4).map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]])).collect()),
+            Ok(res) => Err(format!("the program for modes ended with {}", res.exit_code)),
+            Err(e) if e == format!("errno:{}", sdk::ERRNO_AGAIN) => Err("this command has started too many programs".into()),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn modes(paths: &[String]) -> Result<Vec<Option<u32>>, String> {
         let table = table();
         let mut found: Vec<Option<u32>> = paths.iter().map(|p| table.get(p).copied().or((p == "/").then_some(0o555))).collect();
-        let ask: Vec<usize> = (0..paths.len()).filter(|&i| found[i].is_none()).collect();
-        for batch in ask.chunks(BATCH) {
+        let left: Vec<usize> = (0..paths.len()).filter(|&i| found[i].is_none()).collect();
+        for batch in left.chunks(BATCH) {
             let args: Vec<String> = batch.iter().map(|&i| paths[i].clone()).collect();
-            fs::write(FILE, PROGRAM).map_err(|e| e.to_string())?;
-            let ran = sdk::spawn_path(FILE, &args, &Default::default(), "/", b"");
-            let _ = fs::remove_file(FILE);
-            let out = match ran {
-                Ok(res) if res.exit_code == 0 && res.stdout.len() == args.len() * 4 => res.stdout,
-                Ok(res) => return Err(format!("the mode lookup ended with {}", res.exit_code)),
-                Err(e) if e == format!("errno:{}", sdk::ERRNO_AGAIN) => return Err("this command has started too many programs".into()),
-                Err(e) => return Err(e),
-            };
-            for (&i, mode) in batch.iter().zip(out.chunks_exact(4)) {
-                let mode = u32::from_le_bytes([mode[0], mode[1], mode[2], mode[3]]);
+            for (&i, mode) in batch.iter().zip(ask(READ, &args)?) {
                 found[i] = (mode != u32::MAX).then_some(mode & 0o7777);
             }
         }
@@ -170,11 +199,34 @@ mod system {
         sdk::stage_topic_write(DRIVE, "chmod", &serde_json::json!({ "path": path, "mode": mode })).is_ok()
     }
 
-    pub fn set_mode(path: &str, mode: u32) -> Result<bool, String> {
-        let kept = stage(path, Some(mode));
+    pub fn set_modes(files: &[(String, u32)]) -> Vec<Result<bool, String>> {
+        let mut done: Vec<Result<bool, String>> = files.iter().map(|_| Err("Read-only file system".into())).collect();
+        let on_drive = |path: &str| path.starts_with("/mnt/");
+        let (own, set): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&i| on_drive(&files[i].0) || !keeps_modes());
+        for batch in set.chunks(BATCH) {
+            // It has no set-user-ID, set-group-ID or sticky bit
+            let (batch, more): (Vec<usize>, Vec<usize>) = batch.iter().copied().partition(|&i| files[i].1 <= 0o777);
+            for i in more { done[i] = Err("Operation not supported".into()); }
+            if batch.is_empty() { continue; }
+            let args: Vec<String> = batch.iter().map(|&i| format!("{:03o}{}", files[i].1, files[i].0)).collect();
+            match ask(SET, &args) {
+                Ok(answers) => for (&i, errno) in batch.iter().zip(answers) {
+                    done[i] = match errno as i32 {
+                        0 => Ok(true),
+                        sdk::ERRNO_ROFS => Err("Read-only file system".into()),
+                        errno => Err(format!("errno:{errno}")),
+                    };
+                },
+                Err(e) => for i in batch { done[i] = Err(e.clone()); },
+            }
+        }
+        let own: Vec<usize> = own.into_iter().filter(|&i| on_drive(&files[i].0) || files[i].0.starts_with("/tmp/")).collect();
+        if own.is_empty() { return done; }
         let mut table = table();
-        table.insert(path.to_string(), mode);
-        save(&table).map(|()| kept)
+        for &i in &own { table.insert(files[i].0.clone(), files[i].1); }
+        let saved = save(&table);
+        for i in own { done[i] = saved.clone().map(|()| stage(&files[i].0, Some(files[i].1))); }
+        done
     }
 
     pub fn moved(from: &str, to: Option<&str>) {
@@ -189,11 +241,10 @@ mod system {
             table.remove(&path);
         }
         if let Some(to) = to {
-            for (path, mode) in entries {
-                let path = format!("{to}{}", &path[from.len()..]);
-                stage(&path, Some(mode));
-                table.insert(path, mode);
-            }
+            let entries: Vec<(String, u32)> = entries.into_iter().map(|(path, mode)| (format!("{to}{}", &path[from.len()..]), mode)).collect();
+            let _ = save(&table);
+            set_modes(&entries);
+            return;
         }
         let _ = save(&table);
     }
@@ -220,8 +271,8 @@ mod system {
         Ok(paths.iter().map(|p| fs::metadata(p).ok().map(|m| m.permissions().mode() & 0o7777)).collect())
     }
 
-    pub fn set_mode(path: &str, mode: u32) -> Result<bool, String> {
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| e.to_string()).map(|()| true)
+    pub fn set_modes(files: &[(String, u32)]) -> Vec<Result<bool, String>> {
+        files.iter().map(|(path, mode)| fs::set_permissions(path, fs::Permissions::from_mode(*mode)).map_err(|e| e.to_string()).map(|()| true)).collect()
     }
 
     pub fn moved(_from: &str, _to: Option<&str>) {}

@@ -96,7 +96,7 @@ export {
 
 import { ensureDefaultJets } from './jets.mjs'
 export { createDefaultJetRegistry, ensureDefaultJets } from './jets.mjs'
-// Jets on by default: every session opened after this module loads runs the local native jets
+// Every session opened after this module loads runs machines on the native RV64 jet when it is built
 // (opt out with CHRONOLOG_JETS=0, or per session with `jetRegistry: null`; see jets.mjs)
 await ensureDefaultJets()
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'

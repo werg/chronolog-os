@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
-//! Assemble `modes.wat`, the program the shell reads modes with (src/access.rs), and write the time
+//! Assemble the programs the shell reads and sets modes with (src/access.rs), and write the time
 //! zones `TZ` names into the compact table src/zone.rs reads.
 use std::{collections::HashMap, env, fs, path::Path};
 
 fn main() {
-    println!("cargo:rerun-if-changed=modes.wat");
     println!("cargo:rerun-if-changed=build.rs");
     let out = env::var("OUT_DIR").expect("cargo sets OUT_DIR");
-    let wasm = wat::parse_file("modes.wat").expect("modes.wat assembles");
-    fs::write(Path::new(&out).join("modes.wasm"), wasm).expect("OUT_DIR is writable");
+    for name in ["modes", "chmod"] {
+        println!("cargo:rerun-if-changed={name}.wat");
+        let wasm = wat::parse_file(format!("{name}.wat")).expect("the program assembles");
+        fs::write(Path::new(&out).join(format!("{name}.wasm")), wasm).expect("OUT_DIR is writable");
+    }
     fs::write(Path::new(&out).join("zones.bin"), zones()).expect("OUT_DIR is writable");
 }
 

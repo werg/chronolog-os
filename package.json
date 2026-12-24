@@ -21,6 +21,7 @@
     "build:alpine:arm64": "ARCH=aarch64 bash packages/linux-image/build-alpine-rootfs.sh artifacts/linux",
     "test:riscv": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.mjs cargo test --release --manifest-path packages/riscv-core/Cargo.toml",
     "test:arm64": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.mjs cargo test --release --manifest-path packages/riscv-core/Cargo.toml arm64",
+    "difftest:jet": "node scripts/private-tmp.mjs node scripts/jet-difftest.mjs",
     "difftest:arm64": "node scripts/private-tmp.mjs node scripts/arm64-difftest.mjs",
     "test": "node scripts/private-tmp.mjs npm run verify",
     "test:chaos": "node scripts/private-tmp.mjs node scripts/test-strict.mjs --group chaos",

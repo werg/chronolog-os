@@ -161,9 +161,14 @@ fn options(args: &[String], git: bool) -> Result<Options<'_>, String> {
     Ok(opts)
 }
 
-pub fn patch(args: &[String], cwd: &str, stdin: &Input, stderr: &mut Vec<u8>) -> i32 {
+pub fn patch(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     match apply(args, cwd, stdin, false) {
-        Ok(()) => 0,
+        Ok((names, checked)) => {
+            for name in names {
+                let _ = writeln!(stdout, "{} file {name}", if checked { "checking" } else { "patching" });
+            }
+            0
+        }
         Err(e) => {
             let _ = writeln!(stderr, "patch: {e}");
             1
@@ -171,7 +176,8 @@ pub fn patch(args: &[String], cwd: &str, stdin: &Input, stderr: &mut Vec<u8>) ->
     }
 }
 
-pub fn apply(args: &[String], cwd: &str, stdin: &Input, git: bool) -> Result<(), String> {
+/// The names of the files in the order of the patch, and whether they were only checked.
+pub fn apply(args: &[String], cwd: &str, stdin: &Input, git: bool) -> Result<(Vec<String>, bool), String> {
     let opts = options(args, git)?;
     let input;
     let data = match opts.input {
@@ -190,6 +196,7 @@ pub fn apply(args: &[String], cwd: &str, stdin: &Input, git: bool) -> Result<(),
     };
     let mut changes: BTreeMap<PathBuf, Option<String>> = BTreeMap::new();
     let mut index = None;
+    let mut names = Vec::new();
     for entry in PatchSet::parse(data, parser) {
         let entry = entry.map_err(|e| format!("bad patch: {e}"))?;
         if entry
@@ -273,10 +280,11 @@ pub fn apply(args: &[String], cwd: &str, stdin: &Input, git: bool) -> Result<(),
             return Err(format!("{name}: deletion leaves content"));
         }
         changes.insert(path, (!delete).then_some(new));
+        names.push(name.to_string());
     }
     // Defer every write until the last file has passed validation and merge.
     if opts.check {
-        return Ok(());
+        return Ok((names, true));
     }
     for (path, content) in changes {
         let result = if let Some(data) = content {
@@ -286,7 +294,7 @@ pub fn apply(args: &[String], cwd: &str, stdin: &Input, git: bool) -> Result<(),
         };
         result.map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    Ok(())
+    Ok((names, false))
 }
 
 #[cfg(test)]

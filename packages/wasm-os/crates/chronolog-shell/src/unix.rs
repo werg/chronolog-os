@@ -3,6 +3,7 @@
 //! What describes the machine is one value on every device.
 use crate::coreutils::{access_names, read_inputs, reason, resolve_path, source, Given};
 use crate::input::Input;
+use crate::links;
 use crate::shell::ProcessIdentity;
 use crate::support::unsupported;
 use std::collections::BTreeMap;
@@ -674,11 +675,18 @@ fn chown(cmd: &str, args: &[String], cwd: &str, identity: &ProcessIdentity, stde
     rc
 }
 
-/// `truncate [-c] -s [+-]SIZE file...`
+/// `truncate [-c] -s [+-]SIZE file...` or `-r file`
 fn truncate(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("truncate", args, "c", "s", stderr) else { return 1 };
-    let Some(size) = given.value('s') else {
-        let _ = writeln!(stderr, "truncate: you must specify '--size'");
+    let Some(given) = Given::read("truncate", args, "c", "sr", stderr) else { return 1 };
+    let of_file = match given.value('r').map(|name| (name, fs::metadata(resolve_path(cwd, name)))) {
+        Some((name, Err(e))) => {
+            let _ = writeln!(stderr, "truncate: cannot stat '{name}': {}", reason(&e));
+            return 1;
+        }
+        found => found.and_then(|(_, meta)| meta.ok()).map(|meta| meta.len().to_string()),
+    };
+    let Some(size) = of_file.as_deref().xor(given.value('s')) else {
+        let _ = writeln!(stderr, "truncate: you must specify either '--size' or '--reference'");
         return 1;
     };
     let sign = size.chars().next().filter(|c| matches!(c, '+' | '-'));
@@ -706,9 +714,10 @@ fn truncate(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
     rc
 }
 
-/// `install [-m mode] source... target`, `-d directory...`
+/// `install [-CDpTv] [-m mode] source... target`, `-d directory...`. The files are new ones: a link
+/// that is there is replaced, not followed.
 fn install(args: &[String], cwd: &str, identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("install", args, "dDvcCT", "mtog", stderr) else { return 1 };
+    let Some(given) = Given::read("install", args, "dDpvcCT", "mtog", stderr) else { return 1 };
     let mode = match given.value('m') {
         None => 0o755,
         Some(spec) => match crate::coreutils::new_mode(spec, 0, given.has('d')) {
@@ -783,11 +792,30 @@ fn install(args: &[String], cwd: &str, identity: &ProcessIdentity, stdout: &mut 
             rc = 1;
             continue;
         }
+        if !into && target.ends_with('/') {
+            let _ = writeln!(stderr, "install: cannot create regular file '{shown}': Not a directory");
+            rc = 1;
+            continue;
+        }
+        let is_link = fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+        if !is_link && Path::new(&path).exists() && links::resolved(&from) == links::resolved(&path) {
+            let _ = writeln!(stderr, "install: '{name}' and '{shown}' are the same file");
+            rc = 1;
+            continue;
+        }
         let mut data = Vec::new();
+        let write = |data: &[u8]| {
+            // -C: what has these bytes already keeps its time
+            if given.has('C') && !is_link && fs::read(&path).is_ok_and(|old| old == data) { return Ok(()); }
+            if links::is_there(&path) { fs::remove_file(&path)?; }
+            fs::write(&path, data)?;
+            if given.has('p') { links::set_time(&path, fs::metadata(&from)?.modified()?)?; }
+            Ok(())
+        };
         if let Err(e) = source(cwd, name).and_then(|mut f| f.read_to_end(&mut data)) {
             let _ = writeln!(stderr, "install: cannot stat '{name}': {}", reason(&e));
             rc = 1;
-        } else if let Err(e) = fs::write(&path, &data) {
+        } else if let Err(e) = write(&data) {
             let _ = writeln!(stderr, "install: cannot create regular file '{shown}': {}", reason(&e));
             rc = 1;
         } else {

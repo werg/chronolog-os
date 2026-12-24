@@ -21,6 +21,11 @@ fn words(text: &str) -> Vec<&str> {
                 i += 1;
                 continue;
             }
+            // A line that goes on in the next one
+            b'\\' if bytes.get(i + 1) == Some(&b'\n') => {
+                i += 2;
+                continue;
+            }
             b'&' | b'|' if bytes.get(i + 1) == Some(&bytes[i]) => 2,
             b'(' | b')' | b'<' | b'>' => 1,
             _ => {
@@ -117,6 +122,7 @@ impl<'a> Test<'a> {
             if !run { return Ok(false); }
             let operand = self.text(operand, stderr);
             if first == "-v" { return Ok(self.shell.is_set(&operand)); }
+            if first == "-o" { return Ok(self.shell.set_slot(&operand).is_some_and(|on| *on)); }
             return coreutils::test_unary(first, &operand, &self.shell.cwd);
         }
         if following.is_none() { return Ok(run && !self.text(first, stderr).is_empty()); }
@@ -126,7 +132,7 @@ impl<'a> Test<'a> {
         Ok(match op {
             "=" | "==" | "!=" => {
                 let pattern = self.shell.expand_pattern(second, self.stdin, stderr);
-                coreutils::Glob::new(&pattern).matches(&left) == (op != "!=")
+                self.shell.pattern(&pattern).matches(&left) == (op != "!=")
             }
             "=~" => self.matches(&left, second, stderr)?,
             "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {
@@ -149,7 +155,7 @@ impl<'a> Test<'a> {
         } else {
             raw.to_string()
         };
-        let regex = regex::Regex::new(&pattern).map_err(|_| format!("{pattern}: invalid regular expression"))?;
+        let regex = regex::RegexBuilder::new(&pattern).case_insensitive(self.shell.shopts.nocasematch).build().map_err(|_| format!("{pattern}: invalid regular expression"))?;
         let found = regex.captures(text);
         let groups = found.iter().flat_map(|c| c.iter()).map(|g| g.map_or(String::new(), |g| g.as_str().to_string())).enumerate().collect();
         Rc::make_mut(&mut self.shell.arrays).insert("BASH_REMATCH".into(), groups);

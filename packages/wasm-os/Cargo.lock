@@ -181,6 +181,7 @@ dependencies = [
  "diffy",
  "flate2",
  "jiff-tzdb",
+ "libc",
  "md-5",
  "regex",
  "ruzstd",

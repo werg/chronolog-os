@@ -23,7 +23,6 @@ use wasmtime::{
 
 const FUEL: &str = "__chronolog_fuel";
 const DEPTH: &str = "__chronolog_depth";
-const GROW_REFUSED: &str = "__chronolog_grow_refused";
 const MAX_IMPORT_PARAMS: usize = 12;
 const MODULE_CACHE_CAP: usize = 32;
 
@@ -32,12 +31,15 @@ fn build_base_config(cache: &Option<DiskCache>) -> Config {
     config.cranelift_nan_canonicalization(true);
     config.cranelift_opt_level(OptLevel::Speed);
     config.wasm_exceptions(true);
+    // Their results may differ from one processor to the next
+    config.wasm_relaxed_simd(false);
     config.memory_init_cow(true);
     config.cache(cache.clone());
     config
 }
 
 static CWASM_CACHE_HITS: AtomicUsize = AtomicUsize::new(0);
+static CWASM_WRITES: AtomicUsize = AtomicUsize::new(0);
 
 // Only a trusted operator can select this directory at process startup.
 // Never deserialize native bytes from a log, CAS, guest path or shared mirror.
@@ -69,7 +71,8 @@ static ENGINE: LazyLock<Result<(Engine, Engine, Option<DiskCache>, Option<PathBu
             .total_tables(64)
             .max_memories_per_module(1)
             .max_tables_per_module(4)
-            .max_memory_size(256 * 1024 * 1024)
+            // All a 32-bit memory can grow to: the program's own maximum is the limit
+            .max_memory_size(4 << 30)
             .max_core_instance_size(128 * 1024)
             .table_elements(65536);
         let mut pooled_cfg = build_base_config(&cache);
@@ -197,7 +200,8 @@ fn load_or_compile_module(
             let tmp = dir.join(format!(
                 ".chronolog-{}-{}.tmp",
                 std::process::id(),
-                hex_of(&key[..8])
+                // Two workers may compile one module at a time: a file they shared would be renamed half written
+                CWASM_WRITES.fetch_add(1, Ordering::Relaxed)
             ));
             if fs::write(&tmp, serialized).is_ok() {
                 let _ = fs::rename(&tmp, &path);
@@ -321,9 +325,11 @@ struct Host {
     trampoline: sys::napi_value,
     undefined: sys::napi_value,
     handlers: Vec<Option<sys::napi_value>>,
-    fuel_ptr: *mut u8,
+    /// What the host reads and writes of the instance's counters during a call: the fuel left (i64), then the call depth (i32).
+    counters_ptr: *mut u8,
     memory: Option<Memory>,
     fuel: Option<Global>,
+    depth: Option<Global>,
 }
 
 // Host is strictly used on the synchronous JS thread inside a single `run` call;
@@ -393,14 +399,17 @@ fn invoke(
     };
     let memory = host.memory.ok_or_else(missing)?;
     let fuel = host.fuel.ok_or_else(missing)?;
+    let depth = host.depth.ok_or_else(missing)?;
     let raw_env = host.raw_env;
     let trampoline = host.trampoline;
     let undefined = host.undefined;
-    let fuel_ptr = host.fuel_ptr;
+    let counters_ptr = host.counters_ptr;
 
     let remaining = fuel.get(&mut caller).i64().ok_or_else(missing)?;
+    let frames = depth.get(&mut caller).i32().ok_or_else(missing)?;
     unsafe {
-        ptr::write_unaligned(fuel_ptr.cast::<i64>(), remaining);
+        ptr::write_unaligned(counters_ptr.cast::<i64>(), remaining);
+        ptr::write_unaligned(counters_ptr.add(8).cast::<i32>(), frames);
     }
 
     // Expose Wasmtime linear memory directly to JS for the exact duration of this
@@ -484,7 +493,7 @@ fn invoke(
         out_val
     };
 
-    let next = unsafe { ptr::read_unaligned(fuel_ptr.cast::<i64>()) };
+    let next = unsafe { ptr::read_unaligned(counters_ptr.cast::<i64>()) };
     if next > remaining || next < 0 {
         return Err(Error::msg("invalid host result"));
     }
@@ -499,7 +508,8 @@ fn invoke(
 pub struct Execution {
     pub fuel: i64,
     pub depth: i32,
-    pub grow_refused: i32,
+    /// The size its memory ended with, in bytes.
+    pub memory_bytes: i64,
     pub trapped: bool,
     pub cache_hit: bool,
 }
@@ -547,7 +557,7 @@ fn execute(
     env: Env,
     bytes: &[u8],
     fuel: i64,
-    fuel_ptr: *mut u8,
+    counters_ptr: *mut u8,
     imports: &JsObject,
     trampoline: &JsFunction,
     engine_hash: Option<&str>,
@@ -563,33 +573,27 @@ fn execute(
         trampoline: unsafe { trampoline.raw() },
         undefined: unsafe { undefined.raw() },
         handlers,
-        fuel_ptr,
+        counters_ptr,
         memory: None,
         fuel: None,
+        depth: None,
     };
     let mut store = Store::new(cached.pre.module().engine(), host);
     let instance = cached.pre.instantiate(&mut store)?;
     let memory = instance.get_memory(&mut store, "memory").ok_or_else(missing)?;
     let fuel_global = instance.get_global(&mut store, FUEL).ok_or_else(missing)?;
     let depth = instance.get_global(&mut store, DEPTH).ok_or_else(missing)?;
-    let grow_refused_global = instance.get_global(&mut store, GROW_REFUSED);
     store.data_mut().memory = Some(memory);
     store.data_mut().fuel = Some(fuel_global);
+    store.data_mut().depth = Some(depth);
     fuel_global.set(&mut store, Val::I64(fuel))?;
     depth.set(&mut store, Val::I32(0))?;
-    if let Some(g) = &grow_refused_global {
-        g.set(&mut store, Val::I32(0))?;
-    }
     let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
     let trapped = start.call(&mut store, ()).is_err();
-    let grow_refused = match grow_refused_global {
-        Some(g) => g.get(&mut store).i32().ok_or_else(missing)?,
-        None => 0,
-    };
     Ok(Execution {
         fuel: fuel_global.get(&mut store).i64().ok_or_else(missing)?,
         depth: depth.get(&mut store).i32().ok_or_else(missing)?,
-        grow_refused,
+        memory_bytes: memory.data_size(&store) as i64,
         trapped,
         cache_hit,
     })
@@ -600,20 +604,20 @@ pub fn run(
     env: Env,
     bytes: Buffer,
     fuel: i64,
-    mut fuel_slot: Buffer,
+    mut counters: Buffer,
     imports: JsObject,
     trampoline: JsFunction,
     engine_hash: Option<String>,
 ) -> napi::Result<Execution> {
-    if fuel_slot.len() < 8 {
-        return Err(napi::Error::from_reason("fuel_slot must be at least 8 bytes"));
+    if counters.len() < 12 {
+        return Err(napi::Error::from_reason("counters must be at least 12 bytes"));
     }
-    let fuel_ptr = fuel_slot.as_mut_ptr();
+    let counters_ptr = counters.as_mut_ptr();
     execute(
         env,
         &bytes,
         fuel,
-        fuel_ptr,
+        counters_ptr,
         &imports,
         &trampoline,
         engine_hash.as_deref(),

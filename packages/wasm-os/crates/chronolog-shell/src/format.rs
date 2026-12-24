@@ -103,7 +103,7 @@ fn general(value: f64, precision: usize, upper: bool) -> String {
 }
 
 /// `%q`: the word as bash writes it, so that the shell reads it back.
-fn shell_word(text: &str) -> String {
+pub fn shell_word(text: &str) -> String {
     if text.is_empty() { return "''".into(); }
     let mut out = String::new();
     if text.chars().any(char::is_control) {

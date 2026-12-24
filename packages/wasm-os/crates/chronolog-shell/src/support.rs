@@ -47,10 +47,7 @@ pub fn program_first(cmd: &str, args: &[String]) -> bool {
     let short = |letters: &[char]| args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(letters));
     match cmd {
         "file" => true,
-        "stat" => !short(&['c']) && !args.iter().any(|a| a.starts_with("--format")),
-        // Times cannot be set here
-        "cp" => short(&['a', 'p']) || args.iter().any(|a| a == "--archive" || a.starts_with("--preserve")),
-        "touch" => !args.iter().all(|a| !a.starts_with('-') || a == "-c"),
+        "stat" => !short(&['c']) && !args.iter().any(|a| a.starts_with("--format") || a.starts_with("--printf")),
         _ => false,
     }
 }
@@ -73,13 +70,16 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
             ("classify", "-F"), ("color", ""), ("color=", "")],
         "mkdir" => &[("parents", "-p"), ("verbose", "-v"), ("mode=", "-m")],
         "rm" => &[("recursive", "-r"), ("force", "-f"), ("verbose", "-v"), ("dir", "-d")],
-        "rmdir" => &[("parents", "-p"), ("verbose", "-v")],
-        "touch" => &[("no-create", "-c")],
+        "rmdir" => &[("parents", "-p"), ("verbose", "-v"), ("ignore-fail-on-non-empty", "-I")],
+        "touch" => &[("no-create", "-c"), ("reference=", "-r"), ("date=", "-d")],
         "cp" => &[("recursive", "-r"), ("archive", "-a"), ("force", "-f"), ("no-clobber", "-n"), ("verbose", "-v"), ("target-directory=", "-t"),
-            ("no-target-directory", "-T"), ("preserve", "-p")],
+            ("no-target-directory", "-T"), ("preserve", "-p"), ("preserve=", "-M"), ("no-dereference", "-P"), ("dereference", "-L"),
+            // A copy of the blocks themselves is not to be had, and is only asked for where it is
+            ("reflink=auto", ""), ("reflink=never", "")],
         "mv" => &[("force", "-f"), ("no-clobber", "-n"), ("verbose", "-v"), ("target-directory=", "-t"), ("no-target-directory", "-T")],
-        "ln" => &[("symbolic", "-s"), ("force", "-f"), ("no-dereference", "-n"), ("verbose", "-v")],
-        "head" | "tail" => &[("lines=", "-n"), ("bytes=", "-c"), ("quiet", "-q"), ("silent", "-q"), ("verbose", "-v"), ("follow", "-f")],
+        "ln" => &[("symbolic", "-s"), ("force", "-f"), ("no-dereference", "-n"), ("verbose", "-v"), ("relative", "-r"),
+            ("target-directory=", "-t"), ("no-target-directory", "-T")],
+        "head" | "tail" => &[("lines=", "-n"), ("bytes=", "-c"), ("quiet", "-q"), ("silent", "-q"), ("verbose", "-v"), ("follow", "-f"), ("zero-terminated", "-z")],
         "wc" => &[("lines", "-l"), ("words", "-w"), ("bytes", "-c"), ("chars", "-m")],
         "sort" => &[("numeric-sort", "-n"), ("general-numeric-sort", "-g"), ("human-numeric-sort", "-h"), ("version-sort", "-V"), ("reverse", "-r"),
             ("unique", "-u"), ("stable", "-s"), ("ignore-case", "-f"), ("ignore-leading-blanks", "-b"), ("zero-terminated", "-z"), ("check", "-c"),
@@ -87,15 +87,15 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
         "uniq" => &[("count", "-c"), ("repeated", "-d"), ("unique", "-u"), ("ignore-case", "-i")],
         "tr" => &[("delete", "-d"), ("squeeze-repeats", "-s"), ("complement", "-c")],
         "paste" => &[("serial", "-s"), ("delimiters=", "-d")],
-        // `-O` and `-C` are this table's own letters
+        // `-O` and `-C` are this table's own letters, as `-I` of rmdir, `-M` of cp and `-p` of stat are
         "cut" => &[("fields=", "-f"), ("delimiter=", "-d"), ("characters=", "-c"), ("bytes=", "-b"), ("only-delimited", "-s"), ("output-delimiter=", "-O"),
-            ("complement", "-C")],
+            ("complement", "-C"), ("zero-terminated", "-z")],
         "nl" => &[("body-numbering=", "-b")],
         "tee" => &[("append", "-a"), ("ignore-interrupts", "-i")],
-        "stat" => &[("format=", "-c"), ("dereference", "-L")],
+        "stat" => &[("format=", "-c"), ("printf=", "-p"), ("dereference", "-L")],
         "uname" => &[("all", "-a"), ("kernel-name", "-s"), ("nodename", "-n"), ("kernel-release", "-r"), ("kernel-version", "-v"), ("machine", "-m")],
         "id" => &[("user", "-u"), ("name", "-n"), ("group", "-g"), ("groups", "-G")],
-        "mktemp" => &[("directory", "-d"), ("quiet", "-q"), ("dry-run", "-u"), ("tmpdir=", "-p")],
+        "mktemp" => &[("directory", "-d"), ("quiet", "-q"), ("dry-run", "-u"), ("tmpdir=", "-p"), ("tmpdir", "-t")],
         "readlink" => &[("canonicalize", "-f"), ("canonicalize-existing", "-e"), ("canonicalize-missing", "-m"), ("no-newline", "-n")],
         "realpath" => &[("canonicalize-existing", "-e"), ("canonicalize-missing", "-m"), ("no-symlinks", "-s")],
         "md5sum" | "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" => &[("check", "-c"), ("quiet", "-q"), ("status", "-S"), ("binary", "-b"), ("text", "-t")],
@@ -104,9 +104,9 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
         "tty" => &[("silent", "-s"), ("quiet", "-s")],
         "envsubst" => &[("variables", "-v")],
         "chown" | "chgrp" => &[("recursive", "-R"), ("no-dereference", "-h"), ("silent", "-f"), ("quiet", "-f")],
-        "truncate" => &[("size=", "-s"), ("no-create", "-c")],
+        "truncate" => &[("size=", "-s"), ("no-create", "-c"), ("reference=", "-r")],
         "install" => &[("directory", "-d"), ("mode=", "-m"), ("target-directory=", "-t"), ("no-target-directory", "-T"), ("owner=", "-o"),
-            ("group=", "-g"), ("verbose", "-v"), ("compare", "-C")],
+            ("group=", "-g"), ("verbose", "-v"), ("compare", "-C"), ("preserve-timestamps", "-p")],
         "split" => &[("lines=", "-l"), ("bytes=", "-b"), ("number=", "-n"), ("numeric-suffixes", "-d"), ("hex-suffixes", "-x"),
             ("suffix-length=", "-a"), ("elide-empty-files", "-e")],
         "csplit" => &[("prefix=", "-f"), ("digits=", "-n"), ("keep-files", "-k"), ("silent", "-s"), ("quiet", "-q"), ("elide-empty-files", "-z")],
@@ -146,7 +146,9 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
         };
         let (name, value) = long.split_once('=').map_or((long, None), |(name, value)| (name, Some(value)));
         let short = |valued: bool| known.iter().find(|(n, _)| n.strip_suffix('=') == Some(name) && valued || *n == name && !valued).map(|(_, short)| *short);
-        match (value, short(value.is_some())) {
+        // `--reflink=auto`: this value and no other
+        let whole = known.iter().find(|(n, _)| value.is_some() && *n == long).map(|(_, short)| *short);
+        match (value, whole.or_else(|| short(value.is_some()))) {
             (_, Some("")) => {}
             (None, Some(short)) => out.push(short.into()),
             (Some(value), Some(short)) => out.extend([short.to_string(), value.to_string()]),
