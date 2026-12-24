@@ -7,9 +7,6 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import binaryen from 'binaryen'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { putNativeCheckpoint } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
-import { proveSignedReentry } from '../experiments/linux-reentry/kernel-reentry-proof.mjs'
 import { createAutomaticUserMachine, parseUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
 import { reentryFixtureCompiler } from '../experiments/linux-reentry/kernel-frontier-regression.mjs'
 
@@ -194,30 +191,4 @@ test('shared clone survives two nested execs and exit, including every cold succ
   assert.equal(uninterrupted.advance({ maxFuel: maximum, quantumFuel: maximum }).status, 'terminated')
   assert.deepEqual(uninterrupted.guestProjection(), machine.guestProjection())
 
-})
-
-test('one signed prefix crosses both replacements and ends after the final shared owner exits', async () => {
-  const machine = createAutomaticUserMachine(config)
-  const allowance = { maxFuel: maximum, quantumFuel: 1 }
-  const hash = snapshot => createHash('sha256').update(snapshot).digest('hex')
-  assert.equal(machine.advance(allowance).status, 'suspended')
-  const checkpoint = machine.snapshot()
-  const { format, binding } = parseUserProbe(checkpoint)
-  const retained = []
-  let firstRef
-  for (let i = 0; i < 7; i++) {
-    const result = machine.advance(allowance)
-    assert.equal(result.status, i === 6 ? 'terminated' : 'suspended', result.error)
-    const snapshot = machine.snapshot()
-    retained.push(hash(snapshot))
-    if (i === 0) {
-      const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-      firstRef = (await putNativeCheckpoint(cas, snapshot, { ...config, format, binding })).ref
-    }
-  }
-  // The authorized interval is longer than the guest's remaining lifetime.
-  const proof = await proveSignedReentry(config, { ...allowance, checkpoint, acceptedSha256: hash(checkpoint),
-    maxTransitions: 8 }, firstRef, retained)
-  assert.equal(proof.status, 'terminated')
-  assert.equal(proof.coldPeerExecutions, 7)
 })

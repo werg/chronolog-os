@@ -466,30 +466,6 @@ checks the transformed binary against its saved-state inventory, and compares
 retained execution with fresh instances. The two probes qualify separate ABIs;
 neither allows a signal handler to replace its process image.
 
-## Verify a signed Linux prefix
-
-The [source workflow](../../.github/workflows/linux-wasm.yml) prepares the signal
-fixture with its pinned context compiler. Keep that work directory and compiler
-checkout intact, then run the same gate locally.
-
-```sh
-node experiments/linux-wasm/kernel-step-gate.mjs \
-  --work "$RUNNER_TEMP/linux-wasm-signal" --chronolog "$PWD/.context-compiler"
-```
-
-The `wasm-continuation-v1` descriptor binds the boot image, log, topic, local
-implementation and work limits. A writer signs a two-step prefix followed by one
-more step. A fresh verifier starts at the local boot seed and checks every
-predecessor and successor. A second peer folds the signed commands from an empty
-content store. The gate also checks signal ordering and binary page reuse.
-
-Read the generated `kernel-step-result.json` for the v2 proof. Its
-`continuationRef` identifies the seed or preceding continuation step. The
-[historical v1 observation](kernel-step-observed-result.json) used a retired
-experimental profile. For a quick check of the current signed protocol,
-`node scripts/test-strict.mjs tests/native-linux-step-state.test.mjs` runs a
-small deterministic transition fixture through the real log and CAS.
-
 ## Force tracked user entry, deliver nested signals, and replace the image
 
 The [source-build and execution instructions](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_REENTRY.md)

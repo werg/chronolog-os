@@ -86,7 +86,7 @@ export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterP
     name: 'zk',
     version: '0.1.0',
     wasmPath: toolArtifact('zk.wasm'),
-    description: 'Verify zero-knowledge process proofs (chronolog-wasi-process-proof/v1, RISC Zero succinct receipts); proving is host-only',
+    description: 'Verify zero-knowledge process proofs (chronolog-wasi-process-proof/v2, RISC Zero succinct receipts); proving is host-only',
   }),
   'chronolog-tools': Object.freeze({
     name: 'chronolog-tools',

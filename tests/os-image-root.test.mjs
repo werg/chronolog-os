@@ -65,7 +65,7 @@ function watched(host, traffic) {
 }
 const traffic = () => ({ put: /** @type {string[]} */ ([]), putBytes: 0, got: /** @type {string[]} */ ([]), gotBytes: 0 })
 
-test('a device without the image creates an OS from the root alone, uploading none of it; a second page uploads none either; a run fetches only its command', { timeout: 300_000 }, async t => {
+test('a device without the image creates an OS from the root alone, uploading only the descriptor it made; a second page likewise; a run fetches only its command', { timeout: 300_000 }, async t => {
   const shared = new MemoryBytesStore()
   const hostCas = new ContentAddressedStore({ store: shared })
   const root = await osImageRoot(hostCas)
@@ -95,7 +95,9 @@ test('a device without the image creates an OS from the root alone, uploading no
     const bound = /** @type {any} */ (page.app.session.authority.latest().registers.bindings.get('os/dev')) // its config is a JSON value
     assert.equal(bound.config.osImage, root.ref, `${name}: the binding names the image root`)
     assert.deepEqual(JSON.parse(JSON.stringify(bound.config.jobs)), root.jobs)
-    assert.deepEqual(seen.put.filter(hash => imageNodes.has(hash)), [], `${name}: the page uploads no node of the image`)
+    // It builds the descriptor itself and holds nothing below it, so Chronolog sends so small a graph
+    // without asking what the host holds: that one node, and no other of the image.
+    assert.deepEqual(seen.put.filter(hash => imageNodes.has(hash)), [hashOf(root.descriptor)], `${name}: of the image the page uploads only its descriptor`)
     // Of the image the device read only the root node
     assert.deepEqual(seen.got.filter(hash => imageNodes.has(hash)), [hashOf(root.ref)], `${name}: of the image the device read only the root node`)
     t.diagnostic(`${name} page: uploaded ${seen.put.length} nodes, ${seen.putBytes} bytes; the image is ${imageNodes.size} nodes`)

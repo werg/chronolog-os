@@ -300,7 +300,7 @@ test('a copy of bash runs its own arguments under any name, a copy of a command 
     [['/mnt/tools/shell', '-c', 'echo five'], 'five\n'],
   ])) {
     const { result } = await runOnOs(app, { name: 'dev', argv })
-    assert.deepEqual([result.exitCode, result.stdout, result.stderr], [0, stdout, ''], argv.join(' '))
+    assert.deepEqual([result?.exitCode, result?.stdout, result?.stderr], [0, stdout, ''], argv.join(' '))
   }
   assert.deepEqual(await run(app, '/mnt/tools/shell -c /mnt/tools/not-a-program'),
     { exitCode: 126, stdout: '', stderr: 'sh: /mnt/tools/not-a-program: cannot execute binary file\n' })

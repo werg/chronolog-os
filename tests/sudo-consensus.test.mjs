@@ -328,7 +328,7 @@ test('when only the approval refuses, nothing of the finished root run stays', a
   // An approval whose time limits its program never named: such a run could still be dated back into them
   const { domain, exportName, imports, builtins, config } = /** @type {any} */ (admin.session.authority?.latest().registers.bindings.get('sudo'))
   const read = file => readFileSync(resolve(src, file), 'utf8')
-  const unnamed = read('os-services-topic.mjs').replaceAll('ctx.deadline(', '(')
+  const unnamed = read('os-services-topic.mjs').replaceAll('ctx.deadline(', 'Number(')
   assert.notEqual(unnamed, read('os-services-topic.mjs'))
   const { ref: module } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
     files: { 'index.mjs': unnamed, 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },

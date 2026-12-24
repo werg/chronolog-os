@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // `zk verify` in the OS shell (docs/ZK_PROCESSES.md): the shell runs it as a derivation, and
-// the runtime answers its chronolog_proc.zk_verify call: no process proof is taken at present. The
-// bundle is Chronolog's reference proof of a drive and pipeline run (tests/fixtures/zk).
+// the runtime answers its chronolog_proc.zk_verify call with the pinned verifier, which no replica is
+// given. The proof is of the image's `base64` (tests/fixtures/zk).
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -9,13 +9,13 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { MemoryBytesStore, casRef, putBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
-import { zkDeriveOptions } from '../packages/wasm-os/src/zk.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { present } from './present.mjs'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
-const bundle = readFileSync(new URL('fixtures/zk/pipeline.reference.bundle.json', import.meta.url), 'utf8')
+const bundle = readFileSync(new URL('fixtures/zk/base64.reference.bundle.json', import.meta.url), 'utf8')
 
-test('zk verify in the shell refuses a process proof alike on every replica, with the verifier or without', async t => {
+test('zk verify in the shell accepts a real process proof and refuses a changed one, alike on every replica', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -27,36 +27,41 @@ test('zk verify in the shell refuses a process proof alike on every replica, wit
     await app.sync()
     return app
   }
-  const app = await open(identity, { policy: { mode: 'execute' }, attest: false, ...zkDeriveOptions() })
+  const app = await open(identity, { policy: { mode: 'execute' }, attest: false })
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
   await installStarterPackages(app, { name, packages: ['zk'] })
-  // The 300 KB bundle goes into the drive by reference, in one write.
-  const { hash } = await putBlobDag(app.cas, new TextEncoder().encode(bundle), 'public')
-  const input = { command: 'writeFile', arguments: { path: '/proof.json', casRef: casRef(hash) } }
-  const put = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input }] })).materialized()
-  assert.equal(put.outcome, 'accepted', put.rejectionCode ?? undefined)
-  // The refusal is written to the drive, so the run is a fact every replica folds.
-  const verified = await runOnOs(app, { name, cmd: 'zk verify /mnt/proof.json --print 2> /mnt/verdict.txt; echo "exit $?"; cat /mnt/verdict.txt' })
-  assert.equal(verified.result?.exitCode, 0, verified.code ?? verified.result?.stderr)
-  assert.equal(verified.result.stdout, 'exit 1\nzk: receipt does not verify\n')
-  // A bundle without its blobs does not verify (changed blobs: tests/zk-processes.test.mjs).
-  const stripped = JSON.stringify({ certificate: JSON.parse(bundle).certificate, blobs: {} })
-  const broken = await runOnOs(app, { name, cmd: 'cat > /mnt/broken.json && zk verify /mnt/broken.json', stdin: stripped })
-  assert.ok(broken.result && broken.result.exitCode !== 0, 'a bundle without its blobs must not verify')
+  // The bundles go into the drive by reference, one write each. The changed one has a byte of its receipt flipped.
+  const real = JSON.parse(bundle), { receiptRef } = real.certificate.proof, receipt = Buffer.from(real.blobs[receiptRef], 'base64')
+  receipt[receipt.length - 9] ^= 1
+  const changedRef = casRef((await putBlobDag(app.cas, new Uint8Array(receipt), 'public')).hash), { [receiptRef]: _, ...blobs } = real.blobs
+  const changed = { certificate: { ...real.certificate, proof: { ...real.certificate.proof, receiptRef: changedRef } }, blobs: { ...blobs, [changedRef]: receipt.toString('base64') } }
+  for (const [path, text] of [['/proof.json', bundle], ['/changed.json', JSON.stringify(changed)]]) {
+    const { hash } = await putBlobDag(app.cas, new TextEncoder().encode(text), 'public')
+    const input = { command: 'writeFile', arguments: { path, casRef: casRef(hash) } }
+    const put = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input }] })).materialized()
+    assert.equal(put.outcome, 'accepted', put.rejectionCode ?? undefined)
+  }
+  // Both answers are written to the drive, so each run is a fact every replica folds.
+  const verify = async (/** @type {string} */ name_, /** @type {string} */ verdict) => {
+    const ran = await runOnOs(app, { name, cmd: `zk verify /mnt/${name_} --print > /mnt/${verdict} 2>&1; echo "exit $?"; cat /mnt/${verdict}` })
+    assert.equal(ran.result?.exitCode, 0, ran.code ?? ran.result?.stderr)
+    return present(ran.result).stdout
+  }
+  const accepted = await verify('proof.json', 'accepted.txt')
+  assert.match(accepted, /^exit 0\n/u)
+  assert.match(accepted, /cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl/u)
+  assert.equal(await verify('changed.json', 'refused.txt'), 'exit 1\nzk: receipt does not verify\n')
   await app.sync()
   const state = await app.query('os/dev', null)
-  const readVerdict = a => a.query('vfs', { query: 'readRange', arguments: { path: '/verdict.txt', encoding: 'utf8' } })
-  assert.match(JSON.stringify(await readVerdict(app)), /zk: receipt does not verify/u)
+  const verdicts = async a => Promise.all(['/accepted.txt', '/refused.txt'].map(path => a.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })))
 
-  // Another executing replica folds the same state, with the verifier or without it.
-  for (const verifier of [zkDeriveOptions(), {}]) {
-    const peer = await open(createLogIdentity(), { policy: { mode: 'execute' }, ...verifier })
-    assert.equal(peer.session.interruptedFolds.size, 0, JSON.stringify([...peer.session.interruptedFolds.values()]))
-    assert.deepEqual(await peer.query('os/dev', null), state)
-    assert.deepEqual(await readVerdict(peer), await readVerdict(app))
-  }
+  // Another replica that executes the runs itself, opened like the first with no proof option, folds the same.
+  const peer = await open(createLogIdentity(), { policy: { mode: 'execute' } })
+  assert.equal(peer.session.interruptedFolds.size, 0, JSON.stringify([...peer.session.interruptedFolds.values()]))
+  assert.deepEqual(await peer.query('os/dev', null), state)
+  assert.deepEqual(await verdicts(peer), await verdicts(app))
 })

@@ -113,11 +113,11 @@ npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
 npm run difftest:jet -- --seed 42 --programs 1 --scripts 1
 ```
 
-The chaos seed controls injected choices. Concurrent scheduling can change the exact interleaving. Save the trace with the seed and workload. The targeted lost-reply test fixes the order of partition, acceptance, restart and retry. For Linux source failures, collect the prepared compiler revision, checkpoint digest and first divergent step. The [signed prefix gate](../experiments/linux-wasm/README.md#verify-a-signed-linux-prefix) uses the current continuation protocol. A successful preparation acknowledgement still requires a fresh execution process to load and check the prepared bytes.
+The chaos seed controls injected choices. Concurrent scheduling can change the exact interleaving. Save the trace with the seed and workload. The targeted lost-reply test fixes the order of partition, acceptance, restart and retry. For Linux source failures, collect the prepared compiler revision, checkpoint digest and first divergent step. A successful preparation acknowledgement still requires a fresh execution process to load and check the prepared bytes.
 
 ### Models
 
-The [model guide](../verification/tla/README.md) records the finite bounds and assumptions. Two models compare the actual scheduler and receipt projection against independently specified decisions. Three model the allowed protocol transitions. The checks cover bounded safety. Exactly-once receipt application assumes a durable transactional sink.
+The [model guide](../verification/tla/README.md) records the finite bounds and assumptions. One model compares the actual scheduler against independently specified decisions. The others model the allowed protocol transitions. The checks cover bounded safety.
 
 For a new invariant, add it to the model's configuration and check all actions are reachable ([the model runner](../scripts/verify-models.mjs) takes every model in that directory). For a changed rule in the code, add a test that fails without the change.
 

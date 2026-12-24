@@ -259,7 +259,9 @@ export async function takeBackCommand(app, factId, { confirmed = false } = {}) {
   await app.sync?.()
   const at = stoppedCommands(app).find(stop => stop.factId === factId)
   if (!at) {
-    if (app.session?.authority?.latest().registers.withdrawn.has(factId)) return { factId, what: null, stopped: stoppedCommands(app) }
+    // the register names each withdrawn fact as `<domain>/<id>`
+    const withdrawn = app.session?.authority?.latest().registers.withdrawn
+    if (withdrawn && [...withdrawn.keys()].some(name => name.endsWith(`/${factId}`))) return { factId, what: null, stopped: stoppedCommands(app) }
     throw failure('OS_TAKE_BACK_NOT_STOPPED')
   }
   if (!at.takeBack.allowed || !app.withdraw) {

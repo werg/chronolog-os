@@ -370,7 +370,7 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
   await alice.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
   await alice.sync()
   let dropPulls = false
-  const link = /** @type {any} */ ({}) // forwards every method of the host's service API
+  const link = /** @type {any} */ ({ address: host.address }) // forwards the host's service API
   for (const m of LOG_SERVICE_METHODS) {
     if (typeof host[m] !== 'function') continue
     link[m] = async (...args) => {

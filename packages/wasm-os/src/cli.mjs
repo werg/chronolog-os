@@ -37,8 +37,8 @@ chronolog os stopped --session host.mjs                  the commands the page s
 chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
 chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
   [--work dir] [--prover path] -- <module.wasm|starter-package> [args...]
-chronolog zk verify <proof.json> [--jet-image hex]   (a chronolog-wasi-process-proof/v2 bundle;
-  none is accepted until Chronolog pins a new proof guest: docs/ZK_PROCESSES.md)
+chronolog zk verify <proof.json> [--jet-image hex]   (a chronolog-wasi-process-proof/v2 bundle
+  by the pinned Chronolog's proof guest: docs/ZK_PROCESSES.md)
 Options: --manifest path --lock path --store path`
 const encode = (/** @type {unknown} */ value) => JSON.stringify(value, null, 2) + '\n'
 const json = async (/** @type {string} */ path) => JSON.parse(await readFile(path, 'utf8'))

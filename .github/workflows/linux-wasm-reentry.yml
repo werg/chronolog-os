@@ -13,7 +13,6 @@ on:
       - 'tests/native-lifetimes.test.mjs'
       - 'tests/native-snapshot-admission.test.mjs'
       - 'tests/native-snapshot-fixture.mjs'
-      - 'tests/native-reentry-reducer.test.mjs'
       - 'tests/native-replay.test.mjs'
       - 'packages/wasm-apps/toolchain.json'
       - 'scripts/build-wasm-apps.mjs'
@@ -26,7 +25,6 @@ on:
       - 'tests/native-lifetimes.test.mjs'
       - 'tests/native-snapshot-admission.test.mjs'
       - 'tests/native-snapshot-fixture.mjs'
-      - 'tests/native-reentry-reducer.test.mjs'
       - 'tests/native-replay.test.mjs'
       - 'packages/wasm-apps/toolchain.json'
       - 'scripts/build-wasm-apps.mjs'
@@ -128,15 +126,6 @@ jobs:
       - name: Qualify exact paged checkpoint and cold successor
         run: >-
           node --max-old-space-size=3072 --expose-gc experiments/linux-reentry/kernel-checkpoint-pages.mjs
-          --fixture "${{ matrix.fixture }}"
-          --work "$RUNNER_TEMP/native-user-reentry"
-          --binaryen "$PWD/.reentry-native-compiler/node_modules/binaryen/index.js"
-          --compiler "$PWD/.reentry-native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
-          --chronolog "$PWD/.reentry-native-compiler"
-          --checkpoint "$RUNNER_TEMP/native-user-reentry/${{ matrix.fixture }}-reentry-${{ matrix.checkpoint }}-checkpoint.json"
-      - name: Recreate the accepted cut and replay a signed Linux resumption
-        run: >-
-          node --max-old-space-size=3072 --expose-gc experiments/linux-reentry/kernel-reentry-reducer.mjs
           --fixture "${{ matrix.fixture }}"
           --work "$RUNNER_TEMP/native-user-reentry"
           --binaryen "$PWD/.reentry-native-compiler/node_modules/binaryen/index.js"
