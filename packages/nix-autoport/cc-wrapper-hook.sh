@@ -10,3 +10,5 @@ for p in "${params[@]}"; do
   esac
 done
 params=(${chronologParams[@]+"${chronologParams[@]}"})
+# __FILE__ would name the directory of this build, which is /build only in Nix's sandbox
+if [ -n "${NIX_BUILD_TOP-}" ]; then params+=("-ffile-prefix-map=$NIX_BUILD_TOP=/build"); fi
