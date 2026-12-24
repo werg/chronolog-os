@@ -42,6 +42,21 @@ device, and the prompt is a job of its image.
 - Programs in `@chronolog/wasm-apps` are `wasi-proc-v3`: run them with `executeWasiProcV3`.
 - A moment's history lists no withdrawn write.
 - One binding for every process tree is named `proc-tree/*` (`bindTopic({ topic: 'proc-tree/*' })`), not `proc-tree`.
+- What a run, a machine or a process writes to other topics goes out with its answer, in the same write.
+  Its state keeps nothing of it: `driveOutput`, `staged` and `deltaOp` are gone (a process has `deltaFact`).
+  A trial shows it as `applies: [{ topic, commands }]` in the outcomes of `simulate` and of a branch's `submit`.
+  With `applyDrive: false` the drive's commands are in the result, as `unsaved`.
+- A topic that takes such writes names who sends them: bind it with
+  `config: { takesFrom: COMMAND_SENDERS }` (from `./jobs`), else the run is refused as
+  `APPLY_NOT_TAKEN:<topic>`. `createOs`, `bindOsVfs` and the rest of this package do so for their topics.
+  A program of your own gets them as `applyFrom { commands }`, and the sender is `tx.from.topic`.
+- `exec` is followed by `start { pid, protectFile, useTemplate }` to the process tree in the same write, else
+  it is refused as `os:exec_unstarted`. `execOnOs` does both. `terminalJobStart(argv, pid, cwd)` gives its
+  arguments, in place of `terminalJobApply`.
+- `isOsRunModifying(state, outcome, before)` and `isMachineRunModifying` take the whole outcome.
+- The session dates every write. `submitAuthorTime` is gone, and so is `authorTimeMs` in `runOnOs`,
+  `runOnMachine`, `prepareProcessSubmission` and `planProcOperation`: a write with a date of its own is refused for good
+  when it comes too late, any other is written again.
 - There is one OS image, the whole one: `awk`, `bc`, `dc`, `diff`, `ed`, `less` and `lua` are in every OS.
   The option `exceptions` is gone from `createOs`, `upgradeOs`, `installOsHost`, `osImageRoot`,
   `osImageDigest`, `preinstalledPackages`, `installOsPackageFromVfs` and the rest: leave it out.
