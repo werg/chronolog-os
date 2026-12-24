@@ -23,6 +23,7 @@ pub fn run(cmd: &str, args: &[String], cwd: &str, env: &BTreeMap<String, String>
         "od" => od(args, cwd, stdin, stdout, stderr),
         "shuf" => shuf(args, cwd, stdin, stdout, stderr),
         "cal" => cal(args, env, stdout, stderr),
+        "column" => column(args, cwd, stdin, stdout, stderr),
         _ => return None,
     })
 }
@@ -1034,6 +1035,41 @@ fn cal(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, st
     for row in 0..4 {
         let three: Vec<Vec<String>> = (row * 3 + 1..=row * 3 + 3).map(|m| block(m, MONTHS[m as usize - 1].to_string())).collect();
         for i in 0..8 { let _ = writeln!(stdout, "{}", [&three[0][i], &three[1][i], &three[2][i]].map(String::as_str).join("   ")); }
+    }
+    0
+}
+
+/// `column -t [-s separators] [-o between] [file...]`: the fields of the lines as a table.
+fn column(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("column", args, "t", "so", stderr) else { return 1 };
+    if !given.has('t') {
+        let _ = writeln!(stderr, "column: {}", unsupported("not supported without -t: there is no terminal whose width to fill"));
+        return 1;
+    }
+    let names = if given.names.is_empty() { vec!["-".to_string()] } else { given.names.clone() };
+    let data = match read_inputs(&names, cwd, stdin, stderr, "column") {
+        Ok(data) => data,
+        Err(code) => return code,
+    };
+    let text = String::from_utf8_lossy(&data);
+    let separators = given.value('s');
+    let between = given.value('o').unwrap_or("  ");
+    let rows: Vec<Vec<&str>> = text.lines().filter(|line| !line.trim().is_empty()).map(|line| match separators {
+        // Each of the named characters ends a field; blanks run together
+        Some(set) => line.split(|c| set.contains(c)).collect(),
+        None => line.split_whitespace().collect(),
+    }).collect();
+    let mut widths: Vec<usize> = Vec::new();
+    for row in &rows {
+        widths.resize(widths.len().max(row.len()), 0);
+        for (width, cell) in widths.iter_mut().zip(row) { *width = (*width).max(cell.chars().count()); }
+    }
+    for row in &rows {
+        for (at, &width) in widths.iter().enumerate() {
+            let cell = row.get(at).copied().unwrap_or("");
+            let _ = if at + 1 == widths.len() { write!(stdout, "{cell}") } else { write!(stdout, "{cell:<width$}{between}") };
+        }
+        stdout.push(b'\n');
     }
     0
 }

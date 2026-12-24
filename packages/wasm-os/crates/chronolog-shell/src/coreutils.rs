@@ -1679,8 +1679,8 @@ fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let _ = writeln!(stdout, "  Files:    ls, ll, la, cd, pwd, cat, head, tail, mkdir, touch, cp, mv, rm, find, stat, file, chmod, ln, realpath");
     let _ = writeln!(stdout, "  Text:     echo, printf, grep, rg, awk, sed, jq, sort, uniq, wc, cut, tr, diff, patch, tee, xargs");
     let _ = writeln!(stdout, "  Archives: tar, gzip, gunzip, zcat, zstd, base64, cksum, md5sum, sha1sum, sha256sum, sha512sum");
-    let _ = writeln!(stdout, "  More:     split, csplit, join, fmt, pr, fold, expand, unexpand, shuf, tsort, factor, numfmt, strings, od, cal");
-    let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, nproc, getconf, ulimit, flock, git, chronolog, pkg, help");
+    let _ = writeln!(stdout, "  More:     split, csplit, join, fmt, pr, fold, expand, unexpand, shuf, tsort, factor, numfmt, strings, od, cal, column");
+    let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, nproc, getconf, ulimit, flock, ps, du, git, chronolog, pkg, help");
     let dynamic_pkgs: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
@@ -1702,7 +1702,7 @@ pub fn locate(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
         shift read trap kill : break continue getopts command type let wait mapfile readarray shopt exec umask hash readonly \
         declare typeset alias unalias pushd popd dirs jobs md5sum sha224sum sha384sum sha512sum nproc getconf hostname logname arch tty stty sync \
         locale tput factor numfmt tsort pathchk cksum envsubst link unlink chown chgrp truncate install split csplit join fmt pr expand unexpand \
-        fold strings od shuf cal nohup setsid nice flock ulimit yes pgrep pkill disown bg fg";
+        fold strings od shuf cal nohup setsid nice flock ulimit yes pgrep pkill disown bg fg du column ps";
     let packages: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())

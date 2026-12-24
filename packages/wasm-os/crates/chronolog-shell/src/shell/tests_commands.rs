@@ -53,7 +53,7 @@ fn processes() {
         ("ulimit; ulimit -n; ulimit -c 0 && ulimit -n 1024 && echo same", 0, "unlimited\n1024\nsame\n"),
         ("ulimit -n 256", 1, ""),
         ("ulimit -s", 2, ""),
-        ("yes | head -n 2; yes a b | head -n 1; set -o pipefail; yes | head -n 1", 141, "y\ny\na b\ny\n"),
+        ("yes | head -n 3; yes a b | head -n 1; set -o pipefail; yes | head -n 1", 141, "y\ny\ny\na b\ny\n"),
         ("yes", 1, ""),
         ("yes() { echo mine; }; yes", 0, "mine\n"),
         ("sleep 5 & pgrep -l sle; pkill sleep; echo $?; pgrep sleep", 1, "2 sleep\n0\n"),
@@ -165,5 +165,52 @@ fn local_time() {
         // Clocks are set forward past this time
         ("TZ=Europe/Berlin date -d '2024-03-31 02:30'", 1, ""),
         ("export TZ=Asia/Kathmandu; touch f; stat -c %y f | grep -c ' +0545$'; date -r f +%z; ls -l f | grep -c chronolog", 0, "1\n+0545\n1\n"),
+    ]);
+}
+
+#[test]
+fn a_reader_of_yes() {
+    table(&[
+        // One that closes: nothing is said, and `yes` ends as by SIGPIPE
+        ("{ yes | head -n 3; echo ${PIPESTATUS[0]}; } 2>e; wc -c <e", 0, "y\ny\ny\n141\n0\n"),
+        ("{ yes | grep -q y; echo ${PIPESTATUS[0]}; yes | grep -m 1 y; yes | sed 1q; echo ${PIPESTATUS[0]}; } 2>e; wc -c <e", 0, "141\ny\ny\n141\n0\n"),
+        ("{ yes | awk '{ print; exit }'; yes | read x; echo ${PIPESTATUS[0]}; yes | tr y n | head -n 2; echo ${PIPESTATUS[0]}; } 2>e; wc -c <e", 0, "y\n141\nn\nn\n141\n0\n"),
+        // One that wants more is told, and so is the script
+        ("{ yes | wc -l; echo ${PIPESTATUS[0]}; } 2>e; cat e", 0, "524288\n1\nyes: stopped after 1 MiB: its reader may want more, and an endless writer cannot run here\n"),
+        ("{ yes | head -n -1 | wc -l; echo ${PIPESTATUS[0]}; yes | tr y n | grep -c n; echo ${PIPESTATUS[0]}; } 2>e; grep -c 'stopped after 1 MiB' e", 0, "524287\n1\n524288\n1\n2\n"),
+        ("set -o pipefail; yes | cat | wc -c", 1, "1048576\n"),
+    ]);
+}
+
+#[test]
+fn sizes_tables_and_processes() {
+    let tree = "mkdir -p t/sub/deep; printf %1500s x >t/a; printf x >t/sub/deep/c";
+    table(&[
+        (&format!("{tree}; du -a -b t"), 0, "1500\tt/a\n1\tt/sub/deep/c\n1\tt/sub/deep\n1\tt/sub\n1501\tt\n"),
+        (&format!("{tree}; du t; du -sh t; du --max-depth=1 -c t"), 0, "1\tt/sub/deep\n1\tt/sub\n2\tt\n1.5K\tt\n1\tt/sub\n2\tt\n2\ttotal\n"),
+        (&format!("{tree}; du -s -a t"), 1, ""),
+        ("du nowhere", 1, ""),
+        ("printf 'a b  c\\n\\nlonger x\\n  lead y z\\n' | column -t", 0, "a       b  c\nlonger  x  \nlead    y  z\n"),
+        ("printf 'a::c\\nbb:d:\\n:e:f\\n' | column -t -s :", 0, "a      c\nbb  d  \n    e  f\n"),
+        ("printf 'a,b;c\\n' | column --table -s ',;' -o '|'", 0, "a|b|c\n"),
+        ("echo a | column", 1, ""),
+        ("sleep 5 & ps -o pid,comm; ps -p 2 -o args=", 0, "    PID COMMAND\n      1 sh\n      2 sleep\n      3 ps\nsleep 5\n"),
+        ("ps -p 9 -o pid=; echo $?; ps aux", 1, "1\n"),
+        ("df -h; echo $?; command -v df", 1, "1\n"),
+    ]);
+}
+
+#[test]
+fn awk_and_git_times() {
+    table(&[
+        (r#"export TZ=Europe/Berlin; awk 'BEGIN { print strftime("%F %T %Z %z", 1720000000); print strftime("%H %Z", 1720000000, 1)
+  print mktime("2024 07 01 12 00 00"), mktime("2024 07 01 12 00 00", 1), mktime("2024 13 01 00 00 00")
+  print mktime("2024 03 31 02 30 00"), mktime("2024 10 27 02 30 00"), mktime("2024 07 01")
+  print mktime("2024 07 01 12 00 00 0"), mktime("2024 01 01 12 00 00 1"), (systime() > 1700000000) }'"#, 0,
+            "2024-07-03 11:46:40 CEST +0200\n09 GMT\n1719828000 1719835200 1735686000\n1711848600 1729992600 -1\n1719831600 1704103200 1\n"),
+        ("awk 'BEGIN { mktime() }'", 2, ""),
+        (r#"export TZ=Asia/Kathmandu; git init -q; echo a >a; git add a; GIT_AUTHOR_DATE='1700000000 -0500' git commit -qm one
+for d in local format-local:'%F %T %z %Z' iso-local default; do git log -1 --date="$d" --format=%ad; done; git log -1 --date=local | grep Date"#, 0,
+            "Wed Nov 15 03:58:20 2023\n2023-11-15 03:58:20 +0545 +0545\n2023-11-15 03:58:20 +0545\nTue Nov 14 17:13:20 2023 -0500\nDate:   Wed Nov 15 03:58:20 2023\n"),
     ]);
 }

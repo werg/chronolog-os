@@ -2,7 +2,7 @@
 use crate::input::Input;
 use crate::coreutils::{escapes, read_inputs, resolve_path, Escapes};
 use regex::{Regex, RegexBuilder};
-use crate::support::unsupported;
+use crate::support::{unsupported, left_input};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs;
@@ -266,7 +266,10 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     };
     let recursive = has('r') || has('R');
     if operands.is_empty() && !recursive {
-        return i32::from(search.search(stdin, None, &regex, stdout) == 0);
+        let matched = search.search(stdin, None, &regex, stdout);
+        let done = matched > 0 && (search.quiet || search.files_with || search.files_without) || search.most.is_some_and(|most| matched >= most);
+        if done { left_input(stdin); }
+        return i32::from(matched == 0);
     }
     if operands.is_empty() { operands.push(".".into()); }
     let choice = Choice { include, exclude, skipped };
@@ -814,6 +817,7 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
             if i > 0 { stdout.push(b'\n'); }
             let _ = writeln!(stdout, "==> {} <==", if file == "-" { "standard input" } else { file });
         }
+        let from_stdin = file == "-";
         // Where the n-th line from the start or the end begins
         let from_start = |n: usize| match (unit, n) {
             ('c', n) => n.min(data.len()),
@@ -828,6 +832,8 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
                 body.iter().enumerate().rev().filter(|(_, b)| **b == b'\n').nth(n - 1).map_or(0, |(i, _)| i + 1)
             }
         };
+        // `head -n N` stops at its last line; `-n -N` reads to the end to find where that is
+        if from_stdin && cmd == "head" && !count.starts_with('-') && from_start(n) < data.len() { left_input(stdin); }
         stdout.extend_from_slice(match (cmd, count.chars().next()) {
             ("head", Some('-')) => &data[..from_end(n)],
             ("head", _) => &data[..from_start(n)],

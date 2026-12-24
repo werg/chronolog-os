@@ -2,6 +2,7 @@
 //! end at once. Only `sleep` takes time, on a clock of the shell's own that nothing waits for, so a
 //! `sleep ... &` is still running until the shell has slept or waited past it. The one process a
 //! signal reaches beyond such a job is the shell itself.
+use crate::support::unsupported;
 use std::time::{Duration, Instant};
 use super::{Shell, Token};
 use std::io::Write;
@@ -334,6 +335,85 @@ impl Shell {
         }
         if count { let _ = writeln!(stdout, "{}", found.len()); }
         i32::from(found.is_empty())
+    }
+
+    /// `ps [-e|-A|ax] [-p pid,...] [-o pid,ppid,stat,comm,args]`: the shell, its jobs that still
+    /// sleep and `ps` itself. No other process runs beside them, and none has a user, a terminal or
+    /// figures of its own.
+    pub(super) fn ps(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let (mut columns, mut pids): (Vec<(String, String)>, Option<Vec<usize>>) = (Vec::new(), None);
+        let mut i = 0;
+        while let Some(arg) = args.get(i) {
+            i += 1;
+            match arg.as_str() {
+                "-e" | "-A" | "-a" | "-x" | "ax" | "-ax" => {}
+                "-o" | "-p" => {
+                    let Some(value) = args.get(i) else {
+                        let _ = writeln!(stderr, "ps: option requires an argument -- '{}'", &arg[1..]);
+                        return 1;
+                    };
+                    i += 1;
+                    if arg == "-p" {
+                        let Ok(found) = value.split(',').map(|p| p.trim().parse()).collect() else {
+                            let _ = writeln!(stderr, "ps: process ID list syntax error");
+                            return 1;
+                        };
+                        pids = Some(found);
+                        continue;
+                    }
+                    // `name=heading`; an empty heading for every column leaves the line out
+                    for column in value.split(',') {
+                        let (name, heading) = column.split_once('=').map_or((column, None), |(n, h)| (n, Some(h)));
+                        let usual = match name {
+                            "pid" => "PID",
+                            "ppid" => "PPID",
+                            "stat" => "STAT",
+                            "comm" => "COMMAND",
+                            "args" | "cmd" => if name == "cmd" { "CMD" } else { "COMMAND" },
+                            _ => {
+                                let _ = writeln!(stderr, "ps: {}", unsupported(format!("unsupported column {name}")));
+                                return 1;
+                            }
+                        };
+                        columns.push((name.into(), heading.unwrap_or(usual).into()));
+                    }
+                }
+                _ => {
+                    let _ = writeln!(stderr, "ps: {}", unsupported(format!("unsupported option {arg}: a process here has no user, terminal or CPU time")));
+                    return 1;
+                }
+            }
+        }
+        if columns.is_empty() { columns = vec![("pid".into(), "PID".into()), ("comm".into(), "CMD".into())]; }
+        // `$$` is 1; `ps` comes after every job
+        let mut processes = vec![(1, 0, "S", "sh".to_string())];
+        processes.extend(self.background.iter().enumerate()
+            .filter(|(_, job)| !job.waited && job.ends > self.clock)
+            .map(|(index, job)| (index + 2, 1, "S", job.text.clone())));
+        processes.push((self.background.len() + 2, 1, "R", std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")));
+        if let Some(pids) = &pids { processes.retain(|p| pids.contains(&p.0)); }
+        let rows: Vec<Vec<String>> = processes.iter().map(|(pid, parent, state, line)| columns.iter().map(|(name, _)| match name.as_str() {
+            "pid" => pid.to_string(),
+            "ppid" => parent.to_string(),
+            "stat" => (*state).to_string(),
+            "comm" => line.split(' ').next().unwrap_or_default().to_string(),
+            _ => line.clone(),
+        }).collect()).collect();
+        let headed = columns.iter().any(|(_, heading)| !heading.is_empty());
+        let width = |at: usize| {
+            let least = if columns[at].0.ends_with("pid") { 7 } else { 0 };
+            rows.iter().map(|row| row[at].len()).chain([columns[at].1.len(), least]).max().unwrap_or(0)
+        };
+        let widths: Vec<usize> = (0..columns.len()).map(width).collect();
+        let heading: Vec<String> = columns.iter().map(|c| c.1.clone()).collect();
+        for row in headed.then_some(&heading).into_iter().chain(&rows) {
+            let cells: Vec<String> = row.iter().enumerate().map(|(at, cell)| {
+                let width = widths[at];
+                if columns[at].0.ends_with("pid") { format!("{cell:>width$}") } else if at + 1 == row.len() { cell.clone() } else { format!("{cell:<width$}") }
+            }).collect();
+            let _ = writeln!(stdout, "{}", cells.join(" "));
+        }
+        i32::from(rows.is_empty())
     }
 
     pub(super) fn trap(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {

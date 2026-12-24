@@ -55,6 +55,7 @@ pub fn run(cmd: &str, args: &[String], cwd: &str, env: &BTreeMap<String, String>
         "chown" | "chgrp" => chown(cmd, args, cwd, identity, stderr),
         "truncate" => truncate(args, cwd, stderr),
         "install" => install(args, cwd, identity, stdout, stderr),
+        "du" => du(args, cwd, stdout, stderr),
         // Left out of the command table: there is nothing true to do
         "mkfifo" => {
             let _ = writeln!(stderr, "mkfifo: not supported: a named pipe needs two processes running at once, and here one runs at a time; use a file");
@@ -62,6 +63,10 @@ pub fn run(cmd: &str, args: &[String], cwd: &str, env: &BTreeMap<String, String>
         }
         "uptime" => {
             let _ = writeln!(stderr, "uptime: not supported: no boot time or load that all devices agree on");
+            1
+        }
+        "df" => {
+            let _ = writeln!(stderr, "df: {}", unsupported("not supported: a drive has no fixed size to report; `du -sh` tells what its files take"));
             1
         }
         "free" => {
@@ -790,5 +795,91 @@ fn install(args: &[String], cwd: &str, identity: &ProcessIdentity, stdout: &mut 
             if !set(&path, &shown, stderr) { rc = 1; }
         }
     }
+    rc
+}
+
+/// What a file or a tree holds: the lengths of its files and links. A drive has no blocks, so this
+/// is GNU's `--apparent-size`.
+struct Usage {
+    all: bool,
+    depth: usize,
+    unit: char,
+}
+
+impl Usage {
+    fn size(&self, bytes: u64) -> String {
+        match self.unit {
+            'b' => bytes.to_string(),
+            'm' => bytes.div_ceil(1 << 20).to_string(),
+            'h' => {
+                if bytes < 1024 { return bytes.to_string(); }
+                let (mut value, mut power) = (bytes as f64 / 1024.0, 0);
+                // Rounded up, with one decimal below 10
+                while value > 1023.0 && power < 5 { (value, power) = (value / 1024.0, power + 1); }
+                let suffix = ['K', 'M', 'G', 'T', 'P', 'E'][power];
+                let tenths = (value * 10.0).ceil() / 10.0;
+                if tenths < 10.0 { format!("{tenths:.1}{suffix}") } else { format!("{:.0}{suffix}", value.ceil()) }
+            }
+            _ => bytes.div_ceil(1024).to_string(),
+        }
+    }
+
+    fn walk(&self, path: &Path, shown: &str, depth: usize, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>, rc: &mut i32) -> u64 {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(e) => {
+                let _ = writeln!(stderr, "du: cannot access '{shown}': {}", reason(&e));
+                *rc = 1;
+                return 0;
+            }
+        };
+        let mut total = 0;
+        if meta.is_dir() {
+            match fs::read_dir(path) {
+                Ok(entries) => {
+                    let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
+                    names.sort();
+                    for name in names {
+                        let child = format!("{}/{}", shown.trim_end_matches('/'), name.to_string_lossy());
+                        total += self.walk(&path.join(&name), &child, depth + 1, stdout, stderr, rc);
+                    }
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "du: cannot read directory '{shown}': {}", reason(&e));
+                    *rc = 1;
+                }
+            }
+        } else {
+            total = meta.len();
+        }
+        if depth == 0 || (depth <= self.depth && (self.all || meta.is_dir())) {
+            let _ = writeln!(stdout, "{}\t{shown}", self.size(total));
+        }
+        total
+    }
+}
+
+fn du(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let Some(given) = Given::read("du", args, "sahcbkm", "d", stderr) else { return 1 };
+    let depth = match given.value('d').map(str::parse::<usize>) {
+        Some(Err(_)) => {
+            let _ = writeln!(stderr, "du: invalid maximum depth");
+            return 1;
+        }
+        depth => depth.and_then(Result::ok),
+    };
+    if given.has('s') && (given.has('a') || depth.is_some_and(|d| d > 0)) {
+        let _ = writeln!(stderr, "du: cannot both summarize and show all entries or a depth");
+        return 1;
+    }
+    // The last unit named
+    let unit = given.all().map(|(c, _)| c).filter(|c| "hbkm".contains(*c)).last().unwrap_or('k');
+    let usage = Usage { all: given.has('a'), depth: if given.has('s') { 0 } else { depth.unwrap_or(usize::MAX) }, unit };
+    let names = if given.names.is_empty() { vec![".".to_string()] } else { given.names.clone() };
+    let (mut rc, mut total) = (0, 0);
+    for name in &names {
+        total += usage.walk(Path::new(&resolve_path(cwd, name)), name, 0, stdout, stderr, &mut rc);
+    }
+    if given.has('c') { let _ = writeln!(stdout, "{}\ttotal", usage.size(total)); }
     rc
 }

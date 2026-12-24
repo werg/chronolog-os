@@ -26,7 +26,7 @@ mod syntax;
 mod vars;
 
 use crate::input::Input;
-use crate::support::{take_unsupported, unsupported};
+use crate::support::{take_unsupported, unsupported, take_endless, take_left};
 use crate::{chronolog_cli, coreutils, git};
 use chronolog_proc_sdk as sdk;
 use std::borrow::Cow;
@@ -401,10 +401,10 @@ impl Shell {
             return rc;
         }
         let mut statuses = Vec::with_capacity(stages.len());
-        let mut buf_a: Vec<u8> = Vec::new();
-        let mut buf_b: Vec<u8> = Vec::new();
-        let mut use_a = false;
-        let mut result = 0;
+        let (mut input, mut output): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+        // Of each stage: whether a `yes` in it ran out, and whether it left some of its input unread
+        let (mut endless, mut left) = (Vec::with_capacity(stages.len()), Vec::with_capacity(stages.len()));
+        let outer = take_endless();
         for (idx, stage) in stages.iter().enumerate() {
             let mut child = self.child();
             if idx != 0 { child.input_offset = 0; }
@@ -413,32 +413,47 @@ impl Shell {
             child.piped |= !last;
             child.merged &= last;
             if last && self.merged { stdout.append(stderr); }
-            let rc = if idx == 0 {
-                if last {
-                    let rc = child.exec_simple(stage, stdin, stdout, stderr);
-                    child.finish(rc, stdin, stdout, stderr)
-                } else {
-                    buf_a.clear();
-                    let rc = child.exec_simple(stage, stdin, &mut buf_a, stderr);
-                    child.finish(rc, stdin, &mut buf_a, stderr)
-                }
-            } else if last {
-                let cur_in: &[u8] = if use_a { &buf_a } else { &buf_b };
-                let rc = child.exec_simple(stage, cur_in, stdout, stderr);
-                child.finish(rc, cur_in, stdout, stderr)
-            } else if use_a {
-                buf_b.clear();
-                let rc = child.exec_simple(stage, &buf_a, &mut buf_b, stderr);
-                child.finish(rc, &buf_a, &mut buf_b, stderr)
+            let read: &[u8] = if idx == 0 { stdin } else { &input };
+            let end = read.as_ptr_range().end as usize;
+            take_left();
+            let rc = if last {
+                let rc = child.exec_simple(stage, read, stdout, stderr);
+                child.finish(rc, read, stdout, stderr)
             } else {
-                buf_a.clear();
-                let rc = child.exec_simple(stage, &buf_b, &mut buf_a, stderr);
-                child.finish(rc, &buf_b, &mut buf_a, stderr)
+                output.clear();
+                let rc = child.exec_simple(stage, read, &mut output, stderr);
+                child.finish(rc, read, &mut output, stderr)
             };
+            // These stop without reading, or with lines still to read
+            let stopped = match stage.first() {
+                Some(Token::Word(w)) if matches!(w.as_str(), "true" | "false" | ":") => true,
+                Some(Token::Word(w)) if matches!(w.as_str(), "read" | "while" | "until") => child.input_offset > 0 && child.input_offset < read.len(),
+                _ => false,
+            };
+            left.push(idx > 0 && (stopped || take_left() == end));
+            // The last stage's `yes` is for the pipeline around this one to judge
+            endless.push(!last && take_endless());
             if idx == 0 { self.input_offset = child.input_offset; }
             statuses.push(rc);
+            std::mem::swap(&mut input, &mut output);
+        }
+        if outer { crate::support::endless(); }
+        // A filter whose own reader closed on it closes on what feeds it
+        let mut closed = false;
+        for idx in (1..stages.len()).rev() {
+            let filters = matches!(stages[idx].first(), Some(Token::Word(w)) if ["cat", "tr", "cut", "sed", "grep", "awk", "paste", "nl", "rev"].contains(&w.as_str()));
+            closed = left[idx] || (filters && closed);
+            if !endless[idx - 1] { continue; }
+            if !closed {
+                let _ = writeln!(stderr, "yes: stopped after 1 MiB: its reader may want more, and an endless writer cannot run here");
+            } else if statuses[idx - 1] == 1 {
+                // SIGPIPE
+                statuses[idx - 1] = 141;
+            }
+        }
+        let mut result = 0;
+        for &rc in &statuses {
             if !self.pipefail || rc != 0 { result = rc; }
-            use_a = if idx == 0 { true } else { !use_a };
         }
         self.pipe_status = statuses;
         result
@@ -1096,6 +1111,7 @@ impl Shell {
             // A function of the script's own comes before these
             _ if !self.functions.contains_key(cmd) && PROCESS_COMMANDS.contains(&cmd) => return match cmd {
                 "pgrep" | "pkill" => self.pgrep(cmd, args, stdin, stdout, stderr),
+                "ps" => self.ps(args, stdout, stderr),
                 "nohup" | "setsid" | "nice" => self.run_as(cmd, args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
                 "flock" => self.flock(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
                 "yes" => self.yes(args, stdout, stderr),

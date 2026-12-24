@@ -182,6 +182,28 @@ fn every_ref(repo: &Repo) -> Vec<String> {
 
 // --- How a commit is written -------------------------------------------------------------------
 
+/// A time in one of `--date`'s forms, `local` and `<form>-local` among them: on the clocks of
+/// `here`, not on the writer's.
+fn date_here(who: &Signature, mode: &str, here: &Zone) -> String {
+    let (form, tail) = match mode.strip_prefix("format-local:") {
+        Some(tail) => ("format:", tail),
+        None if mode == "local" => ("default", ""),
+        None => match mode.strip_suffix("-local") {
+            Some(form) => (form, ""),
+            None => return date(who, mode),
+        },
+    };
+    let at = here.at(who.at);
+    let (sign, offset) = if at.offset < 0 { ('-', -at.offset) } else { ('+', at.offset) };
+    let zone = format!("{sign}{:02}{:02}", offset / 3600, offset / 60 % 60);
+    let shown = date(&Signature { name: who.name.clone(), email: who.email.clone(), at: who.at, zone: zone.clone() }, &format!("{form}{}", tail.replace("%Z", &at.name)));
+    // The default form leaves out the zone that the reader knows
+    match shown.strip_suffix(&format!(" {zone}")) {
+        Some(short) if form == "default" => short.to_string(),
+        _ => shown,
+    }
+}
+
 /// A time in one of `--date`'s forms.
 pub fn date(who: &Signature, mode: &str) -> String {
     let local = who.at + zone_seconds(&who.zone);
@@ -256,6 +278,7 @@ struct Pretty<'a> {
     custom: Option<String>,
     abbrev: bool,
     date: String,
+    zone: Zone,
     decorate: HashMap<String, Vec<String>>,
 }
 
@@ -284,6 +307,7 @@ impl<'a> Pretty<'a> {
             custom,
             abbrev: (oneline || o.has("abbrev-commit")) && !o.has("no-abbrev-commit"),
             date: o.value("date").unwrap_or("default").to_string(),
+            zone: Zone::of(&repo.ctx.env),
             decorate: if decorated && !o.has("no-decorate") { decorations(repo) } else { HashMap::new() },
         })
     }
@@ -309,9 +333,9 @@ impl<'a> Pretty<'a> {
             "full" => out.push_str(&format!("Author: {}\nCommit: {}\n", who(&author), who(&committer))),
             "fuller" => out.push_str(&format!(
                 "Author:     {}\nAuthorDate: {}\nCommit:     {}\nCommitDate: {}\n",
-                who(&author), date(&author, &self.date), who(&committer), date(&committer, &self.date)
+                who(&author), date_here(&author, &self.date, &self.zone), who(&committer), date_here(&committer, &self.date, &self.zone)
             )),
-            _ => out.push_str(&format!("Author: {}\nDate:   {}\n", who(&author), date(&author, &self.date))),
+            _ => out.push_str(&format!("Author: {}\nDate:   {}\n", who(&author), date_here(&author, &self.date, &self.zone))),
         }
         out.push('\n');
         let message = commit.full_message();
@@ -358,7 +382,7 @@ impl<'a> Pretty<'a> {
                         'n' | 'N' => out.push_str(&who.name),
                         'e' | 'E' => out.push_str(&who.email),
                         'l' => out.push_str(who.email.split('@').next().unwrap_or("")),
-                        'd' => out.push_str(&date(who, &self.date)),
+                        'd' => out.push_str(&date_here(who, &self.date, &self.zone)),
                         'D' => out.push_str(&date(who, "rfc")),
                         'r' => out.push_str(&date(who, "relative")),
                         't' => out.push_str(&who.at.to_string()),
@@ -655,7 +679,7 @@ pub fn show(io: &mut Io, args: &[String]) -> Res {
                         let (headers, message) = raw.split_once("\n\n").unwrap_or((&raw, ""));
                         let field = |name: &str| headers.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("");
                         let tagger = signature(field("tagger "));
-                        out!(io, "tag {}\nTagger: {} <{}>\nDate:   {}\n\n{message}", field("tag "), tagger.name, tagger.email, date(&tagger, o.value("date").unwrap_or("default")));
+                        out!(io, "tag {}\nTagger: {} <{}>\nDate:   {}\n\n{message}", field("tag "), tagger.name, tagger.email, date_here(&tagger, o.value("date").unwrap_or("default"), &Zone::of(&repo.ctx.env)));
                         repo.peel(id)
                     }
                     Object::Commit(sha) => sha.clone(),

@@ -2,19 +2,19 @@
 //! processes run one at a time, each to its end before whoever started it goes on.
 use super::Shell;
 use crate::coreutils::resolve_path;
-use crate::support::unsupported;
+use crate::support::{endless, unsupported};
 use std::fs;
 use std::io::Write;
 use std::rc::Rc;
 
 /// Those that are programs elsewhere.
-pub(super) const PROCESS_COMMANDS: [&str; 7] = ["flock", "nice", "nohup", "pgrep", "pkill", "setsid", "yes"];
+pub(super) const PROCESS_COMMANDS: [&str; 8] = ["flock", "nice", "nohup", "pgrep", "pkill", "ps", "setsid", "yes"];
 
 /// The files `flock` holds around the command that runs, a line each: `x` or `s`, then the path.
 /// Exported, so that every process the command starts sees them and none after it does.
 const LOCKS: &str = "CHRONOLOG_LOCKS";
 
-/// What `yes` writes into a pipe before it ends, as if its reader had closed it.
+/// What `yes` writes into a pipe before it ends.
 const YES_BYTES: usize = 1 << 20;
 
 /// A limit `ulimit` tells: its letter, what bash calls it, and its value. A run has no other.
@@ -202,8 +202,8 @@ impl Shell {
         0
     }
 
-    /// `yes [word...]` into a pipe: 1 MiB of lines, then the status of one whose reader went away.
-    /// Each stage of a pipeline runs to its end, so an endless writer cannot be.
+    /// `yes [word...]` into a pipe. Each stage of a pipeline runs to its end, so it writes 1 MiB
+    /// and no more; the pipeline then tells a reader that closed (141) from one that may want more.
     pub(super) fn yes(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         if !self.piped {
             let _ = writeln!(stderr, "yes: not supported without a pipe to write to: its output has no end");
@@ -211,7 +211,7 @@ impl Shell {
         }
         let line = format!("{}\n", if args.is_empty() { "y".into() } else { args.join(" ") });
         for _ in 0..YES_BYTES.div_ceil(line.len()) { stdout.extend_from_slice(line.as_bytes()); }
-        // SIGPIPE
-        141
+        endless();
+        1
     }
 }
