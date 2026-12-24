@@ -12,7 +12,7 @@
 // peer takes the builds of the modules it loads (python.json `jobBuilds`) and compiles only one the
 // committed image has no build of. The interpreter's job program is the image's too, when the
 // image was made from the same interpreter. After a change of either, this test compiles what
-// changed: up to 10 minutes for the interpreter and 15 for numpy and OpenBLAS, on every peer.
+// changed, the interpreter once and the modules on every peer.
 //
 // Needs PYTHON_DYNAMIC_IMAGE and PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and
 // .#autoport.python.wheelhouse), the committed Python libraries (pip, IPython), the Chronolog pin

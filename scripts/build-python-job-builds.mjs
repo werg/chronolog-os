@@ -4,7 +4,7 @@
 //   node scripts/build-python-job-builds.mjs [--jobs <n>]
 // A notebook kernel or a terminal's Python is a process that stops and resumes, so each module it
 // loads with dlopen is compiled for that as its interpreter is (Chronolog's compileWasmContinuationSide),
-// which takes minutes for a large one: 15 minutes for numpy and OpenBLAS. These builds are made
+// which is long work for a large one, inside the import. These builds are made
 // here, once, for the limits of the image's Python job program (build-job-programs.mjs, which goes first).
 // Writes packages/nix-autoport/artifacts/python-job-builds/<key>.{wasm,json} and names them in
 // python.json (`jobBuilds`). The interpreter package pins them by key (`tool.builds`), a host stores
@@ -25,8 +25,8 @@ import { IMAGE_DIR } from './fetch-os-image.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 
 export const JOB_BUILDS_DIR = 'python-job-builds'
-/** What one compile of a large module (OpenBLAS's 7 MB) may hold. */
-const COMPILE_MEMORY_BYTES = 3 * 2 ** 30
+/** What one compile of a large module may hold: OpenBLAS's 7 MB took 0.8 GB. */
+const COMPILE_MEMORY_BYTES = 1.5 * 2 ** 30
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 /**
@@ -139,14 +139,15 @@ export async function refreshPythonJobBuilds({ dir = IMAGE_DIR, ...options } = {
   return jobBuilds
 }
 
-/** As many compiles at once as there are cores and memory free for them, within this process's own limit. */
-export const compileJobs = () => Math.max(1, Math.min(availableParallelism(), Math.floor(process.availableMemory() / COMPILE_MEMORY_BYTES)))
+/** How many compile at once: `--jobs`, else as many as there are cores and memory free for them. */
+export const compileJobs = (/** @type {string | undefined} */ asked) => asked !== undefined ? Number(asked)
+  : Math.max(1, Math.min(availableParallelism(), Math.floor(process.availableMemory() / COMPILE_MEMORY_BYTES)))
 
 if (process.argv[1] === import.meta.filename) {
   if (process.argv[2] === '--one') await compileOne(process.argv[3], process.argv[4])
   else {
     const { values } = parseArgs({ options: { jobs: { type: 'string' } } })
-    await refreshPythonJobBuilds({ jobs: values.jobs === undefined ? compileJobs() : Number(values.jobs), log: line => console.log(line) })
+    await refreshPythonJobBuilds({ jobs: compileJobs(values.jobs), log: line => console.log(line) })
     console.log('next: node scripts/pack-os-image.mjs, publish the archive, and commit python.json with image-files.json')
   }
 }

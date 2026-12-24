@@ -47,7 +47,7 @@ export const PYTHON_JOB_STACK_BYTES = 1024 * 1024
 export const PYTHON_JOB_LIMITS = Object.freeze({ stackMemoryBytes: PYTHON_JOB_STACK_BYTES, maxMemoryBytes: PYTHON_LIMITS.maxMemoryBytes })
 const TTY_IMPORTS = new Set(['tty_get', 'tty_set'])
 
-export function isTerminalProgram(bytes, name) {
+export function isTerminalProgram(/** @type {Uint8Array<ArrayBuffer>} */ bytes, /** @type {string} */ name) {
   if (TERMINAL_INTERPRETERS.includes(name)) return true
   return WebAssembly.Module.imports(new WebAssembly.Module(bytes)).some(i => i.module === 'wasi_ext' && TTY_IMPORTS.has(i.name))
 }
@@ -62,7 +62,7 @@ export const CONTINUATION_WASI = new Set(['args_get', 'args_sizes_get', 'clock_r
   'sched_yield'])
 const ENOSYS = 52
 
-async function withoutMissingImports(bytes) {
+async function withoutMissingImports(/** @type {Uint8Array} */ bytes) {
   const { default: binaryen } = await import('binaryen')
   const module = binaryen.readBinary(bytes)
   try {
@@ -87,7 +87,7 @@ async function withoutMissingImports(bytes) {
  * blocks to each function it instruments, so both a command and its job program are checked: a
  * build never ships what every run would refuse. `code` names the build; the error says where.
  */
-export function assertCompileBudget(bytes, code, label) {
+export function assertCompileBudget(/** @type {Uint8Array} */ bytes, /** @type {string} */ code, /** @type {string} */ label) {
   const cost = wasmCompileCost(bytes)
   if (cost !== null) {
     throw new Error(`${code}:${label}:function_${cost.functionIndex}:locals_${cost.locals}:blocks_${cost.blocks} ` +
@@ -101,7 +101,7 @@ export function assertCompileBudget(bytes, code, label) {
  * program that never waits still runs in bounded slices and takes signals between them, with its
  * default cleanup, which keeps frames small. Its memory is at most `maxMemoryBytes`.
  */
-export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
+export async function buildJobProgram(/** @type {Uint8Array} */ bytes, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
   return compileWasmContinuation(await withoutMissingImports(bytes), {
     maxMemoryBytes, stackMemoryBytes, allowWasi: true, polls: 'io+fuel',
   })
@@ -111,7 +111,7 @@ export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTE
  * `buildJobProgram` of the binary at `path`, run in a child process so it starts on a fresh
  * binaryen heap: `{ wasm, manifest }`, the same bytes and manifest as building it here.
  */
-export function buildJobProgramIsolated(path, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
+export function buildJobProgramIsolated(/** @type {string} */ path, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
   const dir = ownedTempDir('job-program-')
   try {
     const out = join(dir, 'program')
@@ -139,11 +139,11 @@ async function buildOne(/** @type {string[]} */ [path, stack, memory, out]) {
 // IPython session driver, and `pip`/`pip3` for the image's pip, which fetches through the owner's
 // approval and so runs as a job. They run only where the image ships /pkg/python3 (and the
 // library a launcher needs): each entry names the packages it requires.
-export function pythonJobs(file, source) {
+export function pythonJobs(/** @type {string} */ file, /** @type {string} */ source) {
   const env = pythonEnv()
   // Each starts the interpreter by its path (PYTHON_EXECUTABLE), as argv[0].
   const python = { file, source, argv: [PYTHON_EXECUTABLE], requires: ['python3'], env, maxFuel: PYTHON_FUEL }
-  const launcher = (args, requires) => ({ aliasOf: 'python3', argv: [PYTHON_EXECUTABLE, ...args], requires: ['python3', ...requires], env, maxFuel: PYTHON_FUEL })
+  const launcher = (/** @type {string[]} */ args, /** @type {readonly string[]} */ requires) => ({ aliasOf: 'python3', argv: [PYTHON_EXECUTABLE, ...args], requires: ['python3', ...requires], env, maxFuel: PYTHON_FUEL })
   return {
     python3: python,
     python: launcher([], []),
@@ -167,7 +167,7 @@ function pythonInterpreter() {
  * name, so its job is offered only in an OS that mounts it: another name of it may be one the shell
  * answers itself (`awk`).
  */
-export function terminalCommands(image, readBinary) {
+export function terminalCommands(/** @type {any} preinstalled.json */ image, /** @type {(attr: string, binary: string) => Uint8Array<ArrayBuffer>} */ readBinary) {
   const seen = new Set()
   const out = []
   for (const pkg of image.packages) {
@@ -186,6 +186,7 @@ export function terminalCommands(image, readBinary) {
 async function main() {
   const check = process.argv.includes('--check')
   const image = JSON.parse(readFileSync(join(root, 'preinstalled.json'), 'utf8'))
+  /** @type {Record<string, { file: string, source: string, requires?: any }>} */
   const programs = {}
   const files = new Map()
   /** @type {{ file: string, source: string }[]} */
@@ -203,7 +204,7 @@ async function main() {
     }
     return source
   }
-  const binaryPath = (attr, binary) => join(root, 'artifacts', attr, 'bin', binary)
+  const binaryPath = (/** @type {string} */ attr, /** @type {string} */ binary) => join(root, 'artifacts', attr, 'bin', binary)
   for (const { name, attr, binary, requires } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
     const file = `jobs/${attr}-${binary}.continuation.wasm`
     programs[name] = { file, source: jobProgram(name, file, binaryPath(attr, binary)), ...(requires ? { requires } : {}) }
