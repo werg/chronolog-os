@@ -207,6 +207,15 @@ test('a coprocessor stops at a step that always fails until the process moves, a
   assert.deepEqual([1, 2].map(() => lost.note('py', 's', new Error('offline'))), [1000, 1000])
 })
 
+test('a step that writes more than one write may is not run again, one refused for another reason is', () => {
+  const refused = stepRefusals({ now: () => 0 })
+  const says = reason => refused.note('py', 's', Object.assign(new Error(`PROC_TREE_REFUSED:${reason}`), { outcome: 'rejected' }))
+  assert.equal(says('vm:fuel_exhausted: budget 1000000 exceeded (totalFuel=1000000)'), Infinity)
+  assert.equal(refused.waits('py', 's'), Infinity)
+  assert.notEqual(refused.waits('py', 'the next state'), Infinity, 'it runs again once the process has moved')
+  assert.notEqual(says('vfs:path_locked'), Infinity)
+})
+
 test('a program built for an earlier version is refused with a sentence that says so', () => {
   const old = explainFailure('OS_EXEC_REFUSED:proc:wasi:wasm_continuation_program_identity')
   assert.match(old?.title ?? '', /made for an earlier version/u)

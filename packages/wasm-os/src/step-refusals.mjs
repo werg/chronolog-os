@@ -8,13 +8,14 @@
 export const MAX_REFUSED_WAIT_MS = 300_000
 
 /**
- * Whether the program itself makes this step fail (`proc:wasi:…`: its output is too large, it
- * crashed): every device refuses it, now and later.
+ * Whether the program itself makes this step fail: its output is too large, it crashed
+ * (`proc:wasi:…`), or what it wrote takes more than one write may (`vm:fuel_exhausted`). Every
+ * device refuses it, now and later.
  * @param {unknown} error
  */
 export function failsAlways(error) {
   const { code, reason, message } = /** @type {{ code?: unknown, reason?: unknown, message?: unknown }} */ (error ?? {})
-  return [code, reason, message].some(text => /(?:^|:)proc:wasi:/u.test(String(text ?? '')))
+  return [code, reason, message].some(text => /(?:^|:)(?:proc:wasi:|vm:fuel_exhausted(?::|$))/u.test(String(text ?? '')))
 }
 
 /** Whether the log refused the step, as opposed to a write lost on its way. @param {unknown} error */

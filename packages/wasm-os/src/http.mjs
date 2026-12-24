@@ -446,7 +446,7 @@ const DELIVERY_ATTEMPTS = 8
  * process waits as before, so the same step fails again.
  */
 const neverTaken = (/** @type {unknown} */ error) => failsAlways(error) ||
-  /^(?:proc:(?:invalid_receipt|inbox_full|path_denied|topic_denied|halt_budget_exceeded)$|vm:fuel_exhausted(?::|$))/u.test(String(/** @type {{ reason?: unknown } | null} */ (error)?.reason ?? ''))
+  /^(?:proc:(?:invalid_receipt|inbox_full|path_denied|topic_denied|halt_budget_exceeded)$)/u.test(String(/** @type {{ reason?: unknown } | null} */ (error)?.reason ?? ''))
 
 /**
  * The rest are `releaseHttpRequest`'s options.
