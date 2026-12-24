@@ -110,15 +110,15 @@ export function checkToolBuilds(dir = imageRoot) {
 
 /**
  * The package ships the Python image whole: with python.json (committed), every file it lists (the
- * interpreter's, each library's, the wheelhouse's and the one-shot builds', which the interpreter
- * package pins by ref) must be in artifacts/<dir>/ with its sha256 (scripts/build-python-image.mjs
+ * interpreter's, each library's, the wheelhouse's and the builds', which the interpreter package
+ * pins by ref) must be in artifacts/<dir>/ with its sha256 (scripts/build-python-image.mjs
  * writes these shipping files), so no pinned ref names a file the package lacks.
  */
 export function checkPythonImage(dir = imageRoot) {
   const indexPath = join(dir, 'python.json')
   if (!existsSync(indexPath)) return
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
-  const parts = [index.python, ...(index.libraries ?? []), index.wheelhouse, index.builds].filter(part => part !== undefined)
+  const parts = [index.python, ...(index.libraries ?? []), index.wheelhouse, index.builds, index.jobBuilds].filter(part => part !== undefined)
   for (const part of parts) {
     const out = join(dir, 'artifacts', part.dir)
     for (const [path, digest] of Object.entries(part.files)) {

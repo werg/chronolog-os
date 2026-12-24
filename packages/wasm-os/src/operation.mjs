@@ -426,10 +426,15 @@ export function writeAndWatch(app) {
     async write(submission, { after = 'sync' } = {}) {
       const op = await submitOperation(app, submission)
       const stored = typeof op.materialized === 'function'
-      const done = stored ? await observeOperation(op) : /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (op)
-      const accepted = 'outcome' in done ? done.outcome === 'accepted' : done.accepted
+      let done = stored ? await observeOperation(op) : /** @type {import('./shapes.mjs').LogBranchSubmitResult} */ (op)
+      let accepted = 'outcome' in done ? done.outcome === 'accepted' : done.accepted
       const wait = app[after]
-      if (accepted && stored && wait) await observeOperation(op, after, () => wait.call(app))
+      if (accepted && stored && wait) {
+        await observeOperation(op, after, () => wait.call(app))
+        // Until here only this device had accepted it. The log may have refused it since, as late for one
+        done = await observeOperation(op)
+        accepted = /** @type {SettledWrite} */ (done).outcome === 'accepted'
+      }
       return {
         op,
         accepted,

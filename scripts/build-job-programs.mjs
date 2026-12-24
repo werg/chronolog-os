@@ -8,15 +8,16 @@
 // (TERMINAL_INTERPRETERS). compileWasmContinuation lowers exception handling, so programs built
 // with it (less, lua, gawk, ed) get job programs too. CPython's job program is built from the interpreter the
 // image ships, a dynamic main with exception handling: a job builds the side modules it loads
-// (wheels' extension modules) the same way. A name two packages provide is the first one's, as
+// (wheels' extension modules) the same way,
+// unless the image has their builds (build-python-job-builds.mjs). A name two packages provide is the first one's, as
 // in the image (imagePackages). Each job program is the command's own binary
 // with Asyncify polls where it waits for input and after each quantum's fuel (`polls: 'io+fuel'`), so a
 // runaway job runs in slices and Ctrl-C ends it at the next one. CPython's interpreter loop reaches
 // its input reads through function pointers, so nearly all of it is instrumented (7 MiB -> 24 MiB
 // under `io`, built in about 2.5 minutes with 1.5 GB; PROVISIONAL for `io+fuel` until rebuilt). Writes
 // packages/nix-autoport/jobs/<file>.continuation.{wasm,json} and packages/nix-autoport/jobs.json.
-// `--changed` keeps the job programs whose command is the one they were built from: for a refreshed
-// package on the same Chronolog, whose compiler makes them. Without it all are built.
+// `--changed` keeps the job programs built from the same command, with the same limits, by this
+// Chronolog's compiler. Without it all are built.
 // `--check` rebuilds in memory and fails on any difference from the committed files. Each program
 // is built in a child process of its own (`buildJobProgramIsolated`): binaryen's heap never shrinks,
 // so one instance building every program left CPython a large, fragmented heap to fail in. A
@@ -26,8 +27,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
+import { isContinuationBuildOf } from '@chronolog/materializer'
 import { compileWasmContinuation, WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
-import { JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
@@ -41,9 +43,11 @@ export const JOB_MEMORY_BYTES = 64 * 1024 * 1024
  */
 export const JOB_STACK_BYTES = 256 * 1024
 export const PYTHON_JOB_STACK_BYTES = 1024 * 1024
+/** What the image's Python job program is built with: the memory a one-shot Python has. numpy loads in a job's usual 64 MiB, which leaves little for its arrays. */
+export const PYTHON_JOB_LIMITS = Object.freeze({ stackMemoryBytes: PYTHON_JOB_STACK_BYTES, maxMemoryBytes: PYTHON_LIMITS.maxMemoryBytes })
 const TTY_IMPORTS = new Set(['tty_get', 'tty_set'])
 
-export function isTerminalProgram(bytes, name) {
+export function isTerminalProgram(/** @type {Uint8Array<ArrayBuffer>} */ bytes, /** @type {string} */ name) {
   if (TERMINAL_INTERPRETERS.includes(name)) return true
   return WebAssembly.Module.imports(new WebAssembly.Module(bytes)).some(i => i.module === 'wasi_ext' && TTY_IMPORTS.has(i.name))
 }
@@ -58,7 +62,7 @@ export const CONTINUATION_WASI = new Set(['args_get', 'args_sizes_get', 'clock_r
   'sched_yield'])
 const ENOSYS = 52
 
-async function withoutMissingImports(bytes) {
+async function withoutMissingImports(/** @type {Uint8Array} */ bytes) {
   const { default: binaryen } = await import('binaryen')
   const module = binaryen.readBinary(bytes)
   try {
@@ -83,7 +87,7 @@ async function withoutMissingImports(bytes) {
  * blocks to each function it instruments, so both a command and its job program are checked: a
  * build never ships what every run would refuse. `code` names the build; the error says where.
  */
-export function assertCompileBudget(bytes, code, label) {
+export function assertCompileBudget(/** @type {Uint8Array} */ bytes, /** @type {string} */ code, /** @type {string} */ label) {
   const cost = wasmCompileCost(bytes)
   if (cost !== null) {
     throw new Error(`${code}:${label}:function_${cost.functionIndex}:locals_${cost.locals}:blocks_${cost.blocks} ` +
@@ -95,24 +99,22 @@ export function assertCompileBudget(bytes, code, label) {
  * The job program of one command binary: Chronolog's resumable compiler, stopping where the
  * program waits and at the first fuel check after its quantum's fuel (`polls: 'io+fuel'`), so a
  * program that never waits still runs in bounded slices and takes signals between them, with its
- * default cleanup, which keeps frames small. Its memory is at most `maxMemoryBytes` (64 MiB; an
- * interpreter that loads numpy needs more).
+ * default cleanup, which keeps frames small. Its memory is at most `maxMemoryBytes`.
  */
-export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
-  return compileWasmContinuation(await withoutMissingImports(bytes), {
-    maxMemoryBytes, stackMemoryBytes, allowWasi: true, polls: 'io+fuel',
-  })
+export async function buildJobProgram(/** @type {Uint8Array} */ bytes, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
+  return compileWasmContinuation(await withoutMissingImports(bytes), compileOptions({ stackMemoryBytes, maxMemoryBytes }))
 }
+const compileOptions = (/** @type {{ stackMemoryBytes: number, maxMemoryBytes: number }} */ limits) => ({ ...limits, allowWasi: true, polls: /** @type {const} */ ('io+fuel') })
 
 /**
  * `buildJobProgram` of the binary at `path`, run in a child process so it starts on a fresh
  * binaryen heap: `{ wasm, manifest }`, the same bytes and manifest as building it here.
  */
-export function buildJobProgramIsolated(path, { stackMemoryBytes = JOB_STACK_BYTES } = {}) {
+export function buildJobProgramIsolated(/** @type {string} */ path, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
   const dir = ownedTempDir('job-program-')
   try {
     const out = join(dir, 'program')
-    const child = spawnSync(process.execPath, [...process.execArgv, import.meta.filename, '--one', path, String(stackMemoryBytes), out],
+    const child = spawnSync(process.execPath, [...process.execArgv, import.meta.filename, '--one', path, String(stackMemoryBytes), String(maxMemoryBytes), out],
       { stdio: 'inherit' })
     if (child.status !== 0) throw new Error(`JOB_PROGRAM_BUILD_FAILED:${path}:${child.signal ?? child.status}`)
     return { wasm: readFileSync(out + '.wasm'), manifest: JSON.parse(readFileSync(out + '.json', 'utf8')) }
@@ -122,10 +124,10 @@ export function buildJobProgramIsolated(path, { stackMemoryBytes = JOB_STACK_BYT
 }
 
 /** The child of `buildJobProgramIsolated`: builds one program and writes `<out>.wasm` and `<out>.json`. */
-async function buildOne(/** @type {string[]} */ [path, stack, out]) {
+async function buildOne(/** @type {string[]} */ [path, stack, memory, out]) {
   const source = new Uint8Array(readFileSync(path))
   assertCompileBudget(source, 'JOBS_PROGRAM_TOO_COMPLEX', path)
-  const { bytes, ...manifest } = await buildJobProgram(source, { stackMemoryBytes: Number(stack) })
+  const { bytes, ...manifest } = await buildJobProgram(source, { stackMemoryBytes: Number(stack), maxMemoryBytes: Number(memory) })
   assertCompileBudget(bytes, 'JOBS_PROGRAM_TOO_COMPLEX', `${path} (job program)`)
   writeFileSync(out + '.wasm', bytes)
   writeFileSync(out + '.json', JSON.stringify(manifest))
@@ -135,7 +137,7 @@ async function buildOne(/** @type {string[]} */ [path, stack, out]) {
 // when given no script, and `input()` waits for the terminal); `ipython` is a launcher for the
 // IPython session driver, and `pip`/`pip3` for the image's pip, which fetches through the owner's
 // approval and so runs as a job.
-export function pythonJobs(file, source) {
+export function pythonJobs(/** @type {string} */ file, /** @type {string} */ source) {
   const env = pythonEnv()
   // Each starts the interpreter by its path (PYTHON_EXECUTABLE), as argv[0].
   const python = { file, source, argv: [PYTHON_EXECUTABLE], env, maxFuel: PYTHON_FUEL }
@@ -161,7 +163,7 @@ function pythonInterpreter() {
  * with its package, binary and bytes (`readBinary(attr, binary)`). A name two packages provide is
  * the first one's, as in the image.
  */
-export function terminalCommands(image, readBinary) {
+export function terminalCommands(/** @type {any} preinstalled.json */ image, /** @type {(attr: string, binary: string) => Uint8Array<ArrayBuffer>} */ readBinary) {
   const seen = new Set()
   const out = []
   for (const pkg of image.packages) {
@@ -180,30 +182,32 @@ export function terminalCommands(image, readBinary) {
 async function main() {
   const check = process.argv.includes('--check')
   const image = JSON.parse(readFileSync(join(root, 'preinstalled.json'), 'utf8'))
+  /** @type {Record<string, { file: string, source: string }>} */
   const programs = {}
   const files = new Map()
   /** @type {{ file: string, source: string }[]} */
   const kept = process.argv.includes('--changed') ? Object.values(JSON.parse(readFileSync(join(root, 'jobs.json'), 'utf8')).programs) : []
-  const jobProgram = (/** @type {string} */ name, /** @type {string} */ file, /** @type {string} */ path, options = {}) => {
+  const jobProgram = (/** @type {string} */ name, /** @type {string} */ file, /** @type {string} */ path, limits = { stackMemoryBytes: JOB_STACK_BYTES, maxMemoryBytes: JOB_MEMORY_BYTES }) => {
     const bytes = readFileSync(path), source = createHash('sha256').update(bytes).digest('hex')
     if (!files.has(file)) {
       const started = Date.now()
-      const same = kept.some(p => p.file === file && p.source === source) && existsSync(join(root, file))
-      const { wasm, manifest } = same ? { wasm: readFileSync(join(root, file)), manifest: JSON.parse(readFileSync(join(root, file.replace(/\.wasm$/u, '.json')), 'utf8')) }
-        : buildJobProgramIsolated(path, options)
+      const built = kept.some(p => p.file === file && p.source === source) && existsSync(join(root, file))
+        ? { wasm: readFileSync(join(root, file)), manifest: JSON.parse(readFileSync(join(root, file.replace(/\.wasm$/u, '.json')), 'utf8')) } : null
+      const same = built !== null && isContinuationBuildOf({ ...built.manifest, bytes: built.wasm }, built.manifest.sourceHash, compileOptions(limits))
+      const { wasm, manifest } = same ? built : buildJobProgramIsolated(path, limits)
       files.set(file, { wasm, manifest })
       console.log(`${name}: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB ${same ? 'kept' : `in ${Date.now() - started} ms`}`)
     }
     return source
   }
-  const binaryPath = (attr, binary) => join(root, 'artifacts', attr, 'bin', binary)
+  const binaryPath = (/** @type {string} */ attr, /** @type {string} */ binary) => join(root, 'artifacts', attr, 'bin', binary)
   for (const { name, attr, binary } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
     const file = `jobs/${attr}-${binary}.continuation.wasm`
     programs[name] = { file, source: jobProgram(name, file, binaryPath(attr, binary)) }
   }
   {
     const file = 'jobs/cpython-python3.continuation.wasm'
-    Object.assign(programs, pythonJobs(file, jobProgram('python3', file, pythonInterpreter(), { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })))
+    Object.assign(programs, pythonJobs(file, jobProgram('python3', file, pythonInterpreter(), PYTHON_JOB_LIMITS)))
   }
   const index = { format: JOBS_FORMAT, programs: Object.fromEntries(Object.entries(programs).sort(([a], [b]) => a.localeCompare(b))) }
   const total = [...files.values()].reduce((n, f) => n + f.wasm.length, 0)

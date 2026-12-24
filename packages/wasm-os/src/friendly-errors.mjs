@@ -154,8 +154,8 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   WASM_CONTINUATION_TRANSFORM_INVALID: internal('The OS could not prepare this program to run, so it was not started.'),
   WASM_CONTINUATION_POLLS_INVALID: internal('The OS asked for a way of pausing this program that does not exist, so it was not started.'),
   TOOL_BUILDS_INDEX_INVALID: internal('The prebuilt tool index for this OS image is not valid.'),
-  TOOL_BUILD_FILE_MISSING: internal('A prebuilt tool file for this OS image is missing.'),
-  TOOL_BUILD_MISMATCH: internal('A prebuilt tool file did not match its expected checksum.'),
+  IMAGE_BUILD_FILE_MISSING: internal('A prebuilt tool file for this OS image is missing.'),
+  IMAGE_BUILD_MISMATCH: internal('A prebuilt tool file did not match its expected checksum.'),
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   // The program's resumable build is of a transformation this Chronolog does not run.
@@ -338,6 +338,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
     'Close the notebook to try again.'),
   'kernel:stale': conflict('Someone else ran a cell first.', 'Look at the new result, then run yours again.'),
   'kernel:refused': denied('The notebook refused this run.'),
+  'kernel:not_kept': conflict('This cell ran, but its result was not kept. The notebook is as it was before the cell.', 'Run the cell again.'),
   'kernel:kernel_refused': invalid('The Python kernel refused this request.', 'Restart the kernel.'),
   'kernel:http': unavailable('This cell waits for the network, and this notebook cannot wait for it.', 'Run it from a terminal instead.'),
   'kernel:no_program': unavailable('This Desktop has no Python kernel.', 'Use a terminal with python3.'),

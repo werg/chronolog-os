@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
-import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, readWasiImage, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, putWasmContinuationProgram, readWasiImage, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
@@ -447,10 +447,10 @@ export function preinstalledJobs(cas, { dir = PREINSTALLED_DIR } = {}) {
  * root's fields and its `ref`. One root names the whole image: a host keeps one copy of it for all
  * its pages, and `createOs({ image: ref })` binds an OS from it on a device without the image.
  * `builds` lists the roots of the builds its packages pin (`tool.builds`: the Python image's
- * one-shot builds, and the coding tools' from tool-builds.json): lazy references
+ * one-shot builds and its job builds, and the coding tools' from tool-builds.json): lazy references
  * outside the root's closure, which a host must hold too (as whole roots of their own) for devices
- * to fetch them. The tool builds are pinned, not stored: a host stores them with
- * `storeOsImageBuilds`. `dir` is the image's directory (PREINSTALLED_DIR).
+ * to fetch them. Python's job builds and the tool builds are pinned, not stored: a host stores them
+ * with `storeOsImageBuilds`. `dir` is the image's directory (PREINSTALLED_DIR).
  * @param {Cas} cas
  * @param {ImageDir & ImageCacheOptions} [options]
  * @returns {Promise<StoredImageRoot>}
@@ -494,32 +494,48 @@ async function pinnedBuildRoots(cas, image) {
 }
 
 /**
- * Store in `cas` the prebuilt tool builds the preinstalled image's root pins (`osImageRoot`
- * `builds`), which image preparation pins without storing: what a host runs before it serves the
- * root's builds to devices. Reads them from artifacts/tool-builds/ (tool-builds.json). A build `cas`
- * holds already is not read again; a file that is not the build the index names is refused
- * (TOOL_BUILD_MISMATCH:<key>). Returns the roots stored.
+ * Store in `cas` the prebuilt builds the preinstalled image's root pins (`osImageRoot` `builds`)
+ * and image preparation leaves out: what a host runs before it serves the root's builds to
+ * devices. They are the coding tools' (artifacts/tool-builds/, tool-builds.json) and a Python job's
+ * of the extension modules (python.json `jobBuilds`). A build `cas` holds already is not read
+ * again; files that are not the build the index names are refused (IMAGE_BUILD_MISMATCH:<key>).
+ * Returns the roots stored.
  * @param {Cas} cas
  * @param {ImageDir & ImageCacheOptions} [options]
  */
 export async function storeOsImageBuilds(cas, { dir = PREINSTALLED_DIR, ...options } = {}) {
-  return storeImageToolBuilds(cas, (await osImageRoot(cas, { dir, ...options })).builds, { dir })
+  return storeImageBuilds(cas, (await osImageRoot(cas, { dir, ...options })).builds, { dir })
 }
 
-/** The prebuilt tool builds among `roots` (build roots), stored in `cas` from the image in `dir`: `storeOsImageBuilds`. @param {Cas} cas @param {readonly string[]} roots */
-export async function storeImageToolBuilds(cas, roots, { dir = PREINSTALLED_DIR } = {}) {
-  const index = installedToolBuilds(dir)
-  if (index === null) return []
-  const keyOf = new Map(Object.entries(index.programs).map(([key, program]) => [program.root, key]))
+/** The prebuilt builds among `roots` (build roots), stored in `cas` from the image in `dir`: `storeOsImageBuilds`. @param {Cas} cas @param {readonly string[]} roots */
+export async function storeImageBuilds(cas, roots, { dir = PREINSTALLED_DIR } = {}) {
+  /** @type {Map<string, { key: string, store: () => Promise<string> }>} */
+  const builds = new Map()
+  const read = (/** @type {string} */ file) => {
+    const path = resolve(dir, 'artifacts', file)
+    if (!existsSync(path)) throw new Error(`IMAGE_BUILD_FILE_MISSING:${file}`)
+    return new Uint8Array(readFileSync(path))
+  }
+  const tools = installedToolBuilds(dir)
+  for (const [key, { root }] of Object.entries(tools?.programs ?? {})) {
+    builds.set(root, { key, store: async () => casRef((await putBlobDag(cas, read(`${tools?.dir}/${root}.wasm`), 'public')).hash) })
+  }
+  const pythonPath = resolve(dir, 'python.json')
+  /** @type {PythonImageIndex['jobBuilds']} */
+  const modules = existsSync(pythonPath) ? JSON.parse(readFileSync(pythonPath, 'utf8')).jobBuilds : undefined
+  for (const [key, { root }] of Object.entries(modules?.programs ?? {})) {
+    builds.set(root, { key, store: async () => {
+      const file = `${modules?.dir}/${key}`
+      return putWasmContinuationProgram(cas, { ...JSON.parse(new TextDecoder().decode(read(`${file}.json`))), bytes: read(`${file}.wasm`) }, 'public')
+    } })
+  }
   /** @type {string[]} */
   const stored = []
-  for (const build of roots) {
-    const key = keyOf.get(build)
-    if (key === undefined || await cas.get(build, 'public') !== null) continue
-    const path = resolve(dir, 'artifacts', index.dir, `${build}.wasm`)
-    if (!existsSync(path)) throw new Error(`TOOL_BUILD_FILE_MISSING:${index.dir}/${build}.wasm`)
-    if ((await putBlobDag(cas, new Uint8Array(readFileSync(path)), 'public')).hash !== build) throw new Error(`TOOL_BUILD_MISMATCH:${key}`)
-    stored.push(build)
+  for (const root of roots) {
+    const build = builds.get(root)
+    if (build === undefined || await cas.get(root, 'public') !== null) continue
+    if (await build.store() !== casRef(root)) throw new Error(`IMAGE_BUILD_MISMATCH:${build.key}`)
+    stored.push(root)
   }
   return stored
 }

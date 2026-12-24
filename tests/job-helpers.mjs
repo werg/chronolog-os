@@ -6,11 +6,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
+import { buildJobProgram, PYTHON_JOB_LIMITS } from '../scripts/build-job-programs.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 
@@ -40,13 +42,38 @@ export function pythonJobProgram() {
   return { ...JSON.parse(readFileSync(PYTHON_JOB_PROGRAM + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(PYTHON_JOB_PROGRAM + '.wasm')) }
 }
 
+/** The job program of the interpreter `wasm`: the image's when it was built from these bytes, or built here in minutes. */
+export async function interpreterJobProgram(/** @type {Uint8Array} */ wasm) {
+  const { source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs.python3
+  return createHash('sha256').update(wasm).digest('hex') === source ? pythonJobProgram() : buildJobProgram(wasm, PYTHON_JOB_LIMITS)
+}
+
+/**
+ * What a host that holds an OS image in `store` holds for every page (`openJobOs` `shared`): all that
+ * `roots` (images, builds) and `descriptors` reach, with the image each descriptor names, which it
+ * does not link. A host answers only for content it holds whole, so one node missing is refused
+ * here (SHARED_IMAGE_INCOMPLETE) and not in some later write that names it.
+ * @param {import('@chronolog/peer-session').SharedContentSource['store']} store
+ * @param {{ roots?: readonly string[], descriptors?: readonly string[] }} content refs or hashes
+ */
+export async function sharedImageContent(store, { roots = [], descriptors = [] }) {
+  const cas = new ContentAddressedStore({ store })
+  const images = await Promise.all(descriptors.map(async ref => (await readWasiProcV3Descriptor(cas, ref)).image ?? []))
+  const held = await cas.reachable([...roots, ...descriptors, ...images.flat()].map(ref => ref.startsWith('cas:') ? parseCasRef(ref) : ref))
+  const missing = []
+  for (const hash of held) if (!await cas.get(hash, 'any', { cache: false })) missing.push(hash)
+  if (missing.length > 0) throw new Error(`SHARED_IMAGE_INCOMPLETE:${missing.length} of ${held.size} nodes are not in the store, such as ${missing[0]}`)
+  return { store, holdsWhole: async (/** @type {string} */ hash) => held.has(hash) }
+}
+
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
  * tree admits their descriptors. `os` is the rest of createOs's options: by default a bare image
- * (`packages: {}`); `{}` binds the preinstalled image with its job builds.
+ * (`packages: {}`); `{}` binds the preinstalled image with its job builds. `shared` is what the host holds for every page
+ * (`LogService` `sharedContent`), as it holds the OS image and the builds the image pins.
  */
-export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any }} */ { os: osOptions = { packages: {} }, factFuel } = {}) {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any, shared?: NonNullable<ConstructorParameters<typeof LogService>[0]>['sharedContent'] }} */ { os: osOptions = { packages: {} }, factFuel, shared } = {}) {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { sharedContent: shared }) })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
     domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs', 'db'] }] })

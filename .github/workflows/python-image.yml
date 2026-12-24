@@ -25,6 +25,7 @@ on:
       - 'packages/wasm-os/src/preinstalled.mjs'
       - 'scripts/build-python-image.mjs'
       - 'scripts/build-job-programs.mjs'
+      - 'scripts/build-python-job-builds.mjs'
       - 'scripts/fetch-clang-image.mjs'
       - 'vendor/chronolog/**'
       - 'tests/python-extension-jobs.test.mjs'
@@ -54,6 +55,7 @@ on:
       - 'packages/wasm-os/src/preinstalled.mjs'
       - 'scripts/build-python-image.mjs'
       - 'scripts/build-job-programs.mjs'
+      - 'scripts/build-python-job-builds.mjs'
       - 'scripts/fetch-clang-image.mjs'
       - 'vendor/chronolog/**'
       - 'tests/python-extension-jobs.test.mjs'
@@ -131,7 +133,8 @@ jobs:
             {
               cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
               cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
-              sha256sum scripts/build-python-image.mjs scripts/build-job-programs.mjs \
+              sha256sum scripts/build-python-image.mjs scripts/build-python-job-builds.mjs scripts/build-job-programs.mjs \
+                packages/nix-autoport/jobs.json packages/nix-autoport/python.json \
                 packages/wasm-os/src/python-libs.mjs packages/wasm-os/src/python-node.mjs \
                 packages/wasm-os/src/cpython.mjs \
                 packages/wasm-os/src/jobs.mjs packages/wasm-os/src/preinstalled.mjs \
@@ -139,7 +142,7 @@ jobs:
               find vendor/chronolog -type f 2>/dev/null | sort | xargs sha256sum
             } | sha256sum | cut -d' ' -f1
           )
-          echo "key=python-image-v1-$digest" >> "$GITHUB_OUTPUT"
+          echo "key=python-image-v2-$digest" >> "$GITHUB_OUTPUT"
       - id: python-image-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -149,6 +152,7 @@ jobs:
             packages/nix-autoport/artifacts/python-libs
             packages/nix-autoport/artifacts/python-wheels
             packages/nix-autoport/artifacts/python-builds
+            packages/nix-autoport/artifacts/python-job-builds
           key: ${{ steps.python-image-key.outputs.key }}
       - name: Build python.json and pre-lowered extension modules on cache miss
         if: steps.python-image-cache.outputs.cache-hit != 'true'
