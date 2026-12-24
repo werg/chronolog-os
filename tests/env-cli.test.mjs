@@ -28,16 +28,17 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
   const drvRef = 'cas:sha256-' + 'd'.repeat(64)
   const audit = { kind: 'audit', verdict: 'approved', signer: 'a', drvRef }
   const runtime = 'wasi-proc-v3'
+  const publisher = 'e'.repeat(64)
   let syncs = 0
   const app = {
     logId: 'log:core', cas, sync: async () => { syncs++ },
     query: async (topic, /** @type {{ query?: any, arguments?: any }} */ { query, arguments: { name, version } }) => {
       if (query === 'versions') return ['1.0.0', '1.10.0', '1.2.9', '1.9.0', '2.0.0'].map(v =>
         ({ version: v, runtime, name, pkgRef: ref, drvRef, revoked: v === '1.10.0' }))
-      return { name, version, publisher: 'p', runtime, pkgRef: ref, drvRef, attestations: [audit, audit] }
+      return { name, version, publisher, runtime, pkgRef: ref, drvRef, attestations: [audit, audit] }
     },
   }
-  const channel = { name: 'core', logId: app.logId, publisher: 'p', auditors: ['a'], auditQuorum: 1 }
+  const channel = { name: 'core', logId: app.logId, publisher, auditors: ['a'], auditQuorum: 1 }
   const manifest = { format, channels: [channel], packages: { lib: 'lib@^1', lib2: 'core:lib@^1' } }
   const options = { cas: store(), channels: { core: /** @type {any} a partial channel app */ (app) } }
   const result = await lockEnv(manifest, options)
