@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
-import { stepBasis, stepRefusals } from './step-refusals.mjs'
+import { overBudget, stepBasis, stepRefusals } from './step-refusals.mjs'
 import { processRefusal } from './proc-interactions.mjs'
 import { createTypedInput, foregroundProcess, isLongInput } from './typed-input.mjs'
 import {
@@ -585,6 +585,26 @@ async function inspectSchedule(app, topic, nowMs) {
   return { due, deadline }
 }
 
+/**
+ * End a process whose step writes more than the page takes at once, as a crash ends a program: every
+ * device refuses that step, so it would wait for ever. Only while it still is where that step began.
+ * @param {OsApp} app
+ * @param {{ topic: string, domain: string, attest: Attest, proc: ProcRecord, from: string }} options
+ */
+async function endOverBudget(app, { topic, domain, attest, proc: { pid, incarnation, stateRoot }, from }) {
+  try {
+    await submitProcAction(app, {
+      topic, domain, attest,
+      operationId: 'over-budget.' + sha256Hex(JSON.stringify([topic, pid, from])),
+      input: { command: 'signal', arguments: { pid, signal: 'SIGKILL', step: false, expectedProcess: { incarnation, stateRoot: stateRoot ?? null } } },
+    })
+  } catch (error) {
+    // Another device was faster, or the process moved on
+    const { outcome, reason } = /** @type {{ outcome?: unknown, reason?: unknown }} */ (error)
+    if (outcome !== 'rejected' || !/^proc:(?:continuation_fenced|terminated|already_terminated|unknown_pid)$/u.test(String(reason))) throw error
+  }
+}
+
 /** @typedef {OsApp & Required<Pick<OsApp, 'caughtUp'>>} DriverApp */
 /** @typedef {{ pid: string, reason: DueProc['reason'], status: ProcRecord['status'] | null, step: number | null }} SteppedItem */
 /**
@@ -633,6 +653,7 @@ async function runQuantum(app, {
       // The other processes go on: one refused step says nothing of theirs.
       nextDeadline = Math.min(nextDeadline, refusals.note(item.pid, from, error))
       errors.push(error)
+      if (overBudget(error)) await endOverBudget(app, { topic, domain, attest, proc: item.proc, from }).catch(failure => errors.push(failure))
       continue
     }
     stepped.push({ pid: item.pid, reason: item.reason, status: after?.status ?? null, step: after?.step ?? null })

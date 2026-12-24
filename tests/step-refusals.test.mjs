@@ -80,6 +80,30 @@ test('a driver submits a step its program makes fail once, however often the pag
   assert.deepEqual(stepFacts(app), ['bad', 'bad', 'good'])
 })
 
+test('a program whose step the page can never record is ended once, with a message that names the setting', async () => {
+  const procs = {
+    much: { pid: 'much', status: 'yielded', step: 3, incarnation: 1, stateRoot: 'cas:sha256-' + 'a'.repeat(64), inbox: [] },
+    good: { pid: 'good', status: 'yielded', step: 0, incarnation: 1, stateRoot: null, inbox: [] },
+  }
+  const sent = [], errors = []
+  const app = /** @type {any} */ ({ // a page that can't pay for what `much` wrote
+    caughtUp: async () => {},
+    query: async (/** @type {string} */ _topic, /** @type {{ query: string, arguments: { pid: string } }} */ { query, arguments: { pid } }) => query === 'list' ? { procs } : procs[pid],
+    submit: async (/** @type {{ updates: any[] }} */ { updates: [{ input: { command, arguments: args } }] }) => {
+      sent.push([command, args.pid])
+      if (command === 'step' && args.pid === 'much') return { accepted: false, outcomes: [{ status: 'rejected', reason: 'vm:fuel_exhausted: budget 1000000 exceeded (totalFuel=1000000)' }] }
+      if (command === 'signal') assert.deepEqual(args, { pid: 'much', signal: 'SIGKILL', step: false, expectedProcess: { incarnation: 1, stateRoot: procs.much.stateRoot } })
+      procs[args.pid].status = command === 'signal' ? 'killed' : 'exited'
+      return { accepted: true }
+    },
+  })
+  const driver = createProcTreeDriver(app, { onError: error => errors.push(error) })
+  for (let i = 0; i < 4; i++) await driver.tick()
+  assert.deepEqual(sent, [['step', 'much'], ['signal', 'much'], ['step', 'good']])
+  assert.equal(errors.length, 1, errors.map(String).join())
+  assert.match(explainFailure(errors[0])?.next ?? '', /factFuel/u)
+})
+
 // Prints the receipt it gets, and traps on one of more than 5000 bytes: that answer is too large for it.
 const PRINTS_SHORT = `(module ${IMPORTS} (import "chronolog_proc" "read_last_out" (func $read (param i32 i32) (result i32)))
   (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))

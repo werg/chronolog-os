@@ -59,7 +59,7 @@ const BUILD_HERE = 'Use a built-in wheel (pip list), or run pip install <name> i
 export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEntry>} */ ({
   // Limits (Chronolog's metering, the WASI runner, the process tree, the notebook kernel)
   'wasi:fuel_exhausted': runTime,
-  'vm:fuel_exhausted': time,
+  'vm:fuel_exhausted': t('limit-size', 'This changed more at once than the page allows, so nothing of it was recorded.', 'Do it in smaller parts. The owner of the page can raise the limit: factFuel of its domain.'),
   'vm:limit': time,
   FUEL_EXHAUSTED: time,
   VERIFIER_FUEL_CEILING_EXCEEDED: time,

@@ -15,7 +15,16 @@ export const MAX_REFUSED_WAIT_MS = 300_000
  */
 export function failsAlways(error) {
   const { code, reason, message } = /** @type {{ code?: unknown, reason?: unknown, message?: unknown }} */ (error ?? {})
-  return [code, reason, message].some(text => /(?:^|:)(?:proc:wasi:|vm:fuel_exhausted(?::|$))/u.test(String(text ?? '')))
+  return [code, reason, message].some(text => /(?:^|:)proc:wasi:/u.test(String(text ?? ''))) || overBudget(error)
+}
+
+/**
+ * Whether what a step wrote takes more than one write of the page may, so the process can never go on.
+ * @param {unknown} error
+ */
+export function overBudget(error) {
+  const { code, reason, message } = /** @type {{ code?: unknown, reason?: unknown, message?: unknown }} */ (error ?? {})
+  return [code, reason, message].some(text => /(?:^|:)vm:fuel_exhausted(?::|$)/u.test(String(text ?? '')))
 }
 
 /** Whether the log refused the step, as opposed to a write lost on its way. @param {unknown} error */
