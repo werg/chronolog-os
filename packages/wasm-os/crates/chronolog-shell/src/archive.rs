@@ -419,17 +419,19 @@ fn unpack(t: &Tar, input: &[u8], out: &mut Vec<u8>, err: &mut Vec<u8>) -> Result
     // `create` leaves the times out, and what has none keeps that of now. A directory's comes after
     // all that is put into it.
     let times: Vec<(PathBuf, u64)> = members.iter().filter(|(_, (_, changed))| *changed > 0).map(|(path, (_, changed))| (path.clone(), *changed)).collect();
+    let mut modes = Vec::new();
     for (path, (body, _)) in members {
         let result = if let Some((bytes, mode)) = body {
             fs::create_dir_all(path.parent().unwrap()).and_then(|_| fs::write(&path, bytes)).map(|()| {
-                // Where modes cannot be changed the file is still extracted
-                if mode != 0o644 { let _ = crate::access::set_mode(&path.to_string_lossy(), mode); }
+                if mode != 0o644 { modes.push((path.to_string_lossy().into_owned(), mode)); }
             })
         } else {
             fs::create_dir_all(&path)
         };
         result.map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    // Where modes cannot be changed the files are still extracted
+    let _ = crate::access::set_modes(&modes);
     for (path, changed) in times.iter().rev() {
         let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*changed);
         crate::links::set_time(&path.to_string_lossy(), time).map_err(|e| format!("{}: {e}", path.display()))?;

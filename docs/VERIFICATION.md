@@ -70,6 +70,18 @@ guest permissions and replica replay. The real interpreter test in
 `tests/python-jobs.test.mjs` compares the original and forked prompt,
 checkpoint, RAM, input result and cumulative fuel.
 
+### What is known about determinism
+
+"The same" here means the same bytes. Proven means that a test compares all of them each time it runs; sampled means that some were compared, so that a difference can still be there.
+
+| Statement | Standing |
+| --- | --- |
+| Every replica computes the same state from the same facts. | Proven for the runs in the tests, by replicas that execute beside ones that trust. In use a replica that trusts recomputes a sample (`auditSampleRate`), and says so when a result differs. |
+| The native engine gives what the JavaScript engine gives: result, fuel, files and checkpoint. | Sampled: `npm run difftest:jet` compares random programs and shell scripts, about 18,000 each on x86-64 and ARM64 without a difference. The native engine is off unless it is asked for. Its RISC-V, `wasm-pure` and `wasi-proc-v2` parts are open. |
+| `pkg build` makes the same package from the same recipe in every OS. | Proven for the two packages of [the test](../tests/pkg-build-repeat.test.mjs), a C library with a program and one made with make, bison and re2c. A recipe that writes down the date without `SOURCE_DATE_EPOCH` makes another one each time. |
+| The commands, the core Python and its libraries are the same from two builds. | Proven by the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml), on two Ubuntu versions. Both build in Nix's sandbox and so in a directory of the same name: it doesn't show a program that names the directory it was built in. |
+| The ported packages, Clang and the Python image are the same from two builds. | Compared once, on two machines in directories of different names, one without Nix's sandbox. No test repeats it. A package that names its own store path changes when its recipe does. |
+
 ### Python fixtures
 
 Use an empty directory outside the checkout. The preparation script verifies the pinned archives before using them.

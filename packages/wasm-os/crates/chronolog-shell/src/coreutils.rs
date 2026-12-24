@@ -1470,9 +1470,10 @@ fn cmd_chmod(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
         }
     };
     let mut all_kept = true;
-    for ((name, path), old) in files.iter().zip(old) {
-        let mode = new_mode(spec, old.unwrap_or(0), Path::new(path).is_dir()).unwrap_or(0);
-        match access::set_mode(path, mode) {
+    let new: Vec<(String, u32)> = files.iter().zip(old)
+        .map(|((_, path), old)| (path.clone(), new_mode(spec, old.unwrap_or(0), Path::new(path).is_dir()).unwrap_or(0))).collect();
+    for ((name, _), set) in files.iter().zip(access::set_modes(&new)) {
+        match set {
             Ok(kept) => all_kept &= kept,
             Err(e) => {
                 if !quiet { let _ = writeln!(stderr, "chmod: changing permissions of '{name}': {e}"); }

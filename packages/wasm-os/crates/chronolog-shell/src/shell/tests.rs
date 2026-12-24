@@ -1007,3 +1007,44 @@ fn tar_gives_files_their_times() {
         ("cd @; mkdir t; touch -d @1000 t/f; printf 'x' > new; tar cf a.tar t; rm -r t; tar xf - --mode=+w --warning=no-timestamp < a.tar; ls t; tar xf a.tar --nonsense 2> /dev/null; [ $? != 0 ] && echo refused", 0, "f\nrefused\n"),
     ]);
 }
+
+#[test]
+fn redirections_apply_in_the_order_they_are_written() {
+    as_bash("redirections_apply_in_the_order_they_are_written", &[
+        (r#"cd @; f() { echo out; echo err >&2; }; x=$(f 2>&1 >/dev/null); echo "[$x]"; f >a 2>&1; cat a; f 2>&1 >b | sed "s/^/pipe:/"; cat b; { f 3>&1 1>&2 2>&3 3>&-; } 2>/dev/null; f 2>/dev/null >&2; f &>c; cat c"#, 0, "[err]\nout\nerr\npipe:err\nout\nerr\nout\nerr\n"),
+        ("cd @; echo b > f; ls > l; cat l; sort f > f; wc -c < f; echo x >| f; cat f; echo so > /dev/stdout; echo se 2>/dev/null > /dev/stderr; { echo file; } > f 3>&1 >&3; wc -c < f", 0, "f\nl\n0\nx\nso\n5\n"),
+    ]);
+}
+
+/// In a list, a condition and a function as well.
+#[test]
+fn exec_keeps_where_the_shell_reads_and_writes() {
+    as_bash("exec_keeps_where_the_shell_reads_and_writes", &[
+        ("cd @; exec 6>&1; exec >log; echo in log; echo out >&6; exec 1>&6 6>&-; echo back; cat log", 0, "out\nback\nin log\n"),
+        (r#"cd @; if (exec 3>&0) 2>/dev/null; then echo open; else exec 0</dev/null; fi; test -n "" || exec 7<&0 </dev/null; exec 6>&1; true && exec 6>/dev/null; echo hidden >&6; exec 5>>config.log; echo line >&5; { echo both; echo more >&2; } >&5 2>&1; (echo sub >&5); cat config.log; read x || echo empty"#, 0, "open\nline\nboth\nmore\nsub\nempty\n"),
+        ("cd @; f() { exec 4>h; }; f; echo x >&4; cat h; if true; then exec 2>e; fi; echo said >&2; cat e; exec 3>&1; for i in 1 2; do [ $i = 2 ] || exec >l; echo $i; done; echo end; cat l >&3; (exec >m; echo m); echo z; exec >&3; cat l; ls", 0, "x\nsaid\n1\n2\nend\n1\n2\nend\nz\ne\nh\nl\nm\n"),
+        ("cd @; exec 3>&1 2>/nosuch/f; echo $?; exec 3>&9; echo $?; echo on", 0, "1\n1\non\n"),
+    ]);
+}
+
+#[test]
+fn what_goes_to_a_copied_descriptor_keeps_its_place() {
+    as_bash("what_goes_to_a_copied_descriptor_keeps_its_place", &[
+        (r#"{ echo a; { echo b >&6; } >/dev/null; echo c; } 6>&1; exec 5>&1; { echo 1; echo 2 >&5; echo 3; } | cat >/dev/null; x=$(echo sub; echo top >&5); echo "$x"; bash -c "echo child >&5" >/dev/null; echo last"#, 0, "a\nb\nc\n2\ntop\nsub\nchild\nlast\n"),
+        ("cd @; exec 5>f; { echo a; { echo b >&5; } >g; echo c; } >&5; echo d >&5; cat f; { echo e; rm f; echo gone; } >&5; ls", 0, "a\nb\nc\nd\ng\n"),
+    ]);
+}
+
+#[test]
+fn copies_of_the_input_share_its_place() {
+    as_bash("copies_of_the_input_share_its_place", &[
+        (r#"cd @; printf '1\n2\n3\n4\n' > n; { read a; read -u 3 b; read c; echo $a$b$c; } < n 3<&0; exec 3<&0 <n; read a; read b; exec <&3; echo $a$b; read c || echo end; exec <n; while read l; do echo l$l; [ $l != 2 ] || break; done; { read a; } 4<n <&4; read b; echo $a$b; cat"#, 0, "123\n12\nend\nl1\nl2\n13\n4\n"),
+    ]);
+}
+
+#[test]
+fn a_descriptor_that_is_not_open_is_refused() {
+    as_bash("a_descriptor_that_is_not_open_is_refused", &[
+        ("cd @; echo x >&9; echo $?; cat <&9; echo $?; echo kept > in; exec 3<in; echo no >&3; echo $?; echo x 2>/nosuch/f; echo $?; echo x > d/f; echo $?; cat in; read x <&3; echo $x", 0, "1\n1\n1\n1\n1\nkept\nkept\n"),
+    ]);
+}

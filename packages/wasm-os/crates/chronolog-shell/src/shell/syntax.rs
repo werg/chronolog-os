@@ -312,7 +312,7 @@ impl ProcessFiles {
             if let Token::Process(script) = token {
                 let mut bytes = Vec::new();
                 let mut child = sh.child();
-                child.merged = false;
+                child.capture();
                 child.run_script(script, stdin, &mut bytes, stderr);
                 let mut seq = self.0.len();
                 let path = loop {

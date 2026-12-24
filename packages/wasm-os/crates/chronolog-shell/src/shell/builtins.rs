@@ -392,7 +392,7 @@ impl Shell {
             return 2;
         }
         // `-u` reads its descriptor's file instead of the input
-        let data = from.as_ref().map(|file| file.rest());
+        let data = from.as_ref().map(|file| self.rest(file));
         let outer = self.input_offset;
         if data.is_some() { self.input_offset = 0; }
         let stdin = data.as_deref().unwrap_or(stdin);
@@ -425,8 +425,8 @@ impl Shell {
         }
         ended |= most == 0;
         if let Some(file) = &from {
-            file.took(self.input_offset);
-            self.input_offset = outer;
+            let read = std::mem::replace(&mut self.input_offset, outer);
+            self.took(file, read);
         }
         let string = |part: &[(u8, bool)]| String::from_utf8_lossy(&part.iter().map(|(b, _)| *b).collect::<Vec<_>>()).into_owned();
         if names.is_empty() && array.is_none() {

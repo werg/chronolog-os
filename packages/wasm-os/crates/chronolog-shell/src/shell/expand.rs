@@ -303,7 +303,7 @@ impl Shell {
     fn substitute(&mut self, script: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
         let mut bytes = Vec::new();
         let mut child = self.child();
-        child.merged = false;
+        child.capture();
         child.errexit &= self.shopts.inherit_errexit;
         self.substitution_status = Some(child.run_script(script, stdin, &mut bytes, stderr));
         let text = String::from_utf8_lossy(&bytes);

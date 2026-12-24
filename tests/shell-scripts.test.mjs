@@ -168,6 +168,29 @@ const stager = app => async (/** @type {string} */ path, /** @type {Array<{ path
   await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64'), mode: 0o755 } } }] })).materialized()
 }
 
+test('every program of a run sees the mode the shell gave a file outside the drive, in the store too', async t => {
+  const { app } = await openOs(t)
+  // Ends with the owner's bits of /tmp/s, as the runtime has them
+  const module = binaryen.parseText(`(module
+    (import "wasi_ext" "path_stat" (func $stat (param i32 i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 0) "tmp/s")
+    (func (export "_start")
+      (drop (call $stat (i32.const 3) (i32.const 1) (i32.const 0) (i32.const 5) (i32.const 16)))
+      (call $exit (i32.shr_u (i32.load (i32.const 80)) (i32.const 6)))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  const program = { path: '/owner', base64: Buffer.from(bytes).toString('base64'), mode: 0o755 }
+  await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: program } }] })).materialized()
+  assert.deepEqual(await run(app, 'echo "echo hi" > /tmp/s; ./owner; echo $?; chmod 755 /tmp/s; ./owner; echo $?; mv /tmp/s /tmp/r; cp -p /tmp/r /tmp/s; chmod u-w /tmp/r; ./owner; echo $?; stat -c %a /tmp/r'),
+    { exitCode: 0, stdout: '6\n7\n7\n555\n', stderr: '' })
+  assert.deepEqual(await run(app, 'd=/nix/store/x; mkdir -p $d; echo "echo built" > /tmp/s; install -m 755 /tmp/s $d/run; $d/run; stat -c %a $d/run; chmod 4755 $d/run; stat -c %a $d/run; chmod 644 /pkg/sh'), {
+    exitCode: 1, stdout: 'built\n755\n755\n',
+    stderr: "chmod: changing permissions of '/nix/store/x/run': Operation not supported\nchmod: changing permissions of '/pkg/sh': Read-only file system\n",
+  })
+})
+
 test('a mode staged for a file its run then removed is dropped, and one that is no mode refuses the run', async t => {
   const { app, put } = await openOs(t)
   await put('/kept', 'x', 0o644)

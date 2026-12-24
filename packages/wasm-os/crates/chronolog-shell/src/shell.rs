@@ -93,8 +93,16 @@ pub struct Shell {
     /// how many levels, and whether the last one goes on.
     loops: usize,
     jump: Option<(usize, bool)>,
-    /// Inside a block with `2>&1`: what each command writes to stderr goes to stdout as it ends.
-    merged: bool,
+    /// Where output goes, and the numbers (fds.rs) of the places the two buffers a command gets
+    /// belong to: others after an `exec > file`.
+    to: [Rc<fds::OpenFile>; 2],
+    streams: [u32; 2],
+    /// The `streams` around these, which are written to again later, and what is held for them.
+    around: Vec<u32>,
+    held: fds::Held,
+    /// The input's number, and what `exec < file` put in its place.
+    input_id: u32,
+    own_input: Option<Rc<Vec<u8>>>,
     background: Vec<jobs::Job>,
     /// The seconds the shell has slept, which nothing waited for.
     clock: f64,
@@ -159,6 +167,7 @@ impl Shell {
                 .unwrap_or_default(),
         );
         let (env, attributes) = vars::first(Rc::new(env));
+        let to = [fds::OpenFile::stream(), fds::OpenFile::stream()];
         Self {
             cwd,
             env,
@@ -183,7 +192,12 @@ impl Shell {
             shopts: session::Shopts::default(),
             loops: 0,
             jump: None,
-            merged: false,
+            streams: [to[0].id, to[1].id],
+            to,
+            around: Vec::new(),
+            held: Rc::default(),
+            input_id: fds::new_id(),
+            own_input: None,
             background: Vec::new(),
             clock: 0.0,
             deadline: None,
@@ -232,7 +246,12 @@ impl Shell {
             shopts: session::Shopts::default(),
             loops: 0,
             jump: None,
-            merged: false,
+            streams: self.streams,
+            to: self.to.clone(),
+            around: self.around.clone(),
+            held: Rc::clone(&self.held),
+            input_id: fds::new_id(),
+            own_input: None,
             background: Vec::new(),
             clock: 0.0,
             deadline: self.deadline,
@@ -310,20 +329,6 @@ impl Shell {
                 }
             }
             let start = *pos;
-            if let Some(end) = redirecting_exec(tokens, start) {
-                // The rest of the script runs with them, as a block does
-                let word = |w: &str| Token::Word(w.into());
-                let mut block = vec![word("{")];
-                block.extend_from_slice(&tokens[end..]);
-                block.extend([Token::Semi, word("}")]);
-                block.extend_from_slice(&tokens[start + 1..end]);
-                if !stop_words.is_empty() {
-                    self.fail(2, "exec: redirections are only supported outside of if, for and while", stderr);
-                    return 2;
-                }
-                *pos = tokens.len();
-                return self.exec_simple(&block, stdin, stdout, stderr);
-            }
             if let Some(end) = background_end(tokens, start) {
                 let status = {
                     let mut child = self.child();
@@ -433,12 +438,16 @@ impl Shell {
         let outer = take_endless();
         for (idx, stage) in stages.iter().enumerate() {
             let mut child = self.child();
-            if idx != 0 { child.input_offset = 0; }
+            if idx != 0 {
+                child.input_offset = 0;
+                child.input_id = fds::new_id();
+                child.own_input = None;
+            }
             let last = idx + 1 == stages.len();
             child.ignore_errexit |= !last;
             child.piped |= !last;
-            child.merged &= last;
-            if last && self.merged { stdout.append(stderr); }
+            if !last { child.capture(); }
+            if last && self.merged() { stdout.append(stderr); }
             let read: &[u8] = if idx == 0 { stdin } else { &input };
             let end = read.as_ptr_range().end as usize;
             take_left();
@@ -459,7 +468,7 @@ impl Shell {
             left.push(idx > 0 && (stopped || take_left() == end));
             // The last stage's `yes` is for the pipeline around this one to judge
             endless.push(!last && take_endless());
-            if idx == 0 { self.input_offset = child.input_offset; }
+            if idx == 0 && child.input_id == self.input_id { self.input_offset = child.input_offset; }
             statuses.push(rc);
             std::mem::swap(&mut input, &mut output);
         }
@@ -684,9 +693,40 @@ impl Shell {
     ) -> i32 {
         let compound = syntax::compound_len(stage);
         let (block, tail) = stage.split_at(compound);
-        if tail.iter().any(fds::redirects_descriptors) {
-            return self.exec_with_descriptors(stage, compound, stdin, stdout, stderr);
+        let descriptors = tail.iter().any(fds::redirects_descriptors).then(|| Rc::clone(&self.descriptors));
+        let ids = [self.to[0].id, self.to[1].id];
+        let rc = if ids == self.streams && self.own_input.is_none() {
+            self.exec_one(block, tail, stdin, stdout, stderr)
+        } else {
+            // An `exec` has put the shell's input or output elsewhere
+            let input = self.own_input.take();
+            let (to, outside) = (self.to.clone(), self.streams);
+            self.around.extend(outside);
+            self.streams = ids;
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let rc = self.exec_one(block, tail, input.as_ref().map_or(stdin, |bytes| bytes), &mut out, &mut err);
+            self.streams = outside;
+            self.around.truncate(self.around.len() - 2);
+            if self.own_input.is_none() { self.own_input = input; }
+            let written = self.deliver(&to[0], &out, stdout, stderr).and(self.deliver(&to[1], &err, stdout, stderr));
+            self.said(rc, written, stderr)
+        };
+        self.release(stdout, stderr);
+        if let Some(descriptors) = descriptors {
+            if rc != 0 || !fds::lone_exec(stage) { self.descriptors = descriptors; }
         }
+        rc
+    }
+
+    /// A command's status, or that what it wrote could not be kept.
+    fn said(&self, rc: i32, written: Result<(), String>, stderr: &mut Vec<u8>) -> i32 {
+        let Err(why) = written else { return rc };
+        let _ = writeln!(stderr, "sh: {why}");
+        1
+    }
+
+    /// `exec_simple` for a command that is `block` or the words of `tail`, whose output goes to the buffers.
+    fn exec_one(&mut self, block: &[Token], tail: &[Token], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut process_files = syntax::ProcessFiles::default();
         let mut stage = Cow::Borrowed(tail);
         if tail.iter().any(|t| matches!(t, Token::Process(_))) {
@@ -699,90 +739,19 @@ impl Shell {
         self.substitution_status = None;
         // Parse redirections and words
         let mut raw_words: Vec<&str> = Vec::new();
-        let mut redir_in: Option<String> = None;
-        let mut heredoc_in: Option<(&str, bool)> = None;
-        let mut here_string: Option<String> = None;
-        let mut redir_out: Option<(String, bool)> = None;
-        let mut redir_err: Option<(String, bool)> = None;
-        let mut err_to_out = false;
-        let mut out_to_err = false;
+        let mut io = fds::Redirected { input: None, to: self.to.clone() };
 
         let mut i = 0;
         while i < stage.len() {
+            match self.redirect(&stage, &mut i, &mut io, stdin, stderr) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err((status, why)) => {
+                    let _ = writeln!(stderr, "sh: {why}");
+                    return status;
+                }
+            }
             match &stage[i] {
-                Token::RedirOut => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), false));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirAppend => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), true));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirIn => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_in = Some(self.expand_single(w, stdin, stderr));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirErr => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_err = Some((self.expand_single(w, stdin, stderr), false));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirErrAppend => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_err = Some((self.expand_single(w, stdin, stderr), true));
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirBoth => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), false));
-                        err_to_out = true;
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::RedirBothAppend => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        redir_out = Some((self.expand_single(w, stdin, stderr), true));
-                        err_to_out = true;
-                        i += 2;
-                        continue;
-                    }
-                }
-                Token::ErrToOut => {
-                    err_to_out = true;
-                    i += 1;
-                    continue;
-                }
-                Token::OutToErr => {
-                    out_to_err = true;
-                    i += 1;
-                    continue;
-                }
-                Token::Heredoc { body, expand } => {
-                    heredoc_in = Some((body.as_str(), *expand));
-                    i += 1;
-                    continue;
-                }
-                Token::HereString => {
-                    if let Some(Token::Word(w)) = stage.get(i + 1) {
-                        here_string = Some(self.expand_single(w, stdin, stderr) + "\n");
-                        i += 2;
-                        continue;
-                    }
-                }
                 Token::Word(w) => raw_words.push(w.as_str()),
                 Token::Group(_) | Token::Condition(_) | Token::Arithmetic(_) if group.is_none() => group = Some(&stage[i]),
                 _ => {
@@ -799,6 +768,22 @@ impl Shell {
         }
         let grouped = group.is_some() || !block.is_empty();
         if grouped && !raw_words.is_empty() { return 2; }
+        if !grouped && raw_words == ["exec"] && tail.len() > 1 {
+            // They are the shell's from here on
+            if let Some(input) = io.input {
+                let copied = input.copied();
+                match self.input(input) {
+                    Ok(bytes) => self.own_input = Some(Rc::new(bytes.into_owned())),
+                    Err(why) => {
+                        let _ = writeln!(stderr, "sh: {why}");
+                        return 1;
+                    }
+                }
+                self.begin(copied.as_deref());
+            }
+            self.to = io.to;
+            return 0;
+        }
         let mut cmd_start = 0;
         while let Some(rc) = raw_words.get(cmd_start).and_then(|w| self.array_assign(w, stdin, stderr)) {
             if rc != 0 { return rc; }
@@ -856,34 +841,14 @@ impl Shell {
         }
 
         // Prepare input/output buffers according to redirections
-        let redirected = heredoc_in.is_some() || here_string.is_some() || redir_in.is_some();
-        let effective_in = if let Some(text) = here_string {
-            Cow::Owned(text.into_bytes())
-        } else if let Some((body, expand)) = heredoc_in {
-            if expand {
-                Cow::Owned(self.expand_heredoc(body, stdin, stderr).into_bytes())
-            } else {
-                Cow::Borrowed(body.as_bytes())
+        let redirected = io.input.is_some();
+        let copied = io.input.as_ref().and_then(fds::Input::copied);
+        let effective_in = match io.input.map_or(Ok(Cow::Borrowed(stdin)), |input| self.input(input)) {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                let _ = writeln!(stderr, "sh: {why}");
+                return 1;
             }
-        } else if let Some(ref in_file) = redir_in {
-            if in_file == "/dev/null" {
-                Cow::Borrowed(&[][..])
-            } else {
-                let abs = coreutils::resolve_path(&self.cwd, in_file);
-                if let Some(v) = coreutils::read_virtual_file(&abs, &self.cwd, &self.env, &self.identity) {
-                    Cow::Owned(v)
-                } else {
-                    match fs::read(&abs) {
-                        Ok(b) => Cow::Owned(b),
-                        Err(e) => {
-                            let _ = writeln!(stderr, "sh: {in_file}: {e}");
-                            return 1;
-                        }
-                    }
-                }
-            }
-        } else {
-            Cow::Borrowed(stdin)
         };
 
         let mut local_out = Vec::new();
@@ -894,11 +859,22 @@ impl Shell {
 
         // Most commands can append directly to the next pipeline buffer.
         // Only isolate outputs that will be redirected or combined.
-        let direct = redir_out.is_none() && redir_err.is_none() && !out_to_err && !err_to_out;
-        let offset = self.input_offset;
-        if redirected { self.input_offset = 0; }
-        let merged = self.merged;
-        if !direct { self.merged = err_to_out; }
+        let ids = [io.to[0].id, io.to[1].id];
+        let direct = ids == self.streams;
+        self.release(stdout, stderr);
+        let (offset, input_id) = (self.input_offset, self.input_id);
+        let own_input = if redirected {
+            self.begin(copied.as_deref());
+            self.own_input.take()
+        } else {
+            None
+        };
+        let (outside, to) = (self.streams, self.to.clone());
+        if !direct {
+            self.around.extend(outside);
+            self.streams = ids;
+            self.to = io.to.clone();
+        }
         let out = if direct { &mut *stdout } else { &mut local_out };
         let err = if direct { &mut *stderr } else { &mut local_err };
         let rc = if let Some(code) = self.exit_requested {
@@ -906,7 +882,7 @@ impl Shell {
         } else if let Some(Token::Group(script)) = group {
             let mut child = self.child();
             let rc = child.run_script(script, &effective_in, out, err);
-            self.input_offset = child.input_offset;
+            if child.input_id == self.input_id { self.input_offset = child.input_offset; }
             rc
         } else if let Some(Token::Condition(test)) = group {
             self.condition(test, &effective_in, err)
@@ -924,73 +900,34 @@ impl Shell {
         } else {
             self.dispatch(&argv[0], &argv[1..], &effective_in, out, err)
         };
-        if redirected { self.input_offset = offset; }
-        self.merged = merged;
+        if redirected {
+            let read = self.input_offset;
+            self.input_offset = offset;
+            self.input_id = input_id;
+            self.own_input = own_input;
+            self.find_place();
+            if let Some(file) = copied {
+                // These leave what they did not read to the next command
+                let partly = grouped || self.functions.contains_key(&argv[0]) || lookup::is_builtin(&argv[0]);
+                self.read_to(&file, if partly { read } else { effective_in.len() });
+            }
+        }
+        if !direct {
+            self.around.truncate(self.around.len() - 2);
+            self.streams = outside;
+            self.to = to;
+        }
 
         self.give_back(saved_env);
 
         if direct {
-            if merged { stdout.append(stderr); }
+            if self.merged() { stdout.append(stderr); }
             return rc;
         }
 
-        // Route stdout/stderr according to redirections
-        if err_to_out {
-            local_out.extend_from_slice(&local_err);
-            local_err.clear();
-        }
-        if out_to_err {
-            local_err.extend_from_slice(&local_out);
-            local_out.clear();
-        }
-
-        if let Some((path, append)) = redir_out {
-            if path != "/dev/null" {
-                let abs = coreutils::resolve_path(&self.cwd, &path);
-                let new = self.makes(&abs);
-                let write_res = if append {
-                    fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&abs)
-                        .and_then(|mut f| f.write_all(&local_out))
-                } else {
-                    fs::write(&abs, &local_out)
-                };
-                if new && write_res.is_ok() { self.made(&abs, false); }
-                if let Err(e) = write_res {
-                    let _ = writeln!(stderr, "sh: {path}: {e}");
-                    return 1;
-                }
-            }
-        } else {
-            stdout.extend_from_slice(&local_out);
-        }
-
-        if let Some((path, append)) = redir_err {
-            if path != "/dev/null" {
-                let abs = coreutils::resolve_path(&self.cwd, &path);
-                let new = self.makes(&abs);
-                let write_res = if append {
-                    fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&abs)
-                        .and_then(|mut f| f.write_all(&local_err))
-                } else {
-                    fs::write(&abs, &local_err)
-                };
-                if new && write_res.is_ok() { self.made(&abs, false); }
-                if let Err(e) = write_res {
-                    let _ = writeln!(stderr, "sh: {path}: {e}");
-                    return 1;
-                }
-            }
-        } else {
-            stderr.extend_from_slice(&local_err);
-        }
-        if merged { stdout.append(stderr); }
-
+        let written = self.deliver(&io.to[0], &local_out, stdout, stderr).and(self.deliver(&io.to[1], &local_err, stdout, stderr));
+        let rc = self.said(rc, written, stderr);
+        if self.merged() { stdout.append(stderr); }
         rc
     }
 
@@ -1709,24 +1646,6 @@ fn finished(cmd: &str, res: sdk::SpawnResult, stdout: &mut Vec<u8>, stderr: &mut
     res.exit_code
 }
 
-/// Where an `exec` with redirections and no command ends.
-fn redirecting_exec(tokens: &[Token], start: usize) -> Option<usize> {
-    if !matches!(&tokens[start], Token::Word(w) if w == "exec") { return None; }
-    let len = tokens[start..].iter().position(|t| matches!(t, Token::Semi | Token::Newline)).unwrap_or(tokens.len() - start);
-    let mut words = tokens[start + 1..start + len].iter();
-    while let Some(token) = words.next() {
-        match token {
-            Token::ErrToOut | Token::OutToErr | Token::Heredoc { .. } => {}
-            Token::Word(_) | Token::Semi | Token::Pipe | Token::AndIf | Token::OrIf | Token::Background => return None,
-            // These are kept by `exec` itself
-            Token::OpenFd { .. } | Token::DupFd { .. } => return None,
-            // The file's name
-            _ => { words.next(); }
-        }
-    }
-    (len > 1).then_some(start + len)
-}
-
 /// Where a list that runs in the background (`a && b &`) ends, at its `&`.
 fn background_end(tokens: &[Token], start: usize) -> Option<usize> {
     let mut pos = start;
@@ -1973,9 +1892,12 @@ fn tokenize(input: &str) -> Vec<Token> {
             i += 2;
             continue;
         }
-        if input[i..].starts_with("1>") { i += 1; }
+        if input[i..].starts_with("1>") || input[i..].starts_with("0<") { i += 1; }
         if bytes[i] == b'>' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'>' {
+            if input[i..].starts_with(">|") {
+                tokens.push(Token::RedirOut);
+                i += 2;
+            } else if i + 1 < bytes.len() && bytes[i + 1] == b'>' {
                 tokens.push(Token::RedirAppend);
                 i += 2;
             } else {
@@ -1984,14 +1906,14 @@ fn tokenize(input: &str) -> Vec<Token> {
             }
             continue;
         }
-        if b == b'(' || input[i..].starts_with("<(") {
-            let open = i + usize::from(b == b'<');
+        if bytes[i] == b'(' || input[i..].starts_with("<(") {
+            let open = i + usize::from(bytes[i] == b'<');
             let Some(close) = syntax::close_paren(bytes, open) else {
                 return vec![Token::Invalid];
             };
             let script = input[open + 1..close].to_string();
             tokens.push(match syntax::arithmetic(input, open, close) {
-                _ if b == b'<' => Token::Process(script),
+                _ if bytes[i] == b'<' => Token::Process(script),
                 Some(expr) => Token::Arithmetic(expr.to_string()),
                 None => Token::Group(script),
             });
@@ -2003,7 +1925,7 @@ fn tokenize(input: &str) -> Vec<Token> {
             i += 3;
             continue;
         }
-        if b == b'<' {
+        if bytes[i] == b'<' {
             if i + 1 < bytes.len() && bytes[i + 1] == b'<' {
                 i += 2;
                 let mut strip_tabs = false;
@@ -2081,9 +2003,12 @@ fn descriptor_redirection(bytes: &[u8]) -> Option<(Token, usize)> {
     let fd = name.map_or(Fd::Number(number), Fd::Named);
     if bytes.get(at + 1) == Some(&b'&') {
         return match bytes.get(at + 2)? {
-            b'-' if own => Some((Token::DupFd { fd, from: Dup::Close }, at + 3)),
+            b'-' => Some((Token::DupFd { fd, from: Dup::Close }, at + 3)),
             b'$' | b'"' => Some((Token::DupFd { fd, from: Dup::Word }, at + 2)),
-            from if own && from.is_ascii_digit() || matches!(from, b'3'..=b'9') => Some((Token::DupFd { fd, from: Dup::Number(from - b'0') }, at + 3)),
+            // These two have tokens of their own
+            b'1' if !own && number == 2 => None,
+            b'2' if !own && number == 1 => None,
+            from if from.is_ascii_digit() => Some((Token::DupFd { fd, from: Dup::Number(from - b'0') }, at + 3)),
             _ => None,
         };
     }
