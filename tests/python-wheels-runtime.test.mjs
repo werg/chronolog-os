@@ -184,6 +184,35 @@ print('fft', bool(np.allclose(scipy.fft.fft([1., 2., 3., 4.]), [10, -2 + 2j, -2,
   assert.match(out.stdout, /^fft True$/mu)
 })
 
+test("scipy's own BLAS and LAPACK functions reach OpenBLAS, in all four number types", { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import numpy as np
+import scipy.linalg as la
+from scipy.linalg import blas, lapack
+ok = lambda name, *checks: print(name, all(bool(np.all(c)) for c in checks))
+for t in 'fdFD':
+    a = np.array([[4, 1, 0], [1, 3, 1], [0, 1, 2]], dtype=t)
+    x, y = np.array([1, 2, 3], dtype=t), np.array([3, 1, 2], dtype=t)
+    dot = 'dotu' if t in 'FD' else 'dot'
+    near = lambda p, q: np.allclose(p, q, atol=1e-5)
+    ok('blas ' + t, near(blas.get_blas_funcs(dot, (x,))(x, y), 11), near(blas.get_blas_funcs('gemv', (a,))(1, a, x), a @ x), near(blas.get_blas_funcs('gemm', (a,))(1, a, a), a @ a))
+    w, v = la.eigh(a)
+    ok('eigh ' + t, *(near(la.eigvalsh(a, driver=d), w) for d in ('ev', 'evd', 'evr', 'evx')), near(a @ v, v * w))
+    u, s, vh = la.svd(a, lapack_driver='gesvd')
+    q, r = la.qr(a)
+    ok('factors ' + t, near((u * s) @ vh, a), near(q @ r, a), near(la.solve(a, x), np.linalg.solve(a, x)), near(la.cholesky(a, lower=True) @ la.cholesky(a), a), near(a @ la.eig(a)[1], la.eig(a)[1] * la.eig(a)[0]))
+print('singular', lapack.dgetrf(np.zeros((2, 2)))[2])
+try: la.cholesky([[1., 2.], [2., 1.]])
+except la.LinAlgError: print('refused')
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'scipy.linalg'))
+  assert.deepEqual(out.stdout.trim().split(/\r?\n/u), [
+    ...['f', 'd', 'F', 'D'].flatMap(type => ['blas', 'eigh', 'factors'].map(name => `${name} ${type} True`)),
+    'singular 1', 'refused',
+  ])
+})
+
 // _ctypes over the port's libffi (packages/nix-autoport/python/libffi: calls only). scipy and pandas
 // import ctypes; numpy's .ctypes hands out pointers. libc is the interpreter's own (dlopen(NULL)).
 // A variadic function needs argtypes for its fixed part, as on macOS arm64: wasm checks each call's
