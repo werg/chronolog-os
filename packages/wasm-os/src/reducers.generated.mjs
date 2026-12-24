@@ -297,9 +297,15 @@ return typeof id === 'string' && id !== '' ? id : null
 
 
 
-export function signsApply(tx) {
-const at = tx?.updateIndex ?? 0, self = tx?.updates?.[at]?.topic
-return self !== undefined && (tx?.updates ?? []).slice(at + 1).some(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === self)
+
+
+
+export function sending(drive, driveCommands, writes = {}) {
+const applies = [
+...(driveCommands.length > 0 ? [{ topic: drive, commands: driveCommands }] : []),
+...Object.keys(writes).filter(t => Array.isArray(writes[t]) && writes[t].length > 0).sort().map(topic => ({ topic, commands: writes[topic] })),
+]
+return applies.length > 0 ? { applies } : {}
 }
 
 export const sameArgv = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((arg, i) => arg === b[i])
@@ -450,13 +456,13 @@ if (payload?.action === 'deliver' && payload.kind === 'stdin' && typeof payload.
 for (const request of lines(payload.data)) {
 if (request.op !== 'execute' || !runId(request.id) || !cellId(request.cell) || typeof request.source !== 'string') continue
 const run = { id: (request.id), cell: (request.cell), source: sha256(request.source),
-fact: (tx.factId ?? tx.opId), operation: tx.operationId ?? null, author: (tx.author), at: tx.authorTimestampMs ?? null }
+fact: (tx.factId), operation: tx.operationId ?? null, author: (tx.author), at: tx.authorTimestampMs ?? null }
 runs = [...runs.filter(item => item.id !== request.id), run]
 changed = true
 }
 }
 const open = (run) => run.reply === undefined && run.replyRef === undefined
-if (runs.some(open) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
+if (runs.some(open) && typeof proc.stdoutDelta === 'string' && proc.deltaFact === tx.factId) {
 for (const frame of lines(proc.stdoutDelta, FRAME_MARK)) {
 if (frame.type !== 'execute_reply' || !Array.isArray(frame.outputs)) continue
 const at = runs.findIndex(run => run.id === frame.id && open(run))
@@ -487,7 +493,7 @@ import { componentProgram } from 'chronolog/reducer'
 import {
 identityKind, signerPrincipal, sudoGrantCode, sudoView, SUDO_MAX_QUORUM, SUDO_VOTE_MS, USER_RE,
 } from './accounts.mjs'
-import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
+import { applySent, fieldsMatch } from './staged-topic.mjs'
 
 
 
@@ -620,7 +626,7 @@ if (!Array.isArray(updates) || tx.updateIndex !== updates.length - 1 || tx.updat
 updates[0]?.topic !== osTopic) return fail('sudo', 'execute_outside_run')
 
 const row = (ctx.resultOf(0))
-if (row?.opId !== tx.opId || row.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
+if (row?.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
 const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, tx.authorTimestampMs)
 if (code !== null) return fail('sudo', code.slice('sudo_'.length))
 const executed = { opId: tx.opId, operationId: tx.operationId, timeMs: tx.authorTimestampMs }
@@ -669,17 +675,14 @@ reduce(state, tx, ctx) {
 state ??= initial
 const { action, ...args } = tx.payload
 if (action === 'applyFrom') {
-if (args.topic !== ctx.config.accountsTopic) return fail(kind, 'source_denied')
-return applyStagedTopic(state, tx, ctx, { source: args.topic, code: kind,
-apply: (next, command, input, index) => stagedCommands.has(command)
-? apply(next, command, input, tx, ctx, index) : fail(kind, 'invalid_staged_write'),
-})
+return applySent(state, tx, (next, command, input, index) => stagedCommands.has(command)
+? apply(next, command, input, tx, ctx, index) : fail(kind, 'invalid_staged_write'))
 }
 return apply(state, action, args, tx, ctx, 0)
 },
 
 query(state, req) { return req === null ? state ?? initial : query(state ?? initial, req) },
-describe() { return { commands: [...commands, nameOf('applyFrom', 'Apply this operation’s signed OS writes')], queries } },
+describe() { return { commands: [...commands, nameOf('applyFrom', 'What a run of the OS sent with this write (only the fold)')], queries } },
 })
 }
 
@@ -794,7 +797,7 @@ resolveAccountForRun,
 signerPrincipal as resolveSignerPrincipal,
 sudoExecution,
 sudoGrantCode,
-signsApply,
+sending,
 } from './accounts.mjs'
 
 
@@ -1101,8 +1104,7 @@ return { ok: true, state: {
 ...state, packages, envRevision: (state.envRevision ?? 0) + 1,
 ...(policy !== undefined ? { policy: (policy) } : {}),
 ...(migration !== undefined ? { migration: (migration) } : {}),
-driveOutput: commands.length ? { opId: tx.opId, commands } : null, staged: null,
-}, ...(commands.length ? { applies: [state.drive] } : {}) }
+}, ...sending(state.drive, commands) }
 }
 
 
@@ -1231,13 +1233,11 @@ if (job === null) return { ok: false, code: 'os:not_a_terminal_program' }
 const argv = [...job.argv, ...command.argv.slice(1)]
 if (argv.length > 256) return { ok: false, code: 'os:invalid_command' }
 
-
 const route = ctx.config?.procs ?? 'procs'
 const procs = route === 'proc-tree/' ? route + input.pid : route
 
-const self = tx.updates?.[tx.updateIndex]?.topic
-if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'applyFrom' &&
-u.input?.arguments?.topic === self)) return { ok: false, code: 'os:exec_unapplied' }
+if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'start' &&
+u.input?.arguments?.pid === input.pid)) return { ok: false, code: 'os:exec_unstarted' }
 
 const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
 if (!resolved.ok) return { ok: false, code: (resolved.code) }
@@ -1262,12 +1262,8 @@ packages: pkgRefs,
 }
 return {
 ok: true,
-state: {
-...state,
-accounts,
-nextUid,
-staged: { opId: tx.opId, topics: { [procs]: [{ command: 'spawn', arguments: spawn }] } },
-},
+...(accounts !== state.accounts || nextUid !== state.nextUid ? { state: { ...state, accounts, nextUid } } : { keep: true }),
+applies: [{ topic: procs, commands: [{ command: 'spawn', arguments: spawn }] }],
 result: {
 
 opId: tx.opId,
@@ -1368,13 +1364,7 @@ const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command
 const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
 
 
-
-
-
-const applies = [
-...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []),
-...Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort(),
-].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
+const saves = input.applyDrive !== false
 const result = {
 exitCode: out.exitCode,
 stdout: out.stdout ?? '',
@@ -1389,10 +1379,7 @@ usage: out.usage ?? null,
 }
 
 
-
-const stagesDrive = driveCommands.length > 0
-const stagesTopics = Object.keys(staged).length > 0
-const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics
+const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages
 return {
 ok: true,
 ...(changes ? { state: {
@@ -1400,9 +1387,6 @@ ok: true,
 accounts,
 nextUid,
 ...(packages !== state.packages ? { packages } : {}),
-
-...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
-...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
 } } : { keep: true }),
 result: {
 
@@ -1413,9 +1397,10 @@ command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
 ...(sudo !== null ? { sudo } : {}),
 
 wrote: wrotePaths(driveCommands),
+...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}),
 result,
 },
-...(applies.length > 0 ? { applies } : {}),
+...sending(state.drive, saves ? driveCommands : [], staged),
 }
 }
 
@@ -1428,7 +1413,6 @@ const input = tx.payload
 if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'os:invalid_input' }
 
 if (tx.intent === 'exec') return execCommand(state, input, tx, ctx)
-if (signsApply(tx)) return { ok: false, code: 'os:applies_itself' }
 if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
 if (tx.intent === 'applyEnv') return applyEnvironment(state, input, tx, ctx)
 
@@ -1437,11 +1421,8 @@ const claimed = claimAccount(state, tx, ctx, input.name, { systemNames: SYSTEM_N
 if (!claimed.ok) return { ok: false, code: (claimed.code) }
 
 const { user, accounts, nextUid } = (claimed)
-const driveOutput = {
-opId: tx.opId,
-commands: [{ command: 'mkdir', arguments: { path: \`/home/\${user}\`, recursive: true } }],
-}
-return { ok: true, state: { ...state, accounts, nextUid, driveOutput, staged: null }, applies: [state.drive] }
+return { ok: true, state: { ...state, accounts, nextUid },
+...sending(state.drive, [{ command: 'mkdir', arguments: { path: \`/home/\${user}\`, recursive: true } }]) }
 }
 
 if (tx.intent === 'installPackage') {
@@ -1451,7 +1432,7 @@ if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: f
 
 if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
 const packages = { ...(state.packages || {}), [input.name]: packageEntry({ ...input, ref: input.ref }, state.packages?.[input.name], tx) }
-return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
+return { ok: true, state: { ...state, packages } }
 }
 
 if (tx.intent === 'removePackage') {
@@ -1461,7 +1442,7 @@ return { ok: false, code: 'os:unknown_package' }
 }
 const packages = { ...state.packages }
 delete packages[input.name]
-return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
+return { ok: true, state: { ...state, packages } }
 }
 
 return { ok: false, code: 'os:unknown_command' }
@@ -1574,12 +1555,14 @@ results: runsKept(ctx),
 },
 }
 `,
-'proc-tree-topic.mjs': `import { appliesOf, procTreeComponent as component } from 'chronolog/proc-tree'
+'proc-tree-topic.mjs': `import { procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
-import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
+import { applySent, fieldsMatch } from './staged-topic.mjs'
 import { noteKernelRuns } from './kernel-runs.mjs'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
+
+
 
 
 
@@ -1651,7 +1634,7 @@ if (previous?.digest === digest) return { ok: true, state }
 const next = { incarnation, sequence: sequence + 1, digest }
 const eventId = sha256(JSON.stringify([key, incarnation, next.sequence, digest]))
 
-const baseline = { ok: true, state: { ...state, driveOutput: null, staged: null } }
+const baseline = { ok: true, state }
 const result = previous ? reduceProc(state, { ...tx, payload: { action: 'deliver', pid, kind: 'message',
 data: JSON.stringify({ type: 'watch', topic: subject, prefix, eventId, sequence: next.sequence }), step: false } }, ctx) : baseline
 if (!result.ok) return result
@@ -1699,7 +1682,7 @@ if (record?.id === effectId) {
 if (record.author !== tx.author || record.claimToken !== claimToken || record.status !== 'claimed') return refuse('virtual_http_claimed')
 return { ok: true, state }
 }
-return { ok: true, state: { ...state, driveOutput: null, staged: null,
+return { ok: true, state: { ...state,
 virtualHttp: { ...records, [pid]: { ...effect, status: 'claimed', author: tx.author, claimToken } } } }
 }
 if (!(record?.id === effectId && record.author === tx.author && record.claimToken === claimToken && record.status === 'claimed')) {
@@ -1793,6 +1776,7 @@ procs = { ...procs, [childPid]: unmarked }
 return { ...result, state: { ...result.state, procs,
 ...(state?.watchCursors ? { watchCursors: state.watchCursors } : {}),
 ...(state?.jobTemplates ? { jobTemplates: state.jobTemplates } : {}),
+...(state?.launches ? { launches: state.launches } : {}),
 ...(claims ? { virtualHttp: claims } : {}),
 } }
 }
@@ -1867,7 +1851,7 @@ const result = cold()
 const target = tx.updates[tx.updateIndex].topic
 
 
-if (!result.ok || result.state.driveOutput || result.state.staged ||
+if (!result.ok || result.applies ||
 (target.startsWith('proc-tree/') && !target.startsWith('proc-tree/tpl-'))) return result
 const p = procOf(result.state, input.pid)
 if (p?.step !== 1 || p.status !== 'waiting' || (p.waitReason !== 'stdin' && p.waitReason !== 'input') || !p.checkpointRoot ||
@@ -1935,6 +1919,8 @@ if (guard.digest !== fileBasis(state, ctx, guard.path)) return refuse('file_chan
 }
 
 const events = []
+
+const sent = []
 for (let i = 0; i < steps.length; i++) {
 const { data, expect } = steps[i] ?? {}
 if (i < steps.length - 1 && (expect?.status !== 'stdin' || expect.write !== undefined)) return refuse('prompt_changed')
@@ -1942,9 +1928,10 @@ const result = checkedDelivery(state, tx, ctx, pid, data, expect,
 i === 0 ? { expectedProcess, inputAfter } : {})
 if (!result.ok) return result
 events.push(...result.events)
+sent.push(result.applies)
 state = result.state
 }
-return { ok: true, state, events }
+return { ok: true, state, events, ...sentBy(sent) }
 }
 
 
@@ -1957,15 +1944,15 @@ const result = reduceProc(state, { ...tx, payload: { action: 'deliver', pid, dat
 if (!result.ok) return result
 const after = procOf(result.state, pid)
 if (!after || after.incarnation !== before.incarnation || after.httpRequest || after.frame?.request ||
-result.state.staged || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
+result.applies?.some(({ topic }) => topic !== (state.drive ?? 'vfs')) || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
 : after.status !== 'waiting' || after.waitReason !== 'stdin')) return refuse('prompt_changed')
-const writes = result.state.driveOutput?.commands ?? []
+const writes = result.applies?.[0]?.commands ?? []
 if (expect.write === undefined ? writes.length !== 0 :
 typeof expect.write !== 'string' || writes.length !== 1 || writes[0].command !== 'writeFile' ||
 writes[0].arguments.path !== expect.write) return refuse('prompt_changed')
 if (expect.lines !== undefined || expect.tail !== undefined) {
-const prior = before.deltaOp === tx.opId ? before.stdoutDelta : ''
-if (after.deltaOp !== tx.opId || !after.stdoutDelta?.startsWith(prior)) return refuse('prompt_changed')
+const prior = before.deltaFact === tx.factId ? before.stdoutDelta : ''
+if (after.deltaFact !== tx.factId || !after.stdoutDelta?.startsWith(prior)) return refuse('prompt_changed')
 
 
 const fields = after.stdoutDelta.slice(prior.length).replace(/\\x1b\\[[0-9;]*m|\\x1b[()][A-Z0-9]/gu, '')
@@ -1997,14 +1984,39 @@ step: item.step,
 
 
 
-function applyStaged(state, tx, ctx) {
-const source = tx.payload.topic
-return applyStagedTopic(state, tx, ctx, { source, code: 'proc', apply(next, command, input) {
+function sentBy(parts) {
 
-if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') &&
+const topics = new Map()
+for (const { topic, commands } of parts.flatMap(part => part ?? [])) topics.set(topic, [...(topics.get(topic) ?? []), ...commands])
+return topics.size > 0 ? { applies: [...topics].map(([topic, commands]) => ({ topic, commands })) } : {}
+}
+
+
+
+
+
+
+
+function start(state, tx, ctx) {
+const pid = tx.payload.pid
+const launch = typeof pid === 'string' ? own(state?.launches, pid) : null
+if (launch === null) return refuse('nothing_to_start')
+const { launches, ...tree } = state
+const { [(pid)]: _, ...others } = (launches)
+const next = Object.keys(others).length > 0 ? { ...tree, launches: others } : tree
+return protectLaunch(applyJob(next, tx, ctx, launch.source, launch.spawn), launch.spawn, tx.payload.protectFile, ctx)
+}
+
+
+function applyFrom(state, tx, ctx) {
+const source = (tx.from).topic
+return applySent(state, tx, (next, command, input) => {
+
+if (command === 'spawn' && source.startsWith('os/') &&
 (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
-const launch = ((input))
-return protectLaunch(applyJob(next, tx, ctx, source, launch), launch, tx.payload.protectFile, ctx)
+const spawn = ((input))
+if (own(next?.launches, spawn.pid) !== null) return refuse('pid_exists')
+return { ok: true, state: { ...next, launches: { ...next?.launches, [spawn.pid]: { source, spawn } } }, events: [] }
 }
 if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
 return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
@@ -2013,7 +2025,7 @@ if (command === 'signal' && fieldsMatch(input, ['pid', 'signal']) && signalNames
 return reduceProc(next, { ...tx, payload: { ...input, action: 'signal' } }, ctx)
 }
 return { ok: false, code: 'proc:invalid_staged_write' }
-} })
+})
 }
 
 
@@ -2021,7 +2033,8 @@ function act(state, tx, ctx) {
 if (tx.payload.action === 'interact') return interact(state, tx, ctx)
 if (tx.payload.action === 'watch') return watch(state, tx, ctx)
 if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
-return tx.payload.action === 'applyFrom' ? applyStaged(state, tx, ctx) : reduceProc(state, tx, ctx)
+if (tx.payload.action === 'start') return start(state, tx, ctx)
+return tx.payload.action === 'applyFrom' ? applyFrom(state, tx, ctx) : reduceProc(state, tx, ctx)
 }
 
 
@@ -2042,9 +2055,8 @@ reduce(state, tx, ctx) {
 
 
 const result = act(state, tx, ctx)
-const applies = result.ok ? appliesOf(result.state, tx) : []
-if (!result.ok || applies.length === 0) return result
-return { ...result, state: applies.includes(result.state.drive ?? 'vfs') ? noteSaved(state, result.state) : result.state, applies }
+if (!result.ok || !result.applies?.some(({ topic }) => topic === (result.state.drive ?? 'vfs'))) return result
+return { ...result, state: noteSaved(state, result.state) }
 },
 
 query(state, query, ctx) {
@@ -2073,8 +2085,9 @@ return { ...desc, commands: [...desc.commands,
 { name: 'watch', description: 'Commit a service watch cursor and enqueue its wake atomically', input: anyObj },
 { name: 'claimVirtualHttp', description: 'Claim one active virtual HTTP request before an external call', input: anyObj },
 { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
-{ name: 'applyFrom', description: 'Apply signed deliveries and signals, and an OS exec\\'s spawn',
-input: { type: 'object', properties: { topic: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['topic'], additionalProperties: false } }],
+{ name: 'start', description: 'Run the program that an OS exec earlier in this write chose',
+input: { type: 'object', properties: { pid: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['pid'], additionalProperties: false } },
+{ name: 'applyFrom', description: 'What other topics sent with this write: deliveries, signals and an OS exec\\'s program (only the fold)', input: anyObj }],
 queries: [...desc.queries,
 { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },
 { name: 'virtualHttp', description: 'Read a process virtual HTTP claim or receipt digest', input: anyObj }] }
@@ -2097,24 +2110,11 @@ queries: [...desc.queries,
 
 
 
-export function applyStagedTopic(state, tx, ctx, { source, code, apply }) {
-const updates = tx.updates
-const index = tx.updateIndex
-const target = updates?.[index]?.topic
-if (typeof source !== 'string' || typeof target !== 'string' || source === target ||
-!updates.slice(0, index).some(update => update.topic === source)) {
-return { ok: false, code: \`\${code}:nothing_to_apply\` }
-}
-const staged = (ctx.topic(source))?.staged
-if (staged?.opId !== tx.opId || !staged.topics || typeof staged.topics !== 'object') {
-return { ok: false, code: \`\${code}:nothing_to_apply\` }
-}
-const commands = Object.hasOwn(staged.topics, target) ? staged.topics[target] : []
-if (!Array.isArray(commands)) return { ok: false, code: \`\${code}:invalid_staged_write\` }
+export function applySent(state, tx, apply) {
 let next = state
 
 const events = []
-for (const [i, write] of commands.entries()) {
+for (const [i, write] of (tx.payload.commands).entries()) {
 const result = apply(next, write?.command, write?.arguments, i)
 if (!result.ok) return result
 next = result.state
