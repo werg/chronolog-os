@@ -90,5 +90,9 @@
   "names-paths-and-listings": {
     "exitCode": 0,
     "stdout": "c\na\nb\ny\nw\n/\n.txt\n/a\n/\nd\n/\na\n./foo\nfile\n1\n/tmp/abc\no\nnone\n1\n1\n.\n..\n.h\nd\n.h\nd\n4\n-rw-r--r-- 1 3\nd/\nf*\nd\nd\n1.5K\n1\nx\n{\"z\":{\"b\":[1,2,{\"c\":\"x\"}]},\"d e\":true}\ntrue\nnull\n{\n  \"z\": {\n    \"b\": [\n      1,\n      2,\n      {\n        \"c\": \"x\"\n      }\n    ]\n  },\n  \"d e\": true\n}\n"
+  },
+  "line-numbers-error-traps-and-extended-patterns": {
+    "exitCode": 1,
+    "stdout": "21: program src/main.c\n22: part src/util\n22: part src/util\n[cc] compiling\n[cc] warning: unused\nline-numbers-error-traps-and-extended-patterns.sh:28: no such target\nwent on\nstep is 1\nstamp 1970-01-01, took 0 minutes\nsame number\n2\ntimed\nerror: line 43: 'grep' ended with 1\nremoved 0 files\n"
   }
 }

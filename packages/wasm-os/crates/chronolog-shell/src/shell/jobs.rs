@@ -48,7 +48,7 @@ fn duration(word: &str) -> Option<f64> {
 
 /// The monotonic clock counts a run's work, a microsecond for each unit, and a computer does about
 /// 1,500 million units of a shell loop in a second.
-const WORK_PER_SECOND: f64 = if cfg!(target_os = "wasi") { 1.5e3 } else { 1.0 };
+pub(super) const WORK_PER_SECOND: f64 = if cfg!(target_os = "wasi") { 1.5e3 } else { 1.0 };
 
 impl Shell {
     /// Keep the job that `tokens` were, which ran with `status`.
@@ -122,6 +122,7 @@ impl Shell {
         let ends = (limit > 0.0 && limit < 1e6).then(|| Instant::now() + Duration::from_secs_f64(limit * WORK_PER_SECOND));
         child.deadline = [self.deadline, ends].into_iter().flatten().min();
         let status = child.dispatch(command, rest, stdin, stdout, stderr);
+        self.clock = child.clock;
         if ends.is_some_and(|at| Instant::now() >= at) { return if preserve || sends == 9 { 128 + sends } else { 124 }; }
         status
     }
@@ -144,6 +145,25 @@ impl Shell {
 
     /// `kill [-s signal | -signal] pid | %job...`
     pub(super) fn kill(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        if let Some("-l" | "-L") = args.first().map(String::as_str) {
+            let mut rc = 0;
+            for word in &args[1..] {
+                // A number may be the status of what a signal ended
+                let number = signal(word).or_else(|| signal(&word.parse::<i32>().ok()?.checked_sub(128)?.to_string()));
+                let _ = match SIGNALS.iter().find(|(n, _)| Some(*n) == number) {
+                    Some((_, name)) if word.starts_with(|c: char| c.is_ascii_digit()) => writeln!(stdout, "{name}"),
+                    Some((number, _)) => writeln!(stdout, "{number}"),
+                    None => {
+                        rc = 1;
+                        writeln!(stderr, "sh: kill: {word}: invalid signal specification")
+                    }
+                };
+            }
+            if args.len() == 1 {
+                for (number, name) in SIGNALS { let _ = writeln!(stdout, "{number:2}) SIG{name}"); }
+            }
+            return rc;
+        }
         let mut targets = args;
         let named = match args.first().map(String::as_str) {
             Some("-s" | "-n") => {
@@ -440,13 +460,13 @@ impl Shell {
     }
 
     pub(super) fn trap(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-        if args.is_empty() || args == ["-p"] {
-            let mut show = |body: &str, name: &str| {
-                let _ = writeln!(stdout, "trap -- '{}' {name}", body.replace('\'', "'\\''"));
-            };
-            if let Some(body) = &self.exit_trap { show(body, "EXIT"); }
-            for (number, name) in SIGNALS {
-                if let Some(body) = self.traps.get(&number) { show(body, &format!("SIG{name}")); }
+        if args.is_empty() || args[0] == "-p" {
+            let names = args.get(1..).unwrap_or_default();
+            let asked = |name: &str| names.is_empty() || names.iter().any(|n| n == name || n.strip_prefix("SIG") == Some(name) || name == "EXIT" && n == "0");
+            let signals = SIGNALS.iter().filter_map(|(number, name)| Some((*name, "SIG", self.traps.get(number)?)));
+            let ends = [("EXIT", self.exit_trap.as_ref()), ("ERR", self.error_trap.as_ref())].into_iter().filter_map(|(name, body)| Some((name, "", body?)));
+            for (name, prefix, body) in ends.chain(signals).filter(|(name, ..)| asked(name)) {
+                let _ = writeln!(stdout, "trap -- '{}' {prefix}{name}", body.replace('\'', "'\\''"));
             }
             return 0;
         }
@@ -459,6 +479,10 @@ impl Shell {
             let action = (args[0] != "-").then(|| args[0].clone());
             if name == "EXIT" || name == "0" {
                 self.exit_trap = action;
+                continue;
+            }
+            if name == "ERR" {
+                self.error_trap = action;
                 continue;
             }
             let Some(number) = signal(name).filter(|n| !matches!(n, 9 | 19)) else {

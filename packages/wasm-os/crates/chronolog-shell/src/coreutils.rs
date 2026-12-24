@@ -59,7 +59,7 @@ pub fn try_run(
     let args = &crate::support::short_options(cmd, args);
     let rc = match cmd {
         "echo" => cmd_echo(args, stdout),
-        "printf" => crate::format::printf(args, stdout, stderr),
+        "printf" => crate::format::printf(args, env, stdout, stderr),
         "pwd" => {
             let _ = writeln!(stdout, "{cwd}");
             0
@@ -914,6 +914,11 @@ fn cmd_uname(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32
 }
 
 /// `test`'s and `[[`'s operators on one word.
+/// `test` with the arguments of a shell that has looked at them.
+pub fn dispatch_test(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+    cmd_test(cmd, args, cwd, stderr)
+}
+
 pub fn test_unary(op: &str, value: &str, cwd: &str) -> Result<bool, String> {
     let path = || resolve_path(cwd, value);
     let is = |check: fn(&fs::Metadata) -> bool| !value.is_empty() && fs::metadata(path()).is_ok_and(|m| check(&m));

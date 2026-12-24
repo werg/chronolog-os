@@ -130,6 +130,7 @@ impl Shell {
         let name = target.as_deref().unwrap_or(name);
         if self.is_readonly(name) { return Err(format!("{name}: {}", super::arith::READONLY)); }
         let value = self.calculated(name, value)?;
+        if self.set_dynamic(name, &value) { return Ok(()); }
         if self.assocs.contains_key(name) {
             Rc::make_mut(&mut self.assocs).entry(name.into()).or_default().insert("0".into(), value);
         } else if self.arrays.contains_key(name) {
@@ -209,6 +210,7 @@ impl Shell {
     pub(super) fn value_of(&self, name: &str) -> Cow<'_, str> {
         let target = self.target(name);
         let name = target.as_deref().unwrap_or(name);
+        if let Some(value) = self.dynamic(name) { return Cow::Owned(value); }
         self.env.get(name)
             .or_else(|| self.arrays.get(name)?.get(&0))
             .or_else(|| self.assocs.get(name)?.get("0"))
@@ -228,7 +230,7 @@ impl Shell {
                 let last = items.last_key_value().map_or(0, |(&k, _)| k as i64 + 1);
                 usize::try_from(if index < 0 { index + last } else { index }).is_ok_and(|i| items.contains_key(&i))
             }
-            None => index == 0 && self.env.contains_key(name),
+            None => index == 0 && (self.env.contains_key(name) || self.dynamic(name).is_some()),
         }
     }
 
@@ -387,7 +389,21 @@ impl Shell {
             return 2;
         }
         if has('-', 'f') || has('-', 'F') {
-            // Functions have no attributes here
+            // Of a function's attributes there is the one that a shell this one starts has it as well
+            if command == "export" && !names.is_empty() || has('-', 'x') {
+                let mut rc = 0;
+                for name in names {
+                    if !self.functions.contains_key(name) {
+                        let _ = writeln!(stderr, "sh: {command}: {name}: not a function");
+                        rc = 1;
+                    } else if has('-', 'n') {
+                        Rc::make_mut(&mut self.exported_functions).remove(name);
+                    } else {
+                        Rc::make_mut(&mut self.exported_functions).insert(name.clone());
+                    }
+                }
+                return rc;
+            }
             if matches!(command, "export" | "readonly") || has('-', 'x') || has('-', 'r') || has('-', 't') { return 0; }
             return self.declare_functions(names, !has('-', 'F'), stdout);
         }
@@ -514,7 +530,10 @@ impl Shell {
 
     /// `name=(...)`, `name+=(...)`, `name[key]=value` and `name[key]+=value`; None for another word.
     pub(super) fn array_assign(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Option<i32> {
-        let (lhs, rhs) = raw.split_once('=')?;
+        // A key may have a `=` of its own
+        let from = raw.find(['[', '=']).filter(|at| raw[*at..].starts_with('[')).and_then(|at| Some(at + super::expand::close_bracket(&raw[at..])?)).unwrap_or(0);
+        let equals = from + raw[from..].find('=')?;
+        let (lhs, rhs) = (&raw[..equals], &raw[equals + 1..]);
         let (lhs, append) = lhs.strip_suffix('+').map_or((lhs, false), |lhs| (lhs, true));
         let element = lhs.strip_suffix(']').and_then(|s| s.split_once('['));
         let name = element.map_or(lhs, |(name, _)| name);

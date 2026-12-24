@@ -34,6 +34,13 @@ fn words(text: &str) -> Vec<&str> {
                 let mut end = i;
                 let mut depth = 0;
                 while end < bytes.len() {
+                    // `@(a|b)`; `!(` negates unless a pattern is expected
+                    if !regex && (bytes[end] != b'!' || end > start || matches!(out.last(), Some(&("=" | "==" | "!=")))) {
+                        if let Some(close) = syntax::list_end(bytes, end) {
+                            end = close + 1;
+                            continue;
+                        }
+                    }
                     match bytes[end] {
                         b'\\' | b'\'' | b'"' | b'`' | b'$' => {
                             end = syntax::skip_quoted(bytes, end, false).unwrap_or(bytes.len());
@@ -132,7 +139,9 @@ impl<'a> Test<'a> {
         Ok(match op {
             "=" | "==" | "!=" => {
                 let pattern = self.shell.expand_pattern(second, self.stdin, stderr);
-                self.shell.pattern(&pattern).matches(&left) == (op != "!=")
+                // Lists are patterns here whatever `shopt` says
+                let glob = crate::glob::Glob::extended(&pattern, true).any_case(self.shell.shopts.nocasematch);
+                glob.matches(&left) == (op != "!=")
             }
             "=~" => self.matches(&left, second, stderr)?,
             "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {

@@ -1,4 +1,5 @@
 //! Backslash escapes, and `printf`.
+use std::collections::BTreeMap;
 use std::io::Write;
 
 /// Whose escapes: `echo -e` and `%b` write octal as `\0nnn`, printf's format as `\nnn`, and
@@ -141,7 +142,7 @@ pub fn shell_word(text: &str) -> String {
     out
 }
 
-pub fn printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn printf(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let args = &args[usize::from(args.first().is_some_and(|a| a == "--"))..];
     let Some((format, args)) = args.split_first() else {
         let _ = writeln!(stderr, "printf: usage: printf format [arguments]");
@@ -185,12 +186,19 @@ pub fn printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i3
                 precision = usize::try_from(number(&mut rest)).ok().map(|p| p.min(1 << 16));
             }
             rest = rest.trim_start_matches(['l', 'h', 'j', 'z', 't']);
-            let Some(kind) = rest.chars().next() else {
+            // `%(%Y-%m-%d)T`: a time in seconds, -1 or none for now
+            let time = rest.strip_prefix('(').and_then(|after| after.split_once(")T")).map(|(form, after)| {
+                rest = after;
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                let at = args.next().and_then(|a| integer(a).ok()).filter(|at| *at >= 0).unwrap_or(now.as_secs() as i64);
+                crate::text::date_text(if form.is_empty() { "%T" } else { form }, at, 0, &crate::zone::Zone::of(env))
+            });
+            let Some(kind) = time.as_ref().map(|_| 's').or_else(|| rest.chars().next()) else {
                 let _ = writeln!(stderr, "printf: missing format character");
                 return 1;
             };
-            rest = &rest[kind.len_utf8()..];
-            let arg = if "sbcqdiuoxXeEfFgG".contains(kind) { args.next().map_or("", String::as_str) } else {
+            if time.is_none() { rest = &rest[kind.len_utf8()..]; }
+            let arg = if let Some(time) = &time { time } else if "sbcqdiuoxXeEfFgG".contains(kind) { args.next().map_or("", String::as_str) } else {
                 let _ = writeln!(stderr, "printf: {kind}: invalid format character");
                 return 1;
             };

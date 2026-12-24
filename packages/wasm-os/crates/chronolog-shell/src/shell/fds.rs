@@ -32,6 +32,8 @@ pub(super) struct OpenFile {
     pub(super) id: u32,
     source: Source,
     writes: bool,
+    /// `<>`: it is read and written, both from the same place on.
+    both: bool,
     at: Cell<usize>,
 }
 
@@ -46,7 +48,7 @@ pub(super) fn new_id() -> u32 {
 
 impl OpenFile {
     fn new(source: Source, writes: bool) -> Rc<Self> {
-        Rc::new(Self { id: new_id(), source, writes, at: Cell::new(0) })
+        Rc::new(Self { id: new_id(), source, writes, both: false, at: Cell::new(0) })
     }
 
     pub(super) fn stream() -> Rc<Self> {
@@ -130,7 +132,7 @@ impl Shell {
     }
 
     pub(super) fn reader(&self, fd: u8) -> Option<Rc<OpenFile>> {
-        self.descriptors.get(&fd).filter(|f| !f.writes).cloned()
+        self.descriptors.get(&fd).filter(|f| !f.writes || f.both).cloned()
     }
 
     /// All of a file, also what was read of it.
@@ -186,6 +188,15 @@ impl Shell {
             stderr.extend_from_slice(bytes);
         } else if matches!(to.source, Source::Stream) || self.around.contains(&to.id) {
             self.held.borrow_mut().entry(to.id).or_default().extend_from_slice(bytes);
+        } else if let (Source::File(path), true) = (&to.source, to.both) {
+            let at = to.at.get();
+            let written = fs::OpenOptions::new().write(true).open(path).and_then(|mut file| {
+                file.seek(SeekFrom::Start(at as u64))?;
+                file.write_all(bytes)
+            });
+            written.map_err(|e| format!("{path}: {}", coreutils::reason(&e)))?;
+            to.at.set(at + bytes.len());
+            for copy in self.descriptors.values().filter(|copy| copy.id == to.id) { copy.at.set(at + bytes.len()); }
         } else if let Source::File(path) = &to.source {
             match fs::OpenOptions::new().append(true).open(path).and_then(|mut file| file.write_all(bytes)) {
                 // Removed since it was opened: nobody can read it
@@ -260,12 +271,18 @@ impl Shell {
             } else {
                 Cow::Borrowed(body.as_bytes())
             })),
+            Token::OpenFd { fd: Fd::Number(fd @ 0..=2), reads: true, append: true } => {
+                let file = self.both(&name).map_err(failed)?;
+                if *fd == 0 { io.input = Some(Input::Copy(file)); } else { io.to[usize::from(*fd) - 1] = file; }
+            }
             Token::OpenFd { fd, reads, append } => {
                 let number = match fd {
                     Fd::Number(number) => *number,
                     Fd::Named(_) => (FIRST_FREE..u8::MAX).find(|n| !self.descriptors.contains_key(n)).ok_or_else(|| failed("too many open files".into()))?,
                 };
-                let file = if *reads {
+                let file = if *reads && *append {
+                    self.both(&name).map_err(failed)?
+                } else if *reads {
                     let path = coreutils::resolve_path(&self.cwd, &name);
                     if name == "/dev/null" { OpenFile::new(Source::Null, false) } else {
                         fs::File::open(&path).map_err(|e| failed(format!("{name}: {}", coreutils::reason(&e))))?;
@@ -288,8 +305,12 @@ impl Shell {
                     Fd::Named(name) => self.value_of(name).parse().map_err(|_| failed(format!("{name}: ambiguous redirect")))?,
                 };
                 if from == "-" {
-                    if fd < 3 { return Err(failed(format!("{fd}: closing it is not supported here"))); }
-                    Rc::make_mut(&mut self.descriptors).remove(&fd);
+                    match fd {
+                        // Nothing to read, and what is written is lost
+                        0 => io.input = Some(Input::Text(Cow::Borrowed(&[]))),
+                        1 | 2 => io.to[usize::from(fd) - 1] = OpenFile::new(Source::Null, true),
+                        _ => { Rc::make_mut(&mut self.descriptors).remove(&fd); }
+                    }
                 } else {
                     let from: u8 = from.parse().map_err(|_| failed(format!("{from}: ambiguous redirect")))?;
                     if from != fd { self.copy(fd, from, io, stdin).map_err(failed)?; }
@@ -306,7 +327,7 @@ impl Shell {
         let file = match from {
             0 => match io.input.take() {
                 None => {
-                    Rc::new(OpenFile { id: self.input_id, source: Source::Input(stdin.to_vec()), writes: false, at: Cell::new(self.input_offset) })
+                    Rc::new(OpenFile { id: self.input_id, source: Source::Input(stdin.to_vec()), writes: false, both: false, at: Cell::new(self.input_offset) })
                 }
                 Some(Input::Copy(file)) => {
                     io.input = Some(Input::Copy(Rc::clone(&file)));
@@ -321,13 +342,23 @@ impl Shell {
             1 | 2 => Rc::clone(&io.to[usize::from(from) - 1]),
             _ => self.descriptors.get(&from).cloned().ok_or_else(|| format!("{from}: Bad file descriptor"))?,
         };
-        if fd < 3 && file.writes != (fd > 0) { return Err(format!("{from}: Bad file descriptor")); }
+        if fd < 3 && !file.both && file.writes != (fd > 0) { return Err(format!("{from}: Bad file descriptor")); }
         match fd {
             0 => io.input = Some(Input::Copy(file)),
             1 | 2 => io.to[usize::from(fd) - 1] = file,
             _ => { Rc::make_mut(&mut self.descriptors).insert(fd, file); }
         }
         Ok(())
+    }
+
+    /// The file `name` to read and to write, made where it is not there.
+    fn both(&self, name: &str) -> Result<Rc<OpenFile>, String> {
+        if name == "/dev/null" { return Ok(Rc::new(OpenFile { id: new_id(), source: Source::Null, writes: true, both: true, at: Cell::new(0) })); }
+        let path = coreutils::resolve_path(&self.cwd, name);
+        let new = self.makes(&path);
+        fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
+        if new { self.made(&path, false); }
+        Ok(Rc::new(OpenFile { id: new_id(), source: Source::File(path), writes: true, both: true, at: Cell::new(0) }))
     }
 
     /// The file `name` to write to, made or emptied now.

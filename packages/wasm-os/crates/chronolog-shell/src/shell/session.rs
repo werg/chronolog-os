@@ -1,20 +1,24 @@
 //! What a session keeps between commands: the directory stack, aliases, `shopt` and `umask`.
 use super::builtins::SET_OPTIONS;
-use super::{quoted, Shell};
+use super::{quoted, Shell, Token};
 use crate::coreutils::resolve_path;
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
 
 /// The options of `shopt` that this shell has.
-const SHOPTS: [&str; 5] = ["dotglob", "globstar", "inherit_errexit", "nocasematch", "nullglob"];
+const SHOPTS: [&str; 8] = ["dotglob", "expand_aliases", "extglob", "globstar", "inherit_errexit", "nocaseglob", "nocasematch", "nullglob"];
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Shopts {
     pub dotglob: bool,
+    pub expand_aliases: bool,
+    /// `@(a|b)` and the like, which `[[` always has.
+    pub extglob: bool,
     pub globstar: bool,
     /// `$(...)` keeps `set -e`.
     pub inherit_errexit: bool,
+    pub nocaseglob: bool,
     pub nocasematch: bool,
     pub nullglob: bool,
 }
@@ -23,8 +27,11 @@ impl Shopts {
     fn slot(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
             "dotglob" => &mut self.dotglob,
+            "expand_aliases" => &mut self.expand_aliases,
+            "extglob" => &mut self.extglob,
             "globstar" => &mut self.globstar,
             "inherit_errexit" => &mut self.inherit_errexit,
+            "nocaseglob" => &mut self.nocaseglob,
             "nocasematch" => &mut self.nocasematch,
             "nullglob" => &mut self.nullglob,
             _ => return None,
@@ -87,7 +94,24 @@ impl Shell {
         0
     }
 
-    /// `alias` and `unalias`. As in a bash script, an alias is kept and listed but not expanded.
+    /// The command `tokens` with the alias its first word is in its place, where `shopt -s expand_aliases` has it.
+    pub(super) fn unaliased(&self, tokens: &[Token]) -> Result<Option<Vec<Token>>, String> {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut found: Option<Vec<Token>> = None;
+        while self.shopts.expand_aliases {
+            let Some(Token::Word(word)) = found.as_deref().unwrap_or(tokens).first() else { break };
+            let Some((name, value)) = self.aliases.get_key_value(word).filter(|(name, _)| !seen.contains(&name.as_str())) else { break };
+            let mut tokens = super::tokenize(value).into_iter().chain(found.as_deref().unwrap_or(tokens)[1..].iter().cloned()).collect::<Vec<_>>();
+            if tokens.iter().any(|t| matches!(t, Token::Invalid | Token::Pipe | Token::AndIf | Token::OrIf | Token::Semi | Token::Newline | Token::Background)) {
+                return Err(format!("alias {name}: one of several commands is not supported here: use a function"));
+            }
+            seen.push(name);
+            found = Some(std::mem::take(&mut tokens));
+        }
+        Ok(found)
+    }
+
+    /// `alias` and `unalias`. As in a bash script, an alias is expanded only with `shopt -s expand_aliases`.
     pub(super) fn alias(&mut self, command: &str, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let remove = command == "unalias";
         if remove && args.first().is_some_and(|a| a == "-a") {
@@ -172,7 +196,7 @@ impl Shell {
 
     /// The pattern as this shell's options have it match text.
     pub(super) fn pattern(&self, pattern: &str) -> crate::glob::Glob {
-        crate::glob::Glob::new(pattern).any_case(self.shopts.nocasematch)
+        crate::glob::Glob::extended(pattern, self.shopts.extglob).any_case(self.shopts.nocasematch)
     }
 
     /// `umask [-S] [mode]`

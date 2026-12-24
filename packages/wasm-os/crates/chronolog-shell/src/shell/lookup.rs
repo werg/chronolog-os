@@ -8,8 +8,8 @@ use std::io::{Read, Write};
 /// The words bash reads as its grammar.
 const KEYWORDS: &str = "if then else elif fi case esac for select while until do done in function time { } ! [[ ]] coproc";
 /// The commands that are part of bash, which PATH does not choose.
-const BUILTINS: [&str; 50] = [
-    ".", ":", "[", "alias", "break", "builtin", "cd", "command", "continue", "declare", "dirs", "echo", "eval",
+const BUILTINS: [&str; 52] = [
+    ".", ":", "[", "alias", "break", "builtin", "caller", "cd", "command", "compgen", "continue", "declare", "dirs", "echo", "eval",
     "exec", "exit", "export", "false", "getopts", "hash", "jobs", "kill", "let", "local", "mapfile", "popd", "printf",
     "pushd", "pwd", "read", "readarray", "readonly", "return", "set", "shift", "shopt", "source", "test", "trap",
     "times", "true", "type", "typeset", "umask", "unalias", "unset", "wait", "ulimit", "disown", "bg", "fg",
@@ -17,6 +17,10 @@ const BUILTINS: [&str; 50] = [
 
 /// PATH's directories that stand for the shell's own commands and the packages.
 const SYSTEM: [&str; 6] = ["/pkg", "/bin", "/usr/bin", "/usr/local/bin", "/sbin", "/usr/sbin"];
+
+pub(super) fn builtin_names() -> impl Iterator<Item = String> {
+    BUILTINS.iter().map(|name| name.to_string())
+}
 
 pub(super) fn is_builtin(name: &str) -> bool {
     BUILTINS.contains(&name)

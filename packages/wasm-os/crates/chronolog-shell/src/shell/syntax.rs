@@ -181,11 +181,39 @@ pub(super) fn skip_quoted(bytes: &[u8], start: usize, quoted: bool) -> Option<us
     Some(end + 1)
 }
 
-/// The first `wanted` in `raw` that no quote or expansion holds.
+/// The `)` that ends the pattern list, `@(a|b)`, whose first character is at `at`.
+pub(super) fn list_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let begins = matches!(bytes.get(at), Some(b'?' | b'*' | b'+' | b'@' | b'!')) && bytes.get(at + 1) == Some(&b'(');
+    begins.then(|| close_paren(bytes, at + 1)).flatten()
+}
+
+/// The last pattern of an arm of `case`, whose `)` ends `word`.
+pub(super) fn last_pattern(word: &str) -> Option<&str> {
+    let bytes = word.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(end) = list_end(bytes, i) {
+            i = end + 1;
+            continue;
+        }
+        match bytes[i] {
+            b'\\' | b'\'' | b'"' | b'`' | b'$' => i = skip_quoted(bytes, i, false)?,
+            b')' if i + 1 == bytes.len() => return Some(&word[..i]),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// The first `wanted` in `raw` that no quote, expansion or list of patterns holds.
 pub(super) fn find_unquoted(raw: &str, wanted: u8) -> Option<usize> {
     let bytes = raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
+        if let Some(end) = list_end(bytes, i).filter(|_| wanted == b'|') {
+            i = end + 1;
+            continue;
+        }
         match bytes[i] {
             b if b == wanted => return Some(i),
             b'\\' | b'\'' | b'"' | b'`' | b'$' => i = skip_quoted(bytes, i, false)?,
@@ -206,7 +234,7 @@ pub(super) fn arithmetic(raw: &str, open: usize, close: usize) -> Option<&str> {
 fn block_end(word: &str) -> Option<&'static str> {
     match word {
         "if" => Some("fi"),
-        "while" | "until" | "for" => Some("done"),
+        "while" | "until" | "for" | "select" => Some("done"),
         "case" => Some("esac"),
         "{" => Some("}"),
         _ => None,
@@ -254,7 +282,7 @@ pub(super) fn skip_until(tokens: &[Token], mut pos: usize, stops: &[&str]) -> us
                     command = false;
                     continue;
                 }
-                matches!(w.as_str(), "then" | "else" | "elif" | "do" | "!") || w.ends_with("()") || (in_case && w.ends_with(')'))
+                matches!(w.as_str(), "then" | "else" | "elif" | "do" | "!" | "time") || w.ends_with("()") || (in_case && last_pattern(w).is_some())
             }
             // `name () {`, or a pattern `(a|b)`
             Token::Group(_) => in_case || !command,
@@ -300,6 +328,7 @@ pub(super) fn definition(name: &str, body: &[Token]) -> String {
             Token::Condition(test) => format!("[[{test}]]"),
             Token::Arithmetic(expr) => format!("(({expr}))"),
             Token::Process(script) => format!("<({script})"),
+            Token::Sink(script) => format!(">({script})"),
             Token::Pipe => "|".into(),
             Token::AndIf => "&&".into(),
             Token::OrIf => "||".into(),
@@ -318,7 +347,7 @@ pub(super) fn definition(name: &str, body: &[Token]) -> String {
             Token::RedirBothAppend => "&>>".into(),
             Token::ErrToOut => "2>&1".into(),
             Token::OutToErr => "1>&2".into(),
-            Token::OpenFd { fd, reads, append } => format!("{fd}{}", if *reads { "<" } else if *append { ">>" } else { ">" }),
+            Token::OpenFd { fd, reads, append } => format!("{fd}{}", if *reads && *append { "<>" } else if *reads { "<" } else if *append { ">>" } else { ">" }),
             Token::DupFd { fd, from } => {
                 let sign = if *fd == super::Fd::Number(0) { "<&" } else { ">&" };
                 match from {
@@ -351,6 +380,25 @@ pub(super) fn definition(name: &str, body: &[Token]) -> String {
     out
 }
 
+/// Step over `!` and `time [-p]` before a pipeline: whether its status is turned round, and whether
+/// it is timed, `Some(true)` for `-p`.
+pub(super) fn before_pipeline(tokens: &[Token], pos: &mut usize) -> (bool, Option<bool>) {
+    let (mut negate, mut timed) = (false, None);
+    while let Some(Token::Word(word)) = tokens.get(*pos) {
+        match word.as_str() {
+            "!" => negate = !negate,
+            "time" => {
+                let plain = matches!(tokens.get(*pos + 1), Some(Token::Word(w)) if w == "-p");
+                timed = Some(plain);
+                *pos += usize::from(plain);
+            }
+            _ => break,
+        }
+        *pos += 1;
+    }
+    (negate, timed)
+}
+
 pub(super) fn stages<'a>(tokens: &'a [Token], pos: &mut usize) -> Vec<&'a [Token]> {
     let mut pipeline = Vec::new();
     loop {
@@ -381,9 +429,14 @@ pub(super) fn stages<'a>(tokens: &'a [Token], pos: &mut usize) -> Vec<&'a [Token
 }
 
 // A WASI command runs to completion before the next stage. Use fresh files
-// in the scratch mount so tools with path-only interfaces can consume <(...).
+// in the scratch mount so tools with path-only interfaces can consume <(...)
+// and write to >(...), which runs after them.
 #[derive(Default)]
-pub(super) struct ProcessFiles(Vec<String>);
+pub(super) struct ProcessFiles {
+    paths: Vec<String>,
+    /// What `>(...)` runs with what was written to its file.
+    pub(super) sinks: Vec<(String, String)>,
+}
 
 impl ProcessFiles {
     pub(super) fn prepare(
@@ -394,34 +447,55 @@ impl ProcessFiles {
         stderr: &mut Vec<u8>,
     ) -> io::Result<()> {
         for token in tokens {
-            if let Token::Process(script) = token {
-                let mut bytes = Vec::new();
-                let mut child = sh.child();
-                child.capture();
-                child.run_script(script, stdin, &mut bytes, stderr);
-                let mut seq = self.0.len();
-                let path = loop {
-                    let path = format!("/tmp/.chronolog-input-{seq}");
-                    match fs::File::create_new(&path) {
-                        Ok(mut file) => {
-                            self.0.push(path.clone());
-                            file.write_all(&bytes)?;
-                            break path;
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => seq += 1,
-                        Err(e) => return Err(e),
-                    }
-                };
-                *token = Token::Word(path);
-            }
+            let path = match token {
+                Token::Process(script) => {
+                    let mut bytes = Vec::new();
+                    let mut child = sh.child();
+                    child.capture();
+                    child.run_script(script, stdin, &mut bytes, stderr);
+                    self.file(&bytes)?
+                }
+                Token::Sink(script) => {
+                    let path = self.file(&[])?;
+                    self.sinks.push((path.clone(), std::mem::take(script)));
+                    path
+                }
+                _ => continue,
+            };
+            *token = Token::Word(path);
         }
         Ok(())
+    }
+
+    /// Run the `>(...)` commands, with what was written for them.
+    pub(super) fn finish(&mut self, sh: &Shell, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        for (path, script) in std::mem::take(&mut self.sinks) {
+            let bytes = fs::read(&path).unwrap_or_default();
+            sh.child_of_rest().run_script(&script, &bytes, stdout, stderr);
+        }
+    }
+
+    /// A new file with `bytes`.
+    fn file(&mut self, bytes: &[u8]) -> io::Result<String> {
+        let mut seq = self.paths.len();
+        loop {
+            let path = format!("/tmp/.chronolog-input-{seq}");
+            match fs::File::create_new(&path) {
+                Ok(mut file) => {
+                    self.paths.push(path.clone());
+                    file.write_all(bytes)?;
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => seq += 1,
+                Err(e) => return Err(e),
+            }
+        }
     }
 }
 
 impl Drop for ProcessFiles {
     fn drop(&mut self) {
-        for path in &self.0 {
+        for path in &self.paths {
             let _ = fs::remove_file(path);
         }
     }

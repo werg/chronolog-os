@@ -13,7 +13,7 @@ pub(super) fn identifier(name: &str) -> bool {
 }
 
 /// What `set -o` turns on.
-pub(super) const SET_OPTIONS: [&str; 6] = ["allexport", "errexit", "noglob", "nounset", "pipefail", "xtrace"];
+pub(super) const SET_OPTIONS: [&str; 7] = ["allexport", "errexit", "errtrace", "noglob", "nounset", "pipefail", "xtrace"];
 
 /// The `set -o` name of a one-letter option.
 fn flag_name(letter: char) -> Option<&'static str> {
@@ -34,9 +34,11 @@ impl Shell {
         child.exit_requested = None;
         child.return_requested = None;
         child.exit_trap = None;
+        if !child.errtrace { child.error_trap = None; }
         child.inherited_traps();
         child.substitution_status = None;
         child.command_string = false;
+        child.late = Rc::default();
         child
     }
 
@@ -73,7 +75,71 @@ impl Shell {
             self.return_requested = None;
             self.eval(&action, stdin, stdout, stderr);
         }
+        for (mut files, to) in self.late.take() {
+            let mut outer = self.child();
+            outer.to = to;
+            files.finish(&outer, stdout, stderr);
+        }
         self.exit_requested.unwrap_or(status)
+    }
+
+    /// `test`'s arguments with each `-v name` as a test of text, which says whether the variable is set.
+    pub(super) fn without_set_tests(&mut self, args: &[String]) -> Vec<String> {
+        let mut out = args.to_vec();
+        for i in 0..args.len().saturating_sub(1) {
+            let begins = i == 0 || matches!(args[i - 1].as_str(), "!" | "(" | "-a" | "-o");
+            if args[i] != "-v" || !begins || matches!(args[i + 1].as_str(), "=" | "==" | "!=" | "]") { continue; }
+            out[i + 1] = if self.is_set(&args[i + 1]) { "x".into() } else { String::new() };
+            out[i] = "-n".into();
+        }
+        out
+    }
+
+    /// `compgen`, for what scripts ask it: the names or files that begin with a word, or match a pattern.
+    pub(super) fn compgen(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let (mut found, mut words, mut kinds) = (Vec::new(), None, Vec::new());
+        let mut i = 0;
+        while let Some(flag) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
+            i += 1;
+            if flag == "--" { break; }
+            let value = args.get(i).cloned().unwrap_or_default();
+            match flag.as_str() {
+                "-A" => { kinds.push(value); i += 1; }
+                "-W" => { words = Some(value); i += 1; }
+                "-G" => { found.extend(super::expand::pathnames(&self.cwd, &value, self.shopts)); i += 1; }
+                "-v" => kinds.push("variable".into()),
+                "-a" => kinds.push("alias".into()),
+                "-b" => kinds.push("builtin".into()),
+                "-f" => kinds.push("file".into()),
+                "-d" => kinds.push("directory".into()),
+                _ => {
+                    let _ = writeln!(stderr, "sh: compgen: {flag}: not supported here");
+                    return 2;
+                }
+            }
+        }
+        let start = args.get(i).cloned().unwrap_or_default();
+        let mut names: Vec<String> = Vec::new();
+        if let Some(words) = words { names.extend(self.expand_single(&words, &[], stderr).split_whitespace().map(str::to_string)); }
+        for kind in kinds {
+            match kind.as_str() {
+                "variable" => names.extend(self.env.keys().chain(self.arrays.keys()).chain(self.assocs.keys()).cloned()),
+                "function" => names.extend(self.functions.keys().cloned()),
+                "alias" => names.extend(self.aliases.keys().cloned()),
+                "builtin" => names.extend(super::lookup::builtin_names()),
+                "file" | "directory" => {
+                    let form = if kind == "file" { format!("{start}*") } else { format!("{start}*/") };
+                    names.extend(super::expand::pathnames(&self.cwd, &form, self.shopts).into_iter().map(|path| path.trim_end_matches('/').to_string()));
+                }
+                _ => {
+                    let _ = writeln!(stderr, "sh: compgen: {kind}: invalid action name");
+                    return 2;
+                }
+            }
+        }
+        found.extend(names.into_iter().filter(|name| name.starts_with(&start)));
+        for name in &found { let _ = writeln!(stdout, "{name}"); }
+        i32::from(found.is_empty())
     }
 
     /// A `set -o` option by its name.
@@ -81,6 +147,7 @@ impl Shell {
         Some(match name {
             "allexport" => &mut self.allexport,
             "errexit" => &mut self.errexit,
+            "errtrace" => &mut self.errtrace,
             "noglob" => &mut self.noglob,
             "nounset" => &mut self.nounset,
             "pipefail" => &mut self.pipefail,
@@ -91,8 +158,6 @@ impl Shell {
 
     /// Turn a `set -o` option on or off; false when there is no such option.
     fn set_option(&mut self, name: &str, enabled: bool) -> bool {
-        // There is no ERR trap to inherit
-        if name == "errtrace" { return true; }
         self.set_slot(name).map(|slot| *slot = enabled).is_some()
     }
 
@@ -163,7 +228,7 @@ impl Shell {
         match super::read_script(file, &path, stderr) {
             Ok(script) => {
                 self.arg0 = file.clone();
-                self.frames = Rc::new(vec![super::Frame { name: "main".into(), source: file.as_str().into() }]);
+                self.frames = Rc::new(vec![super::Frame { name: "main".into(), source: file.as_str().into(), line: 0 }]);
                 self.pos_args = operands[1..].to_vec();
                 self.run_script(&script, stdin, stdout, stderr)
             }
@@ -180,7 +245,7 @@ impl Shell {
 
     /// `$-`
     pub(super) fn flags(&self) -> String {
-        [('e', self.errexit), ('f', self.noglob), ('u', self.nounset), ('x', self.xtrace)].iter().filter(|(_, on)| *on).map(|(c, _)| c).collect()
+        [('a', self.allexport), ('e', self.errexit), ('f', self.noglob), ('u', self.nounset), ('x', self.xtrace), ('E', self.errtrace)].iter().filter(|(_, on)| *on).map(|(c, _)| c).collect()
     }
 
     pub(super) fn options(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {

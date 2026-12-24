@@ -786,7 +786,7 @@ fn shown(n: f64, format: &str) -> String {
     if n.is_nan() { return "nan".into(); }
     if n.is_infinite() { return if n > 0.0 { "inf" } else { "-inf" }.into(); }
     let mut out = Vec::new();
-    printf(&[format.to_string(), n.to_string()], &mut out, &mut Vec::new());
+    printf(&[format.to_string(), n.to_string()], &BTreeMap::new(), &mut out, &mut Vec::new());
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -1230,7 +1230,7 @@ impl Machine<'_> {
             rest = &rest[end..];
         }
         let mut out = Vec::new();
-        printf(&args, &mut out, &mut Vec::new());
+        printf(&args, &BTreeMap::new(), &mut out, &mut Vec::new());
         String::from_utf8_lossy(&out).into_owned()
     }
 

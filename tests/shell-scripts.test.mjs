@@ -98,6 +98,22 @@ test('test -r, -w and -x follow the mode on the drive, a command in /pkg is exec
   assert.deepEqual(await run(await open(store), cmd, 'bits'), expected)
 })
 
+test('$RANDOM, $SECONDS and the time a command took are the same on every replica', async t => {
+  const { app, store, open } = await openOs(t)
+  const cmd = 'a="$RANDOM $RANDOM"; b="$RANDOM $RANDOM"; [ "$a" != "$b" ] && echo "$a $b"; sleep 2; echo $SECONDS; time -p for i in 1 2 3; do echo $i; done; echo $EPOCHREALTIME'
+  const expected = await run(app, cmd, 'numbers')
+  assert.match(expected.stdout, /^(\d+ ){3}\d+\n2\n1\n2\n3\n\d+\.\d{6}\n$/)
+  assert.match(expected.stderr, /^real \d+\.\d\d\nuser \d+\.\d\d\nsys 0\.00\n$/)
+  assert.notEqual((await run(app, cmd, 'others')).stdout.split('\n')[0], expected.stdout.split('\n')[0])
+
+  const query = { query: 'result', operationId: 'numbers' }
+  const { result } = /** @type {any} */ (await app.query('os/dev', query))
+  const cold = await open(new MemoryBytesStore())
+  assert.deepEqual(/** @type {any} */ (await cold.query('os/dev', query)).result, result)
+  await app.close()
+  assert.deepEqual(await run(await open(store), cmd, 'numbers'), expected)
+})
+
 test('a started sh takes options before its script, and refuses a missing script and an unknown option', async t => {
   const { app, put } = await openOs(t)
   await put('/s.sh', 'echo "$# $1"\nfalse\necho after\n', 0o755)

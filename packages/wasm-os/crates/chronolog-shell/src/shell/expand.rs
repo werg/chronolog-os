@@ -49,11 +49,13 @@ struct Fields {
     /// Whether the pattern of each field is kept: a word without a pattern's characters, and none
     /// from an expansion, can name no files.
     matching: bool,
+    /// `@(a|b)` is a pattern.
+    lists: bool,
 }
 
 impl Fields {
     fn new(ifs: Option<Cow<'static, str>>) -> Self {
-        Self { done: Vec::new(), now: Field::default(), started: false, ifs, spaced: false, matching: true }
+        Self { done: Vec::new(), now: Field::default(), started: false, ifs, spaced: false, matching: true, lists: false }
     }
 
     fn quoted(&mut self, text: &str) {
@@ -61,7 +63,7 @@ impl Fields {
         self.now.text.push_str(text);
         if self.matching {
             for c in text.chars() {
-                if matches!(c, '*' | '?' | '[' | ']' | '\\' | '-' | '!' | '^') { self.now.pattern.push('\\'); }
+                if matches!(c, '*' | '?' | '[' | ']' | '\\' | '-' | '!' | '^' | '+' | '@' | '(' | ')' | '|') { self.now.pattern.push('\\'); }
                 self.now.pattern.push(c);
             }
         }
@@ -74,7 +76,7 @@ impl Fields {
         self.now.text.push_str(text);
         if self.matching {
             self.now.pattern.push_str(text);
-            self.now.magic |= text.contains(['*', '?', '[']);
+            self.now.magic |= text.contains(['*', '?', '[']) || self.lists && text.contains('(');
         }
         self.started = true;
         self.spaced = false;
@@ -135,14 +137,15 @@ impl Shell {
         }
         let ifs = self.env.get("IFS").map_or(Cow::Borrowed(DEFAULT_IFS), |ifs| Cow::Owned(ifs.clone()));
         let mut fields = Fields::new(Some(ifs));
-        fields.matching = !self.noglob && raw.contains(['*', '?', '[', '$', '`']);
+        fields.lists = self.shopts.extglob;
+        fields.matching = !self.noglob && raw.contains(['*', '?', '[', '(', '$', '`']);
         let rest = self.home(raw, &mut fields);
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         for field in fields.finish() {
             if field.magic && !self.noglob {
                 let paths = pathnames(&self.cwd, &field.pattern, self.shopts);
                 // `[` alone is a command and no pattern
-                if !paths.is_empty() || self.shopts.nullglob && Glob::new(&field.pattern).literal().is_none() {
+                if !paths.is_empty() || self.shopts.nullglob && self.pattern(&field.pattern).literal().is_none() {
                     out.extend(paths);
                     continue;
                 }
@@ -306,6 +309,7 @@ impl Shell {
         child.capture();
         child.errexit &= self.shopts.inherit_errexit;
         self.substitution_status = Some(child.run_script(script, stdin, &mut bytes, stderr));
+        self.clock = child.clock;
         let text = String::from_utf8_lossy(&bytes);
         text.trim_end_matches('\n').to_string()
     }
@@ -391,10 +395,10 @@ impl Shell {
             "PWD" => one(self.cwd.clone()),
             _ if name.starts_with(|c: char| c.is_ascii_digit()) =>
                 Value::One(name.parse::<usize>().ok().and_then(|i| self.pos_args.get(i.wrapping_sub(1))).cloned()),
-            _ => Value::One(self.env.get(name)
+            _ => Value::One(self.dynamic(name).or_else(|| self.env.get(name)
                 .or_else(|| self.arrays.get(name)?.get(&0))
                 .or_else(|| self.assocs.get(name)?.get("0"))
-                .cloned()),
+                .cloned())),
         }
     }
 
@@ -405,6 +409,7 @@ impl Shell {
         Some(match name {
             "PIPESTATUS" => self.pipe_status.iter().map(i32::to_string).collect(),
             "FUNCNAME" => self.frames.iter().rev().filter(|_| named).map(|frame| frame.name.to_string()).collect(),
+            "BASH_LINENO" => self.frames.iter().rev().map(|frame| frame.line.to_string()).collect(),
             "BASH_SOURCE" => self.frames.iter().rev().map(|frame| frame.source.to_string()).collect(),
             _ => return None,
         })
@@ -541,8 +546,8 @@ impl Shell {
         let rest = &op[1 + usize::from(twice)..];
         Some(match c {
             '#' | '%' => {
-                let pattern = self.expand_pattern(rest, stdin, stderr);
-                each(value, &|text| trim(text, &pattern, c == '%', twice).to_string())
+                let glob = Glob::extended(&self.expand_pattern(rest, stdin, stderr), self.shopts.extglob);
+                each(value, &|text| trim(text, &glob, c == '%', twice).to_string())
             }
             '/' => {
                 let (anchor, rest) = match rest.chars().next() {
@@ -604,7 +609,7 @@ fn emit(out: &mut Fields, text: &str, quoted: bool) {
 
 /// Nothing in the word expands.
 fn plain(raw: &str) -> bool {
-    !raw.starts_with('~') && !raw.bytes().any(|b| matches!(b, b'\'' | b'"' | b'\\' | b'$' | b'`' | b'*' | b'?' | b'['))
+    !raw.starts_with('~') && !raw.bytes().any(|b| matches!(b, b'\'' | b'"' | b'\\' | b'$' | b'`' | b'*' | b'?' | b'[' | b'('))
 }
 
 fn span(len: usize, offset: i64, length: Option<i64>) -> (usize, usize) {
@@ -620,7 +625,7 @@ fn span(len: usize, offset: i64, length: Option<i64>) -> (usize, usize) {
 }
 
 /// The `]` that ends the subscript `op` begins with.
-fn close_bracket(op: &str) -> Option<usize> {
+pub(super) fn close_bracket(op: &str) -> Option<usize> {
     let bytes = op.as_bytes();
     let (mut depth, mut i) = (0, 0);
     while i < bytes.len() {
@@ -642,8 +647,7 @@ fn close_bracket(op: &str) -> Option<usize> {
 }
 
 /// `text` without the shortest or longest start (or end) that matches.
-fn trim<'a>(text: &'a str, pattern: &str, end: bool, longest: bool) -> &'a str {
-    let glob = coreutils::Glob::new(pattern);
+fn trim<'a>(text: &'a str, glob: &Glob, end: bool, longest: bool) -> &'a str {
     let mut cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
     // From the shortest part to the longest, or the other way
     if end != longest { cuts.reverse(); }
@@ -771,12 +775,12 @@ fn below(cwd: &str, base: &str, files: bool, dots: bool, found: &mut Vec<String>
 
 /// The paths that match `pattern`, sorted; a name that begins with a dot only when the pattern's
 /// does, or with `shopt -s dotglob`.
-fn pathnames(cwd: &str, pattern: &str, options: super::session::Shopts) -> Vec<String> {
+pub(super) fn pathnames(cwd: &str, pattern: &str, options: super::session::Shopts) -> Vec<String> {
     let mut found = vec![if pattern.starts_with('/') { "/".to_string() } else { String::new() }];
     let parts: Vec<&str> = pattern.split('/').filter(|p| !p.is_empty()).collect();
     for (at, part) in parts.iter().enumerate() {
         let last = at + 1 == parts.len();
-        let glob = coreutils::Glob::new(part);
+        let glob = Glob::extended(part, options.extglob).any_case(options.nocaseglob);
         let mut next = Vec::new();
         for base in &found {
             // `**` is any number of directories, and at the end also what they hold

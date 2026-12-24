@@ -1182,3 +1182,175 @@ efg
 ' | { read x; flock l cat; }", 0, "bcd\nefg\nh\nbcd\nefg\nbcd\nefg\nbcd\nefg\n"),
     ]);
 }
+
+// What scripts written for bash use, as bash 5 answers it.
+
+/// `shopt -s extglob`; `[[` has them without it.
+#[test]
+fn lists_of_patterns() {
+    as_bash("lists_of_patterns", &[
+        (r##"[[ foo.c == *.@(c|h) ]] && echo yes; [[ foo.o == *.@(c|h) ]] || echo no; [[ "" == ?(a) && aab == +(a|b) && abd != +(a|b) ]] && echo all"##, 0, "yes\nno\nall\n"),
+        (r##"shopt -s extglob
+x=lib.tar.gz; echo ${x%%.@(tar|zip)*} ${x%.@(gz|xz)} ${x/@(tar|zip)/T}; y="  two  "; echo "[${y##+([[:space:]])}]"; z=aXbXX; echo ${z//+(X)/-}"##, 0, "lib lib.tar lib.T.gz\n[two  ]\na-b-\n"),
+        (r##"shopt -s extglob
+cd @; touch a.c b.o c.h d; echo !(*.o); echo *.@(c|h); echo @(a|zz).c "@(a).c"; echo *(zz)d"##, 0, "a.c c.h d\na.c c.h\na.c @(a).c\nd\n"),
+        (r##"shopt -s extglob
+for w in abc bc b dc; do case $w in ?(a)bc) echo $w first;; !(b|dc)) echo $w second;; @(b|dc) ) echo $w third;; esac; done"##, 0, "abc first\nbc first\nb third\ndc third\n"),
+        (r##"shopt -s extglob
+case x in !(a)) echo not a;; esac
+case x in
+!(x)) echo wrong;;
+!(a|b)) echo right;;
+esac"##, 0, "not a\nright\n"),
+        (r##"[[ a.b == a@(.|,)b ]] && echo one; x="@(a|b)"; [[ a == $x ]] && echo two; [[ a == "$x" ]] || echo three; [[ ! (a == b) ]] && echo four"##, 0, "one\ntwo\nthree\nfour\n"),
+        (r##"shopt -s nocaseglob; cd @; touch A.C b.c; echo *.c | tr A-Z a-z"##, 0, "a.c b.c\n"),
+    ]);
+}
+
+/// `$LINENO`, `caller` and `BASH_LINENO` count as the script is written.
+#[test]
+fn lines_are_known() {
+    as_bash("lines_are_known", &[
+        (r##"echo $LINENO
+
+echo $LINENO; x="a
+b"; echo $LINENO
+cat <<E > /dev/null
+1
+2
+E
+echo $LINENO"##, 0, "1\n3\n4\n9\n"),
+        (r##"f() {
+  echo $LINENO
+  g
+}
+g() { echo "$LINENO ${BASH_LINENO[0]} ${BASH_LINENO[1]}"; }
+
+f
+if true; then
+  echo $LINENO
+fi
+(
+  echo $LINENO
+)"##, 0, "2\n5 3 7\n9\n12\n"),
+        (r##"cd @; printf 'echo $LINENO\nf() {\n  caller 0\n  caller 1\n}\ng() { f; }\ng\n' > s; echo; bash s"##, 0, "\n1\n6 g s\n7 main s\n"),
+    ]);
+}
+
+/// `trap ... ERR` runs for what `set -e` would end at.
+#[test]
+fn a_failed_command_runs_its_trap() {
+    as_bash("a_failed_command_runs_its_trap", &[
+        (r##"trap 'echo "failed $? at $LINENO"' ERR
+false
+false || true
+if false; then :; fi
+! true
+(exit 3)
+{ false; }
+true | false
+echo end"##, 0, "failed 1 at 2\nfailed 3 at 6\nfailed 1 at 7\nfailed 1 at 8\nend\n"),
+        (r##"trap 'echo err' ERR; f() { false; echo in; }; f; g() { return 2; }; g; trap - ERR; false; echo $?"##, 0, "in\nerr\n1\n"),
+        (r##"set -E; trap 'echo err' ERR; f() { false; echo in; }; f; (false); echo $-  | grep -c E"##, 0, "err\nin\nerr\nerr\n1\n"),
+        (r##"set -e; trap 'echo err' ERR; trap 'echo exit' EXIT; false; echo never"##, 1, "err\nexit\n"),
+        (r##"trap 'echo err' ERR; trap -p ERR; exit 4"##, 4, "trap -- 'echo err' ERR\n"),
+        (r##"trap 'echo bye' EXIT; trap 'echo t' TERM INT; trap -p TERM; trap -p EXIT SIGINT; trap -p HUP; echo $?"##, 0, "trap -- 'echo t' SIGTERM\ntrap -- 'echo bye' EXIT\ntrap -- 'echo t' SIGINT\n0\nbye\n"),
+    ]);
+}
+
+#[test]
+fn numbers_from_the_shell() {
+    as_bash("numbers_from_the_shell", &[
+        (r##"RANDOM=42; a="$RANDOM $RANDOM"; RANDOM=42; b="$RANDOM $RANDOM"; [ "$a" = "$b" ] && echo "$a"; r=$((RANDOM % 5)); [ $r -ge 0 ] && [ $r -lt 5 ] && echo in; for i in 1 2 3 4 5 6; do echo $RANDOM; done | sort -u | wc -l"##, 0, "17772 26794\nin\n6\n"),
+        (r##"SECONDS=100; echo $SECONDS; echo $((SECONDS + 1)); [ "$EPOCHSECONDS" -gt 1700000000 ] && echo now; set -u; echo "${LINENO:+set}""##, 0, "100\n101\nnow\nset\n"),
+    ]);
+}
+
+/// A pipeline, a group, or `! ...`; `-p` in seconds alone.
+#[test]
+fn time_says_how_long() {
+    as_bash("time_says_how_long", &[
+        (r##"{ time echo hi; } 2> /dev/null; { time { sleep 1; false; }; } 2>&1 | sed "s/0[0-9][0-9]s/00s/"; time -p true 2> /dev/null; echo $?; { time ! true; } 2> /dev/null; echo $?; { time -p sleep 1 | cat; } 2>&1 | grep real | cut -c1-7"##, 0, "hi\n\nreal\t0m1.00s\nuser\t0m0.00s\nsys\t0m0.00s\n0\n1\nreal 1.\n"),
+        (r##"SECONDS=0; sleep 1 | sleep 3; (sleep 1); x=$(sleep 1); sh -c 'sleep 1'; echo $SECONDS"##, 0, "6\n"),
+    ]);
+}
+
+/// `|&`
+#[test]
+fn both_outputs_go_through_the_pipe() {
+    as_bash("both_outputs_go_through_the_pipe", &[
+        (r##"{ echo out; echo err >&2; } |& sed "s/^/> /"; ls /nothere |& grep -c nothere; f() { echo e >&2; }; f |&
+cat"##, 0, "> out\n> err\n1\ne\n"),
+    ]);
+}
+
+/// `<> file`
+#[test]
+fn a_descriptor_reads_and_writes() {
+    as_bash("a_descriptor_reads_and_writes", &[
+        (r##"cd @; printf 'one
+two
+' > f; exec 3<> f; read x <&3; echo $x; echo TWO >&3; exec 3>&-; cat f; echo new 1<> f; cat f; exec 4<> made; echo a >&4; exec 4>&-; cat made; cat <> f | head -1"##, 0, "one\none\nTWO\nnew\nTWO\na\nnew\n"),
+        (r##"ls /nothere 2>&-; { echo a >&2; echo b; } 2>&-; cat <&-; type cat > /dev/null 2>&- && echo has; exec 5>&-; { echo gone; } >&-; echo end"##, 0, "b\nhas\nend\n"),
+    ]);
+}
+
+/// `>(...)`: the command runs after the one that writes to it.
+#[test]
+fn output_substitution() {
+    as_bash("output_substitution", &[
+        (r##"cd @; echo hi | tee >(tr a-z A-Z > up) > /dev/null; sleep 0.1; cat up; echo x > >(cat > b); sleep 0.1; cat b; cat < <(echo in) > >(sed s/in/out/); sleep 0.1"##, 0, "HI\nx\nout\n"),
+        (r##"cd @; bash -c 'exec > >(sed "s/^/| /" > log); echo one; echo two'; sleep 0.2; cat log; exec 3< <(printf "a\nb\n"); read -u 3 x; read -u 3 y; echo $x$y"##, 0, "| one\n| two\nab\n"),
+    ]);
+}
+
+/// `select`
+#[test]
+fn a_menu_reads_its_answer() {
+    as_bash("a_menu_reads_its_answer", &[
+        (r##"printf '2
+
+9
+x
+1
+' | { select w in 'a b' c; do echo "[$w] $REPLY"; [ $REPLY = 1 ] && break; done; echo $?; } 2> /dev/null; select w in a; do :; done < /dev/null 2> /dev/null; echo $?; PS3='? '; { select w in a b; do break; done <<< 1; } 2>&1; echo $w"##, 0, "[c] 2\n[] 9\n[] x\n[a b] 1\n0\n\n1\n1) a\n2) b\n? a\n"),
+    ]);
+}
+
+#[test]
+fn aliases_expand_when_asked() {
+    as_bash("aliases_expand_when_asked", &[
+        (r##"shopt -s expand_aliases
+alias say='echo said' ls='ls -a' again=say
+say it; again it; cd @; ls | head -1; \say 2> /dev/null || echo quoted
+unalias say
+say 2> /dev/null || echo gone"##, 0, "said it\nsaid it\n.\nquoted\ngone\n"),
+    ]);
+}
+
+#[test]
+fn names_and_signals_are_asked_for() {
+    as_bash("names_and_signals_are_asked_for", &[
+        (r##"x=; a=([2]=x); [ -v x ] && echo x; [ -v y ] || echo no y; test ! -v y && echo not; [ -v 'a[2]' -a -n 1 ] && echo a; y=-v; [ "$y" = -v ] && echo text"##, 0, "x\nno y\nnot\na\ntext\n"),
+        (r##"kill -l 9 TERM 143; kill -l nosuch 2> /dev/null; echo $?"##, 0, "KILL\n15\nTERM\n1\n"),
+        (r##"cd @; touch a.x b.x; compgen -G '*.x'; compgen -G '*.y'; echo $?; f1() { :; }; f2() { :; }; compgen -A function f; compgen -W 'one two three' t; abcq=1; compgen -v abcq"##, 0, "a.x\nb.x\n1\nf1\nf2\ntwo\nthree\nabcq\n"),
+        (r##"printf '%(%Y-%m-%d)T|%5s|\n' 86400 a; printf -v d '%(%Y)T' 0; echo $d; [ $(printf '%(%s)T' -1) -gt 1700000000 ] && echo now"##, 0, "1970-01-02|    a|\n1970\nnow\n"),
+        (r##"declare -A m; m[b c]=2; m[x=y]=3; m[b c]+=4; echo "${m[b c]} ${m[x=y]}""##, 0, "24 3\n"),
+    ]);
+}
+
+/// `export -f`
+#[test]
+fn a_function_is_given_to_another_bash() {
+    as_bash("a_function_is_given_to_another_bash", &[
+        (r##"f() { echo "f $1"; }; g() { :; }; export -f f; bash -c 'f 1; g 2> /dev/null || echo no g'; echo a b | xargs -n 1 bash -c 'f $0'; export -nf f; bash -c 'f 2> /dev/null || echo gone'; export -f nothere 2> /dev/null; echo $?"##, 0, "f 1\nno g\nf a\nf b\ngone\n1\n"),
+    ]);
+}
+
+/// `source /dev/stdin`
+#[test]
+fn commands_come_from_the_input() {
+    as_bash("commands_come_from_the_input", &[
+        (r##"source /dev/stdin <<< 'x=5; f() { echo f; }'; echo $x; f; echo 'echo $1' | . /dev/stdin arg"##, 0, "5\nf\narg\n"),
+    ]);
+}

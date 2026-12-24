@@ -25,7 +25,9 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 
 - A script needs its executable bit to be started by its path (`chmod +x`); `sh script` does not.
 - `cmd &` runs to its end at once, and `wait` reports its status.
-- `declare -A` is refused: there are no associative arrays. `awk` has no `cmd | getline` or `print | cmd`.
+- What bash adds is there too: `declare -A`, `shopt -s extglob`, `$LINENO`, `$RANDOM`, `$SECONDS`, `time`, `trap … ERR`, `<(…)` and `>(…)`, `|&`, `<>`, `select`, `export -f`. There are no named pipes, `coproc`, `shopt -s failglob` or `enable -n`.
+- Time is what the run did and slept, not what the computer took, so `time` and `$SECONDS` are the same wherever it is run again.
+- `awk` has no `cmd | getline` or `print | cmd`.
 - `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode through a small helper program. A run that does so cannot be proved until the proof host answers `path_stat`.
 
 Many commands (`diff`, `sort`, `sed`, `awk`, `tar`, `jq`, …) are built into the shell, because that is faster than starting a program.
