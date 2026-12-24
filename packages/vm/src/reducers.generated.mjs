@@ -453,7 +453,7 @@ for (const path of Object.keys(args.basedOnReads)) this.#recordWrite(normalizedP
 
 const tx = {
 author: this.author,
-authorTimestampMs: this.timeMs,
+authorTimestampMs: this.timeMs, clockMs: this.timeMs,
 opId: this.opId,
 payload: { ...args, action: cmd.command },
 }
@@ -2978,7 +2978,7 @@ fn,
 inputs: {
 machine: current?.machine ?? state.image,
 command: { ...command, account: { principal, ...account } },
-timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles, keep: session !== null,
+timeMs: tx.clockMs, author: tx.author, opId: tx.opId, maxCycles, keep: session !== null,
 ...(writes.length > 0 ? { writes } : {}),
 },
 
@@ -3028,7 +3028,7 @@ const asked = (input.maxCycles)
 const maxCycles = Number.isSafeInteger(asked) && asked > 0 ? Math.min(asked, BOOT_MAX_CYCLES) : BOOT_MAX_CYCLES
 const out = (derive({
 fn,
-inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles },
+inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.clockMs, author: tx.author, opId: tx.opId, maxCycles },
 context: { drive: ctx.topic(state.drive), users: [] },
 }))
 if (out.rejected !== undefined) return { ok: false, code: \`vm:\${out.rejected}\`, detail: String(out.console ?? '').slice(-400) }

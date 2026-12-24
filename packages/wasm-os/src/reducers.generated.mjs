@@ -317,12 +317,13 @@ export const sameArgv = (a, b) => Array.isArray(a) && Array.isArray(b) && a.leng
 
 
 
-export function sudoGrantCode(request, principal, command, nowMs) {
+
+export function sudoGrantCode(request, principal, command, before) {
 if (!request || typeof request !== 'object') return 'sudo_unknown_request'
 if (request.status !== 'approved') return 'sudo_not_approved'
 if (request.executed) return 'sudo_already_executed'
 if (request.requestedBy?.principal !== principal) return 'sudo_not_requester'
-if (!Number.isSafeInteger(nowMs) || (nowMs) >= request.deadlineMs + SUDO_EXECUTE_MS) return 'sudo_expired'
+if (!before(request.deadlineMs + SUDO_EXECUTE_MS)) return 'sudo_expired'
 if (!command || !sameArgv(command.argv, request.argv) || command.cwd !== request.cwd) return 'sudo_command_mismatch'
 return null
 }
@@ -491,7 +492,7 @@ export const lastKernelRun = (proc) => ledger(proc).findLast(run => run.reply !=
 import { sha256 } from 'chronolog:crypto'
 import { componentProgram } from 'chronolog/reducer'
 import {
-identityKind, signerPrincipal, sudoGrantCode, sudoView, SUDO_MAX_QUORUM, SUDO_VOTE_MS, USER_RE,
+identityKind, signerPrincipal, sudoGrantCode, sudoView, SUDO_EXECUTE_MS, SUDO_MAX_QUORUM, SUDO_VOTE_MS, USER_RE,
 } from './accounts.mjs'
 import { applySent, fieldsMatch } from './staged-topic.mjs'
 
@@ -590,8 +591,9 @@ const floor = Number.isSafeInteger(ctx.config.minQuorum) ? (ctx.config.minQuorum
 const quorum = Math.min(SUDO_MAX_QUORUM, Math.max(1, floor, input.quorum))
 const timeMs = tx.authorTimestampMs
 
-const opened = { id, argv: input.argv, cwd: input.cwd, quorum, requestedBy, timeMs, deadlineMs: timeMs + SUDO_VOTE_MS,
+const opened = { id, argv: input.argv, cwd: input.cwd, quorum, requestedBy, timeMs, deadlineMs: ctx.deadline(timeMs + SUDO_VOTE_MS),
 status: 'voting', ballots: {}, yes: 0, no: 0, executed: null }
+ctx.deadline(opened.deadlineMs + SUDO_EXECUTE_MS)
 
 const request = tally(opened, requestedBy, true, timeMs)
 return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
@@ -609,7 +611,7 @@ const voter = accountOf(tx, ctx)
 if (voter === null) return fail('sudo', 'no_account')
 if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')
 if (request.status !== 'voting') return fail('sudo', 'voting_closed')
-if (!(tx.authorTimestampMs < request.deadlineMs)) return fail('sudo', 'expired')
+if (!ctx.before(request.deadlineMs)) return fail('sudo', 'expired')
 if (Object.hasOwn(request.ballots, voter.principal)) return fail('sudo', 'already_voted')
 const next = tally(request, voter, input.approve, tx.authorTimestampMs)
 return { ok: true, state: { ...state, requests: { ...state.requests, [request.id]: next } } }
@@ -627,7 +629,7 @@ updates[0]?.topic !== osTopic) return fail('sudo', 'execute_outside_run')
 
 const row = (ctx.resultOf(0))
 if (row?.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
-const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, tx.authorTimestampMs)
+const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, ctx.before)
 if (code !== null) return fail('sudo', code.slice('sudo_'.length))
 const executed = { opId: tx.opId, operationId: tx.operationId, timeMs: tx.authorTimestampMs }
 return { ok: true, state: { ...state, requests: { ...state.requests, [request.id]: { ...request, executed } } } }
@@ -1303,7 +1305,9 @@ return { ok: false, code: 'os:sudo_execute_outside_run' }
 }
 const requests = (ctx.topic((ctx.config?.sudo)))?.requests
 const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] : null
-const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, tx.authorTimestampMs)
+
+
+const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, timeMs => tx.authorTimestampMs < timeMs)
 if (denied !== null) return { ok: false, code: \`os:\${denied}\` }
 }
 
@@ -1332,7 +1336,7 @@ writes: [...writes, DRIVE_MODES, ...(sudo !== null ? [self] : [])],
 
 
 packageInodes: 'path-v1',
-timeMs: pureMode ? 0 : tx.authorTimestampMs,
+timeMs: pureMode ? 0 : tx.clockMs,
 intentId: pureMode ? '0'.repeat(64) : tx.opId,
 maxFuel,
 },

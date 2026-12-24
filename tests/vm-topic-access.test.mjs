@@ -30,7 +30,7 @@ const reduceFolded = (s, t, ctx) => {
   const r = vm.reduce(s, t, ctx)
   return r.ok ? { ...r, state: r.keep ? s : r.state } : r
 }
-const tx = (author, extra = {}) => ({ author, opId: 'op', operationId: 'o', authorTimestampMs: 0, intent: 'run', payload: { command: { cmd: 'id' } }, ...extra })
+const tx = (author, extra = {}) => ({ author, opId: 'op', operationId: 'o', authorTimestampMs: 0, clockMs: 0, intent: 'run', payload: { command: { cmd: 'id' } }, ...extra })
 
 test('vm topic: a signer runs as its account\'s user (any device), else its key\'s; users are numbered in log order', () => {
   assert.equal(signerPrincipal({ author: stranger }), stranger)

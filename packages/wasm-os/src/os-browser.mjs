@@ -20,7 +20,7 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, MEMBER_MAX_FUEL, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
-import { COMMAND_SENDERS } from './jobs.mjs'
+import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.mjs'
 import { binaryOutputNote, readRunOutput } from './run-output.mjs'
 import { notRecorded } from './stopped.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
@@ -190,6 +190,7 @@ export function osTopicConfig(descriptor, {
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
     ...(sudoTopic !== null ? { sudo: sudoTopic } : {}),
+    ...RUN_CLOCK,
     ...(Object.keys(jobs).length > 0 ? { jobs } : {}),
     ...(procs !== 'procs' ? { procs } : {}),
   }
@@ -383,7 +384,7 @@ function osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }) {
   }
   const builtins = Object.fromEntries(['chronolog:crypto', 'chronolog:pages', 'chronolog:prolly', 'chronolog:blob']
     .map(name => [name, DEFAULT_PROGRAM_BUILTINS[name]]))
-  return { domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS } }
+  return { domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } }
 }
 
 /** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. @param {string} topic */
@@ -410,7 +411,7 @@ export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', im
     await bindOsVfs(app, { accountsTopic, drive: topic, domain, imports, sync })
     return true
   }
-  const bound = await app.session.bindTopic({ domain, topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS },
+  const bound = await app.session.bindTopic({ domain, topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK },
     ...(module === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}) })
   if (bound.ok === false) throw new Error(`OS_TOPIC_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   if (sync) await app.sync()

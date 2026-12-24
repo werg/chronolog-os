@@ -303,19 +303,20 @@ export function sending(drive, driveCommands, writes = {}) {
 
 export const sameArgv = (/** @type {unknown} */ a, /** @type {unknown} */ b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((arg, i) => arg === b[i])
 
-/** Null when `principal` may run `command` ({argv, cwd}) as root at `nowMs`, else a reason. */
 /**
+ * Null when `principal` may run `command` ({argv, cwd}) as root, else a reason. `before` says whether
+ * the write is dated before a time: `ctx.before` in the sudo topic, whose deadline the end of that time is.
  * @param {SudoRequest | null | undefined} request
  * @param {string} principal
  * @param {{ argv?: readonly string[], cwd?: string } | null | undefined} command
- * @param {number | undefined} nowMs
+ * @param {(timeMs: number) => boolean} before
  */
-export function sudoGrantCode(request, principal, command, nowMs) {
+export function sudoGrantCode(request, principal, command, before) {
   if (!request || typeof request !== 'object') return 'sudo_unknown_request'
   if (request.status !== 'approved') return 'sudo_not_approved'
   if (request.executed) return 'sudo_already_executed'
   if (request.requestedBy?.principal !== principal) return 'sudo_not_requester'
-  if (!Number.isSafeInteger(nowMs) || /** @type {number} */ (nowMs) >= request.deadlineMs + SUDO_EXECUTE_MS) return 'sudo_expired'
+  if (!before(request.deadlineMs + SUDO_EXECUTE_MS)) return 'sudo_expired'
   if (!command || !sameArgv(command.argv, request.argv) || command.cwd !== request.cwd) return 'sudo_command_mismatch'
   return null
 }

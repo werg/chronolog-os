@@ -5,7 +5,7 @@
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, osSettlement, runOnOs } from '../os.mjs'
-import { COMMAND_SENDERS } from '../jobs.mjs'
+import { COMMAND_SENDERS, RUN_CLOCK } from '../jobs.mjs'
 /** @import { Session } from '../shapes.mjs' */
 
 /** @typedef {{ pass: boolean, reason?: string, exitCode?: number | null, firstLine?: string, enosys?: boolean }} Judged */
@@ -44,7 +44,7 @@ export async function openScratchLog(/** @type {string[]} */ topics = ['vfs', 'o
     prefetch: false, derive: { policy: { mode: 'execute' }, attest: false } })
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })
+  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } })
   if (!bound.ok) throw new Error('SMOKE_VFS_BIND_REFUSED')
   await app.sync()
   return { app, host, genesis, identity }

@@ -2,7 +2,7 @@
 import { sha256 } from 'chronolog:crypto'
 import { componentProgram } from 'chronolog/reducer'
 import {
-  identityKind, signerPrincipal, sudoGrantCode, sudoView, SUDO_MAX_QUORUM, SUDO_VOTE_MS, USER_RE,
+  identityKind, signerPrincipal, sudoGrantCode, sudoView, SUDO_EXECUTE_MS, SUDO_MAX_QUORUM, SUDO_VOTE_MS, USER_RE,
 } from './accounts.mjs'
 import { applySent, fieldsMatch } from './staged-topic.mjs'
 
@@ -101,8 +101,9 @@ function requestSudo(state, input, tx, ctx, index) {
   const quorum = Math.min(SUDO_MAX_QUORUM, Math.max(1, floor, input.quorum))
   const timeMs = tx.authorTimestampMs
   /** @type {SudoVote} */
-  const opened = { id, argv: input.argv, cwd: input.cwd, quorum, requestedBy, timeMs, deadlineMs: timeMs + SUDO_VOTE_MS,
+  const opened = { id, argv: input.argv, cwd: input.cwd, quorum, requestedBy, timeMs, deadlineMs: ctx.deadline(timeMs + SUDO_VOTE_MS),
     status: 'voting', ballots: {}, yes: 0, no: 0, executed: null }
+  ctx.deadline(opened.deadlineMs + SUDO_EXECUTE_MS)   // an approved command runs before this
   // The requester's own ballot counts as yes.
   const request = tally(opened, requestedBy, true, timeMs)
   return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
@@ -120,7 +121,7 @@ function voteSudo(state, input, tx, ctx) {
   if (voter === null) return fail('sudo', 'no_account')
   if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')
   if (request.status !== 'voting') return fail('sudo', 'voting_closed')
-  if (!(tx.authorTimestampMs < request.deadlineMs)) return fail('sudo', 'expired')
+  if (!ctx.before(request.deadlineMs)) return fail('sudo', 'expired')
   if (Object.hasOwn(request.ballots, voter.principal)) return fail('sudo', 'already_voted')
   const next = tally(request, voter, input.approve, tx.authorTimestampMs)
   return { ok: true, state: { ...state, requests: { ...state.requests, [request.id]: next } } }
@@ -138,7 +139,7 @@ function executeSudo(state, input, tx, ctx) {
   // What that run answered: its record, as the OS's program made it
   const row = /** @type {import('./shapes.mjs').OsState['root'] | null} */ (ctx.resultOf(0))
   if (row?.sudo !== request.id || row.user !== 'root') return fail('sudo', 'execute_outside_run')
-  const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, tx.authorTimestampMs)
+  const code = sudoGrantCode(request, signerPrincipal(tx, sha256), row.command, ctx.before)
   if (code !== null) return fail('sudo', code.slice('sudo_'.length))
   const executed = { opId: tx.opId, operationId: tx.operationId, timeMs: tx.authorTimestampMs }
   return { ok: true, state: { ...state, requests: { ...state.requests, [request.id]: { ...request, executed } } } }

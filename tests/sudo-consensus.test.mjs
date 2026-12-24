@@ -41,11 +41,18 @@ function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, v
   /** @type {any} */
   let ran = null
   const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
-  const ctx = () => ({ config, topic: name => name === 'os/dev' ? os : null, resultOf: i => i === 0 ? ran : null })
+  /** The deadlines this topic named, as the fold keeps them @type {Set<number>} */
+  const deadlines = new Set()
+  const ctx = (/** @type {number} */ at) => ({ config, topic: name => name === 'os/dev' ? os : null, resultOf: i => i === 0 ? ran : null,
+    deadline: (/** @type {number} */ time) => { deadlines.add(time); return time },
+    before: (/** @type {number} */ time) => {
+      assert.ok(deadlines.has(time), 'a rule goes only by a deadline the topic named')
+      return at < time
+    } })
   const act = (account, action, args, extra = {}) => {
     const tx = { author: 'k'.repeat(64), account, opId: extra.opId ?? `op-${account}-${action}`, operationId: extra.operationId ?? 'o',
-      authorTimestampMs: extra.at ?? T0, updateIndex: 0, payload: { action, ...args }, ...extra.tx }
-    const result = sudo.reduce(state, tx, ctx())
+      authorTimestampMs: extra.at ?? T0, clockMs: T0, updateIndex: 0, payload: { action, ...args }, ...extra.tx }
+    const result = sudo.reduce(state, tx, ctx(tx.authorTimestampMs))
     if (result.ok) state = result.state
     return result.ok ? 'ok' : result.code
   }
@@ -313,6 +320,38 @@ test('a denied or expired request never runs as root, and shell votes are signed
   const live = await ask('whoami')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs } })).status, 'expired')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
+})
+
+test('when only the approval refuses, nothing of the finished root run stays', async t => {
+  const room = await openRoom(t)
+  const { admin, bob } = room
+  // An approval whose time limits its program never named: such a run could still be dated back into them
+  const { domain, exportName, imports, builtins, config } = /** @type {any} */ (admin.session.authority?.latest().registers.bindings.get('sudo'))
+  const read = file => readFileSync(resolve(src, file), 'utf8')
+  const unnamed = read('os-services-topic.mjs').replaceAll('ctx.deadline(', '(')
+  assert.notEqual(unnamed, read('os-services-topic.mjs'))
+  const { ref: module } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
+    files: { 'index.mjs': unnamed, 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
+  assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module, exportName, imports, builtins, config })).ok, true)
+  await admin.sync()
+  await bob.sync()
+  assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', 'echo root > /mnt/left'], cwd: '/mnt', quorum: 1 })]), 'accepted')
+  await admin.sync()
+  assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
+  await bob.sync()
+  const [request] = await bob.query('sudo', { query: 'recent', arguments: {} })
+  assert.equal(request.status, 'approved')
+  const before = await bob.query('os/dev', null)
+
+  assert.match(await rootRun(bob, request, {}, 'refused-root'), /DEADLINE_NOT_SET:sudo/u)
+  await admin.sync()
+  for (const replica of [bob, admin, await room.trusting()]) {
+    assert.deepEqual(await replica.query('os/dev', null), before, 'no packages, account or run of it')
+    assert.equal(await replica.query('os/dev', { query: 'result', operationId: 'refused-root' }), null)
+    assert.equal(await replica.query('vfs', { query: 'readRange', arguments: { path: '/left' } }), null, 'and no file')
+    assert.equal((await replica.query('sudo', { query: 'get', arguments: { id: request.id } })).executed, null)
+  }
 })
 
 test('upgradeOsServices binds an earlier sudo program again and keeps its requests and its rules', async t => {
