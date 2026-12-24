@@ -142,7 +142,7 @@ impl Shell {
             let _ = writeln!(stderr, "sh: {file}: Is a directory");
             return 126;
         }
-        match fs::read_to_string(&path) {
+        match super::read_script(file, &path, stderr) {
             Ok(script) => {
                 self.arg0 = file.clone();
                 self.pos_args = operands[1..].to_vec();

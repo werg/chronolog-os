@@ -610,6 +610,38 @@ fn path_finds_the_scripts_of_a_directory() {
 }
 
 #[test]
+fn env_changes_directory_and_splits_words() {
+    let dir = TempDir::new("env");
+    fs::create_dir(dir.0.join("sub")).unwrap();
+    dir.file("sub/f", "here\n", 0o644);
+    dir.file("sub/tool", "#!/bin/sh\necho \"$PWD:$1:$A\"\n", 0o755);
+    let d = dir.0.display().to_string();
+    let with = |script: &str| run_with(&[("PWD", &d), ("A", "1"), ("B", "2")], &format!("cd {d}; {script}"));
+    for how in ["-C sub", "-Csub", "--chdir=sub", "--chdir sub"] {
+        assert_eq!(with(&format!("env {how} cat f; env {how} A=x ./tool a; pwd")), (0, format!("here\n{d}/sub:a:x\n{d}\n"), String::new()), "{how}");
+    }
+    assert_eq!(with("env --chdir=none cat f"), (125, String::new(), "env: cannot change directory to 'none': No such file or directory\n".into()));
+    assert_eq!(with("env -C sub/f true").0, 125);
+    assert_eq!(with("env -C sub").0, 125);
+    assert_eq!(with("env -i --unset=A X=1; env -u A -uB printenv A B; echo $?; env -i -0 X=1 Y=2 | tr '\\0' ,").1, "X=1\n1\nX=1,Y=2,");
+    assert_eq!(with(r#"env -S "A=5 printenv A"; env -S'printf "%s|" "a b" c\ d' e"#).1, "5\na b|c d|e|");
+    // After an assignment comes the command, whatever it looks like
+    assert_eq!(with("env A=1 -i").0, 127);
+    assert_eq!(with(r#"env -S "'a""#).0, 125);
+}
+
+#[test]
+fn a_script_need_not_be_utf_8() {
+    let dir = TempDir::new("latin-1");
+    fs::write(dir.0.join("comment"), b"# caf\xe9\necho one\n").unwrap();
+    fs::write(dir.0.join("text"), b"echo two\necho caf\xe9\n").unwrap();
+    let d = dir.0.display();
+    assert_eq!(run_with(&[], &format!("cd {d}; sh comment; . ./comment")), (0, "one\none\n".into(), String::new()));
+    assert_eq!(run_with(&[], &format!("cd {d}; sh text")), (0, "two\ncaf\u{fffd}\n".into(), "sh: text: line 2: warning: bytes that are not UTF-8 are read as U+FFFD\n".into()));
+    assert_eq!(run_with(&[], &format!("cd {d}; . ./none")).0, 1);
+}
+
+#[test]
 fn type_t_says_what_a_name_is() {
     assert_eq!(run("f() { :; }; type -t f if cd ls; type -t nosuch_x; echo $?", "", 0), "function\nkeyword\nbuiltin\nfile\n1\n");
 }

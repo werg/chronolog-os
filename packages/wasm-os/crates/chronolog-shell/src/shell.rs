@@ -1054,7 +1054,7 @@ impl Shell {
                     return 2;
                 };
                 let abs = coreutils::resolve_path(&self.cwd, file);
-                let Ok(script) = fs::read_to_string(&abs) else {
+                let Ok(script) = read_script(file, &abs, stderr) else {
                     let _ = writeln!(stderr, "sh: {file}: No such file or directory");
                     return 1;
                 };
@@ -1372,34 +1372,73 @@ impl Shell {
         }, |n| n.rem_euclid(256) as i32)
     }
 
-    /// `env [-i] [-u name] [NAME=value...] [command [args...]]`
+    /// `env [-i] [-0] [-u name] [-C directory] [-S words] [NAME=value...] [command [args...]]`
     fn env(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut child = self.child();
         child.env = self.exported();
         child.attributes = Rc::default();
-        let mut i = 0;
-        while let Some(arg) = args.get(i) {
+        let mut refuse = |why: String| {
+            let _ = writeln!(stderr, "env: {why}");
+            125
+        };
+        let mut args = args.to_vec();
+        let (mut i, mut end, mut directory) = (0, "\n", None);
+        // Options end where the first assignment or the command is
+        while let Some(arg) = args.get(i).filter(|a| a.starts_with('-')).cloned() {
+            i += 1;
             let env = Rc::make_mut(&mut child.env);
-            match (arg.as_str(), arg.split_once('=')) {
-                ("-i" | "-", _) => env.clear(),
-                ("-u", _) => {
-                    i += 1;
-                    if let Some(name) = args.get(i) { env.remove(name); }
-                }
-                ("--" | "-S", _) => {}
-                (_, Some((name, value))) if !name.starts_with('-') => { env.insert(name.into(), value.into()); }
-                _ if arg.starts_with('-') => {
-                    let _ = writeln!(stderr, "env: {}", unsupported(format!("unsupported option {arg}")));
-                    return 125;
-                }
-                _ => break,
+            match arg.as_str() {
+                "--" => break,
+                "-" | "-i" | "--ignore-environment" => { env.clear(); continue; }
+                "-0" | "--null" => { end = "\0"; continue; }
+                _ => {}
             }
+            let taken = [("-u", "--unset"), ("-C", "--chdir"), ("-S", "--split-string")].into_iter().find_map(|(short, long)| {
+                if arg == short || arg == long { return Some((short, None)); }
+                let joined = arg.strip_prefix(long).and_then(|rest| rest.strip_prefix('=')).or_else(|| arg.strip_prefix(short));
+                joined.map(|value| (short, Some(value.to_string())))
+            });
+            let Some((option, value)) = taken else { return refuse(unsupported(format!("unsupported option {arg}"))); };
+            let value = match value {
+                Some(value) => value,
+                None => {
+                    i += 1;
+                    let Some(value) = args.get(i - 1) else { return refuse(format!("option requires an argument -- '{}'", &option[1..])); };
+                    value.clone()
+                }
+            };
+            match option {
+                "-u" => { env.remove(&value); }
+                "-C" => directory = Some(value),
+                _ => {
+                    let Some(words) = split_words(&value) else { return refuse(format!("no terminating quote in -S string: {value}")); };
+                    args.splice(..i, words);
+                    i = 0;
+                }
+            }
+        }
+        while let Some((name, value)) = args.get(i).and_then(|arg| arg.split_once('=')) {
+            Rc::make_mut(&mut child.env).insert(name.into(), value.into());
             i += 1;
         }
         let Some(command) = args.get(i) else {
-            for (name, value) in child.env.iter() { let _ = writeln!(stdout, "{name}={value}"); }
+            if directory.is_some() { return refuse("must specify command with --chdir (-C)".into()); }
+            for (name, value) in child.env.iter() { let _ = write!(stdout, "{name}={value}{end}"); }
             return 0;
         };
+        if end == "\0" { return refuse("cannot specify --null (-0) with command".into()); }
+        if let Some(directory) = directory {
+            let path = coreutils::resolve_path(&self.cwd, &directory);
+            let why = match fs::metadata(&path) {
+                Ok(meta) if meta.is_dir() => None,
+                Ok(_) => Some("Not a directory"),
+                Err(_) => Some("No such file or directory"),
+            };
+            if let Some(why) = why { return refuse(format!("cannot change directory to '{directory}': {why}")); }
+            // A shell that starts there finds that `PWD` is not where it is, and corrects it
+            if child.env.contains_key("PWD") { Rc::make_mut(&mut child.env).insert("PWD".into(), path.clone()); }
+            child.cwd = path;
+        }
         child.dispatch(command, &args[i + 1..], stdin, stdout, stderr)
     }
 
@@ -1701,6 +1740,36 @@ pub enum Token {
     DupFd { fd: u8, from: Option<u8> },
     Heredoc { body: String, expand: bool },
     HereString,
+}
+
+/// The words of an `env -S` string: apart by blanks, but for those in quotes or after a backslash. None: a quote is open at its end.
+fn split_words(text: &str) -> Option<Vec<String>> {
+    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (None, '\'' | '"') => { quote = Some(c); word.get_or_insert_default(); }
+            (None, _) if c.is_ascii_whitespace() => words.extend(word.take()),
+            (None | Some('"'), '\\') => word.get_or_insert_default().push(chars.next()?),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    quote.is_none().then_some(words)
+}
+
+/// The script in the file at `path`. The shell holds text: bytes that are not UTF-8 are read as U+FFFD, and one is told of any outside a comment line.
+fn read_script(name: &str, path: &str, stderr: &mut Vec<u8>) -> std::io::Result<String> {
+    let bytes = match String::from_utf8(fs::read(path)?) {
+        Ok(text) => return Ok(text),
+        Err(e) => e.into_bytes(),
+    };
+    let odd = |line: &[u8]| !line.trim_ascii_start().starts_with(b"#") && std::str::from_utf8(line).is_err();
+    if let Some(at) = bytes.split(|b| *b == b'\n').position(odd) {
+        let _ = writeln!(stderr, "sh: {name}: line {}: warning: bytes that are not UTF-8 are read as U+FFFD", at + 1);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn tokenize(input: &str) -> Vec<Token> {
