@@ -529,8 +529,8 @@ function checkSudoRules(/** @type {{ minQuorum: number, voters: string }} */ { m
 }
 
 const osServiceConfig = (/** @type {string} */ exportName, /** @type {{ accountsTopic: string, minQuorum: number, voters: string }} */ { accountsTopic, minQuorum, voters }) => exportName === 'sudo'
-  ? { accountsTopic, takesFrom: [accountsTopic], ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
-  : { accountsTopic, takesFrom: [accountsTopic] }
+  ? { accountsTopic, takesFrom: [accountsTopic], ...RUN_CLOCK, ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
+  : { accountsTopic, takesFrom: [accountsTopic], ...RUN_CLOCK }
 
 const canonicalJson = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v)

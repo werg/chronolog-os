@@ -21,7 +21,7 @@ export const PROCESS_TREE_PREFIX = 'proc-tree/'
 export const COMMAND_SENDERS = Object.freeze(['os/*', 'vm/*', 'procs', 'procs/*', 'proc-tree/*'])
 
 /**
- * In the binding of each topic that runs programs, and of those they write to: a write may go out up to a
+ * In the binding of every topic with a part in a write that runs programs, and of those it writes to: a write may go out up to a
  * day after its programs saw the clock (`tx.clockMs`), so a long run, a trial somebody looked at and a write
  * made offline are run once. Rules go by the write's date.
  */
