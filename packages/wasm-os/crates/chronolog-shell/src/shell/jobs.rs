@@ -118,7 +118,7 @@ impl Shell {
             return if preserve || sends == 9 { 128 + sends } else { 124 };
         }
         // As a process of its own: what it changes of the shell, and how it ends, is its own
-        let mut child = self.child();
+        let mut child = self.child_of_rest();
         let ends = (limit > 0.0 && limit < 1e6).then(|| Instant::now() + Duration::from_secs_f64(limit * WORK_PER_SECOND));
         child.deadline = [self.deadline, ends].into_iter().flatten().min();
         let status = child.dispatch(command, rest, stdin, stdout, stderr);

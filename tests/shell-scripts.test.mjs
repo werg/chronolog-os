@@ -191,6 +191,38 @@ test('every program of a run sees the mode the shell gave a file outside the dri
   })
 })
 
+test('a program is told the name it was called by, and can seek in the file it reads', async t => {
+  const { app, put } = await openOs(t)
+  // Prints its own name, ended by NUL, then its input from the third byte on; ends with 3 where it can not seek
+  const module = binaryen.parseText(`(module
+    (import "wasi_snapshot_preview1" "args_sizes_get" (func $sizes (param i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "args_get" (func $args (param i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_seek" (func $seek (param i32 i64 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1)
+    (func (export "_start")
+      (drop (call $sizes (i32.const 0) (i32.const 4)))
+      (drop (call $args (i32.const 1024) (i32.const 8192)))
+      (i32.store (i32.const 8) (i32.const 8192)) (i32.store (i32.const 12) (i32.load (i32.const 4)))
+      (drop (call $write (i32.const 1) (i32.const 8) (i32.const 1) (i32.const 24)))
+      (if (call $seek (i32.const 0) (i64.const 2) (i32.const 0) (i32.const 40)) (then (call $exit (i32.const 3))))
+      (i32.store (i32.const 8) (i32.const 32768)) (i32.store (i32.const 12) (i32.const 4096))
+      (drop (call $read (i32.const 0) (i32.const 8) (i32.const 1) (i32.const 24)))
+      (i32.store (i32.const 12) (i32.load (i32.const 24)))
+      (drop (call $write (i32.const 1) (i32.const 8) (i32.const 1) (i32.const 24)))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  const program = { path: '/bin/third', base64: Buffer.from(bytes).toString('base64'), mode: 0o755 }
+  await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: program } }] })).materialized()
+  await put('/bin/named', 'echo "$0"\n', 0o755)
+  await put('/abc', 'abcde\n', 0o644)
+  assert.deepEqual(await run(app, 'PATH=/mnt/bin:$PATH; third < abc; ./bin/third < abc; exec 3< abc; third <&3; named; cat abc | third; echo $?; third <<< abcde; echo $?'), {
+    exitCode: 0, stdout: 'third\0cde\n./bin/third\0cde\nthird\0cde\n/mnt/bin/named\nthird\x003\nthird\x003\n', stderr: '',
+  })
+})
+
 test('a mode staged for a file its run then removed is dropped, and one that is no mode refuses the run', async t => {
   const { app, put } = await openOs(t)
   await put('/kept', 'x', 0o644)

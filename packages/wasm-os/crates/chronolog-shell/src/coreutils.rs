@@ -126,7 +126,9 @@ pub fn try_run(
             0
         }
         "test" | "[" => cmd_test(cmd, args, cwd, stderr),
-        "tar" | "gzip" | "gunzip" | "zcat" | "zstd" | "unzstd" | "zstdcat" =>
+        // The shell starts what this asks for
+        "tar" => crate::archive::tar(args, cwd, stdin, stdout, stderr, &mut |name, _, _| Err(unsupported(format!("it needs {name}")))),
+        "gzip" | "gunzip" | "zcat" | "zstd" | "unzstd" | "zstdcat" =>
             crate::archive::run(cmd, args, cwd, stdin, stdout, stderr),
         "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
         "realpath" => cmd_realpath(args, cwd, stdout, stderr),
@@ -364,7 +366,7 @@ fn seconds(meta: &fs::Metadata) -> std::time::Duration {
 }
 
 fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("ls", args, "aAldtSrRFph1", "", stderr) else { return 2 };
+    let Some(given) = Given::read("ls", args, "aAldtSrRFph1iL", "", stderr) else { return 2 };
     let has = |flag: char| given.has(flag);
     let mut names = given.names.clone();
     if names.is_empty() { names.push(".".into()); }
@@ -387,9 +389,13 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
             let _ = writeln!(stdout, "total {}", if has('h') { human(halves * 512) } else { halves.div_ceil(2).to_string() });
         }
         for (i, (name, path, meta)) in items.iter().enumerate() {
-            let link = if has('l') || has('F') { fs::read_link(path).ok() } else { None };
+            let link = if (has('l') || has('F')) && !(has('L') && Path::new(path).exists()) { fs::read_link(path).ok() } else { None };
             let mode = if link.is_some() { 0o777 } else { modes.get(i).copied().flatten().unwrap_or(if meta.is_dir() { 0o755 } else { 0o644 }) };
             let mark = if link.is_some() { if has('F') && !has('l') { "@" } else { "" } } else if meta.is_dir() && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
+            if has('i') {
+                let number = crate::links::identity(&access::real_path(path).filter(|_| has('L')).unwrap_or_else(|| path.clone())).map_or("?".into(), |(_, number)| number.to_string());
+                let _ = write!(stdout, "{number} ");
+            }
             if has('l') {
                 let kind = if link.is_some() { 'l' } else if meta.is_dir() { 'd' } else { '-' };
                 let leads = link.map(|to| format!(" -> {}", to.display())).unwrap_or_default();
@@ -408,7 +414,7 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
     for name in names {
         let path = resolve_path(cwd, &name);
         // With -l a link is shown, not what it leads to
-        let meta = if has('l') || has('d') { fs::symlink_metadata(&path) } else { fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) };
+        let meta = if (has('l') || has('d')) && !has('L') { fs::symlink_metadata(&path) } else { fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) };
         match meta {
             Ok(meta) if meta.is_dir() && !has('d') => dirs.push((name, path, meta)),
             Ok(meta) => files.push((name, path, meta)),
@@ -446,7 +452,7 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
             if child.starts_with('.') && !has('a') && !has('A') { continue; }
             let at = format!("{}/{child}", path.trim_end_matches('/'));
             // A link that leads nowhere is still an entry
-            let Ok(meta) = (if has('l') { fs::symlink_metadata(&at) } else { fs::metadata(&at).or_else(|_| fs::symlink_metadata(&at)) }) else { continue };
+            let Ok(meta) = (if has('l') && !has('L') { fs::symlink_metadata(&at) } else { fs::metadata(&at).or_else(|_| fs::symlink_metadata(&at)) }) else { continue };
             items.push((child, at, meta));
         }
         sort(&mut items);

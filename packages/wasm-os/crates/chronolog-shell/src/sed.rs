@@ -7,13 +7,17 @@ use crate::support::{unsupported, left_input};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
+use std::rc::Rc;
+
+/// None for an empty one, which is the last that was used.
+type Pattern = Option<Rc<Regex>>;
 
 enum Address {
     Line(usize),
     /// `first~step`
     Step(usize, usize),
     Last,
-    Match(Regex),
+    Match(Pattern),
     /// The second of a range: `+N`
     More(usize),
 }
@@ -32,8 +36,12 @@ enum Action {
     Hold(char),
     Exchange,
     Text(char, String),
+    /// `r`: the file goes out after the line
+    Read(String),
+    /// `w`
+    Write(String),
     Translate(BTreeMap<char, char>),
-    Substitute { regex: Regex, with: Vec<Piece>, global: bool, nth: usize, print: bool },
+    Substitute { regex: Pattern, with: Vec<Piece>, global: bool, nth: usize, print: bool },
     /// A label's command, or the end
     Branch(char, String),
     Label(String),
@@ -100,9 +108,10 @@ impl Parser {
         Err(format!("unterminated command: expected '{end}'"))
     }
 
-    fn regex(&self, text: &str, flags: &str) -> Result<Regex, String> {
+    fn regex(&self, text: &str, flags: &str) -> Result<Pattern, String> {
+        if text.is_empty() { return Ok(None); }
         RegexBuilder::new(&regex_of(text, self.extended)).case_insensitive(flags.contains(['i', 'I'])).multi_line(flags.contains(['m', 'M'])).build()
-            .map_err(|e| format!("invalid regular expression '{text}': {e}"))
+            .map(|regex| Some(Rc::new(regex))).map_err(|e| format!("invalid regular expression '{text}': {e}"))
     }
 
     fn address(&mut self) -> Result<Option<Address>, String> {
@@ -205,6 +214,12 @@ impl Parser {
                     }
                     Action::Text(name, text)
                 }
+                'r' | 'w' => {
+                    self.skip(|c| c == ' ' || c == '\t');
+                    let file = self.line();
+                    if file.is_empty() { return Err("missing filename in r/R/w/W commands".into()); }
+                    if name == 'r' { Action::Read(file) } else { Action::Write(file) }
+                }
                 'y' => {
                     let end = self.delimiter()?;
                     let sides = [self.until(end, false)?, self.until(end, false)?].map(|s| s.replace("\\n", "\n").replace("\\\\", "\\").chars().collect::<Vec<_>>());
@@ -301,18 +316,29 @@ struct Lines<'a> {
     open: bool,
 }
 
-impl Command {
-    fn holds(&mut self, line: usize, last: bool, space: &str) -> bool {
-        let one = |address: &Address| match address {
+/// The pattern to look for, which is then the last one used.
+fn used(pattern: &Pattern, last: &mut Pattern) -> Result<Rc<Regex>, String> {
+    if pattern.is_some() { last.clone_from(pattern); }
+    last.clone().ok_or_else(|| "no previous regular expression".into())
+}
+
+impl Address {
+    fn is(&self, line: usize, last: bool, space: &str, before: &mut Pattern) -> Result<bool, String> {
+        Ok(match self {
             Address::Line(n) => *n == line,
             Address::Step(first, step) => line >= *first && (if *step == 0 { line == *first } else { (line - first) % step == 0 }),
             Address::Last => last,
-            Address::Match(regex) => regex.is_match(space),
+            Address::Match(regex) => used(regex, before)?.is_match(space),
             Address::More(_) => false,
-        };
+        })
+    }
+}
+
+impl Command {
+    fn holds(&mut self, line: usize, last: bool, space: &str, before: &mut Pattern) -> Result<bool, String> {
         let held = match (&self.from, &self.to) {
             (None, _) => true,
-            (Some(from), None) => one(from),
+            (Some(from), None) => from.is(line, last, space, before)?,
             (Some(from), Some(to)) => {
                 // `0,/re/` may end on the first line
                 let zero = matches!(from, Address::Line(0)) && line == 1 && self.inside.is_none();
@@ -322,13 +348,13 @@ impl Command {
                         let (ends, held) = match to {
                             Address::Line(n) => (line >= *n, line <= *n),
                             Address::More(n) => (line >= start + n, true),
-                            _ => (one(to), true),
+                            _ => (to.is(line, last, space, before)?, true),
                         };
                         if ends { self.inside = None; }
-                        held || one(from)
+                        held || from.is(line, last, space, before)?
                     }
                     None => {
-                        let begins = one(from);
+                        let begins = from.is(line, last, space, before)?;
                         let over = match to {
                             Address::Line(n) => *n <= line,
                             Address::More(n) => *n == 0,
@@ -341,12 +367,23 @@ impl Command {
                 }
             }
         };
-        held != self.negated
+        Ok(held != self.negated)
     }
 }
 
+/// What goes from one input to the next.
+#[derive(Default)]
+struct State {
+    hold: String,
+    /// The pattern used last
+    pattern: Pattern,
+    /// What `w` writes to each file
+    files: BTreeMap<String, String>,
+}
+
 /// Run the script over the lines; its output, and the status when it quit.
-fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: bool) -> (String, Option<i32>) {
+fn edit(commands: &mut [Command], input: &mut Lines, state: &mut State, silent: bool, cwd: &str) -> Result<(String, Option<i32>), String> {
+    let State { hold, pattern, files } = state;
     let mut out = String::new();
     let labels: BTreeMap<String, usize> = commands.iter().enumerate().filter_map(|(i, c)| match &c.action {
         Action::Label(name) => Some((name.clone(), i)),
@@ -368,7 +405,7 @@ fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: 
         while at < commands.len() {
             let (line, last) = (input.next, input.next == input.lines.len());
             let end = if last && input.open { "" } else { "\n" };
-            let holds = commands[at].holds(line, last, &space);
+            let holds = commands[at].holds(line, last, &space, pattern)?;
             let command = &commands[at];
             at += 1;
             if !holds {
@@ -407,7 +444,7 @@ fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: 
                         if !silent { out.push_str(&space); out.push('\n'); }
                         space.clear();
                     }
-                    for text in after.drain(..) { out.push_str(&text); out.push('\n'); }
+                    out.extend(after.drain(..));
                     space.push_str(input.lines[input.next]);
                     input.next += 1;
                 }
@@ -416,7 +453,14 @@ fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: 
                 Action::Hold('g') => space.clone_from(hold),
                 Action::Hold(_) => { space.push('\n'); space.push_str(hold); }
                 Action::Exchange => std::mem::swap(&mut space, hold),
-                Action::Text('a', text) => after.push(text.clone()),
+                Action::Text('a', text) => after.push(format!("{text}\n")),
+                // One that is not there is as an empty one
+                Action::Read(file) => after.push(String::from_utf8_lossy(&fs::read(resolve_path(cwd, file)).unwrap_or_default()).into_owned()),
+                Action::Write(file) => {
+                    let to = if file == "/dev/stdout" { &mut out } else { files.entry(file.clone()).or_default() };
+                    to.push_str(&space);
+                    to.push('\n');
+                }
                 Action::Text('i', text) => { out.push_str(text); out.push('\n'); }
                 Action::Text(_, text) => {
                     // A range changes to one text, at its end
@@ -426,6 +470,7 @@ fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: 
                 }
                 Action::Translate(map) => space = space.chars().map(|c| *map.get(&c).unwrap_or(&c)).collect(),
                 Action::Substitute { regex, with, global, nth, print } => {
+                    let regex = used(regex, pattern)?;
                     let mut next = String::new();
                     let mut from = 0;
                     for (i, found) in regex.captures_iter(&space).enumerate() {
@@ -455,11 +500,11 @@ fn edit(commands: &mut [Command], input: &mut Lines, hold: &mut String, silent: 
             out.push_str(&space);
             if !open || !after.is_empty() { out.push('\n'); }
         }
-        for text in after { out.push_str(&text); out.push('\n'); }
-        if quit.is_some() { return (out, quit); }
+        out.extend(after.drain(..));
+        if quit.is_some() { return Ok((out, quit)); }
         if kept { continue 'lines; }
     }
-    (out, None)
+    Ok((out, None))
 }
 
 pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -527,6 +572,15 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
             if !label.is_empty() && !known.contains(&label) { return fail(&format!("can't find label for jump to '{label}'")); }
         }
     }
+    // The files of `w` are there, and empty, before the first line is read
+    let mut state = State::default();
+    for command in &commands {
+        if let Action::Write(file) = &command.action {
+            if file == "/dev/stdout" { continue; }
+            if let Err(e) = fs::write(resolve_path(cwd, file), "") { return fail(&format!("couldn't open file {file}: {e}")) + 3; }
+            state.files.insert(file.clone(), String::new());
+        }
+    }
     let mut rc = 0;
     let mut texts: Vec<(Option<String>, String)> = Vec::new();
     if files.is_empty() { texts.push((None, String::from_utf8_lossy(stdin).into_owned())); }
@@ -547,11 +601,14 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
             Err(_) => rc = fail(&format!("can't read {file}: No such file or directory")) + 1,
         }
     }
-    let mut hold = String::new();
+    let mut code = None;
     for (path, text) in &texts {
         let lines: Vec<&str> = text.split_terminator('\n').collect();
         let mut input = Lines { lines, next: 0, open: !text.is_empty() && !text.ends_with('\n') };
-        let (mut out, quit) = edit(&mut commands, &mut input, &mut hold, silent);
+        let (mut out, quit) = match edit(&mut commands, &mut input, &mut state, silent, cwd) {
+            Ok(edited) => edited,
+            Err(e) => return fail(&format!("-e expression: {e}")),
+        };
         if quit.is_some() && path.is_none() && input.next < input.lines.len() { left_input(stdin); }
         if let (Some(suffix), Some(path)) = (&in_place, path) {
             // What `q` left unread stays in the file
@@ -563,7 +620,11 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
         } else {
             stdout.extend(out.bytes());
         }
-        if let Some(code) = quit { return code; }
+        code = quit;
+        if code.is_some() { break; }
     }
-    rc
+    for (file, text) in state.files {
+        if let Err(e) = fs::write(resolve_path(cwd, &file), text) { return fail(&format!("couldn't write to {file}: {e}")) + 3; }
+    }
+    code.unwrap_or(rc)
 }

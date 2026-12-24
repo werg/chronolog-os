@@ -168,7 +168,7 @@ mod system {
     /// The number `program` answers for each argument.
     fn ask(program: &[u8], args: &[String]) -> Result<Vec<u32>, String> {
         fs::write(FILE, program).map_err(|e| e.to_string())?;
-        let ran = sdk::spawn_path(FILE, args, &Default::default(), "/", b"");
+        let ran = sdk::spawn_path(FILE, args, &Default::default(), "/", sdk::Stdin::Bytes(b""));
         let _ = fs::remove_file(FILE);
         match ran {
             Ok(res) if res.exit_code == 0 && res.stdout.len() == args.len() * 4 =>

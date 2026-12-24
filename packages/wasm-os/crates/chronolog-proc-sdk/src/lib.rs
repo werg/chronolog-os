@@ -430,6 +430,14 @@ fn fd_file(_fd: i32) -> std::fs::File {
     unreachable!("spawn_path runs only on WASI")
 }
 
+/// What a program reads as its standard input.
+pub enum Stdin<'a> {
+    /// Through a pipe.
+    Bytes(&'a [u8]),
+    /// From where the open file is, and the program can seek in it.
+    File(std::fs::File),
+}
+
 /// Run the Wasm program file at the absolute `path` (`./hello` after the caller resolved it, or a
 /// package file such as `/pkg/python3/bin/python3.wasm`) with `stdin`, capturing its output, as
 /// `spawn_package` does for a package's command. A child runs to completion inside the spawn, so
@@ -439,16 +447,21 @@ pub fn spawn_path(
     args: &[String],
     env: &std::collections::BTreeMap<String, String>,
     cwd: &str,
-    stdin: &[u8],
+    stdin: Stdin,
 ) -> Result<SpawnResult, String> {
     use std::io::{Read, Write};
-    let (in_r, mut in_w) = pipe_pair()?;
+    let in_r = match stdin {
+        Stdin::File(file) => file,
+        Stdin::Bytes(bytes) => {
+            let (in_r, mut in_w) = pipe_pair()?;
+            // The child runs inside posix_spawn, so its whole stdin waits in the pipe first: up to
+            // the pipe's 4 MiB, past which this is an error.
+            in_w.write_all(bytes).map_err(|e| format!("spawn_stdin:{e}"))?;
+            in_r
+        }
+    };
     let (mut out_r, out_w) = pipe_pair()?;
     let (mut err_r, err_w) = pipe_pair()?;
-    // The child runs inside posix_spawn, so its whole stdin waits in the pipe first: up to the
-    // pipe's 4 MiB, past which this is an error.
-    in_w.write_all(stdin).map_err(|e| format!("spawn_stdin:{e}"))?;
-    drop(in_w);
     let mut argv = Vec::new();
     for a in args { argv.extend_from_slice(a.as_bytes()); argv.push(0); }
     let mut envs = Vec::new();

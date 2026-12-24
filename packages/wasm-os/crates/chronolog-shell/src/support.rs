@@ -67,7 +67,7 @@ pub fn short_options<'a>(cmd: &str, args: &'a [String]) -> Cow<'a, [String]> {
     let known: &[(&str, &str)] = match cmd {
         "cat" => &[("number", "-n")],
         "ls" => &[("all", "-a"), ("almost-all", "-A"), ("recursive", "-R"), ("reverse", "-r"), ("human-readable", "-h"), ("directory", "-d"),
-            ("classify", "-F"), ("color", ""), ("color=", "")],
+            ("inode", "-i"), ("dereference", "-L"), ("classify", "-F"), ("color", ""), ("color=", "")],
         "mkdir" => &[("parents", "-p"), ("verbose", "-v"), ("mode=", "-m")],
         "rm" => &[("recursive", "-r"), ("force", "-f"), ("verbose", "-v"), ("dir", "-d")],
         "rmdir" => &[("parents", "-p"), ("verbose", "-v"), ("ignore-fail-on-non-empty", "-I")],
