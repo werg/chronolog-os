@@ -13,6 +13,7 @@ import { bindProcTree, deliverToProc, signalProc, spawnProc, stepProc } from '..
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { openGuestWrites, promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -83,11 +84,8 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   await createOs(app, { packages: {}, name: 'dev' })
   const executions = countShellExecutions(t)
   // A read-only command runs as a simulation first. An account's first command creates its account,
-  // so this one wrote: it is submitted under the simulation's id and time and reuses its run. An
-  // explicit author time is kept for the submit however long the simulation takes (see
-  // submitAuthorTime for the default).
-  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true,
-    authorTimeMs: app.session.nextAuthorTime('os') })
+  // so this one wrote: it is submitted as the simulated request and reuses its run.
+  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true })
   assert.equal(first.ephemeral, false)
   assert.equal(first.modified, true)
   assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
@@ -263,7 +261,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
 test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'db', 'source', 'mail', 'sudo'] })
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', claimedAccounts: true })
   await bindOsServices(app)
@@ -402,25 +400,25 @@ test('a precompiled program binds with the memory it was compiled for', async t 
   await bindProcTree(app, { programs: [{ name: 'big', compiledProgram: program, maxFuel: 100_000 }] })
 })
 
-test('applyFrom accepts live signed output but refuses a replay of an earlier staged proc command', async t => {
-  const { app } = await openSession(t, { topics: ['source', 'procs'] })
+test('a process tree takes a message once, with the write that sent it, and only from the topics its binding names', async t => {
+  const { app } = await openSession(t, { topics: ['os/sender', 'other', 'procs'] })
   const { ref: module } = await putPackageDag(app.cas, {
-    name: 'test/staged-source', version: '1.0.0', runtime: 'esm-quickjs', exports: { '.': 'index.mjs' },
+    name: 'test/sender', version: '1.0.0', runtime: 'esm-quickjs', exports: { '.': 'index.mjs' },
     files: { 'index.mjs': `export default { reduce(state, tx) {
       if (tx.intent === 'hold') return { ok: true, state }
-      return { ok: true, state: { staged: { opId: tx.opId, topics: { procs: [
+      return { ok: true, state: {}, applies: [{ topic: 'procs', commands: [
         { command: 'deliver', arguments: { pid: 'receiver', data: 'once' } },
-      ] } } } }
+      ] }] }
     } }` },
   }, 'public')
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module })).ok, true)
+  for (const topic of ['os/sender', 'other']) assert.equal((await app.session.bindTopic({ domain: 'os', topic, module })).ok, true)
   const bound = await bindProcTree(app, { compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 })
   await spawnProc(app, { pid: 'receiver', descriptorRef: bound.descriptorRef })
-  const apply = update('procs', 'applyFrom', { topic: 'source' })
-  const batch = command => [update('source', command, {}), apply]
-  assert.equal((await submitUpdates(app, batch('stage'))).outcome, 'accepted')
-  assert.equal((await submitUpdates(app, batch('hold'))).rejectionCode, 'proc:nothing_to_apply',
-    'an earlier fact cannot replay an already consumed staged proc command')
+  assert.equal((await submitUpdates(app, [update('os/sender', 'send', {})])).outcome, 'accepted')
+  assert.equal((await submitUpdates(app, [update('os/sender', 'hold', {})])).outcome, 'accepted')
+  const commands = [{ command: 'deliver', arguments: { pid: 'receiver', data: 'again' } }]
+  assert.equal((await submitUpdates(app, [update('os/sender', 'hold', {}), update('procs', 'applyFrom', { commands })])).rejectionCode, 'APPLY_ONLY_BY_FOLD:procs')
+  assert.match((await submitUpdates(app, [update('other', 'send', {})])).rejectionCode ?? '', /^APPLY_NOT_TAKEN:procs/u)
   const receiver = await app.query('procs', { query: 'get', arguments: { pid: 'receiver' } })
   assert.deepEqual(receiver.inbox.map(item => item.data), ['once'])
 })
@@ -472,7 +470,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   const forge = await submitUpdates(anonApp, [writeFile('/var/mail/bob.mbox', 'From alice\nforgery')])
   assert.equal(forge.outcome, 'accepted')
   assert.equal((await submitUpdates(anonApp, [writeFile('/var/spool/sudo/approved.json', '{"status":"approved"}')])).outcome, 'accepted')
-  assert.equal((await submitUpdates(anonApp, [writeFile('/var/mail/invalid', 'fake'), update('mail', 'applyFrom', { topic: 'vfs' })])).rejectionCode, 'mail:source_denied', 'mail applyFrom may only read its configured signed OS source')
+  assert.equal((await submitUpdates(anonApp, [writeFile('/var/mail/invalid', 'fake'), update('mail', 'applyFrom', { commands: [{ command: 'send', arguments: { to: 'bob', body: 'fake' } }] })])).rejectionCode, 'APPLY_ONLY_BY_FOLD:mail', 'mail takes messages only from what a run of its OS sent')
   const shellRead = await runOnOs(anonApp, { name: 'guarded', cmd: 'chronolog mail read bob' })
   assert.ok(shellRead.result)
   assert.deepEqual(JSON.parse(shellRead.result.stdout), [message], 'raw VFS mail must not appear in the signed mailbox')
@@ -511,7 +509,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
   await app.sync()
   const created = await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
   // Guests decide derivations only by a grant of a role with `decide` to @anyone or @signed-in

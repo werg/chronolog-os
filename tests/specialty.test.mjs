@@ -16,6 +16,7 @@ import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
@@ -36,7 +37,7 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     t.after(() => app.close())
     await app.sync()
     const imports = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
-    assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+    assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
     await app.sync()
     const name = 'dev'
     await createOs(app, { name, maxFuel: pkgName === 'typst' ? 2_000_000_000 : undefined })

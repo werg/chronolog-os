@@ -18,6 +18,7 @@ import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { tempDir } from './temp-dir.mjs';
 import { imagePython } from './image-python.mjs';
 import { present } from './present.mjs';
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 /** `code` on the image's Python, with `modules` of the OS's sources and `files` beside them. */
 function runPy(/** @type {string} */ code, /** @type {{ modules?: string[], files?: Record<string, string> }} */ { modules = [], files = {} } = {}) {
@@ -74,7 +75,7 @@ test('guest OS shell runs native WASI chronolog-tools (zip, unzip, npm), dd, nod
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
 
   // Bare createOs with ONLY directly-compiled WASI coding tools (ZERO Python needed!)
@@ -164,7 +165,7 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
   await submitter.sync()
 
   const std = await seedStandardModules(submitter.cas)
-  assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
+  assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await submitter.sync()
   await createOs(submitter, { name: 'dev', packages: {} })
 
@@ -325,7 +326,7 @@ test('node answers as Node 24 does: inspect, the event loop, require and child_p
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   await installStarterPackages(app, { name: 'dev', packages: ['node'] })
@@ -391,7 +392,7 @@ test('node streams print what Node prints, and commands of npm packages get thei
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   await installStarterPackages(app, { name: 'dev', packages: ['node', 'chronolog-tools'] })
@@ -458,7 +459,7 @@ test('python3 has sqlite3, runs asyncio, and starts itself and the shell\'s comm
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
 

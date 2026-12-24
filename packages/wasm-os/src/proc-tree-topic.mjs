@@ -1,12 +1,13 @@
-import { appliesOf, procTreeComponent as component } from 'chronolog/proc-tree'
+import { procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
-import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
+import { applySent, fieldsMatch } from './staged-topic.mjs'
 import { noteKernelRuns } from './kernel-runs.mjs'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
 
 /** @typedef {import('./shapes.mjs').ProcRecord} ProcRecord */
 /** @typedef {import('./shapes.mjs').Refusal} Refusal */
+/** @typedef {import('./shapes.mjs').SentCommands} SentCommands */
 /** @typedef {import('./shapes.mjs').TopicEvent} TopicEvent */
 /** @typedef {import('./shapes.mjs').VfsState} VfsState */
 /** @typedef {{ incarnation: number, sequence: number, digest: string }} WatchCursor what a service process last saw of a topic it watches */
@@ -16,13 +17,14 @@ import { canonicalJson, sha256 } from 'chronolog:crypto'
 /**
  * The tree's state with what this program adds. It is null before the first command.
  * @typedef {import('./shapes.mjs').ProcTreeState & { watchCursors?: Record<string, WatchCursor>, jobTemplates?: JobTemplate[],
- *   virtualHttp?: Record<string, VirtualHttpClaim> }} TreeState
+ *   virtualHttp?: Record<string, VirtualHttpClaim>, launches?: Record<string, Launch> }} TreeState
  */
+/** @typedef {{ source: string, spawn: JobSpawn }} Launch what an OS's `exec` sent, until the `start` of the same write runs it */
 /** @typedef {Record<string, unknown> & { action?: string }} ProcCommand a signed command's fields, each checked before use */
 /** @typedef {import('./shapes.mjs').OsTx<ProcCommand>} ProcTx */
 /** @typedef {import('./shapes.mjs').OsContext<{ derive?: { descriptors?: readonly string[] }, capabilities?: unknown } | null>} ProcContext */
-/** @typedef {{ ok: true, state: TreeState, events: TopicEvent[] }} ProcDone */
-/** @typedef {{ ok: true, state: TreeState, events?: readonly TopicEvent[], applies?: readonly string[] } | Refusal} ProcOutcome `applies`: the topics that take what its programs wrote, right after it */
+/** @typedef {{ ok: true, state: TreeState, events: TopicEvent[], applies?: readonly SentCommands[] }} ProcDone */
+/** @typedef {{ ok: true, state: TreeState, events?: readonly TopicEvent[], applies?: readonly SentCommands[] } | Refusal} ProcOutcome `applies`: what its programs wrote, for the topics that take it right after it */
 /** @typedef {{ expectedProcess?: unknown, inputAfter?: unknown }} DeliveryGuards */
 
 /**
@@ -75,7 +77,7 @@ function watch(state, tx, ctx) {
   const next = { incarnation, sequence: sequence + 1, digest }
   const eventId = sha256(JSON.stringify([key, incarnation, next.sequence, digest]))
   /** @type {ProcOutcome} */
-  const baseline = { ok: true, state: { ...state, driveOutput: null, staged: null } }
+  const baseline = { ok: true, state }
   const result = previous ? reduceProc(state, { ...tx, payload: { action: 'deliver', pid, kind: 'message',
     data: JSON.stringify({ type: 'watch', topic: subject, prefix, eventId, sequence: next.sequence }), step: false } }, ctx) : baseline
   if (!result.ok) return result
@@ -123,7 +125,7 @@ function virtualHttpAction(state, tx, ctx) {
       if (record.author !== tx.author || record.claimToken !== claimToken || record.status !== 'claimed') return refuse('virtual_http_claimed')
       return { ok: true, state }
     }
-    return { ok: true, state: { ...state, driveOutput: null, staged: null,
+    return { ok: true, state: { ...state,
       virtualHttp: { ...records, [pid]: { ...effect, status: 'claimed', author: tx.author, claimToken } } } }
   }
   if (!(record?.id === effectId && record.author === tx.author && record.claimToken === claimToken && record.status === 'claimed')) {
@@ -217,6 +219,7 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
   return { ...result, state: { ...result.state, procs,
     ...(state?.watchCursors ? { watchCursors: state.watchCursors } : {}),
     ...(state?.jobTemplates ? { jobTemplates: state.jobTemplates } : {}),
+    ...(state?.launches ? { launches: state.launches } : {}),
     ...(claims ? { virtualHttp: claims } : {}),
   } }
 }
@@ -241,7 +244,7 @@ function usableTemplate(tree, entry) {
 }
 
 /**
- * An OS launch's spawn, as its reducer staged it.
+ * An OS launch's spawn, as its reducer sent it.
  * @typedef {object} JobSpawn
  * @property {string} pid
  * @property {string} descriptorRef
@@ -259,7 +262,7 @@ function applyJob(state, tx, ctx, source, input) {
       input.env?.PYTHONSTARTUP || input.env?.CHRONOLOG_PYTHON_LIBDIRS || input.capabilities || !input.runFirstQuantum ||
       !ctx.config?.derive?.descriptors?.includes(input.descriptorRef)) return cold()
   const exec = tx.updates[tx.updateIndex - 1]
-  // The source folded and applied this update before: an exec, whose `command` is what to run
+  // The source folded this update right before: an exec, whose `command` is what to run
   const execInput = /** @type {{ command?: { argv?: string[], env?: unknown }, pid?: string } | null | undefined} */ (exec?.input)
   const argv = execInput?.command?.argv
   const prog = argv?.[0]
@@ -291,7 +294,7 @@ function applyJob(state, tx, ctx, source, input) {
   const target = tx.updates[tx.updateIndex].topic
   // Per-PID process tree topics (`proc-tree/<prog>-<uuid>`) never host later independent
   // launches; creating a local `tpl-*` child there leaks an unusable orphan template.
-  if (!result.ok || result.state.driveOutput || result.state.staged ||
+  if (!result.ok || result.applies ||
       (target.startsWith('proc-tree/') && !target.startsWith('proc-tree/tpl-'))) return result
   const p = procOf(result.state, input.pid)
   if (p?.step !== 1 || p.status !== 'waiting' || (p.waitReason !== 'stdin' && p.waitReason !== 'input') || !p.checkpointRoot ||
@@ -359,6 +362,8 @@ function interact(state, tx, ctx) {
   }
   /** @type {TopicEvent[]} */
   const events = []
+  /** @type {(readonly SentCommands[] | undefined)[]} */
+  const sent = []
   for (let i = 0; i < steps.length; i++) {
     const { data, expect } = steps[i] ?? {}
     if (i < steps.length - 1 && (expect?.status !== 'stdin' || expect.write !== undefined)) return refuse('prompt_changed')
@@ -366,9 +371,10 @@ function interact(state, tx, ctx) {
       i === 0 ? { expectedProcess, inputAfter } : {})
     if (!result.ok) return result
     events.push(...result.events)
+    sent.push(result.applies)
     state = result.state
   }
-  return { ok: true, state, events }
+  return { ok: true, state, events, ...sentBy(sent) }
 }
 
 /** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @param {unknown} pid @param {unknown} data @param {StepExpectation | undefined} expect @param {DeliveryGuards} guards */
@@ -381,15 +387,15 @@ function checkedDelivery(state, tx, ctx, pid, data, expect, guards) {
   if (!result.ok) return result
   const after = procOf(result.state, pid)
   if (!after || after.incarnation !== before.incarnation || after.httpRequest || after.frame?.request ||
-      result.state.staged || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
+      result.applies?.some(({ topic }) => topic !== (state.drive ?? 'vfs')) || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
         : after.status !== 'waiting' || after.waitReason !== 'stdin')) return refuse('prompt_changed')
-  const writes = result.state.driveOutput?.commands ?? []
+  const writes = result.applies?.[0]?.commands ?? []
   if (expect.write === undefined ? writes.length !== 0 :
     typeof expect.write !== 'string' || writes.length !== 1 || writes[0].command !== 'writeFile' ||
     writes[0].arguments.path !== expect.write) return refuse('prompt_changed')
   if (expect.lines !== undefined || expect.tail !== undefined) {
-    const prior = before.deltaOp === tx.opId ? before.stdoutDelta : ''
-    if (after.deltaOp !== tx.opId || !after.stdoutDelta?.startsWith(prior)) return refuse('prompt_changed')
+    const prior = before.deltaFact === tx.factId ? before.stdoutDelta : ''
+    if (after.deltaFact !== tx.factId || !after.stdoutDelta?.startsWith(prior)) return refuse('prompt_changed')
     // Compare literal fields. Treat cursor positioning as a field boundary.
     // Unknown terminal protocols must ask the user instead of guessing.
     const fields = after.stdoutDelta.slice(prior.length).replace(/\x1b\[[0-9;]*m|\x1b[()][A-Z0-9]/gu, '')
@@ -420,15 +426,40 @@ function slimProcHistory(proc) {
 
 /** @typedef {Record<string, unknown> & { query?: string, kind?: string, history?: string, pid?: string, arguments?: { history?: string } }} TreeQuery */
 
-/** What other topics staged for this tree. @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
-function applyStaged(state, tx, ctx) {
-  const source = tx.payload.topic
-  return applyStagedTopic(state, tx, ctx, { source, code: 'proc', apply(next, command, input) {
-    // An OS topic's exec: its reducer chose the job build, account environment and budget.
-    if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') &&
+/** @param {readonly (readonly SentCommands[] | undefined)[]} parts @returns {{ applies?: SentCommands[] }} what several commands in a row sent, topic by topic */
+function sentBy(parts) {
+  /** @type {Map<string, import('./shapes.mjs').StagedCommand[]>} */
+  const topics = new Map()
+  for (const { topic, commands } of parts.flatMap(part => part ?? [])) topics.set(topic, [...(topics.get(topic) ?? []), ...commands])
+  return topics.size > 0 ? { applies: [...topics].map(([topic, commands]) => ({ topic, commands })) } : {}
+}
+
+/**
+ * Run what an OS's `exec` sent right before, in the same write. The tree only holds that `spawn` until
+ * here: what the program writes at its start goes to other topics, and a topic that is being sent
+ * commands can send none on.
+ * @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome}
+ */
+function start(state, tx, ctx) {
+  const pid = tx.payload.pid
+  const launch = typeof pid === 'string' ? own(state?.launches, pid) : null
+  if (launch === null) return refuse('nothing_to_start')
+  const { launches, ...tree } = state
+  const { [/** @type {string} */ (pid)]: _, ...others } = /** @type {Record<string, Launch>} */ (launches)
+  const next = Object.keys(others).length > 0 ? { ...tree, launches: others } : tree
+  return protectLaunch(applyJob(next, tx, ctx, launch.source, launch.spawn), launch.spawn, tx.payload.protectFile, ctx)
+}
+
+/** What other topics sent this tree. @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
+function applyFrom(state, tx, ctx) {
+  const source = /** @type {{ topic: string }} */ (tx.from).topic
+  return applySent(state, tx, (next, command, input) => {
+    // An OS topic's exec: its reducer chose the job build, account environment and budget, and checked that a `start` follows.
+    if (command === 'spawn' && source.startsWith('os/') &&
         (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
-      const launch = /** @type {JobSpawn} */ (/** @type {unknown} */ (input)) // the OS reducer wrote these fields
-      return protectLaunch(applyJob(next, tx, ctx, source, launch), launch, tx.payload.protectFile, ctx)
+      const spawn = /** @type {JobSpawn} */ (/** @type {unknown} */ (input)) // the OS reducer wrote these fields
+      if (own(next?.launches, spawn.pid) !== null) return refuse('pid_exists')
+      return { ok: true, state: { ...next, launches: { ...next?.launches, [spawn.pid]: { source, spawn } } }, events: [] }
     }
     if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
       return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
@@ -437,7 +468,7 @@ function applyStaged(state, tx, ctx) {
       return reduceProc(next, { ...tx, payload: { ...input, action: 'signal' } }, ctx)
     }
     return { ok: false, code: 'proc:invalid_staged_write' }
-  } })
+  })
 }
 
 /** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
@@ -445,7 +476,8 @@ function act(state, tx, ctx) {
   if (tx.payload.action === 'interact') return interact(state, tx, ctx)
   if (tx.payload.action === 'watch') return watch(state, tx, ctx)
   if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
-  return tx.payload.action === 'applyFrom' ? applyStaged(state, tx, ctx) : reduceProc(state, tx, ctx)
+  if (tx.payload.action === 'start') return start(state, tx, ctx)
+  return tx.payload.action === 'applyFrom' ? applyFrom(state, tx, ctx) : reduceProc(state, tx, ctx)
 }
 
 /** The processes that ran in this part, which wrote files, name the step (`savedStep`). @param {TreeState | null} before @param {TreeState} state @returns {TreeState} */
@@ -462,13 +494,12 @@ export default componentProgram({
   /** @param {TreeState} state @param {ProcTx} tx @param {ProcContext} ctx @returns {ProcOutcome} */
   reduce(state, tx, ctx) {
     // Whatever runs a process (its start, a step, input, a signal, a resize) can make it write files.
-    // The tree names the drive that takes them right after this part, as its author (Chronolog
-    // docs/PARALLEL_FOLDS.md, derived applies). A drive that refuses one refuses the operation, so no
-    // program goes on as if its file were there.
+    // They go to the drive right after this part, as its author (`applies`, Chronolog
+    // docs/PARALLEL_FOLDS.md). A drive that refuses one refuses the operation, so no program goes on as
+    // if its file were there.
     const result = act(state, tx, ctx)
-    const applies = result.ok ? appliesOf(result.state, tx) : []
-    if (!result.ok || applies.length === 0) return result
-    return { ...result, state: applies.includes(result.state.drive ?? 'vfs') ? noteSaved(state, result.state) : result.state, applies }
+    if (!result.ok || !result.applies?.some(({ topic }) => topic === (result.state.drive ?? 'vfs'))) return result
+    return { ...result, state: noteSaved(state, result.state) }
   },
   /** @param {TreeState | null} state @param {TreeQuery | null} query @param {ProcContext} ctx */
   query(state, query, ctx) {
@@ -497,8 +528,9 @@ export default componentProgram({
       { name: 'watch', description: 'Commit a service watch cursor and enqueue its wake atomically', input: anyObj },
       { name: 'claimVirtualHttp', description: 'Claim one active virtual HTTP request before an external call', input: anyObj },
       { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
-      { name: 'applyFrom', description: 'Apply signed deliveries and signals, and an OS exec\'s spawn',
-        input: { type: 'object', properties: { topic: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['topic'], additionalProperties: false } }],
+      { name: 'start', description: 'Run the program that an OS exec earlier in this write chose',
+        input: { type: 'object', properties: { pid: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['pid'], additionalProperties: false } },
+      { name: 'applyFrom', description: 'What other topics sent with this write: deliveries, signals and an OS exec\'s program (only the fold)', input: anyObj }],
     queries: [...desc.queries,
       { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },
       { name: 'virtualHttp', description: 'Read a process virtual HTTP claim or receipt digest', input: anyObj }] }

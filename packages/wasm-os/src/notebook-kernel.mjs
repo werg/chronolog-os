@@ -8,7 +8,7 @@
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
-import { submitAuthorTime } from './author-time.mjs'
+import { afterTrial } from './trial.mjs'
 import { observeOperation, queryOptionalTopic, refusalReason, writeAndWatch } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import { stepOutputReader } from './run-output.mjs'
@@ -1043,10 +1043,9 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
     async apply(updates, { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
         throw refusal('stale', 'The kernel moved on before this run was sent.')
-      /** @type {{ operationId?: string, authorTimeMs?: number } | undefined} */
-      let identity
+      let tried = {}
       if (simulate) {
-        const preview = /** @type {{ outcomes?: { outcome?: string, reason?: string | null }[], operationId?: string, authorTimeMs?: number,
+        const preview = /** @type {{ outcomes?: { outcome?: string, reason?: string | null }[], operationId?: string,
           states?: Record<string, import('./shapes.mjs').ProcTreeState | undefined> }} */ (await simulate({ updates, ...(signal && { signal }) }))
         const outcomes = preview?.outcomes
         const deniedAt = Array.isArray(outcomes) ? outcomes.findIndex(item => item?.outcome !== 'accepted') : -1
@@ -1061,15 +1060,10 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
           if (proc) projected[pid] = proc
         }
         check(projected)
-        // A submit with an explicit id bypasses implicit simulation matching.
-        // Keep the preview's identity, so that the run it made is not made again.
-        if (typeof preview.operationId === 'string') {
-          identity = { operationId: preview.operationId }
-          if (Number.isSafeInteger(preview.authorTimeMs)) identity.authorTimeMs = submitAuthorTime(app, domain, /** @type {number} */ (preview.authorTimeMs))
-        }
+        tried = afterTrial(preview)
       }
       if (signal?.aborted) throw interrupted()
-      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, attest, updates, ...identity, ...(signal && { signal }) })
+      const { op, accepted, reason } = await writeAndWatch(app).write({ domain, attest, updates, ...tried, ...(signal && { signal }) })
       if (!accepted) throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
       /** @type {KernelProcs} */
       const procs = {}

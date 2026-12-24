@@ -15,6 +15,7 @@ import { COMMAND_MEMORY_BYTES, imagePackages, LEAF_COMMAND_FUEL, PREINSTALLED_FO
 import { prebuildWasiToolBuilds, putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const MIB = 1024 * 1024
 const wasm = wat => {
@@ -88,7 +89,7 @@ test('each program runs within its package\'s limits wherever it starts, clamped
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const ref = async (name, wasmBytes, /** @type {{ maxFuel?: number, maxMemoryBytes?: number } | null} */ limits = null) => (await putWasiToolPackage(app.cas, { name, wasmBytes, limits })).ref
   const packages = {

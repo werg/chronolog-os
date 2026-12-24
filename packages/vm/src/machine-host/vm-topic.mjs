@@ -1,7 +1,7 @@
 //! The `vm/<name>` topic: a shared machine as a durable reducer. It sleeps as state and wakes only
 //! for a command: `run` asks `chronolog:derive` for the command's output, which a replica takes from
-//! an eligible claim still valid for its drive or computes itself, and the same fact's `vfs` part
-//! (`applyFrom`) applies the drive writes the command made.
+//! an eligible claim still valid for its drive or computes itself, and the files the command wrote
+//! go to the drive with the same write (`applies`).
 //!
 //! What is kept on the log is the invocation, not the conditions one run happened to meet. A
 //! command depends on as little as it can:
@@ -39,13 +39,13 @@
 //!   (`query { query: 'result', operationId }`: the fact's `request.id`).
 //!   Inside, the command reads the log as its fact sees it (`chronolog query`, `chronolog sql`:
 //!   see `log-port.mjs`); what it read is part of its claim. It writes the drive, and the SQL
-//!   topics it may (`writes: ['db', 'db/<name>']`): their writes are staged here (`staged`) and the
-//!   run returns the topics it wrote as derived applies (the drive when it wrote files, each
-//!   staged topic), which the fold applies right after it, so the command and all its writes are
-//!   one atomic write with one signed part (`applyDrive: false` leaves the drive). A write to a topic it may not
-//!   write rejects it (`vm:undeclared_write`). A run that makes no user, keeps no
-//!   session and stages nothing keeps the state as it was, so runs on one machine go on at once; `driveOutput` and `staged` are written only by a command that
-//!   stages something, and their `opId` names its write.
+//!   topics it may (`writes: ['db', 'db/<name>']`): the run returns what it
+//!   wrote for the drive and for each topic (`applies`), and the fold hands them on right after it, so
+//!   the command and all its writes are one atomic write with one signed part. Each of those topics
+//!   names this one in its binding (`config.takesFrom`). `applyDrive: false` leaves the drive and
+//!   answers with its commands (`unsaved`). A write to a topic it may not
+//!   write rejects it (`vm:undeclared_write`). A run that makes no user and
+//!   keeps no session keeps the state as it was, so runs on one machine go on at once.
 //! - `boot { bundle, ramSize?, profile?, maxCycles? }`: make the image by booting Linux in a derivation
 //!   (`bundle`: a `cas:sha256-` page file of firmware, kernel, initrd and arguments; see the machine
 //!   host's `bootImage`). The image is replaced and every session ends. An administrator's
@@ -82,9 +82,9 @@ import {
   mayWrite,
   resolveAccountForRun,
   signerPrincipal as resolveSignerPrincipal,
-  signsApply,
+  sending,
 } from './accounts.mjs'
-/** @import { DriveOutput, OsAccount, OsAccounts, OsContext, OsOwner, OsTx, StagedWrites } from '../../../wasm-os/src/shapes.mjs' */
+/** @import { OsAccount, OsAccounts, OsContext, OsOwner, OsTx, StagedCommand } from '../../../wasm-os/src/shapes.mjs' */
 /** @import { MachineOutput, MachineState } from './entry.mjs' */
 /** @import { CommandResult, MachineCommand } from './run.mjs' */
 
@@ -98,8 +98,6 @@ import {
  * @property {OsAccounts} accounts
  * @property {number} nextUid
  * @property {Record<string, VmSession>} sessions
- * @property {DriveOutput | null} driveOutput
- * @property {StagedWrites | null} staged
  */
 /**
  * The binding's config (`vmTopicConfig`).
@@ -231,27 +229,19 @@ function run(state, input, tx, ctx) {
   if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
   const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: /** @type {MachineState} kept for a session */ (out.machine), step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
   const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
-  const driveCommands = Array.isArray(out.commands) ? out.commands : []
-  const stagedTopics = Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort()
-  // Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the topics the fold runs `applyFrom` this
-  // topic on right after the run
-  const applies = [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics].filter(t => t !== tx.updates?.[tx.updateIndex]?.topic)
-  // Written only when it stages something: `opId` tells this fact's from an earlier one's
-  const stagesDrive = driveCommands.length > 0
-  const stagesTopics = Object.keys(staged).length > 0
-  const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid)) ||
-    stagesDrive || stagesTopics
+  const driveCommands = /** @type {import('../../../wasm-os/src/shapes.mjs').StagedCommand[]} */ (Array.isArray(out.commands) ? out.commands : [])
+  const saves = input.applyDrive !== false
+  const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid))
   return {
     ok: true,
     ...(changes ? { state: {
       ...state,
       ...(shared === null ? { accounts, nextUid } : {}),
       sessions,
-      ...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
-      ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
     } } : { keep: true }),
-    result: { opId: tx.opId, session, principal, user: account.user, command: ran, result: out.result, cycles: out.cycles },
-    ...(applies.length > 0 ? { applies } : {}),
+    result: { opId: tx.opId, session, principal, user: account.user, command: ran,
+      ...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}), result: out.result, cycles: out.cycles },
+    ...sending(state.drive, saves ? driveCommands : [], staged),
   }
 }
 
@@ -280,17 +270,16 @@ function boot(state, input, tx, ctx) {
     context: { drive: ctx.topic(state.drive), users: [] },
   }))
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}`, detail: String(out.console ?? '').slice(-400) }
-  const driveCommands = Array.isArray(out.commands) ? out.commands : []
+  const driveCommands = /** @type {import('../../../wasm-os/src/shapes.mjs').StagedCommand[]} */ (Array.isArray(out.commands) ? out.commands : [])
   return {
     ok: true,
     state: {
       ...state,
       image: out.machine,
       sessions: {},
-      ...(driveCommands.length > 0 ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
     },
     result: { opId: tx.opId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, result: out.result, cycles: out.cycles },
-    ...(driveCommands.length > 0 ? { applies: [state.drive] } : {}),
+    ...sending(state.drive, driveCommands),
   }
 }
 
@@ -318,7 +307,6 @@ export default {
     const action = typeof tx.intent === 'string' ? tx.intent : input.action
     if (!mayWrite(tx, ctx)) return { ok: false, code: 'vm:not_owner' }
     if (state?.format !== VM_TOPIC_FORMAT) return { ok: false, code: 'vm:not_initialized' }
-    if (signsApply(tx)) return { ok: false, code: 'vm:applies_itself' }
     if (action === 'run') return run(state, input, tx, ctx)
     if (action === 'boot') {
       if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }
@@ -328,12 +316,12 @@ export default {
       if (ctx.config?.accountsFrom !== undefined) return { ok: false, code: 'vm:accounts_elsewhere' }
       const claimed = claimAccount(state, tx, ctx, input.name, { systemNames: SYSTEM_NAMES, codePrefix: 'vm', sha256 })
       if (!claimed.ok) return { ok: false, code: claimed.code }
-      return { ok: true, state: { ...state, accounts: claimed.accounts, nextUid: claimed.nextUid, driveOutput: null, staged: null } }
+      return { ok: true, state: { ...state, accounts: claimed.accounts, nextUid: claimed.nextUid } }
     }
     if (action === 'image') {
       if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }
       if (!isMachine(input.machine)) return { ok: false, code: 'vm:invalid_machine' }
-      return { ok: true, state: { ...state, image: input.machine, driveOutput: null, staged: null } }
+      return { ok: true, state: { ...state, image: input.machine } }
     }
     if (action === 'promote' || action === 'end') {
       const s = typeof input.session === 'string' ? state.sessions[input.session] : undefined
@@ -342,7 +330,7 @@ export default {
         return { ok: false, code: action === 'promote' ? 'vm:admin_only' : 'vm:not_your_session' }
       }
       const { [/** @type {string} a session found above */ (input.session)]: _gone, ...rest } = state.sessions
-      return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }), driveOutput: null, staged: null } }
+      return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }) } }
     }
     return { ok: false, code: 'vm:unknown_command' }
   },

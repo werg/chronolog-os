@@ -8,6 +8,7 @@ import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/k
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 test('install exactly the reviewed /mnt bytes as a public WASI package in one fact', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -23,7 +24,7 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name })
@@ -80,7 +81,7 @@ test('install a module larger than a run records inline, which the drive keeps b
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
@@ -113,7 +114,7 @@ test('a command named c++ installs and runs, and the shell runs a program file b
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
@@ -189,7 +190,7 @@ test('install-built admits a program with exceptions, but not one that exports a
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev' })
 

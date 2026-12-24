@@ -43,6 +43,23 @@ device, and the prompt is a job of its image.
 - Programs in `@chronolog/wasm-apps` are `wasi-proc-v3`: run them with `executeWasiProcV3`.
 - A moment's history lists no withdrawn write.
 - One binding for every process tree is named `proc-tree/*` (`bindTopic({ topic: 'proc-tree/*' })`), not `proc-tree`.
+- What a run, a machine or a process writes to other topics goes out with its answer, in the same write.
+  Its state keeps nothing of it: `driveOutput`, `staged` and `deltaOp` are gone (a process has `deltaFact`).
+  A trial shows it as `applies: [{ topic, commands }]` in the outcomes of `simulate` and of a branch's `submit`.
+  With `applyDrive: false` the drive's commands are in the result, as `unsaved`.
+- A topic that takes such writes names who sends them: bind it with
+  `config: { takesFrom: COMMAND_SENDERS }` (from `./jobs`), else the run is refused as
+  `APPLY_NOT_TAKEN:<topic>`. `createOs`, `bindOsVfs` and the rest of this package do so for their topics.
+  A program of your own gets them as `applyFrom { commands }`, and the sender is `tx.from.topic`.
+- `exec` is followed by `start { pid, protectFile, useTemplate }` to the process tree in the same write, else
+  it is refused as `os:exec_unstarted`. `execOnOs` does both. `terminalJobStart(argv, pid, cwd)` gives its
+  arguments, in place of `terminalJobApply`.
+- `upgradeOsServices` updates the mail and sudo programs and keeps the page's rules. `setSudoRules(app, { minQuorum, voters })`
+  changes those.
+- `isOsRunModifying(state, outcome, before)` and `isMachineRunModifying` take the whole outcome.
+- The session dates every write. `submitAuthorTime` is gone, and so is `authorTimeMs` in `runOnOs`,
+  `runOnMachine`, `prepareProcessSubmission` and `planProcOperation`: a write with a date of its own is refused for good
+  when it comes too late, any other is written again.
 - There is one OS image, the whole one: `awk`, `bc`, `dc`, `diff`, `ed`, `less` and `lua` are in every OS.
   The option `exceptions` is gone from `createOs`, `upgradeOs`, `installOsHost`, `osImageRoot`,
   `osImageDigest`, `preinstalledPackages`, `installOsPackageFromVfs` and the rest: leave it out.
@@ -229,7 +246,7 @@ It does not replace a prebound drive. To compose the policy before binding, use
 ```js
 import { bindOsServices, runOnOs } from '@chronolog/wasm-os'
 
-await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo (pass `minQuorum` to raise every quorum)
+await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo (pass `minQuorum` to raise every quorum; later: `setSudoRules`)
 await runOnOs(app, { name: 'dev', cmd: 'chronolog mail send alice "Hello"', writes: ['mail'] })
 const mail = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
 ```
@@ -287,11 +304,11 @@ Set either service topic to `null` to omit it. The CLI accepts
 - **Foreground jobs:** a terminal runs a terminal program (nano, sqlite3, bc)
   as a resumable process on its tty. `execOnOs(app, { name, argv, pid, tty:
   {cols, rows} })` submits `[os/<name> exec {command: {argv, cwd?, env?}, pid,
-  tty, permissions?}, procs applyFrom os/<name>]`. The OS topic picks the
+  tty, permissions?}, procs start {pid}]`. The OS topic picks the
   program's job build (an installed package's `job`, else the binding's
-  `jobs`), the caller's account environment and the fuel budget, and stages the
-  spawn; the process tree applies it in the same fact or the exec is refused
-  (`os:exec_unapplied`). A program with no job build is refused
+  `jobs`), the caller's account environment and the fuel budget, and sends the
+  process tree the spawn, which `start` runs in the same write; without it the exec is refused
+  (`os:exec_unstarted`). A program with no job build is refused
   (`os:not_a_terminal_program`); run it with `run`. Every input then is one
   `procs deliver {kind: 'stdin', step: true}` operation: the terminal's line
   discipline echoes and edits in cooked mode, passes bytes in raw mode, and
@@ -311,11 +328,12 @@ Set either service topic to `null` to omit it. The CLI accepts
   `PYTHON_FUEL` (32 billion, enough for a pip install) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
   `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
-All staged actions apply through the target topic's `applyFrom` in the same
-write, or roll back with the rest of the operation. A `run` returns the topics
-it wrote as derived applies (the drive when it wrote files, each topic it
-staged writes to), so its signed write is the run alone; signing one of them as
-well is refused (`os:applies_itself`). `writes` is what a
+What a run or process writes to other topics (files for the drive, rows, pushes,
+messages) goes to them with its answer (`applies`) and applies in the same write,
+or the whole write is refused. So its signed write is the run alone. A topic takes
+such commands only from the topics its binding names: bind your own database or
+process tree with `config: { takesFrom: COMMAND_SENDERS }` (`jobs.mjs`), or its
+part is refused with `APPLY_NOT_TAKEN:<topic>`. `writes` is what a
 run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
 `sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are

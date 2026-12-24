@@ -13,6 +13,7 @@ import { applyEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { sqlExec } from '../packages/vm/src/db.mjs'
 import { neverAnchors, promptly } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 test('installs, deferred commands, SQL writes and process steps complete on a log that never settles', { timeout: 600_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -29,7 +30,7 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[module], imports })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })
@@ -67,7 +68,7 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   assert.equal((await op.inspect()).finalized, false, 'the log must not have settled anything')
 })
 
-test('runOnOs submits a read-only command that turned out to write under its simulation\'s id and time', async () => {
+test('runOnOs submits a read-only command that turned out to write as the request it simulated', async () => {
   const calls = []
   // a stand-in session: no real command both looks read-only and writes on demand
   /** @type {any} */
@@ -78,7 +79,7 @@ test('runOnOs submits a read-only command that turned out to write under its sim
     async simulate(submission) {
       calls.push(['simulate', submission])
       const results = [{ operationId: submission.operationId, result: { stdout: 'x' } }]
-      return { outcomes: [{ outcome: 'accepted' }], states: { 'os/dev': { results, commands: 1, driveOutput: { commands: [{}] } } } }
+      return { outcomes: [{ outcome: 'accepted', applies: [{ topic: 'vfs', commands: [{ command: 'mkdir', arguments: { path: '/x' } }] }] }], states: { 'os/dev': { results, commands: 1 } } }
     },
     async submit(submission) {
       calls.push(['submit', submission])
@@ -95,8 +96,8 @@ test('runOnOs submits a read-only command that turned out to write under its sim
   assert.deepEqual(calls.map(c => c[0]), ['simulate', 'submit'])
   assert.equal(surprise.ephemeral, false)
   assert.deepEqual(calls[0][1].updates[0].input.writes, ['notes'], 'the OS\'s policy bounds what a run may write')
-  assert.equal(calls[1][1].operationId, calls[0][1].operationId, 'the submit reuses the simulated run')
-  assert.equal(calls[1][1].authorTimeMs, calls[0][1].authorTimeMs, 'the submit reuses the simulated run')
+  assert.equal(calls[1][1].operationId, calls[0][1].operationId, 'the submit is the simulated request')
+  assert.equal('authorTimeMs' in calls[1][1], false, 'the session dates it, and so writes it again when it is late')
   assert.deepEqual(calls[1][1].updates, calls[0][1].updates)
 })
 

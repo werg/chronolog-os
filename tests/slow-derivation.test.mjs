@@ -2,7 +2,7 @@
 // A computation that outlasts the settlement window is never refused as late. A write's author
 // time is what its signers' window is measured from, so the OS queues the intent at once and runs
 // a long command afterwards (`attest: 'deferred'`, the execution claim recorded as its own fact
-// authored when the run ends), and a submit after a long simulation (a read-only command that wrote) takes a fresh author time.
+// authored when the run ends), and a submit after a simulation (a read-only command that wrote) is dated when it goes out.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -76,7 +76,7 @@ test('a command that runs longer than the settlement window is accepted', { time
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/slow', encoding: 'utf8' } }))?.text, 'slow\n')
 })
 
-test('a submit after a simulation longer than the window takes a fresh author time', { timeout: 180_000 }, async t => {
+test('a submit after a simulation longer than the window is dated when it goes out', { timeout: 180_000 }, async t => {
   // A read-only command runs as a simulation first; an account's first one writes (it creates the
   // account), so it is submitted after the simulation
   const { app } = await setup(t, { claim: false })

@@ -206,13 +206,14 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   assert.equal(logged.ephemeral, false)
   assert.equal(logged.result?.stdout, 'first-ok\n')
 
-  // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote
+  // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote, and holds it
   const kept = await (await app.submit({ operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',
     input: { command: { cmd: 'echo kept > /mnt/kept.txt' }, applyDrive: false } }] })).materialized()
   assert.equal(kept.outcome, 'accepted', kept.rejectionCode ?? undefined)
   const keptResult = await app.query('os/dev', { query: 'result', operationId: 'os.kept' })
   assert.equal(keptResult?.result?.exitCode, 0)
   assert.ok(keptResult.wrote.some(p => p.endsWith('kept.txt')), 'the run wrote the file')
+  assert.deepEqual(keptResult.unsaved?.map(c => [c.command, c.arguments.path]), [['writeFile', '/kept.txt']])
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/kept.txt', encoding: 'utf8' } }).catch(() => null))?.text, undefined,
     'applyDrive: false leaves the drive')
   // The nearest applied case: the same command without it writes the file

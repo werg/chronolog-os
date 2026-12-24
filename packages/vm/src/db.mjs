@@ -6,7 +6,7 @@
 //! Errors are `SqlError`s with a short `code` and SQLite's own message.
 
 import { observeOperation, submitOperation, operationError } from '../../wasm-os/src/operation.mjs'
-import { submitAuthorTime } from '../../wasm-os/src/author-time.mjs'
+import { afterTrial } from '../../wasm-os/src/trial.mjs'
 import { createBuiltinRuntime, machineProvider, sqliteProvider } from '@chronolog/peer-session/log-service'
 
 import { isReadStatement, ROW_FORMATS, renderRows, SqlError, sqlErrorFrom } from './machine-host/sql-text.mjs'
@@ -97,11 +97,8 @@ export async function sqlExec(app, /** @type {SqlExecOptions} */ { topic = DEFAU
   if (outcome?.outcome !== 'accepted') throw sqlErrorFrom(outcome?.reason ?? 'rejected')
   if (dryRun) return { opId: null, dbRoot: /** @type {{ dbRoot?: string | null } | undefined} */ (sim.states?.[topic])?.dbRoot ?? null }
 
-  const domain = app.session?.domainOfTopic?.(topic)
   const id = operationId ?? sim.operationId
-  const op = await submitOperation(app, { updates, operationId: id,
-    ...(domain && Number.isSafeInteger(sim.authorTimeMs) && { authorTimeMs: submitAuthorTime(app, domain, /** @type {number} checked */ (sim.authorTimeMs)) }),
-  })
+  const op = await submitOperation(app, { updates, operationId: id, ...afterTrial(sim) })
   // Answer from this device's fold, like any optimistic write; finality is not waited for.
   const folded = async () => {
     const mat = await observeOperation(op)

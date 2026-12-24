@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: foreground jobs. A terminal runs a terminal program (nano, sqlite3, a REPL) as a
 // resumable process attached to its tty. `os/<name> exec` picks the program's job build and the
-// caller's account environment, and stages the spawn; `<procs> applyFrom os/<name>` applies it in
-// the same fact. From then on the process is an ordinary proc-tree process: keystrokes are stdin
+// caller's account environment, and sends the process tree its spawn; `<procs> start` runs it in the
+// same write. From then on the process is an ordinary proc-tree process: keystrokes are stdin
 // deliveries, the terminal size is `resize`, and it may be forked while it waits.
 // One small static import: a terminal page loads `foregroundArgv` alone.
 import { OS_PATH } from './accounts.mjs'
@@ -11,6 +11,14 @@ const kernel = () => import('@chronolog/peer-session/kernel')
 // A tree address is stable across retries and independent of window ownership.
 // A fork stays on its parent's topic, even though its own PID differs.
 export const PROCESS_TREE_PREFIX = 'proc-tree/'
+
+/**
+ * The topics whose programs write files, rows, pushes and messages to other topics of their domain: shell
+ * runs, machines and processes. A topic takes them only when its binding says so (`config.takesFrom`):
+ * every drive, database, source repository and process tree of an OS does. What they send is still
+ * judged as its author's.
+ */
+export const COMMAND_SENDERS = Object.freeze(['os/*', 'vm/*', 'procs', 'procs/*', 'proc-tree/*'])
 const VALID_PID = /^[A-Za-z0-9._-]{1,64}$/u
 
 /** @returns {string} */
@@ -411,7 +419,7 @@ export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /
  * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
  * the process. `permissions` says who else may type into it, step it, signal it or fork it
  * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
- * (`["db"]` for `chronolog.execute`); a step that stages a write must apply that topic in its fact.
+ * (`["db"]` for `chronolog.execute`); what a step writes arrives there with that step.
  * @param {import('./shapes.mjs').OsApp} app
  * @param {ExecOnOsOptions} options
  * @returns {Promise<import('./shapes.mjs').ProcView | null>}
@@ -428,7 +436,7 @@ export async function execOnOs(app, {
   }
   const updates = [
     { topic, command: 'exec', input },
-    { topic: procs, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
+    { topic: procs, command: 'start', input: { command: 'start', arguments: { pid, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
   ]
   let phase = 'submit'
   try {

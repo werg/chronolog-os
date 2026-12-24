@@ -53,11 +53,11 @@ import {
   stoppedCommands,
   takeBackCommand,
   whenFolded,
+  setSudoRules,
   upgradeOsServicesFromBytes,
   bindInstalledOs,
   OWNER_SETTLEMENT,
   osSettlement,
-  submitAuthorTime,
 } from './os-browser.mjs'
 
 export {
@@ -69,7 +69,6 @@ export {
   readOsImageRoot,
   OWNER_SETTLEMENT,
   osSettlement,
-  submitAuthorTime,
   base64ToBytes,
   base64ToUtf8,
   bindOsServicesFromBytes,
@@ -91,6 +90,7 @@ export {
   stoppedCommands,
   takeBackCommand,
   whenFolded,
+  setSudoRules,
   upgradeOsServicesFromBytes,
 }
 
@@ -810,9 +810,9 @@ export function jobDescriptors(config) {
 }
 
 /** @typedef {Partial<import('./os-browser.mjs').OsServicesFromBytesOptions> & { name?: string }} OsServicesOptions `name`: the OS whose accounts sign */
-/** `upgradeOsServicesFromBytes` for the OS `name`: bring bound mail and sudo to this package's reducers and to these rules. @param {OsBindApp} app @param {OsServicesOptions} [options] */
-export function upgradeOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
-  return upgradeOsServicesFromBytes(app, { ...options, accountsTopic })
+/** `upgradeOsServicesFromBytes` for the OS `name`: bring bound mail and sudo to this package's program. @param {OsBindApp} app @param {Pick<OsServicesOptions, 'name' | 'accountsTopic' | 'mail' | 'sudo'>} [options] */
+export function upgradeOsServices(app, { name = 'dev', accountsTopic = osTopic(name), mail, sudo } = {}) {
+  return upgradeOsServicesFromBytes(app, { accountsTopic, mail, sudo })
 }
 
 /** Bind the signed mail ledger and sudo vote. @param {OsBindApp} app @param {OsServicesOptions & { domain?: string }} [options] */

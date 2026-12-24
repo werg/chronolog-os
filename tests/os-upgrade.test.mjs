@@ -188,7 +188,7 @@ test('foreground exec routes to the root binding and rejects a different signed 
   for (const rootPid of ['one', 'two']) await bindJobTree(g.app, { name: 'dev', rootPid })
   await assert.rejects(bindJobTree(g.app, { name: 'dev', rootPid: 'one' }), /OS_TREE_ALREADY_BOUND/)
   const launch = (pid, procs = PROCESS_TREE_PREFIX) => g.exec(['echo'], pid, { procs })
-  await assert.rejects(launch('one', processTreeTopic('two')), /os:exec_unapplied/, 'exec must not redirect a spawn')
+  await assert.rejects(launch('one', processTreeTopic('two')), /os:exec_unstarted/, 'exec must not redirect a spawn')
   await launch('one')
   const other = await launch('two')
   await deliverToProc(g.app, { topic: processTreeTopic('one'), pid: 'one', kind: 'stdin', data: 'hi\n', step: true })
@@ -234,7 +234,7 @@ test('a tree keeps seeding warm templates: an ended one leaves the list and the 
 
 test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bindings', { timeout: 120_000 }, async t => {
   const { putProcTreeProgram, deliverToProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
-  const { processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')
+  const { COMMAND_SENDERS, processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
     { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
   const bindings = () => /** @type {ReadonlyMap<string, any>} */ (present(g.app.session.authority).latest().registers.bindings) // configs are JSON values
@@ -247,7 +247,7 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
     topic: 'proc-tree/*',
     module,
     imports: std,
-    config: { instanceCommands: ['spawn', 'applyFrom'], derive: { descriptors: [oldDesc] } },
+    config: { instanceCommands: ['spawn', 'applyFrom'], takesFrom: COMMAND_SENDERS, derive: { descriptors: [oldDesc] } },
   })
   assert.equal(bound.ok, true, bound.ok === false ? bound.code : undefined)
   await g.exec(['echo'], 'before-up', { procs: PROCESS_TREE_PREFIX })

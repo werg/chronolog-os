@@ -112,13 +112,13 @@ export function noteKernelRuns(proc, tx, payload, sha256) {
     for (const request of lines(payload.data)) {
       if (request.op !== 'execute' || !runId(request.id) || !cellId(request.cell) || typeof request.source !== 'string') continue
       const run = { id: /** @type {string} */ (request.id), cell: /** @type {string} */ (request.cell), source: sha256(request.source),
-        fact: /** @type {string} */ (tx.factId ?? tx.opId), operation: tx.operationId ?? null, author: /** @type {string} */ (tx.author), at: tx.authorTimestampMs ?? null }
+        fact: /** @type {string} */ (tx.factId), operation: tx.operationId ?? null, author: /** @type {string} */ (tx.author), at: tx.authorTimestampMs ?? null }
       runs = [...runs.filter(item => item.id !== request.id), run]
       changed = true
     }
   }
   const open = (/** @type {KernelRun} */ run) => run.reply === undefined && run.replyRef === undefined
-  if (runs.some(open) && typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId) {
+  if (runs.some(open) && typeof proc.stdoutDelta === 'string' && proc.deltaFact === tx.factId) {
     for (const frame of lines(proc.stdoutDelta, FRAME_MARK)) {
       if (frame.type !== 'execute_reply' || !Array.isArray(frame.outputs)) continue
       const at = runs.findIndex(run => run.id === frame.id && open(run))

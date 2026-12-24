@@ -15,6 +15,7 @@ import {
 } from '../packages/wasm-os/src/http.mjs'
 import { TEST_QUIET_MS, neverAnchors, promptly, quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const requests = {
   get: { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' },
@@ -63,7 +64,7 @@ async function setup(t, /** @type {{ settlement?: ReturnType<typeof quickSettlem
   }
   const app = await open(alice)
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const { programs } = await bindProcTree(app, {
     maxMemoryBytes: 262144,

@@ -160,7 +160,7 @@ test('vm topic: a run signs only itself: what it wrote applies as derived applie
   assert.equal(first.keep, undefined, 'a new user changes the state')
   const known = first.state
   const again = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op2' }), ctx)
-  assert.equal(again.keep, true, 'a run that makes no user, keeps no session and stages nothing')
+  assert.equal(again.keep, true, 'a run that makes no user and keeps no session')
   assert.equal(again.state, undefined)
   assert.equal(again.applies, undefined)
   assert.equal(again.result.opId, 'op2')
@@ -168,19 +168,18 @@ test('vm topic: a run signs only itself: what it wrote applies as derived applie
   const kept = { factId: 'f', operationId: 'o2', authorHex: owner, timeMs: 5, result: again.result }
   assert.equal(vm.query(known, { query: 'result', operationId: 'o2' }, { results: () => [kept] }).factId, 'f')
   assert.deepEqual(vm.query(known, null, { results: () => null }).results, [])
+  const files = [{ command: 'writeFile', arguments: { path: '/a', text: 'x' } }], rows = [{ command: 'exec', arguments: { sql: 'x' } }]
   const derive = globalThis.__vmTopicStubs.derive
-  globalThis.__vmTopicStubs.derive = req => /** @type {any} derives commands the stub's type never does */ ({ ...derive(req), commands: [{ command: 'writeFile', arguments: { path: '/a', text: 'x' } }], writes: { db: [{ command: 'exec', arguments: { sql: 'x' } }] } })
+  globalThis.__vmTopicStubs.derive = req => /** @type {any} derives commands the stub's type never does */ ({ ...derive(req), commands: files, writes: { db: rows } })
   try {
     const self = { topic: 'vm/dev', input: { command: 'run' } }
     const wrote = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op3', updates: [self], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'] } }), ctx)
     assert.equal(wrote.ok, true, wrote.code)
-    assert.deepEqual(wrote.applies, ['vfs', 'db'], 'the drive and each staged topic apply right after the run')
-    assert.deepEqual(wrote.state.driveOutput.opId, 'op3')
-    const signedVfs = { topic: 'vfs', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } }
-    const signed = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op4', updates: [self, signedVfs], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'] } }), ctx)
-    assert.equal(signed.code, 'vm:applies_itself', 'the run names the drive, so a write that names it too would apply twice')
+    assert.deepEqual(wrote.applies, [{ topic: 'vfs', commands: files }, { topic: 'db', commands: rows }], 'the drive and each topic get what the run wrote right after it')
+    assert.equal(wrote.keep, true, 'and nothing of it stays in the state')
     const noDrive = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op5', updates: [self], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'], applyDrive: false } }), ctx)
-    assert.deepEqual(noDrive.applies, ['db'], 'applyDrive: false leaves the drive')
+    assert.deepEqual(noDrive.applies, [{ topic: 'db', commands: rows }], 'applyDrive: false leaves the drive')
+    assert.deepEqual([noDrive.result.unsaved, wrote.result.unsaved], [files, undefined], 'and answers with what it left out')
   } finally {
     globalThis.__vmTopicStubs.derive = derive
   }

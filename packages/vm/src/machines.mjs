@@ -29,7 +29,7 @@ import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULT
 import { REDUCERS as OS_REDUCERS } from '../../wasm-os/src/reducers.generated.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
 import { observeOperation, submitOperation } from '../../wasm-os/src/operation.mjs'
-import { submitAuthorTime } from '../../wasm-os/src/author-time.mjs'
+import { afterTrial } from '../../wasm-os/src/trial.mjs'
 import { ensureDefaultJets } from '../../wasm-os/src/jets.mjs'
 /** @import { Cas, OsOwner, Session, Submitted, TopicReader } from '../../wasm-os/src/shapes.mjs' */
 /** @import { MachineState } from './machine-host/entry.mjs' */
@@ -159,7 +159,7 @@ export function installMachineHost(cas) {
  */
 export function vmTopicState(machine, { drive = 'vfs' } = {}) {
   if (machine !== null && machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
-  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {}, driveOutput: null, staged: null }
+  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {} }
 }
 
 /**
@@ -465,20 +465,15 @@ export async function claimMachineAccount(app, /** @type {{ name: string, user: 
 }
 
 /**
- * Return `true` iff a simulated `vm/<name>` run (`run`: its record, `outcomes[0].result`) mutated VFS, staged SQL/source writes, a stateful
- * VM session, or accounts.
- * @param {(Partial<Pick<VmState, 'accounts' | 'driveOutput' | 'staged'>>) | null | undefined} simState
- * @param {{ opId?: string } | null | undefined} run
+ * Return `true` iff a simulated `vm/<name>` run sent anything to the drive or another topic, kept a session, or made an account.
+ * @param {Partial<Pick<VmState, 'accounts'>> | null | undefined} simState
+ * @param {{ applies?: readonly unknown[] } | null | undefined} outcome the run's (`outcomes[0]`)
  * @param {{ count?: number, accounts?: object | null } | null} [beforeState] an `accountCount` answer, or a state
  */
-export function isMachineRunModifying(simState, run, beforeState = null, /** @type {{ session?: string | null }} */ { session = null } = {}) {
+export function isMachineRunModifying(simState, outcome, beforeState = null, /** @type {{ session?: string | null }} */ { session = null } = {}) {
   if (session !== null) return true
   if (!simState || typeof simState !== 'object') return false
-  // What the run staged names its write (`opId`): an earlier command's stays in the state
-  const opId = run?.opId
-  const own = (/** @type {{ opId?: string } | null | undefined} */ staged) => staged?.opId === opId
-  if (own(simState.driveOutput) && Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
-  if (own(simState.staged) && simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
+  if ((outcome?.applies?.length ?? 0) > 0) return true
   const beforeAccounts = typeof beforeState?.count === 'number'
     ? beforeState.count
     : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
@@ -507,7 +502,6 @@ export function isMachineRunModifying(simState, run, beforeState = null, /** @ty
  * @property {readonly string[]} [writes]
  * @property {string} [domain]
  * @property {string | null} [operationId]
- * @property {number | null} [authorTimeMs]
  * @property {boolean | 'deferred'} [attest]
  * @property {boolean} [wait]
  * @property {'never' | 'auto' | 'always'} [ephemeral]
@@ -523,7 +517,6 @@ export function isMachineRunModifying(simState, run, beforeState = null, /** @ty
  * @property {boolean} modified
  * @property {boolean} [queued]
  * @property {Submitted} [operation]
- * @property {string} [factId]
  */
 /**
  * Run a command on the shared machine `name` as this device's member.
@@ -547,10 +540,8 @@ export function isMachineRunModifying(simState, run, beforeState = null, /** @ty
  * @param {Session} app
  * @returns {Promise<MachineRun>}
  */
-export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', operationId = null, authorTimeMs = null, attest = 'deferred', wait = true, ephemeral = 'never' }) {
+export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', operationId = null, attest = 'deferred', wait = true, ephemeral = 'never' }) {
   const topic = machineTopic(name)
-  const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
-  let submitAtMs = startedAtMs
   const id = operationId ?? `vm.${globalThis.crypto.randomUUID()}`
   const command = {
     ...(argv !== null ? { argv: argv.map(String) } : { cmd: String(cmd ?? '') }),
@@ -564,15 +555,14 @@ export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { nam
   // One signed part: the machine applies the drive and the topics the run wrote right after it
   // (derived applies, as an OS run does)
   const updates = [{ topic, command: 'run', input: runInput }]
+  let tried = {}
 
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && session === null && typeof app.simulate === 'function')) {
     const before = ephemeral === 'always' ? null : /** @type {{ count?: number } | null} */ (await app.query(topic, { query: 'accountCount' }).catch(() => null))
-    const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
-    // A long simulation leaves its author time stale: submit at a fresh one then (and run again)
-    if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
+    const sim = await app.simulate({ updates, operationId: id })
     const simState = /** @type {VmState | undefined} */ (sim.states?.[topic]), ran = /** @type {VmRunRecord | undefined} */ (sim.outcomes?.[0]?.result)
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isMachineRunModifying(simState, ran, before, { session })
+    const modified = ephemeral !== 'always' && allAccepted && isMachineRunModifying(simState, sim.outcomes[0], before, { session })
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason
@@ -582,31 +572,17 @@ export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { nam
       }
       return { operationId: id, result: ran?.result ?? null, ephemeral: true, modified: false }
     }
+    tried = afterTrial(sim)
   }
 
-  if (attest === 'deferred' && typeof app.submit === 'function') {
-    const op = await submitOperation(app, { domain, operationId: id, authorTimeMs: submitAtMs, attest: 'deferred', updates })
-    if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
-    // A deferred intent folds here once the service has it back; that fold, not finality, answers.
-    await observeOperation(op, 'caughtUp', () => app.caughtUp())
-    const done = await observeOperation(op)
-    const found = await observeOperation(op, 'readback', () => machineResult(app, { name, operationId: id }))
-    if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
-    return { operationId: id, result: null, code: done.rejectionCode ?? 'vm:not_settled', ephemeral: false, modified: false }
-  }
-
-  const identity = { operationId: id }
-  const written = await observeOperation(identity, 'submit', () => app.session.authorCommand({
-    domain, topic, command: 'run', request: { id }, authorTimeMs: submitAtMs, attest,
-    input: runInput,
-  }))
-  if (!wait) return { operationId: id, factId: written.factId, queued: true, ephemeral: false, modified: true }
-  await observeOperation(identity, 'caughtUp', () => app.caughtUp())
-  // The sync may have found the run late: it is written again now, before its result is read
-  if (app.session.requeuePending?.(written.factId)) await observeOperation(identity, 'caughtUp', () => app.session.writeLateAgain())
-  const found = await observeOperation(identity, 'readback', () => machineResult(app, { name, operationId: id }))
+  const op = await submitOperation(app, { domain, operationId: id, ...tried, attest, updates })
+  if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
+  // A deferred intent folds here once the service has it back; that fold, not finality, answers.
+  await observeOperation(op, 'caughtUp', () => app.caughtUp())
+  const done = await observeOperation(op)
+  const found = await observeOperation(op, 'readback', () => machineResult(app, { name, operationId: id }))
   if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
-  return { operationId: id, result: null, code: written.provisionalOutcome?.reason ?? 'vm:not_settled', ephemeral: false, modified: false }
+  return { operationId: id, result: null, code: done.rejectionCode ?? 'vm:not_settled', ephemeral: false, modified: false }
 }
 
 /**

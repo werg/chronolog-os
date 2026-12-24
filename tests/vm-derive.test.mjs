@@ -14,6 +14,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { createMachine, installMachineHost, linuxBootBundle, putBootBundle, runOnMachine, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession, quickSettlement } from './helpers.mjs'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
@@ -53,7 +54,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     }
     const submitter = await session(alice, { mode: 'execute' })
     const std = await seedStandardModules(cas)
-    for (const [topic, module, imports, config, initialState] of /** @type {any[][]} mixed bindings */ ([['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]])) {
+    for (const [topic, module, imports, config, initialState] of /** @type {any[][]} mixed bindings */ ([['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true, takesFrom: COMMAND_SENDERS }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true, takesFrom: COMMAND_SENDERS }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]])) {
       const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config, ...(initialState !== undefined ? { initialState } : {}) })
       assert.equal(r.ok, true, `bind ${topic}: ${/** @type {any} */ (r).code}`)
     }
@@ -317,7 +318,7 @@ test('createMachine: a second machine with a boot key this device booted starts 
   try {
     await app.sync()
     const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
     await app.sync()
     const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
     let t0 = Date.now()

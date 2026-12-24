@@ -11,6 +11,7 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { readDriveFile, readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
+import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 // A 300-byte line doubled ten times: 307,200 bytes.
@@ -40,7 +41,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   }
   const app = await open(owner, { policy: { mode: 'execute' } })
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
@@ -128,7 +129,7 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const write = async args => {
     const done = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()

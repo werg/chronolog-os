@@ -19,7 +19,7 @@ Rather than forcing every shell command, Git push, or developer tool into a 256 
 - **Read-only CAS `/pkg/<name>`**: immutable Wasm packages hot-installed in 1 fact (`installOsPackage`) with zero reboots and zero checkpoint bloat.
 - **Direct `chronolog_proc` imports**: `log_query`, `sql_query`, `sql_exec`, `source_query`, `source_push`, `cas_get`, `cas_put`, `sha256`, `sha1`, `deflate_raw`, `inflate_raw`, `spawn`.
 - **In-process coreutils + CAS-native Git**: zero subprocess overhead for everyday POSIX pipelines and wire-compatible `chronolog/source` Git (`init`, `add`, `commit`, `push`, `clone`, `pull`, `log`, `diff`, `status`, `branch`, `checkout`).
-- **Atomic multi-topic facts**: writes to `/mnt`, `db`, and `source` stage in `driveOutput` / `staged` and apply atomically via `applyFrom` in the exact same fact.
+- **Atomic multi-topic facts**: writes to `/mnt`, `db` and `source` go to those topics with the run's answer (`applies`) and apply in the same write, all or none.
 
 ## Tier 2: Resumable Continuations & O(1) CoW Fork (`chronolog/proc-tree`)
 

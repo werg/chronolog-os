@@ -1,37 +1,24 @@
-// Apply only the current signed fact's staged writes. Each action runs with the
-// original tx, never an identity supplied by Wasm or by the applyFrom payload.
-/** @import { OsTx, Refusal, StagedWrites, TopicEvent } from './shapes.mjs' */
+// Apply what another topic of the domain sent with this write (`applies`). Each command runs with the
+// original tx, never an identity supplied by Wasm.
+/** @import { Refusal, StagedCommand, TopicEvent } from './shapes.mjs' */
 /**
  * @template S
  * @typedef {{ ok: true, state: S, events?: readonly TopicEvent[] } | Refusal} StagedOutcome
  */
 /**
+ * The commands of an `applyFrom`, in order, all or none. The fold alone makes one, from a topic the
+ * binding names (`config.takesFrom`); `tx.from` says which.
  * @template S
  * @param {S} state
- * @param {Pick<OsTx<unknown>, 'opId' | 'updates' | 'updateIndex'>} tx
- * @param {{ topic(name: string): unknown }} ctx
- * @param {{ source: unknown, code: string,
- *   apply(state: S, command: string | undefined, args: Record<string, unknown> | undefined, index: number): StagedOutcome<S> }} options
+ * @param {{ payload: object }} tx
+ * @param {(state: S, command: string | undefined, args: Record<string, unknown> | undefined, index: number) => StagedOutcome<S>} apply
  * @returns {StagedOutcome<S>}
  */
-export function applyStagedTopic(state, tx, ctx, { source, code, apply }) {
-  const updates = tx.updates
-  const index = tx.updateIndex
-  const target = updates?.[index]?.topic
-  if (typeof source !== 'string' || typeof target !== 'string' || source === target ||
-      !updates.slice(0, index).some(update => update.topic === source)) {
-    return { ok: false, code: `${code}:nothing_to_apply` }
-  }
-  const staged = /** @type {{ staged?: StagedWrites | null } | undefined} */ (ctx.topic(source))?.staged
-  if (staged?.opId !== tx.opId || !staged.topics || typeof staged.topics !== 'object') {
-    return { ok: false, code: `${code}:nothing_to_apply` }
-  }
-  const commands = Object.hasOwn(staged.topics, target) ? staged.topics[target] : []
-  if (!Array.isArray(commands)) return { ok: false, code: `${code}:invalid_staged_write` }
+export function applySent(state, tx, apply) {
   let next = state
   /** @type {TopicEvent[]} */
   const events = []
-  for (const [i, write] of commands.entries()) {
+  for (const [i, write] of /** @type {{ commands: readonly StagedCommand[] }} */ (tx.payload).commands.entries()) {
     const result = apply(next, write?.command, write?.arguments, i)
     if (!result.ok) return result
     next = result.state

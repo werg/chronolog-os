@@ -5,7 +5,7 @@
 import { operation } from './operation.mjs'
 import { shouldUseTemplate } from './proc-templates.mjs'
 
-/** @import { CommandUpdate, ExpectedProcess, LogTopicUpdate, ProcPermissions, ProcRecord, ProcStep, ProcTreeState, ProcView, StagedCommand, Tty, VfsEntry } from './shapes.mjs' */
+/** @import { CommandUpdate, ExpectedProcess, LogTopicUpdate, ProcPermissions, ProcRecord, ProcStep, ProcTreeState, ProcView, SentCommands, StagedCommand, Tty, VfsEntry } from './shapes.mjs' */
 /** @import { StepExpectation } from './proc-tree-topic.mjs' */
 /** @typedef {Pick<ProcRecord, 'incarnation' | 'step' | 'checkpointRoot' | 'stateRoot' | 'lastInput'>} BasisFields */
 /** @typedef {{ [K in keyof BasisFields]-?: NonNullable<BasisFields[K]> | null }} ProcBasis the process state an input was made for */
@@ -14,13 +14,12 @@ import { shouldUseTemplate } from './proc-templates.mjs'
 /** @typedef {Pick<VfsEntry, 'version'> & Partial<VfsEntry>} GuardedEntry */
 /** @typedef {Record<string, GuardedEntry | null | undefined>} DriveReads what the drive has at a path; null or absent: nothing */
 /** @typedef {{ version: number, opId?: string, pageRoot?: string }} FileGuard */
-/** @typedef {{ outcomes?: readonly { outcome?: string, reason?: string | null }[], states?: Readonly<Record<string, unknown>> }} Simulated */
+/** @typedef {{ outcomes?: readonly { outcome?: string, reason?: string | null, applies?: readonly SentCommands[] }[], states?: Readonly<Record<string, unknown>> }} Simulated */
 /**
  * A process write ready to sign.
  * @typedef {object} ProcessSubmission
  * @property {readonly CommandUpdate[]} updates
  * @property {string} [operationId]
- * @property {number} [authorTimeMs]
  * @property {never[]} expects
  */
 /** @typedef {(submission: ProcessSubmission & { selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>} SimulateProcess */
@@ -162,7 +161,6 @@ function assertPreview(result, count) {
  * @property {ProcView} proc
  * @property {readonly CommandUpdate[]} updates
  * @property {string} [operationId]
- * @property {number} [authorTimeMs]
  * @property {SimulateProcess | null} [simulate]
  * @property {boolean} [effectFree] refuse an input that would write or call out
  * @property {boolean} [selectProcess] ask the simulation for this process alone
@@ -177,12 +175,12 @@ function assertPreview(result, count) {
  * @returns {Promise<PreparedSubmission>}
  */
 export async function prepareProcessSubmission({
-  pid, topic = 'procs', proc, updates, operationId, authorTimeMs,
+  pid, topic = 'procs', proc, updates, operationId,
   simulate, effectFree = false, selectProcess = false, guardInput = false,
   conditional = false, expectedReads, reads,
 }) {
   /** @type {ProcessSubmission} */
-  const submission = { updates, operationId, authorTimeMs, expects: [] }
+  const submission = { updates, operationId, expects: [] }
   if (updates[0]?.command === 'interact') {
     submission.updates = checkedInteraction(pid, proc, updates, topic)
     return { submission, preview: null }
@@ -196,6 +194,8 @@ export async function prepareProcessSubmission({
   }
   if (effectFree && (!simulate || proc.httpRequest || proc.frame?.request)) throw processRefusal('proc:effect_boundary')
   const stateIn = (/** @type {Simulated} */ result) => /** @type {ProcTreeState | undefined} */ (result.states?.[topic])
+  // What the trial would write to other topics
+  const sentIn = (/** @type {Simulated} */ result) => (result.outcomes ?? []).flatMap(outcome => outcome.applies ?? [])
   let next = null
   let displayable = false
   if (simulate) {
@@ -208,21 +208,23 @@ export async function prepareProcessSubmission({
       const state = stateIn(preview)
       const candidate = state?.procs?.[pid]
       if (!candidate?.checkpointRoot || candidate.incarnation !== proc.incarnation || candidate.httpRequest || candidate.frame?.request ||
-          state?.staged || state?.driveOutput?.commands?.length) throw processRefusal('proc:effect_boundary')
+          sentIn(preview).length > 0) throw processRefusal('proc:effect_boundary')
     }
-    const commands = stateIn(preview)?.driveOutput?.commands
+    const drive = stateIn(preview)?.drive ?? 'vfs'
+    const saved = (/** @type {Simulated} */ result) => sentIn(result).filter(sent => sent.topic === drive).flatMap(sent => sent.commands)
+    const commands = saved(preview)
     // A save that lands only on the files the person saw: they are checked before the program writes
-    if (conditional && commands?.length) {
+    if (conditional && commands.length) {
       submission.updates = [guardSave(commands, expectedReads, reads), ...submission.updates]
       preview = await run()
       assertPreview(preview, submission.updates.length)
-      if (JSON.stringify(commands) !== JSON.stringify(stateIn(preview)?.driveOutput?.commands)) {
+      if (JSON.stringify(commands) !== JSON.stringify(saved(preview))) {
         throw processRefusal('vfs:stale_read')
       }
     }
     const state = stateIn(preview)
     next = state?.procs?.[pid] ?? null
-    displayable = !state?.staged && !state?.driveOutput?.commands?.length && !next?.httpRequest && !next?.frame?.request
+    displayable = sentIn(preview).length === 0 && !next?.httpRequest && !next?.frame?.request
   }
   return { submission, preview: next, displayable }
 }
@@ -237,7 +239,6 @@ export async function prepareProcessSubmission({
  * @property {string} [topic]
  * @property {ProcBasis | null} [expected] what the process was when the input was typed
  * @property {readonly CommandUpdate[]} updates
- * @property {number} [authorTimeMs]
  * @property {boolean} [ordered] land only on `expected`
  * @property {() => Promise<{ proc: ProcView | null | undefined, reads?: DriveReads }>} read
  * @property {SimulateProcess | null} [simulate]
@@ -262,7 +263,7 @@ export async function prepareProcessSubmission({
  * @returns {Promise<ProcOperation | { task: ProcOperation, preview: ProcRecord | null }>}
  */
 export async function planProcOperation({
-  id, scope, pid, topic = 'procs', expected, updates, authorTimeMs,
+  id, scope, pid, topic = 'procs', expected, updates,
   ordered, read, simulate, dependsOn = [], effectFree = false, includePreview = false,
   conditional = false, expectedReads,
 }) {
@@ -273,7 +274,7 @@ export async function planProcOperation({
     throw processRefusal('proc:prompt_changed')
   }
   const { submission, preview: next } = await prepareProcessSubmission({
-    pid, topic, proc, updates, operationId: id, authorTimeMs, simulate, effectFree,
+    pid, topic, proc, updates, operationId: id, simulate, effectFree,
     selectProcess: includePreview, conditional, expectedReads, reads,
   })
   const projection = next ? procBasis(next) : null
@@ -289,7 +290,6 @@ export async function planProcOperation({
 export function validProcSubmission(task, processTopic) {
   const { pid, submission } = task.intent
   if (submission?.operationId !== task.id ||
-      !Number.isSafeInteger(submission?.authorTimeMs) || Number(submission.authorTimeMs) < 0 ||
       !Array.isArray(submission.updates) || submission.updates.length === 0 ||
       !Array.isArray(submission.expects)) return false
   /** @type {readonly CommandUpdate[]} */
@@ -345,8 +345,8 @@ export function roomTemplatePermissions(guests, rules = {
 
 // The OS validates template eligibility against the actual executable,
 // environment and drive. Launch needs no extra describe request.
-/** @param {readonly string[]} argv @param {string} topic @param {string} [cwd] @returns {{ topic: string, protectFile?: string, useTemplate?: boolean }} */
-export function terminalJobApply(argv, topic, cwd) {
+/** The arguments of the `start` that follows an `exec` of `argv`. @param {readonly string[]} argv @param {string} pid @param {string} [cwd] @returns {{ pid: string, protectFile?: string, useTemplate?: boolean }} */
+export function terminalJobStart(argv, pid, cwd) {
   if (argv.length === 2 && ['nano', 'rnano'].includes(argv[0].split('/').pop() ?? '') &&
       typeof cwd === 'string' && !/^[-+]/u.test(argv[1]) && /^[\w./-]+$/u.test(argv[1])) {
     const parts = []
@@ -356,13 +356,13 @@ export function terminalJobApply(argv, topic, cwd) {
     }
     const path = '/' + parts.slice(1).join('/')
     if (parts[0] === 'mnt' && isCanonicalVfsPath(path) && parts.length <= 33 && path.length <= 1024) {
-      return { topic, protectFile: path }
+      return { pid, protectFile: path }
     }
   }
   if (argv.length === 1 && shouldUseTemplate(argv[0])) {
-    return { topic, useTemplate: true }
+    return { pid, useTemplate: true }
   }
-  return { topic }
+  return { pid }
 }
 
 /** Whether `tty` is in POSIX canonical cooked line-mode (echo on, raw off). @param {Partial<Tty> | null | undefined} tty */
@@ -404,7 +404,7 @@ export function shouldCommitSharedResize(proc, { isLocal = false } = {}) {
  * - Staged full-screen editors (`stagedEditor: true`) hold drafts until a save/discard prompt.
  * - Canonical cooked line-mode TTYs defer Wasm preview while locally echoing printable text.
  * - Any line submission (`\r`/`\n`) acts as a barrier AND enables automatic VFS flush so ANY
- *   POSIX program writing to `/mnt/shared` commits its staged `driveOutput` atomically.
+ *   POSIX program writing to `/mnt/shared` saves them with the same write.
  * @param {{ data?: string, tty?: Partial<Tty> | null, prompt?: string, stagedEditor?: boolean }} [input]
  * @returns {{ barrier: boolean, flushVfs: boolean, deferPreview?: boolean }}
  */
@@ -439,7 +439,7 @@ export function terminalPreviewBarrier(proc) {
  * @property {readonly LogTopicUpdate[]} [extraUpdates]
  */
 /**
- * Build the OS updates (`os/<name> exec` + `<procTopic> applyFrom`) to spawn a foreground job.
+ * Build the OS updates (`os/<name> exec` + `<procTopic> start`) to spawn a foreground job.
  * Callers with a window manager or other co-committed topics may pass `extraUpdates`.
  * @param {TerminalJobUpdatesOptions} options
  * @returns {LogTopicUpdate[]}
@@ -451,7 +451,7 @@ export function terminalJobUpdates({ topic, procTopic = 'procs', pid, argv, cwd,
   /** @type {LogTopicUpdate[]} */
   const updates = [
     { topic, command: 'exec', input },
-    { topic: procTopic, command: 'applyFrom', input: { command: 'applyFrom', arguments: terminalJobApply(argv, topic, cwd) } },
+    { topic: procTopic, command: 'start', input: { command: 'start', arguments: terminalJobStart(argv, pid, cwd) } },
   ]
   if (Array.isArray(extraUpdates) && extraUpdates.length > 0) updates.push(...extraUpdates)
   return updates
