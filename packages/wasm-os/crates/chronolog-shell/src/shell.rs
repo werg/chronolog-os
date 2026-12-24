@@ -1128,11 +1128,17 @@ impl Shell {
         crate::access::program_started();
         let ran = match installed {
             Some(program) => sdk::spawn_program(&program, &argv, &self.spawn_env(), &self.cwd, stdin),
+            // Started in a terminal, it may end with a code that asks for a job (src/os-topic.mjs, NEEDS_TERMINAL)
+            None if self.env.contains_key("CHRONOLOG_TERMINAL") => sdk::spawn_package_answering(name, &argv, &self.spawn_env(), &self.cwd, stdin),
             None => sdk::spawn_package(name, &argv, &self.spawn_env(), &self.cwd, stdin),
         };
         match ran {
             Ok(res) => Some(finished(name, res, stdout, stderr)),
             Err(code) if code == "proc:unknown_package" => None,
+            Err(code) if code == "proc:output_too_large" => {
+                let _ = writeln!(stderr, "sh: {name}: it printed more than 4 MiB, which is not shown; send its output to a file: {name} ... > file");
+                Some(126)
+            }
             Err(code) => {
                 let _ = writeln!(stderr, "sh: {name}: {code}");
                 Some(126)

@@ -376,6 +376,18 @@ pub fn spawn_package(
     })
 }
 
+/// `spawn_package` for a program whose exit code may be more than the 8 bits that `waitpid` tells.
+/// It refuses an output of 4 MiB or more, as `spawn_program` does.
+pub fn spawn_package_answering(
+    package: &str,
+    args: &[String],
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &str,
+    stdin: &[u8],
+) -> Result<SpawnResult, String> {
+    spawn_request(&json!({ "package": package, "args": args, "env": env, "cwd": cwd, "stdinBase64": b64_encode(stdin) }))
+}
+
 pub fn spawn_program(
     program_ref: &str,
     args: &[String],
