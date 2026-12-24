@@ -70,6 +70,10 @@ test('a build puts each bundle in its directory with its sources, and the manife
   assert.deepEqual(manifest.added, ['chess.json'])
   assert.deepEqual(await manifestMismatches(w.dirs), [])
   assert.deepEqual(await checkBundles(w.options), [])
+  // Each pack's own digest is declared too, inline ones included, and an inline pack that changed is named
+  assert.deepEqual(await readManifest(w.dirs.manifest, 'DESKTOP_PACK_DIGESTS'), { fifteen: document('fifteen').digest, chess: document('chess').digest })
+  await written(w.dirs.inline, 'fifteen.json', document('another fifteen'))
+  assert.deepEqual(await manifestMismatches(w.dirs), ["fifteen.json's digest differs from the manifest"])
 })
 
 test('a bundle whose sources changed is named stale, with the command that rebuilds it; a comment is not a change', async t => {

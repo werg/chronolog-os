@@ -247,7 +247,7 @@ console.log(result.stdout)
 | `starter:jq` | JSON filters via jaq. |
 | `starter:tendril-build`, `starter:oxc`, `starter:ast` | Oxc page builds, transforms, diagnostics and outlines. Aliases reuse the binary. |
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
-| `starter:sqlite3` | Batch and interactive SQL, JSON, CSV, FTS5 and RTree. Opening `/db/main.sqlite` (or writing to `/db/exec`) forwards committed transactions directly to the bound `chronolog/sql` topic while discarding rolled-back transactions; opening ordinary `.sqlite` files under `/mnt` operates on drive files up to 8 MiB separately from the SQL topic. |
+| `starter:sqlite3` | Batch and interactive SQL, JSON, CSV, FTS5 and RTree. Opening `/db/main.sqlite` (or writing to `/db/exec`) forwards committed transactions directly to the bound `chronolog/sql` topic while discarding rolled-back transactions. They are applied when the command ends, so a second `sqlite3` in the same command line does not see them yet: put the statements in one call, or in two commands; opening ordinary `.sqlite` files under `/mnt` operates on drive files up to 8 MiB separately from the SQL topic. |
 | `starter:wasm-tools` | Parse WAT, print and validate core Wasm. |
 | `nixpkgs:<attribute>` | Every command of a nixpkgs package, each under its own name; the name in the manifest is a label. See [packages from nixpkgs](NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs). |
 | `cas:sha256-…` | An existing WASI package root. Its graph must be available at apply time. |

@@ -3,10 +3,11 @@
 // the sha256, size and md5 etag of every *.json in docs/tutorial/templates/desktop-assets/, which a
 // page loads from `/_tendril/assets/<sha256>/<name>` and checks. Tendriller's scripts/build.mjs emits
 // the same entries for the kit ("Emit a content-addressed manifest…"); this writes the checked-in copy
-// from the files so nobody maintains it by hand.
+// from the files so nobody maintains it by hand. It also lists each app pack's own `digest` (inline
+// packs beside the manifest and external ones), which the Desktop's window manager opens apps by.
 import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const HEADER = `// Content-addressed external desktop app/game assets stored in docs/tutorial/templates/desktop-assets/
 // and served from /_tendril/assets/<sha256>/<name> with client-side SHA-256 verification.
@@ -27,15 +28,28 @@ export async function manifestEntries(directory) {
   return entries
 }
 
-/** The module text, whose export is what scripts/build.mjs emits. */
-export const manifestSource = entries =>
-  `${HEADER}export const EXTERNAL_DESKTOP_ASSETS = Object.freeze(${JSON.stringify(entries, null, 2)});\n`
+/** `{ name: digest }` for every pack in `directories` that names its `digest`, in scripts/build.mjs's order. */
+export async function packDigests(directories) {
+  const digests = {}
+  for (const directory of directories)
+    for (const file of (await readdir(directory)).filter(name => name.endsWith('.json')).sort()) {
+      const { digest } = JSON.parse(await readFile(join(directory, file), 'utf8'))
+      if (typeof digest === 'string') digests[file.slice(0, -'.json'.length)] = digest
+    }
+  return digests
+}
+
+const declaration = (name, value) => `export const ${name} = Object.freeze(${JSON.stringify(value, null, 2)});\n`
+
+/** The module text, whose exports are what scripts/build.mjs emits. */
+export const manifestSource = (entries, digests) =>
+  HEADER + declaration('EXTERNAL_DESKTOP_ASSETS', entries) + declaration('DESKTOP_PACK_DIGESTS', digests)
 
 /** Rewrites the manifest from the files; what it added, changed and dropped. */
-export async function writeManifest({ external, manifest }) {
+export async function writeManifest({ external, manifest, inline = dirname(manifest) }) {
   const entries = await manifestEntries(external)
   const before = await readManifest(manifest)
-  await writeFile(manifest, manifestSource(entries))
+  await writeFile(manifest, manifestSource(entries, await packDigests([inline, external])))
   const names = new Set([...Object.keys(before), ...Object.keys(entries)])
   /** @type {{ added: string[], changed: string[], removed: string[] }} */
   const diff = { added: [], changed: [], removed: [] }
@@ -47,19 +61,18 @@ export async function writeManifest({ external, manifest }) {
   return { count: Object.keys(entries).length, ...diff }
 }
 
-/** The entries a manifest module declares; none when it is missing. */
-export async function readManifest(manifest) {
+/** The entries (or `name`'s values) a manifest module declares; none when it is missing. */
+export async function readManifest(manifest, name = 'EXTERNAL_DESKTOP_ASSETS') {
   const text = await readFile(manifest, 'utf8').catch(error => {
     if (error.code === 'ENOENT') return ''
     throw error
   })
-  const start = text.indexOf('Object.freeze(')
-  const end = text.lastIndexOf(')')
-  return start < 0 ? {} : JSON.parse(text.slice(start + 'Object.freeze('.length, end))
+  const body = new RegExp(`export const ${name} = Object\\.freeze\\((\\{[\\s\\S]*?\\})\\);`).exec(text)
+  return body ? JSON.parse(body[1]) : {}
 }
 
 /** Where the manifest and the files disagree: one sentence per file. */
-export async function manifestMismatches({ external, manifest }) {
+export async function manifestMismatches({ external, manifest, inline = dirname(manifest) }) {
   const declared = await readManifest(manifest)
   const actual = await manifestEntries(external)
   const problems = []
@@ -69,5 +82,9 @@ export async function manifestMismatches({ external, manifest }) {
       if (declared[name][field] !== actual[name][field]) { problems.push(`${name} differs from the manifest (${field})`); break }
   }
   for (const name of Object.keys(declared)) if (!(name in actual)) problems.push(`${name} is in the manifest but not on disk`)
+  const digests = await readManifest(manifest, 'DESKTOP_PACK_DIGESTS')
+  const packs = await packDigests([inline, external])
+  for (const name of new Set([...Object.keys(digests), ...Object.keys(packs)]))
+    if (digests[name] !== packs[name]) problems.push(`${name}.json's digest differs from the manifest`)
   return problems
 }
