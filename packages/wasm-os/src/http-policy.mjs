@@ -7,7 +7,9 @@ export const HTTP_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELET
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u
 /** @param {unknown} id @returns {id is string} */
 export const validId = id => typeof id === 'string' && idPattern.test(id) && !Object.hasOwn(Object.prototype, id)
-const fields = ['format', 'id', 'url', 'method', 'secret', 'body', 'bodyRef']
+const fields = ['format', 'id', 'url', 'also', 'accept', 'method', 'secret', 'body', 'bodyRef']
+/** The most addresses one request names, as the process tree takes them. */
+const MAX_ADDRESSES = 64
 export const casRefPattern = /^cas:sha256-[0-9a-f]{64}$/u
 const encoder = new TextEncoder()
 const withinBytes = (/** @type {unknown} */ value, /** @type {number} */ max) => {
@@ -32,6 +34,8 @@ export function httpRequestOrigin(url) {
  * @property {'chronolog-http/v2'} format
  * @property {string} id
  * @property {string} url
+ * @property {string[]} [also] more addresses of the same site to GET, answered together with `url`.
+ * @property {string} [accept] its `Accept` header.
  * @property {HttpMethod} method
  * @property {string} [secret] `secret:<name>`, a handle the owner's device holds.
  * @property {unknown} [body]
@@ -43,24 +47,35 @@ export function httpRequestOrigin(url) {
  * so the origin a person approves is the one the request reaches.
  * http: stays refused: a page served over https cannot fetch it directly, and a
  * plaintext response is not worth recording as an observation for every replica.
+ * `urls` are all it asks for: `url`, then `also`, each of the one origin a person approves.
  * @param {unknown} request
  */
 export function checkHttpRequest(request) {
   const payload = /** @type {HttpRequestPayload} */ (request) // every field is checked below
   const method = payload?.method
   if (payload?.format !== 'chronolog-http/v2' || !validId(payload.id) ||
-      typeof payload.url !== 'string' || payload.url.length > 4096 || /[\s\\#\u0000-\u001f]/u.test(payload.url) ||
       !HTTP_METHODS.includes(method) || Object.keys(payload).some(k => !fields.includes(k)) ||
       (payload.secret !== undefined && (typeof payload.secret !== 'string' ||
         !payload.secret.startsWith('secret:') || !validId(payload.secret.slice(7)))) ||
       (payload.bodyRef !== undefined && (typeof payload.bodyRef !== 'string' || !casRefPattern.test(payload.bodyRef))) ||
       (Object.hasOwn(payload, 'body') && payload.bodyRef !== undefined) ||
-      (method === 'GET' && ('body' in payload || 'bodyRef' in payload)) || !withinBytes(payload, 8192)) throw new Error('HTTP_INVALID')
+      (method === 'GET' && ('body' in payload || 'bodyRef' in payload)) ||
+      (payload.accept !== undefined && (typeof payload.accept !== 'string' || !/^[A-Za-z0-9*+./;=, -]{1,128}$/u.test(payload.accept))) ||
+      (payload.also !== undefined && (method !== 'GET' || payload.secret !== undefined || !Array.isArray(payload.also) ||
+        payload.also.length < 1 || payload.also.length >= MAX_ADDRESSES)) || !withinBytes(payload, 8192)) throw new Error('HTTP_INVALID')
+  const urls = [payload.url, ...payload.also ?? []].map(address)
+  const origin = urls[0].origin
+  if (urls.some(url => url.origin !== origin)) throw new Error('HTTP_INVALID')
+  return { url: urls[0], urls, method, origin }
+}
+
+/** @param {unknown} text */
+function address(text) {
+  if (typeof text !== 'string' || text.length > 4096 || /[\s\\#\u0000-\u001f]/u.test(text)) throw new Error('HTTP_INVALID')
   let url
-  try { url = new URL(payload.url) } catch { throw new Error('HTTP_INVALID') }
-  const origin = httpRequestOrigin(payload.url)
-  if (url.protocol !== 'https:' || url.username || url.password || url.origin !== origin) throw new Error('HTTP_INVALID')
-  return { url, method, origin }
+  try { url = new URL(text) } catch { throw new Error('HTTP_INVALID') }
+  if (url.protocol !== 'https:' || url.username || url.password || url.origin !== httpRequestOrigin(text)) throw new Error('HTTP_INVALID')
+  return url
 }
 
 // Only explicit leaf selections. Never copy an entire object when a formerly

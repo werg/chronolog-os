@@ -92,6 +92,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   'vfs:invalid_tree': internal('The files could not be written because their list was not valid.'),
   'vfs:file_too_large': t('limit-size', 'This file is larger than the drive allows.', 'Use a smaller file, or split it.'),
   'http:too_large': t('limit-size', 'The download is larger than a program may fetch (8 MB).', 'Fetch a smaller file.'),
+  'http:undeliverable': t('limit-size', 'The program could not take in the answer.', 'The answer may be too large for it. Ask for less, or save it with curl -o.'),
   'http:truncated': t('limit-size', 'The download was cut off at its size limit.', 'Fetch a smaller file.'),
   IMPORT_SIZE: t('limit-size', 'That file is too large to import.', 'Use a smaller file.'),
   NPM_GRAPH_LIMIT: t('limit-size', 'This npm package needs too many other packages to install here.', 'Pick a smaller package.'),

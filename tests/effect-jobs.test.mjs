@@ -216,9 +216,9 @@ test('npm install resolves a version range and latest through requests the OS ac
   assert.equal(installed.exitCode, 0, `${installed.stdout}${installed.stderr}`)
   // `latest` is asked for first: only a range it is not in needs the listing of every version, and
   // only one larger than a response npm's download counts, whose newest version may be gone (1.10.0).
-  // Every version is chosen before the first archive is fetched.
+  // What each round lacks is asked for in one request a site, and every version is chosen before the first archive is fetched.
   const counts = 'https://api.npmjs.org/versions'
-  assert.deepEqual(fetched.splice(0), ['/newest/latest', '/current/latest', '/large/latest', '/large', `${counts}/large/last-week`, '/large/1.10.0', '/large/1.4.0', '/ranged/latest', '/ranged',
+  assert.deepEqual(fetched.splice(0), ['/newest/latest', '/current/latest', '/large/latest', '/ranged/latest', '/large', '/ranged', `${counts}/large/last-week`, '/large/1.10.0', '/large/1.4.0',
     '/current/-/current-2.3.4.tgz', '/large/-/large-1.4.0.tgz', '/newest/-/newest-2.3.4.tgz', '/ranged/-/ranged-2.3.4.tgz'])
   // So one that cannot be chosen leaves the project as it was, and what is there is not asked for again
   await install('npm-huge', 'another', 'huge@^1')

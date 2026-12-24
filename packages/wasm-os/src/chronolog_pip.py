@@ -1,13 +1,15 @@
 """pip on Chronolog OS.
 
 The image ships pip itself (/pkg/pip/lib). When pip loads, sitecustomize hands its modules to
-`patch`, which configures it (all of pip's settings are here, in DEFAULTS) and changes three
+`patch`, which configures it (all of pip's settings are here, in DEFAULTS) and changes these
 things:
 
 - HTTP goes through /dev/chronolog (chronolog.http): the owner's device approves each origin,
   fetches, and records the response in a signed receipt that every replica replays. There are
   no sockets and no TLS here (the owner's browser does it). pip checks hashes on the bytes as
   they arrive. A response is at most 8 MiB.
+- What pip will ask for is asked for together (`_look_ahead`, `_patch_download`): each wait for
+  the owner's device is a turn of the page, and pip by itself waits for one address at a time.
 - The image's own wheels come first: a project with wheels in the wheelhouse (/pkg/wheels, a
   flat directory of wasm32-wasi and pure wheels) installs from there, offline, and PyPI is not
   asked about it. Every other project comes from PyPI.
@@ -104,6 +106,10 @@ def patch(name, module):
         _patch_install(module)
     elif name == 'pip._internal.network.session':
         _patch_session(module)
+    elif name == 'pip._internal.network.download':
+        _patch_download(module)
+    elif name == 'pip._internal.resolution.resolvelib.resolver':
+        _patch_resolver(module)
     elif name == 'pip._internal.index.collector':
         _patch_collector(module)
     elif name == 'pip._internal.index.package_finder':
@@ -247,6 +253,103 @@ def _explain(code, url):
     return '%s: %s' % (url, code)
 
 
+class _Ahead:
+    """Answers asked for before pip wants them, by address. pip takes each once."""
+
+    def __init__(self):
+        self.coming, self.waiting, self.ready = iter(()), set(), {}
+
+    def ask(self, urls):
+        import chronolog
+        self.ready.update(self.coming)  # what an earlier question still brings
+        urls = [url for url in dict.fromkeys(urls) if url[:8].lower() == 'https://' and url not in self.ready]
+        self.coming, self.waiting = chronolog.http_all(urls), set(urls)
+
+    def see(self, url):
+        """The answer to an address, or None when it was not asked for."""
+        while url in self.waiting and url not in self.ready:
+            got, answer = next(self.coming)
+            self.ready[got] = answer
+        return self.ready.get(url)
+
+    def take(self, url):
+        answer = self.see(url)
+        self.ready.pop(url, None)
+        self.waiting.discard(url)
+        return answer
+
+
+_ahead = _Ahead()
+
+
+def _patch_download(module):
+    batch = module.Downloader.batch
+
+    def chronolog_batch(self, links, location):
+        links = list(links)
+        _ahead.ask(link.url_without_fragment for link in links)
+        return batch(self, links, location)
+
+    module.Downloader.batch = chronolog_batch
+
+
+def _patch_resolver(module):
+    resolve = module.Resolver.resolve
+
+    def chronolog_resolve(self, root_reqs, check_supported_wheels):
+        _look_ahead(self, [req.req for req in root_reqs if req.req and not req.link and not req.constraint])
+        return resolve(self, root_reqs, check_supported_wheels)
+
+    module.Resolver.resolve = chronolog_resolve
+
+
+def _look_ahead(resolver, wanted):
+    """Ask for the index pages and the metadata pip is about to read: those of everything `wanted`,
+    then of all that needs, and so on. pip decides as it always does, from the same answers; what
+    is missed here it asks for itself."""
+    from email.parser import BytesHeaderParser
+    from pip._internal.exceptions import PipError
+    from pip._vendor.packaging.requirements import InvalidRequirement, Requirement
+    from pip._vendor.packaging.utils import canonicalize_name
+    factory, finder = resolver.factory, resolver.factory._finder
+    seen = set()
+    while wanted:
+        asked = []
+        for req in wanted:
+            name = canonicalize_name(req.name)
+            installed = factory._installed_dists.get(name)
+            if (name, *sorted(req.extras)) in seen or req.url or name in wheelhouse():
+                continue
+            if installed and not factory.force_reinstall and req.specifier.contains(installed.version, prereleases=True):
+                continue
+            seen.add((name, *sorted(req.extras)))
+            asked.append(req)
+        _ahead.ask(url for req in asked if req.name not in finder._all_candidates
+                   for url in finder.search_scope.get_index_urls_locations(req.name))
+        found = []
+        for req in asked:
+            try:
+                best = finder.find_best_candidate(req.name, req.specifier).best_candidate
+            except PipError:
+                continue  # pip meets it too, if it gets there, and says so
+            about = best and best.link.metadata_link()
+            if about:
+                found.append((req, about.url_without_fragment))
+        _ahead.ask(url for _, url in found)
+        wanted = []
+        for req, url in found:
+            answer = _ahead.see(url)
+            if resolver.ignore_dependencies or getattr(answer, 'status', None) != 200:
+                continue
+            for line in BytesHeaderParser().parsebytes(answer.content).get_all('Requires-Dist', ()):
+                try:
+                    need = Requirement(line)
+                except InvalidRequirement:
+                    continue
+                if need.marker is None or any(need.marker.evaluate({'extra': extra}) for extra in ('', *req.extras)):
+                    wanted.append(need)
+
+
 def _patch_session(module):
     import io
     from http.client import responses
@@ -265,7 +368,9 @@ def _patch_session(module):
                 raise InstallationError('pip sends no request bodies here (%s %s)' % (request.method, request.url))
             report(event='fetch', url=request.url)
             try:
-                answer = chronolog.http(request.url, request.method)
+                answer = (_ahead.take(request.url) if request.method == 'GET' else None) or chronolog.http(request.url, request.method)
+                if isinstance(answer, chronolog.ChronologError):
+                    raise answer
             except chronolog.ChronologError as error:
                 report(event='failed', url=request.url, error=error.args[0])
                 raise InstallationError(_explain(error.args[0], request.url)) from None
