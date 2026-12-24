@@ -90,7 +90,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   assert.deepEqual(after.rows, [[1], [2], [3]])
   // Nothing of what the command sent stays in its state, and nobody can sign that a topic take something again
   assert.ok(!JSON.stringify(await app.query('os/dev', null)).includes('INSERT INTO'), 'the state holds none of the rows it wrote')
-  for (const [topic, command, args] of [['vfs', 'writeFile', { path: '/again.txt', text: 'x' }], ['db', 'exec', { statements: ['DELETE FROM t'] }]]) {
+  for (const { topic, command, args } of [{ topic: 'vfs', command: 'writeFile', args: { path: '/again.txt', text: 'x' } }, { topic: 'db', command: 'exec', args: { statements: ['DELETE FROM t'] } }]) {
     const stale = await app.submit({ operationId: 'reapply-' + topic, updates: [
       { topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { commands: [{ command, arguments: args }] } } },
     ] })

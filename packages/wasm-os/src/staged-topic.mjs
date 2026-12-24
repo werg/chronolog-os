@@ -1,6 +1,6 @@
 // Apply what another topic of the domain sent with this write (`applies`). Each command runs with the
 // original tx, never an identity supplied by Wasm.
-/** @import { OsTx, Refusal, StagedCommand, TopicEvent } from './shapes.mjs' */
+/** @import { Refusal, StagedCommand, TopicEvent } from './shapes.mjs' */
 /**
  * @template S
  * @typedef {{ ok: true, state: S, events?: readonly TopicEvent[] } | Refusal} StagedOutcome
@@ -10,7 +10,7 @@
  * binding names (`config.takesFrom`); `tx.from` says which.
  * @template S
  * @param {S} state
- * @param {Pick<OsTx<{ commands?: unknown }>, 'payload'>} tx
+ * @param {{ payload: object }} tx
  * @param {(state: S, command: string | undefined, args: Record<string, unknown> | undefined, index: number) => StagedOutcome<S>} apply
  * @returns {StagedOutcome<S>}
  */
@@ -18,7 +18,7 @@ export function applySent(state, tx, apply) {
   let next = state
   /** @type {TopicEvent[]} */
   const events = []
-  for (const [i, write] of /** @type {readonly StagedCommand[]} */ (tx.payload.commands).entries()) {
+  for (const [i, write] of /** @type {{ commands: readonly StagedCommand[] }} */ (tx.payload).commands.entries()) {
     const result = apply(next, write?.command, write?.arguments, i)
     if (!result.ok) return result
     next = result.state

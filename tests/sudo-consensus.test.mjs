@@ -11,7 +11,7 @@ import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { casRef, putBlobDag, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
-import { bindOsServices, claimOsAccount, createOs, prepareOsServiceBindings, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, claimOsAccount, createOs, prepareOsServiceBindings, runOnOs, setSudoRules, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { openGuestWrites, quickSettlement } from './helpers.mjs'
@@ -188,7 +188,7 @@ test('a fresh OS and its pending account services share one binding batch and pr
   const read = app => [...app.session.authority.latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
     .map(([topic, { config }]) => [topic, { ...config }])
   const expected = [
-    ['mail', { accountsTopic: 'os/dev' }], ['sudo', { accountsTopic: 'os/dev', minQuorum: 2, voters: 'members' }],
+    ['mail', { accountsTopic: 'os/dev', takesFrom: ['os/dev'] }], ['sudo', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], minQuorum: 2, voters: 'members' }],
   ]
   assert.deepEqual(read(admin), expected)
   await admin.close()
@@ -315,7 +315,7 @@ test('a denied or expired request never runs as root, and shell votes are signed
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
 })
 
-test('upgradeOsServices binds an earlier sudo program again and keeps its requests', async t => {
+test('upgradeOsServices binds an earlier sudo program again and keeps its requests and its rules', async t => {
   const { admin } = await openRoom(t)
   const bound = () => /** @type {any} */ (admin.session.authority?.latest().registers.bindings.get('sudo'))
   const { domain, module: current, exportName, imports, builtins, config } = bound()
@@ -326,7 +326,14 @@ test('upgradeOsServices binds an earlier sudo program again and keeps its reques
   assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module: earlier, exportName, imports, builtins, config })).ok, true)
   await admin.sync()
   assert.equal(await settle(admin, [update('sudo', 'request', { argv: ['kept'], cwd: '/mnt', quorum: 1 })]), 'accepted')
+  // The page asks for two votes; a rule that isn't one changes nothing
+  assert.equal(await setSudoRules(admin, { minQuorum: 2 }), true)
+  assert.equal(await setSudoRules(admin, { minQuorum: 2 }), false)
+  await assert.rejects(setSudoRules(admin, { voters: 'nobody' }), /OS_SUDO_VOTERS_INVALID/u)
+  assert.equal(bound().module, earlier, 'the rules change, and not the program')
   assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
+  assert.deepEqual([bound().config.minQuorum, bound().config.voters], [2, undefined], 'an update keeps the rules')
+  assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: [] })
   assert.notEqual(bound().module, earlier)
   assert.equal(bound().module, current)
   assert.deepEqual((await admin.query('sudo', { query: 'recent', arguments: {} })).map(r => r.argv[0]), ['kept'])

@@ -54,6 +54,8 @@ device, and the prompt is a job of its image.
 - `exec` is followed by `start { pid, protectFile, useTemplate }` to the process tree in the same write, else
   it is refused as `os:exec_unstarted`. `execOnOs` does both. `terminalJobStart(argv, pid, cwd)` gives its
   arguments, in place of `terminalJobApply`.
+- `upgradeOsServices` updates the mail and sudo programs and keeps the page's rules. `setSudoRules(app, { minQuorum, voters })`
+  changes those.
 - `isOsRunModifying(state, outcome, before)` and `isMachineRunModifying` take the whole outcome.
 - The session dates every write. `submitAuthorTime` is gone, and so is `authorTimeMs` in `runOnOs`,
   `runOnMachine`, `prepareProcessSubmission` and `planProcOperation`: a write with a date of its own is refused for good
@@ -244,7 +246,7 @@ It does not replace a prebound drive. To compose the policy before binding, use
 ```js
 import { bindOsServices, runOnOs } from '@chronolog/wasm-os'
 
-await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo (pass `minQuorum` to raise every quorum)
+await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo (pass `minQuorum` to raise every quorum; later: `setSudoRules`)
 await runOnOs(app, { name: 'dev', cmd: 'chronolog mail send alice "Hello"', writes: ['mail'] })
 const mail = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
 ```

@@ -177,7 +177,7 @@ test('pip keeps the bytecode a wheel ships and compiles none', async () => {
 // pip reads index pages, metadata and wheels one address after another; chronolog_pip asks for them
 // together. The stand-in device answers each request the packages below need, and keeps them.
 const TOGETHER = `
-import hashlib, io, json, os, sys, zipfile
+import contextlib, hashlib, io, json, os, sys, zipfile
 root, pip_lib, target, mode = sys.argv[1:5]
 sys.path[:0] = [root, pip_lib]
 import chronolog, chronolog_pip
@@ -224,21 +224,19 @@ chronolog_pip.patch('pip', pip)
 for name in ('cli.index_command', 'models.search_scope', 'network.session', 'network.download', 'index.collector', 'index.package_finder', 'resolution.resolvelib.resolver'):
     chronolog_pip.patch('pip._internal.' + name, importlib.import_module('pip._internal.' + name))
 from pip._internal.cli.main import main
-status = main(['install', '-q', '--target', target, 'top' if mode != 'missing' else 'nothing'])
-print(json.dumps({'status': status, 'asked': asked, 'installed': sorted(n for n in os.listdir(target) if n.endswith('.dist-info')) if os.path.isdir(target) else []}))
+errors = io.StringIO()
+with contextlib.redirect_stderr(errors):
+    status = main(['install', '-q', '--target', target, 'top' if mode != 'missing' else 'nothing'])
+print(json.dumps({'status': status, 'stderr': errors.getvalue(), 'asked': asked, 'installed': sorted(n for n in os.listdir(target) if n.endswith('.dist-info')) if os.path.isdir(target) else []}))
 `
-function together(mode) {
-  const root = ownedTempDir('pip-together-')
-  dirs.push(root)
-  writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
-  writeFileSync(join(root, 'chronolog.py'), readFileSync(new URL('../packages/wasm-os/src/chronolog.py', import.meta.url), 'utf8'))
-  const child = spawnSync('python3', ['-I', '-B', '-c', TOGETHER, root, PIP_LIB, join(root, 'target'), mode], { encoding: 'utf8' })
-  assert.equal(child.status, 0, child.stderr)
-  return { ...JSON.parse(present(child.stdout.trim().split('\n').at(-1))), stderr: child.stderr }
+async function together(mode) {
+  const out = await imagePython(TOGETHER, { args: ['/tmp/test/root', PIP_LIB, '/tmp/test/target', mode],
+    files: { 'root/chronolog_pip.py': SOURCE, 'root/chronolog.py': readFileSync(new URL('../packages/wasm-os/src/chronolog.py', import.meta.url), 'utf8') } })
+  return JSON.parse(present(out.trim().split('\n').at(-1)))
 }
 
-test('pip asks together for the pages, the metadata and the wheels of a tree, and decides as it does alone', () => {
-  const run = together('together')
+test('pip asks together for the pages, the metadata and the wheels of a tree, and decides as it does alone', async () => {
+  const run = await together('together')
   assert.equal(run.status, 0, run.stderr)
   const tree = ['leaf-1.0.dist-info', 'left-1.0.dist-info', 'right-1.0.dist-info', 'shared-1.0.dist-info', 'top-1.0.dist-info']
   assert.deepEqual(run.installed, tree, 'the shared package both can use')
@@ -247,8 +245,11 @@ test('pip asks together for the pages, the metadata and the wheels of a tree, an
     ['shared', 'leaf'], ['shared', 'leaf'].map(metadata)])
   assert.deepEqual(run.asked.at(-1).sort(), ['leaf', 'left', 'right', 'shared', 'top'].map(name => `${name}-1.0-py3-none-any.whl`), 'every wheel in one request')
   // Nearest cases: a receipt with room for one answer, a process that takes one, and a package nobody has
-  for (const mode of ['deferred', 'halves']) assert.deepEqual([together(mode).status, together(mode).installed], [0, tree], mode)
-  const missing = together('missing')
+  for (const mode of ['deferred', 'halves']) {
+    const { status, installed } = await together(mode)
+    assert.deepEqual([status, installed], [0, tree], mode)
+  }
+  const missing = await together('missing')
   assert.notEqual(missing.status, 0)
   assert.match(missing.stderr, /No matching distribution found for nothing/u)
 })

@@ -2991,7 +2991,7 @@ const undeclared = Object.keys(staged).find(t => !writes.includes(t))
 if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
 const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: (out.machine), step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
 const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
-const driveCommands = Array.isArray(out.commands) ? out.commands : []
+const driveCommands = (Array.isArray(out.commands) ? out.commands : [])
 const saves = input.applyDrive !== false
 const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid))
 return {
@@ -3032,7 +3032,7 @@ inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.authorTim
 context: { drive: ctx.topic(state.drive), users: [] },
 }))
 if (out.rejected !== undefined) return { ok: false, code: \`vm:\${out.rejected}\`, detail: String(out.console ?? '').slice(-400) }
-const driveCommands = Array.isArray(out.commands) ? out.commands : []
+const driveCommands = (Array.isArray(out.commands) ? out.commands : [])
 return {
 ok: true,
 state: {

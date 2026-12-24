@@ -2114,7 +2114,7 @@ export function applySent(state, tx, apply) {
 let next = state
 
 const events = []
-for (const [i, write] of (tx.payload.commands).entries()) {
+for (const [i, write] of (tx.payload).commands.entries()) {
 const result = apply(next, write?.command, write?.arguments, i)
 if (!result.ok) return result
 next = result.state

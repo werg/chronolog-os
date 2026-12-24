@@ -229,7 +229,7 @@ function run(state, input, tx, ctx) {
   if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
   const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: /** @type {MachineState} kept for a session */ (out.machine), step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
   const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
-  const driveCommands = Array.isArray(out.commands) ? out.commands : []
+  const driveCommands = /** @type {import('../../../wasm-os/src/shapes.mjs').StagedCommand[]} */ (Array.isArray(out.commands) ? out.commands : [])
   const saves = input.applyDrive !== false
   const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid))
   return {
@@ -270,7 +270,7 @@ function boot(state, input, tx, ctx) {
     context: { drive: ctx.topic(state.drive), users: [] },
   }))
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}`, detail: String(out.console ?? '').slice(-400) }
-  const driveCommands = Array.isArray(out.commands) ? out.commands : []
+  const driveCommands = /** @type {import('../../../wasm-os/src/shapes.mjs').StagedCommand[]} */ (Array.isArray(out.commands) ? out.commands : [])
   return {
     ok: true,
     state: {

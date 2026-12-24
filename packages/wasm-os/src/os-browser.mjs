@@ -471,34 +471,55 @@ export async function prepareOsServiceBindingsFromBytes(app, {
 }
 
 /**
- * Bring a log's bound mail ledger and sudo vote to this package's reducers and these rules, keeping their state, so
- * a log bound before a fix gets it. A topic is bound again (needs `bind`) only when its module,
- * imports or config differ; a topic that is not bound is left alone. Returns the topics bound
- * again, and submits nothing when none differ.
+ * Bring a log's bound mail ledger and sudo vote to this package's program. Their state and their
+ * rules stay: only `setSudoRules` changes those. A topic is bound again (needs `bind`) only when it
+ * differs; one that is not bound is left alone. Returns the topics bound again.
  * @param {OsBindApp} app
- * @param {OsServicesFromBytesOptions} options
+ * @param {Pick<OsServicesFromBytesOptions, 'accountsTopic' | 'mail' | 'sudo'>} options
  */
-export async function upgradeOsServicesFromBytes(app, {
-  accountsTopic, mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in',
-} = /** @type {OsServicesFromBytesOptions} */ ({})) {
-  checkSudoRules({ minQuorum, voters })
-  const bindings = app.session.authority?.latest().registers.bindings
-  const { module, imports } = await putOsServices(app)
+export async function upgradeOsServicesFromBytes(app, { accountsTopic, mail = 'mail', sudo = 'sudo' }) {
+  const program = await putOsServices(app)
   /** @type {string[]} */
   const upgraded = []
   for (const [exportName, topic] of /** @type {[string, string | null][]} */ ([['mail', mail], ['sudo', sudo]])) {
-    const bound = topic === null ? undefined : bindings?.get(topic)
+    const bound = topic === null ? undefined : boundTopic(app, topic)
     if (topic === null || !bound) continue
-    const config = osServiceConfig(exportName, { accountsTopic, minQuorum, voters })
-    if (bound.module === module && bound.exportName === exportName && canonicalJson(bound.imports) === canonicalJson(imports) &&
-        canonicalJson(bound.config ?? null) === canonicalJson(config)) continue
-    const done = await app.session.bindTopic({ domain: bound.domain, topic, module, exportName, imports,
-      builtins: bound.builtins ?? {}, initialState: bound.initialState ?? null, config })
-    if (done.ok === false) throw new Error(`OS_SERVICE_UPGRADE_REFUSED:${topic}:${done.code ?? 'refused'}`)
-    upgraded.push(topic)
+    if (await bindServiceAgain(app, topic, { ...program, exportName, config: osServiceConfig(exportName, { ...rulesOf(bound), accountsTopic }) })) upgraded.push(topic)
   }
   if (upgraded.length > 0) await app.sync()
   return { upgraded }
+}
+
+/**
+ * Change who may vote on root commands and how many votes one takes (needs `bind`). A rule that is
+ * not given stays. Returns whether anything changed.
+ * @param {OsBindApp} app
+ * @param {{ sudo?: string, minQuorum?: number, voters?: string }} [rules]
+ */
+export async function setSudoRules(app, { sudo = 'sudo', ...rules } = {}) {
+  const bound = boundTopic(app, sudo)
+  if (!bound) throw new Error(`OS_SERVICE_NOT_BOUND:${sudo}`)
+  const next = { ...rulesOf(bound), ...Object.fromEntries(Object.entries(rules).filter(([, rule]) => rule !== undefined)) }
+  checkSudoRules(next)
+  const { module, imports, exportName } = bound
+  const changed = await bindServiceAgain(app, sudo, { module, imports, exportName, config: osServiceConfig('sudo', next) })
+  if (changed) await app.sync()
+  return changed
+}
+
+const boundTopic = (/** @type {OsBindApp} */ app, /** @type {string} */ topic) => app.session.authority?.latest().registers.bindings.get(topic)
+
+/** The rules a service was bound with. @returns {{ accountsTopic: string, minQuorum: number, voters: string }} */
+const rulesOf = (/** @type {{ config?: unknown }} */ bound) => ({ minQuorum: 1, voters: 'signed-in', .../** @type {{ accountsTopic: string }} */ (bound.config) })
+
+/** Bind a service's topic to `next` unless it is bound so. @param {OsBindApp} app @param {string} topic @param {Pick<BindTopicParams, 'module' | 'imports' | 'exportName' | 'config'>} next */
+async function bindServiceAgain(app, topic, next) {
+  const bound = /** @type {NonNullable<ReturnType<typeof boundTopic>>} */ (boundTopic(app, topic))
+  const { module, imports, exportName, config } = bound
+  if (canonicalJson({ module, imports, exportName, config }) === canonicalJson(next)) return false
+  const done = await app.session.bindTopic({ ...next, domain: bound.domain, topic, builtins: bound.builtins ?? {}, initialState: bound.initialState ?? null })
+  if (done.ok === false) throw new Error(`OS_SERVICE_UPGRADE_REFUSED:${topic}:${done.code ?? 'refused'}`)
+  return true
 }
 
 function checkSudoRules(/** @type {{ minQuorum: number, voters: string }} */ { minQuorum, voters }) {
@@ -778,9 +799,10 @@ export async function claimOsAccount(app, { name, accountName, operationId, doma
  * Return `true` iff a simulated `os/<name>` run sent anything to the drive or another topic, made an
  * account, or ran as root.
  */
+/** @typedef {{ result?: Partial<RunRecord> | null, applies?: readonly import('./shapes.mjs').SentCommands[] }} RanOutcome */
 /**
  * @param {Partial<OsState> | null | undefined} simState
- * @param {{ result?: Partial<RunRecord> | null, applies?: readonly import('./shapes.mjs').SentCommands[] } | null | undefined} outcome the run's (`outcomes[0]`)
+ * @param {RanOutcome | null | undefined} outcome the run's (`outcomes[0]`)
  * @param {{ count?: number, accounts?: OsAccounts | null } | null} [beforeState]
  */
 export function isOsRunModifying(simState, outcome, beforeState = null) {
@@ -894,7 +916,7 @@ async function runCommand(app, {
     }
     const st = /** @type {Partial<OsState>} */ (/** @type {LogBranchSubmitResult} */ (preview).states?.[topic] ?? await app.query(topic, null))
     const run = /** @type {RunRecord | undefined} */ (preview.outcomes?.[0]?.result)
-    return { operationId: id, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, preview.outcomes?.[0]) }
+    return { operationId: id, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, /** @type {RanOutcome | undefined} */ (preview.outcomes?.[0])) }
   }
   const simulateFirst = typeof app.simulate === 'function' && (ephemeral === 'always' ||
     (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
