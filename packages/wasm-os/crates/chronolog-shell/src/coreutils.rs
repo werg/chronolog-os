@@ -398,14 +398,34 @@ fn seconds(meta: &fs::Metadata) -> std::time::Duration {
     meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default()
 }
 
+/// `name` as `ls -Q` shows it: a C string.
+fn in_quotes(name: &str) -> String {
+    let mut out = String::from('"');
+    for c in name.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let Some(given) = Given::read("ls", args, "aAldtSrRFph1iL", "", stderr) else { return 2 };
-    let has = |flag: char| given.has(flag);
+    use std::fmt::Write as _;
+    let Some(given) = Given::read("ls", args, "aAldtSrRFph1iLmQskgoU", "", stderr) else { return 2 };
+    // -g and -o are -l without the owner or the group
+    let has = |flag: char| given.has(flag) || flag == 'l' && (given.has('g') || given.has('o'));
     let mut names = given.names.clone();
     if names.is_empty() { names.push(".".into()); }
     let zone = Zone::of(env);
     type Entry = (String, String, fs::Metadata);
     let sort = |items: &mut Vec<Entry>| {
+        if has('U') { return; }
         items.sort_by(|a, b| a.0.cmp(&b.0));
         if has('t') { items.sort_by_key(|i| std::cmp::Reverse(i.2.modified().ok())); }
         if has('S') { items.sort_by_key(|i| std::cmp::Reverse(i.2.len())); }
@@ -417,7 +437,11 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
         let modes = if has('l') || has('F') { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()).unwrap_or_default() } else { Vec::new() };
         let size = |meta: &fs::Metadata| if has('h') { human(meta.len()) } else { meta.len().to_string() };
         let width = items.iter().map(|i| size(&i.2).len()).max().unwrap_or(0);
-        if has('l') && total {
+        let blocks = |meta: &fs::Metadata| if has('h') { human(meta.len().div_ceil(512) * 512) } else { meta.len().div_ceil(1024).to_string() };
+        let room = items.iter().map(|i| blocks(&i.2).len()).max().unwrap_or(0);
+        let owner = match (given.has('g'), given.has('o')) { (true, true) => "", (false, false) => "chronolog chronolog ", _ => "chronolog " };
+        let (commas, mut column) = (has('m') && !has('l'), 0);
+        if (has('l') || has('s')) && total {
             let halves: u64 = items.iter().map(|i| i.2.len().div_ceil(512)).sum();
             let _ = writeln!(stdout, "total {}", if has('h') { human(halves * 512) } else { halves.div_ceil(2).to_string() });
         }
@@ -425,21 +449,39 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
             let link = if (has('l') || has('F')) && !(has('L') && Path::new(path).exists()) { fs::read_link(path).ok() } else { None };
             let mode = if link.is_some() { 0o777 } else { modes.get(i).copied().flatten().unwrap_or(if meta.is_dir() { 0o755 } else { 0o644 }) };
             let mark = if link.is_some() { if has('F') && !has('l') { "@" } else { "" } } else if meta.is_dir() && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
+            let mut line = String::new();
             if has('i') {
                 let number = crate::links::identity(&access::real_path(path).filter(|_| has('L')).unwrap_or_else(|| path.clone())).map_or("?".into(), |(_, number)| number.to_string());
-                let _ = write!(stdout, "{number} ");
+                let _ = write!(line, "{number} ");
             }
+            if has('s') {
+                let _ = if commas { write!(line, "{} ", blocks(meta)) } else { write!(line, "{:>room$} ", blocks(meta)) };
+            }
+            let quoted = |name: &str| if has('Q') { in_quotes(name) } else { name.to_string() };
+            let name = quoted(name);
             if has('l') {
                 let kind = if link.is_some() { 'l' } else if meta.is_dir() { 'd' } else { '-' };
-                let leads = link.map(|to| format!(" -> {}", to.display())).unwrap_or_default();
+                let leads = link.map(|to| format!(" -> {}", quoted(&to.to_string_lossy()))).unwrap_or_default();
                 let at = seconds(meta).as_secs() as i64;
                 // Half a year back the year says more than the hour
                 let format = if at > now - 15_778_476 && at <= now { "%b %e %R" } else { "%b %e  %Y" };
-                let _ = writeln!(stdout, "{kind}{} 1 chronolog chronolog {:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, &zone));
+                let _ = writeln!(stdout, "{line}{kind}{} 1 {owner}{:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, &zone));
+            } else if commas {
+                let _ = write!(line, "{name}{mark}");
+                let long = line.chars().count();
+                // A line holds less than 80 characters
+                if i > 0 {
+                    let fits = column + long + 2 < 80;
+                    let _ = write!(stdout, "{}", if fits { ", " } else { ",\n" });
+                    column = if fits { column + 2 } else { 0 };
+                }
+                column += long;
+                let _ = write!(stdout, "{line}");
             } else {
-                let _ = writeln!(stdout, "{name}{mark}");
+                let _ = writeln!(stdout, "{line}{name}{mark}");
             }
         }
+        if commas && !items.is_empty() { let _ = writeln!(stdout); }
     };
     let mut rc = 0;
     let (mut files, mut dirs) = (Vec::new(), Vec::new());

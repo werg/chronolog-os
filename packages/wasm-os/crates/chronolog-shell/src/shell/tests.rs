@@ -1088,6 +1088,16 @@ fn ls_i_tells_files_apart_and_l_follows_links() {
     ]);
 }
 
+/// What GNU's `ls` answers. `-s` counts what a file holds, in KiB: a drive has no blocks.
+#[test]
+fn ls_joins_quotes_and_sizes_names() {
+    as_bash("ls_joins_quotes_and_sizes_names", &[
+        (r##"cd @; mkdir w d; for i in $(seq 100 130); do : > w/name$i; done; : > 'd/a b'; : > 'd/q"\'; mkdir d/s; ln -s 'a b' d/z
+ls -m w; ls -mF d; ls -Q d; ls -lQ d | sed 1d | cut -d '"' -f 2-; ls -Qm d; ls -m /nothere 2>/dev/null || echo $?; ls -go d | sed 1d | cut -c 1; ls -g d | sed 1d | awk '{print NF}'; ls -o d | sed 1d | awk '{print NF}'; mkdir e; ls -m e | wc -c"##, 0, "name100, name101, name102, name103, name104, name105, name106, name107, name108,\nname109, name110, name111, name112, name113, name114, name115, name116, name117,\nname118, name119, name120, name121, name122, name123, name124, name125, name126,\nname127, name128, name129, name130\na b, q\"\\, s/, z@\n\"a b\"\n\"q\\\"\\\\\"\n\"s\"\n\"z\"\na b\"\nq\\\"\\\\\"\ns\"\nz\" -> \"a b\"\n\"a b\", \"q\\\"\\\\\", \"s\", \"z\"\n2\n-\n-\nd\nl\n9\n8\n8\n11\n9\n8\n8\n11\n0\n"),
+        ("cd @; seq 3000 > big; echo x > small; ls -s; ls -ms small big; ls --size -k small", 0, "total 15\n14 big\n 1 small\n14 big, 1 small\n1 small\n"),
+    ]);
+}
+
 /// A pattern of `case` has one of its own.
 #[test]
 fn parentheses_end_after_case_comments_and_documents() {
