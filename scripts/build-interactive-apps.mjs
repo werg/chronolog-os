@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Build and pre-instrument the interactive Asyncify WASI app `pi`
+// Build and pre-instrument the interactive WASI app `pi`
 // so browsers, Workers, and Node hosts can spawn them in `chronolog/proc-tree` with ZERO binaryen at runtime.
 
 import { execFileSync } from 'node:child_process'
@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
+import { continuationFile } from '../packages/wasm-os/src/continuation-file.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const WASM_OS = join(ROOT, 'packages/wasm-os')
@@ -16,7 +17,7 @@ const { values } = parseArgs({ options: { check: { type: 'boolean' }, prebuilt: 
 const TARGET_DIR = values.prebuilt ? resolve(values.prebuilt) : resolve(WASM_OS, process.env.CARGO_TARGET_DIR ?? 'target', 'wasm32-wasip1/release')
 
 const APPS = [
-  { name: 'pi', maxMemoryBytes: 8 * 1024 * 1024, stackMemoryBytes: 512 * 1024 },
+  { name: 'pi', maxMemoryBytes: 8 * 1024 * 1024 },
 ]
 
 if (!values.prebuilt) execFileSync('cargo', [
@@ -39,14 +40,11 @@ function emit(file, bytes) {
 
 for (const app of APPS) {
   const raw = new Uint8Array(readFileSync(join(TARGET_DIR, `${app.name}.wasm`)))
-  const compiled = await compileWasmContinuation(raw, {
+  const { wasm, manifest } = continuationFile(await compileWasmContinuation(raw, {
     maxMemoryBytes: app.maxMemoryBytes,
-    stackMemoryBytes: app.stackMemoryBytes,
     allowWasi: true,
-    optimize: 'size',
-  })
-  const { bytes, ...manifest } = compiled
-  emit(`${app.name}.continuation.wasm`, bytes)
+  }))
+  emit(`${app.name}.continuation.wasm`, wasm)
   emit(`${app.name}.continuation.json`, JSON.stringify(manifest, null, 2) + '\n')
-  console.log(`Built ${app.name}: raw=${raw.byteLength} B -> asyncify=${bytes.byteLength} B (${manifest.entries.map(e => e.name).join(',')})`)
+  console.log(`Built ${app.name}: raw=${raw.byteLength} B -> pausing=${wasm.byteLength} B (${manifest.entries.map(e => e.name).join(',')})`)
 }

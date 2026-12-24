@@ -17,8 +17,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { compileWasmContinuationSide, loadWasmContinuationCompiler, sideBuildKey } from '@chronolog/materializer'
+import { compileWasmContinuationSide, sideBuildKey } from '@chronolog/materializer'
 import { ContentAddressedStore, MemoryBytesStore, putWasmContinuationProgram } from '@chronolog/peer-session/kernel'
+import { continuationFile, readContinuationFile } from '../packages/wasm-os/src/continuation-file.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { assertCompileBudget } from './build-job-programs.mjs'
 import { IMAGE_DIR } from './fetch-os-image.mjs'
@@ -53,13 +54,13 @@ function pythonJobManifest(dir) {
 
 /** The root of a stored build, as every store names it. */
 async function buildRoot(wasm, manifest) {
-  const ref = await putWasmContinuationProgram(new ContentAddressedStore({ store: new MemoryBytesStore() }), { ...manifest, bytes: new Uint8Array(wasm) }, 'public')
+  const ref = await putWasmContinuationProgram(new ContentAddressedStore({ store: new MemoryBytesStore() }), readContinuationFile(manifest, new Uint8Array(wasm)), 'public')
   return ref.slice('cas:sha256-'.length)
 }
 
 /**
  * Build what `modules` of the image in `dir` lacks, up to `jobs` at a time, write the files, remove
- * those of no module, and return the index's `jobBuilds`. `compile(source, bytes)` makes one build.
+ * those of no module, and return the index's `jobBuilds`. `compile(source, bytes)` makes one build (`continuationFile`).
  * @param {{ dir?: string, jobs?: number, compile?: (source: string, bytes: Uint8Array) => Promise<any>, log?: (line: string) => void }} [options]
  */
 export async function buildPythonJobBuilds({ dir = IMAGE_DIR, jobs = 1, compile, log = _line => {} } = {}) {
@@ -86,8 +87,8 @@ export async function buildPythonJobBuilds({ dir = IMAGE_DIR, jobs = 1, compile,
     await Promise.all(Array.from({ length: jobs }, async () => {
       for (let next = missing.shift(); next !== undefined; next = missing.shift()) {
         const { key, source, bytes } = next, started = Date.now()
-        const { bytes: wasm, ...rest } = await build(source, bytes)
-        assertCompileBudget(wasm, 'PYTHON_IMAGE_TOO_COMPLEX', `${source} (job build)`)
+        const { wasm, manifest: rest } = await build(source, bytes)
+        assertCompileBudget(wasm.subarray(0, rest.moduleBytes), 'PYTHON_IMAGE_TOO_COMPLEX', `${source} (job build)`)
         const manifest = Buffer.from(JSON.stringify(rest))
         programs[key].root = await buildRoot(wasm, rest)
         writeFileSync(join(out, `${key}.wasm`), wasm)
@@ -104,7 +105,7 @@ export async function buildPythonJobBuilds({ dir = IMAGE_DIR, jobs = 1, compile,
   }
 }
 
-/** Compiles in a child process: Binaryen's heap never shrinks, and one process uses one core. */
+/** Compiles in a child process: one process uses one core. */
 function compileIsolated(work, main) {
   let n = 0
   writeFileSync(join(work, 'main.json'), JSON.stringify(main))
@@ -114,17 +115,16 @@ function compileIsolated(work, main) {
     const child = spawn(process.execPath, [...process.execArgv, import.meta.filename, '--one', join(work, 'main.json'), base], { stdio: 'inherit' })
     const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', (status, signal) => resolve(signal ?? status)) })
     if (code !== 0) throw new Error(`PYTHON_JOB_BUILD_FAILED:${source}:${code}`)
-    const built = { ...JSON.parse(readFileSync(base + '.json', 'utf8')), bytes: readFileSync(base + '.wasm') }
+    const built = { manifest: JSON.parse(readFileSync(base + '.json', 'utf8')), wasm: new Uint8Array(readFileSync(base + '.wasm')) }
     for (const type of ['so', 'json', 'wasm']) rmSync(`${base}.${type}`)
     return built
   }
 }
 
 /** The child of `compileIsolated`: compiles `<base>.so` for the job in `main`. */
-async function compileOne(/** @type {string} */ main, /** @type {string} */ base) {
-  await loadWasmContinuationCompiler()
-  const { bytes, ...manifest } = compileWasmContinuationSide(JSON.parse(readFileSync(main, 'utf8')), new Uint8Array(readFileSync(base + '.so')))
-  writeFileSync(base + '.wasm', bytes)
+function compileOne(/** @type {string} */ main, /** @type {string} */ base) {
+  const { wasm, manifest } = continuationFile(compileWasmContinuationSide(JSON.parse(readFileSync(main, 'utf8')), new Uint8Array(readFileSync(base + '.so'))))
+  writeFileSync(base + '.wasm', wasm)
   writeFileSync(base + '.json', JSON.stringify(manifest))
 }
 
@@ -144,7 +144,7 @@ export const compileJobs = (/** @type {string | undefined} */ asked) => asked !=
   : Math.max(1, Math.min(availableParallelism(), Math.floor(process.availableMemory() / COMPILE_MEMORY_BYTES)))
 
 if (process.argv[1] === import.meta.filename) {
-  if (process.argv[2] === '--one') await compileOne(process.argv[3], process.argv[4])
+  if (process.argv[2] === '--one') compileOne(process.argv[3], process.argv[4])
   else {
     const { values } = parseArgs({ options: { jobs: { type: 'string' } } })
     await refreshPythonJobBuilds({ jobs: compileJobs(values.jobs), log: line => console.log(line) })

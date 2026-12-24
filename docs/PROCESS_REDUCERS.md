@@ -23,8 +23,8 @@ Rather than forcing every shell command, Git push, or developer tool into a 256 
 
 ## Tier 2: Resumable Continuations & O(1) CoW Fork (`chronolog/proc-tree`)
 
-Long-running Wasm computations compile via Asyncify (`wasi-proc-v3-quantum.ts`) and run in bounded fuel quanta:
-- Linear memory is checkpointed in a 4 KiB `MerklePageFile` (`ramRoot`), writing only dirty pages per quantum; the small Asyncify unwind stack is stored as a separate CAS blob (`stackRoot`).
+Long-running Wasm computations are compiled by Chronolog's pausing pass, which lets them stop at any loop or call (`wasi-proc-v3-quantum.ts`), and run in bounded fuel quanta:
+- Linear memory is checkpointed in a 4 KiB `MerklePageFile` (`ramRoot`), writing only dirty pages per quantum; the frames of the stopped calls are stored as a separate CAS blob (`stackRoot`).
 - `fork` creates a child process descriptor sharing the parent's `checkpointRoot` and `ramRoot` in **O(1)** with zero bytes copied.
 - Continuation fencing (`{ incarnation, branchId, expectedCheckpointRoot, consumedStepId }`) prevents double-resume races.
 - Pure derivations (`reads.pure === true`) are globally memoized across logs and branches by canonical derivation hash.

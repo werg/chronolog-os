@@ -108,8 +108,8 @@ the parent's descriptor table. That makes the following exact, not approximate:
   another process group than its own (0), schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
 - `fork` copies the process, and the child runs to its end before the call returns in the parent.
-  `vfork` is `fork`. The program needs Chronolog's `compileWasmFork` step after its link, and a
-  one-shot run whose descriptor has `processes: 'posix-processes-v1'`; else both fail with `ENOSYS`.
+  `vfork` is `fork`. Both need a one-shot run whose descriptor has `processes: 'posix-processes-v1'`,
+  and fail with `ENOSYS` in any other.
 - In such a run a child that would wait for bytes this process has yet to write to a pipe is undone,
   and runs again from its start when this process waits for it, waits for a pipe itself, or ends.
   `waitpid` with `WNOHANG` answers 0 until then. Waiting for a child that waits for this process is

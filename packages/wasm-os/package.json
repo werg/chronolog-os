@@ -101,6 +101,10 @@
       "types": "./types/typed-input.d.mts",
       "default": "./src/typed-input.mjs"
     },
+    "./continuation-file": {
+      "types": "./types/continuation-file.d.mts",
+      "default": "./src/continuation-file.mjs"
+    },
     "./registry": {
       "types": "./types/registry.d.mts",
       "default": "./src/registry.mjs"
@@ -214,7 +218,7 @@
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
-    "@chronolog/peer-session": "0.3.10",
+    "@chronolog/peer-session": "0.3.13",
     "binaryen": "123.0.0"
   },
   "peerDependenciesMeta": {

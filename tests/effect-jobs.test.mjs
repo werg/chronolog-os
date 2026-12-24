@@ -2,7 +2,6 @@
 // External-effect job classification and live end-to-end HTTP receipt execution of
 // `chronolog-tools.continuation.wasm` (`curl`, `wget`, `npm install`, `git-https`).
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
@@ -10,11 +9,10 @@ import { classifyEffectCommand } from '../packages/wasm-os/src/effect-jobs.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { TEST_QUIET_MS } from './helpers.mjs'
-import { openJobOs } from './job-helpers.mjs'
+import { continuationProgram, openJobOs } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
-const CONT_WASM = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts/chronolog-tools.continuation.wasm')
-const CONT_JSON = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts/chronolog-tools.continuation.json')
+const TOOLS = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts/chronolog-tools.continuation')
 
 test('classifyEffectCommand routes pure invocations to oneshot and external-effect invocations to jobs', () => {
   const jobs = ['nano', 'sqlite3', 'bc', 'python3', 'pip', 'curl', 'wget', 'npm', 'git-https']
@@ -61,12 +59,9 @@ test('classifyEffectCommand routes pure invocations to oneshot and external-effe
 test('chronolog-tools continuation job pauses for owner-approved HTTP receipt and handles denial cleanly', {
   timeout: 120_000,
 }, async t => {
-  assert.ok(existsSync(CONT_WASM) && existsSync(CONT_JSON), 'chronolog-tools.continuation.{wasm,json} must be built')
-  const manifest = JSON.parse(readFileSync(CONT_JSON, 'utf8'))
-  const bytes = new Uint8Array(readFileSync(CONT_WASM))
 
   const g = await openJobOs(t, async cas => {
-    const descriptor = await putJobProgram(cas, { ...manifest, bytes })
+    const descriptor = await putJobProgram(cas, continuationProgram(TOOLS))
     return {
       curl: { descriptor, argv: ['curl'], effects: ['http'] },
       npm: { descriptor, argv: ['npm'], effects: ['http', 'compute'] },
@@ -129,7 +124,7 @@ test('chronolog-tools continuation job pauses for owner-approved HTTP receipt an
 
 test('a command that reached the log late is written again, and exec still answers with its process', { timeout: 60_000 }, async t => {
   const g = await openJobOs(t, async cas => ({
-    curl: { descriptor: await putJobProgram(cas, { ...JSON.parse(readFileSync(CONT_JSON, 'utf8')), bytes: new Uint8Array(readFileSync(CONT_WASM)) }), argv: ['curl'], effects: ['http'] },
+    curl: { descriptor: await putJobProgram(cas, continuationProgram(TOOLS)), argv: ['curl'], effects: ['http'] },
   }))
   const other = await g.open({ policy: { mode: 'execute' }, attest: true })
   t.after(() => other.close())
@@ -173,9 +168,8 @@ function packageTarball(/** @type {string} */ name, /** @type {string} */ text) 
 }
 
 test('npm install resolves a version range and latest through requests the OS accepts', { timeout: 120_000 }, async t => {
-  const manifest = JSON.parse(readFileSync(CONT_JSON, 'utf8'))
   const g = await openJobOs(t, async cas => ({
-    npm: { descriptor: await putJobProgram(cas, { ...manifest, bytes: new Uint8Array(readFileSync(CONT_WASM)) }), argv: ['npm'], effects: ['http', 'compute'] },
+    npm: { descriptor: await putJobProgram(cas, continuationProgram(TOOLS)), argv: ['npm'], effects: ['http', 'compute'] },
   }))
   const tarball = packageTarball('index.js', 'module.exports = 1\n')
   const registry = 'https://registry.npmjs.org'

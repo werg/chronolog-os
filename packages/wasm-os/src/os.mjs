@@ -123,6 +123,7 @@ export {
   JOB_EFFECTS,
 } from './effect-jobs.mjs'
 import { TOOL_JOBS } from './effect-jobs.mjs'
+import { readContinuationFile } from './continuation-file.mjs'
 import { toolJobFiles } from './optional-artifacts.mjs'
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export * from './proc-templates.mjs'
@@ -430,7 +431,7 @@ export function preinstalledJobs(cas, { dir = PREINSTALLED_DIR } = {}) {
     for (const { program, commands, maxFuel } of TOOL_JOBS) {
       const files = toolJobFiles(program)
       if (files === null) continue
-      const descriptor = await putJobProgram(cas, { ...JSON.parse(readFileSync(files.json, 'utf8')), bytes: new Uint8Array(readFileSync(files.wasm)) }, { image, maxFuel })
+      const descriptor = await putJobProgram(cas, readContinuationFile(JSON.parse(readFileSync(files.json, 'utf8')), new Uint8Array(readFileSync(files.wasm)), program), { image, maxFuel })
       for (const [cmd, spec] of Object.entries(commands)) {
         jobs[cmd] ??= { descriptor, argv: [...spec.argv], effects: [...spec.effects] }
       }
@@ -526,7 +527,7 @@ export async function storeImageBuilds(cas, roots, { dir = PREINSTALLED_DIR } = 
   for (const [key, { root }] of Object.entries(modules?.programs ?? {})) {
     builds.set(root, { key, store: async () => {
       const file = `${modules?.dir}/${key}`
-      return putWasmContinuationProgram(cas, { ...JSON.parse(new TextDecoder().decode(read(`${file}.json`))), bytes: read(`${file}.wasm`) }, 'public')
+      return putWasmContinuationProgram(cas, readContinuationFile(JSON.parse(new TextDecoder().decode(read(`${file}.json`))), read(`${file}.wasm`), file), 'public')
     } })
   }
   /** @type {string[]} */

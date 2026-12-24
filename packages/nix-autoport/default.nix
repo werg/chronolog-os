@@ -14,7 +14,6 @@
 let
   lib = import (nixpkgs + "/lib");
   native = import nixpkgs { localSystem = system; };
-  chronologModules = import ./chronolog.nix { inherit native; };
   compatSrc = builtins.path { path = ./compat; name = "chronolog-wasi-compat-src"; };
 
   # A POSIX layer (processes, pipes, signals, termios) as headers and a static library plugs in
@@ -32,7 +31,7 @@ let
   hasFork = lib.versionAtLeast chronologVersion "0.3.8";
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
-  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./chronolog.nix ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
+  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
     ++ lib.filesystem.listFilesRecursive ./compat ++ lib.filesystem.listFilesRecursive ./patches ++ [ ./posix-overrides.nix ];
   overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
@@ -393,7 +392,7 @@ let
         --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
         --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
         --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
-        --stubs ${./compat-stubs.json} --modules ${chronologModules} ${lib.optionalString (strip != "") "--strip ${strip}"} \
+        --stubs ${./compat-stubs.json} ${lib.optionalString (strip != "") "--strip ${strip}"} \
         --nixpkgs-rev ${nixpkgsRev} --overlay @overlaySha256@ \
         ${lib.optionalString (commandMemory ? ${attr}) "--memory ${toString commandMemory.${attr}}"} --out "$out"
     '';

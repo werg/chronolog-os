@@ -51,7 +51,7 @@ What it is good for is checking: two engines that were written apart and agree s
 
 Of the ways two engines can differ:
 
-- NaN bits: each instruction that makes a NaN is followed by one that makes it the canonical NaN, in both engines. Relaxed SIMD, SIMD and threads are refused before either sees a program.
+- NaN bits: each instruction that makes a NaN is followed by one that makes it the canonical NaN, in both engines. Relaxed SIMD and threads are refused before either sees a program.
 - Fuel and call depth are counted by instructions in the program, the same in both.
 - A trap, or fuel that ran out exactly, is never taken from the jet: the canonical engine runs the program again. That covers what an engine has of its own: the size of its stack and the memory it can give.
 - What the host reads of a program between two of its instructions (fuel left, call depth, memory) has to come from the engine. The call depth did not until this test: nested programs could start where the canonical engine refuses.

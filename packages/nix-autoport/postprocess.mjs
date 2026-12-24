@@ -11,7 +11,6 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 export const OUTPUT_FORMAT = 'chronolog-autoport-output/v1'
@@ -184,22 +183,11 @@ function primaryName(names, /** @type {{ pname?: any, attr?: any }} */ { pname, 
   return [pname, attr, last].find(n => names.includes(n)) ?? [...names].sort()[0]
 }
 
-/**
- * A program that calls `fork` needs its call stack in memory, where the runtime can copy it:
- * Chronolog's `compileWasmFork` adds that (and lowers exceptions, which it cannot stop inside).
- */
-async function forkBuild(bytes, modules) {
-  const chronolog = join(modules, 'node_modules/@chronolog/materializer')
-  const { compileWasmFork } = await import(pathToFileURL(join(chronolog, 'dist/index.mjs')).href)
-  if (typeof compileWasmFork !== 'function') throw new Error('the pinned Chronolog has no wasi_ext.fork')
-  return { bytes: await compileWasmFork(bytes), chronolog: JSON.parse(readFileSync(join(chronolog, 'package.json'), 'utf8')).version }
-}
-
 export async function main(argv) {
   const { values } = parseArgs({ args: argv, options: {
     target: { type: 'string' }, variant: { type: 'string' }, attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' },
     bin: { type: 'string' }, output: { type: 'string', multiple: true, default: [] }, stubs: { type: 'string' },
-    strip: { type: 'string' }, modules: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, memory: { type: 'string' }, out: { type: 'string' },
+    strip: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, memory: { type: 'string' }, out: { type: 'string' },
   } })
   const { target, attr, pname, version, bin, out } = values
   const stubs = JSON.parse(readFileSync(values.stubs, 'utf8'))
@@ -260,16 +248,6 @@ export async function main(argv) {
       }
       final = new Uint8Array(readFileSync(tmp))
       execFileSync('rm', ['-f', tmp])
-      if (wasmSections(final).imports.includes('wasi_ext.fork')) {
-        try {
-          const built = await forkBuild(final, values.modules)
-          final = built.bytes
-          entry.forkBuild = `chronolog ${built.chronolog}`
-        } catch (error) {
-          dropped.push({ name, reason: 'fork is not available', detail: /** @type {Error} */ (error).message.slice(0, 400) })
-          continue
-        }
-      }
     } else {
       const info = elfInfo(bytes)
       if (info.machine !== 243) { dropped.push({ name, reason: `ELF machine ${info.machine}, not RISC-V (243)` }); continue }

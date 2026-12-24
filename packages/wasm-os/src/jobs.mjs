@@ -5,6 +5,7 @@
 // same write. From then on the process is an ordinary proc-tree process: keystrokes are stdin
 // deliveries, the terminal size is `resize`, and it may be forked while it waits.
 // One small static import: a terminal page loads `foregroundArgv` alone.
+import { readContinuationFile } from './continuation-file.mjs'
 import { OS_PATH } from './accounts.mjs'
 const kernel = () => import('@chronolog/peer-session/kernel')
 
@@ -246,10 +247,10 @@ export const JOB_MAX_FUEL = 8_000_000_000
 
 /**
  * The budget of one input to a CPython process: a job's line, the kernel's cell, and in either the
- * start before it. Asyncify-instrumented CPython needs about 3 billion to start and run a cell, and
- * importing IPython 4 to 5.6 billion (DX9). pip is heavier: uninstrumented, `pip list` takes 3.2
+ * start before it. CPython needs about 3 billion to start and run a cell, and
+ * importing IPython 4 to 5.6 billion (DX9). pip is heavier: `pip list` takes 3.2
  * billion and installing two small wheels from the wheelhouse, with list, uninstall and freeze,
- * 6.3 billion (DX8e), so an Asyncify run with the IPython start before it needs several times 8.
+ * 6.3 billion (DX8e), more with the IPython start before it.
  */
 export const PYTHON_FUEL = 32_000_000_000
 /**
@@ -394,7 +395,7 @@ export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /
       const manifest = JSON.parse(new TextDecoder().decode(await readFile(file.replace(/\.wasm$/u, '.json'))))
       const bytes = await readFile(file)
       if (!(bytes instanceof Uint8Array)) throw new Error(`JOBS_FILE_MISSING:${file}`)
-      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel: fuelOf(file), image }))
+      stored.set(file, await putJobProgram(cas, readContinuationFile(manifest, bytes, file), { maxFuel: fuelOf(file), image }))
     }
     const extra = Object.fromEntries(/** @type {const} */ (['argv', 'env', 'maxFuel']).filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
     const descriptor = /** @type {string} */ (stored.get(file)) // set above

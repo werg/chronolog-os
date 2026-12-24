@@ -220,8 +220,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 
 The host needs the matching `@chronolog/peer-session` runtime. In this
 checkout, `npm ci --ignore-scripts` installs the exact clean revision in `vendor/chronolog/PIN.json`.
-Install `binaryen@123.0.0` when compiling a new Asyncify program. Loading the
-precompiled TTY and Canvas2D examples needs no compiler.
+Programs that stop and go on are compiled by that runtime; no other compiler is needed.
 
 For an existing log, [inspect and update the binding](../../docs/AGENTIC_SANDBOX_GUIDE.md#update-an-existing-image) before starting a new job. On a direct session, use `await app.caughtUp()` before treating an empty first read as an empty drive. Changes to the image, the environment lock and the page UI are separate operations.
 
@@ -382,10 +381,11 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/root-run` | Browser-safe: perform the root run a passed `sudo` vote allows (`runApproved`) |
 | `@chronolog/wasm-os/pkg-build` | Browser-safe: build a package from its Nix recipe in the OS and install it (`buildPackage`), or serve the terminal's `pkg build` (`servePackageBuilds`) |
 | `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
+| `@chronolog/wasm-os/continuation-file` | A job program as the packages ship it: `readContinuationFile(manifest, wasm)` for `<name>.continuation.{json,wasm}`, and the writer |
 | `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
-| `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost Asyncify resident daemons |
+| `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons |
 | `@chronolog/wasm-os/http` | Portable owner-approved HTTPS egress (direct fetch, relay fallback) with recorded receipts |
 | `@chronolog/wasm-os/jets` | Zero-config `enableAutoJets()` & `createAutoJetRegistry()` |
 | `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive |

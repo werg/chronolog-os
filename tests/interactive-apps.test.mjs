@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Interactive Asyncify WASI TUI (`pi`) and Canvas2D (tests/canvas-fixture.mjs) programs on `chronolog/proc-tree`.
+// Interactive WASI TUI (`pi`) and Canvas2D (tests/canvas-fixture.mjs) programs on `chronolog/proc-tree`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'

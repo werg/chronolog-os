@@ -13,6 +13,7 @@ import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
+import { readContinuationFile } from '../packages/wasm-os/src/continuation-file.mjs'
 import { buildJobProgram, PYTHON_JOB_LIMITS } from '../scripts/build-job-programs.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
@@ -39,9 +40,11 @@ export async function imagePythonPackages(/** @type {Parameters<typeof preinstal
 }
 
 /** The image's CPython job program, as putJobProgram takes it. */
-export function pythonJobProgram() {
-  return { ...JSON.parse(readFileSync(PYTHON_JOB_PROGRAM + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(PYTHON_JOB_PROGRAM + '.wasm')) }
-}
+export const pythonJobProgram = () => continuationProgram(PYTHON_JOB_PROGRAM)
+
+/** The program of `<path>.wasm` and `<path>.json`, as putJobProgram takes it. */
+export const continuationProgram = (/** @type {string} */ path) =>
+  readContinuationFile(JSON.parse(readFileSync(path + '.json', 'utf8')), new Uint8Array(readFileSync(path + '.wasm')), path)
 
 /** The job program of the interpreter `wasm`: the image's when it was built from these bytes, or built here in minutes. */
 export async function interpreterJobProgram(/** @type {Uint8Array} */ wasm) {

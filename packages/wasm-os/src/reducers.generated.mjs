@@ -781,6 +781,12 @@ apply: applySudo,
 
 
 
+
+
+
+
+
+import { read as blobRead, size as blobSize } from 'chronolog:blob'
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import { get as prollyGet } from 'chronolog:prolly'
@@ -900,6 +906,27 @@ const DRIVE_MODES = '/mnt'
 
 
 
+function deleted(args) {
+const dir = args?.path
+if (typeof dir !== 'string') return () => false
+if (typeof args?.paths !== 'string') return path => path === dir || path.startsWith(dir + '/')
+const bytes = blobRead(args.paths, 0, blobSize(args.paths) ?? 0)
+let text = ''
+for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode.apply(null, (bytes.subarray(at, at + 8192)))
+const base = dir === '/' ? '/' : dir + '/'
+const gone = new Set(JSON.parse(text).paths.map((name) => base + name))
+return path => {
+for (let at = path; at !== ''; at = at.slice(0, at.lastIndexOf('/'))) if (gone.has(at)) return true
+return false
+}
+}
+
+
+
+
+
+
+
 
 
 function modeCommands(entries, commands, reads, drive) {
@@ -912,14 +939,16 @@ if (mode === null) modes.delete(path)
 else if (Number.isSafeInteger(mode) && mode >= 0 && mode <= 0o7777) modes.set(path, mode)
 else return null
 }
+if (modes.size === 0) return []
+const removes = commands.map(c => c.command === 'delete' ? deleted(c.arguments) : null)
 
 const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
 
 const there = path => {
 let known = reads ? !Object.hasOwn(reads, path) || reads[path] !== null
 : typeof drive?.treeRoot === 'string' && prollyGet(drive.treeRoot, path) !== null
-for (const { command, arguments: args } of commands) {
-if (command === 'delete' ? within(path, args?.path) : command === 'move' && within(path, args?.from)) known = false
+for (const [i, { command, arguments: args }] of commands.entries()) {
+if (command === 'delete' ? removes[i]?.(path) : command === 'move' && within(path, args?.from)) known = false
 else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
 }
 return known

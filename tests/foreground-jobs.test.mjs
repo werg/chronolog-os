@@ -11,7 +11,7 @@ import { PREINSTALLED_DIR, preinstalledPackages } from '../packages/wasm-os/src/
 import { foregroundArgv, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc, signalProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
-import { openJobOs as openOs, plain, TTY } from './job-helpers.mjs'
+import { continuationProgram, openJobOs as openOs, plain, TTY } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 const binary = (attr, name) => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', attr, 'bin', name)))
@@ -20,10 +20,9 @@ const binary = (attr, name) => new Uint8Array(readFileSync(join(PREINSTALLED_DIR
 const program = (attr, name) => {
   const { file, source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs[name]
   assert.equal(createHash('sha256').update(binary(attr, name)).digest('hex'), source)
-  const manifest = JSON.parse(readFileSync(join(PREINSTALLED_DIR, file.replace(/\.wasm$/u, '.json')), 'utf8'))
-  const bytes = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, file)))
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.moduleHash)
-  return { ...manifest, bytes }
+  const program = continuationProgram(join(PREINSTALLED_DIR, file.replace(/\.wasm$/u, '')))
+  assert.equal(createHash('sha256').update(program.bytes).digest('hex'), program.moduleHash)
+  return program
 }
 // Each job descriptor pins `packages`, the image's /pkg mounts.
 /** @type {(t: any, jobPrograms: Record<string, any>, packages?: (cas: any) => Promise<Record<string, string>>) => Promise<any>} */

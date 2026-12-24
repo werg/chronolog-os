@@ -89,7 +89,7 @@ function buildShoutWasm() {
 }
 
 /**
- * Resident WASI + Asyncify daemon:
+ * Resident WASI daemon:
  * 1. Prints "boot\n" and suspends waiting for stdin (`await_input(60000)`).
  * 2. When woken by stdin delivery, echoes stdin to stdout and suspends waiting for an interrupt/signal (`await_input(0)`).
  * 3. When woken by catchable signal (e.g. SIGUSR1), reads event via `poll_event`, prints it, and exits 0.
@@ -248,7 +248,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   }
 })
 
-test('Unlock 2: sleep-at-zero-cost resident WASI+Asyncify daemon driven by createProcTreeDriver', {
+test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTreeDriver', {
   timeout: 60_000,
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })

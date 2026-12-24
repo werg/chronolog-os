@@ -11,7 +11,7 @@
 // by their hashes, and by the programs that stood in for its tools. This device keeps its result
 // under that key and claims it when it attests; a result that trusted signers claimed alike is
 // taken without building.
-import { buildKey, casRef, compileWasmFork, decodePackageNode, putBlobDag, putPackageDag, readBlobDag } from '@chronolog/peer-session/kernel'
+import { buildKey, casRef, decodePackageNode, putBlobDag, putPackageDag, readBlobDag } from '@chronolog/peer-session/kernel'
 import { releaseHttpRequest, readHttpBody } from './http.mjs'
 import { observeOperation, queryOptionalTopic, submitOperation } from './operation.mjs'
 import { osTopic } from './os-browser.mjs'
@@ -314,8 +314,7 @@ export async function createPackageBuilder(app, {
       if (!bytes) throw failure('PKG_BUILD_FAILED', `the package has no ${path}`)
       if (!path.startsWith('bin/')) return bytes
       validateWasiAbi(/** @type {Uint8Array<ArrayBuffer>} */ (bytes), POSIX_WASI_EXT_IMPORTS.map(call => `wasi_ext.${call}`))
-      // A program that forks needs its call stack where the runtime can copy it
-      return extensionImports(/** @type {Uint8Array<ArrayBuffer>} */ (bytes)).includes('wasi_ext.fork') ? compileWasmFork(bytes) : bytes
+      return bytes
     }
     const { commands } = await putConvertedPackage(app.cas, { attr: 'attr' in source ? source.attr : made.pname, ...made }, read)
     const { hash, ref } = await putPackageDag(app.cas, { name: made.name, version: made.version, runtime: 'wasi-proc-v3', fileRefs: commands }, 'public')

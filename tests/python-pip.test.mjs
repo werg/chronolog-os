@@ -11,7 +11,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32 } from 'node:zlib'
 import { ContentAddressedStore, MemoryBytesStore, putTreeDag } from '@chronolog/records'
@@ -22,7 +21,7 @@ import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
-import { imagePythonPackages, openJobOs, osDevConfig } from './job-helpers.mjs'
+import { continuationProgram, imagePythonPackages, openJobOs, osDevConfig } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 // --- Fixture wheels: stored zip files with a RECORD, as a build backend writes them. ---
@@ -151,10 +150,9 @@ function pypi() {
 }
 
 async function pipOs(t) {
-  const bytes = new Uint8Array(readFileSync(program + '.wasm'))
   const g = await openJobOs(t, async cas => {
     const packages = await imagePackages(cas)
-    const descriptor = await putJobProgram(cas, { ...JSON.parse(readFileSync(program + '.json', 'utf8')), bytes }, { packages, maxFuel: PYTHON_FUEL })
+    const descriptor = await putJobProgram(cas, continuationProgram(program), { packages, maxFuel: PYTHON_FUEL })
     const entries = pythonJobs('unused', 'unused')
     const entry = name => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
     return { python: entry('python'), pip: entry('pip') }

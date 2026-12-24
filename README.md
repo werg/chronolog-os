@@ -62,7 +62,7 @@ To make your own Desktop page, follow Tendriller's [Desktop setup guide](https:/
 
 **Programs.** The shell is written in Rust and compiled to `wasm32-wasip1`. Programs get files, clocks and input through a [deterministic POSIX interface](docs/CPOSIX.md). A command sees the shared drive at `/mnt` and installed programs at `/pkg`. Time and randomness come from the operation being replayed, so a replay sees the same values.
 
-**Suspend, fork, resume.** Interactive programs are compiled with Binaryen's Asyncify, so their call stack can be saved. A process runs in bounded steps. At each pause the runtime saves the stack and stores memory as a tree of 4 KiB content-addressed pages. A fork shares every unchanged page, which keeps forking cheap even for a large process. Whoever supplies the next input resumes the process in their own browser. You can close the tab: nothing runs while everyone is away, and the next participant continues from the last checkpoint.
+**Suspend, fork, resume.** Interactive programs are compiled so that they can stop anywhere and their call stack can be saved. A process runs in bounded steps. At each pause the runtime saves the stack and stores memory as a tree of 4 KiB content-addressed pages. A fork shares every unchanged page, which keeps forking cheap even for a large process. Whoever supplies the next input resumes the process in their own browser. You can close the tab: nothing runs while everyone is away, and the next participant continues from the last checkpoint.
 
 **One step, one result.** An accepted step can advance a process, write files and apply SQL changes together. A call to an outside service goes through a recorded request and response, so a replay reuses the answer and never sends the request twice.
 
@@ -170,7 +170,7 @@ For ARM64, run `npm run build:linux:arm64 && npm run build:alpine:arm64`, then b
 | Package | What it does |
 | :--- | :--- |
 | [`packages/wasm-os`](packages/wasm-os) | `@chronolog/wasm-os`: the Wasm OS reducer (`os/<name>` on `wasi-proc-v3`), the Rust shell and coreutils, the `chronolog` CLI, a content-addressed `git`, `/pkg/<name>` installs and browser and Node host APIs. |
-| [`packages/wasm-os-tools`](packages/wasm-os-tools), [`packages/wasm-os-apps`](packages/wasm-os-apps) | Optional prebuilt WASI tools and resumable (Asyncify) apps. |
+| [`packages/wasm-os-tools`](packages/wasm-os-tools), [`packages/wasm-os-apps`](packages/wasm-os-apps) | Optional prebuilt WASI tools and resumable apps. |
 | [`packages/nix-autoport`](packages/nix-autoport) | `@chronolog/wasm-os-nixpkgs`: commands converted from nixpkgs, CPython, the C/C++ toolchain and terminal-program builds. |
 | [`packages/wasi-posix`](packages/wasi-posix) | `libchronolog-posix`, for programs that use processes, pipes or terminals. |
 | [`packages/riscv-core`](packages/riscv-core) | Deterministic RV64GC and ARMv8-A cores and devices, compiled to the emulator reactor (`reactor/`, wasm32), plus an optional native Cranelift jet (`jet/`). |

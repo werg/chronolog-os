@@ -650,7 +650,7 @@ receipt. A request naming a handle the device does not hold is refused as
 ## Run resident processes
 
 Use the [process helpers](../packages/wasm-os/src/proc-tree.mjs) to bind
-an Asyncify program. Pass `capabilities` such as
+a program compiled to stop and go on. Pass `capabilities` such as
 `{ vfsAllow: ['/mnt/home/bot/'], topicWrites: [], fuelBudget: 50000 }`
 when spawning a PID. A guest can yield through
 `chronolog_proc.await_http` and consume the owner's receipt through

@@ -1,6 +1,6 @@
 //! Unlock 2 — Sleep-at-Zero-Cost Resident Daemons & Reactive Agent Loops (`chronolog/proc-tree`).
 //!
-//! Bind a `chronolog/proc-tree` topic, spawn declarative WASI+Asyncify resident processes,
+//! Bind a `chronolog/proc-tree` topic, spawn declarative resident processes,
 //! deliver inbox events or signals, O(1) CoW-fork live continuations, and run a zero-CPU
 //! reactive driver (`createProcTreeDriver`) that only steps suspended processes when an inbox
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
@@ -9,6 +9,7 @@ import { observeOperation, submitOperation, refusalReason } from './operation.mj
 import { COMMAND_SENDERS, processTreeTopic, RUN_CLOCK } from './jobs.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { readContinuationFile } from './continuation-file.mjs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 import { REDUCERS } from './reducers.generated.mjs'
 import { overBudget, stepBasis, stepRefusals } from './step-refusals.mjs'
@@ -49,7 +50,7 @@ export const INTERACTIVE_APPS = Object.freeze({
 })
 
 /**
- * Load a pre-instrumented Asyncify continuation program (`pi`) with zero binaryen at runtime.
+ * Load a continuation program made ahead (`pi`).
  * @param {string} name
  * @returns {WasmContinuationProgram | null}
  */
@@ -58,7 +59,7 @@ export function readInteractiveAppProgram(name) {
   const spec = INTERACTIVE_APPS[/** @type {keyof typeof INTERACTIVE_APPS} */ (name)]
   const manifest = JSON.parse(readFileSync(requireOptionalArtifact(spec.manifestPath, 'wasm-os-apps'), 'utf8'))
   const bytes = new Uint8Array(readFileSync(requireOptionalArtifact(spec.wasmPath, 'wasm-os-apps')))
-  return { ...manifest, bytes }
+  return readContinuationFile(manifest, bytes, name)
 }
 
 const sha256Hex = (/** @type {string | Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')

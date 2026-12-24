@@ -12,7 +12,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
-import { assertCompileBudget, CONTINUATION_WASI, JOB_MEMORY_BYTES, JOB_STACK_BYTES } from './build-job-programs.mjs'
+import { continuationFile } from '../packages/wasm-os/src/continuation-file.mjs'
+import { assertCompileBudget, CONTINUATION_WASI, JOB_MEMORY_BYTES } from './build-job-programs.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const ARTIFACTS = resolve(root, 'packages/wasm-os-tools/artifacts')
@@ -25,8 +26,8 @@ const HOST_WASI = new Set([...CONTINUATION_WASI, 'fd_filestat_set_size', 'fd_pwr
  */
 export const TOOL_JOBS = {
   // Only `make` and `npm run` start programs this way, and they are one-shot runs
-  'chronolog-tools': { source: resolve(ARTIFACTS, 'chronolog-tools.wasm'), refused: ['spawn', 'read_last_out'], memoryBytes: JOB_MEMORY_BYTES, stackBytes: JOB_STACK_BYTES },
-  js: { source: resolve(root, 'packages/wasm-os/target/js-job.wasm'), refused: [], memoryBytes: 256 * 1024 * 1024, stackBytes: JOB_STACK_BYTES },
+  'chronolog-tools': { source: resolve(ARTIFACTS, 'chronolog-tools.wasm'), refused: ['spawn', 'read_last_out'], memoryBytes: JOB_MEMORY_BYTES },
+  js: { source: resolve(root, 'packages/wasm-os/target/js-job.wasm'), refused: [], memoryBytes: 256 * 1024 * 1024 },
 }
 
 async function prepareForContinuation(bytes, refused) {
@@ -52,16 +53,17 @@ async function prepareForContinuation(bytes, refused) {
 
 /** Build the job program of a tool in TOOL_JOBS, or compare it with the one that is there (`check`). */
 export async function buildToolJob(name, { check = false } = {}) {
-  const { source, refused, memoryBytes, stackBytes } = TOOL_JOBS[name]
+  const { source, refused, memoryBytes } = TOOL_JOBS[name]
   const wasm = resolve(ARTIFACTS, `${name}.continuation.wasm`), json = resolve(ARTIFACTS, `${name}.continuation.json`)
   if (!existsSync(source)) throw new Error(`TOOLS_WASM_MISSING:${source}`)
   const input = new Uint8Array(readFileSync(source))
   assertCompileBudget(input, 'TOOLS_PROGRAM_TOO_COMPLEX', name)
   const started = Date.now()
-  const { bytes, ...manifest } = await compileWasmContinuation(await prepareForContinuation(input, refused), {
-    maxMemoryBytes: memoryBytes, stackMemoryBytes: stackBytes, allowWasi: true, polls: 'io+fuel', optimize: 'fast',
+  const program = await compileWasmContinuation(await prepareForContinuation(input, refused), {
+    maxMemoryBytes: memoryBytes, allowWasi: true, polls: 'io+fuel',
   })
-  assertCompileBudget(bytes, 'TOOLS_PROGRAM_TOO_COMPLEX', `${name}.continuation.wasm`)
+  assertCompileBudget(program.bytes, 'TOOLS_PROGRAM_TOO_COMPLEX', `${name}.continuation.wasm`)
+  const { wasm: bytes, manifest } = continuationFile(program)
   const text = JSON.stringify(manifest, null, 2) + '\n'
   if (check) {
     if (!existsSync(wasm) || !existsSync(json) || !readFileSync(wasm).equals(Buffer.from(bytes)) || readFileSync(json, 'utf8') !== text) {

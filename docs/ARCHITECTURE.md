@@ -13,7 +13,7 @@ contract:
      page builder + transpiler + reducer linter + `/pkg/ast`), and the image's CPython 3.13
      (`/pkg/python3`, with IPython and PyPI pure-wheel CAS `libRoot` mounts).
    - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
-     `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` Asyncify daemons, cross-log `pure: true`
+     `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` daemons, cross-log `pure: true`
      build caching, and submit-first runs with simulated read-only commands (`ephemeral: 'auto'`).
    - See [Agentic Sandbox Guide](AGENTIC_SANDBOX_GUIDE.md).
 2. **Compatibility Tier — Deterministic RV64GC / AArch64 Linux Machines (`vm/<name>`):**
@@ -99,7 +99,7 @@ Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships tw
 2. **One Reducer Per Process Tree (`chronolog/proc-tree`, `chronolog-proc-spec/v1`):**
    - Each bound `chronolog/proc-tree` topic (`procs` or `proc-tree/<name>`) owns one complete process tree: spawning child processes (`spawn`) and O(1) CoW forks (`fork`) create PIDs inside the tree topic without needing an authority `bindTopic` per child.
    - Declarative `spawn` specifies `lifecycle: 'ephemeral' | 'resident'`, deterministic `halt` policy (`runToCompletion` or bounded `quantum` with `quantumFuel`, `maxFuel`, `fuelPolicy`, `onSuspend`), and per-process `permissions` (`compute`, `deliver`, `signal`, `fork`).
-   - Deterministic `deliver` (`stdin` | `message`, with optional same-fact `step: true`) and `signal` (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGHUP`, `SIGKILL`) drive incoming information and interrupts into 4 KiB Merkle-paged Asyncify WASI continuations (`ramRoot` + `stackRoot`).
+   - Deterministic `deliver` (`stdin` | `message`, with optional same-fact `step: true`) and `signal` (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGHUP`, `SIGKILL`) drive incoming information and interrupts into 4 KiB Merkle-paged WASI continuations (`ramRoot` + `stackRoot`).
 
 ### Submit-First Runs and Read-Only Simulations (`ephemeral: 'auto'`)
 

@@ -40,7 +40,7 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
     'no', 'broken and platform-excluded packages convert to nothing')
 })
 
-// Hand-encoded modules: a valid command, then one each with SIMD, shared memory and legacy EH.
+// Hand-encoded modules: a valid command, then one each with SIMD, relaxed SIMD, shared memory and legacy EH.
 const section = (id, payload) => [id, payload.length, ...payload]
 const string = value => [value.length, ...Buffer.from(value)]
 function command({ body = [0x0b], memory = [0, 1], tag = false } = {}) {
@@ -53,9 +53,12 @@ function command({ body = [0x0b], memory = [0, 1], tag = false } = {}) {
     ...section(7, [2, ...string('memory'), 2, 0, ...string('_start'), 0, 0]),
     ...section(10, [1, code.length, ...code]))
 }
+const VECTOR = [0xfd, 0x0c, ...new Array(16).fill(0)]
 const MODULES = {
   good: command(),
-  simd: command({ body: [0xfd, 0x0c, ...new Array(16).fill(0), 0x1a, 0x0b] }),
+  simd: command({ body: [...VECTOR, 0x1a, 0x0b] }),
+  // i8x16.relaxed_swizzle: what it answers for an index past the end is the machine's choice
+  relaxedSimd: command({ body: [...VECTOR, ...VECTOR, 0xfd, 0x80, 0x02, 0x1a, 0x0b] }),
   threads: command({ memory: [0x03, 1, 1], body: [0x41, 0, 0xfe, 0x10, 2, 0, 0x1a, 0x0b] }),
   legacyEh: command({ tag: true, body: [0x06, 0x40, 0x07, 0, 0x0b, 0x0b] }),
 }
@@ -74,7 +77,7 @@ function outputDir(files, { target = 'wasi' } = {}) {
   return dir
 }
 
-test('validation admits a Preview 1 command and either exception form, and rejects SIMD, threads and scripts', t => {
+test('validation admits a Preview 1 command with SIMD and either exception form, and rejects relaxed SIMD, threads and scripts', t => {
   const check = (files, opts) => {
     const dir = outputDir(files, opts)
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -83,7 +86,9 @@ test('validation admits a Preview 1 command and either exception form, and rejec
   const good = check({ good: MODULES.good })
   assert.equal(good.ok, true, JSON.stringify(good))
   assert.deepEqual(good.binaries, [{ name: 'good', bytes: MODULES.good.length, errors: [] }])
-  for (const kind of ['simd', 'threads']) {
+  const simd = check({ simd: MODULES.simd })
+  assert.equal(simd.ok, true, 'SIMD is admitted: ' + JSON.stringify(simd.binaries))
+  for (const kind of ['relaxedSimd', 'threads']) {
     const bad = check({ [kind]: MODULES[kind] })
     assert.equal(bad.ok, false, `${kind} must be rejected`)
     assert.match(bad.binaries[0].errors.join(), /^ADMISSION:/u, `${kind} is refused by the runtime's admission`)

@@ -9,8 +9,7 @@ import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { toolJobFiles } from '../packages/wasm-os/src/optional-artifacts.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { resizeProc } from '../packages/wasm-os/src/proc-tree.mjs'
-import { readFileSync } from 'node:fs'
-import { openJobOs, osDevConfig, plain } from './job-helpers.mjs'
+import { continuationProgram, openJobOs, osDevConfig, plain } from './job-helpers.mjs'
 import { KINDS, MORE_KINDS, nest } from './node-nesting.mjs'
 import { present } from './present.mjs'
 
@@ -18,7 +17,7 @@ import { present } from './present.mjs'
 const openNodeOs = (/** @type {import('node:test').TestContext} */ t) => openJobOs(t, async cas => {
   const files = present(toolJobFiles('js'))
   const { maxFuel } = present(TOOL_JOBS.find(({ program }) => program === 'js'))
-  return { node: { descriptor: await putJobProgram(cas, { ...JSON.parse(readFileSync(files.json, 'utf8')), bytes: new Uint8Array(readFileSync(files.wasm)) }, { maxFuel }), argv: ['node'] } }
+  return { node: { descriptor: await putJobProgram(cas, continuationProgram(files.wasm.slice(0, -'.wasm'.length)), { maxFuel }), argv: ['node'] } }
 })
 
 test('node alone is a prompt that keeps its state, waits for promises and timers, and stops at Ctrl-C', { timeout: 240_000 }, async t => {

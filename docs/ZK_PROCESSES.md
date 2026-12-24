@@ -112,7 +112,7 @@ account reads and staged topic writes; the exit code, `fuel_exhausted` or `stack
 fuel used. Output and fuel equal the runtime's except in the [known cases](#what-verified-means). A
 receipt can also say `trapped` or `module_rejected`; those are not covered, because the runtime may
 answer otherwise. CAS reads and writes, sockets, `poll_oneoff`, compression calls, `zk_verify`
-itself, Asyncify quanta and dynamically linked programs (the image's `python3`) are refused by the
+itself, steps of resident programs and dynamically linked programs (the image's `python3`) are refused by the
 prover rather than proved differently.
 
 A program that throws or catches (the image's `less`, `lua` and `gawk`) is proved as the plain Wasm

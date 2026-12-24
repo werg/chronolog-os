@@ -3,7 +3,7 @@
   "version": "0.6.1",
   "type": "module",
   "license": "MIT",
-  "description": "Optional Asyncify continuation apps for @chronolog/wasm-os",
+  "description": "Optional continuation apps for @chronolog/wasm-os",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/werg/chronolog-os.git",

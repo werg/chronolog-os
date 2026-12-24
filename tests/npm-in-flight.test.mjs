@@ -4,19 +4,18 @@
 // replica that executes everything has the same process and the same files.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { parseCasRef, readBlobDag } from '@chronolog/records'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { fakeNpmRegistry } from './fake-npm-registry.mjs'
-import { openJobOs } from './job-helpers.mjs'
+import { continuationProgram, openJobOs } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 const program = new URL('../packages/wasm-os-tools/artifacts/chronolog-tools.continuation', import.meta.url).pathname
 
 /** Install `count` packages; `turns` is how often the program waited for the owner's device. */
 async function install(/** @type {import('node:test').TestContext} */ t, /** @type {Parameters<typeof fakeNpmRegistry>[0]} */ options, /** @type {(url: string) => Response | null} */ instead = () => null) {
-  const g = await openJobOs(t, async cas => ({ npm: { descriptor: await putJobProgram(cas, { ...JSON.parse(readFileSync(program + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(program + '.wasm')) }), argv: ['npm'], effects: ['http', 'compute'] } }))
+  const g = await openJobOs(t, async cas => ({ npm: { descriptor: await putJobProgram(cas, continuationProgram(program)), argv: ['npm'], effects: ['http', 'compute'] } }))
   const registry = fakeNpmRegistry(options)
   await g.writeFile('/app/package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: registry.dependencies }))
   const fetchFn = /** @type {typeof fetch} */ (async (url, init) => instead(String(url)) ?? registry.fetchFn(url, init))

@@ -9,6 +9,13 @@
    "bytes": 785657,
    "root": "2604cb2a9764c85285cad03777dc6e2630862ad38fb4b066da9891ee4fdf241d"
   },
+  "47df3554efdf1a416167f9e47edb6cb1710e604e2dfe874bb2c31b1d1de16781": {
+   "tool": "js",
+   "sourceHash": "a9bdc857eec33c75da170e4d7d9d3498f695940679e13d36ce798501c2bbd489",
+   "maxMemoryBytes": 268435456,
+   "bytes": 5347361,
+   "root": "10b2a43721da2990a267c2fd30eaf89926826669e9093219005cca0795cdfbb6"
+  },
   "69989db55573d61318b098b8300fe833be9bd248063e9ec806422a1ff9aec783": {
    "tool": "wasm-tools",
    "sourceHash": "329633bb3ef1623804d7de4857a818a8c0e78bcbca8a5cf59f099a2546ab22da",
@@ -43,13 +50,6 @@
    "maxMemoryBytes": 67108864,
    "bytes": 1700386,
    "root": "cfb9ce85a02d4aebe423a7aae4809f7af242dbac950dcbe86fb7d8b75d1876c2"
-  },
-  "e80f935dc0ab343fa0e65050a9a1cbcfd67de9e1b6645b5235bc3fb79cb0115b": {
-   "tool": "js",
-   "sourceHash": "cf9ee51f35f7f0a6f2471538c910bf9ba29034d941a36d865aafb2c141ea8496",
-   "maxMemoryBytes": 268435456,
-   "bytes": 5315085,
-   "root": "56034540cdc26100decaf9fb0dbf596b026348d1f7bd98951285828f5bff715c"
   }
  }
 }

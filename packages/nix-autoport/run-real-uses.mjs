@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Runs the real uses of converted packages (real-uses.mjs) in an OS on the Chronolog this checkout has:
 // scripts in its shell, terminal sessions as its jobs, with a drive at /mnt.
+import { continuationFile, readContinuationFile } from '../wasm-os/src/continuation-file.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -18,8 +19,8 @@ import { FILES, REAL_USES } from './real-uses.mjs'
 /** @import { RealUse } from './real-uses.mjs' */
 /** @typedef {{ attr: string, does: string, ok: boolean, missing: string[], detail: string }} UseResult `missing`: commands the use needs that are not here */
 
-/** Where packages are mounted: /bin on a Chronolog with the POSIX process profile, /pkg before it. */
-const BIN = 'compileWasmFork' in kernel ? '/bin/' : '/pkg/'
+/** Where packages are mounted. */
+const BIN = '/bin/'
 const CHRONOLOG_PIN = resolve(import.meta.dirname, '../../vendor/chronolog/PIN.json')
 const COMMAND = /\/bin\/([\w.+-]*\w)/gu
 
@@ -52,10 +53,10 @@ async function terminalProgram(bytes) {
   const key = createHash('sha256').update(readFileSync(CHRONOLOG_PIN)).update(bytes).digest('hex')
   const dir = privateImageCacheDir(join(nixCatalogueCacheDir(), 'terminal-programs'))
   const path = dir && join(dir, key)
-  if (path && existsSync(path + '.json')) return { ...JSON.parse(readFileSync(path + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(path + '.wasm')) }
+  if (path && existsSync(path + '.json')) return readContinuationFile(JSON.parse(readFileSync(path + '.json', 'utf8')), new Uint8Array(readFileSync(path + '.wasm')), path)
   const program = await buildTerminalProgram(bytes)
   if (path) {
-    const { bytes: wasm, ...manifest } = program
+    const { wasm, manifest } = continuationFile(program)
     writeFileSync(path + '.wasm', wasm)
     writeFileSync(path + '.json', JSON.stringify(manifest))
   }
@@ -65,8 +66,7 @@ async function terminalProgram(bytes) {
 /** @param {Uint8Array} bytes */
 async function buildTerminalProgram(bytes) {
   const options = /** @type {const} */ ({ maxMemoryBytes: 64 << 20, allowWasi: true, polls: 'io' })
-  const quick = await kernel.compileWasmContinuation(bytes, { ...options, optimize: 'none' })
-  return kernel.wasmCompileCost(quick.bytes) === null ? quick : kernel.compileWasmContinuation(bytes, options)
+  return kernel.compileWasmContinuation(bytes, options)
 }
 
 /**

@@ -10,7 +10,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { join } from 'node:path'
 import test from 'node:test'
 import binaryen from 'binaryen'
-import { compileWasmContinuationSide, loadWasmContinuationCompiler, sideBuildKey, WASM_CONTINUATION_COMPILER } from '@chronolog/materializer'
+import { compileWasmContinuationSide, sideBuildKey, WASM_CONTINUATION_COMPILER } from '@chronolog/materializer'
 import { ContentAddressedStore, decodePackageNode, MemoryBytesStore, parseCasRef, putWasmContinuationProgram } from '@chronolog/peer-session/kernel'
 import { storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonInterpreterPackage } from '../packages/wasm-os/src/preinstalled.mjs'
@@ -30,8 +30,8 @@ function sideModule() {
 const MODULE = sideModule()
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const newCas = () => /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
-const main = /** @type {any} */ ({ format: 'chronolog-asyncify-secondary-memory-prototype/v1', maxMemoryBytes: 64 << 20, stackMemoryBytes: 1 << 20, maxCounterBytes: 32,
-  profile: { compiler: WASM_CONTINUATION_COMPILER, polls: 'io+fuel', optimize: 'fast' } })
+const main = /** @type {any} */ ({ maxMemoryBytes: 64 << 20, stackMemoryBytes: 1 << 20, maxCounterBytes: 32,
+  profile: { compiler: WASM_CONTINUATION_COMPILER, polls: 'io+fuel' } })
 const job = manifest => writeFileSync(join(dir, 'jobs/python.json'), JSON.stringify(manifest))
 const readIndex = () => JSON.parse(readFileSync(join(dir, 'python.json'), 'utf8'))
 
@@ -45,7 +45,6 @@ writeFileSync(join(dir, 'python.json'), JSON.stringify({ format: PYTHON_IMAGE_FO
 
 test('the image\'s build of an extension module is the one a job would make; the interpreter pins it and a host stores it', async () => {
   const { programs } = await refreshPythonJobBuilds({ dir })
-  await loadWasmContinuationCompiler()
   const own = await putWasmContinuationProgram(newCas(), compileWasmContinuationSide(main, MODULE), 'public')
   const key = sideBuildKey(main, sha256(MODULE))
   assert.deepEqual(programs, { [key]: { source: 'python3/lib/hello.so', sourceSha256: sha256(MODULE), root: parseCasRef(own) } })

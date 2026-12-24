@@ -2,14 +2,13 @@
 // The files a job writes are on the drive however its process is started, stepped or signalled: the
 // process tree names the drive that takes them in the operation that ran the program.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { seedStandardModules } from '@chronolog/materializer'
 import { COMMAND_SENDERS, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { createProcTreeDriver, deliverToProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
-import { openJobOs } from './job-helpers.mjs'
+import { continuationProgram, openJobOs } from './job-helpers.mjs'
 import { present } from './present.mjs'
 
 /** awk counts for a while, writes a file and counts on. */
@@ -17,7 +16,7 @@ const program = (/** @type {string} */ name, turns = 1_500_000) => ['awk',
   `BEGIN { for (i = 0; i < ${turns}; i++) s += i; f = "/mnt/${name}"; print "hi" > f; close(f); for (i = 0; i < ${turns}; i++) s += i }`]
 const AWK = join(PREINSTALLED_DIR, 'jobs/gawk-gawk.continuation')
 const jobs = async (/** @type {Parameters<typeof putJobProgram>[0]} */ cas) =>
-  ({ awk: await putJobProgram(cas, { ...JSON.parse(readFileSync(AWK + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(AWK + '.wasm')) }) })
+  ({ awk: await putJobProgram(cas, continuationProgram(AWK)) })
 
 test('a job\'s files are saved at its start, by its steps and by the driver, on the log and on a branch', { timeout: 300_000 }, async t => {
   const { app, exec, proc, file } = await openJobOs(t, jobs)
