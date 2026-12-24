@@ -6,7 +6,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService, contentInStore } from '@chronolog/peer-session'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { contentInStore } from '@chronolog/peer-session/log-service'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { applyEnv as applyLock } from '../packages/wasm-os/src/converge.mjs'
@@ -51,7 +52,7 @@ async function catalogueFiles(t, attrs) {
 }
 
 /** @param {TestContext} t @param {string[]} names the first is the administrator */
-async function openRoom(t, names, content = /** @type {import('@chronolog/peer-session').ContentHost[]} */ ([])) {
+async function openRoom(t, names, content = /** @type {import('@chronolog/peer-session/log-service').ContentHost[]} */ ([])) {
   const topics = ['vfs', 'os/dev', 'sudo']
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content })
   const creator = createLogIdentity()

@@ -70,9 +70,9 @@ export function perfReport(/** @type {Record<string, number>} */ counted) {
 
 export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shellOnly?: boolean }} */ { rounds, shared = false, shellOnly = false }) {
   const tImport = performance.now()
-  const [{ LogApplicationSession, LogService, createLog, createLogIdentity, contentInStore, notaryPolicy, perfCounters, resetPerfCounters },
-    { MemoryBytesStore, ContentAddressedStore }, { bindOsTopic }, os, pkgs, procTree] = await Promise.all([
-    import('@chronolog/peer-session'), import('@chronolog/records'), import('../packages/wasm-os/src/os-browser.mjs'),
+  const [{ LogApplicationSession, LogService, createLog, createLogIdentity, notaryPolicy, perfCounters, resetPerfCounters },
+    { contentInStore }, { MemoryBytesStore, ContentAddressedStore }, { bindOsTopic }, os, pkgs, procTree] = await Promise.all([
+    import('@chronolog/peer-session'), import('@chronolog/peer-session/log-service'), import('@chronolog/records'), import('../packages/wasm-os/src/os-browser.mjs'),
     import('../packages/wasm-os/src/os.mjs'), import('../packages/wasm-os/src/packages.mjs'),
     import('../packages/wasm-os/src/proc-tree.mjs'),
   ])

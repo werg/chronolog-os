@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createLog, createLogIdentity, LogApplicationSession, LogService, contentInStore } from '@chronolog/peer-session'
+import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { contentInStore } from '@chronolog/peer-session/log-service'
 import { MemoryBytesStore } from '@chronolog/records'
 import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
@@ -72,7 +73,7 @@ export async function sharedImageContent(store, { roots = [], descriptors = [] }
  * (`packages: {}`); `{}` binds the preinstalled image with its job builds. `shared` is what the host holds for every page
  * (`LogService` `content`), as it holds the OS image and the builds the image pins.
  */
-export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any, shared?: import('@chronolog/peer-session').ContentHost }} */ { os: osOptions = { packages: {} }, factFuel, shared } = {}) {
+export async function openJobOs(/** @type {{ after(run: () => unknown): void }} */ t, /** @type {(cas: Cas) => any} */ jobs, /** @type {{ os?: Record<string, any>, factFuel?: any, shared?: import('@chronolog/peer-session/log-service').ContentHost }} */ { os: osOptions = { packages: {} }, factFuel, shared } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { content: [shared] }) })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',

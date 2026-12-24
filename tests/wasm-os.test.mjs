@@ -17,8 +17,8 @@ import {
   admitPrincipal,
   createLog,
   createLogIdentity,
-  contentInStore,
 } from '@chronolog/peer-session'
+import { contentInStore } from '@chronolog/peer-session/log-service'
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import {
