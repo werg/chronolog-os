@@ -48,7 +48,8 @@ W int fchmod(int fd, mode_t mode) {
   return settled(mode & 07000 ? ENOSYS : __chronolog_ext_fd_chmod(fd, mode), &st, mode);
 }
 
-/* What open calls for a file it created (open.c), present in a program that changes modes. */
+/* What open and mkdir call for what they made (open.c), present in a program that changes modes. */
 #ifndef BASIC
 void __chronolog_created_mode(int fd, mode_t mode) { __chronolog_ext_fd_chmod(fd, mode); }
+void __chronolog_made_directory(int fd, const char *path, mode_t mode) { fchmodat(fd, path, mode, 0); }
 #endif

@@ -8,8 +8,8 @@ WARN = -Wall -Wextra -Werror -Wno-unused-parameter
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-# The library, and its base: without the files that import what only the newest runtime has (fork.c,
-# modes.c), for a program that links an archive whole (Python's interpreter). -basic is the library for
+# The library, and its base: without fork.c, which imports what only the newest runtime has, and
+# wrap.c, which needs the linker's --wrap, for a program that links an archive whole (Python's interpreter). -basic is the library for
 # a runtime before posix-processes-v1: fork says ENOSYS, and so does chmod unless the file has the
 # mode already.
 LIBS = build/libchronolog-posix.a build/libchronolog-posix-base.a build/libchronolog-posix-basic.a
@@ -29,7 +29,7 @@ build/libchronolog-posix.a: $(OBJS)
 
 build/libchronolog-posix-base.a: $(OBJS)
 	rm -f $@
-	$(AR) rcs $@ $(filter-out build/fork.o build/modes.o build/wrap.o,$(OBJS))
+	$(AR) rcs $@ $(filter-out build/fork.o build/wrap.o,$(OBJS))
 
 build/basic/%.o: src/%.c src/internal.h
 	@mkdir -p build/basic

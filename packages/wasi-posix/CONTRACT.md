@@ -30,8 +30,8 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   function here does what this system can do or fails with an errno ("What is missing").
 - `struct rusage` is whole; `getrusage`, `wait3` and `wait4` set what is not measured to 0. `getrusage` needs
   `-lwasi-emulated-process-clocks`, as wasi-libc's does.
-- `libchronolog-posix-base.a` is the library without `fork` and `chmod`, whose imports older runtimes refuse.
-  A program that links an archive whole takes this one, as Python's interpreter does.
+- `libchronolog-posix-base.a` is the library without `fork`, whose imports older runtimes refuse, and without
+  the `--wrap` targets. A program that links an archive whole takes this one, as Python's interpreter does.
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
 - The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
@@ -127,7 +127,8 @@ Dispositions, masks and pending sets are per process and live in its memory.
   processes are not provided yet. Any other PID is `ESRCH`.
 - Default actions: SIGCHLD, SIGURG, SIGWINCH, SIGCONT and the stop signals (SIGSTOP, SIGTSTP,
   SIGTTIN, SIGTTOU) are ignored, as there is no job control; every other signal ends the process
-  with exit status 128 + signal. SIGKILL and SIGSTOP cannot be caught.
+  with exit status 128 + signal. SIGKILL and SIGSTOP cannot be caught. `abort` raises SIGABRT, runs a
+  handler, and ends the process with status 134 also if the handler returns.
 - SIGPIPE: a write to a pipe whose readers are gone raises SIGPIPE, then fails with `EPIPE` if
   the process survives. The default action ends the process with status 141.
 - `sigaction` honors `sa_mask`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART` and `SA_SIGINFO`
@@ -203,7 +204,8 @@ directories to 0755, symbolic links to 0777 and devices to 0666.
 `processes: 'posix-processes-v1'`). In a run without modes they succeed only for the mode a file already
 has. The set-user-ID, set-group-ID and sticky bits are `ENOSYS`. `open` gives a file it creates the mode
 asked for less the `umask` (022 at start) in a program that also uses `chmod` or `fchmod`, and 0644 in
-any other, which therefore needs no runtime with modes; `-Wl,-u,fchmod` links it in. `mkdir` ignores its mode.
+any other, which therefore needs no runtime with modes; `-Wl,-u,fchmod` links it in. `mkdir` takes its mode in
+the same way, and makes 0755 without it.
 
 The guest has one simulated identity. Access queries check the requested bits
 across the permission classes. They do not grant rights or change ownership.

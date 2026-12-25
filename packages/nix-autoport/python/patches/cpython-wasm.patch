@@ -1,0 +1,49 @@
+configure: build pwd and grp on WASI (libchronolog-posix has the one account). Deallocate nested
+objects without nesting deeper than the runtime's call depth.
+
+--- a/configure
++++ b/configure
+@@ -29479,8 +29479,6 @@
+     py_cv_module__interpreters=n/a
+     py_cv_module__interpchannels=n/a
+     py_cv_module__interpqueues=n/a
+-    py_cv_module_grp=n/a
+-    py_cv_module_pwd=n/a
+     py_cv_module_resource=n/a
+     py_cv_module_syslog=n/a
+     py_cv_module_=n/a
+--- a/Include/cpython/object.h
++++ b/Include/cpython/object.h
+@@ -486,10 +486,22 @@
+  * we have headroom above the trigger limit */
+ #define Py_TRASHCAN_HEADROOM 50
+ 
++/* When a deallocator puts its object aside instead of going deeper, and when those are taken up
++ * again. On WASI the runtime stops a program at a fixed depth of Wasm calls, far inside
++ * Py_C_RECURSION_LIMIT: freeing a list nested some hundred deep ended the process. So the chain of
++ * deallocators is kept short there, whatever the limit. */
++#ifdef __wasi__
++#  define _Py_TRASHCAN_DEFERS(tstate) ((tstate)->c_recursion_remaining <= Py_C_RECURSION_LIMIT - 100)
++#  define _Py_TRASHCAN_DRAINS(tstate) ((tstate)->c_recursion_remaining > Py_C_RECURSION_LIMIT - 50)
++#else
++#  define _Py_TRASHCAN_DEFERS(tstate) ((tstate)->c_recursion_remaining <= Py_TRASHCAN_HEADROOM)
++#  define _Py_TRASHCAN_DRAINS(tstate) ((tstate)->c_recursion_remaining > (Py_TRASHCAN_HEADROOM*2))
++#endif
++
+ #define Py_TRASHCAN_BEGIN(op, dealloc) \
+ do { \
+     PyThreadState *tstate = PyThreadState_Get(); \
+-    if (tstate->c_recursion_remaining <= Py_TRASHCAN_HEADROOM && Py_TYPE(op)->tp_dealloc == (destructor)dealloc) { \
++    if (_Py_TRASHCAN_DEFERS(tstate) && Py_TYPE(op)->tp_dealloc == (destructor)dealloc) { \
+         _PyTrash_thread_deposit_object(tstate, (PyObject *)op); \
+         break; \
+     } \
+@@ -497,7 +509,7 @@
+     /* The body of the deallocator is here. */
+ #define Py_TRASHCAN_END \
+     tstate->c_recursion_remaining++; \
+-    if (tstate->delete_later && tstate->c_recursion_remaining > (Py_TRASHCAN_HEADROOM*2)) { \
++    if (tstate->delete_later && _Py_TRASHCAN_DRAINS(tstate)) { \
+         _PyTrash_thread_destroy_chain(tstate); \
+     } \
+ } while (0);

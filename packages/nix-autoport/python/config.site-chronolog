@@ -5,20 +5,26 @@
 # wheel is compiled against the resulting pyconfig.h. So what the interpreter takes from the library
 # is chosen here: remove a name to add it to Python, which changes the interpreter and its wheels.
 ac_cv_func_pipe=yes
+# Upstream's answers for a runtime without modes: its posixmodule then makes os.chmod succeed and
+# change nothing. This system keeps modes (wasi_ext.path_chmod), and has a umask.
+ac_cv_func_chmod=yes
+ac_cv_func_fchmod=yes
+ac_cv_func_fchmodat=yes
+ac_cv_func_umask=yes
+# A link's mode cannot change: with os.lchmod, shutil would try, and fail to copy a tree with links.
+ac_cv_func_lchmod=no
 
 for name in \
-  alarm bind bind_textdomain_codeset chown chroot connect fchown fchownat flock futimes \
-  gai_strerror getaddrinfo getegid geteuid getgid getgrent getgrgid getgrgid_r getgrnam_r \
-  getgrouplist getgroups gethostbyaddr gethostbyname getitimer getloadavg getlogin_r getnameinfo \
-  getpeername getpriority getprotobyname getpwent getpwnam_r getpwuid getpwuid_r getrandom \
-  getresgid getresuid getservbyname getservbyport getsid getsockname getuid grantpt hstrerror \
-  initgroups lchown listen lockf lutimes madvise nice pause posix_openpt ptsname recvfrom \
-  sched_get_priority_max sched_setaffinity sched_setparam sched_setscheduler sendto setegid seteuid \
-  setgid setgroups sethostname setitimer setpgid setpgrp setpriority setregid setresgid setresuid \
-  setreuid setsid setsockopt setuid shm_open shm_unlink sigaltstack sigrelse sigwait socket socketpair sync tempnam \
-  tmpfile umask unlockpt wait3 wait4
+  alarm bind bind_textdomain_codeset chown chroot connect fchown fchownat flock futimes gai_strerror \
+  getaddrinfo getgrouplist getgroups gethostbyaddr gethostbyname getitimer getloadavg getlogin_r \
+  getnameinfo getpeername getpriority getprotobyname getrandom getresgid getresuid getservbyname \
+  getservbyport getsid getsockname grantpt hstrerror initgroups lchown listen lockf lutimes madvise \
+  nice pause posix_openpt ptsname recvfrom sched_get_priority_max sched_setaffinity sched_setparam \
+  sched_setscheduler sendto setegid seteuid setgid setgroups sethostname setitimer setpgid setpgrp \
+  setpriority setregid setresgid setresuid setreuid setsid setsockopt setuid shm_open shm_unlink \
+  sigaltstack sigrelse sigwait socket socketpair sync tempnam tmpfile unlockpt wait3 wait4
 do eval "ac_cv_func_$name=no"; done
-for name in grp libintl netdb net_if syslog sys_sysmacros; do eval "ac_cv_header_${name}_h=no"; done
+for name in libintl netdb net_if syslog sys_sysmacros; do eval "ac_cv_header_${name}_h=no"; done
 ac_cv_device_macros=no
 ac_cv_struct_addrinfo=no
 ac_cv_member_struct_passwd_pw_gecos=no

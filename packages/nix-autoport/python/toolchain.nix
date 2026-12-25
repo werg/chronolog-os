@@ -74,4 +74,36 @@ in rec {
       install -Dm444 zlib.pc $out/lib/pkgconfig/zlib.pc
     '';
   };
+
+  # For CPython's _bz2 and _lzma, built like zlib.
+  bzip2 = native.stdenv.mkDerivation {
+    pname = "chronolog-bzip2-wasi";
+    inherit (native.bzip2) version src;
+    inherit (native.bzip2) patches;
+    dontConfigure = true;
+    dontFixup = true;
+    buildPhase = ''
+      for f in blocksort huffman crctable randtable compress decompress bzlib; do
+        ${sdk}/bin/clang -O2 -g0 -D_FILE_OFFSET_BITS=64 -c $f.c -o $f.o
+      done
+      ${sdk}/bin/llvm-ar rcs libbz2.a *.o
+    '';
+    installPhase = ''
+      install -Dm444 libbz2.a $out/lib/libbz2.a
+      install -Dm444 bzlib.h $out/include/bzlib.h
+    '';
+  };
+
+  xz = native.stdenv.mkDerivation {
+    pname = "chronolog-liblzma-wasi";
+    inherit (native.xz) version src;
+    dontFixup = true;
+    configurePhase = ''
+      ./configure --host=wasm32-wasip1 --prefix=$out --disable-shared --disable-threads --disable-nls \
+        --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-scripts --disable-doc \
+        --enable-sandbox=no CC=${sdk}/bin/clang AR=${sdk}/bin/llvm-ar RANLIB=${sdk}/bin/llvm-ranlib CFLAGS="-O2 -g0"
+    '';
+    buildPhase = "make -j\${NIX_BUILD_CORES:-1}";
+    installPhase = "make install";
+  };
 }

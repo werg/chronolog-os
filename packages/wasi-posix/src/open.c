@@ -7,6 +7,9 @@
 
 #define W __attribute__((weak))
 
+int __chronolog_libc_mkdirat(int, const char *, mode_t) __asm__("mkdirat");
+W void __chronolog_made_directory(int fd, const char *path, mode_t mode);
+
 int __chronolog_libc_openat(int, const char *, int, ...) __asm__("openat");
 W void __chronolog_created_mode(int fd, mode_t mode);
 
@@ -49,3 +52,17 @@ int __chronolog_open(const char *path, int flags, ...) {
 int __chronolog_creat(const char *path, mode_t mode) {
   return __chronolog_openat(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, mode);
 }
+
+/* mkdir takes its mode too, which wasi-libc drops. The runtime makes a directory 0755, so only
+ * another mode needs the call that open's needs, linked the same way. */
+int mkdirat(int fd, const char *path, mode_t mode) {
+  if (__chronolog_libc_mkdirat(fd, path, mode)) return -1;
+  mode &= 0777 & ~mask;
+  if (__chronolog_made_directory && mode != 0755) {
+    int saved = errno;
+    __chronolog_made_directory(fd, path, mode);
+    errno = saved;
+  }
+  return 0;
+}
+int mkdir(const char *path, mode_t mode) { return mkdirat(AT_FDCWD, path, mode); }

@@ -25,13 +25,13 @@
 #
 # _ctypes is a static stdlib module over libffi.nix (calls only: on WASI a Python callback is
 # refused with NotImplementedError, patches/cpython-ctypes.patch).
-{ native, sdk, zlib, posix, libffi, python ? native.python313 }:
+{ native, sdk, zlib, bzip2, xz, posix, libffi, python ? native.python313 }:
 let
   dropLib = [ "test" "idlelib" "tkinter" "turtledemo" "ensurepip" "turtle.py" "__phello__" "venv/scripts/nt" ];
 in native.stdenv.mkDerivation {
   pname = "chronolog-cpython-wasi";
   inherit (python) version src;
-  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ];
+  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ./patches/cpython-wasm.patch ];
   dontFixup = true;
   enableParallelBuilding = true;
   configurePhase = ''
@@ -48,6 +48,8 @@ in native.stdenv.mkDerivation {
       CFLAGS="-O3 -g0 -ffile-prefix-map=$PWD=/src" \
       CPPFLAGS="-isystem ${posix}/include" LIBS="-L${posix}/lib -lchronolog-posix-base" \
       ZLIB_CFLAGS="-I${zlib}/include" ZLIB_LIBS="-L${zlib}/lib -lz" \
+      BZIP2_CFLAGS="-I${bzip2}/include" BZIP2_LIBS="-L${bzip2}/lib -lbz2" \
+      LIBLZMA_CFLAGS="-I${xz}/include" LIBLZMA_LIBS="-L${xz}/lib -llzma" \
       LIBFFI_CFLAGS="-I${libffi}/include" LIBFFI_LIBS="-L${libffi}/lib -lffi"
     runHook postConfigure
   '';

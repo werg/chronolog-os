@@ -201,6 +201,14 @@ int raise(int sig) {
   return 0;
 }
 
+/* wasi-libc's abort traps, which the parent sees as SIGILL and a shell as 132. POSIX's raises
+ * SIGABRT, lets a handler run, and ends the process even if it returns: status 134. */
+_Noreturn void abort(void) {
+  blocked &= ~BIT(SIGABRT);
+  raise(SIGABRT);
+  _Exit(128 + SIGABRT);
+}
+
 /* The own process; an unreaped child is a zombie that ignores signals (POSIX permits success). */
 int kill(pid_t pid, int sig) {
   if (sig != 0 && !valid(sig)) return fail(EINVAL);
