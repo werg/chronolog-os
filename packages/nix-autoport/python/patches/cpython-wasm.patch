@@ -1,15 +1,15 @@
-configure: build pwd and grp on WASI (libchronolog-posix has the one account). Deallocate nested
+configure: build pwd, grp and resource on WASI (libchronolog-posix has the one account and the limits). Deallocate nested
 objects without nesting deeper than the runtime's call depth.
 
 --- a/configure
 +++ b/configure
-@@ -29479,8 +29479,6 @@
+@@ -29479,9 +29479,6 @@
      py_cv_module__interpreters=n/a
      py_cv_module__interpchannels=n/a
      py_cv_module__interpqueues=n/a
 -    py_cv_module_grp=n/a
 -    py_cv_module_pwd=n/a
-     py_cv_module_resource=n/a
+-    py_cv_module_resource=n/a
      py_cv_module_syslog=n/a
      py_cv_module_=n/a
 --- a/Include/cpython/object.h

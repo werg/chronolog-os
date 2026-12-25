@@ -7,7 +7,7 @@ import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
  * (packages/wasi-posix/CONTRACT.md): what an install, the converter and the build checks accept.
  */
 export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
-  ['dup2', 'fd_chmod', 'fd_stat', 'fork', 'path_chmod', 'path_stat', 'pipe', 'posix_spawn', 'proc_ids', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
+  ['dup2', 'fd_chmod', 'fd_lock', 'fd_stat', 'fork', 'path_chmod', 'path_stat', 'pipe', 'posix_spawn', 'proc_exec', 'proc_ids', 'proc_kill', 'sig_catch', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
 
 /** What a program imports beyond WASI Preview 1, as sorted `module.name`. @param {BufferSource} bytes @returns {string[]} */
 export function extensionImports(bytes) {

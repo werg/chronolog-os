@@ -24,7 +24,17 @@ int32_t __chronolog_ext_pipe(int32_t fds[2]) CHRONOLOG_EXT(pipe);
 int32_t __chronolog_ext_dup2(int32_t from, int32_t to) CHRONOLOG_EXT(dup2);
 int32_t __chronolog_ext_spawn(const char *path, size_t path_len, const char *argv, size_t argv_len,
                               const struct chronolog_action *actions, size_t count, int32_t *pid) CHRONOLOG_EXT(posix_spawn);
-int32_t __chronolog_ext_waitpid(int32_t pid, int32_t *status, int32_t options) CHRONOLOG_EXT(waitpid);
+/* The calling process goes on as another program; it returns only when that could not start. */
+int32_t __chronolog_ext_exec(const char *path, size_t path_len, const char *argv, size_t argv_len,
+                             const struct chronolog_action *actions, size_t count) CHRONOLOG_EXT(proc_exec);
+/* A signal for a process of this job, this one too; 0 asks whether it lives. */
+int32_t __chronolog_ext_kill(int32_t pid, int32_t sig) CHRONOLOG_EXT(proc_kill);
+/* The signals that this process takes itself with sig_next: 1 to 32 and 33 to 64. The others end it. */
+int32_t __chronolog_ext_sig_catch(uint32_t low, uint32_t high) CHRONOLOG_EXT(sig_catch);
+/* An advisory lock on the whole file: 1 shared, 2 exclusive, 8 none; 16 with 1 or 2 only asks. */
+int32_t __chronolog_ext_fd_lock(int32_t fd, int32_t operation) CHRONOLOG_EXT(fd_lock);
+/* `ended`: the status and, for any child (-1), its PID. */
+int32_t __chronolog_ext_waitpid(int32_t pid, int32_t *ended, int32_t options) CHRONOLOG_EXT(waitpid);
 int32_t __chronolog_ext_tty_get(int32_t fd, struct chronolog_tty *tty) CHRONOLOG_EXT(tty_get);
 int32_t __chronolog_ext_tty_set(int32_t fd, int32_t action, const struct chronolog_tty *tty) CHRONOLOG_EXT(tty_set);
 int32_t __chronolog_ext_sig_next(int32_t *signo) CHRONOLOG_EXT(sig_next);
@@ -34,11 +44,19 @@ int32_t __chronolog_ext_fd_chmod(int32_t fd, int32_t mode) CHRONOLOG_EXT(fd_chmo
 int32_t __chronolog_ext_fork(void *control, int32_t *pid) CHRONOLOG_EXT(fork);
 
 /* Children the process has spawned and not yet reaped (process.c). */
+/* posix_spawn's work for exec: the errno of an exec that failed. */
+int __chronolog_exec(const char *command, char *const argv[], char *const envp[]);
 int __chronolog_child_room(void);   /* 0 when posix_spawn must refuse with EAGAIN */
 void __chronolog_child_add(int pid);
 int __chronolog_child_take(int pid);   /* pid > 0: 1 if it was ours; pid <= 0: any child pid or 0 */
 int __chronolog_child_known(int pid);
 void __chronolog_child_none(void);   /* a forked child has none of its parent's children */
+
+/* Record locks (locks.c), linked in with fcntl. */
+struct flock;
+int __chronolog_record_lock(int fd, int cmd, struct flock *lock);
+__attribute__((weak)) void __chronolog_locks_close(int fd);
+__attribute__((weak)) void __chronolog_locks_none(void);
 
 /* The one account (identity.c). */
 unsigned __chronolog_uid(void);

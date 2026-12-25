@@ -4,6 +4,7 @@
  * exactly; as `child` it is the program the cases spawn. */
 #include <err.h>
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
@@ -14,12 +15,16 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
 extern char **environ;
+
+static volatile int got;
+static void on_signal(int sig) { got = sig; }
 
 static int child(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "";
@@ -42,6 +47,28 @@ static int child(int argc, char **argv) {
     return 0;
   }
   if (!strcmp(mode, "stderr")) { fprintf(stderr, "to-stderr\n"); return 0; }
+  if (!strcmp(mode, "pid")) { printf("%d\n", getpid()); return 0; }
+  if (!strcmp(mode, "try-lock")) {
+    /* What a second process can lock of a file, by either kind of lock. */
+    int fd = open("/tmp/locked", O_RDWR);
+    struct flock write = {.l_type = F_WRLCK, .l_start = 100, .l_len = 1}, read = {.l_type = F_RDLCK}, ask = {.l_type = F_WRLCK};
+    fcntl(fd, F_GETLK, &ask);
+    int shared = flock(fd, LOCK_SH | LOCK_NB);
+    if (!shared) flock(fd, LOCK_UN);
+    int reads = fcntl(fd, F_SETLK, &read), writes = fcntl(fd, F_SETLK, &write);
+    printf("asked=%s flock-sh=%d read=%d write=%d\n", ask.l_type == F_UNLCK ? "free" : "held", shared, reads, writes);
+    return writes < 0 && errno != EAGAIN;
+  }
+  if (!strcmp(mode, "wait-for-signal")) {
+    /* With a handler for SIGTERM, or with SIGINT ignored: says so, then waits for its input to end. */
+    signal(SIGTERM, on_signal);
+    signal(SIGINT, SIG_IGN);
+    puts("ready");
+    fflush(stdout);
+    char byte;
+    while (!got && read(0, &byte, 1) == 1) { }
+    return got;
+  }
   fprintf(stderr, "child: unknown mode %s\n", mode);
   return 2;
 }
@@ -57,8 +84,6 @@ static int run(char *const argv[], const posix_spawn_file_actions_t *fa, int *st
   return waitpid(pid, status, 0) == pid ? 0 : errno;
 }
 
-static volatile int got;
-static void on_signal(int sig) { got = sig; }
 
 int main(int argc, char **argv, char **envp) {
   if (envp != environ) return 3;
@@ -379,6 +404,64 @@ int main(int argc, char **argv, char **envp) {
     printf("children: %d spawned, then %s; reaped %d\n", spawned, rc == EAGAIN ? "EAGAIN" : strerror(rc), reaped);
     return 0;
   }
+  if (!strcmp(c, "exec-pid")) {
+    printf("%d\n", getpid());
+    fflush(stdout);
+    execl("/pkg/child", "child", "pid", (char *)NULL);
+    return 1;
+  }
+  if (!strcmp(c, "locks")) {
+    int fd = open("/tmp/locked", O_CREAT | O_RDWR | O_TRUNC, 0644), again = open("/tmp/locked", O_RDWR);
+    struct flock all = {.l_type = F_WRLCK}, half = {.l_type = F_UNLCK, .l_start = 10}, shared = {.l_type = F_RDLCK}, none = {.l_type = F_UNLCK};
+    check(fcntl(fd, F_SETLK, &all) == 0 && fcntl(again, F_SETLK, &all) == 0, "a process does not exclude itself");
+    fflush(stdout);
+    system("/pkg/child try-lock");
+    check(fcntl(fd, F_SETLK, &half) == 0, "a part is given up");
+    system("/pkg/child try-lock");
+    check(fcntl(fd, F_SETLK, &shared) == 0, "shared");
+    system("/pkg/child try-lock");
+    check(fcntl(fd, F_SETLK, &none) == 0, "unlocked");
+    system("/pkg/child try-lock");
+    check(fcntl(fd, F_SETLK, &all) == 0 && close(again) == 0, "closing another descriptor unlocks");
+    system("/pkg/child try-lock");
+    check(flock(fd, LOCK_EX) == 0, "flock");
+    system("/pkg/child try-lock");
+    /* One that waits gets it when the holder ends. */
+    pid_t pid = fork();
+    if (!pid) { usleep(1000); _exit(0); }
+    close(fd);
+    fd = open("/tmp/locked", O_RDWR);
+    printf("waited: %d\n", flock(fd, LOCK_EX));
+    return 0;
+  }
+  if (!strcmp(c, "kill")) {
+    static const struct { const char *mode; int signals[2]; } cases[] = {
+      {"upper", {SIGTERM, 0}}, {"upper", {SIGKILL, 0}}, {"wait-for-signal", {SIGINT, SIGTERM}}, {"wait-for-signal", {SIGINT, SIGKILL}},
+    };
+    for (int i = 0; i < 4; i++) {
+      int in[2], out[2], status = 0;
+      pid_t pid;
+      check(pipe2(in, O_CLOEXEC) == 0 && pipe2(out, O_CLOEXEC) == 0, "pipes");
+      posix_spawn_file_actions_t fa;
+      posix_spawn_file_actions_init(&fa);
+      posix_spawn_file_actions_adddup2(&fa, in[0], 0);
+      posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+      char *args[] = {"child", (char *)cases[i].mode, NULL};
+      check(posix_spawn(&pid, "/pkg/child", &fa, NULL, args, environ) == 0, "spawn");
+      close(out[1]);
+      char said[6];
+      if (i > 1) check(read(out[0], said, 6) == 6, "ready");
+      int alive = kill(pid, 0);
+      for (int k = 0; k < 2 && cases[i].signals[k]; k++) check(kill(pid, cases[i].signals[k]) == 0, "kill");
+      close(in[1]);
+      check(waitpid(pid, &status, 0) == pid, "wait");
+      printf("%s: alive=%d signal=%d exit=%d, then %s\n", cases[i].mode, alive, WIFSIGNALED(status) ? WTERMSIG(status) : 0,
+             WIFEXITED(status) ? WEXITSTATUS(status) : -1, kill(pid, 0) < 0 && errno == ESRCH ? "ESRCH" : "still there");
+      close(in[0]);
+      close(out[0]);
+    }
+    return 0;
+  }
   if (!strcmp(c, "signals")) {
     struct sigaction sa = {0};
     sa.sa_handler = on_signal;
@@ -443,7 +526,7 @@ int main(int argc, char **argv, char **envp) {
     printf("chown: self=%d", chown(name, getuid(), getgid()));
     printf(" other=%d %s\n", chown(name, 7, 7), errno == EPERM ? "EPERM" : strerror(errno));
     struct flock lock = {.l_type = F_WRLCK};
-    printf("lock: %d %s", fcntl(fd, F_SETLK, &lock), errno == ENOSYS ? "ENOSYS" : strerror(errno));
+    printf("lock: %d", fcntl(fd, F_SETLK, &lock));
     printf(", holder=%s\n", fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type == F_UNLCK ? "none" : "?");
     int ends[2];
     pipe(ends);
@@ -464,6 +547,13 @@ int main(int argc, char **argv, char **envp) {
     struct stat st;
     check(mkdtemp(dir) && !stat(dir, &st) && S_ISDIR(st.st_mode), "mkdtemp");
     printf("mkdtemp ok\n");
+    errno = 0;
+    int none = open("", O_RDONLY) < 0 && errno == ENOENT;
+    errno = 0;
+    none = none && !opendir("") && errno == ENOENT;
+    errno = 0;
+    none = none && mkdir("", 0755) < 0 && errno == ENOENT;
+    printf("empty name: %s\n", none ? "ENOENT" : "taken");
     return 0;
   }
   if (!strcmp(c, "suspend")) {

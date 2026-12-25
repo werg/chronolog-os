@@ -11,7 +11,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -80,10 +79,6 @@ W int setrlimit(int resource, const struct rlimit *limit) {
   getrlimit(resource, &now);
   return limit->rlim_cur == now.rlim_cur && limit->rlim_max == now.rlim_max ? 0 : fail(ENOSYS);
 }
-
-/* Locks: the runtime has none to take. */
-W int flock(int fd, int operation) { (void)fd; return (operation & ~LOCK_NB) == LOCK_UN ? 0 : fail(ENOSYS); }
-W int lockf(int fd, int operation, off_t size) { (void)fd; (void)size; return operation == F_ULOCK ? 0 : fail(ENOSYS); }
 
 /* A write is in the process's file system when it returns. */
 W void sync(void) {}

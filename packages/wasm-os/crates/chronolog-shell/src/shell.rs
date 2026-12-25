@@ -1090,6 +1090,13 @@ impl Shell {
     /// read only where the command wants it.
     pub fn start(&mut self, cmd: &str, args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let cmd = package_command(cmd).filter(|name| !self.has_program(name)).unwrap_or(cmd);
+        if cmd == "cat" && args.iter().all(|a| matches!(a.as_str(), "-" | "-u")) && args.iter().filter(|a| *a == "-").count() < 2 && !self.has_program(cmd) {
+            if let Some(done) = stdin.pass_on(&mut std::io::stdout().lock()) {
+                let Err(e) = done else { return 0 };
+                let _ = writeln!(stderr, "cat: {}", coreutils::reason(&e));
+                return 1;
+            }
+        }
         // These start commands, which may want it, or are the language itself
         let starts = match cmd {
             "find" => args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")),

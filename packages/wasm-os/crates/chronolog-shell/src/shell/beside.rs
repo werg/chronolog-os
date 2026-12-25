@@ -39,6 +39,10 @@ impl Beside {
     pub(super) fn runs(&self) -> bool {
         self.running.borrow_mut().as_mut().is_some_and(|running| !running.ended())
     }
+
+    pub(super) fn kill(&self, signal: i32) -> bool {
+        self.running.borrow().as_ref().is_some_and(|running| running.kill(signal))
+    }
 }
 
 /// Whether the list `tokens` is one command, after which nothing is left to do. The files of

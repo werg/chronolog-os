@@ -154,15 +154,10 @@ int fcntl(int fd, int cmd, ...) {
     if (rc) return fail(rc);
     return 0;
   }
-  /* The runtime has no record locks: nobody holds one, and none can be taken. */
   case F_GETLK:
-    if (!is_open(fd)) return fail(EBADF);
-    lock->l_type = F_UNLCK;
-    return 0;
   case F_SETLK:
   case F_SETLKW:
-    if (!is_open(fd)) return fail(EBADF);
-    return lock->l_type == F_UNLCK ? 0 : fail(ENOSYS);
+    return __chronolog_record_lock(fd, cmd, lock);
   default:
     return fail(EINVAL);
   }

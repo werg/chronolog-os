@@ -156,13 +156,14 @@ static void child_set(unsigned char *state, int fd, int open) {
   if (fd >= 0 && fd < TRACKED_FDS) state[fd] = open ? FD_OPEN : FD_CLOSED;
 }
 
+/* `pid` is NULL for exec: the program takes this process's place instead of starting beside it. */
 static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
                     const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
   char *path = p->path;
   int rc = __chronolog_command_path(command, path, sizeof p->path);
   if (rc) return rc;
   /* Every child stays waitable: refuse one the child table cannot hold, before it runs. */
-  if (!__chronolog_child_room()) return EAGAIN;
+  if (pid && !__chronolog_child_room()) return EAGAIN;
   if (attr) {
     int flags = attr->__flags;
     sigset_t empty;
@@ -258,11 +259,15 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
   if (args.len > SPAWN_BYTES || env.len > SPAWN_BYTES) { rc = E2BIG; goto done; }
   actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_ENV, (int32_t)env.data, (int32_t)env.len};
   actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CHDIR, (int32_t)dir, (int32_t)strlen(dir)};
+  if (!pid) {
+    rc = __chronolog_ext_exec(path, strlen(path), args.data ? args.data : "", args.len, actions, (size_t)count);
+    goto done;
+  }
   int32_t child = 0;
   rc = __chronolog_ext_spawn(path, strlen(path), args.data ? args.data : "", args.len, actions, (size_t)count, &child);
   if (!rc) {
     __chronolog_child_add(child);
-    if (pid) *pid = child;
+    *pid = child;
   }
 done:
   for (int i = 0; i < open_count; i++) close(opened[i]);
@@ -315,13 +320,17 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
   return rc;
 }
 
+int __chronolog_exec(const char *command, char *const argv[], char *const envp[]) { return spawn(NULL, command, NULL, NULL, argv, envp); }
+
 int posix_spawn(pid_t *restrict pid, const char *restrict path, const posix_spawn_file_actions_t *fa,
                 const posix_spawnattr_t *restrict attr, char *const argv[restrict], char *const envp[restrict]) {
-  return spawn(pid, path, fa, attr, argv, envp);
+  pid_t child;
+  return spawn(pid ? pid : &child, path, fa, attr, argv, envp);
 }
 
 /* Every PATH entry that names a command directory resolves to the package namespace. */
 int posix_spawnp(pid_t *restrict pid, const char *restrict file, const posix_spawn_file_actions_t *fa,
                  const posix_spawnattr_t *restrict attr, char *const argv[restrict], char *const envp[restrict]) {
-  return spawn(pid, file, fa, attr, argv, envp);
+  pid_t child;
+  return spawn(pid ? pid : &child, file, fa, attr, argv, envp);
 }

@@ -26,7 +26,10 @@ __attribute__((noinline)) pid_t fork(void) {
   int rc = __chronolog_ext_fork(&control, &child);
   if (rc) { errno = rc; return -1; }
   if (child) __chronolog_child_add(child);
-  else __chronolog_child_none();
+  else {
+    __chronolog_child_none();
+    if (__chronolog_locks_none) __chronolog_locks_none();
+  }
   return child;
 }
 #endif

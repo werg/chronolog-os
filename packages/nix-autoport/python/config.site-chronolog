@@ -15,10 +15,10 @@ ac_cv_func_umask=yes
 ac_cv_func_lchmod=no
 
 for name in \
-  alarm bind bind_textdomain_codeset chown chroot connect fchown fchownat flock futimes gai_strerror \
+  alarm bind bind_textdomain_codeset chown chroot connect fchown fchownat futimes gai_strerror \
   getaddrinfo getgrouplist getgroups gethostbyaddr gethostbyname getitimer getloadavg getlogin_r \
   getnameinfo getpeername getpriority getprotobyname getrandom getresgid getresuid getservbyname \
-  getservbyport getsid getsockname grantpt hstrerror initgroups lchown listen lockf lutimes madvise \
+  getservbyport getsid getsockname grantpt hstrerror initgroups lchown listen lutimes madvise \
   nice pause posix_openpt ptsname recvfrom sched_get_priority_max sched_setaffinity sched_setparam \
   sched_setscheduler sendto setegid seteuid setgid setgroups sethostname setitimer setpgid setpgrp \
   setpriority setregid setresgid setresuid setreuid setsid setsockopt setuid shm_open shm_unlink \

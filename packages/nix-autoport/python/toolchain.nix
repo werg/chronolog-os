@@ -79,7 +79,7 @@ in rec {
   bzip2 = native.stdenv.mkDerivation {
     pname = "chronolog-bzip2-wasi";
     inherit (native.bzip2) version src;
-    inherit (native.bzip2) patches;
+    inherit (native.bzip2) patches patchFlags;
     dontConfigure = true;
     dontFixup = true;
     buildPhase = ''

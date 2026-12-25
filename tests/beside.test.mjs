@@ -19,6 +19,14 @@ const CASES = [
   ['errors and output together keep their place', `cd /mnt; python3 -c 'import sys; print("o"); sys.stdout.flush(); print("e", file=sys.stderr)' > both 2>&1 & wait; cat /mnt/both`, 'o\ne\n', 0],
   ['a command substitution waits for what it started', `x=$(python3 -c 'print("in")' &); echo "<$x>"`, '<in>\n', 0],
   ['a list runs to its end at once', `python3 -c 'exit(1)' || echo no & wait $!; echo $?`, 'no\n0\n', 0],
+  ['kill ends a program that computes for ever', `python3 -c 'while True: pass' & kill $!; wait $!; echo $?; kill -0 $! 2>&1`, '143\nsh: kill: (2) - No such process\n', 1, 'Terminated'],
+  ['kill lets a program with a handler clean up', `cd /mnt; python3 -c 'import signal, sys, time
+signal.signal(signal.SIGTERM, lambda *_: (print("bye"), sys.exit(7)))
+open("up", "w").close()
+while True: time.sleep(1)' & while [ ! -e up ]; do :; done; kill $!; wait %1; echo $?`, 'bye\n7\n', 0],
+  ['sleep passes beside a program that computes for ever', `python3 -c 'while True: pass' & sleep 1; echo up; kill -9 $!; wait $!; echo $?`, 'up\n137\n', 0, 'Killed'],
+  ['timeout ends a program that computes for ever', `timeout 1 python3 -c 'print("on", flush=True)
+while True: pass'; echo $?; timeout 5 python3 -c 'print("in time"); exit(3)'; echo $?`, 'on\n124\nin time\n3\n', 0, 'Terminated'],
   ['what is not there is refused', `nosuchprogram & wait $!; echo $?`, '127\n', 0, 'nosuchprogram'],
   ['xargs -P keeps the order', `seq 1 12 | xargs -P 4 -n 1 sh -c 'echo n$0'`, Array.from({ length: 12 }, (_, i) => `n${i + 1}\n`).join(''), 0],
   ['xargs -P tells that one failed', `seq 1 3 | xargs -P 0 -I N python3 -c 'print(N); exit(N == 2)'; echo $?`, '1\n2\n3\n123\n', 0],

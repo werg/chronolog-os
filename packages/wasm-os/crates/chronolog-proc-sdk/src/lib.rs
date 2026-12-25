@@ -78,6 +78,8 @@ extern "C" {
     fn ext_posix_spawn(path: i32, path_len: i32, argv: i32, argv_len: i32, actions: i32, count: i32, pid_out: i32) -> i32;
     #[link_name = "waitpid"]
     fn ext_waitpid(pid: i32, status_out: i32, options: i32) -> i32;
+    #[link_name = "proc_kill"]
+    fn ext_proc_kill(pid: i32, signal: i32) -> i32;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -86,6 +88,8 @@ unsafe fn ext_pipe(_fds: i32) -> i32 { 52 }
 unsafe fn ext_posix_spawn(_p: i32, _pl: i32, _a: i32, _al: i32, _ac: i32, _c: i32, _o: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_waitpid(_pid: i32, _out: i32, _options: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_proc_kill(_pid: i32, _signal: i32) -> i32 { 52 }
 
 const INITIAL_BUF: usize = 8192;
 
@@ -529,6 +533,11 @@ impl Running {
             }
         }
         true
+    }
+
+    /// Send it a signal: whether it took it.
+    pub fn kill(&self, signal: i32) -> bool {
+        unsafe { ext_proc_kill(self.pid, signal) == 0 }
     }
 
     /// Wait for its end: its status and all it wrote.

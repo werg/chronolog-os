@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -27,6 +28,7 @@ W mode_t umask(mode_t next) {
 int __chronolog_openat(int fd, const char *path, int flags, ...) {
   mode_t mode = 0644;
   int created = 0, saved = errno;
+  if (!*path) { errno = ENOENT; return -1; } /* wasi-libc opens the working directory */
   if (flags & O_CREAT) {
     va_list ap;
     va_start(ap, flags);
@@ -56,6 +58,7 @@ int __chronolog_creat(const char *path, mode_t mode) {
 /* mkdir takes its mode too, which wasi-libc drops. The runtime makes a directory 0755, so only
  * another mode needs the call that open's needs, linked the same way. */
 int mkdirat(int fd, const char *path, mode_t mode) {
+  if (!*path) { errno = ENOENT; return -1; }
   if (__chronolog_libc_mkdirat(fd, path, mode)) return -1;
   mode &= 0777 & ~mask;
   if (__chronolog_made_directory && mode != 0755) {
@@ -66,3 +69,9 @@ int mkdirat(int fd, const char *path, mode_t mode) {
   return 0;
 }
 int mkdir(const char *path, mode_t mode) { return mkdirat(AT_FDCWD, path, mode); }
+
+DIR *__chronolog_libc_opendir(const char *) __asm__("opendir");
+DIR *opendir(const char *path) {
+  if (!*path) { errno = ENOENT; return NULL; }
+  return __chronolog_libc_opendir(path);
+}

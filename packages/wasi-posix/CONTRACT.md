@@ -50,11 +50,14 @@ A module that uses the library imports these functions, which the package's ABI 
 | Import | Pulled in by |
 | --- | --- |
 | `wasi_ext.pipe`, `wasi_ext.dup2` | `pipe`, `pipe2`, `dup`, `dup2`, `dup3`, `fcntl(F_DUPFD)` |
-| `wasi_ext.posix_spawn`, `wasi_ext.waitpid` | `posix_spawn*`, `wait*`, `popen`, `system`, `exec*` |
+| `wasi_ext.posix_spawn`, `wasi_ext.waitpid` | `posix_spawn*`, `wait*`, `popen`, `system` |
+| `wasi_ext.proc_exec` | `exec*` |
 | `wasi_ext.fd_stat`, `wasi_ext.path_stat` | `fstat`, `stat`, `lstat`, `fstatat`, `access`, `faccessat` |
 | `wasi_ext.path_chmod`, `wasi_ext.fd_chmod` | `chmod`, `fchmod`, `fchmodat` |
+| `wasi_ext.fd_lock` | `flock`, `lockf`, `fcntl` |
 | `wasi_ext.proc_ids` | `getpid`, `getppid`, `kill` |
 | `wasi_ext.sig_next` | the read and poll hooks (signal delivery), so nearly every program |
+| `wasi_ext.proc_kill`, `wasi_ext.sig_catch` | the same, `kill`, `raise`, `sigaction`, `sigprocmask` |
 | `wasi_ext.tty_get`, `wasi_ext.tty_set` | `tcgetattr`, `tcsetattr`, `ioctl`, `ttyname` |
 
 The linker keeps only the objects a program uses, so a program grants only what it imports.
@@ -83,7 +86,7 @@ other at pipes and in `waitpid`. It runs on the parent's remaining fuel, with a 
 descriptor table, and the following is exact:
 
 - `waitpid` waits for the child. With `WNOHANG` it answers 0 while the child lives. Stop or
-  continue reports never occur. `waitpid(-1)`/`wait` reap children in spawn order; a PID that is
+  continue reports never occur. `waitpid(-1)`/`wait` take the child that ended first; a PID that is
   not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children (4096 under
   `posix-processes-v1`): past that
   `posix_spawn` (and `popen`, `system`) fails with `EAGAIN` before the child runs, so no child is
@@ -92,11 +95,9 @@ descriptor table, and the following is exact:
   wait that nothing can end is `EDEADLK`; a long-running program goes on waiting, as a signal can still come.
 - `fstat` reports pipe ends as `S_IFIFO`; Preview 1 itself has no FIFO type.
 - `popen` starts the command when called.
-- `exec*` runs the new program as a child with the same descriptors and environment, then exits
-  with its status (signal deaths as 128 + signal), skipping `atexit` handlers and stdio flushing
-  as exec would. The new image has the child's PID, not the caller's. A failed exec returns -1.
-  The waiting process first closes its close-on-exec descriptors, so a pipe that tells a parent the
-  exec happened reaches its end.
+- `exec*` puts the new program in the process's place: its PID, parent, children and descriptors stay (but for the
+  close-on-exec ones), its memory goes, with stdio buffers and `atexit` handlers as exec has it. A failed exec returns -1.
+  The new program doesn't know the children that the old one didn't wait for: `wait` answers it `ECHILD`.
 - `posix_spawn_file_actions_addopen` opens the file in the parent, in a slot above every
   descriptor the actions name, and moves it into the child's slot, so the actions apply in their
   order; `addchdir_np` sets the child's starting directory, which must exist and be a directory
@@ -125,14 +126,17 @@ Dispositions, masks and pending sets are per process and live in its memory.
   installs handlers with `SA_RESTART`, as glibc does. A process that computes without waiting sees
   its signals at its next wait: the runtime cannot interrupt a quantum.
 - `raise`, and `kill` of the process's own PID (or 0, -1, its group), deliver at once.
-  `kill` of an unreaped child succeeds and does nothing, also while the child lives: signals between
-  processes are not provided yet. Any other PID is `ESRCH`.
+- `kill` of another process of the job works at the call: one that neither handles, ignores nor blocks the signal ends there, even
+  while it computes. One with a handler runs it at its next wait. Other PIDs are `ESRCH`. A process is a group alone, so
+  `kill(-pid)` is `kill(pid)`.
+- A handler runs as soon as the process waits, or at once where it waits already: in `read`, `write`, `waitpid`, a poll or a sleep.
+  The call then goes on (`SA_RESTART`) or fails with `EINTR`.
 - Default actions: SIGCHLD, SIGURG, SIGWINCH, SIGCONT and the stop signals (SIGSTOP, SIGTSTP,
-  SIGTTIN, SIGTTOU) are ignored, as there is no job control; every other signal ends the process
-  with exit status 128 + signal. SIGKILL and SIGSTOP cannot be caught. `abort` raises SIGABRT, runs a
-  handler, and ends the process with status 134 also if the handler returns.
+  SIGTTIN, SIGTTOU) are ignored, as there is no job control; every other signal ends the process,
+  and the parent's `waitpid` reads it (`WIFSIGNALED`; a shell prints 128 + signal). SIGKILL and SIGSTOP cannot be caught. `abort` raises SIGABRT, runs a
+  handler, and ends the process (134 in a shell) also if the handler returns.
 - SIGPIPE: a write to a pipe whose readers are gone raises SIGPIPE, then fails with `EPIPE` if
-  the process survives. The default action ends the process with status 141.
+  the process survives. The default action ends the process (141 in a shell).
 - `sigaction` honors `sa_mask`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART` and `SA_SIGINFO`
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
   `siginterrupt` work on the process's own state. `sigsuspend`, `sigpause` and `pause` return once a
@@ -187,10 +191,15 @@ they find nobody. `chown` to that account succeeds and to another is `EPERM`, as
 rest. There is no network: `socket` is `ENOSYS`, `getaddrinfo` fails with `EAI_SYSTEM`, and
 `gethostbyname` and `getservbyname` find nothing.
 
+## File locks
+
+`flock`, `lockf` and `fcntl`'s `F_SETLK`, `F_SETLKW` and `F_GETLK` work between the processes of one job, not between runs.
+The runtime locks whole files. Record locks keep their ranges within the process, which holds the whole file while it has one: two
+processes that lock different parts of a file exclude each other. `F_GETLK` tells that another process holds the file, with a PID of -1.
+
 ## What is missing
 
-These compile, link and fail, so a program can report it: file and record locks (`flock`, `lockf`,
-`F_SETLK`: `ENOSYS`; `F_GETLK` reports no holder), FIFOs and device nodes (`mkfifo`, `mknod`),
+These compile, link and fail, so a program can report it: FIFOs and device nodes (`mkfifo`, `mknod`),
 `sigaltstack`, pseudo-terminals and `wordexp`. `pthread_create` fails with `ENOTSUP`, so a C++
 `std::thread` throws `std::system_error`; mutexes and condition variables work within the one thread.
 

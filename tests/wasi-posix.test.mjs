@@ -29,8 +29,8 @@ async function batch() {
   const sh = casRef(await cas.put(new Uint8Array(readFileSync(SHELL_WASM_PATH)), [], 'public'))
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program,
     packages: { child: program, sh }, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000 }
-  return async (name, { shell = true } = {}) => {
-    const result = await executeWasiProcV3({ cas, descriptor: shell ? descriptor : { ...descriptor, packages: { child: program } },
+  return async (name, { shell = true, processes = false } = {}) => {
+    const result = await executeWasiProcV3({ cas, descriptor: { ...descriptor, ...(shell ? {} : { packages: { child: program } }), ...(processes ? { processes: 'posix-processes-v1' } : {}) },
       partition: 'public', context: {}, inputs: { args: ['posix-test', name], env: { PATH: '/pkg' }, cwd: '/tmp' } })
     const output = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output)
     assert.equal(output.rejected, undefined, `${name} ran`)
@@ -64,7 +64,7 @@ const expected = {
   script: './script: an argument\nexit 6\n',
   // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
   account: 'before: none\nann uid=1001 home=/home/ann\ngroup ann, bob unknown\nhome owned by 1001:1000\nsetuid(self)=0 setuid(0)=-1 EPERM\n',
-  files: 'chown: self=0 other=-1 EPERM\nlock: -1 ENOSYS, holder=none\nseek: stdin ESPIPE, pipe ESPIPE, closed EBADF\nrusage: self=0 maxrss=0 nivcsw=0 child=0,1,3 maxrss=0 nivcsw=0\nmkdtemp ok\n',
+  files: 'chown: self=0 other=-1 EPERM\nlock: 0, holder=none\nseek: stdin ESPIPE, pipe ESPIPE, closed EBADF\nrusage: self=0 maxrss=0 nivcsw=0 child=0,1,3 maxrss=0 nivcsw=0\nmkdtemp ok\nempty name: ENOENT\n',
   suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',
 }
 const exits = { signals: 128 + 15, suspend: 4 }
@@ -80,6 +80,16 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   // exec replaces the program: the caller's later output never appears, the exit status is the child's.
   assert.deepEqual((await run('exec')).stdout, 'before exec\n')
   assert.equal((await run('exec')).exitCode, 9)
+  const [before, after] = (await run('exec-pid', { processes: true })).stdout.trim().split('\n')
+  assert.equal(after, before, 'the new program has the PID of the old one')
+  const [held, free] = ['asked=held flock-sh=-1 read=-1 write=-1', 'asked=free flock-sh=0 read=0 write=0']
+  assert.equal((await run('locks', { processes: true })).stdout,
+    [held, held, 'asked=held flock-sh=0 read=0 write=-1', free, free, held, 'waited: 0', ''].join('\n'))
+  // SIGTERM and SIGKILL end a child that waits; one with a handler runs it, and ignores what it ignores.
+  assert.equal((await run('kill', { processes: true })).stdout, [
+    'upper: alive=0 signal=15 exit=-1, then ESRCH', 'upper: alive=0 signal=9 exit=-1, then ESRCH',
+    'wait-for-signal: alive=0 signal=0 exit=15, then ESRCH', 'wait-for-signal: alive=0 signal=9 exit=-1, then ESRCH', '',
+  ].join('\n'))
 })
 
 test('modes and times are kept by a runtime that has them, and refused before the start by one that has not', async () => {

@@ -13,7 +13,7 @@
  * pipe2 and dup3 honor. */
 #undef O_CLOEXEC
 #define O_CLOEXEC 0x40000000
-/* Record locks (wasi-libc defines struct flock): the runtime has none, see fcntl in CONTRACT.md. */
+/* Record locks (wasi-libc defines struct flock): see locks.c. */
 #ifndef F_GETLK
 #define F_GETLK 5
 #define F_SETLK 6
