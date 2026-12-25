@@ -88,7 +88,8 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   // SIGTERM and SIGKILL end a child that waits; one with a handler runs it, and ignores what it ignores.
   assert.equal((await run('kill', { processes: true })).stdout, [
     'upper: alive=0 signal=15 exit=-1, then ESRCH', 'upper: alive=0 signal=9 exit=-1, then ESRCH',
-    'wait-for-signal: alive=0 signal=0 exit=15, then ESRCH', 'wait-for-signal: alive=0 signal=9 exit=-1, then ESRCH', '',
+    'wait-for-signal: alive=0 signal=0 exit=15, then ESRCH', 'wait-for-signal: alive=0 signal=9 exit=-1, then ESRCH',
+    'sleep: alive=0 signal=0 exit=4, then ESRCH', '',
   ].join('\n'))
 })
 

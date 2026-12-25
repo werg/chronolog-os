@@ -106,7 +106,9 @@ int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, i
   for (;;) {
     rc = __chronolog_real_poll_oneoff((int32_t)copy, out, count, nevents);
     if (rc != __WASI_ERRNO_AGAIN) break;
-    if (__chronolog_signals_dispatch()) { rc = __WASI_ERRNO_INTR; break; }
+    /* SA_RESTART starts no poll and no sleep again. */
+    unsigned long before = __chronolog_signals_handled();
+    if (__chronolog_signals_dispatch() || __chronolog_signals_handled() != before) { rc = __WASI_ERRNO_INTR; break; }
   }
   if (copy != local) free(copy);
   return rc;

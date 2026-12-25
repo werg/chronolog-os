@@ -163,6 +163,8 @@ int __chronolog_signals_dispatch(void) {
   return (interrupted || (suspended && handled != before)) || (pending & awaited);
 }
 
+unsigned long __chronolog_signals_handled(void) { return handled; }
+
 int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict old) {
   if (!valid(sig) || (act && (sig == SIGKILL || sig == SIGSTOP))) return fail(EINVAL);
   if (old) *old = actions[sig];

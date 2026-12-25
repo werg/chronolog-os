@@ -64,6 +64,7 @@ unsigned __chronolog_uid(void);
 
 /* Run pending signal handlers. Returns 1 if a handler ran that does not restart calls. */
 int __chronolog_signals_dispatch(void);
+unsigned long __chronolog_signals_handled(void); /* how many handlers have run */
 /* The descriptor is the terminal and waits (no O_NONBLOCK): EAGAIN means "suspended, retry". */
 int __chronolog_waits_on_terminal(int fd);
 

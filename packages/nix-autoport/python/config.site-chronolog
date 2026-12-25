@@ -5,6 +5,8 @@
 # wheel is compiled against the resulting pyconfig.h. So what the interpreter takes from the library
 # is chosen here: remove a name to add it to Python, which changes the interpreter and its wheels.
 ac_cv_func_pipe=yes
+# Upstream answers that WASI has no sys/resource.h; this library has one, for the resource module.
+ac_cv_header_sys_resource_h=yes
 # Upstream's answers for a runtime without modes: its posixmodule then makes os.chmod succeed and
 # change nothing. This system keeps modes (wasi_ext.path_chmod), and has a umask.
 ac_cv_func_chmod=yes

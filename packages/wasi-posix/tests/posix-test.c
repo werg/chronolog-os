@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -58,6 +59,16 @@ static int child(int argc, char **argv) {
     int reads = fcntl(fd, F_SETLK, &read), writes = fcntl(fd, F_SETLK, &write);
     printf("asked=%s flock-sh=%d read=%d write=%d\n", ask.l_type == F_UNLCK ? "free" : "held", shared, reads, writes);
     return writes < 0 && errno != EAGAIN;
+  }
+  if (!strcmp(mode, "sleep")) {
+    /* A sleep that a signal ends, by a handler that lets reads go on. */
+    signal(SIGTERM, on_signal);
+    puts("ready");
+    fflush(stdout);
+    struct timespec left = {0, 0};
+    int rc = nanosleep(&(struct timespec){.tv_sec = 30}, &left);
+    if (rc != -1 || errno != EINTR || !got) return 5;
+    return left.tv_sec > 0 && left.tv_sec <= 30 ? 4 : 6;
   }
   if (!strcmp(mode, "wait-for-signal")) {
     /* With a handler for SIGTERM, or with SIGINT ignored: says so, then waits for its input to end. */
@@ -437,8 +448,9 @@ int main(int argc, char **argv, char **envp) {
   if (!strcmp(c, "kill")) {
     static const struct { const char *mode; int signals[2]; } cases[] = {
       {"upper", {SIGTERM, 0}}, {"upper", {SIGKILL, 0}}, {"wait-for-signal", {SIGINT, SIGTERM}}, {"wait-for-signal", {SIGINT, SIGKILL}},
+      {"sleep", {SIGTERM, 0}},
     };
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
       int in[2], out[2], status = 0;
       pid_t pid;
       check(pipe2(in, O_CLOEXEC) == 0 && pipe2(out, O_CLOEXEC) == 0, "pipes");
