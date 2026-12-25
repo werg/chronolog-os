@@ -107,7 +107,8 @@ let
           buildPhase = ''
             $CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
               -isystem wrap -idirafter include -c compat.c -o compat.o
-            $AR rcs libchronolog-wasi-compat.a compat.o
+            $CC -O2 -c ${../wasi-posix/src/openat.c} -o openat.o
+            $AR rcs libchronolog-wasi-compat.a compat.o openat.o
           '';
           installPhase = "install -Dm444 libchronolog-wasi-compat.a $out/lib/libchronolog-wasi-compat.a";
         };

@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MIT */
+/* What every open of wasi-libc comes down to (open, fopen, opendir, scandir), in place of its own.
+ *
+ * Paths go through descriptor 3, the root. A program may have closed it or have a file there, as
+ * after `exec 3>log` or in a child that Python starts, and the runtime still finds every path.
+ * wasi-libc asks the descriptor for its rights first, so nothing opened any more. Rights come from
+ * a directory; without one the runtime decides alone.
+ *
+ * It has two names: a link with wasi-libc ahead of this library names it with --wrap
+ * (packages/nix-autoport/default.nix), other links find the plain one here first. */
+#include <errno.h>
+#include <fcntl.h>
+#include <wasi/api.h>
+
+#define WRITES (__WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_WRITE | __WASI_RIGHTS_FD_ALLOCATE | __WASI_RIGHTS_FD_FILESTAT_SET_SIZE)
+#define READS (__WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_READDIR)
+
+int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
+  /* open(path, 0) reads: O_RDONLY is 0 elsewhere, and a bit of its own in wasi-libc */
+  if (!(flags & O_ACCMODE)) flags |= O_RDONLY;
+  __wasi_rights_t rights = ~(__wasi_rights_t)(WRITES | READS), given = ~(__wasi_rights_t)0;
+  int mode = flags & O_ACCMODE;
+  if (mode == O_RDONLY || mode == O_RDWR) rights |= READS;
+  if (mode == O_WRONLY || mode == O_RDWR) rights |= WRITES;
+  __wasi_fdstat_t st;
+  if (!__wasi_fd_fdstat_get(fd, &st) && st.fs_filetype == __WASI_FILETYPE_DIRECTORY) given = st.fs_rights_inheriting;
+  __wasi_fd_t made;
+  __wasi_errno_t error = __wasi_path_open(fd, flags & O_NOFOLLOW ? 0 : __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW, path,
+    (flags >> 12) & 0xfff, rights & given, given, flags & 0xfff, &made);
+  if (error) { errno = error; return -1; }
+  return (int)made;
+}
+int __wrap___wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) __attribute__((alias("__wasilibc_nocwd_openat_nomode")));

@@ -23,7 +23,8 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` `sys/stat.h` and `sys/ioctl.h` add declarations and include
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
 - The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec), `fstat` (pipes), and `open`,
-  `openat` and `creat` (creation modes, `O_CLOEXEC`). It also calls a `main` with `envp`, for which
+  `openat` and `creat` (creation modes, `O_CLOEXEC`), and what all of its opens come down to, so that a
+  program that closed descriptor 3 or has a file there still opens files (`openat.c`). It also calls a `main` with `envp`, for which
   wasi-libc traps.
 - New declarations: `pwd.h`, `grp.h`, `netdb.h`, `net/if.h`, `sys/socket.h`, `syslog.h`, `sys/resource.h`,
   `sched.h`, `ftw.h`, `utmpx.h`, `wordexp.h`, `libintl.h`, `mntent.h`, `err.h`'s functions and others. A

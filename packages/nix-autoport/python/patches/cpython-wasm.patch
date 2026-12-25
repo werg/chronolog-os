@@ -94,6 +94,17 @@ many arguments as it takes: C lets a program declare it with too few, and a Wasm
  #else // defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)
  
  #define _Py_EmscriptenTrampoline_Init(runtime)
+--- a/Include/internal/pycore_object.h
++++ b/Include/internal/pycore_object.h
+@@ -845,7 +845,7 @@
+  * Third party code unintentionally rely on problematic fpcasts. The call
+  * trampoline mitigates common occurrences of bad fpcasts on Emscripten.
+  */
+-#if !(defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE))
++#if !(defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)) && !defined(__wasi__)
+ #define _PyCFunction_TrampolineCall(meth, self, args) \
+     (meth)((self), (args))
+ #define _PyCFunctionWithKeywords_TrampolineCall(meth, self, args, kw) \
 --- a/Objects/methodobject.c
 +++ b/Objects/methodobject.c
 @@ -551,3 +551,84 @@

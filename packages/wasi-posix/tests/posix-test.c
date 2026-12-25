@@ -2,7 +2,9 @@
 /* One test program for libchronolog-posix, installed under several package names.
  * `posix-test <case>` runs a case and prints lines that tests/wasi-posix.test.mjs compares
  * exactly; as `child` it is the program the cases spawn. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE /* mremap */
+#endif
 #include <err.h>
 #include <errno.h>
 #include <dirent.h>
@@ -71,6 +73,15 @@ static int child(int argc, char **argv) {
     int rc = nanosleep(&(struct timespec){.tv_sec = 30}, &left);
     if (rc != -1 || errno != EINTR || !got) return 5;
     return left.tv_sec > 0 && left.tv_sec <= 30 ? 4 : 6;
+  }
+  if (!strcmp(mode, "opens")) {
+    /* Reads, writes, lists and appends by path, whatever descriptor 3 is. */
+    char text[8] = "";
+    int fd = open("/tmp/opened", O_CREAT | O_RDWR | O_TRUNC, 0644), wrote = (int)write(fd, "new", 3);
+    FILE *f = fopen("/tmp/opened", "r");
+    DIR *dir = opendir("/tmp");
+    printf("open %s, wrote %d, fopen reads '%s', opendir %s\n", fd < 0 ? strerror(errno) : "works", wrote, f && fgets(text, sizeof text, f) ? text : "", dir ? "works" : strerror(errno));
+    return 0;
   }
   if (!strcmp(mode, "map")) {
     /* Shows two bytes of the file, changes the first through a map, and ends without msync, by _exit or by return. */
@@ -455,6 +466,20 @@ int main(int argc, char **argv, char **envp) {
     close(fd);
     fd = open("/tmp/locked", O_RDWR);
     printf("waited: %d\n", flock(fd, LOCK_EX));
+    return 0;
+  }
+  if (!strcmp(c, "root")) {
+    /* Children start with descriptor 3 as it always is, closed, and a file that is only written. */
+    char *opens[] = {"child", "opens", NULL};
+    int status;
+    for (int i = 0; i < 3; i++) {
+      posix_spawn_file_actions_t fa;
+      posix_spawn_file_actions_init(&fa);
+      if (i == 1) posix_spawn_file_actions_addclose(&fa, 3);
+      if (i == 2) posix_spawn_file_actions_addopen(&fa, 3, "/tmp/third", O_CREAT | O_WRONLY, 0644);
+      check(run(opens, &fa, &status) == 0 && status == 0, "child");
+      posix_spawn_file_actions_destroy(&fa);
+    }
     return 0;
   }
   if (!strcmp(c, "map")) {

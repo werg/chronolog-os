@@ -62,6 +62,8 @@ const expected = {
   ].join('\n') + '$', 'u'),
   children: 'children: 128 spawned, then EAGAIN; reaped 128\n',
   script: './script: an argument\nexit 6\n',
+  // Paths go through descriptor 3, which a program may have closed or given to a file
+  root: "open works, wrote 3, fopen reads 'new', opendir works\n".repeat(3),
   // The one account, from USER and HOME; file calls the runtime cannot honour fail and say so.
   account: 'before: none\nann uid=1001 home=/home/ann\ngroup ann, bob unknown\nhome owned by 1001:1000\nsetuid(self)=0 setuid(0)=-1 EPERM\n',
   files: 'chown: self=0 other=-1 EPERM\nlock: 0, holder=none\nseek: stdin ESPIPE, pipe ESPIPE, closed EBADF\nrusage: self=0 maxrss=0 nivcsw=0 child=0,1,3 maxrss=0 nivcsw=0\nmkdtemp ok\nempty name: ENOENT\n',
