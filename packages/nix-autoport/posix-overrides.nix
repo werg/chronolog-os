@@ -75,4 +75,65 @@
         --replace-fail 'posix_spawn (&pid, cmd,' 'posix_spawnp (&pid, cmd,'
     '';
   });
+
+  # perl: nixpkgs cross-builds it with perl-cross, which only compiles its probes. No threads and no
+  # loader: the extensions are linked in. The library goes to share/, which the converter carries.
+  perl = (prev.perl.override { enableThreading = false; enableCrypt = false; }).overrideAttrs (o: {
+    configureFlags = builtins.filter (f: f != "-A" && f != "clear:d_crypt_r") o.configureFlags ++ [
+      "-Dprivlib=${placeholder "out"}/share/perl5" "-Darchlib=${placeholder "out"}/share/perl5/arch"
+      "-Dsitelib=${placeholder "out"}/share/perl5/site" "-Dsitearch=${placeholder "out"}/share/perl5/site/arch"
+      # perl-cross reads sizes and the byte order out of ELF objects, which these are not.
+      "-Dbyteorder=1234" "-Dcharsize=1" "-Dshortsize=2" "-Dintsize=4" "-Dlongsize=4" "-Dlonglongsize=8" "-Dptrsize=4"
+      "-Ddoublesize=8" "-Dlongdblsize=16" "-Dsizesize=4" "-Dfpossize=16" "-Dlseeksize=8" "-Duidsize=4" "-Dgidsize=4" "-Dtimesize=8"
+      # wasi-libc has the C locale alone and writes LC_ALL as musl does, which perl-cross does not probe:
+      # perl then takes it for glibc's and panics at start.
+      "-Accflags=-DNO_LOCALE"
+      # There is no /proc/self/exe: $^X comes from the name perl was started by.
+      "-Ud_procselfexe"
+      # There are no sockets, and wasi-libc's sockaddr_un has no sun_path.
+      "--disable-mod=Socket"
+    ];
+    # nixpkgs' steps, for the library's new place: no compiler in Config, and no documentation but the
+    # messages `use diagnostics` reads. The mini output is for building modules, which is not done here.
+    postInstall = ''
+      find "$out/share/perl5" \( -name .packlist -o -name '*.pod' ! -name perldiag.pod \) -delete
+      sed "/ *libpth =>/c    libpth => ' '," -i "$out"/share/perl5/arch/Config.pm
+      substituteInPlace "$out"/share/perl5/arch/Config_heavy.pl \
+        --replace-quiet "${final.lib.getDev final.stdenv.cc.libc}" /no-such-path \
+        --replace-quiet "${final.stdenv.cc}" /no-such-path \
+        --replace-quiet "${final.stdenv.cc.cc}" /no-such-path \
+        --replace-quiet "$man" /no-such-path
+      # A perl without a loader has no DynaLoader, and programs that have a fallback for their C code
+      # (texinfo's makeinfo) still `use` it.
+      cat > "$out"/share/perl5/DynaLoader.pm <<'PERL'
+      package DynaLoader;
+      our $VERSION = '1.56';
+      our (@dl_library_path, @dl_shared_objects, @dl_modules);
+      sub bootstrap { die "Can't load module $_[0], dynamic loading not available in this perl\n" }
+      sub dl_load_file { return }
+      sub dl_findfile { return }
+      sub dl_error { 'dynamic loading not available in this perl' }
+      1;
+      PERL
+      mkdir -p $mini
+    '';
+    enableParallelBuilding = true;
+    # wasi-libc's clockid_t is a pointer, and Time::HiRes keeps CLOCK_MONOTONIC in an integer. It is
+    # given back to clock_gettime as it came, so the address does for a number.
+    env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-Wno-int-conversion" ]; };
+    # perl-cross makes a linked-in extension with `make static`, which leaves its .pm files behind:
+    # pm_to_blib copies them to the library. Errno takes the build machine's /usr/include/errno.h
+    # where that is in view.
+    postPatch = (o.postPatch or "") + ''
+      substituteInPlace Makefile --replace-fail 'LINKTYPE=static static' 'LINKTYPE=static pm_to_blib static'
+      substituteInPlace ext/Errno/Errno_pm.PL \
+        --replace-fail '"$sysroot/usr/include", "$sysroot/usr/local/include",' ""
+      # The re extension is a second regex engine under other names. Linked in beside the first,
+      # these it has not renamed clash with it.
+      for name in add_above_Latin1_folds get_ANYOFHbbm_contents get_ANYOFM_contents \
+          populate_anyof_bitmap_from_invlist reg_add_data release_RExC_state set_ANYOF_arg; do
+        echo "#define Perl_$name my_$name" >> ext/re/re_top.h
+      done
+    '';
+  });
 }

@@ -293,6 +293,8 @@ printf 'all: bad\n\t@echo not reached;\nbad: ; @echo $(patsubst %%.c,%%.o,a.c b.
   ninja: [
     { does: 'builds, then has nothing to do', stdout: 'hi\nninja: no work to do.\nout: c\npart: c\n',
       sh: sh`printf 'rule c\n  command = cat $in > $out\nbuild out: c part\nbuild part: c src\n' > build.ninja; echo hi > src; /bin/ninja --quiet; cat out; /bin/ninja; /bin/ninja -t targets all | sort` },
+    { does: 'stops at a command that fails and leaves what needs it unbuilt', stdout: 'rc=3\nunbuilt\n',
+      sh: sh`printf 'rule bad\n  command = exit 3\nrule c\n  command = cat $in > $out\nbuild part: bad\nbuild out: c part\n' > build.ninja; /bin/ninja --quiet > log; echo rc=$?; test -e out || echo unbuilt` },
   ],
   optipng: [
     { does: 'makes a picture smaller and refuses another file', stdout: '088da1b639f8c096b7910fcb4ff928db33970d97fc822bb55a7f5e6fded2f64d  -\nb.png is already optimized.\nrc=1\n',
@@ -306,9 +308,31 @@ printf 'all: bad\n\t@echo not reached;\nbad: ; @echo $(patsubst %%.c,%%.o,a.c b.
     { does: 'applies a diff, reverses it and refuses one that does not match', stdout: 'patching file f\na\nB\nc\nrc=1\npatching file f\na\nb\nc\n',
       sh: sh`printf 'a\nb\nc\n' > f; printf '%s\n' '--- f' '+++ f' '@@ -1,3 +1,3 @@' ' a' '-b' '+B' ' c' > p; /bin/patch < p; cat f; /bin/patch -N --dry-run < p > /dev/null; echo rc=$?; /bin/patch -R < p; cat f` },
   ],
+  perl: [
+    { does: 'runs a script with a hash, a file loop, POSIX and a child, and fails with the status it gives',
+      stdout: 'the=3 a=2\nTHE CAT|A HAT|\nceil=4 gone=1\n[child 6\n] 0 X\nrc=3\nrc=4\nrc=2\n',
+      sh: sh`cat > t.pl <<'PL'
+use strict; use warnings; use POSIX qw(ceil ENOENT); use List::Util qw(sum0); use Data::Dumper ();
+my %n; $n{$_}++ for split ' ', 'the cat a hat the a the';
+(my $line = join ' ', map {"$_=$n{$_}"} sort grep { !/at/ } keys %n) =~ s/(\w+)=(\d) (\w+)=(\d)/$3=$4 $1=$2/;
+print "$line\n";
+open my $out, '>', 'in' or die; print $out "the cat\na hat\n"; close $out;
+{ local $_; open my $in, '<', 'in' or die; while (<$in>) { chomp; print uc, '|' } print "\n" }
+open my $gone, '<', 'absent'; printf "ceil=%d gone=%d\n", ceil(3.2), $! == ENOENT;
+my $got = qx{echo child \$((2*3))}; my $status = $?; open my $p, '|-', 'tr x X; true' or die;
+print "[$got] $status "; STDOUT->flush; print $p "x\n"; close $p;
+system('sh', '-c', 'exit 3'); print 'rc=', $? >> 8, "\n";
+exit(sum0(values %n) == 7 ? 4 : 0);
+PL
+/bin/perl t.pl; echo rc=$?; /bin/perl -e '$! = 2; die "no\n"' 2>/dev/null; echo rc=$?` },
+    { does: 'has no sockets', stdout: 'rc=44\nSocket\n', native: "nixpkgs' perl has Socket",
+      sh: sh`/bin/perl -e 'use Socket;' 2> err; echo rc=$?; grep -o 'Socket' err | head -1` },
+  ],
   pkgconf: [
     { does: 'resolves a dependency and compares versions', stdout: '-la -lb\n1.2\nrc=1\n',
       sh: sh`mkdir pc; printf 'Name: a\nDescription: a\nVersion: 1.2\nRequires: b\nLibs: -la\n' > pc/a.pc; printf 'Name: b\nDescription: b\nVersion: 3\nLibs: -lb\n' > pc/b.pc; export PKG_CONFIG_PATH=$PWD/pc; /bin/pkgconf --libs a; /bin/pkgconf --modversion a; /bin/pkgconf --exists 'a > 2'; echo rc=$?` },
+    { does: 'answers as pkg-config and refuses a package it has no file of', stdout: '2.5\nrc=1\nabsent\n',
+      sh: sh`printf 'Name: solo\nDescription: solo\nVersion: 2.5\n' > solo.pc; export PKG_CONFIG_PATH=$PWD; /bin/pkg-config --modversion solo; /bin/pkg-config --cflags absent 2> err; echo rc=$?; grep -o absent err | head -1` },
   ],
   pngcrush: [
     { does: 'makes a picture smaller and refuses another file', stdout: '915\nrc=0\nrefused\n',

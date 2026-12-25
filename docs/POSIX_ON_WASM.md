@@ -79,11 +79,17 @@ with real input in an OS and checks its exact output.
 | less | copies its input when stdout is not a terminal | no pcre2 (`--with-regex=posix`) |
 | lua 5.4 | `os.execute`, `io.popen` | `PLAT=posix`, no readline |
 | bc | arbitrary precision, `-l` math library | no readline, no flex (the tarball ships the scanner) |
+| perl 5 | hashes, file loops, `POSIX`, backticks, `open '|-'`, `system`, exit status of `die` | `posix-overrides.nix`: no threads, loader, crypt or `Socket`; the library is in `share/perl5` |
+| ninja | rebuilds only what changed | none |
 | nano | proc-tree terminal: type, `^O` save, `^X` exit | none |
 | ncurses | `curses-demo` in the library's test suite | `.#wasi-posix-ncurses` |
 
 Threads are not supported, so a package that defaults to a threaded path must turn it off. xz's
 threaded encoder, for example, reports the failed `pthread_create` as "Out of memory".
+
+### Perl
+
+Every extension is linked into the one program, so a module with C code that did not come with perl cannot be loaded. There are no threads and no sockets: `Socket`, and what needs it (`IO::Socket`), does not load. `system`, backticks and piped `open` are Perl's own `fork` and `exec`, so they need a run where [`fork` works](#processes). A command with no shell character in it, and the list form of `system`, Perl starts itself, and that finds programs only: a command the OS has inside its shell, such as `tr`, is then not found (backticks and `system` of one string fall back to the shell, piped `open` does not). There is a `DynaLoader` that loads nothing, for programs such as `makeinfo` that `use` it and have their own code in place of C.
 
 ## What is not provided
 

@@ -1,0 +1,38 @@
+# From nixpkgs' ninja: what builds, checks and installs where the recipe says nothing else.
+ninjaBuildPhase() {
+    runHook preBuild
+    local flagsArray=("-j$NIX_BUILD_CORES")
+    concatTo flagsArray ninjaFlags ninjaFlagsArray
+    echoCmd 'build flags' "${flagsArray[@]}"
+    TERM=dumb ninja "${flagsArray[@]}"
+    runHook postBuild
+}
+
+ninjaCheckPhase() {
+    runHook preCheck
+    if [ -z "${checkTarget:-}" ] && ninja -t query test >/dev/null 2>&1; then
+        checkTarget="test"
+    fi
+    if [ -z "${checkTarget:-}" ]; then
+        echo "no test target found in ninja, doing nothing"
+    else
+        local flagsArray=("-j$NIX_BUILD_CORES")
+        concatTo flagsArray ninjaFlags ninjaFlagsArray checkTarget
+        echoCmd 'check flags' "${flagsArray[@]}"
+        TERM=dumb ninja "${flagsArray[@]}"
+    fi
+    runHook postCheck
+}
+
+ninjaInstallPhase() {
+    runHook preInstall
+    local flagsArray=("-j$NIX_BUILD_CORES")
+    concatTo flagsArray ninjaFlags ninjaFlagsArray installTargets=install
+    echoCmd 'install flags' "${flagsArray[@]}"
+    TERM=dumb ninja "${flagsArray[@]}"
+    runHook postInstall
+}
+
+if [ -z "${dontUseNinjaBuild-}" ] && [ -z "${buildPhase-}" ]; then buildPhase=ninjaBuildPhase; fi
+if [ -z "${dontUseNinjaCheck-}" ] && [ -z "${checkPhase-}" ]; then checkPhase=ninjaCheckPhase; fi
+if [ -z "${dontUseNinjaInstall-}" ] && [ -z "${installPhase-}" ]; then installPhase=ninjaInstallPhase; fi

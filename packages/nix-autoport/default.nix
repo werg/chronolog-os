@@ -216,7 +216,10 @@ let
       '';
     };
     # The wrappers are bash scripts that add a compiler's search paths; the guest gets the program.
-    pkgconf = prev.pkgconf-unwrapped;
+    # pkg-config is the name a configure script asks for.
+    pkgconf = prev.pkgconf-unwrapped.overrideAttrs (o: {
+      postInstall = (o.postInstall or "") + "\nln -s pkgconf $out/bin/pkg-config\n";
+    });
     pkg-config = prev.pkg-config-unwrapped;
     # nixpkgs picks OpenSSL's target by system and knows none for WebAssembly: the generic 32-bit
     # one, without assembly, threads, coroutines, loadable modules or locked memory.

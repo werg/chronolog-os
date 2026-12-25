@@ -95,6 +95,8 @@ descriptor table, and the following is exact:
 - `exec*` runs the new program as a child with the same descriptors and environment, then exits
   with its status (signal deaths as 128 + signal), skipping `atexit` handlers and stdio flushing
   as exec would. The new image has the child's PID, not the caller's. A failed exec returns -1.
+  The waiting process first closes its close-on-exec descriptors, so a pipe that tells a parent the
+  exec happened reaches its end.
 - `posix_spawn_file_actions_addopen` opens the file in the parent, in a slot above every
   descriptor the actions name, and moves it into the child's slot, so the actions apply in their
   order; `addchdir_np` sets the child's starting directory, which must exist and be a directory

@@ -2,7 +2,7 @@
 //! build starts with, sources, and each derivation's outputs by running its builder as Nix does.
 
 use crate::aterm::{name_of, Derivation};
-use crate::plan::{fetching, sources, tasks, Have, Plan, Step, Task, Tool, BINARY_TOOLS};
+use crate::plan::{fetching, in_the_os, sources, tasks, Have, Plan, Step, Task, Tool, BINARY_TOOLS};
 use crate::{nar, os};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -170,7 +170,7 @@ impl Builder {
         for dir in [Path::new(STORE), Path::new(WORK), &self.downloads()] {
             make_dir(dir)?;
         }
-        let tasks = tasks(&self.plan, &|drv| self.have(drv))?;
+        let tasks = tasks(&self.plan, &|drv| self.have(drv), &in_the_os)?;
         self.put_sources(&sources(&self.plan, &tasks))?;
         let first = fetching(&self.plan, &tasks);
         let (fetches, rest): (Vec<&Task>, Vec<&Task>) = tasks.iter().partition(|t| first.contains(&t.path));
@@ -433,7 +433,7 @@ fn program_of(name: &'static str) -> &'static str {
 pub fn commands(tasks: &[Task]) -> BTreeSet<&'static str> {
     let own = ["sh"]; // of the builder itself, and of its stand-ins
     own.into_iter().chain(tasks.iter().flat_map(|task| match task.step {
-        Step::Tool(Tool::Commands(names)) => names.iter().map(|name| program_of(name)).collect(),
+        Step::Tool(Tool::Commands(names) | Tool::Package(names, _)) => names.iter().map(|name| program_of(name)).collect(),
         Step::Tool(Tool::Compiler) => COMPILERS.iter().map(|(_, program)| *program).chain(BINARY_TOOLS.iter().copied()).collect(),
         Step::Tool(Tool::Curl) => vec!["cat", "sha256sum"],
         _ => Vec::new(),
@@ -446,6 +446,12 @@ fn put_tool(path: &Path, tool: Tool, curl: &str) -> Result<(), String> {
     let link = |name: &'static str| os::symlink(&format!("/bin/{}", program_of(name)), &bin.join(name));
     match tool {
         Tool::Commands(names) => names.iter().try_for_each(|name| link(name)),
+        Tool::Package(names, hook) => {
+            names.iter().try_for_each(|name| link(name))?;
+            let support = path.join("nix-support");
+            make_dir(&support)?;
+            write(&support.join("setup-hook"), hook)
+        }
         Tool::Curl => write_program(&bin.join("curl"), curl),
         Tool::Compiler => {
             for (name, program) in COMPILERS {

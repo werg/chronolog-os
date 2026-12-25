@@ -1,0 +1,7 @@
+# What nixpkgs' pkg-config wrapper does at set-up: each dependency's .pc files are found.
+addPkgConfigPath () {
+    addToSearchPath PKG_CONFIG_PATH "$1/lib/pkgconfig"
+    addToSearchPath PKG_CONFIG_PATH "$1/share/pkgconfig"
+}
+addEnvHooks "$targetOffset" addPkgConfigPath
+export PKG_CONFIG=pkg-config

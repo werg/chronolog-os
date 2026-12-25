@@ -138,7 +138,9 @@ Three things differ from a build by Nix on Linux:
 - `NIX_BUILD_CORES` is 1.
 - `noAuditTmpdir` is set. That check looks in ELF files for the build directory by way of named pipes, and the sandbox has neither.
 
-A recipe that needs a tool the OS lacks is refused before anything runs, with the name of the tool and what needs it. Perl (and so Autoconf and Automake), pkg-config, CMake, Rust and Go are such tools.
+Perl, pkg-config and Ninja are packages of the OS: `perl` and `pkgconf` are in the image, `ninja` is in the catalogue (`pkg add ninja`). Where the OS has the command, it is the tool of a recipe, with the setup hook nixpkgs' package has (`PERL5LIB`, `PKG_CONFIG_PATH`, Ninja's build phases). A build that uses one is named by the installed package too.
+
+A recipe that needs a tool the OS lacks is refused before anything runs, with the name of the tool and what needs it. CMake, Rust and Go are such tools, and so are Perl, pkg-config and Ninja in an OS without their packages.
 
 ## Packages from nixpkgs
 

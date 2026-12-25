@@ -3,6 +3,7 @@
  * environment, then this process exits with the child's status, discarding its own stdio
  * buffers and atexit handlers as exec would. The new image has the child's PID. */
 #include <errno.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -10,11 +11,16 @@
 #include <unistd.h>
 
 extern char **environ;
+int __chronolog_cloexec_get(int fd);
 
 static int run(const char *path, char *const argv[], char *const envp[]) {
   pid_t pid;
   int rc = posix_spawn(&pid, path, NULL, NULL, argv, envp);
   if (rc) { errno = rc; return -1; }
+  /* What exec closes, this process closes before it waits: a parent may be reading a close-on-exec
+   * pipe to its end to learn that the exec happened (Perl's piped open), and it writes to the new
+   * program only after that. */
+  for (int fd = 3; fd < 1024; fd++) if (__chronolog_cloexec_get(fd)) close(fd);
   int status = 0;
   if (waitpid(pid, &status, 0) < 0) return -1;
   _Exit(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));

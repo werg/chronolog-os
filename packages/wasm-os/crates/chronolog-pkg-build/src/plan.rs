@@ -48,7 +48,12 @@ pub enum Tool {
     Curl,
     /// These commands of the OS.
     Commands(&'static [&'static str]),
+    /// These commands of a package, where the OS has the first of them, with the setup hook nixpkgs'
+    /// package of the tool has.
+    Package(&'static [&'static str], &'static str),
 }
+
+const PKG_CONFIG: Tool = Tool::Package(&["pkg-config", "pkgconf"], include_str!("cc/pkg-config-hook"));
 
 const COREUTILS: &[&str] = &[
     "[", "arch", "b2sum", "base32", "base64", "basename", "basenc", "cat", "chgrp", "chmod", "chown", "chroot", "cksum", "comm", "cp",
@@ -86,9 +91,13 @@ const TOOLS: &[(&str, Tool)] = &[
     ("gnutar", Tool::Commands(&["tar"])),
     ("gzip", Tool::Commands(&["gzip", "gunzip", "zcat"])),
     ("patch", Tool::Commands(&["patch"])),
+    ("ninja", Tool::Package(&["ninja"], include_str!("cc/ninja-hook"))),
     // It edits ELF files, and nothing built here is one
     ("patchelf", Tool::Commands(&[])),
     ("python3", Tool::Commands(&["python3", "python"])),
+    ("perl", Tool::Package(&["perl"], include_str!("cc/perl-hook"))),
+    ("pkg-config-wrapper", PKG_CONFIG),
+    ("pkgconf-wrapper", PKG_CONFIG),
     ("python3-minimal", Tool::Commands(&["python3", "python"])),
     ("xz", Tool::Commands(&["xz", "unxz", "xzcat", "lzma", "unlzma"])),
     ("zstd", Tool::Commands(&["zstd", "unzstd", "zstdcat"])),
@@ -99,7 +108,8 @@ const ABSENT: &[(&str, &str)] = &[
     ("cargo", "Rust programs need rustc"), ("clang", "a compiler"), ("cmake", "it builds with CMake"), ("gcc", "a compiler"), ("ghc", "Haskell"),
     ("glibc", "the C library here is wasi-libc"), ("go", "Go programs need the Go compiler"), ("linux-headers", "there is no Linux kernel"),
     ("llvm", "a compiler"), ("musl", "the C library here is wasi-libc"), ("ninja", "it builds with Ninja"), ("nodejs", "it needs Node"),
-    ("openjdk", "it needs Java"), ("perl", "its build scripts need Perl"), ("rustc", "Rust programs need rustc"),
+    ("openjdk", "it needs Java"), ("perl", "its build scripts need Perl"), ("pkg-config-wrapper", "it needs pkg-config"),
+    ("pkgconf-wrapper", "it needs pkg-config"), ("rustc", "Rust programs need rustc"),
 ];
 
 /// `gnused` of `bootstrap-stage1-gnused-static-4.10`: without the bootstrap stage, the variant and the version.
@@ -113,6 +123,11 @@ fn plain_name(name: &str) -> &str {
     let version = name.match_indices('-').find(|(i, _)| name[i + 1..].starts_with(|c: char| c.is_ascii_digit())).map_or(name.len(), |(i, _)| i);
     let name = &name[..version];
     ["-static", "-musl", "-mes"].iter().find_map(|v| name.strip_suffix(v)).unwrap_or(name)
+}
+
+/// Whether the OS has a command of this name.
+pub fn in_the_os(name: &str) -> bool {
+    std::path::Path::new("/bin").join(name).exists()
 }
 
 pub fn tool_of(drv_path: &str) -> Option<Tool> {
@@ -177,7 +192,7 @@ fn used_by(drv: &Derivation) -> Result<String, String> {
 /// What to do for the plan's roots, each after what it needs. `have` says what is at hand
 /// of a derivation. What a recipe fetches is known by its hash, so nixpkgs' cache can give it, whoever
 /// that is; its derivation runs only when the cache has none.
-pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have) -> Result<Vec<Task>, String> {
+pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have, there: &dyn Fn(&str) -> bool) -> Result<Vec<Task>, String> {
     let mut order = Vec::new();
     let mut seen = BTreeSet::new();
     let mut users: BTreeMap<String, String> = BTreeMap::new();
@@ -194,7 +209,8 @@ pub fn tasks(plan: &Plan, have: &dyn Fn(&Derivation) -> Have) -> Result<Vec<Task
         let drv = plan.derivations.get(&path).ok_or_else(|| format!("the plan lacks {path}"))?;
         // What is asked for by its own name is built, also a tool
         // and `ed-1.22.6.tar.lz`, whose hash the recipe names, is the source of one
-        let tool = tool_of(&path).filter(|_| !plan.roots.contains(&path) && !drv.is_fixed());
+        let tool = tool_of(&path).filter(|_| !plan.roots.contains(&path) && !drv.is_fixed())
+            .filter(|tool| !matches!(tool, Tool::Package(names, _) if !there(names[0])));
         let step = match (tool, have(drv)) {
             (_, Have::Outputs) => Some(Step::Kept),
             (Some(tool), _) => Some(Step::Tool(tool)),
@@ -289,23 +305,35 @@ mod tests {
             ("bash-5.3", &["glibc-2.44"], &at("glibc-2.44")), ("ed-1.22.tar.lz", &[], ""), ("glibc-2.44", &[], ""),
         ]);
         let named = |have: Have| -> Vec<(String, Step)> {
-            let tasks = tasks(&p, &|drv| if drv.is_fixed() { have } else { Have::Nothing }).unwrap();
+            let tasks = tasks(&p, &|drv| if drv.is_fixed() { have } else { Have::Nothing }, &|_| false).unwrap();
             tasks.iter().map(|t| (name_of(&t.path).to_owned(), t.step)).collect()
         };
         let bash = ("bash-5.3".to_owned(), Step::Tool(tool_of(&format!("{}.drv", at("bash-5.3"))).unwrap()));
         for (have, step) in [(Have::Nothing, Step::Ask), (Have::Archive, Step::Archive), (Have::NoArchive, Step::Run), (Have::Outputs, Step::Kept)] {
             assert_eq!(named(have), [bash.clone(), ("ed-1.22.tar.lz".into(), step), ("x-1.0".into(), Step::Run)]);
         }
-        let all = tasks(&p, &|_| Have::Nothing).unwrap();
+        let all = tasks(&p, &|_| Have::Nothing, &|_| false).unwrap();
         assert_eq!(fetching(&p, &all).iter().map(|path| name_of(path)).collect::<Vec<_>>(), ["ed-1.22.tar.lz"]);
     }
 
     #[test]
     fn says_what_is_missing_before_anything_runs() {
         let p = plan(&[("x-1.0", &["glibc-2.44"], &format!("/nix/store/{HASH}-glibc-2.44")), ("glibc-2.44", &[], "")]);
-        assert!(tasks(&p, &|_| Have::Nothing).err().unwrap().contains("needs glibc, and"));
+        assert!(tasks(&p, &|_| Have::Nothing, &|_| false).err().unwrap().contains("needs glibc, and"));
         let p = plan(&[("x-1.0", &["y-2.0"], &format!("/nix/store/{HASH}-y-2.0")), ("y-2.0", &["perl-5.42"], &format!("/nix/store/{HASH}-perl-5.42")), ("perl-5.42", &[], "")]);
-        assert!(tasks(&p, &|_| Have::Nothing).err().unwrap().contains("needs perl, by way of y-2.0, and"));
+        assert!(tasks(&p, &|_| Have::Nothing, &|_| false).err().unwrap().contains("needs perl, by way of y-2.0, and"));
+    }
+
+    #[test]
+    fn takes_a_package_for_its_tool_only_where_the_os_has_it() {
+        let at = |name: &str| format!("/nix/store/{HASH}-{name}");
+        for (name, command, why) in [("perl-5.42", "perl", "Perl"), ("pkg-config-wrapper-0.29", "pkg-config", "pkg-config")] {
+            let p = plan(&[("x-1.0", &[name], &at(name)), (name, &[], "")]);
+            let steps = tasks(&p, &|_| Have::Nothing, &|there| there == command).unwrap();
+            assert!(matches!(steps[0].step, Step::Tool(Tool::Package(names, _)) if names[0] == command), "{name}");
+            let refused = tasks(&p, &|_| Have::Nothing, &|_| false).err().unwrap();
+            assert!(refused.contains("the sandbox has none") && refused.contains(why), "{refused}");
+        }
     }
 
     #[test]

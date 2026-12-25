@@ -6,10 +6,10 @@
   "brotli", "zstd", "gzip", "lzop", "ncompress",
   "cabextract", "dos2unix", "which", "xxd", "figlet", "getopt", "duktape",
   "jq", "mawk", "byacc", "re2c", "flac",
-  "optipng", "pngcrush", "xxHash", "cksfv", "basez"
+  "optipng", "pngcrush", "xxHash", "cksfv", "basez", "pkgconf"
  ],
  "wasi-posix": [
   "gawk", "gnused", "diffutils", "ed", "less", "bc", "xz", "lua5_4", "sqlite", "nano",
-  "gnum4", "gnumake", "gnugrep", "gnupatch", "zip", "unzip", "flex", "bison", "gifsicle", "mpg123", "lua5_1", "lua5_2", "lua5_3"
+  "gnum4", "gnumake", "gnugrep", "gnupatch", "zip", "unzip", "flex", "bison", "gifsicle", "mpg123", "lua5_1", "lua5_2", "lua5_3", "perl"
  ]
 }

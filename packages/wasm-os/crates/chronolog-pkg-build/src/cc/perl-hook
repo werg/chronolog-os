@@ -1,0 +1,5 @@
+# From nixpkgs' perl: the modules of each dependency are found.
+addPerlLibPath () {
+    addToSearchPath PERL5LIB "$1/lib/perl5/site_perl"
+}
+addEnvHooks "$hostOffset" addPerlLibPath
