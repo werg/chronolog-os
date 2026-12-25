@@ -108,7 +108,7 @@ test('a package is built from its derivation in a private fork, installed, and n
 })
 
 test('a refused download, other bytes, a failed builder and a missing tool each end the build by name', async t => {
-  const { app } = await openOs({ plan: planOf(INSTALLS, '5'), fails: planOf('echo no such luck; exit 3', '3'), perl: planOf(INSTALLS, '4').replaceAll('show.wasm', 'perl-5.42').replace('builtin:fetchurl', '/bin/sh').replace(',"sha256","', ',"","').replace(sha256(PROGRAM), '') })
+  const { app } = await openOs({ plan: planOf(INSTALLS, '5'), fails: planOf('echo no such luck; exit 3', '3'), cmake: planOf(INSTALLS, '4').replaceAll('show.wasm', 'cmake-4.1').replace('builtin:fetchurl', '/bin/sh').replace(',"sha256","', ',"","').replace(sha256(PROGRAM), '') })
   const fetchFn = web
   const once = () => /** @type {const} */ ('once')
   await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => 'denied', fetchFn }), { code: 'PKG_BUILD_DOWNLOAD', message: /example\.org: denied/u })
@@ -120,7 +120,7 @@ test('a refused download, other bytes, a failed builder and a missing tool each 
   const [failed, again] = [await failure(), await failure()]
   assert.deepEqual([failed.code, /no such luck/u.test(failed.log), /ended with status 3/u.test(failed.message)], ['PKG_BUILD_FAILED', true, true])
   assert.ok(failed.fuel > 0 && again.fuel < 2 * failed.fuel, `${failed.fuel} then ${again.fuel}`)
-  await assert.rejects(buildPackage(app, { plan: '/mnt/perl.json' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_IMPOSSIBLE', message: /needs perl/u })
+  await assert.rejects(buildPackage(app, { plan: '/mnt/cmake.json' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_IMPOSSIBLE', message: /needs cmake/u })
   await assert.rejects(buildPackage(app, { attr: 'hello' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_NEEDS_NIX' })
   for (const device of [{ userAgentData: { mobile: true } }, { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148' }]) {
     await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => assert.fail('nothing is downloaded'), device }), { code: 'PKG_BUILD_PHONE', fuel: 0 })

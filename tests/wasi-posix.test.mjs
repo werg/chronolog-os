@@ -80,7 +80,7 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   // exec replaces the program: the caller's later output never appears, the exit status is the child's.
   assert.deepEqual((await run('exec')).stdout, 'before exec\n')
   assert.equal((await run('exec')).exitCode, 9)
-  const [before, after] = (await run('exec-pid', { processes: true })).stdout.trim().split('\n')
+  const [before, after] = present((await run('exec-pid', { processes: true })).stdout).trim().split('\n')
   assert.equal(after, before, 'the new program has the PID of the old one')
   const [held, free] = ['asked=held flock-sh=-1 read=-1 write=-1', 'asked=free flock-sh=0 read=0 write=0']
   assert.equal((await run('locks', { processes: true })).stdout,
