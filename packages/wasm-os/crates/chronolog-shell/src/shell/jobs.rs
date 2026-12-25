@@ -1,10 +1,12 @@
-//! Jobs, signals and time, as far as one run has them. A command started with `&` has run to its
-//! end at once. Only `sleep` takes time, on a clock of the shell's own that nothing waits for, so a
-//! `sleep ... &` is still running until the shell has slept or waited past it. The one process a
-//! signal reaches beyond such a job is the shell itself.
+//! Jobs, signals and time, as far as one run has them. A program started with `&` runs beside the
+//! shell (`beside.rs`); any other command has run to its end at once. `sleep` takes time on a clock
+//! of the shell's own that nothing waits for, so a `sleep ... &` is still running until the shell has
+//! slept or waited past it. The one process a signal reaches beyond such a job is the shell itself:
+//! a program runs to its end first.
 use crate::coreutils::access_names;
 use crate::support::unsupported;
 use std::time::{Duration, Instant};
+use super::beside::{Beside, AT_ONCE};
 use super::{Shell, Token};
 use std::io::Write;
 use std::rc::Rc;
@@ -17,6 +19,8 @@ pub(super) struct Job {
     ends: f64,
     text: String,
     waited: bool,
+    /// Its program, which may still run.
+    beside: Option<Rc<Beside>>,
 }
 
 /// The signals a script may name.
@@ -52,8 +56,9 @@ pub(super) const WORK_PER_SECOND: f64 = if cfg!(target_os = "wasi") { 1.5e3 } el
 
 impl Shell {
     /// Keep the job that `tokens` were, which ran with `status`.
-    pub(super) fn started(&mut self, tokens: &[Token], status: i32, stdin: &[u8], stderr: &mut Vec<u8>) {
-        let mut job = Job { status, ends: self.clock, text: String::new(), waited: false };
+    pub(super) fn started(&mut self, tokens: &[Token], status: i32, beside: Option<Rc<Beside>>, stdin: &[u8], stderr: &mut Vec<u8>) {
+        let mut job = Job { status, ends: self.clock, text: String::new(), waited: false, beside };
+        if let Some(beside) = &job.beside { job.text.clone_from(&beside.text); }
         // A job that only sleeps has done nothing yet that shows
         if matches!(tokens.first(), Some(Token::Word(w)) if w == "sleep") && !tokens.iter().any(|t| matches!(t, Token::Pipe | Token::AndIf | Token::OrIf)) {
             let mut words = vec!["sleep".to_string()];
@@ -71,7 +76,31 @@ impl Shell {
         self.background.push(job);
     }
 
-    pub(super) fn sleep(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+    /// Whether the job at `index` still runs or sleeps, and has not been waited for.
+    fn runs(&self, index: usize) -> bool {
+        let job = &self.background[index];
+        !job.waited && (job.ends > self.clock || job.beside.as_ref().is_some_and(|beside| beside.runs()))
+    }
+
+    /// Wait until the program of the job at `index` has ended, and pass on what it wrote.
+    fn settle(&mut self, index: usize, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        if let Some(beside) = self.background[index].beside.take() { self.background[index].status = self.ended(&beside, stdout, stderr); }
+    }
+
+    /// Wait for the programs of this shell's own jobs.
+    pub(super) fn settle_jobs(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        for index in self.jobs_before..self.background.len() { self.settle(index, stdout, stderr); }
+    }
+
+    /// Before one more program is started beside the shell.
+    pub(super) fn make_room(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        let running: Vec<usize> = (0..self.background.len())
+            .filter(|&index| self.background[index].beside.as_ref().is_some_and(|beside| beside.runs())).collect();
+        if running.len() >= AT_ONCE { self.settle(running[0], stdout, stderr); }
+    }
+
+    /// `sleep seconds...`: whatever runs beside the shell gets the time it needs.
+    pub(super) fn sleep(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         if args.is_empty() {
             let _ = writeln!(stderr, "sleep: missing operand");
             return 1;
@@ -85,6 +114,7 @@ impl Shell {
             seconds += one;
         }
         self.clock += seconds;
+        self.settle_jobs(stdout, stderr);
         0
     }
 
@@ -193,15 +223,23 @@ impl Shell {
                 self.signalled(number, stdin, stdout, stderr);
                 continue;
             }
+            // It can't be stopped: a signal finds it at its end
+            if number != 0 {
+                let named = if target == "0" { None } else { self.job(target) };
+                let (from, to) = named.map_or((0, if target == "0" { self.background.len() } else { 0 }), |index| (index, index + 1));
+                for index in from..to { self.settle(index, stdout, stderr); }
+            }
             let found = if target == "0" {
                 for job in &mut self.background {
                     if number != 0 && job.ends > self.clock { (job.status, job.ends) = (128 + number, self.clock); }
                 }
                 true
             } else if let Some(index) = self.job(target) {
-                let clock = self.clock;
+                let (clock, runs) = (self.clock, self.runs(index));
                 let job = &mut self.background[index];
-                if job.ends > clock {
+                if runs && job.beside.is_some() {
+                    true
+                } else if job.ends > clock {
                     if !matches!(number, 0 | 18 | 19) { (job.status, job.ends) = (128 + number, clock); }
                     true
                 } else {
@@ -236,22 +274,26 @@ impl Shell {
     }
 
     /// `wait [-n] [pid | %job...]`: the status is the last operand's.
-    pub(super) fn wait(&mut self, args: &[String], stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn wait(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let next = args.first().is_some_and(|a| a == "-n");
         let ids = &args[usize::from(next)..];
         if ids.is_empty() {
             if !next {
-                for index in 0..self.background.len() { self.waited_for(index); }
+                for index in 0..self.background.len() { self.waited_for(index, stdout, stderr); }
                 return 0;
             }
-            let first = (0..self.background.len()).filter(|&i| !self.background[i].waited)
-                .min_by(|&a, &b| self.background[a].ends.total_cmp(&self.background[b].ends));
-            return first.map_or(127, |index| self.waited_for(index));
+            // One that has ended comes before one that still runs
+            let first = (0..self.background.len()).filter(|&i| !self.background[i].waited).min_by(|&a, &b| {
+                let ends = |i: usize| (self.background[i].ends, self.background[i].beside.as_ref().is_some_and(|beside| beside.runs()));
+                let (a, b) = (ends(a), ends(b));
+                a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
+            });
+            return first.map_or(127, |index| self.waited_for(index, stdout, stderr));
         }
         let mut status = 0;
         for id in ids {
             status = match self.job(id) {
-                Some(index) => self.waited_for(index),
+                Some(index) => self.waited_for(index, stdout, stderr),
                 None => {
                     let _ = writeln!(stderr, "sh: wait: {id} is not a child of this shell");
                     127
@@ -261,7 +303,8 @@ impl Shell {
         status
     }
 
-    fn waited_for(&mut self, index: usize) -> i32 {
+    fn waited_for(&mut self, index: usize, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        self.settle(index, stdout, stderr);
         let job = &mut self.background[index];
         job.waited = true;
         if job.ends.is_finite() { self.clock = self.clock.max(job.ends); }
@@ -270,8 +313,7 @@ impl Shell {
 
     /// `jobs [-p]`: those still running.
     pub(super) fn jobs(&mut self, args: &[String], stdout: &mut Vec<u8>) -> i32 {
-        let running: Vec<usize> = (0..self.background.len())
-            .filter(|&i| !self.background[i].waited && self.background[i].ends > self.clock).collect();
+        let running: Vec<usize> = (0..self.background.len()).filter(|&index| self.runs(index)).collect();
         for (at, &index) in running.iter().enumerate() {
             let _ = if args.first().is_some_and(|a| a == "-p") {
                 writeln!(stdout, "{}", index + 2)
@@ -309,7 +351,7 @@ impl Shell {
     }
 
     /// `pgrep [-flxc] pattern` and `pkill [-signal] [-fx] pattern`, among the shell's jobs that
-    /// still sleep and the shell itself: no other process runs beside it.
+    /// still run and the shell itself.
     pub(super) fn pgrep(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut full, mut names, mut exact, mut count, mut sends, mut pattern) = (false, false, false, false, 15, None);
         for arg in args {
@@ -342,7 +384,7 @@ impl Shell {
             return 2;
         };
         let found: Vec<(usize, String)> = self.background.iter().enumerate()
-            .filter(|(_, job)| !job.waited && job.ends > self.clock)
+            .filter(|(index, _)| self.runs(*index))
             .map(|(index, job)| (index + 2, job.text.clone()))
             .filter(|(_, text)| regex.is_match(if full { text } else { text.split(' ').next().unwrap_or(text) }))
             .collect();
@@ -359,7 +401,7 @@ impl Shell {
     }
 
     /// `ps [-e|-A|-f|-ef|ax|aux] [-p pid,...] [-o pid,ppid,stat,comm,args]`: the shell, its jobs
-    /// that still sleep and `ps` itself. No other process runs beside them. The usual columns that
+    /// that still run and `ps` itself. The usual columns that
     /// the shell has no figure for hold `-`.
     pub(super) fn ps(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut columns, mut pids): (Vec<(String, String)>, Option<Vec<usize>>) = (Vec::new(), None);
@@ -429,8 +471,8 @@ impl Shell {
         // `$$` is 1; `ps` comes after every job
         let mut processes = vec![(1, 0, "S", "sh".to_string())];
         processes.extend(self.background.iter().enumerate()
-            .filter(|(_, job)| !job.waited && job.ends > self.clock)
-            .map(|(index, job)| (index + 2, 1, "S", job.text.clone())));
+            .filter(|(index, _)| self.runs(*index))
+            .map(|(index, job)| (index + 2, 1, if job.beside.is_some() { "R" } else { "S" }, job.text.clone())));
         processes.push((self.background.len() + 2, 1, "R", std::iter::once("ps").chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")));
         if let Some(pids) = &pids { processes.retain(|p| pids.contains(&p.0)); }
         let rows: Vec<Vec<String>> = processes.iter().map(|(pid, parent, state, line)| columns.iter().map(|(name, _)| match name.as_str() {

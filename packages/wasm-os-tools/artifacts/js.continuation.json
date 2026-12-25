@@ -1,7 +1,7 @@
 {
   "format": "chronolog-pausing/v2",
   "sourceHash": "c93b7b4c91e80a3aab8f38f8de7f8642184c11cb0b9f87ada84f8d87f7a49448",
-  "moduleHash": "cba257d8de52c54933da8e67aea6fae852145f5769d740f3674f673fd471d6dc",
+  "moduleHash": "e979a8488a7794c6fab1af20edca6adaa632d2b6fbef26b786a55a51e8909229",
   "preparedHash": "bfb4f735e4876bbd3167713305090e80fd30badeb849a0ecabc5ce33351bf91a",
   "maxMemoryBytes": 268435456,
   "stackMemoryBytes": 16777216,
@@ -32,8 +32,8 @@
     }
   ],
   "profile": {
-    "compiler": "chronolog-pausing-compiler/v1",
+    "compiler": "chronolog-pausing-compiler/v2",
     "polls": "io+fuel"
   },
-  "moduleBytes": 2279425
+  "moduleBytes": 2390286
 }

@@ -16,10 +16,10 @@ const LOCALS = 5000
 const leb = n => { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b) } while (n); return out }
 const section = (id, body) => [id, ...leb(body.length), ...body]
 
-/** A module whose one function has LOCALS i32 locals and `blocks` empty blocks; a side module (with dylink.0) if `side`. */
-function module(blocks, { side = false } = {}) {
+/** A module whose one function has LOCALS i32 locals and `blocks` empty blocks, or loops if `loops`; a side module (with dylink.0) if `side`. */
+function module(blocks, { side = false, loops = false } = {}) {
   const body = [1, ...leb(LOCALS), 0x7f]
-  for (let i = 0; i < blocks; i++) body.push(0x02, 0x40, 0x0b)
+  for (let i = 0; i < blocks; i++) body.push(loops ? 0x03 : 0x02, 0x40, 0x0b)
   body.push(0x0b)
   const dylink = side ? section(0, [8, ...Buffer.from('dylink.0'), 1, 4, 0, 0, 0, 0]) : []
   return new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...dylink,
@@ -27,9 +27,9 @@ function module(blocks, { side = false } = {}) {
 }
 const over = module(Math.ceil(WASM_COMPILE_BUDGET / LOCALS) + 1)
 const under = module(Math.floor(WASM_COMPILE_BUDGET / LOCALS))
-// Under the budget as it is, and over it once built: metering doubles its blocks
+// Under the budget as it is, and over it once built: a loop asks whether to stop, which takes blocks around it
 const half = blocks => Math.floor(WASM_COMPILE_BUDGET / LOCALS / blocks)
-const builtOver = module(half(2)), builtOverSide = module(half(2), { side: true })
+const builtOver = module(half(2), { loops: true }), builtOverSide = module(half(2), { side: true, loops: true })
 const builtUnder = module(half(4)), builtUnderSide = module(half(4), { side: true })
 
 /** A stored zip of `files`. */
@@ -75,8 +75,8 @@ test('the Python image refuses an interpreter, a slot module or a wheel module w
   assert.throws(() => audit({ files: { 'bin/python3.wasm': builtOver } }, null),
     /^Error: PYTHON_IMAGE_TOO_COMPLEX:python3\/bin\/python3\.wasm:function_0:/u, 'the interpreter as a run compiles it')
   assert.throws(() => audit({ ...dynamic, files: { ...dynamic.files, 'lib/python3.13/site-packages/m.cpython-313-wasm32-wasi.so': builtOverSide } }, null),
-    /PYTHON_IMAGE_TOO_COMPLEX:python3\/lib\/python3\.13\/site-packages\/m\.cpython-313-wasm32-wasi\.so:/u, "the slot's side modules too")
+    /PYTHON_IMAGE_MODULE_REJECTED:python3\/lib\/python3\.13\/site-packages\/m\.cpython-313-wasm32-wasi\.so:WASM_MODULE_REJECTED:compile_cost:/u, "the slot's side modules too: the build itself refuses them")
   assert.throws(() => audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi.so': builtOverSide })),
-    /PYTHON_IMAGE_TOO_COMPLEX:python-wheels\/demo-1-cp313-cp313-wasi_0_0_0_wasm32\.whl!demo\/_x\.cpython-313-wasm32-wasi\.so:function_0:/u,
+    /PYTHON_IMAGE_MODULE_REJECTED:python-wheels\/demo-1-cp313-cp313-wasi_0_0_0_wasm32\.whl!demo\/_x\.cpython-313-wasm32-wasi\.so:WASM_MODULE_REJECTED:compile_cost:/u,
     'every side module inside a wheel')
 })

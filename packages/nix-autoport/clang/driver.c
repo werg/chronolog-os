@@ -12,6 +12,7 @@
 //   --sysroot / -resource-dir   the package's lib tree (/pkg/<argv0>/lib/{sysroot,resource})
 //   -isystem posix/include      libchronolog-posix's headers ahead of wasi-libc's (processes,
 //                               pipes, signals, terminals), and on links -lchronolog-posix
+//   -msimd128                   128-bit SIMD, as compilers for other computers use theirs
 //   -mexception-handling -mllvm -wasm-enable-sjlj, -lsetjmp
 //                               setjmp/longjmp; code that never calls setjmp gets no Wasm
 //                               exception instructions
@@ -451,6 +452,8 @@ static int compiler(int argc, char **argv, int cxx) {
   }
   push(&a, "-D_WASI_EMULATED_PROCESS_CLOCKS");
   push(&a, "-D_WASI_EMULATED_MMAN");
+  // Ahead of the command's own options, so -mno-simd128 turns it off, as -mno-sse does elsewhere
+  push(&a, "-msimd128");
   push(&a, "-mexception-handling");
   push(&a, "-mllvm");
   push(&a, "-wasm-enable-sjlj");

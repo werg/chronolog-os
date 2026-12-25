@@ -133,7 +133,7 @@
     },
     "python3": {
       "file": "jobs/cpython-python3.continuation.wasm",
-      "source": "7c150a291f610e9a9fb15e47a6438577de7d3b2f67859424254a955110e7cd5a",
+      "source": "f5cd5100ee349539ab588f89a50665d48219cdb01d73c58e35a1a55029150bc4",
       "argv": [
         "/pkg/python3/bin/python3.wasm"
       ],

@@ -12,7 +12,8 @@
 # @driver@ is clang or clang++.
 set -u
 side=@side@
-flags=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj
+# SIMD of fixed width, which gives the same bits everywhere; the runtime refuses the relaxed kind.
+flags=(-msimd128 -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj
   -isystem @posix@/include -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN
   "-ffile-prefix-map=${NIX_BUILD_TOP:-/build}=/build")
 # A side module binds a symbol it defines with default visibility to its own definition only through

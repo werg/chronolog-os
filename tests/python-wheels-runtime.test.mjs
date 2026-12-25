@@ -212,6 +212,51 @@ except la.LinAlgError: print('refused')
   ])
 })
 
+// OpenBLAS works in blocks, and has a loop for each size of what is left over at the edges: 8, 4, 2 and 1
+// rows by 4, 2 and 1 columns. numpy's own loops take vectors, and then what is left of them.
+test('products, triangles and sums of every small size are as one number at a time gives them', { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import numpy as np, itertools, math
+from scipy.linalg import blas
+rng = np.random.default_rng(1)
+wrong = {}
+def check(name, got, want, tol):
+    if got.shape != want.shape or not np.all(np.abs(got - want) <= tol): wrong[name] = wrong.get(name, 0) + 1
+def plain(a, b): return (a[:, :, None].astype('d') * b[None].astype('d')).sum(axis=1)
+sizes = [1, 2, 3, 4, 5, 7, 8, 9, 13, 17]
+for t, eps in (('f', 1e-4), ('d', 1e-12)):
+    A, B = (rng.standard_normal((40, 40)).astype(t) for _ in 'ab')
+    for m, k, n in itertools.product(sizes, repeat=3):
+        check('product ' + t, A[:m, :k] @ B[:k, :n], plain(A[:m, :k], B[:k, :n]), eps)
+        check('transposed ' + t, A[:k, :m].T @ B[:n, :k].T, plain(A[:k, :m].T, B[:n, :k].T), eps)
+    trmm, trsm = (blas.get_blas_funcs(f, (A,)) for f in ('trmm', 'trsm'))
+    for m, n, side, lower, trans in itertools.product(sizes, sizes, (0, 1), (0, 1), (0, 1)):
+        size = n if side else m
+        tri = A[:size, :size] + np.eye(size, dtype=t) * 50
+        tri = np.asfortranarray(np.tril(tri) if lower else np.triu(tri))
+        b = np.asfortranarray(B[:m, :n])
+        op = tri.T if trans else tri
+        got = trmm(1, tri, b, side=side, lower=lower, trans_a=trans)
+        check('triangle ' + t, got, plain(b, op) if side else plain(op, b), eps * 50)
+        check('solve ' + t, trsm(1, tri, got, side=side, lower=lower, trans_a=trans), b, eps * 50)
+    for m, n in itertools.product(sizes, sizes):
+        check('matrix by vector ' + t, A[:m, :n] @ B[:n, 0], plain(A[:m, :n], B[:n, :1])[:, 0], eps)
+        check('vector by matrix ' + t, B[0, :m] @ A[:m, :n], plain(B[:1, :m], A[:m, :n])[0], eps)
+    v, w = A.ravel(), B.ravel()
+    for n in range(1, 140):
+        x, y = v[:n], w[:n]
+        check('dot ' + t, x @ y, np.float64(math.fsum(float(p) * float(q) for p, q in zip(x, y))), eps)
+        # One number after the other in steps of two, and side by side: the same additions, so the same bits
+        spread = np.zeros(2 * n, t); spread[::2] = x
+        check('sum ' + t, x.sum(), spread[::2].sum(), 0)
+        for op in (np.add, np.multiply, np.maximum, np.less): check(op.__name__ + ' ' + t, op(x, y), op(spread[::2], y), 0)
+print('wrong', wrong)
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'every size'))
+  assert.equal(out.stdout, 'wrong {}\n')
+})
+
 // _ctypes over the port's libffi (packages/nix-autoport/python/libffi: calls only). scipy and pandas
 // import ctypes; numpy's .ctypes hands out pointers. libc is the interpreter's own (dlopen(NULL)).
 // A variadic function needs argtypes for its fixed part, as on macOS arm64: wasm checks each call's

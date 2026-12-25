@@ -39,8 +39,8 @@ export const CLANG_LIMITS = Object.freeze({ maxFuel: 200_000_000_000, maxMemoryB
 // reproducible archive (a tar.zst of artifacts/clang/), fetched and checked by
 // scripts/fetch-clang-image.mjs: the archive by its sha256, then every file against clang.json.
 export const CLANG_IMAGE_ARCHIVE = Object.freeze({
-  url: 'https://github.com/werg/chronolog-os/releases/download/clang-wasi-23.1.0-044c2ebfa985/clang-image-23.1.0-895aa2c896ad.tar.zst',
-  sha256: '044c2ebfa9857ec660e172551fd502b46b5903b7ed28ce8dca990dc8949ddc34',
+  url: 'https://github.com/werg/chronolog-os/releases/download/clang-wasi-23.1.0-d47a9a7ec5f9/clang-image-23.1.0-895aa2c896ad.tar.zst',
+  sha256: 'd47a9a7ec5f95b4b341feba29465b18abe8abe523855dceb5bfccfe5aff33194',
 })
 
 /**

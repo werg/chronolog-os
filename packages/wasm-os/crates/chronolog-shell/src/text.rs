@@ -651,6 +651,16 @@ pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec
         if translates { Some(*sets[1].get(at).or(sets[1].last()).unwrap_or(&c)) } else { Some(c) }
     };
     let ascii: Vec<Option<char>> = (0..128u8).map(|b| change(char::from(b))).collect();
+    // Text of ASCII alone, as most is: a byte for each byte
+    if !has('s') && stdin.is_ascii() && ascii.iter().flatten().all(char::is_ascii) {
+        if ascii.iter().all(Option::is_some) {
+            let table: Vec<u8> = ascii.iter().flatten().map(|c| *c as u8).collect();
+            stdout.extend(stdin.iter().map(|b| table[usize::from(*b)]));
+        } else {
+            stdout.extend(stdin.iter().filter_map(|b| ascii[usize::from(*b)]).map(|c| c as u8));
+        }
+        return 0;
+    }
     let squeezed: BTreeSet<char> = if has('s') { sets[sets.len() - 1].iter().copied().collect() } else { BTreeSet::new() };
     // With one set, `-cs` squeezes what is not in it
     let squeezes = |c: char| has('s') && (squeezed.contains(&c) != (complement && sets.len() == 1));

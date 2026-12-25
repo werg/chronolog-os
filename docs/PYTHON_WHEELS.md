@@ -81,7 +81,7 @@ These follow from the same signature check:
 
 `wheel.mjs audit` checks each built wheel. Every extension must be a side module (`dylink.0`) that imports only from `env`, `GOT.mem` and `GOT.func`, exports its `PyInit_<name>` and `__wasm_call_ctors`, and defines no exception tags of its own. The audit writes `wheel.json` with each module's digest, size, exception profile and imports. `wheel.mjs check` then compares every wheel's imports with `python3.exports`, and the wheelhouse is not built if anything is missing. A `GOT` entry for a symbol the module defines itself, such as a vtable or typeinfo, is not counted, because the loader resolves it to the module's own export. A function the module both defines and imports from `env` (a weak definition with default visibility) is counted: the loader binds an `env` function only from a module loaded earlier.
 
-Extensions build without threads, SIMD or link-time optimization. `pyext-cc` drops `-flto` and the wheels configure meson with `-Db_lto=false`, because an optimizing link would generate code without the exception and `setjmp` lowering. In side modules, pybind11's exception classes keep the hidden visibility of the rest of pybind11 (`PYBIND11_EXPORT_EXCEPTION` is empty). scipy's FFT uses ducc without its thread pool, and HiGHS keeps its thread-local executor state private to one file, as on Windows.
+Extensions build with SIMD of fixed width (`-msimd128`), and without threads or link-time optimization. `pyext-cc` drops `-flto` and the wheels configure meson with `-Db_lto=false`, because an optimizing link would generate code without the exception and `setjmp` lowering. In side modules, pybind11's exception classes keep the hidden visibility of the rest of pybind11 (`PYBIND11_EXPORT_EXCEPTION` is empty). scipy's FFT uses ducc without its thread pool, and HiGHS keeps its thread-local executor state private to one file, as on Windows.
 
 ## Libraries shared by several wheels
 
@@ -89,7 +89,7 @@ numpy and scipy both use BLAS and LAPACK. The library ships once, in the `scipy-
 
 Their extensions are linked against a pkg-config file with no libraries, so every BLAS call stays an import. `wheel.mjs audit --global` marks the library's wheel and lists the names it provides; `wheel.mjs check` counts those names as available to the other wheels.
 
-OpenBLAS is built with its generic C kernels, single-threaded, with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
+OpenBLAS is built with its own kernels for Wasm SIMD (`WASM128_GENERIC`), single-threaded, with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
 
 A wasm module imports a function with one exact type, and the loader refuses a module whose import has another type than the function its provider exports (`symbol of another type: <name>`). Native C code tolerates such differences, so the sources had several:
 

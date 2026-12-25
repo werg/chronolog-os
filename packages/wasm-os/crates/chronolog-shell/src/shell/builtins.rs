@@ -39,6 +39,8 @@ impl Shell {
         child.substitution_status = None;
         child.command_string = false;
         child.late = Rc::default();
+        child.jobs_before = child.background.len();
+        child.beside = None;
         child
     }
 
@@ -80,6 +82,7 @@ impl Shell {
             outer.to = to;
             files.finish(&outer, stdout, stderr);
         }
+        self.settle_jobs(stdout, stderr);
         self.exit_requested.unwrap_or(status)
     }
 
