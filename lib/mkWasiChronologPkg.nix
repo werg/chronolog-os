@@ -59,7 +59,9 @@ let
     '';
   });
   pin = (builtins.fromJSON (builtins.readFile ../vendor/chronolog/PIN.json)).packages."@chronolog/records";
-  records = ../vendor/chronolog + "/${pin.file}";
+  records = if (pin.url or null) != null
+    then pkgs.fetchurl { url = pin.url; sha256 = pin.sha256; }
+    else ../vendor/chronolog/external + "/${pin.file}";
   validator = ../scripts/validate-wasi-abi.mjs;
   abiRules = ../packages/wasm-os/src/wasi-abi.mjs; # the validator imports it
   optimize = "-Oz --strip-debug --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int";
