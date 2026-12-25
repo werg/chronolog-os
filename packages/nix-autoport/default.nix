@@ -23,12 +23,8 @@ let
     if extraCompat != null then extraCompat
     else if builtins.pathExists file then
       let drv = import file { pkgs = native; };
-      in { include = "${drv}/include"; lib = "${drv}/lib"; libs = [ (if hasFork then "chronolog-posix" else "chronolog-posix-basic") ]; }
+      in { include = "${drv}/include"; lib = "${drv}/lib"; libs = [ "chronolog-posix" ]; }
     else null;
-  # fork and file modes (posix-processes-v1) come with Chronolog 0.3.8. For an older one, programs link
-  # the library that says ENOSYS for them, and configure is told that there is no fork.
-  chronologVersion = (builtins.fromJSON (builtins.readFile ../../vendor/chronolog/PIN.json)).packages."@chronolog/materializer".version;
-  hasFork = lib.versionAtLeast chronologVersion "0.3.8";
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
   recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ./cc-wrapper-hook.sh ./configure-hook.sh ./configure-answers.json ./rust/start.c ./rust/crates.sh ]
@@ -43,10 +39,10 @@ let
   # `posix`: link libchronolog-posix (target wasi-posix) instead of compat/. Its headers come first:
   # they replace wasi-libc's signal, wait, spawn and termios placeholders and include the rest with
   # #include_next. The library defines getpid, signal and raise (CONTRACT.md), so the emulated
-  # getpid and signal declarations are not requested. setjmp still needs Wasm exception handling,
+  # ones are not requested, and maps memory and files (src/mman.c). setjmp still needs Wasm exception handling,
   # as on plain wasi.
   wasiCflags = posix: (if posix
-    then [ "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_MMAN" ]
+    then [ "-D_WASI_EMULATED_PROCESS_CLOCKS" ]
     else [ "-D_WASI_EMULATED_SIGNAL" "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_GETPID" "-D_WASI_EMULATED_MMAN" ])
   ++ [
     # Strict -std= modes hide POSIX declarations that wasi-libc defines; Linux code gets them from
@@ -61,7 +57,7 @@ let
     lib.optionals posix ([ "-L${posixHook.lib}" ] ++ map (l: "-l${l}") (posixHook.libs or []))
     # printf and scanf of long double trap without wasi-libc's separate archive (5 KiB).
     ++ [ "-lc-printscan-long-double" "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
-    ++ lib.optional (!posix) "-lwasi-emulated-getpid" ++ [ "-lwasi-emulated-mman" "-lsetjmp" "-lunwind" ]
+    ++ lib.optionals (!posix) [ "-lwasi-emulated-getpid" "-lwasi-emulated-mman" ] ++ [ "-lsetjmp" "-lunwind" ]
     ++ [ "--wrap=__wasi_proc_exit" "--wrap=__wasilibc_nocwd_openat_nomode" ]
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
@@ -85,8 +81,7 @@ let
     bash_cv_signal_vintage = "posix";
     ac_cv_func_mkfifo = "no";   # it is there and says ENOSYS; make's jobserver then uses a pipe
     gl_cv_func_posix_spawnp_secure_exec = "yes";
-  } // builtins.fromJSON (builtins.readFile ./configure-answers.json)
-    // lib.optionalAttrs (!hasFork) (lib.genAttrs [ "ac_cv_func_fork" "ac_cv_func_vfork" "ac_cv_func_fork_works" "ac_cv_func_vfork_works" ] (_: "no"));
+  } // builtins.fromJSON (builtins.readFile ./configure-answers.json);
   # Exported from the compiler's setup hook so structured-attrs builds see them too.
   configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n")
     (configureCache // lib.optionalAttrs posix posixConfigureCache));
@@ -180,7 +175,7 @@ let
     overlays = [ (final: prev: lib.optionalAttrs (prev.stdenv.hostPlatform.isLinux && prev.stdenv.targetPlatform.isWasm)
       { inherit (native) meson elfutils doxygen graphviz; }) ];
     # The build platform's tools come last, so that none of these changes is made to them.
-    crossOverlays = [ (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix { inherit hasFork; bin = if hasFork then "/bin" else "/pkg"; })
+    crossOverlays = [ (wasiChoices posix) ] ++ lib.optional posix (import ./posix-overrides.nix)
       ++ [ (prune keep) ];
   };
 

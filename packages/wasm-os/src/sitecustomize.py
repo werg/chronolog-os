@@ -45,7 +45,7 @@ class _Hook:
                        'pip._internal.index.collector', 'pip._internal.index.package_finder',
                        'pip._internal.models.search_scope', 'pip._internal.network.download', 'pip._internal.network.session',
                        'pip._internal.operations.install.wheel', 'pip._internal.resolution.resolvelib.resolver', 'asyncio.base_events', 'asyncio.selector_events', 'asyncio.unix_events',
-                       'shutil'))
+                       'multiprocessing.queues', 'shutil'))
 
     @classmethod
     def find_spec(cls, name, path=None, target=None):

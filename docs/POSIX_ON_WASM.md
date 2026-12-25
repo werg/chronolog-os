@@ -93,7 +93,6 @@ Every extension is linked into the one program, so a module with C code that did
 
 ## What is not provided
 
-Threads, `fork` in a resident process, `dlopen`, file-backed `mmap` (wasi-libc's `-lwasi-emulated-mman` covers
-anonymous maps; the runtime's `wasi_ext.mmap` has no libc binding yet), timers and
-`alarm`, sessions and job control, and host sockets. Programs that need a Linux kernel run in a
+Threads, `fork` in a resident process, `dlopen`, memory that processes share (a [map of a file](../packages/wasi-posix/CONTRACT.md#memory-maps) reaches
+others through the file), timers and `alarm`, sessions and job control, and host sockets. Programs that need a Linux kernel run in a
 Linux machine (see [VM](../packages/vm)), not through this stack.

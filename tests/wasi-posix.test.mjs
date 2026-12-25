@@ -85,6 +85,13 @@ test('pipes, dup2, posix_spawn with file actions, popen, system and signals give
   const [held, free] = ['asked=held flock-sh=-1 read=-1 write=-1', 'asked=free flock-sh=0 read=0 write=0']
   assert.equal((await run('locks', { processes: true })).stdout,
     [held, held, 'asked=held flock-sh=0 read=0 write=-1', free, free, held, 'waited: 0', ''].join('\n'))
+  // A shared map's changes come to the file with msync, munmap, before a child starts and at a process's end, and
+  // leave what others wrote elsewhere in the file. The three letters are bytes 0, 5000 and 9000 of it.
+  assert.equal((await run('map', { processes: true })).stdout, [
+    'aligned 0, private at 4096: a, past the end: 0', 'written: aac', 'msync: abc', 'child sees d b', 'child sees e b', 'children: fbc', 'munmap: fec',
+    'grown: fe 0', 'last byte: f, 70000 bytes', free, 'writing through a descriptor that reads: Permission denied', 'a pipe: No such device',
+    'no length: Invalid argument', 'half a page in: Invalid argument', 'at an address: Not supported', 'mprotect: -1 Permission denied', '',
+  ].join('\n'))
   // SIGTERM and SIGKILL end a child that waits; one with a handler runs it, and ignores what it ignores.
   assert.equal((await run('kill', { processes: true })).stdout, [
     'upper: alive=0 signal=15 exit=-1, then ESRCH', 'upper: alive=0 signal=9 exit=-1, then ESRCH',

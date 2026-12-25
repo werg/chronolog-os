@@ -451,7 +451,6 @@ static int compiler(int argc, char **argv, int cxx) {
                            : "/sysroot/include/wasm32-wasip1/noeh/c++/v1"));
   }
   push(&a, "-D_WASI_EMULATED_PROCESS_CLOCKS");
-  push(&a, "-D_WASI_EMULATED_MMAN");
   // Ahead of the command's own options, so -mno-simd128 turns it off, as -mno-sse does elsewhere
   push(&a, "-msimd128");
   push(&a, "-mexception-handling");
@@ -491,7 +490,6 @@ static int compiler(int argc, char **argv, int cxx) {
     if (eh) push(&a, "-lunwind");
     push(&a, "-lwasi-emulated-signal");
     push(&a, "-lwasi-emulated-process-clocks");
-    push(&a, "-lwasi-emulated-mman");
   }
   push(&a, "-###");
   char *plan = NULL;

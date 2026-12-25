@@ -120,10 +120,11 @@ The build makes all of them use the types scipy's `cython_lapack` declares: subr
 
 - `wheel.mjs audit` refuses a module in which wasm-ld had to stub a call through a mismatched declaration (a `signature_mismatch` function, which traps).
 - `wheel.mjs check` compares the type of each function a wheel imports with the type the global wheel exports.
+- Extensions declare methods and attribute functions with fewer or more parameters than Python calls them with, and cast the pointer. Elsewhere that works; a Wasm call traps. Our interpreter asks the host how many parameters a library's functions take (`dl_param_counts`) and calls each with that many (`patches/cpython-wasm.patch`). NumPy 2.5.4 has eight, `array.dtype = …` and `copy.copy(np.float64(1))` among them. A function that takes or returns something other than an `i32` where Python has a pointer still traps, and so does a wrong type slot (`tp_…`).
 
 ## Extensions that call dlopen
 
-Decision: an extension that loads libraries itself calls the host's `dlopen`, `dlsym`, `dlclose` and `dlerror` directly. The host binds those four imports in a side module itself, as it does in the interpreter, instead of looking them up in another module's exports (Chronolog `abe05d85`, `docs/WASI_DYNAMIC_LINKING.md`, "The host's dl calls"). All modules share the process's one loader: the same handle table, so a library opened from an extension has the same handle the interpreter gets for that path, and the same `dlerror` slot.
+Decision: an extension that loads libraries itself calls the host's `dlopen`, `dlsym`, `dlclose` and `dlerror` directly. The host binds those imports in a side module itself, as it does in the interpreter, instead of looking them up in another module's exports (Chronolog `abe05d85`, `docs/WASI_DYNAMIC_LINKING.md`, "The host's dl calls"). All modules share the process's one loader: the same handle table, so a library opened from an extension has the same handle the interpreter gets for that path, and the same `dlerror` slot.
 
 On our side this needs nothing in the extension's build. `pyext-cc` drops `-ldl` from side links, so the calls become `env` imports. `wheel.mjs audit` counts the four as provided by the host, not by the interpreter. It refuses a module that takes the address of a dl call (`GOT.func.dlopen`), which the host refuses because no module exports one, and a module that imports the host's own names (`__chronolog_*`, `__asyncify_*`, `asyncify_*`). Any module may import any subset of the four.
 
@@ -156,3 +157,10 @@ Requirements and costs:
 
 - `nix build .#autoport.python.wheelhouse`: builds every wheel, audits each, checks every import against the interpreter and the global wheels, and checks every requirement.
 - `packages/nix-autoport/python/smoke.mjs`: runs a built static image under the OS runtime and compares exact output twice. A smoke case that installs from the wheelhouse into a venv needs the host's dl calls in the runtime.
+
+## The projects' own tests
+
+`node scripts/wheel-tests.mjs --with <folder> numpy` runs NumPy's own test files in the OS (scipy's and pandas' too), as `scripts/cpython-tests.mjs` runs CPython's; `<folder>` holds what pytest needs. Some results differ from other machines for good, because Wasm does:
+
+- **No floating-point exception flags.** Wasm has no status register, so NumPy never warns of an overflow, an invalid value or a division by zero that only the flags would show (`TestSpecialFloats`).
+- **A NaN made by an operation has one bit pattern, positive.** Every device then computes the same bits. `float32(-nan)` of a double loses its sign (`TestBoolCmp`, `TestFPClass`).

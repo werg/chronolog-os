@@ -171,11 +171,13 @@ static void load_ids(void) {
 
 pid_t getpid(void) { load_ids(); return ids[0]; }
 pid_t getppid(void) { load_ids(); return ids[1]; }
-/* No sessions or job control: every process is its own process group. */
+/* No job control: every process is its own process group. */
 pid_t getpgrp(void) { return getpid(); }
 pid_t getpgid(pid_t pid) {
-  if (pid != 0 && pid != getpid()) return fail(ESRCH);
-  return getpid();
+  if (pid < 0) return fail(EINVAL);
+  if (pid == 0 || pid == getpid()) return getpid();
+  int rc = __chronolog_ext_kill(pid, 0);
+  return !rc || (rc == ESRCH && __chronolog_child_known(pid)) ? pid : fail(rc);
 }
 
 int __chronolog_command_path(const char *path, char *out, size_t cap) {

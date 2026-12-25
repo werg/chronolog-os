@@ -132,11 +132,6 @@ static int append(struct buffer *b, const char *s, size_t n) {
   return 0;
 }
 
-static int is_preopen(int fd) {
-  __wasi_prestat_t pre;
-  return __wasi_fd_prestat_get(fd, &pre) == 0;
-}
-
 static int is_open(int fd) {
   __wasi_fdstat_t st;
   return __wasi_fd_fdstat_get(fd, &st) != __WASI_ERRNO_BADF;
@@ -238,10 +233,10 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
     }
   }
   /* Close-on-exec descriptors do not reach the child, unless an action already closed them.
-   * Preopened directories always do. A standard slot counts too: with stdin closed,
+   * A standard slot counts too: with stdin closed,
    * pipe2(O_CLOEXEC) can return descriptor 0. */
   for (int fd = 0; fd < TRACKED_FDS && count < capacity - 2; fd++) {
-    if (!__chronolog_cloexec_get(fd) || state[fd] == FD_CLOSED || is_preopen(fd)) continue;
+    if (!__chronolog_cloexec_get(fd) || state[fd] == FD_CLOSED) continue;
     int target = 0;
     for (int i = 0; i < count; i++) if (actions[i].op == CHRONOLOG_ACTION_DUP2 && actions[i].b == fd) target = 1;
     if (!target) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
@@ -296,6 +291,7 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
                  const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
   struct paths *p = malloc(sizeof *p);
   if (!p) return ENOMEM;
+  if (__chronolog_maps_save) __chronolog_maps_save();
   int rc = spawn_in(p, pid, command, fa, attr, argv, envp);
   /* As the kernel does for `#!`: the interpreter runs, with its one argument, the script's path and
    * the script's own arguments. An interpreter that is a script itself is ENOEXEC. */

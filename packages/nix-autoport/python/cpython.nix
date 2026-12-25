@@ -15,10 +15,10 @@
 #   bin/python3.wasm                         the interpreter with no extension modules
 #
 # Processes come from libchronolog-posix (`posix`, packages/wasi-posix built with this SDK): its
-# headers go ahead of wasi-libc's and the library into LIBS, so pipe, posix_spawn, waitpid, kill
-# and sigaction are found (config.site-chronolog says which of its functions Python takes), and patches/cpython-processes.patch builds _posixsubprocess (on
-# posix_spawn), fcntl and termios. sysconfig keeps both flags, so extension modules see the same
-# headers.
+# headers go ahead of wasi-libc's and the library into LIBS, so pipe, fork, posix_spawn, waitpid, kill
+# and sigaction are found (config.site-chronolog says which of its functions Python takes), and
+# patches/cpython-processes.patch builds _posixsubprocess, fcntl and termios. sysconfig keeps both flags,
+# so extension modules see the same headers.
 #
 # Python's own allocator (upstream's WASI build leaves it out, and each object goes to malloc), -O3, and optimized as one program (LTO): together a fifth
 # less time. The archive so holds LLVM bitcode, and what links it compiles it.

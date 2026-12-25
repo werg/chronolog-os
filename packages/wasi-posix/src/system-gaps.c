@@ -24,18 +24,29 @@
 #define W __attribute__((weak))
 static int fail(int error) { errno = error; return -1; }
 
-/* Every process is its own group's leader and there is one session, so a new one is refused as
- * POSIX says it is for a group leader. */
-W pid_t setsid(void) { return fail(EPERM); }
+/* Every process is a group and a session of its own, so whoever makes one, or makes one of a child, has it. */
+W pid_t setsid(void) { return getpid(); }
 W pid_t getsid(pid_t pid) { return getpgid(pid); }
 W int setpgid(pid_t pid, pid_t group) {
-  pid_t self = getpid();
-  if (pid != 0 && pid != self) return fail(ESRCH);
-  return group == 0 || group == self ? 0 : fail(EPERM);
+  if (pid == 0) pid = getpid();
+  if (getpgid(pid) < 0) return -1;
+  return group == 0 || group == pid ? 0 : fail(EPERM);
 }
 W pid_t setpgrp(void) { return getpgrp(); }
 W pid_t gettid(void) { return getpid(); }
-W int daemon(int nochdir, int noclose) { (void)nochdir; (void)noclose; return fail(ENOSYS); }
+W int daemon(int nochdir, int noclose) {
+  pid_t child = fork();
+  if (child < 0) return -1;
+  if (child) _exit(0);
+  if (!nochdir && chdir("/")) return -1;
+  if (!noclose) {
+    int null = open("/dev/null", O_RDWR);
+    if (null < 0) return -1;
+    for (int fd = 0; fd < 3; fd++) if (dup2(null, fd) < 0) return -1;
+    if (null > 2) close(null);
+  }
+  return 0;
+}
 
 /* A child's resource use is part of this process's (it runs on the same fuel), not known apart. */
 W pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage) {

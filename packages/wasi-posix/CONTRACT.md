@@ -30,8 +30,7 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   function here does what this system can do or fails with an errno ("What is missing").
 - `struct rusage` is whole; `getrusage`, `wait3` and `wait4` set what is not measured to 0. `getrusage` needs
   `-lwasi-emulated-process-clocks`, as wasi-libc's does.
-- `libchronolog-posix-base.a` is the library without `fork`, whose imports older runtimes refuse, and without
-  the `--wrap` targets. A program that links an archive whole takes this one, as Python's interpreter does.
+- `libchronolog-posix-base.a` is the library without the `--wrap` targets. A program that links an archive whole takes this one, as Python's interpreter does.
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
 - The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
@@ -109,7 +108,7 @@ descriptor table, and the following is exact:
   another process group than its own (0), schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
 - `fork` copies the process; the child goes on first. `vfork` is `fork`. A one-shot run needs a descriptor with
-  `processes: 'posix-processes-v1'` for them, and answers `ENOSYS` without it. So does any program that opened libraries.
+  `processes: 'posix-processes-v1'` for them, and answers `ENOSYS` without it.
 - A file that starts with `#!` runs its interpreter with the line's one argument, the script's path
   and the script's arguments, as the kernel does. Another file that is not Wasm is `ENOEXEC`.
 - A child's arguments, and its environment, may take 2 MiB each. Other runs than the above refuse
@@ -196,6 +195,21 @@ rest. There is no network: `socket` is `ENOSYS`, `getaddrinfo` fails with `EAI_S
 `flock`, `lockf` and `fcntl`'s `F_SETLK`, `F_SETLKW` and `F_GETLK` work between the processes of one job, not between runs.
 The runtime locks whole files. Record locks keep their ranges within the process, which holds the whole file while it has one: two
 processes that lock different parts of a file exclude each other. `F_GETLK` tells that another process holds the file, with a PID of -1.
+
+## Memory maps
+
+`mmap`, `munmap`, `msync`, `mremap`, `mprotect` and `madvise` work on memory and on files (`src/mman.c`), for as much as the
+program's memory has room for. A map of a file is a copy of its bytes, made by `mmap`. What a program writes to a `MAP_SHARED` map
+goes to the file with `msync` and `munmap`, before the program starts another or is replaced, and when it ends (`_exit` too, a signal's
+default action not). Only 4 KiB blocks that were written go out, so other parts of the file stay as others left them. So:
+
+- `read` of the file sees a map's changes only after one of these, and a map never sees what is written to the file after `mmap`.
+  Processes cannot talk through a map, nor through a shared anonymous one, which each of them has for itself.
+- Pages are 64 KiB (`getpagesize`), and offsets are multiples of 4 KiB. The bytes past the file's end are zeros and are not written.
+- `MAP_FIXED` and `PROT_EXEC` are `ENOTSUP`. All memory can be read and written, whatever `mprotect` was asked for; only a shared map of
+  a file that is open to read does not become writable (`EACCES`).
+
+`-lwasi-emulated-mman` is not needed.
 
 ## What is missing
 

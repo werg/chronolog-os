@@ -58,6 +58,9 @@ int __chronolog_record_lock(int fd, int cmd, struct flock *lock);
 __attribute__((weak)) void __chronolog_locks_close(int fd);
 __attribute__((weak)) void __chronolog_locks_none(void);
 
+/* What shared maps of files hold goes to the files (mman.c), linked in with mmap. */
+__attribute__((weak)) void __chronolog_maps_save(void);
+
 /* The one account (identity.c). */
 unsigned __chronolog_uid(void);
 #define CHRONOLOG_GID 1000u

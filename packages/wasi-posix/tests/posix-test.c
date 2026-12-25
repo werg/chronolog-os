@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -69,6 +70,16 @@ static int child(int argc, char **argv) {
     int rc = nanosleep(&(struct timespec){.tv_sec = 30}, &left);
     if (rc != -1 || errno != EINTR || !got) return 5;
     return left.tv_sec > 0 && left.tv_sec <= 30 ? 4 : 6;
+  }
+  if (!strcmp(mode, "map")) {
+    /* Shows two bytes of the file, changes the first through a map, and ends without msync, by _exit or by return. */
+    int fd = open("/tmp/map", O_RDWR);
+    char *at = mmap(NULL, 10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    printf("child sees %c %c\n", at[0], at[5000]);
+    at[0]++;
+    fflush(stdout);
+    if (argc > 2) _exit(0);
+    return 0;
   }
   if (!strcmp(mode, "wait-for-signal")) {
     /* With a handler for SIGTERM, or with SIGINT ignored: says so, then waits for its input to end. */
@@ -443,6 +454,59 @@ int main(int argc, char **argv, char **envp) {
     close(fd);
     fd = open("/tmp/locked", O_RDWR);
     printf("waited: %d\n", flock(fd, LOCK_EX));
+    return 0;
+  }
+  if (!strcmp(c, "map")) {
+    char text[10000], seen[4];
+    memset(text, 'a', sizeof text);
+    int fd = open("/tmp/map", O_CREAT | O_RDWR | O_TRUNC, 0644), again = open("/tmp/map", O_RDWR), rd = open("/tmp/map", O_RDONLY), ends[2];
+#define SEE(what) (pread(again, seen, 1, 0), pread(again, seen + 1, 1, 5000), pread(again, seen + 2, 1, 9000), seen[3] = 0, printf("%s: %s\n", what, seen))
+#define REFUSED(what, call) (errno = 0, printf("%s: %s\n", what, (call) == MAP_FAILED ? strerror(errno) : "a map"))
+    check(write(fd, text, sizeof text) == sizeof text, "write");
+    char *at = mmap(NULL, sizeof text, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0), *own = mmap(NULL, sizeof text, PROT_READ | PROT_WRITE, MAP_PRIVATE, rd, 4096);
+    check(at != MAP_FAILED && own != MAP_FAILED && close(fd) == 0, "maps outlive their descriptor");
+    printf("aligned %d, private at 4096: %c, past the end: %d\n", (int)((uintptr_t)at % (uintptr_t)getpagesize()), own[0], own[9000]);
+    at[5000] = 'b';
+    own[0] = 'p';
+    /* Another block of the file, changed by another descriptor, stays. */
+    pwrite(again, "c", 1, 9000);
+    SEE("written");
+    check(msync(at, sizeof text, MS_SYNC) == 0, "msync");
+    SEE("msync");
+    at[0] = 'd';
+    fflush(stdout);
+    system("/pkg/child map");
+    system("/pkg/child map _exit");
+    SEE("children");
+    at[5000] = 'e';
+    check(munmap(at, sizeof text) == 0 && munmap(own, sizeof text) == 0, "munmap");
+    SEE("munmap");
+    at = mmap(NULL, 10000, PROT_READ | PROT_WRITE, MAP_SHARED, again, 0);
+    check(ftruncate(again, 70000) == 0 && (at = mremap(at, 10000, 70000, MREMAP_MAYMOVE)) != MAP_FAILED, "mremap");
+    at[69999] = 'f';
+    printf("grown: %c%c %d\n", at[0], at[5000], at[20000]);
+    munmap(at, 70000);
+    struct stat st;
+    printf("last byte: %c, %d bytes\n", pread(again, seen, 1, 69999) == 1 ? seen[0] : '?', fstat(again, &st) ? 0 : (int)st.st_size);
+    /* A map lets go of no lock. */
+    int locked = open("/tmp/locked", O_CREAT | O_RDWR | O_TRUNC, 0644);
+    struct flock all = {.l_type = F_WRLCK};
+    ftruncate(locked, 1);
+    fcntl(locked, F_SETLK, &all);
+    munmap(mmap(NULL, 1, PROT_READ | PROT_WRITE, MAP_SHARED, locked, 0), 1);
+    fflush(stdout);
+    system("/pkg/child try-lock");
+    char *zero = mmap(NULL, 200000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    zero[199999] = 1;
+    check(munmap(zero, 65536) == 0 && zero[199999] == 1 && munmap(zero + 65536, 134464) == 0, "in parts");
+    pipe(ends);
+    REFUSED("writing through a descriptor that reads", mmap(NULL, 1, PROT_WRITE, MAP_SHARED, rd, 0));
+    REFUSED("a pipe", mmap(NULL, 1, PROT_READ, MAP_PRIVATE, ends[0], 0));
+    REFUSED("no length", mmap(NULL, 0, PROT_READ, MAP_PRIVATE, rd, 0));
+    REFUSED("half a page in", mmap(NULL, 1, PROT_READ, MAP_PRIVATE, rd, 100));
+    REFUSED("at an address", mmap(at, 1, PROT_READ, MAP_PRIVATE | MAP_FIXED, rd, 0));
+    at = mmap(NULL, 1, PROT_READ, MAP_SHARED, rd, 0);
+    printf("mprotect: %d %s\n", mprotect(at, 1, PROT_READ | PROT_WRITE), strerror(errno));
     return 0;
   }
   if (!strcmp(c, "kill")) {
