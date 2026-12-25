@@ -4,12 +4,13 @@
 // in its place. Each proof must be about the program as it is now, and say what running it says.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runWasiProcessForProof, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE, wasiProcessProofModule } from '@chronolog/materializer'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { requireImageFiles } from '../packages/wasm-os/src/os.mjs'
+import { PREINSTALLED_DIR, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { verifyProcessProof } from '../packages/wasm-os/src/zk.mjs'
 
 /**
@@ -40,10 +41,11 @@ async function proved({ name, file, args = [], stdin, maxFuel, stdout }) {
   return { bundle, program, module }
 }
 
-test('an earlier-format base64 proof fixture is refused until re-proved for the current guest', async () => {
+test('a run of the image\'s base64 is proved, with the statement of running it', async () => {
   requireImageFiles()
-  const stale = JSON.parse(readFileSync(new URL('fixtures/zk/base64.reference.bundle.json', import.meta.url), 'utf8'))
-  await assert.rejects(verifyProcessProof(stale), /ZK_PROOF_INVALID: WASI_PROCESS_PROOF_FORMAT/u)
+  const { bundle, program, module } = await proved({ name: 'base64', file: join(PREINSTALLED_DIR, 'artifacts/basez/bin/basez'), stdin: 'proved in the full image', maxFuel: 100_000_000, stdout: 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n' })
+  assert.equal(module, program, 'proved as it is')
+  await assert.rejects(verifyProcessProof(bundle, { expect: { module: casRef('0'.repeat(64)) } }), /ZK_PROOF_MODULE_MISMATCH/u)
 })
 
 test('a run of a program that throws and catches is proved as the module the runtime makes of it', async () => {

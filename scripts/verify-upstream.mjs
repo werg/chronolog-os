@@ -34,7 +34,7 @@ try {
   execFileSync('git', ['init', '-q'], { cwd: work })
   execFileSync('git', ['--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'],
     { cwd: work, input: paths })
-  if (isNpmVersion) {
+  if (sha === null) {
     node('scripts/chronolog-pin.mjs', '--from-npm', target)
     node('scripts/chronolog-pin.mjs', '--check', '--allow-canary')
     console.log('Testing published Chronolog packages at', target)
