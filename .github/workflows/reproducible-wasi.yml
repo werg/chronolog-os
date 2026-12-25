@@ -91,6 +91,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Compare all interactive applications and manifests with their checked-in bytes
@@ -146,6 +147,7 @@ jobs:
           name: python-verified-${{ github.sha }}
           path: python
           if-no-files-found: error
+      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Require a byte-identical and complete command set

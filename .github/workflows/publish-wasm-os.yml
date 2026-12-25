@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           # A push changing both the release version and build inputs needs one pair of builders.
-          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- \
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- \
             'flake.*' rust-toolchain.toml package-lock.json packages/specialty packages/wasi-posix/include \
             packages/wasm-os/crates 'packages/wasm-os/Cargo.*' 'packages/wasm-os/*.nix' \
             packages/nix-autoport/python packages/nix-autoport/clang tests/fixtures/python-extension \
@@ -44,7 +44,7 @@ jobs:
             echo 'verify=true' >> "$GITHUB_OUTPUT"
           fi
           # wasm-os-nixpkgs goes out with the GitHub release only
-          version_of() { git show "$1:packages/nix-autoport/package.json" 2>/dev/null | jq -er .version; }
+          version_of() { git show "$1:packages/nix-autoport/package.json" 2>/dev/null | jq -er .version || true; }
           changed=false
           [[ "$(version_of "$BEFORE")" == "$(version_of HEAD)" ]] || changed=true
           # The others are asked of npm, not of the push before: that one's run may have been cancelled
@@ -73,6 +73,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - run: npm run chronolog:check
       - run: npm run check:wasm-apps
@@ -101,6 +102,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - uses: actions/download-artifact@v8
@@ -114,7 +116,7 @@ jobs:
             # These two prebuilt assets come from Chronolog. The tools archive
             # contains its own verifier. Runtime verification uses peer-session.
             case "${file##*/}" in
-              zk.wasm) source=2672781bf956b941c8b7d9a355995e0fb788a06c/packages/materializer/assets/wasi-process-zk.wasm ;;
+              zk.wasm) source=6aff757dfd6acfea1c0b5e65ee10220cfaa2e24d/packages/materializer/assets/wasi-process-zk.wasm ;;
               sequence-verifier.wasm) source=d044cea554c6f3d8f0bf45b2d0e6e60186aabe4a/packages/materializer/assets/sequence-verifier.wasm ;;
               *.continuation.wasm) continue ;;
               *) cp "verified/${file##*/}" "$file"; continue ;;
@@ -275,6 +277,7 @@ jobs:
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
+      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - name: Install public packages with the signed image and run the packed consumer checks
         run: |
@@ -301,7 +304,7 @@ jobs:
           test "${#specs[@]}" -eq 3
           echo '{"name":"consumer","private":true}' > "$consumer/package.json"
           npm install --prefix "$consumer" --ignore-scripts --registry=https://registry.npmjs.org \
-            "${specs[@]}" "$PWD"/vendor/chronolog/chronolog-peer-session-*.tgz "$PWD"/dist/chronolog-wasm-os-nixpkgs-*.tgz
+            "${specs[@]}" "$PWD"/vendor/chronolog/external/chronolog-peer-session-*.tgz "$PWD"/dist/chronolog-wasm-os-nixpkgs-*.tgz
           node --input-type=module -e 'import { checkInstalled } from "./scripts/check-wasm-os-package.mjs"; checkInstalled(process.argv[1])' "$consumer"
 
   # Runs after publication and registry verification, so a failure cannot block either; it fails

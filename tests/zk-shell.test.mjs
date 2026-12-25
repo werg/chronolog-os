@@ -13,7 +13,7 @@ import { quickSettlement } from './helpers.mjs'
 import { present } from './present.mjs'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
-const bundle = readFileSync(new URL('fixtures/zk/base64.reference.bundle.json', import.meta.url), 'utf8')
+const bundle = readFileSync(new URL('fixtures/zk/cxx.reference.bundle.json', import.meta.url), 'utf8')
 
 test('zk verify in the shell accepts a real process proof and refuses a changed one, alike on every replica', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -53,7 +53,7 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
   }
   const accepted = await verify('proof.json', 'accepted.txt')
   assert.match(accepted, /^exit 0\n/u)
-  assert.match(accepted, /cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl/u)
+  assert.match(accepted, /int ok/u)
   assert.equal(await verify('changed.json', 'refused.txt'), 'exit 1\nzk: receipt does not verify\n')
   await app.sync()
   const state = await app.query('os/dev', null)

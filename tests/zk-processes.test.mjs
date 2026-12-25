@@ -13,13 +13,13 @@ import {
 
 const fixture = name => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.url), 'utf8')
 const path = name => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
-const proof = JSON.parse(fixture('base64.reference.bundle.json'))
+const proof = JSON.parse(fixture('cxx.reference.bundle.json'))
 const earlier = JSON.parse(fixture('pipeline.reference.bundle.json'))
 const jet = JSON.parse(fixture('notes.jet.bundle.json'))
 const JET_IMAGE = '471496d852c3e1abe825d6f9d74a594fafa8741b7936280bbbb9484171b7055e'
-/** The program the bundle is about, and what it printed for "proved in the full image". */
+/** The program the bundle is about, and what it printed (`cxx` fixture). */
 const MODULE = proof.certificate.executables[0].module
-const STDOUT = 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n'
+const STDOUT = 'start\ncleanup:.\ncaught:.\nint ok\n'
 /** A copy of a bundle with one blob's bytes changed (and re-keyed, so only the content is wrong). */
 function withBlob(bundle, ref, edit) {
   const bytes = Buffer.from(bundle.blobs[ref], 'base64')
@@ -32,7 +32,7 @@ test('a sound proof is accepted: by the host, by the zk command in a process and
   assert.equal(verdict.statement.module, MODULE)
   assert.equal(/** @type {{ stdout?: unknown }} */ (verdict.output).stdout, STDOUT)
   assert.deepEqual((await verifyProcessProofInProcess(proof)).statement, verdict.statement)
-  assert.deepEqual(await runCli(['zk', 'verify', path('base64.reference.bundle.json')]), verdict.statement)
+  assert.deepEqual(await runCli(['zk', 'verify', path('cxx.reference.bundle.json')]), verdict.statement)
 })
 
 test('nearest refusals: a changed output, read set or journal, another module or stdout, a jet nobody trusts', async () => {

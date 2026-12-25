@@ -197,7 +197,7 @@ export function checkDeclarations(cwd) {
   writeFileSync(join(cwd, 'consumer.mts'), Object.keys(exports)
     .map((key, i) => `import * as m${i} from '@chronolog/wasm-os${key.slice(1)}'\nvoid m${i}\n`).join(''))
   writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: { target: 'ES2024', module: 'NodeNext', lib: ['ESNext', 'DOM', 'DOM.Iterable', 'DOM.AsyncIterable'], strict: true, noEmit: true,
+    compilerOptions: { target: 'ES2024', module: 'NodeNext', lib: ['ES2024', 'DOM', 'DOM.Iterable', 'DOM.AsyncIterable'], strict: true, noEmit: true,
       typeRoots: [join(root, 'node_modules/@types')], types: ['node'] },
     files: ['consumer.mts'],
   }))
@@ -207,7 +207,7 @@ export function checkDeclarations(cwd) {
 function checkPackages(destination) {
   buildTypes()
   const pin = JSON.parse(readFileSync(join(root, 'vendor/chronolog/PIN.json'), 'utf8'))
-  const peer = resolve(root, 'vendor/chronolog', pin.packages['@chronolog/peer-session'].file)
+  const peer = resolve(root, 'vendor/chronolog/external', pin.packages['@chronolog/peer-session'].file)
   const cwd = ownedTempDir('wasm-os-consumer-')
   try {
     const packs = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd,

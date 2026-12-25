@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - uses: ./.github/actions/os-image

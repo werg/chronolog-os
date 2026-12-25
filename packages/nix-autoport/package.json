@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os-nixpkgs",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "description": "The commands every @chronolog/wasm-os image preinstalls under /pkg, converted from nixpkgs, its Python (CPython and IPython), its C/C++ toolchain (Clang, LLD, wasi-sdk 34's sysroot), and the job builds of its terminal programs",
   "repository": {

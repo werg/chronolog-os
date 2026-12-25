@@ -57,7 +57,7 @@ jobs:
         with:
           node-version: 24.22.3
       - name: Install frozen OS dependencies
-        run: npm ci --ignore-scripts
+        run: node scripts/fetch-chronolog.mjs && npm ci --ignore-scripts
       - name: Check bounded checkpoint admission and paged storage
         run: npm run test:native-checkpoints
       - name: Fetch and verify SDK25

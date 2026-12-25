@@ -16,10 +16,11 @@ export function processWakeup() {
   const deadlines = { none: null, before: 99, now: 100, after: 101 }
   return observe([
     ['ready', 'yielded', 'running', 'waiting', 'killed', 'exited'],
-    [0, 1], [false, true], [false, true], Object.keys(deadlines),
+    [0, 1], [false, true], ['none', 'beside', 'only'], Object.keys(deadlines),
   ], async (status, step, inbox, http, deadline) => {
     const proc = { pid: 'worker', status, step, inbox: inbox ? ['x'] : [],
-      httpRequest: http ? { id: 'req' } : null, nextDeadlineMs: deadlines[deadline] }
+      waitReason: http === 'only' ? 'http:req' : 'stdin',
+      httpRequest: http === 'none' ? null : { id: 'req' }, nextDeadlineMs: deadlines[deadline] }
     const due = await listDueProcs({ query: async () => ({ procs: { worker: proc } }) }, { nowMs: 100 })
     if (!due.length) return 'idle'
     assert.equal(due.length, 1)

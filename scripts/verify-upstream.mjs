@@ -33,7 +33,7 @@ try {
   execFileSync('git', ['--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'],
     { cwd: work, input: paths })
   node('scripts/chronolog-pin.mjs', '--from-local', repo, '--rev', sha)
-  node('scripts/chronolog-pin.mjs', '--check')
+  node('scripts/chronolog-pin.mjs', '--check', '--allow-local')
   const pin = JSON.parse(readFileSync(join(work, 'vendor/chronolog/PIN.json'), 'utf8'))
   assert.equal(pin.source, sha)
   console.log('Testing freshly built Chronolog packages at', sha)

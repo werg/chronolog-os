@@ -45,6 +45,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Build nix.wasm and pack nixpkgs
