@@ -32,11 +32,10 @@ export const PREINSTALLED_FORMAT = 'chronolog-autoport-preinstalled/v1'
 const HEX64 = /^[0-9a-f]{64}$/u
 
 // The limits of an image command, in its package (`tool.limits`), unless its index entry sets its
-// own: the memory every command had before programs had limits of their own, and, for a program
-// that cannot start others, a fuel budget well above what the image's tools use on ordinary
+// own: memory, of which a program takes what it uses, and, for a program that cannot start others, a fuel budget well above what the image's tools use on ordinary
 // inputs. A program that can start others (it imports posix_spawn: awk's system(), sed's `e`, less's
 // shell escape) gets no fuel budget, because its children run within its budget: they keep their own.
-export const COMMAND_MEMORY_BYTES = 64 * 1024 * 1024
+export const COMMAND_MEMORY_BYTES = 1024 ** 3
 export const LEAF_COMMAND_FUEL = 100_000_000_000
 const SPAWN_IMPORTS = new Set(['wasi_ext.posix_spawn', 'chronolog_proc.spawn'])
 

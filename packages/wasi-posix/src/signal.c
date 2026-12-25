@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Signal dispositions and masks. Signals from the host (terminal ISIG characters, proc-tree
  * `signal`) are taken with wasi_ext.sig_next and handled when the process would wait: in a
- * terminal read or a poll. raise() and kill() of the own process handle them at once. */
+ * terminal read or a poll. raise() and kill() of the own process handle them at once. Of another
+ * process's signal the runtime takes the default action itself, unless sig_catch named it. */
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
@@ -80,10 +81,26 @@ static void from_mask(unsigned long long mask, sigset_t *set) {
 }
 
 /* Default actions without job control: stop signals and the ignored group do nothing; the
- * rest end the process with the shell's 128 + signal convention. */
+ * rest end the process. */
 static int ignored_by_default(int sig) {
   return sig == SIGCHLD || sig == SIGURG || sig == SIGWINCH || sig == SIGCONT ||
     sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU;
+}
+
+/* The parent's waitpid reads the signal, a shell prints 128 + signal. */
+_Noreturn static void die(int sig) {
+  __chronolog_ext_kill(getpid(), sig);
+  _Exit(128 + sig);
+}
+
+/* What the runtime leaves to this process: the signals that a handler takes, that are ignored or that are blocked. */
+static void tell(void) {
+  static unsigned long long told;
+  unsigned long long caught = blocked;
+  for (int s = 1; s <= MAX_SIGNAL; s++) if (actions[s].sa_handler != SIG_DFL) caught |= BIT(s);
+  if (caught == told) return;
+  told = caught;
+  __chronolog_ext_sig_catch((uint32_t)caught, (uint32_t)(caught >> 32));
 }
 
 /* Returns 1 when a handler without SA_RESTART ran. */
@@ -93,7 +110,7 @@ static int deliver(int sig) {
   if (handler == SIG_IGN) return 0;
   if (handler == SIG_DFL) {
     if (ignored_by_default(sig)) return 0;
-    _Exit(128 + sig);
+    die(sig);
   }
   int flags = act->sa_flags;
   unsigned long long saved = blocked;
@@ -103,6 +120,7 @@ static int deliver(int sig) {
     act->sa_handler = SIG_DFL;
     act->sa_flags &= ~SA_SIGINFO;
   }
+  tell();
   volatile char frame = 0;
   forget_left_handlers(&frame);
   if (depth < TRACKED_DEPTH) entered[depth] = (uintptr_t)&frame;
@@ -116,6 +134,7 @@ static int deliver(int sig) {
   }
   depth--;
   blocked = saved;
+  tell();
   return !(flags & SA_RESTART) || (interrupting & BIT(sig));
 }
 
@@ -144,6 +163,8 @@ int __chronolog_signals_dispatch(void) {
   return (interrupted || (suspended && handled != before)) || (pending & awaited);
 }
 
+unsigned long __chronolog_signals_handled(void) { return handled; }
+
 int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict old) {
   if (!valid(sig) || (act && (sig == SIGKILL || sig == SIGSTOP))) return fail(EINVAL);
   if (old) *old = actions[sig];
@@ -151,6 +172,7 @@ int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *r
     actions[sig] = *act;
     /* A newly ignored signal that is pending is discarded. */
     if (act->sa_handler == SIG_IGN || (act->sa_handler == SIG_DFL && ignored_by_default(sig))) pending &= ~BIT(sig);
+    tell();
   }
   return 0;
 }
@@ -174,12 +196,14 @@ int siginterrupt(int sig, int flag) {
 int sigprocmask(int how, const sigset_t *restrict set, sigset_t *restrict old) {
   if (old) from_mask(blocked, old);
   if (set) {
-    unsigned long long mask = to_mask(set);
+    unsigned long long mask = to_mask(set), before = blocked;
     if (how == SIG_BLOCK) blocked |= mask;
     else if (how == SIG_UNBLOCK) blocked &= ~mask;
     else if (how == SIG_SETMASK) blocked = mask;
     else return fail(EINVAL);
-    deliver_pending();
+    tell();
+    /* What another process sent while it was blocked waits in the runtime. */
+    if (before & ~blocked) __chronolog_signals_dispatch();
   }
   return 0;
 }
@@ -195,18 +219,27 @@ int sigpending(sigset_t *set) {
 
 int raise(int sig) {
   if (!valid(sig)) return fail(EINVAL);
-  if (sig == SIGKILL) _Exit(128 + SIGKILL);
+  if (sig == SIGKILL) die(SIGKILL);
   pending |= BIT(sig);
   deliver_pending();
   return 0;
 }
 
-/* The own process; an unreaped child is a zombie that ignores signals (POSIX permits success). */
+/* wasi-libc's abort traps, which the parent sees as SIGILL and a shell as 132. POSIX's raises
+ * SIGABRT, lets a handler run, and ends the process even if it returns: status 134 in a shell. */
+_Noreturn void abort(void) {
+  blocked &= ~BIT(SIGABRT);
+  raise(SIGABRT);
+  die(SIGABRT);
+}
+
+/* A child that ended is a zombie until it is waited for, and takes any signal. A group is a process alone. */
 int kill(pid_t pid, int sig) {
   if (sig != 0 && !valid(sig)) return fail(EINVAL);
   if (pid == getpid() || pid == 0 || pid == -1 || pid == -getpid()) return sig ? raise(sig) : 0;
-  if (pid > 0 && __chronolog_child_known(pid)) return 0;
-  return fail(ESRCH);
+  if (pid < 0) pid = -pid;
+  int rc = __chronolog_ext_kill(pid, sig);
+  return !rc || (rc == ESRCH && __chronolog_child_known(pid)) ? 0 : fail(rc);
 }
 
 int killpg(pid_t pgrp, int sig) {
@@ -222,11 +255,13 @@ int sigsuspend(const sigset_t *mask) {
   unsigned long before = handled;
   int was = suspended;
   blocked = to_mask(mask);
+  tell();
   suspended = 1;
   __chronolog_signals_dispatch();
   if (handled == before) poll(NULL, 0, INT_MAX);
   suspended = was;
   blocked = saved;
+  tell();
   int ran = handled != before;
   deliver_pending();
   return fail(ran ? EINTR : EDEADLK);
@@ -236,11 +271,13 @@ int sigsuspend(const sigset_t *mask) {
 int sigwait(const sigset_t *restrict set, int *restrict sig) {
   unsigned long long mask = to_mask(set), saved = blocked, was = awaited;
   blocked |= mask;
+  tell();
   awaited = mask;
   __chronolog_signals_dispatch();
   if (!(pending & mask)) poll(NULL, 0, INT_MAX);
   awaited = was;
   blocked = saved;
+  tell();
   for (int s = 1; s <= MAX_SIGNAL; s++) {
     if (!(pending & mask & BIT(s))) continue;
     pending &= ~BIT(s);

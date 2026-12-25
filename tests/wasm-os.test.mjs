@@ -19,7 +19,9 @@ import {
   createLogIdentity,
 } from '@chronolog/peer-session'
 import { contentInStore } from '@chronolog/peer-session/log-service'
-import { MemoryBytesStore } from '@chronolog/records'
+import { claimsIn } from '@chronolog/derivations'
+import { decodeEntry, readEntry } from '@chronolog/kernel'
+import { MemoryBytesStore, contentResourceHashes } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import {
   SHELL_WASM_PATH,
@@ -275,6 +277,12 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.equal(publishedStat?.kind, 'file')
 
     // 7. Zero-exec trusting replica catches up on EVERYTHING without ever downloading chronolog-shell.wasm!
+    // A write does not wait for what its claims name to reach the service, and a device that looks before it is there runs the step
+    const { runs } = await submitter.exportHistory({ domain: 'os' })
+    const claims = runs.flatMap(run => run.entries).flatMap(({ entry }) => claimsIn(/** @type {any} */ (readEntry(decodeEntry(/** @type {Uint8Array} */ (entry))))))
+    const results = [...new Set(contentResourceHashes(claims.map(({ outputRoot, context }) => /** @type {any} */ ([outputRoot, context]))))]
+    assert.ok(results.length > 0, 'the writes claim what they computed')
+    while ((await host.holdsContent(genesis.logId, results)).held.length < results.length) await new Promise(resolve => setTimeout(resolve, 20))
     await truster.caughtUp()
     assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
     assert.equal((await truster.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }))?.kind, 'file')

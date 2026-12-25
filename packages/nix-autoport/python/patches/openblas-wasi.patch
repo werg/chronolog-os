@@ -1,11 +1,8 @@
-OpenBLAS for wasm32-wasip1 without SIMD or threads.
+OpenBLAS for wasm32-wasip1 without threads.
 
 ctest.c: wasi is the wasm architecture (OpenBLAS knew only Emscripten, which it treats as Windows).
 c_check: wasm32 is a 32-bit target (OpenBLAS forced 64 for Emscripten's emulation).
-Makefile.wasm: no -msimd128; TARGET=GENERIC selects the generic C kernels.
 memory.c: sys/ipc.h only with System V IPC, which WASI does not have (NO_SYSV_IPC).
-param.h: fixed GEMM blocking for wasm with the generic kernels, as for LoongArch (the
-  sgemm_p-style variables exist only for architectures that tune them at run time).
 
 --- a/c_check
 +++ b/c_check
@@ -59,19 +56,3 @@ param.h: fixed GEMM blocking for wasm with the generic kernels, as for LoongArch
  
  #include <sys/types.h>
  
---- a/Makefile.wasm
-+++ b/Makefile.wasm
-@@ -1 +1 @@
--CCOMMON_OPT += -msimd128
-+# wasm32-wasip1 without SIMD: the generic C kernels.
---- a/param.h
-+++ b/param.h
-@@ -4219,7 +4219,7 @@
- #define DGEMM_DEFAULT_R  8192
- #define CGEMM_DEFAULT_R  4096
- #define ZGEMM_DEFAULT_R  4096
--#elif defined(ARCH_LOONGARCH64)
-+#elif defined(ARCH_LOONGARCH64) || defined(ARCH_WASM)
- #define SGEMM_DEFAULT_P 128
- #define DGEMM_DEFAULT_P 128
- #define CGEMM_DEFAULT_P 96

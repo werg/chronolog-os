@@ -21,7 +21,7 @@
 // include/python3.13/ (the headers, with the wasm32 pyconfig.h; /pkg/python3/include in the OS),
 // and a sysconfig that names the OS's compiler (cc, c++, ar) instead of the build machine's.
 // It follows docs/WASI_DYNAMIC_LINKING.md in Chronolog: an ordinary executable, without wasi-libc's
-// libdl stubs, whose dlopen, dlsym, dlclose and dlerror are `env` imports the host provides.
+// libdl stubs, whose dlopen, dlsym, dlclose, dlerror and dl_param_counts are `env` imports the host provides.
 // Zero npm dependencies: Nix runs it with plain Node 24.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -36,6 +36,11 @@ const PY = 'python3.13'
 const CONFIG = `lib/${PY}/config-3.13-wasm32-wasi`
 // Build inputs, not runtime files: headers, Cython and C sources, stubs, static libraries.
 const BUILD_ONLY = /\.(?:h|hpp|c|cc|cpp|pxd|pyx|pxi|pyi|a|pc|cmake)$/u
+/** What a dynamic interpreter asks the host about the functions of its libraries (patches/cpython-wasm.patch, `_PyWasm_ParamCounts`). */
+const PARAM_COUNTS = `
+extern int dl_param_counts(uintptr_t from, size_t count, unsigned char *out);
+int _PyWasm_ParamCounts(uintptr_t from, size_t count, unsigned char *out) { return dl_param_counts(from, count, out); }
+`
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 /** config.c with one inittab entry per module, sorted by name. */
@@ -110,8 +115,7 @@ const words = s => s.split(/\s+/u).filter(Boolean)
 export function exportedArchives(sdk, posixLibDir, zlibDir = null) {
   const sysroot = join(sdk, 'share', 'wasi-sysroot', 'lib', 'wasm32-wasip1')
   return [
-    ...['libc.a', 'libsetjmp.a', 'libwasi-emulated-signal.a', 'libwasi-emulated-process-clocks.a',
-      'libwasi-emulated-mman.a'].map(a => join(sysroot, a)),
+    ...['libc.a', 'libsetjmp.a', 'libwasi-emulated-signal.a', 'libwasi-emulated-process-clocks.a'].map(a => join(sysroot, a)),
     ...['libc++.a', 'libc++abi.a', 'libunwind.a'].map(a => join(sysroot, 'eh', a)),
     join(sdk, 'lib', 'clang', CLANG_MAJOR, 'lib', 'wasm32-unknown-wasip1', 'libclang_rt.builtins.a'),
     ...(zlibDir !== null ? [join(zlibDir, 'libz.a')] : []),
@@ -121,7 +125,7 @@ export function exportedArchives(sdk, posixLibDir, zlibDir = null) {
 const CLANG_MAJOR = '23'
 
 /** The host's dl calls: undefined in a dynamic interpreter, imported from `env`. */
-export const DL_IMPORTS = ['dlopen', 'dlsym', 'dlclose', 'dlerror']
+export const DL_IMPORTS = ['dlopen', 'dlsym', 'dlclose', 'dlerror', 'dl_param_counts']
 /** What the host needs a dynamic interpreter to export, besides every exported archive's names. */
 export const DYNAMIC_EXPORTS = ['memory', '__indirect_function_table', '__stack_pointer', '__heap_base', 'aligned_alloc']
 
@@ -180,7 +184,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
   const pyexts = exts.map(dir => ({ dir, ...JSON.parse(readFileSync(join(dir, 'pyext.json'), 'utf8')) }))
   const modules = pyexts.flatMap(p => p.modules.map(m => ({ ...m, object: join(p.dir, m.object), package: p.pname })))
   const configDir = join(cpython, CONFIG)
-  writeFileSync(join(work, 'config.c'), inittab(readFileSync(join(configDir, 'config.c'), 'utf8'), modules))
+  writeFileSync(join(work, 'config.c'), inittab(readFileSync(join(configDir, 'config.c'), 'utf8'), modules) + (dynamic ? PARAM_COUNTS : ''))
   execFileSync(join(sdk, 'bin', 'clang'), ['-O2', '-g0', '-I', join(cpython, 'include', PY), '-c', join(work, 'config.c'), '-o', join(work, 'config.o')], { stdio: 'inherit' })
   const libpython = join(work, 'libpython3.13.a')
   copyFileSync(join(cpython, 'lib', 'libpython3.13.a'), libpython)
@@ -211,8 +215,8 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
       '-Wl,--export-all', '-Wl,--growable-table', '-Wl,--export-table',
       `-Wl,--allow-undefined-file=${join(work, 'chronolog-dl.syms')}`] : [libpython]),
     ...libs,
-    '-lunwind', '-lsetjmp', '-lwasi-emulated-mman', '-lwasi-emulated-signal',
-    '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--export=raise', '-Wl,--strip-debug']
+    '-lunwind', '-lsetjmp', '-lwasi-emulated-signal',
+    '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--export=raise', '-Wl,--strip-debug', '-Wl,--lto-O3']
   writeFileSync(join(work, 'link.json'), JSON.stringify(args, null, 1))
   execFileSync(join(sdk, 'bin', 'clang++'), args, { cwd: configDir, stdio: 'inherit' })
   const expected = modules.some(m => m.exceptions) ? 'wasm-eh-v1' : null

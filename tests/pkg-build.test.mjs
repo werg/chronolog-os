@@ -107,17 +107,23 @@ test('a package is built from its derivation in a private fork, installed, and n
   assert.deepEqual([again.built, again.ref, again.commands], [false, built.ref, built.commands])
 })
 
-test('a refused download, other bytes, a failed builder and a missing tool each end the build by name', async () => {
-  const { app } = await openOs({ plan: planOf(INSTALLS, '5'), fails: planOf('echo no such luck; exit 3', '3'), perl: planOf(INSTALLS, '4').replaceAll('show.wasm', 'perl-5.42').replace('builtin:fetchurl', '/bin/sh').replace(',"sha256","', ',"","').replace(sha256(PROGRAM), '') })
+test('a refused download, other bytes, a failed builder and a missing tool each end the build by name', async t => {
+  const { app } = await openOs({ plan: planOf(INSTALLS, '5'), fails: planOf('echo no such luck; exit 3', '3'), cmake: planOf(INSTALLS, '4').replaceAll('show.wasm', 'cmake-4.1').replace('builtin:fetchurl', '/bin/sh').replace(',"sha256","', ',"","').replace(sha256(PROGRAM), '') })
   const fetchFn = web
   const once = () => /** @type {const} */ ('once')
   await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => 'denied', fetchFn }), { code: 'PKG_BUILD_DOWNLOAD', message: /example\.org: denied/u })
   await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: once, fetchFn: async () => new Response('other') }), { code: 'PKG_BUILD_FAILED', message: /show\.wasm is not what its recipe names/u })
-  await assert.rejects(buildPackage(app, { plan: '/mnt/fails.json' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_FAILED', message: /ended with status 3/u, log: /no such luck/u })
-  await assert.rejects(buildPackage(app, { plan: '/mnt/perl.json' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_IMPOSSIBLE', message: /needs perl/u })
+  // What a failed build used is said, and counts from nothing again for the next one
+  const builder = await createPackageBuilder(app, { approve: once, fetchFn })
+  t.after(() => builder.close())
+  const failure = () => builder.build({ plan: '/mnt/fails.json' }).then(() => assert.fail('it was built'), error => error)
+  const [failed, again] = [await failure(), await failure()]
+  assert.deepEqual([failed.code, /no such luck/u.test(failed.log), /ended with status 3/u.test(failed.message)], ['PKG_BUILD_FAILED', true, true])
+  assert.ok(failed.fuel > 0 && again.fuel < 2 * failed.fuel, `${failed.fuel} then ${again.fuel}`)
+  await assert.rejects(buildPackage(app, { plan: '/mnt/cmake.json' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_IMPOSSIBLE', message: /needs cmake/u })
   await assert.rejects(buildPackage(app, { attr: 'hello' }, { approve: once, fetchFn }), { code: 'PKG_BUILD_NEEDS_NIX' })
   for (const device of [{ userAgentData: { mobile: true } }, { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148' }]) {
-    await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => assert.fail('nothing is downloaded'), device }), { code: 'PKG_BUILD_PHONE' })
+    await assert.rejects(buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => assert.fail('nothing is downloaded'), device }), { code: 'PKG_BUILD_PHONE', fuel: 0 })
   }
 })
 
@@ -131,6 +137,33 @@ test('what a recipe fetches comes from the cache of nixpkgs, which cannot pass o
   } })
   await assert.rejects(build(PROGRAM.slice(0, -1)), { code: 'PKG_BUILD_FAILED', message: /show\.wasm is not what its recipe names/u })
   assert.equal((await build(PROGRAM)).built, true)
+})
+
+test('two derivations that fetch one file are asked for once, and a recipe\'s placeholder is its output', async () => {
+  const fetched = storePath('show.wasm', '1'), plan = JSON.parse(planOf(INSTALLS, 'a'))
+  // The same file, fetched by a second derivation, as two scripts of nixpkgs fetch config.guess
+  plan.derivations[`${storePath('show.wasm-again', 'b')}.drv`] = plan.derivations[`${fetched}.drv`].replace('("executable","1")', '("executable","1"),("preferLocalBuild","1")')
+  // `builtins.placeholder "out"`, in an argument of the builder
+  plan.derivations[`${storePath('show-2.0', 'a')}.drv`] = plan.derivations[`${storePath('show-2.0', 'a')}.drv`]
+    .replace(`[("${fetched}.drv",["out"])]`, `[("${fetched}.drv",["out"]),("${storePath('show.wasm-again', 'b')}.drv",["out"])]`)
+    .replaceAll('mkdir -p $out/bin', 'mkdir -p /1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9/bin')
+  const { app } = await openOs({ plan: JSON.stringify(plan) })
+  /** @type {string[]} */
+  const asked = []
+  const built = await buildPackage(app, { plan: '/mnt/plan.json' }, { approve: ({ url }) => { asked.push(url); return 'once' }, fetchFn: web })
+  assert.deepEqual([built.built, Object.keys(built.commands), asked], [true, ['show'], [CACHED, ADDRESS]])
+})
+
+test('the compiler that stands in for a recipe\'s says that this is a Unix', async () => {
+  const compiler = storePath('gcc-wrapper-1.0', 'c')
+  const source = ['#ifndef __unix__', '#error a recipe for Linux asks for a Unix', '#endif', 'int main(void) { return 0; }'].join('\\n')
+  const plan = JSON.parse(planOf(`printf '${source}' > show.c; mkdir -p $out/bin; ${compiler}/bin/cc show.c -o $out/bin/show`, 'd'))
+  const root = `${storePath('show-2.0', 'd')}.drv`
+  plan.derivations[`${compiler}.drv`] = `Derive([("out","${compiler}","","")],[],[],"x86_64-linux","/bin/sh",[],[("out","${compiler}")])`
+  plan.derivations[root] = plan.derivations[root].replace(',["out"])]', `,["out"]),("${compiler}.drv",["out"])]`)
+  const { app } = await openOs({ plan: JSON.stringify(plan) })
+  const built = await buildPackage(app, { plan: '/mnt/plan.json' }, { approve: () => 'once', fetchFn: web })
+  assert.deepEqual([built.built, Object.keys(built.commands)], [true, ['show']])
 })
 
 test('`pkg build` in a terminal files a request, and the page answers it beside the request', async t => {

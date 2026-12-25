@@ -24,7 +24,7 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 `sh` is `chronolog-shell.wasm`. It runs POSIX shell scripts and the parts of bash that scripts commonly use: arrays, `[[ … ]]`, `$(( … ))`, `local`, here-strings, `set -euo pipefail`, `trap … EXIT`. `tests/fixtures/agent-scripts` holds scripts whose output on GNU bash it must repeat.
 
 - A script needs its executable bit to be started by its path (`chmod +x`); `sh script` does not.
-- `cmd &` runs to its end at once, and `wait` reports its status.
+- `program … &` starts the program and goes on, and so does `sh script &`; `xargs -P n` starts up to n. Up to 8 run at a time, and they compute at the same time where the session has workers. What one writes to the terminal or into a pipe comes when the shell waits for it: at `wait`, at `sleep`, or at the shell's end. `jobs`, `ps` and `kill -0` tell whether it still runs; another signal finds it at its end. Any other command or list with `&` runs to its end at once, and `wait` reports its status.
 - What bash adds is there too: `declare -A`, `shopt -s extglob`, `$LINENO`, `$RANDOM`, `$SECONDS`, `time`, `trap … ERR`, `<(…)` and `>(…)`, `|&`, `<>`, `select`, `export -f`. There are no named pipes, `coproc`, `shopt -s failglob` or `enable -n`.
 - Time is what the run did and slept, not what the computer took, so `time` and `$SECONDS` are the same wherever it is run again.
 - The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `print | cmd`, `diffutils` for `diff -r`, `grep` for a pattern that refers back.

@@ -19,7 +19,7 @@ Each wheel ships its bytecode. The wheelhouse build compiles every `.py` file th
 
 The image also ships the one-shot builds of the interpreter and of every extension module, the slot's and the wheelhouse's: each lowered and metered as a run does it (Chronolog's `wasiProcV3Build`), for the memory a Python run has. `scripts/build-python-image.mjs` writes them to `artifacts/python-builds/<key>.wasm`, and python.json names each one under `builds.programs` with its lowering, its source and the source's sha256 (`--no-builds` leaves them out, `--builds` makes only them, for a new Chronolog). The interpreter package pins them (`tool.builds`). The pin is what vouches for them, so a device takes them unless its verification policy has it rebuild and compare. They are lazy references, not links: a device fetches a build only when a run takes it, so `python3 -c pass` fetches the interpreter's build and no extension module's, and the first `import numpy` fetches numpy's builds instead of lowering its modules. The builds are not committed: like the rest of the image they are written under `packages/nix-autoport/artifacts/`, packed by `scripts/pack-os-image.mjs` and shipped in `@chronolog/wasm-os-nixpkgs`, and `scripts/check-wasm-os-package.mjs` refuses to pack when a file python.json lists, a build included, is missing or differs. Since no closure carries them, `osImageRoot` lists their roots (`builds`) for a host to hold beside the image root. Tests: `python-os-image` and `python-pinned-builds`.
 
-A notebook kernel or a terminal's Python is a process that stops and resumes, so it needs other builds of the same extension modules: compiled as its interpreter is, for the limits of the Python job program (512 MiB, `PYTHON_JOB_LIMITS`). A device that has to compile them itself does so inside the import, one after the other. `scripts/build-python-job-builds.mjs`, which `scripts/pack-os-image.mjs` runs first, makes them once, after the job program: `artifacts/python-job-builds/<key>.{wasm,json}`, named under `jobBuilds.programs` in python.json. It keeps the builds whose key is there already. The interpreter package pins them with the others. Image preparation does not store them, since they are large and a device takes those of the modules it imports: a host stores them with `storeOsImageBuilds`. A program that runs the image without such a host calls it on its own store, or its first import compiles. Test: `python-job-builds`.
+A notebook kernel or a terminal's Python is a process that stops and resumes, so it needs other builds of the same extension modules: compiled as its interpreter is, for the limits of the Python job program (2 GiB, `PYTHON_JOB_LIMITS`). A device that has to compile them itself does so inside the import, one after the other. `scripts/build-python-job-builds.mjs`, which `scripts/pack-os-image.mjs` runs first, makes them once, after the job program: `artifacts/python-job-builds/<key>.{wasm,json}`, named under `jobBuilds.programs` in python.json. It keeps the builds whose key is there already. The interpreter package pins them with the others. Image preparation does not store them, since they are large and a device takes those of the modules it imports: a host stores them with `storeOsImageBuilds`. A program that runs the image without such a host calls it on its own store, or its first import compiles. Test: `python-job-builds`.
 
 pip uses it with `no-index = true` and `find-links = /pkg/wheels`, or `index-url = file:///pkg/wheels/simple`. Every requirement of every wheel is in the wheelhouse; the build fails on one that is not.
 
@@ -81,7 +81,7 @@ These follow from the same signature check:
 
 `wheel.mjs audit` checks each built wheel. Every extension must be a side module (`dylink.0`) that imports only from `env`, `GOT.mem` and `GOT.func`, exports its `PyInit_<name>` and `__wasm_call_ctors`, and defines no exception tags of its own. The audit writes `wheel.json` with each module's digest, size, exception profile and imports. `wheel.mjs check` then compares every wheel's imports with `python3.exports`, and the wheelhouse is not built if anything is missing. A `GOT` entry for a symbol the module defines itself, such as a vtable or typeinfo, is not counted, because the loader resolves it to the module's own export. A function the module both defines and imports from `env` (a weak definition with default visibility) is counted: the loader binds an `env` function only from a module loaded earlier.
 
-Extensions build without threads, SIMD or link-time optimization. `pyext-cc` drops `-flto` and the wheels configure meson with `-Db_lto=false`, because an optimizing link would generate code without the exception and `setjmp` lowering. In side modules, pybind11's exception classes keep the hidden visibility of the rest of pybind11 (`PYBIND11_EXPORT_EXCEPTION` is empty). scipy's FFT uses ducc without its thread pool, and HiGHS keeps its thread-local executor state private to one file, as on Windows.
+Extensions build with SIMD of fixed width (`-msimd128`), and without threads or link-time optimization. `pyext-cc` drops `-flto` and the wheels configure meson with `-Db_lto=false`, because an optimizing link would generate code without the exception and `setjmp` lowering. In side modules, pybind11's exception classes keep the hidden visibility of the rest of pybind11 (`PYBIND11_EXPORT_EXCEPTION` is empty). scipy's FFT uses ducc without its thread pool, and HiGHS keeps its thread-local executor state private to one file, as on Windows.
 
 ## Libraries shared by several wheels
 
@@ -89,7 +89,24 @@ numpy and scipy both use BLAS and LAPACK. The library ships once, in the `scipy-
 
 Their extensions are linked against a pkg-config file with no libraries, so every BLAS call stays an import. `wheel.mjs audit --global` marks the library's wheel and lists the names it provides; `wheel.mjs check` counts those names as available to the other wheels.
 
-OpenBLAS is built with its generic C kernels, single-threaded, with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
+OpenBLAS is built with its own kernels for Wasm SIMD (`WASM128_GENERIC`), single-threaded, with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
+
+numpy has vector loops for some functions only on processors Wasm is not. `numpy_simd.py` puts ours in their place (`numpy_simd_math.c`, `numpy_simd_sort.cpp`):
+
+- `exp`, `log`, `sin`, `cos` and `tanh` of `float32` and `float64` compute two or four numbers at a time, by the C library's own method and tables, so every result has the bits the C library gives.
+- `sort` of 16- and 32-bit numbers uses Highway's vector quicksort; `sort` of 64-bit numbers, and `argsort` of both, sort by digits. Short arrays keep numpy's own sort.
+
+### One product on several cores
+
+The library has no threads, but a large product of `float32` or `float64` matrices (2 billion multiplications, 1260 cubed, or more) goes in parts to helper processes. `openblas_parts.c` cuts the result into four strips, computes the first itself and gives each other one to a process of its own (`scipy_openblas32/openblas-part`, `openblas_part.c`):
+
+1. The matrices the helpers need go into a file without a name in `/tmp`, which each helper has as its input.
+2. A helper reads its part, calls `sched_yield` and computes. From the yield on it needs nothing of the host, so Chronolog can have it compute in a worker while the others do too (Chronolog `docs/FASTER_PROGRAMS.md`, "At the same time, with the same result").
+3. It writes its strip into the file and ends, and the library reads the strip from there.
+
+There are always four strips, on any device: a device with one core computes them one after the other. A kernel gives the same bits for a block of any size, so the result is also what one process alone computes. A helper holds at most 32 MiB of the matrix that all need: of larger ones the product goes in rounds. A strip whose helper cannot start, or fails, is computed by the library. `OPENBLAS_NUM_THREADS=1` turns helpers off, as for threads elsewhere.
+
+Products inside LAPACK (`solve`, `eigh`) and of a matrix with its own transpose (`syrk`) stay in one process.
 
 A wasm module imports a function with one exact type, and the loader refuses a module whose import has another type than the function its provider exports (`symbol of another type: <name>`). Native C code tolerates such differences, so the sources had several:
 
@@ -103,10 +120,11 @@ The build makes all of them use the types scipy's `cython_lapack` declares: subr
 
 - `wheel.mjs audit` refuses a module in which wasm-ld had to stub a call through a mismatched declaration (a `signature_mismatch` function, which traps).
 - `wheel.mjs check` compares the type of each function a wheel imports with the type the global wheel exports.
+- Extensions declare methods and attribute functions with fewer or more parameters than Python calls them with, and cast the pointer. Elsewhere that works; a Wasm call traps. Our interpreter asks the host how many parameters a library's functions take (`dl_param_counts`) and calls each with that many (`patches/cpython-wasm.patch`). NumPy 2.5.4 has eight, `array.dtype = …` and `copy.copy(np.float64(1))` among them. A function that takes or returns something other than an `i32` where Python has a pointer still traps, and so does a wrong type slot (`tp_…`).
 
 ## Extensions that call dlopen
 
-Decision: an extension that loads libraries itself calls the host's `dlopen`, `dlsym`, `dlclose` and `dlerror` directly. The host binds those four imports in a side module itself, as it does in the interpreter, instead of looking them up in another module's exports (Chronolog `abe05d85`, `docs/WASI_DYNAMIC_LINKING.md`, "The host's dl calls"). All modules share the process's one loader: the same handle table, so a library opened from an extension has the same handle the interpreter gets for that path, and the same `dlerror` slot.
+Decision: an extension that loads libraries itself calls the host's `dlopen`, `dlsym`, `dlclose` and `dlerror` directly. The host binds those imports in a side module itself, as it does in the interpreter, instead of looking them up in another module's exports (Chronolog `abe05d85`, `docs/WASI_DYNAMIC_LINKING.md`, "The host's dl calls"). All modules share the process's one loader: the same handle table, so a library opened from an extension has the same handle the interpreter gets for that path, and the same `dlerror` slot.
 
 On our side this needs nothing in the extension's build. `pyext-cc` drops `-ldl` from side links, so the calls become `env` imports. `wheel.mjs audit` counts the four as provided by the host, not by the interpreter. It refuses a module that takes the address of a dl call (`GOT.func.dlopen`), which the host refuses because no module exports one, and a module that imports the host's own names (`__chronolog_*`, `__asyncify_*`, `asyncify_*`). Any module may import any subset of the four.
 
@@ -139,3 +157,10 @@ Requirements and costs:
 
 - `nix build .#autoport.python.wheelhouse`: builds every wheel, audits each, checks every import against the interpreter and the global wheels, and checks every requirement.
 - `packages/nix-autoport/python/smoke.mjs`: runs a built static image under the OS runtime and compares exact output twice. A smoke case that installs from the wheelhouse into a venv needs the host's dl calls in the runtime.
+
+## The projects' own tests
+
+`node scripts/wheel-tests.mjs --with <folder> numpy` runs NumPy's own test files in the OS (scipy's and pandas' too), as `scripts/cpython-tests.mjs` runs CPython's; `<folder>` holds what pytest needs. Some results differ from other machines for good, because Wasm does:
+
+- **No floating-point exception flags.** Wasm has no status register, so NumPy never warns of an overflow, an invalid value or a division by zero that only the flags would show (`TestSpecialFloats`).
+- **A NaN made by an operation has one bit pattern, positive.** Every device then computes the same bits. `float32(-nan)` of a double loses its sign (`TestBoolCmp`, `TestFPClass`).

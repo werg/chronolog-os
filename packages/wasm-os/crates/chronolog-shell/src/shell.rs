@@ -14,6 +14,7 @@
 mod arith;
 mod builtins;
 mod cond;
+mod beside;
 mod expand;
 mod fds;
 mod process;
@@ -22,6 +23,7 @@ mod find;
 mod jobs;
 mod lines;
 mod lookup;
+mod own;
 mod session;
 mod syntax;
 mod vars;
@@ -109,6 +111,12 @@ pub struct Shell {
     /// The file that is the input of the one command that runs, for a program to seek in.
     input_file: Option<fds::InputFile>,
     background: Vec<jobs::Job>,
+    /// How many of those are the jobs of the shell this one began as a part of.
+    jobs_before: usize,
+    /// Where the one command that runs leaves its program, if it may go on beside the shell.
+    beside: Option<beside::Slot>,
+    /// The name the next program is started with in the place of the word that named it: `env -a`.
+    argv0: Option<String>,
     /// The seconds the shell has slept, which nothing waited for.
     clock: f64,
     /// When the `timeout` this runs under ends it.
@@ -123,6 +131,7 @@ pub struct Shell {
     /// `getopts`: characters read of the argument OPTIND names.
     option_at: usize,
     exit_trap: Option<String>,
+    own: own::Output,
     /// `trap ... ERR`, which functions and subshells have only with `set -E`.
     error_trap: Option<String>,
     errtrace: bool,
@@ -221,6 +230,9 @@ impl Shell {
             own_input: None,
             input_file: None,
             background: Vec::new(),
+            jobs_before: 0,
+            beside: None,
+            argv0: None,
             clock: 0.0,
             deadline: None,
             began: std::time::Instant::now(),
@@ -230,6 +242,7 @@ impl Shell {
             at: 0,
             option_at: 0,
             exit_trap: None,
+            own: own::Output::default(),
             error_trap: None,
             errtrace: false,
             late: Rc::default(),
@@ -285,6 +298,9 @@ impl Shell {
             own_input: None,
             input_file: None,
             background: Vec::new(),
+            jobs_before: 0,
+            beside: None,
+            argv0: None,
             clock: 0.0,
             deadline: self.deadline,
             began: std::time::Instant::now(),
@@ -294,6 +310,7 @@ impl Shell {
             at: 0,
             option_at: 0,
             exit_trap: None,
+            own: self.own,
             error_trap: None,
             errtrace: false,
             late: Rc::default(),
@@ -316,6 +333,11 @@ impl Shell {
 
     /// `sh args...`: a shell of its own, which this one waits for.
     fn run_shell(&mut self, name: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        // Beside this one it is a process of its own, which has only what a process is given
+        if let Some(slot) = self.beside.take().filter(|_| self.exported_functions.is_empty() && self.descriptors.is_empty() && self.umask.is_none()) {
+            let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
+            if self.go_beside(&slot, name, "/pkg/sh", &argv, self.spawn_env(), sdk::Stdin::Bytes(stdin)).is_ok() { return 0; }
+        }
         let mut shell = self.subshell(Vec::new(), name.into());
         let status = shell.invoke(args, stdin, stdout, stderr);
         self.clock += shell.clock;
@@ -387,18 +409,23 @@ impl Shell {
             }
             let start = *pos;
             if let Some(end) = background_end(tokens, start) {
+                let slot = beside::lone_command(&tokens[start..end]).then(beside::Slot::default);
+                if slot.is_some() { self.make_room(stdout, stderr); }
                 let status = {
                     let mut child = self.child();
+                    child.beside = slot.clone();
                     let status = child.exec_list(&tokens[start..end], &mut 0, &[], stdin, stdout, stderr);
                     child.finish(status, stdin, stdout, stderr)
                 };
-                self.started(&tokens[start..end], status, stdin, stderr);
+                let started = slot.and_then(|slot| slot.take());
+                self.started(&tokens[start..end], status, started, stdin, stderr);
                 *pos = end + 1;
                 self.last_status = 0;
                 continue;
             }
             status = self.exec_and_or(tokens, pos, stdin, stdout, stderr);
             self.last_status = status;
+            self.statement_done(stdout, stderr);
         }
         status
     }
@@ -1068,6 +1095,14 @@ impl Shell {
     /// read only where the command wants it.
     pub fn start(&mut self, cmd: &str, args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let cmd = package_command(cmd).filter(|name| !self.has_program(name)).unwrap_or(cmd);
+        if cmd == "cat" && args.iter().all(|a| matches!(a.as_str(), "-" | "-u")) && args.iter().filter(|a| *a == "-").count() < 2 && !self.has_program(cmd) {
+            if let Some(done) = stdin.pass_on(&mut std::io::stdout().lock()) {
+                let Err(e) = done else { return 0 };
+                if e.kind() == std::io::ErrorKind::BrokenPipe { sdk::die(own::SIGPIPE); }
+                let _ = writeln!(stderr, "cat: {}", coreutils::reason(&e));
+                return 1;
+            }
+        }
         // These start commands, which may want it, or are the language itself
         let starts = match cmd {
             "find" => args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")),
@@ -1109,7 +1144,7 @@ impl Shell {
         take_unsupported();
         let rc = self.builtin(cmd, args, stdin, stdout, stderr);
         if !take_unsupported() || is_function { return rc; }
-        let message = stderr.split_off(err);
+        let message = stderr.split_off(err.min(stderr.len()));
         stdout.truncate(out);
         if let Some(rc) = self.run_package(cmd, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr) { return rc; }
         stderr.extend(message);
@@ -1126,6 +1161,17 @@ impl Shell {
         if !self.has_program(name) { return None; }
         let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
+        self.write_out(stdout, stderr);
+        if installed.is_none() {
+            if let Some(slot) = self.beside.take() {
+                match self.go_beside(&slot, name, &format!("/pkg/{name}"), &argv, self.spawn_env(), sdk::Stdin::Bytes(stdin)) {
+                    Ok(()) => return Some(0),
+                    Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => return None,
+                    // Run as any other, which says what is wrong
+                    Err(_) => {}
+                }
+            }
+        }
         let ran = match installed {
             Some(program) => sdk::spawn_program(&program, &argv, &self.spawn_env(), &self.cwd, stdin),
             // Started in a terminal, it may end with a code that asks for a job (src/os-topic.mjs, NEEDS_TERMINAL)
@@ -1154,6 +1200,10 @@ impl Shell {
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
+        // What runs a command more than once, or acts on its status, waits for it
+        if self.functions.contains_key(cmd) || !beside::PASSES_ON.contains(&cmd) && !self.is_own_shell(cmd) && (lookup::is_builtin(cmd) || crate::support::is_shell_name(cmd)) {
+            self.beside = None;
+        }
         // A function comes before a builtin of its name, which it may itself call with `builtin`
         if let Some(function) = self.functions.get(cmd).cloned() {
             let saved_args = std::mem::replace(&mut self.pos_args, args.to_vec());
@@ -1276,7 +1326,7 @@ impl Shell {
                 return 1;
             }
             "jobs" => return self.jobs(args, stdout),
-            "sleep" => return self.sleep(args, stderr),
+            "sleep" => return self.sleep(args, stdout, stderr),
             "timeout" => return self.timeout(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
             "eval" => {
                 let code_str = args.join(" ");
@@ -1321,7 +1371,7 @@ impl Shell {
                 for expr in args { value = self.arithmetic(expr, stdin, stderr).unwrap_or(0); }
                 return i32::from(value == 0);
             }
-            "wait" => return self.wait(args, stderr),
+            "wait" => return self.wait(args, stdout, stderr),
             "mapfile" | "readarray" => return self.mapfile(args, stdin, stderr),
             "shopt" => return self.shopt(args, stdout, stderr),
             "pushd" | "popd" | "dirs" => return self.directories(cmd, args, stdout, stderr),
@@ -1388,6 +1438,7 @@ impl Shell {
                 tool_args.extend_from_slice(args);
                 let tool_env = self.spawn_env();
                 crate::access::program_started();
+                self.write_out(stdout, stderr);
                 if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                     return finished(cmd, res, stdout, stderr);
                 }
@@ -1460,6 +1511,7 @@ impl Shell {
             tool_args.extend_from_slice(args);
             let tool_env = self.spawn_env();
             crate::access::program_started();
+            self.write_out(stdout, stderr);
             if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
@@ -1478,6 +1530,7 @@ impl Shell {
             py_args.extend_from_slice(args);
             let py_env = self.spawn_env();
             crate::access::program_started();
+            self.write_out(stdout, stderr);
             if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
@@ -1564,12 +1617,16 @@ impl Shell {
     }
 
     fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-        let argv: Vec<String> = std::iter::once(cmd.to_string()).chain(args.iter().cloned()).collect();
+        let started_as = self.argv0.take().unwrap_or_else(|| cmd.into());
+        let argv: Vec<String> = std::iter::once(started_as.clone()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
+        self.write_out(stdout, stderr);
         let mut env = self.spawn_env();
-        env.insert(STARTED_AS.into(), cmd.into());
-        let input = self.input_file.as_ref().and_then(|file| file.open(stdin)).map_or(sdk::Stdin::Bytes(stdin), sdk::Stdin::File);
-        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, input) {
+        env.insert(STARTED_AS.into(), started_as);
+        let slot = self.beside.take();
+        let input = || self.input_file.as_ref().and_then(|file| file.open(stdin)).map_or(sdk::Stdin::Bytes(stdin), sdk::Stdin::File);
+        if slot.is_some_and(|slot| self.go_beside(&slot, cmd, path, &argv, env.clone(), input()).is_ok()) { return 0; }
+        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, input()) {
             Ok(res) => return finished(cmd, res, stdout, stderr),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOEXEC) || code == format!("errno:{}", sdk::ERRNO_ACCES) =>
@@ -1590,7 +1647,7 @@ impl Shell {
         }, |n| n.rem_euclid(256) as i32)
     }
 
-    /// `env [-i] [-0] [-u name] [-C directory] [-S words] [NAME=value...] [command [args...]]`
+    /// `env [-i] [-0] [-a name] [-u name] [-C directory] [-S words] [NAME=value...] [command [args...]]`
     fn env(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut child = self.child();
         child.env = self.exported();
@@ -1611,7 +1668,7 @@ impl Shell {
                 "-0" | "--null" => { end = "\0"; continue; }
                 _ => {}
             }
-            let taken = [("-u", "--unset"), ("-C", "--chdir"), ("-S", "--split-string")].into_iter().find_map(|(short, long)| {
+            let taken = [("-u", "--unset"), ("-C", "--chdir"), ("-S", "--split-string"), ("-a", "--argv0")].into_iter().find_map(|(short, long)| {
                 if arg == short || arg == long { return Some((short, None)); }
                 let joined = arg.strip_prefix(long).and_then(|rest| rest.strip_prefix('=')).or_else(|| arg.strip_prefix(short));
                 joined.map(|value| (short, Some(value.to_string())))
@@ -1628,6 +1685,7 @@ impl Shell {
             match option {
                 "-u" => { env.remove(&value); }
                 "-C" => directory = Some(value),
+                "-a" => child.argv0 = Some(value),
                 _ => {
                     let Some(words) = split_words(&value) else { return refuse(format!("no terminating quote in -S string: {value}")); };
                     args.splice(..i, words);
@@ -1661,7 +1719,7 @@ impl Shell {
     }
 
     fn builtin_xargs(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-        let mut max_args = usize::MAX;
+        let (mut max_args, mut at_once) = (usize::MAX, 1);
         let mut replace: Option<String> = None;
         let mut delimiter: Option<u8> = None;
         let (mut lines, mut skip_empty) = (false, false);
@@ -1693,8 +1751,8 @@ impl Shell {
                         match (flag, count) {
                             ('I', _) if !value.is_empty() => replace = Some(value),
                             ('d', _) => delimiter = Some(coreutils::escapes(&value, coreutils::Escapes::Quotes).0.first().copied().unwrap_or(0)),
-                            // Commands run one after the other whatever is asked for
-                            ('P', Some(_)) => {}
+                            // 0 is as many as there may be
+                            ('P', Some(n)) => at_once = if n == 0 { beside::AT_ONCE } else { n.min(beside::AT_ONCE) },
                             ('n', Some(n)) => max_args = n,
                             ('L', Some(n)) => (max_args, lines) = (n, true),
                             _ => {
@@ -1743,15 +1801,31 @@ impl Shell {
             }).collect()
         };
         let mut rc = 0;
+        let mut running: std::collections::VecDeque<Rc<beside::Beside>> = std::collections::VecDeque::new();
         for argv in commands {
-            match self.dispatch(&argv[0], &argv[1..], &[], stdout, stderr) {
-                0 => {}
-                code @ (126 | 127) => return code,
-                _ => rc = 123,
+            // The one that was started first ends first, so the output is the same however many run
+            if running.len() >= at_once {
+                if let Some(first) = running.pop_front() { rc = xargs_status(rc, self.ended(&first, stdout, stderr)); }
             }
-            if self.exit_requested.is_some() { break; }
+            let slot = (at_once > 1).then(beside::Slot::default);
+            self.beside = slot.clone();
+            rc = xargs_status(rc, self.dispatch(&argv[0], &argv[1..], &[], stdout, stderr));
+            self.beside = None;
+            running.extend(slot.and_then(|slot| slot.take()));
+            if matches!(rc, 126 | 127) || self.exit_requested.is_some() { break; }
         }
+        for started in running { rc = xargs_status(rc, self.ended(&started, stdout, stderr)); }
         rc
+    }
+}
+
+/// The status of `xargs` after `before`, once a command ended with `code`.
+fn xargs_status(before: i32, code: i32) -> i32 {
+    match code {
+        _ if matches!(before, 126 | 127) => before,
+        0 => before,
+        126 | 127 => code,
+        _ => 123,
     }
 }
 

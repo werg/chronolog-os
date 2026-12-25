@@ -24,12 +24,14 @@ def record_hash(data):
 def pack(name, version, tag, root, out, summary=""):
     dist = re.sub(r"[-_.]+", "_", name).lower()
     info = f"{dist}-{version}.dist-info"
-    files = []
+    files, programs = [], set()
     for top, dirs, names in os.walk(root):
         dirs.sort()
         for n in sorted(names):
             path = os.path.join(top, n)
             files.append((os.path.relpath(path, root).replace(os.sep, "/"), open(path, "rb").read()))
+            if os.access(path, os.X_OK):
+                programs.add(files[-1][0])
     if any(rel.startswith(info + "/") for rel, _ in files):
         raise SystemExit(f"PYWHEEL_DIST_INFO:{info} is written here")
     metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\nSummary: {summary}\n".encode()
@@ -43,7 +45,7 @@ def pack(name, version, tag, root, out, summary=""):
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for rel, data in files:
             entry = zipfile.ZipInfo(rel, EPOCH)
-            entry.external_attr = 0o644 << 16
+            entry.external_attr = (0o755 if rel in programs else 0o644) << 16
             entry.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(entry, data)
     return target

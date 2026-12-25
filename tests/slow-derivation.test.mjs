@@ -17,6 +17,13 @@ async function setup(t, { claim = true } = {}) {
   let offset = 0
   const now = () => Date.now() + offset
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
+  let meanwhile = Promise.resolve()
+  const Instance = WebAssembly.Instance
+  // Hooks run in the order they are added: the other device writes its last before its session closes
+  t.after(async () => {
+    WebAssembly.Instance = Instance
+    await meanwhile
+  })
   const alice = createLogIdentity()
   const bob = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
@@ -36,8 +43,6 @@ async function setup(t, { claim = true } = {}) {
   // Every run of the shell takes SLOW_MS by the shared clock. Meanwhile another device writes and
   // the notary anchors it: its statement is dated past the window of anything authored before
   // the run began. This device's next sync comes after that.
-  let meanwhile = Promise.resolve()
-  const Instance = WebAssembly.Instance
   WebAssembly.Instance = new Proxy(Instance, {
     construct(target, args) {
       if (WebAssembly.Module.imports(args[0]).some(i => i.module === 'wasi_snapshot_preview1' && i.name === 'args_get')) {
@@ -52,7 +57,6 @@ async function setup(t, { claim = true } = {}) {
       return Reflect.construct(target, args)
     },
   })
-  t.after(() => { WebAssembly.Instance = Instance })
   const sync = app.sync
   app.sync = async (...args) => {
     await meanwhile

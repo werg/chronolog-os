@@ -15,20 +15,23 @@
 #   bin/python3.wasm                         the interpreter with no extension modules
 #
 # Processes come from libchronolog-posix (`posix`, packages/wasi-posix built with this SDK): its
-# headers go ahead of wasi-libc's and the library into LIBS, so pipe, posix_spawn, waitpid, kill
-# and sigaction are found (config.site-chronolog says which of its functions Python takes), and patches/cpython-processes.patch builds _posixsubprocess (on
-# posix_spawn), fcntl and termios. sysconfig keeps both flags, so extension modules see the same
-# headers.
+# headers go ahead of wasi-libc's and the library into LIBS, so pipe, fork, posix_spawn, waitpid, kill
+# and sigaction are found (config.site-chronolog says which of its functions Python takes), and
+# patches/cpython-processes.patch builds _posixsubprocess, fcntl and termios. sysconfig keeps both flags,
+# so extension modules see the same headers.
+#
+# Python's own allocator (upstream's WASI build leaves it out, and each object goes to malloc), -O3, and optimized as one program (LTO): together a fifth
+# less time. The archive so holds LLVM bitcode, and what links it compiles it.
 #
 # _ctypes is a static stdlib module over libffi.nix (calls only: on WASI a Python callback is
 # refused with NotImplementedError, patches/cpython-ctypes.patch).
-{ native, sdk, zlib, posix, libffi, python ? native.python313 }:
+{ native, sdk, zlib, bzip2, xz, posix, libffi, python ? native.python313 }:
 let
   dropLib = [ "test" "idlelib" "tkinter" "turtledemo" "ensurepip" "turtle.py" "__phello__" "venv/scripts/nt" ];
 in native.stdenv.mkDerivation {
   pname = "chronolog-cpython-wasi";
   inherit (python) version src;
-  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ];
+  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ./patches/cpython-wasm.patch ];
   dontFixup = true;
   enableParallelBuilding = true;
   configurePhase = ''
@@ -39,11 +42,14 @@ in native.stdenv.mkDerivation {
       --with-build-python=${python}/bin/python3.13 \
       --prefix=/pkg/python3 \
       --disable-test-modules --with-ensurepip=no --with-system-libmpdec=no \
+      --with-pymalloc --with-lto=full LLVM_AR="${sdk}/bin/llvm-ar" \
       CC="${sdk}/bin/clang" CPP="${sdk}/bin/clang-cpp" CXX="${sdk}/bin/clang++" \
       AR="${sdk}/bin/llvm-ar" RANLIB="${sdk}/bin/llvm-ranlib" READELF=true \
-      CFLAGS="-O2 -g0 -ffile-prefix-map=$PWD=/src" \
+      CFLAGS="-O3 -g0 -ffile-prefix-map=$PWD=/src" \
       CPPFLAGS="-isystem ${posix}/include" LIBS="-L${posix}/lib -lchronolog-posix-base" \
       ZLIB_CFLAGS="-I${zlib}/include" ZLIB_LIBS="-L${zlib}/lib -lz" \
+      BZIP2_CFLAGS="-I${bzip2}/include" BZIP2_LIBS="-L${bzip2}/lib -lbz2" \
+      LIBLZMA_CFLAGS="-I${xz}/include" LIBLZMA_LIBS="-L${xz}/lib -llzma" \
       LIBFFI_CFLAGS="-I${libffi}/include" LIBFFI_LIBS="-L${libffi}/lib -lffi"
     runHook postConfigure
   '';
@@ -74,7 +80,7 @@ in native.stdenv.mkDerivation {
     sed "s|$PWD|/src|g" $pybuilddir/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py
     sed "s|/pkg/python3|$out|g" $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/cross/_sysconfigdata__wasi_wasm32-wasi.py
     sed "s|^prefix=.*|prefix=$out|" $prefix/lib/pkgconfig/python-3.13.pc > $out/lib/pkgconfig/python-3.13.pc
-    cp python.wasm $out/bin/python3.wasm
+    ${sdk}/bin/llvm-strip python.wasm -o $out/bin/python3.wasm
     runHook postInstall
   '';
   passthru = { pythonVersion = "3.13"; sysconfigdataName = "_sysconfigdata__wasi_wasm32-wasi";

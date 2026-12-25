@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Real proofs by Chronolog's pinned reference guest: of the image's `base64`, and of `cxx` (a small C++ program,
+// Real proofs by Chronolog's pinned SP1 reference guest: of the image's `base64`, and of `cxx` (a small C++ program,
 // Chronolog's fixture `cxx-exceptions`), which throws and catches and is proved as the plain Wasm the runtime runs
 // in its place. Each proof must be about the program as it is now, and say what running it says.
 import assert from 'node:assert/strict'

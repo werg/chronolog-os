@@ -8,14 +8,48 @@ let
   pybind11 = "${buildPython}/${buildPython.sitePackages}/pybind11/share/pkgconfig";
   # A meson wrap-file subproject's source, as its .wrap pins it, for subprojects/packagecache.
   wrapSource = name: url: sha256: { inherit name; src = native.fetchurl { inherit url sha256; }; };
-  # numpy for the target: no threads, and no SIMD (the runtime admits no SIMD instructions), so no
-  # baseline or dispatched CPU features, Highway, SVML or x86-simd-sort. nixpkgs' postPatch without
-  # its test-only edit (tests are not shipped).
-  numpyArgs = [ "-Duse-ilp64=false" "-Ddisable-threading=true" "-Ddisable-optimization=true"
-    "-Ddisable-highway=true" "-Ddisable-svml=true" "-Ddisable-intel-sort=true" "-Dcpu-baseline=none"
+  # SSE's functions in Wasm SIMD, as Emscripten ships them (MIT or University of Illinois/NCSA licence).
+  sseHeaders = native.linkFarm "emscripten-sse-7.0.5" (native.lib.mapAttrsToList (name: sha256: {
+    name = "${name}.h";
+    path = native.fetchurl { url = "https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/include/compat/${name}.h"; inherit sha256; };
+  }) {
+    xmmintrin = "9d3ebd5ec58e07bc97a788cd0ef21559adcbbc5f11bb779eb1864f45f8d167b9";
+    emmintrin = "ca357b61aa173bd5e617bc0b149c0165b57d21210787eeff5367175dfe63c947";
+    pmmintrin = "a516eeb25fb87467c9758fcd7fecc3fc4f6c2acdb05284dd9a5e819b3d36fd60";
+    tmmintrin = "dee25e8b78bc72d0151dc2465c4ce0bc2961a0c8c1bf360bab7c6ef8d448a35d";
+    smmintrin = "7b7b7f1d0754c2366903b2cf224e56f409ff70d7e73a3921042b0fcbb0d53ac3";
+    nmmintrin = "a4af1cdcf40486f96abb7107ae9c14f1cb734e55af2141cc84f081806453f98b";
+  });
+  # numpy's loops are written against its own vector types, which it has for SSE and others but not for
+  # Wasm. Here they are SSE's, in Wasm SIMD: without them its loops take one number at a time.
+  sse = native.lib.concatStringsSep " " ([ "-isystem${sseHeaders}" ]
+    ++ map (name: "-DNPY_HAVE_${name}") [ "SSE" "SSE2" "SSE3" "SSSE3" "SSE41" "SSE42" ]
+    ++ map (name: "-D__${name}__") [ "SSE" "SSE2" "SSE3" "SSSE3" "SSE4_1" "SSE4_2" ]);
+  # numpy for the target: no threads. numpy knows no processor features for wasm32, so none are asked
+  # for or dispatched on, nor SVML or x86-simd-sort; Highway has Wasm SIMD of its own. nixpkgs'
+  # postPatch without its test-only edit (tests are not shipped).
+  numpyArgs = [ "-Duse-ilp64=false" "-Ddisable-threading=true" "-Dc_args=${sse}" "-Dcpp_args=${sse}"
+    "-Ddisable-svml=true" "-Ddisable-intel-sort=true" "-Dcpu-baseline=none"
     "-Dcpu-baseline-detect=disabled" "-Dcpu-dispatch=none" ];
   numpyPostPatch = ''
     substituteInPlace numpy/meson.build --replace-fail 'py.full_path()' "'python'"
+    # A sum of eight running sums, which the compiler puts into vectors once it knows the distance of
+    # the numbers: the same additions in the same order
+    python3 -I - <<'EOF'
+    import pathlib, re
+    p = pathlib.Path("numpy/_core/src/umath/loops_utils.h.src")
+    s = p.read_text()
+    loops = re.findall(r"        for \(i = 8; i < n - \(n % 8\); i \+= 8\) \{\n.*?\n        \}\n", s, re.S)
+    real = [loop for loop in loops if "@trf@" in loop]
+    assert len(real) == 1 and s.count(real[0]) == 1, "numpy's pairwise sum moved"
+    near = real[0].replace("stride", "(npy_intp)sizeof(@dtype@)")
+    p.write_text(s.replace(real[0], "        if (stride == sizeof(@dtype@)) {\n" + near + "        }\n        else {\n" + real[0] + "        }\n"))
+    EOF
+    # exp, log, sin, cos, tanh and sorting by vectors, which numpy has for other processors only
+    mkdir "$TMPDIR/simd" && cp ${./numpy_simd_math.c} "$TMPDIR/simd/numpy_simd_math.c" && cp ${./numpy_simd_sort.cpp} "$TMPDIR/simd/numpy_simd_sort.cpp"
+    python3 -I ${./numpy_simd.py} ${native.musl.src} "$TMPDIR/simd"
+    # An option that did not arrive would leave numpy slow, and say nothing
+    sed -i '1i #ifndef __SSE4_2__\n#error "numpy is built without its vector types"\n#endif' numpy/_core/src/common/simd/simd.h
   '';
   packagecache = sources: ''
     mkdir -p subprojects/packagecache

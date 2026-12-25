@@ -1,0 +1,183 @@
+configure: build pwd, grp and resource on WASI (libchronolog-posix has the one account and the limits). Deallocate nested
+objects without nesting deeper than the runtime's call depth. Call a method or an attribute function of an extension with as
+many arguments as it takes: C lets a program declare it with too few, and a Wasm call through the pointer would trap.
+
+--- a/configure
++++ b/configure
+@@ -29479,8 +29479,5 @@
+     py_cv_module__interpreters=n/a
+     py_cv_module__interpchannels=n/a
+     py_cv_module__interpqueues=n/a
+-    py_cv_module_grp=n/a
+-    py_cv_module_pwd=n/a
+-    py_cv_module_resource=n/a
+     py_cv_module_syslog=n/a
+     py_cv_module_=n/a
+--- a/Include/cpython/object.h
++++ b/Include/cpython/object.h
+@@ -486,10 +486,22 @@
+  * we have headroom above the trigger limit */
+ #define Py_TRASHCAN_HEADROOM 50
+ 
++/* When a deallocator puts its object aside instead of going deeper, and when those are taken up
++ * again. On WASI the runtime stops a program at a fixed depth of Wasm calls, far inside
++ * Py_C_RECURSION_LIMIT: freeing a list nested some hundred deep ended the process. So the chain of
++ * deallocators is kept short there, whatever the limit. */
++#ifdef __wasi__
++#  define _Py_TRASHCAN_DEFERS(tstate) ((tstate)->c_recursion_remaining <= Py_C_RECURSION_LIMIT - 100)
++#  define _Py_TRASHCAN_DRAINS(tstate) ((tstate)->c_recursion_remaining > Py_C_RECURSION_LIMIT - 50)
++#else
++#  define _Py_TRASHCAN_DEFERS(tstate) ((tstate)->c_recursion_remaining <= Py_TRASHCAN_HEADROOM)
++#  define _Py_TRASHCAN_DRAINS(tstate) ((tstate)->c_recursion_remaining > (Py_TRASHCAN_HEADROOM*2))
++#endif
++
+ #define Py_TRASHCAN_BEGIN(op, dealloc) \
+ do { \
+     PyThreadState *tstate = PyThreadState_Get(); \
+-    if (tstate->c_recursion_remaining <= Py_TRASHCAN_HEADROOM && Py_TYPE(op)->tp_dealloc == (destructor)dealloc) { \
++    if (_Py_TRASHCAN_DEFERS(tstate) && Py_TYPE(op)->tp_dealloc == (destructor)dealloc) { \
+         _PyTrash_thread_deposit_object(tstate, (PyObject *)op); \
+         break; \
+     } \
+@@ -497,7 +509,7 @@
+     /* The body of the deallocator is here. */
+ #define Py_TRASHCAN_END \
+     tstate->c_recursion_remaining++; \
+-    if (tstate->delete_later && tstate->c_recursion_remaining > (Py_TRASHCAN_HEADROOM*2)) { \
++    if (tstate->delete_later && _Py_TRASHCAN_DRAINS(tstate)) { \
+         _PyTrash_thread_destroy_chain(tstate); \
+     } \
+ } while (0);
+--- a/Include/internal/pycore_emscripten_trampoline.h
++++ b/Include/internal/pycore_emscripten_trampoline.h
+@@ -60,6 +60,43 @@
+     _PyEM_TrampolineCall((PyCFunctionWithKeywords)(get), (obj), (PyObject*)(closure), NULL)
+ 
+ 
++#elif defined(__wasi__)
++
++/*
++ * Of a function of a library the runtime says how many parameters it has, and it is called with that
++ * many. Python's own functions, whose addresses come first, have the types they are called with.
++ */
++
++/* Addresses from here on may be a library's. */
++extern uintptr_t _PyWasm_own_end;
++
++/* Whether the function is known to take another number of parameters than `given`. */
++extern int _PyWasm_TakesOther(uintptr_t function, int given);
++
++/* Calls it with as many of the three as it takes. */
++extern PyObject *_PyWasm_CallAsItIs(uintptr_t function, PyObject *a, PyObject *b, PyObject *c);
++
++#define _PyWasm_IsOther(function, given) \
++    (((uintptr_t)(function) >= _PyWasm_own_end) && _PyWasm_TakesOther((uintptr_t)(function), (given)))
++
++#define _Py_EmscriptenTrampoline_Init(runtime)
++
++#define _PyCFunction_TrampolineCall(meth, self, args) \
++    (_PyWasm_IsOther((meth), 2) ? _PyWasm_CallAsItIs((uintptr_t)(meth), (self), (args), NULL) \
++                                : (meth)((self), (args)))
++
++#define _PyCFunctionWithKeywords_TrampolineCall(meth, self, args, kw) \
++    (_PyWasm_IsOther((meth), 3) ? _PyWasm_CallAsItIs((uintptr_t)(meth), (self), (args), (kw)) \
++                                : (meth)((self), (args), (kw)))
++
++#define descr_set_trampoline_call(set, obj, value, closure) \
++    (_PyWasm_IsOther((set), 3) ? (int)(uintptr_t)_PyWasm_CallAsItIs((uintptr_t)(set), (obj), (value), (PyObject *)(closure)) \
++                               : (set)((obj), (value), (closure)))
++
++#define descr_get_trampoline_call(get, obj, closure) \
++    (_PyWasm_IsOther((get), 2) ? _PyWasm_CallAsItIs((uintptr_t)(get), (obj), (PyObject *)(closure), NULL) \
++                               : (get)((obj), (closure)))
++
+ #else // defined(__EMSCRIPTEN__) && defined(PY_CALL_TRAMPOLINE)
+ 
+ #define _Py_EmscriptenTrampoline_Init(runtime)
+--- a/Objects/methodobject.c
++++ b/Objects/methodobject.c
+@@ -551,3 +551,84 @@
+     }
+     return _Py_CheckFunctionResult(tstate, func, result, NULL);
+ }
++
++#ifdef __wasi__
++/* How many parameters a library's functions have (pycore_emscripten_trampoline.h) */
++
++uintptr_t _PyWasm_own_end = 0;
++
++/* What is known of the addresses from _PyWasm_own_end to known_end: a byte each, 255 for "nobody knows". */
++static unsigned char *known;
++static uintptr_t known_end = 0;
++
++/* The runtime's `dl_param_counts`: how many functions there are from `from` on, and in `out` what up to `count` of them
++ * take. An interpreter that loads no libraries has none but its own; one that does defines this (image.mjs). */
++__attribute__((weak)) int
++_PyWasm_ParamCounts(uintptr_t from, size_t count, unsigned char *out)
++{
++    return 0;
++}
++
++/* Learns of the functions that were added since the last time. */
++static void
++learn_functions(void)
++{
++    size_t added = (size_t)_PyWasm_ParamCounts(known_end, 0, NULL);
++    if (added == 0) {
++        if (known_end == 0) {
++            _PyWasm_own_end = UINTPTR_MAX;
++        }
++        return;
++    }
++    size_t had = known_end - _PyWasm_own_end;
++    unsigned char *more = PyMem_RawRealloc(known, had + added);
++    if (more == NULL) {
++        return;
++    }
++    known = more;
++    _PyWasm_ParamCounts(known_end, added, known + had);
++    known_end += added;
++    if (had == 0) {
++        size_t own = 0;
++        while (own < added && known[own] == 255) {
++            own++;
++        }
++        _PyWasm_own_end += own;
++        memmove(known, known + own, added - own);
++    }
++}
++
++int
++_PyWasm_TakesOther(uintptr_t function, int given)
++{
++    if (function >= known_end) {
++        learn_functions();
++        if (function >= known_end) {
++            return 0;
++        }
++    }
++    if (function < _PyWasm_own_end) {
++        return 0;
++    }
++    int takes = known[function - _PyWasm_own_end];
++    return takes != given && takes != 255;
++}
++
++PyObject *
++_PyWasm_CallAsItIs(uintptr_t function, PyObject *a, PyObject *b, PyObject *c)
++{
++    switch (known[function - _PyWasm_own_end]) {
++        case 0:
++            return ((PyObject *(*)(void))function)();
++        case 1:
++            return ((PyObject *(*)(PyObject *))function)(a);
++        case 2:
++            return ((PyObject *(*)(PyObject *, PyObject *))function)(a, b);
++        case 3:
++            return ((PyObject *(*)(PyObject *, PyObject *, PyObject *))function)(a, b, c);
++        default:
++            /* Nobody has a value for the fourth. Of more than four, the call traps */
++            return ((PyObject *(*)(PyObject *, PyObject *, PyObject *, PyObject *))function)(a, b, c, NULL);
++    }
++}
++#endif

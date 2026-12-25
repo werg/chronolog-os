@@ -27,7 +27,7 @@ export const CC_BUILD_FORMAT = 'chronolog-build/cc/v1'
 // What packages/nix-autoport/clang/driver.c adds before the caller's arguments (paths into its
 // own lib tree and the working directory aside), and to a program's link.
 export const CC_DRIVER_DEFAULTS = Object.freeze([
-  '-D_WASI_EMULATED_PROCESS_CLOCKS', '-D_WASI_EMULATED_MMAN', '-mexception-handling', '-mllvm', '-wasm-enable-sjlj',
+  '-D_WASI_EMULATED_PROCESS_CLOCKS', '-mexception-handling', '-mllvm', '-wasm-enable-sjlj',
   '-mllvm', '-wasm-use-legacy-eh=false', '-ffile-prefix-map=<cwd>=.', '-Qunused-arguments',
   '-Wl,-z,stack-size=8388608', '-lchronolog-posix', '-lsetjmp',
 ])

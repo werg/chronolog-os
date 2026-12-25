@@ -65,7 +65,7 @@ test('a prebuilt tool build is pinned under its build key, and a program that ca
   await assert.rejects(prebuildWasiToolBuilds(cas, new Uint8Array([0, 97, 115, 109, 9, 9, 9, 9])), /^Error: WASI_PREBUILD_FAILED:[0-9a-f]{64}: /u)
 })
 
-test('the image gives a command its index\'s limits, else 64 MiB and, when it cannot start others, a fuel budget', async () => {
+test('the image gives a command its index\'s limits, else 1 GiB and, when it cannot start others, a fuel budget', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const files = { 'leaf/bin/grow': GROW, 'spawner/bin/make': runner('cc'), 'big/bin/spin': SPIN }
   const pkg = (attr, name, limits) => ({ attr, pname: attr, version: '1', data: [], commands: [{ name, ...(limits ? { limits } : {}) }] })

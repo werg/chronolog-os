@@ -15,6 +15,8 @@ int fstat(int, struct stat *) __asm__("chronolog_fstat");
 int chmod(const char *, mode_t) __asm__("chronolog_chmod");
 int fchmod(int, mode_t) __asm__("chronolog_fchmod");
 int fchmodat(int, const char *, mode_t, int) __asm__("chronolog_fchmodat");
+int mkdir(const char *, mode_t) __asm__("chronolog_mkdir");
+int mkdirat(int, const char *, mode_t) __asm__("chronolog_mkdirat");
 int lchmod(const char *, mode_t);
 mode_t umask(mode_t);
 int mkfifo(const char *, mode_t);

@@ -1,5 +1,5 @@
 """What sitecustomize adapts when a program first imports it, so that a program which does not
-pays nothing: pip, asyncio's event loop, and finding commands.
+pays nothing: pip, asyncio's event loop, multiprocessing's queue, and finding commands.
 """
 import os
 import sys
@@ -31,6 +31,8 @@ class _Patched:
             _executor(module)
         elif self._name == 'asyncio.unix_events':
             _child_watcher(module)
+        elif self._name == 'multiprocessing.queues':
+            _queue(module)
         elif self._name == 'shutil':
             _which(module)
         else:
@@ -85,6 +87,24 @@ def _child_watcher(module):
             except OSError:
                 pass
     module.os = Os()
+
+
+def _queue(module):
+    """A queue sends in a thread, so that put() never waits for a reader. Without threads put() sends itself, and waits
+    where the pipe is full."""
+    def put(self, obj, block=True, timeout=None):
+        if self._closed:
+            raise ValueError(f'Queue {self!r} is closed')
+        if not self._sem.acquire(block, timeout):
+            raise module.Full
+        try:
+            data = module._ForkingPickler.dumps(obj)
+            with self._wlock:
+                self._send_bytes(data)
+        except BaseException:
+            self._sem.release()
+            raise
+    module.Queue.put = put
 
 
 def _which(module):

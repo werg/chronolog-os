@@ -5,20 +5,31 @@
 # wheel is compiled against the resulting pyconfig.h. So what the interpreter takes from the library
 # is chosen here: remove a name to add it to Python, which changes the interpreter and its wheels.
 ac_cv_func_pipe=yes
+# Upstream answers that WASI has no sys/resource.h; this library has one, for the resource module.
+ac_cv_header_sys_resource_h=yes
+# Upstream's answers for a runtime without modes: its posixmodule then makes os.chmod succeed and
+# change nothing. This system keeps modes (wasi_ext.path_chmod), and has a umask.
+ac_cv_func_chmod=yes
+ac_cv_func_fchmod=yes
+ac_cv_func_fchmodat=yes
+ac_cv_func_umask=yes
+# A link's mode cannot change: with os.lchmod, shutil would try, and fail to copy a tree with links.
+ac_cv_func_lchmod=no
+# mmap is for the module of that name, which asks for the header only. With this answer Python would take
+# the arenas of its own allocator from it too, where malloc gives them sooner.
+ac_cv_func_mmap=no
 
 for name in \
-  alarm bind bind_textdomain_codeset chown chroot connect fchown fchownat flock futimes \
-  gai_strerror getaddrinfo getegid geteuid getgid getgrent getgrgid getgrgid_r getgrnam_r \
-  getgrouplist getgroups gethostbyaddr gethostbyname getitimer getloadavg getlogin_r getnameinfo \
-  getpeername getpriority getprotobyname getpwent getpwnam_r getpwuid getpwuid_r getrandom \
-  getresgid getresuid getservbyname getservbyport getsid getsockname getuid grantpt hstrerror \
-  initgroups lchown listen lockf lutimes madvise nice pause posix_openpt ptsname recvfrom \
-  sched_get_priority_max sched_setaffinity sched_setparam sched_setscheduler sendto setegid seteuid \
-  setgid setgroups sethostname setitimer setpgid setpgrp setpriority setregid setresgid setresuid \
-  setreuid setsid setsockopt setuid shm_open shm_unlink sigaltstack sigrelse sigwait socket socketpair sync tempnam \
-  tmpfile umask unlockpt wait3 wait4
+  alarm bind bind_textdomain_codeset chown chroot connect fchown fchownat futimes gai_strerror \
+  getaddrinfo getgrouplist getgroups gethostbyaddr gethostbyname getitimer getloadavg getlogin_r \
+  getnameinfo getpeername getpriority getprotobyname getrandom getresgid getresuid getservbyname \
+  getservbyport getsockname grantpt hstrerror initgroups lchown listen lutimes \
+  nice pause posix_openpt ptsname recvfrom sched_get_priority_max sched_setaffinity sched_setparam \
+  sched_setscheduler sendto setegid seteuid setgid setgroups sethostname setitimer \
+  setpriority setregid setresgid setresuid setreuid setsockopt setuid shm_open shm_unlink \
+  sigaltstack sigrelse sigwait socket socketpair sync tempnam tmpfile unlockpt
 do eval "ac_cv_func_$name=no"; done
-for name in grp libintl netdb net_if syslog sys_sysmacros; do eval "ac_cv_header_${name}_h=no"; done
+for name in libintl netdb net_if syslog sys_sysmacros; do eval "ac_cv_header_${name}_h=no"; done
 ac_cv_device_macros=no
 ac_cv_struct_addrinfo=no
 ac_cv_member_struct_passwd_pw_gecos=no

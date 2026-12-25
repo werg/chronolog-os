@@ -33,7 +33,7 @@ let
   sdk = import ./wasi-sdk.nix { pkgs = native; };
   tools = import ./toolchain.nix { inherit native sdk; };
   libffi = import ./libffi.nix { inherit native sdk; };
-  cpython = import ./cpython.nix { inherit native sdk; inherit (tools) zlib posix; libffi = libffi.library; };
+  cpython = import ./cpython.nix { inherit native sdk; inherit (tools) zlib bzip2 xz posix; libffi = libffi.library; };
   # The build-platform interpreter that runs PEP 517 backends; the same 3.13 as the target, so
   # Cython and bytecode match it. numpy is the same release as wheel.numpy, for what builds import
   # or cimport at build time (f2py, code generators, .pxd files); headers come from the wheel.
@@ -103,6 +103,8 @@ let
     libffi = "${libffi.library}";
     posix = "${tools.posix}";
     zlib = "${tools.zlib}";
+    bzip2 = "${tools.bzip2}";
+    xz = "${tools.xz}";
   });
   mkImage = { name, exts, entry ? null, ldflags ? [ ], optimize ? false, dynamic ? false }:
     native.runCommand "chronolog-python-image-${name}" {

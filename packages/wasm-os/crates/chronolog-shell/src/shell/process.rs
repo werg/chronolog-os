@@ -1,5 +1,4 @@
-//! The commands about processes: those that run another one, locks, limits and `yes`. A run's
-//! processes run one at a time, each to its end before whoever started it goes on.
+//! The commands about processes: those that run another one, locks, limits and `yes`.
 use super::Shell;
 use crate::coreutils::resolve_path;
 use crate::support::{endless, unsupported};
@@ -60,6 +59,7 @@ impl Shell {
         // As a process of its own
         let mut child = self.child_of_rest();
         child.env = self.exported();
+        child.beside = self.beside.take();
         child.dispatch(command, &args[at + 1..], stdin, stdout, stderr)
     }
 

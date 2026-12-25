@@ -583,13 +583,28 @@ pub fn uniq(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     fs::write(resolve_path(cwd, to), out).map_or_else(|e| { let _ = writeln!(stderr, "uniq: {to}: {e}"); 1 }, |()| 0)
 }
 
-/// The characters a set of `tr` names, or None when a class in it has no name `tr` knows.
-fn tr_set(text: &str) -> Option<Vec<char>> {
+/// The characters a set of `tr` names, and where its `[c*]` is with the `c`, which the other set's
+/// length says how often to repeat. None when a class in it has no name `tr` knows, or it is otherwise no set.
+fn tr_set(text: &str) -> Option<(Vec<char>, Option<(usize, char)>)> {
     let text = String::from_utf8_lossy(&escapes(text, Escapes::Printf).0).into_owned();
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
+    let mut fill = None;
     let mut i = 0;
     while i < chars.len() {
+        // `[c*n]`, n in octal if it begins with 0, and `[c*]`
+        if chars[i] == '[' && chars.get(i + 2) == Some(&'*') {
+            let digits = chars.get(i + 3..)?.iter().take_while(|c| c.is_ascii_digit()).count();
+            if chars.get(i + 3 + digits) == Some(&']') {
+                let number: String = chars[i + 3..i + 3 + digits].iter().collect();
+                let times = if number.is_empty() { 0 } else { usize::from_str_radix(&number, if number.starts_with('0') { 8 } else { 10 }).ok()? };
+                if times > 1 << 16 { return None; }
+                if times == 0 && fill.replace((out.len(), chars[i + 1])).is_some() { return None; }
+                out.extend(std::iter::repeat(chars[i + 1]).take(times));
+                i += 4 + digits;
+                continue;
+            }
+        }
         if chars[i] == '[' && chars.get(i + 1) == Some(&':') {
             if let Some(end) = (i + 2..chars.len()).find(|&e| chars[e] == ':' && chars.get(e + 1) == Some(&']')) {
                 let name: String = chars[i..=end + 1].iter().collect();
@@ -610,7 +625,7 @@ fn tr_set(text: &str) -> Option<Vec<char>> {
         out.push(chars[i]);
         i += 1;
     }
-    Some(out)
+    Some((out, fill))
 }
 
 pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -623,11 +638,18 @@ pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec
         let _ = writeln!(stderr, "tr: {}", unsupported(format!("unsupported option {option}")));
         return 1;
     }
-    let mut sets = Vec::new();
+    let mut sets: Vec<Vec<char>> = Vec::new();
     for name in names {
         match tr_set(name) {
-            Some(set) => sets.push(set),
-            None => {
+            // The first set has no `[c*]`; in the second it is as often as the first is longer, once at least
+            Some((mut set, fill)) if fill.is_none() || sets.len() == 1 => {
+                if let Some((at, c)) = fill {
+                    let times = sets[0].len().saturating_sub(set.len()).max(1);
+                    set.splice(at..at, std::iter::repeat(c).take(times));
+                }
+                sets.push(set);
+            }
+            _ => {
                 let _ = writeln!(stderr, "tr: invalid set '{name}'");
                 return 1;
             }
@@ -651,6 +673,16 @@ pub fn tr(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec
         if translates { Some(*sets[1].get(at).or(sets[1].last()).unwrap_or(&c)) } else { Some(c) }
     };
     let ascii: Vec<Option<char>> = (0..128u8).map(|b| change(char::from(b))).collect();
+    // Text of ASCII alone, as most is: a byte for each byte
+    if !has('s') && stdin.is_ascii() && ascii.iter().flatten().all(char::is_ascii) {
+        if ascii.iter().all(Option::is_some) {
+            let table: Vec<u8> = ascii.iter().flatten().map(|c| *c as u8).collect();
+            stdout.extend(stdin.iter().map(|b| table[usize::from(*b)]));
+        } else {
+            stdout.extend(stdin.iter().filter_map(|b| ascii[usize::from(*b)]).map(|c| c as u8));
+        }
+        return 0;
+    }
     let squeezed: BTreeSet<char> = if has('s') { sets[sets.len() - 1].iter().copied().collect() } else { BTreeSet::new() };
     // With one set, `-cs` squeezes what is not in it
     let squeezes = |c: char| has('s') && (squeezed.contains(&c) != (complement && sets.len() == 1));

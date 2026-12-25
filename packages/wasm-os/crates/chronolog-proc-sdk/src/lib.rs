@@ -78,6 +78,10 @@ extern "C" {
     fn ext_posix_spawn(path: i32, path_len: i32, argv: i32, argv_len: i32, actions: i32, count: i32, pid_out: i32) -> i32;
     #[link_name = "waitpid"]
     fn ext_waitpid(pid: i32, status_out: i32, options: i32) -> i32;
+    #[link_name = "proc_kill"]
+    fn ext_proc_kill(pid: i32, signal: i32) -> i32;
+    #[link_name = "proc_ids"]
+    fn ext_proc_ids(out: i32) -> i32;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -86,6 +90,10 @@ unsafe fn ext_pipe(_fds: i32) -> i32 { 52 }
 unsafe fn ext_posix_spawn(_p: i32, _pl: i32, _a: i32, _al: i32, _ac: i32, _c: i32, _o: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_waitpid(_pid: i32, _out: i32, _options: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_proc_kill(_pid: i32, _signal: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_proc_ids(_out: i32) -> i32 { 52 }
 
 const INITIAL_BUF: usize = 8192;
 
@@ -496,8 +504,7 @@ pub enum Stdin<'a> {
 
 /// Run the Wasm program file at the absolute `path` (`./hello` after the caller resolved it, or a
 /// package file such as `/pkg/python3/bin/python3.wasm`) with `stdin`, capturing its output, as
-/// `spawn_package` does for a package's command. What it writes goes to files of the run, of any
-/// size, and is read once it has ended.
+/// `spawn_package` does for a package's command.
 pub fn spawn_path(
     path: &str,
     args: &[String],
@@ -505,11 +512,81 @@ pub fn spawn_path(
     cwd: &str,
     stdin: Stdin,
 ) -> Result<SpawnResult, String> {
+    start_path(path, args, env, cwd, stdin)?.wait()
+}
+
+/// End this program by a signal, as one that does not take it.
+pub fn die(signal: i32) -> ! {
+    let mut ids = [0i32; 2];
+    if unsafe { ext_proc_ids(ids.as_mut_ptr() as i32) } == 0 { unsafe { ext_proc_kill(ids[0], signal) }; }
+    std::process::exit(128 + signal)
+}
+
+/// A program that was started and runs beside this one.
+pub struct Running {
+    pid: i32,
+    status: Option<i32>,
+    out: Spool,
+    err: Spool,
+    /// The file it reads its input from.
+    _given: Option<Spool>,
+}
+
+impl Running {
+    /// Whether it has ended, without waiting for it.
+    pub fn ended(&mut self) -> bool {
+        if self.status.is_none() {
+            let mut status = 0i32;
+            // WNOHANG: `ERRNO_AGAIN` while it runs, and any other refusal is for `wait` to tell
+            match unsafe { ext_waitpid(self.pid, &mut status as *mut i32 as i32, 1) } {
+                0 => self.status = Some(status),
+                rc => return rc != ERRNO_AGAIN,
+            }
+        }
+        true
+    }
+
+    /// Send it a signal: whether it took it.
+    pub fn kill(&self, signal: i32) -> bool {
+        unsafe { ext_proc_kill(self.pid, signal) == 0 }
+    }
+
+    /// Wait for its end: its status and all it wrote.
+    pub fn wait(mut self) -> Result<SpawnResult, String> {
+        let status = match self.status {
+            Some(status) => status,
+            None => {
+                let mut status = 0i32;
+                let rc = unsafe { ext_waitpid(self.pid, &mut status as *mut i32 as i32, 0) };
+                if rc != 0 { return Err(format!("errno:{rc}")) }
+                status
+            }
+        };
+        let stdout = self.out.read().map_err(|e| format!("spawn_stdout:{e}"))?;
+        let stderr = self.err.read().map_err(|e| format!("spawn_stderr:{e}"))?;
+        // waitpid's status: the exit code in the second byte, or the signal in the low seven bits.
+        let signal = status & 0x7f;
+        if signal != 0 {
+            return Ok(SpawnResult { exit_code: 128 + signal, signal: Some(signal), stdout, stderr });
+        }
+        Ok(SpawnResult { exit_code: (status >> 8) & 255, signal: None, stdout, stderr })
+    }
+}
+
+/// Start what `spawn_path` runs, and go on beside it. What it writes goes to files of the run, of
+/// any size, which `Running::wait` reads once it has ended.
+pub fn start_path(
+    path: &str,
+    args: &[String],
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &str,
+    stdin: Stdin,
+) -> Result<Running, String> {
     use std::io::Write;
     let mut given = None;
     let in_r = match stdin {
         Stdin::File(file) => file,
-        // The child runs inside posix_spawn, so all its input waits there first
+        // Nobody writes to the child once it runs, so all its input waits there first
         Stdin::Bytes(bytes) if bytes.len() <= PIPE_ROOM => {
             let (in_r, mut in_w) = pipe_pair()?;
             in_w.write_all(bytes).map_err(|e| format!("spawn_stdin:{e}"))?;
@@ -522,8 +599,8 @@ pub fn spawn_path(
             spool.reader().map_err(failed)?
         }
     };
-    let mut out = Spool::new().map_err(|e| format!("spawn_stdout:{e}"))?;
-    let mut err = Spool::new().map_err(|e| format!("spawn_stderr:{e}"))?;
+    let out = Spool::new().map_err(|e| format!("spawn_stdout:{e}"))?;
+    let err = Spool::new().map_err(|e| format!("spawn_stderr:{e}"))?;
     let mut argv = Vec::new();
     for a in args { argv.extend_from_slice(a.as_bytes()); argv.push(0); }
     let mut envs = Vec::new();
@@ -541,17 +618,7 @@ pub fn spawn_path(
     };
     drop(in_r);
     if rc != 0 { return Err(format!("errno:{rc}")) }
-    let mut status = 0i32;
-    let rc = unsafe { ext_waitpid(pid, &mut status as *mut i32 as i32, 0) };
-    if rc != 0 { return Err(format!("errno:{rc}")) }
-    let stdout = out.read().map_err(|e| format!("spawn_stdout:{e}"))?;
-    let stderr = err.read().map_err(|e| format!("spawn_stderr:{e}"))?;
-    // waitpid's status: the exit code in the second byte, or the signal in the low seven bits.
-    let signal = status & 0x7f;
-    if signal != 0 {
-        return Ok(SpawnResult { exit_code: 128 + signal, signal: Some(signal), stdout, stderr });
-    }
-    Ok(SpawnResult { exit_code: (status >> 8) & 255, signal: None, stdout, stderr })
+    Ok(Running { pid, status: None, out, err, _given: given })
 }
 
 /// The most of a stream that an answer to `spawn` holds.
@@ -601,18 +668,20 @@ fn spawn_request(req: &Value) -> Result<SpawnResult, String> {
 const B64_ENC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub fn b64_encode(data: &[u8]) -> String {
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(B64_ENC[((n >> 18) & 63) as usize] as char);
-        out.push(B64_ENC[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { B64_ENC[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { B64_ENC[(n & 63) as usize] as char } else { '=' });
+    let four = |a: u8, b: u8, c: u8| {
+        let n = u32::from(a) << 16 | u32::from(b) << 8 | u32::from(c);
+        [18, 12, 6, 0].map(|shift| B64_ENC[(n >> shift & 63) as usize])
+    };
+    let mut out = vec![b'='; data.len().div_ceil(3) * 4];
+    let whole = data.chunks_exact(3);
+    let rest = whole.remainder();
+    for (to, from) in out.chunks_exact_mut(4).zip(whole) { to.copy_from_slice(&four(from[0], from[1], from[2])); }
+    if !rest.is_empty() {
+        // One byte makes two characters, and two make three
+        let (at, last) = (data.len() / 3 * 4, four(rest[0], rest.get(1).copied().unwrap_or(0), 0));
+        out[at..=at + rest.len()].copy_from_slice(&last[..=rest.len()]);
     }
-    out
+    String::from_utf8(out).expect("base64 is ASCII")
 }
 
 pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
@@ -704,7 +773,7 @@ mod tests {
 
     #[test]
     fn base64_round_trips_partial_and_full_groups() {
-        for (bytes, encoded) in [(b"".as_slice(), ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v")] {
+        for (bytes, encoded) in [(b"".as_slice(), ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v"), (b"foob", "Zm9vYg=="), (b"\xff\x00\xfe\x10\x83", "/wD+EIM=")] {
             assert_eq!(b64_encode(bytes), encoded);
             assert_eq!(b64_decode(encoded).unwrap(), bytes);
         }

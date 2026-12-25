@@ -39,3 +39,5 @@ clang-image-*.tar.zst
 /.cache/
 # Declarations generated from the source (scripts/build-types.mjs)
 /packages/wasm-os/types/
+# CPython's own test suite, fetched by scripts/cpython-tests.mjs
+/.cpython-tests/

@@ -1,0 +1,62 @@
+//! The output of a shell that is a program's whole life (`sh script`, `sh -c commands`) goes out while
+//! it runs: before a program starts or is waited for, and else after some commands. Whoever reads it
+//! sees it come, and a shell that a signal ends has written what it had to say.
+use super::{sdk, Shell};
+use std::io::{ErrorKind, Write};
+
+pub(super) const SIGPIPE: i32 = 13;
+/// The most commands and bytes that output waits for.
+const COMMANDS: u32 = 64;
+const BYTES: usize = 32 << 10;
+
+/// Which buffers are this program's own output, by address (they outlive the shell), and how many
+/// commands ended since they were written. A command's output that goes elsewhere has other buffers.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Output {
+    buffers: Option<[*const Vec<u8>; 2]>,
+    commands: u32,
+}
+
+impl Shell {
+    /// `stdout` and `stderr` are this program's own output, for as long as this shell is used.
+    pub fn owns(&mut self, stdout: &Vec<u8>, stderr: &Vec<u8>) {
+        self.own.buffers = Some([stdout, stderr]);
+    }
+
+    pub(super) fn statement_done(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        if self.own.buffers.is_none() { return; }
+        self.own.commands += 1;
+        if self.own.commands >= COMMANDS || stdout.len() + stderr.len() >= BYTES { self.write_out(stdout, stderr); }
+    }
+
+    /// Write what there is of this program's own output.
+    pub(super) fn write_out(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        let Some([out, err]) = self.own.buffers else { return };
+        self.own.commands = 0;
+        let written = pass(out, stdout, &mut std::io::stdout());
+        let _ = pass(err, stderr, &mut std::io::stderr());
+        if written.is_err_and(|e| e.kind() == ErrorKind::BrokenPipe) { sdk::die(SIGPIPE); }
+    }
+}
+
+fn pass(own: *const Vec<u8>, buffer: &mut Vec<u8>, to: &mut impl Write) -> std::io::Result<()> {
+    if !std::ptr::eq(own, buffer) || buffer.is_empty() { return Ok(()); }
+    let written = to.write_all(buffer).and_then(|()| to.flush());
+    buffer.clear();
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_own_buffer_goes_out() {
+        let (mut own, mut other, mut to) = (b"own".to_vec(), b"other".to_vec(), Vec::new());
+        let at: *const Vec<u8> = &own;
+        pass(at, &mut other, &mut to).unwrap();
+        assert_eq!((&other[..], &to[..]), (&b"other"[..], &b""[..]));
+        pass(at, &mut own, &mut to).unwrap();
+        assert_eq!((&own[..], &to[..]), (&b""[..], &b"own"[..]));
+    }
+}

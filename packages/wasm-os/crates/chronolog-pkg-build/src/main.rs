@@ -35,7 +35,7 @@ fn run() -> Result<ExitCode, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let plan = plan::Plan::parse(&bytes)?;
     let Some(keep) = keep else {
-        let tasks = plan::tasks(&plan, &|_| plan::Have::Nothing)?;
+        let tasks = plan::tasks(&plan, &|_| plan::Have::Nothing, &plan::in_the_os)?;
         println!("{}", json!({ "derivation": plan.root()?, "uses": realise::commands(&tasks) }));
         return Ok(ExitCode::SUCCESS);
     };

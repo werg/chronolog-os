@@ -893,8 +893,16 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
         let _ = writeln!(stdout, "{}", parts.join(" "));
     };
     let count = |data: &[u8]| {
-        let text = String::from_utf8_lossy(data);
-        [data.iter().filter(|&&b| b == b'\n').count(), text.split_whitespace().count(), text.chars().count(), data.len(), text.lines().map(|line| line.chars().count()).max().unwrap_or(0)]
+        // Only what is shown: the text is read as characters for words, characters and the longest line alone
+        let text = if shown.iter().any(|i| matches!(i, 1 | 2 | 4)) { String::from_utf8_lossy(data) } else { "".into() };
+        let of = |i: usize, number: &dyn Fn() -> usize| if shown.contains(&i) { number() } else { 0 };
+        [
+            of(0, &|| data.iter().filter(|&&b| b == b'\n').count()),
+            of(1, &|| text.split_whitespace().count()),
+            of(2, &|| text.chars().count()),
+            data.len(),
+            of(4, &|| text.lines().map(|line| line.chars().count()).max().unwrap_or(0)),
+        ]
     };
     if files.is_empty() {
         line(count(stdin), None);

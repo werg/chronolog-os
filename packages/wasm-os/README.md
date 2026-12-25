@@ -134,8 +134,8 @@ is stopped leaves no error in the page. The OS and its image are the same.
 - Commands have processes as POSIX programs expect them (`fork`, `exec`, pipes, signals), and a signal
   stops a command. `make` is GNU make 4.4.1. `grep`, `patch`, `zip` and `unzip` are programs of the
   image.
-- `node` has the modules a build uses, streams, `WebAssembly` (2.0 without SIMD) and answers its
-  everyday options. `npm` gives every package the version it asks for, side by side where two differ,
+- `node` has the modules a build uses, streams, `WebAssembly` (2.0 without SIMD: build a
+  module for it with `cc -mno-simd128`) and answers its everyday options. `npm` gives every package the version it asks for, side by side where two differ,
   and follows a lock file.
 - Python has `sqlite3`, `asyncio` and `subprocess`.
 - The shell has `pushd`, `alias`, `globstar`, `umask`, `printf %q`, `declare -A`, `readonly`, jobs and
@@ -349,7 +349,7 @@ Set either service topic to `null` to omit it. The CLI accepts
   the image's `/pkg` mounts; the spawn adds the packages installed since.
   `python`/`python3` run CPython's REPL or a script whose `input()` waits for
   the terminal, and `ipython` runs `python3 -m chronolog_ipython`, each with
-  `PYTHON_FUEL` (32 billion, enough for a pip install) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
+  `PYTHON_FUEL` (256 billion, enough for a pip install of numpy and pandas) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
   `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
 What a run or process writes to other topics (files for the drive, rows, pushes,

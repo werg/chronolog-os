@@ -32,18 +32,27 @@ int __chronolog_waits_on_terminal(int fd) {
     !(st.fs_flags & __WASI_FDFLAGS_NONBLOCK);
 }
 
+/* The call waited until a signal came: AGAIN of a descriptor without O_NONBLOCK. */
+static int interrupted(int fd, int32_t rc) {
+  __wasi_fdstat_t st;
+  return rc == __WASI_ERRNO_AGAIN && !__wasi_fd_fdstat_get(fd, &st) && !(st.fs_flags & __WASI_FDFLAGS_NONBLOCK);
+}
+
 int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int32_t count, int32_t nread) {
   for (;;) {
     int32_t rc = __chronolog_real_fd_read(fd, iovs, count, nread);
-    if (rc != __WASI_ERRNO_AGAIN || !__chronolog_waits_on_terminal(fd)) return rc;
+    if (!interrupted(fd, rc)) return rc;
     if (__chronolog_signals_dispatch()) return __WASI_ERRNO_INTR;
   }
 }
 
 int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int32_t count, int32_t nwritten) {
-  int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
-  if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
-  return rc;
+  for (;;) {
+    int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
+    if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
+    if (!interrupted(fd, rc)) return rc;
+    if (__chronolog_signals_dispatch()) return __WASI_ERRNO_INTR;
+  }
 }
 
 /* The runtime calls a stream (standard input, a pipe, the terminal) a bad descriptor for seeking.
@@ -63,6 +72,7 @@ int32_t __imported_wasi_snapshot_preview1_fd_tell(int32_t fd, int32_t at) {
 
 /* A closed descriptor forgets its close-on-exec mark, so a later spawn does not close it again. */
 int32_t __imported_wasi_snapshot_preview1_fd_close(int32_t fd) {
+  if (__chronolog_locks_close) __chronolog_locks_close(fd);
   int32_t rc = __chronolog_real_fd_close(fd);
   if (rc == 0) __chronolog_cloexec_set(fd, 0);
   return rc;
@@ -96,7 +106,9 @@ int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, i
   for (;;) {
     rc = __chronolog_real_poll_oneoff((int32_t)copy, out, count, nevents);
     if (rc != __WASI_ERRNO_AGAIN) break;
-    if (__chronolog_signals_dispatch()) { rc = __WASI_ERRNO_INTR; break; }
+    /* SA_RESTART starts no poll and no sleep again. */
+    unsigned long before = __chronolog_signals_handled();
+    if (__chronolog_signals_dispatch() || __chronolog_signals_handled() != before) { rc = __WASI_ERRNO_INTR; break; }
   }
   if (copy != local) free(copy);
   return rc;

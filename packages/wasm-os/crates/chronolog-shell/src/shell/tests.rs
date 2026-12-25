@@ -278,6 +278,12 @@ fn wc_prints_filenames_and_total_and_git_accepts_global_c_and_cap_c() {
     assert!(out.contains(&format!("2 {f2s}")), "got: {out}");
     assert!(out.contains("5 total"), "got: {out}");
 
+    // Each number alone, and together: lines, words, characters, bytes, longest line
+    for (flag, number) in [("-l", "2"), ("-w", "3"), ("-m", "11"), ("-c", "12"), ("-L", "6")] {
+        let (st, out, err) = run_with(&[], &format!("printf 'h\\303\\251 abc\\nxyz\\n' | wc {flag}"));
+        assert_eq!((st, err.as_str(), out.trim()), (0, "", number), "wc {flag}");
+    }
+
     // Stdin wc -l omits filename
     let (st, out, err) = run_with(&[], "printf 'x\\ny\\n' | wc -l");
     assert_eq!((st, err.as_str()), (0, ""));
@@ -625,6 +631,9 @@ fn env_changes_directory_and_splits_words() {
     assert_eq!(with("env -C sub").0, 125);
     assert_eq!(with("env -i --unset=A X=1; env -u A -uB printenv A B; echo $?; env -i -0 X=1 Y=2 | tr '\\0' ,").1, "X=1\n1\nX=1,Y=2,");
     assert_eq!(with(r#"env -S "A=5 printenv A"; env -S'printf "%s|" "a b" c\ d' e"#).1, "5\na b|c d|e|");
+    // The name a program is started with: its own scripts and commands keep theirs
+    assert_eq!(with("env --argv0=other printf %s a; env -a other -C sub ./tool b; echo $?"), (0, format!("a{d}/sub:b:1\n0\n"), String::new()));
+    assert_eq!(with("env --argv0").0, 125);
     // After an assignment comes the command, whatever it looks like
     assert_eq!(with("env A=1 -i").0, 127);
     assert_eq!(with(r#"env -S "'a""#).0, 125);
@@ -1373,6 +1382,7 @@ fn the_text_tools_take_their_other_options() {
         (r##"printf 'a\t\n\n\n\001b\303\251\177\n' | cat -A; printf 'a\n\n\nb' | cat -bs; echo; printf 'a\n' | cat -E; printf '\ta\n' | cat -nT; printf 'a\n' | cat --show-all"##, 0, "a^I$\n$\n$\n^AbM-CM-)^?$\n     1\ta\n\n     2\tb\na$\n     1\t^Ia\na$\n"),
         (r##"printf 'Feb 2\nfoo\nJan 1\ndec\n' | sort -M; printf '1e3\n20\n-1\nx\n' | sort -g; printf 'a-c\nab\na d\n' | sort -d; printf '2 Mar\n1 Mar\n3 Jan\n' | sort -k2,2M -k1,1n"##, 0, "foo\nJan 1\nFeb 2\ndec\nx\n-1\n20\n1e3\na d\nab\na-c\n3 Jan\n1 Mar\n2 Mar\n"),
         (r##"printf '1 a\n2 a\n3 b\n' | uniq -f1; printf 'xa\nya\nyb\n' | uniq -s1 -c; printf 'aab\naac\n' | uniq -w2; printf 'a\na\nb\nc\nc\n' | uniq -D; printf 'a\0a\0b\0' | uniq -z | tr '\0' ,; printf 'A\na\nb\n' | uniq --all-repeated -i"##, 0, "1 a\n3 b\n      2 xa\n      1 yb\naab\na\na\nc\nc\na,b,A\na\n"),
+        (r##"echo aXbé | tr abX é_-; echo aXb | tr abX é_-; echo aXbé | tr -d Xé; echo aXb | tr -d X; echo aXbé | tr -c 'ab\n' .; echo aXb | tr -c 'ab\n' .; echo aXb | tr a-z A-Z"##, 0, "é-_é\né-_\nab\nab\na.b.\na.b\nAXB\n"),
         (r##"echo aXbXc | tr -t Xbc -_; printf 'abc\nde\n' | wc -L; printf 'a\n\nb\n' | nl -w3 -s:; printf 'a\nb\n' | nl -v5 -i5 -nrz; printf 'a\n\n' | nl -ba -nln -w2 -s'|'; printf 'a\nb' | tac; echo; seq -f 'n%03g' 2; seq --format=%.2f 1 .5 2"##, 0, "a-_-c\n3\n  1:a\n    \n  2:b\n000005\ta\n000010\tb\n1 |a\n2 |\nba\n\nn001\nn002\n1.00\n1.50\n2.00\n"),
         (r##"printf 'a\nb\n' | sed '1i\  two'; printf 'a\n' | sed '1a\   x'; printf '#n\n1p\n' > @/n; printf 'a\nb\n' | sed -f @/n; printf 'a\nb\n' | sed --expression=1d; printf 'a\nb\n' | sed --file=@/n"##, 0, "  two\na\nb\na\n   x\na\nb\na\n"),
         (r##"cd @; printf '\0bin\nx\n' > b; grep bin b 2> /dev/null; echo $?; grep -c bin b; grep -I bin b; echo $?; grep -a bin b | wc -c; grep -l bin b; printf 'a\0b\n' | grep b 2> /dev/null | wc -c"##, 0, "0\n1\n1\n5\nb\n0\n"),
@@ -1422,4 +1432,13 @@ fn a_configure_script_learns_the_system_from_its_site_file() {
     let site = r#"f=/etc/config.site; test -f $f && test -r $f && sed 's/^/| /' $f | tail -n 1; build_alias=; . $f; echo $build_alias; build_alias=mine; . $f; echo $build_alias; cat < $f | wc -l; test -f /etc/other.site || echo none"#;
     let (status, out, err) = run_both(site, "");
     assert_eq!((status, out.as_str(), err.as_str()), (0, "| test -n \"$build_alias\" || build_alias=wasm32-unknown-wasi\nwasm32-unknown-wasi\nmine\n2\nnone\n", ""));
+}
+
+#[test]
+fn tr_repeats_a_character_as_often_as_the_other_set_wants() {
+    let out = |script: &str| run(script, "", 0);
+    assert_eq!(out("echo abcde | tr abcde 'x[-*]y'; echo abcde | tr abcde '[-*2]z'"), "x---y\n--zzz\n");
+    // As the configure of a package reads its name: what is not a letter becomes a dash
+    assert_eq!(out("printf 'a1 b.c' | tr -c '[:alpha:]' '[-*]'"), "a--b-c");
+    assert_eq!(out("echo ab | tr '[x*]' ab; echo $?"), "1\n");
 }

@@ -154,6 +154,57 @@ test('cc -shared makes a side module the wheel audit accepts', { timeout: 300_00
   assert.equal(createHash('sha256').update(so).digest('hex'), info.sha256)
 })
 
+test('Python calls the functions of an extension with as many arguments as they take', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  // Declared as C lets one declare them, with too few parameters or too many. NumPy has both kinds.
+  const loose = `#include <Python.h>
+static long kept = 7;
+static PyObject *none(void) { return PyUnicode_FromString("none"); }
+static PyObject *one(PyObject *self) { return PyUnicode_FromString("one"); }
+static PyObject *three(PyObject *self, PyObject *arg, PyObject *kwargs) { return PyUnicode_FromFormat("three %R %s", arg, kwargs ? "more" : "NULL"); }
+static PyObject *plain(PyObject *self, PyObject *arg) { return PyUnicode_FromFormat("plain %R", arg); }
+static PyMethodDef functions[] = {
+  {"none", (PyCFunction)(void (*)(void))none, METH_NOARGS}, {"one", (PyCFunction)(void (*)(void))one, METH_NOARGS},
+  {"named", (PyCFunction)(void (*)(void))plain, METH_VARARGS | METH_KEYWORDS}, {"three", (PyCFunction)(void (*)(void))three, METH_O},
+  {"plain", plain, METH_O}, {0}};
+static PyObject *get(PyObject *self) { return PyLong_FromLong(kept); }
+static int set(PyObject *self, PyObject *value) {
+  if (!value) { PyErr_SetString(PyExc_TypeError, "it stays"); return -1; }
+  kept = PyLong_AsLong(value);
+  return kept == -1 && PyErr_Occurred() ? -1 : 0;
+}
+static PyGetSetDef attributes[] = {{"kept", (getter)(void (*)(void))get, (setter)(void (*)(void))set}, {0}};
+static PyMethodDef methods[] = {{"one", (PyCFunction)(void (*)(void))one, METH_NOARGS}, {"three", (PyCFunction)(void (*)(void))three, METH_VARARGS}, {0}};
+static PyTypeObject Thing = {PyVarObject_HEAD_INIT(NULL, 0) .tp_name = "loose.Thing", .tp_basicsize = sizeof(PyObject), .tp_flags = Py_TPFLAGS_DEFAULT,
+  .tp_new = PyType_GenericNew, .tp_getset = attributes, .tp_methods = methods};
+static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "loose", NULL, -1, functions};
+PyMODINIT_FUNC PyInit_loose(void) {
+  PyObject *m = PyModule_Create(&module);
+  return m && PyModule_AddType(m, &Thing) == 0 ? m : NULL;
+}
+`
+  // Often enough that the interpreter puts its specialised instructions in the place of the first ones
+  const program = `import loose, copy
+for turn in range(100):
+    said = [loose.none(), loose.one(), loose.named(1, a=2), loose.three(3), loose.plain(4)]
+    thing = loose.Thing()
+    said += [thing.one(), thing.three(5, 6), thing.kept]
+    thing.kept = turn
+print(said, thing.kept)
+for wrong in 'loose.one(1)', 'loose.plain()', 'thing.one(1)', 'del thing.kept', 'thing.kept = "x"':
+    try: exec(wrong)
+    except TypeError as e: print(e)
+`
+  const out = await sh('cd /mnt && cc -shared -O2 -I/pkg/python3/include/python3.13 loose.c -o loose.so && python3 use.py',
+    { files: { '/mnt/loose.c': loose, '/mnt/use.py': program } })
+  assert.equal(out.exitCode, 0, JSON.stringify(out).slice(0, 2000))
+  assert.deepEqual(out.stdout.trimEnd().split('\n'), [
+    "['none', 'one', 'plain (1,)', 'three 3 NULL', 'plain 4', 'one', 'three (5, 6) NULL', 98] 99",
+    'loose.one() takes no arguments (1 given)', 'loose.plain() takes exactly one argument (0 given)', 'Thing.one() takes no arguments (1 given)',
+    'it stays', "'str' object cannot be interpreted as an integer",
+  ])
+})
+
 test('cc builds a dynamic main and cc -shared its library; the main runs as a job and loads the library while it runs', { timeout: 900_000 }, async t => {
   const { sh } = await openOs(t)
   const source = name => readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url), 'utf8')
