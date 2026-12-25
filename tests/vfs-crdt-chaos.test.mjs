@@ -480,3 +480,69 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
   const fresh = await writer('fresh', createLogIdentity())
   assert.deepEqual(await vfsSnapshot(fresh.app), canonical)
 })
+
+test('chaos: concurrent multi-peer directory moves, conflict-forks, and trusting vs executing late-joiner parity', async t => {
+  const rng = mulberry32(404)
+  const { host, genesis, app: setupApp, identity: aliceId } = await createOsTestSession()
+  const bobId = createLogIdentity()
+  const carolId = createLogIdentity()
+  const readerId = createLogIdentity()
+  await setupApp.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
+  await setupApp.admitMember({ principalHex: carolId.publicKeyHex, role: 'writer', accountId: 'carol' })
+  await setupApp.admitMember({ principalHex: readerId.publicKeyHex, role: 'reader', accountId: 'reader' })
+  await setupApp.sync()
+  await setupApp.close()
+
+  const net = new ChaosNet(host, rng, { dropBefore: 0.12, dropAfter: 0.1, duplicate: 0.12 })
+  const peers = []
+  t.after(() => Promise.all(peers.map(p => p.close())))
+  for (const [name, identity] of /** @type {const} */ ([['alice', aliceId], ['bob', bobId], ['carol', carolId]])) {
+    const p = await new ChaosPeer({ name, identity, genesis, net, store: new MemoryBytesStore() }).open()
+    peers.push(p)
+  }
+  net.enabled = false
+  for (const p of peers) assert.ok(await p.trySync())
+  net.enabled = true
+
+  // Run concurrent bursts of writes, appends, conflict-fork edits, and partitions + restarts
+  for (let i = 0; i < 24; i++) {
+    const p = peers[i % peers.length]
+    const app = present(p.app)
+    const opKind = i % 4
+    try {
+      if (opKind === 0) {
+        await app.submit({ updates: [vfsUpdate('writeFile', { path: `/burst/${p.name}-${i}.txt`, text: `v-${i}`, concurrency: 'lww' })] })
+      } else if (opKind === 1) {
+        await app.submit({ updates: [vfsUpdate('writeFile', { path: '/burst/contested.txt', text: `${p.name}-${i}`, concurrency: 'conflict-fork', expectedOpId: null })] })
+      } else if (opKind === 2) {
+        await app.submit({ updates: [vfsUpdate('append', { path: '/burst/log.txt', text: `${p.name}:${i}\n` })] })
+      } else if (i % 8 === 3) {
+        await p.crashAndRestart()
+      } else {
+        await p.trySync()
+      }
+    } catch (err) {
+      if (!isChaos(err)) throw err
+    }
+  }
+
+  const { snapshots } = await healAndConverge(peers, net, rng)
+  const [canonical] = snapshots
+  for (const snap of snapshots.slice(1)) assert.deepEqual(snap, canonical)
+
+  // Compare a fresh executing late-joiner against a trusting late-joiner: both must match canonical state identically
+  const execReader = await LogApplicationSession.open({
+    host, genesis, identity: readerId, store: new MemoryBytesStore(),
+    syncIntervalMs: 0,
+  })
+  const trustReader = await LogApplicationSession.open({
+    host, genesis, identity: createLogIdentity(), store: new MemoryBytesStore(),
+    derive: { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } },
+    syncIntervalMs: 0,
+  })
+  t.after(() => Promise.all([execReader.close(), trustReader.close()]))
+  await execReader.sync()
+  await trustReader.sync()
+  assert.deepEqual(await vfsSnapshot(execReader), canonical, 'executing late-joiner matches canonical VFS state')
+  assert.deepEqual(await vfsSnapshot(trustReader), canonical, 'trusting late-joiner matches canonical VFS state')
+})

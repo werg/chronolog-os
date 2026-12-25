@@ -130,8 +130,9 @@ const DEFAULT_MAX_MEMORY = 2 * 1024 ** 3
 // commit packages' limits (upstream DX20).
 export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
 
-/** The shell's package, /pkg/sh, of a stored shell module. @param {Cas} cas @param {CasRef} wasmRef @returns {Promise<CasRef>} */
-export const putShellPackage = async (cas, wasmRef) => (await putWasiToolPackage(cas, { name: 'sh', wasmRef, limits: SHELL_LIMITS })).ref
+/** The shell's package, /pkg/sh, of a stored shell module. @param {Cas} cas @param {CasRef} wasmRef @param {{ builds?: Record<string, string> | null }} [options] @returns {Promise<CasRef>} */
+export const putShellPackage = async (cas, wasmRef, { builds = null } = {}) =>
+  (await putWasiToolPackage(cas, { name: 'sh', wasmRef, limits: SHELL_LIMITS, ...(builds ? { builds } : {}) })).ref
 
 /**
  * The shell's own commands that are programs elsewhere: the image has each as `/pkg/<name>`, the
@@ -223,6 +224,7 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
 /**
  * @typedef {object} InstallOsHostFromBytesOptions
  * @property {Uint8Array | null} [shellWasmBytes]
+ * @property {Record<string, string> | null} [shellBuilds] prebuilt `tool.builds` for `shellWasmBytes`
  * @property {CasRef | null} [shell]
  * @property {PackageRefs | null} [packages] mounted under `/pkg`, over the image's
  * @property {CasRef | null} [image]
@@ -244,7 +246,7 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
  * @param {InstallOsHostFromBytesOptions} options
  * @returns {Promise<InstalledOsHost>}
  */
-export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell = null,
+export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shellBuilds = null, shell = null,
   packages = null, image = null, maxFuel = MEMBER_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
   if ((shell === null) === (shellWasmBytes === null)) throw new Error('OS_SHELL_REQUIRED')
@@ -262,7 +264,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
     seedStandardModules(cas),
   ])
   const shellRef = shellHash === null ? null : casRef(shellHash)
-  shell ??= await putShellPackage(cas, /** @type {CasRef} */ (shellRef))
+  shell ??= await putShellPackage(cas, /** @type {CasRef} */ (shellRef), { builds: shellBuilds })
   const descriptor = await putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
