@@ -45,6 +45,9 @@ let
     near = real[0].replace("stride", "(npy_intp)sizeof(@dtype@)")
     p.write_text(s.replace(real[0], "        if (stride == sizeof(@dtype@)) {\n" + near + "        }\n        else {\n" + real[0] + "        }\n"))
     EOF
+    # exp, log, sin, cos, tanh and sorting by vectors, which numpy has for other processors only
+    mkdir "$TMPDIR/simd" && cp ${./numpy_simd_math.c} "$TMPDIR/simd/numpy_simd_math.c" && cp ${./numpy_simd_sort.cpp} "$TMPDIR/simd/numpy_simd_sort.cpp"
+    python3 -I ${./numpy_simd.py} ${native.musl.src} "$TMPDIR/simd"
     # An option that did not arrive would leave numpy slow, and say nothing
     sed -i '1i #ifndef __SSE4_2__\n#error "numpy is built without its vector types"\n#endif' numpy/_core/src/common/simd/simd.h
   '';

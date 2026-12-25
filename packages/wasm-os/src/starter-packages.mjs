@@ -8,7 +8,7 @@ const toolArtifact = (/** @type {string} */ file) => optionalArtifactPath('wasm-
 const FILTER_WASM_PATH = resolve(import.meta.dirname, '..', '..', 'wasm-apps', 'artifacts', 'chronolog-filter.wasm')
 
 /** TypeScript needs over 100 MiB for the smallest program. What a program does not use costs nothing. */
-const NODE_LIMITS = Object.freeze({ maxMemoryBytes: 256 * 1024 * 1024 })
+const NODE_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3 })
 
 // `job`: the program of `@chronolog/wasm-os-tools` (`<job>.continuation.wasm`) that stops where it waits. A process
 // of a job that starts the command runs that one.

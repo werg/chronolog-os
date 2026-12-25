@@ -212,7 +212,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
       `-Wl,--allow-undefined-file=${join(work, 'chronolog-dl.syms')}`] : [libpython]),
     ...libs,
     '-lunwind', '-lsetjmp', '-lwasi-emulated-mman', '-lwasi-emulated-signal',
-    '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--export=raise', '-Wl,--strip-debug']
+    '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--export=raise', '-Wl,--strip-debug', '-Wl,--lto-O3']
   writeFileSync(join(work, 'link.json'), JSON.stringify(args, null, 1))
   execFileSync(join(sdk, 'bin', 'clang++'), args, { cwd: configDir, stdio: 'inherit' })
   const expected = modules.some(m => m.exceptions) ? 'wasm-eh-v1' : null

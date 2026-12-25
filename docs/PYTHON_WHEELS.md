@@ -19,7 +19,7 @@ Each wheel ships its bytecode. The wheelhouse build compiles every `.py` file th
 
 The image also ships the one-shot builds of the interpreter and of every extension module, the slot's and the wheelhouse's: each lowered and metered as a run does it (Chronolog's `wasiProcV3Build`), for the memory a Python run has. `scripts/build-python-image.mjs` writes them to `artifacts/python-builds/<key>.wasm`, and python.json names each one under `builds.programs` with its lowering, its source and the source's sha256 (`--no-builds` leaves them out, `--builds` makes only them, for a new Chronolog). The interpreter package pins them (`tool.builds`). The pin is what vouches for them, so a device takes them unless its verification policy has it rebuild and compare. They are lazy references, not links: a device fetches a build only when a run takes it, so `python3 -c pass` fetches the interpreter's build and no extension module's, and the first `import numpy` fetches numpy's builds instead of lowering its modules. The builds are not committed: like the rest of the image they are written under `packages/nix-autoport/artifacts/`, packed by `scripts/pack-os-image.mjs` and shipped in `@chronolog/wasm-os-nixpkgs`, and `scripts/check-wasm-os-package.mjs` refuses to pack when a file python.json lists, a build included, is missing or differs. Since no closure carries them, `osImageRoot` lists their roots (`builds`) for a host to hold beside the image root. Tests: `python-os-image` and `python-pinned-builds`.
 
-A notebook kernel or a terminal's Python is a process that stops and resumes, so it needs other builds of the same extension modules: compiled as its interpreter is, for the limits of the Python job program (512 MiB, `PYTHON_JOB_LIMITS`). A device that has to compile them itself does so inside the import, one after the other. `scripts/build-python-job-builds.mjs`, which `scripts/pack-os-image.mjs` runs first, makes them once, after the job program: `artifacts/python-job-builds/<key>.{wasm,json}`, named under `jobBuilds.programs` in python.json. It keeps the builds whose key is there already. The interpreter package pins them with the others. Image preparation does not store them, since they are large and a device takes those of the modules it imports: a host stores them with `storeOsImageBuilds`. A program that runs the image without such a host calls it on its own store, or its first import compiles. Test: `python-job-builds`.
+A notebook kernel or a terminal's Python is a process that stops and resumes, so it needs other builds of the same extension modules: compiled as its interpreter is, for the limits of the Python job program (2 GiB, `PYTHON_JOB_LIMITS`). A device that has to compile them itself does so inside the import, one after the other. `scripts/build-python-job-builds.mjs`, which `scripts/pack-os-image.mjs` runs first, makes them once, after the job program: `artifacts/python-job-builds/<key>.{wasm,json}`, named under `jobBuilds.programs` in python.json. It keeps the builds whose key is there already. The interpreter package pins them with the others. Image preparation does not store them, since they are large and a device takes those of the modules it imports: a host stores them with `storeOsImageBuilds`. A program that runs the image without such a host calls it on its own store, or its first import compiles. Test: `python-job-builds`.
 
 pip uses it with `no-index = true` and `find-links = /pkg/wheels`, or `index-url = file:///pkg/wheels/simple`. Every requirement of every wheel is in the wheelhouse; the build fails on one that is not.
 
@@ -90,6 +90,23 @@ numpy and scipy both use BLAS and LAPACK. The library ships once, in the `scipy-
 Their extensions are linked against a pkg-config file with no libraries, so every BLAS call stays an import. `wheel.mjs audit --global` marks the library's wheel and lists the names it provides; `wheel.mjs check` counts those names as available to the other wheels.
 
 OpenBLAS is built with its own kernels for Wasm SIMD (`WASM128_GENERIC`), single-threaded, with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
+
+numpy has vector loops for some functions only on processors Wasm is not. `numpy_simd.py` puts ours in their place (`numpy_simd_math.c`, `numpy_simd_sort.cpp`):
+
+- `exp`, `log`, `sin`, `cos` and `tanh` of `float32` and `float64` compute two or four numbers at a time, by the C library's own method and tables, so every result has the bits the C library gives.
+- `sort` of 16- and 32-bit numbers uses Highway's vector quicksort; `sort` of 64-bit numbers, and `argsort` of both, sort by digits. Short arrays keep numpy's own sort.
+
+### One product on several cores
+
+The library has no threads, but a large product of `float32` or `float64` matrices (2 billion multiplications, 1260 cubed, or more) goes in parts to helper processes. `openblas_parts.c` cuts the result into four strips, computes the first itself and gives each other one to a process of its own (`scipy_openblas32/openblas-part`, `openblas_part.c`):
+
+1. The matrices the helpers need go into a file without a name in `/tmp`, which each helper has as its input.
+2. A helper reads its part, calls `sched_yield` and computes. From the yield on it needs nothing of the host, so Chronolog can have it compute in a worker while the others do too (Chronolog `docs/FASTER_PROGRAMS.md`, "At the same time, with the same result").
+3. It writes its strip into the file and ends, and the library reads the strip from there.
+
+There are always four strips, on any device: a device with one core computes them one after the other. A kernel gives the same bits for a block of any size, so the result is also what one process alone computes. A helper holds at most 32 MiB of the matrix that all need: of larger ones the product goes in rounds. A strip whose helper cannot start, or fails, is computed by the library. `OPENBLAS_NUM_THREADS=1` turns helpers off, as for threads elsewhere.
+
+Products inside LAPACK (`solve`, `eigh`) and of a matrix with its own transpose (`syrk`) stay in one process.
 
 A wasm module imports a function with one exact type, and the loader refuses a module whose import has another type than the function its provider exports (`symbol of another type: <name>`). Native C code tolerates such differences, so the sources had several:
 

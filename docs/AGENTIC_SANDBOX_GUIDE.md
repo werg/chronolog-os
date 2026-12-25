@@ -395,14 +395,14 @@ alone under `packages`.
 The optional `--precompile` compiles the libraries' bytecode with the image's
 own CPython; it needs no Python on the build host. An OS
 gives a member's run up to 1,000 billion fuel by default, a visitor's 100
-billion, and either 1 GiB of memory. Who a run belongs to is in its
+billion, and either 2 GiB of memory. Who a run belongs to is in its
 signature, so every device applies the same limit. A number set for the OS
 (`createOs`, or `maxFuel` in its policy) applies to everybody instead, and a
 command may ask for less. Each
 program runs within its package's own limits (`tool.limits`): the image's
-CPython 32 billion fuel and 512 MiB, the C compiler 200 billion and
-256 MiB, the shell and the other image commands 64 MiB, and those of them that
-start no other program 100 billion. An operator can
+CPython 256 billion fuel and 2 GiB, the C compiler 1000 billion and
+2 GiB, node 2 GiB, the other image commands 1 GiB (the shell itself 64 MiB), and
+those of them that start no other program 100 billion. An operator can
 set the OS's caps when creating a dedicated OS with
 `createOs(app, { name: 'python', maxFuel: 18_000_000_000 })`. A manifest
 may further lower them. No device can stop a run it takes from the log, so

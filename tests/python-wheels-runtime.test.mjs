@@ -112,13 +112,13 @@ function packages() {
 }
 
 /** One run of the dynamic interpreter: `python -c source`, with a job's fuel unless `maxFuel` says otherwise. */
-async function python(source, env = {}, { maxFuel = PYTHON_FUEL } = {}) {
+async function python(source, env = {}, { maxFuel = PYTHON_FUEL, processes = /** @type {'posix-processes-v1' | undefined} */ (undefined), workers = /** @type {any} */ (undefined) } = {}) {
   const { cas, map } = await packages()
   const result = await executeWasiProcV3({
-    cas, partition: 'public', context: {},
+    cas, partition: 'public', context: {}, ...(workers === undefined ? {} : { workers }),
     inputs: { args: [PYTHON_EXECUTABLE, '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice', ...env } },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: map.python3, packages: map,
-      maxMemoryBytes: 512 * 1024 * 1024, maxFuel },
+      maxMemoryBytes: 2 * 1024 ** 3, maxFuel, ...(processes === undefined ? {} : { processes }) },
   })
   const out = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output ?? result)
   assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')
@@ -163,6 +163,99 @@ test('numpy solves a 50×50 system through the global OpenBLAS, which a LAPACK c
   assert.match(out.stdout, /^x -?0x1\.[0-9a-f]+p[-+]\d+$/mu)
   // Warm (compiled modules cached): the same output, writes and usage.
   assert.deepEqual(await python(NUMPY), out)
+})
+
+test("numpy's vector exp, log, sin, cos and tanh have the bits of the C library's", { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import math
+import numpy as np
+rng = np.random.default_rng(1)
+special = [0.0, -0.0, 5e-324, -5e-324, 1e-310, 1.0, -1.0, 0.5 * math.pi, 1.75 * math.pi, 2.25 * math.pi, 1e-9, 22.0, -22.0]
+wide = np.concatenate([special, rng.uniform(-700, 700, 3000), rng.uniform(-8, 8, 3000), rng.uniform(-1e-3, 1e-3, 500), 10.0 ** rng.uniform(-300, 300, 500)])
+for name in ('exp', 'log', 'sin', 'cos', 'tanh'):
+    ours, libm = getattr(np, name), getattr(math, name)
+    x = wide[wide < 709] if name == 'exp' else np.abs(wide[wide != 0]) if name == 'log' else wide
+    want = np.array([libm(v) for v in x.tolist()])
+    same = ours(x).view('u8') == want.view('u8')
+    # One at a time, and with gaps between, a number gives what it gives in a row
+    f = x[np.abs(x) < 1e30].astype('f4')
+    f = f[f > 0] if name == 'log' else f[f < 88]
+    row = ours(f).view('u4')
+    alone = np.array([ours(f[i:i + 1])[0] for i in range(0, len(f), 7)], 'f4').view('u4')
+    near = np.abs(ours(f).astype('f8') - ours(f.astype('f8'))) <= 3 * np.spacing(np.abs(ours(f))).astype('f8')
+    print(name, bool(same.all()), bool((ours(x[::3]).view('u8') == want[::3].copy().view('u8')).all()), bool((alone == row[::7]).all()), bool(near.all()))
+with np.errstate(all='ignore'):
+    edge = np.array([np.inf, -np.inf, np.nan, 710.0, -746.0])
+    print('exp', np.exp(edge).tolist())
+    print('log', np.log(np.array([np.inf, -1.0, np.nan, 0.0])).tolist())
+    print('sin', np.sin(edge[:3]).tolist())
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'numpy maths'))
+  assert.deepEqual(out.stdout.trimEnd().split('\n'), [
+    ...['exp', 'log', 'sin', 'cos', 'tanh'].map(name => `${name} True True True True`),
+    'exp [inf, 0.0, nan, inf, 0.0]', 'log [inf, nan, nan, -inf]', 'sin [nan, nan, nan]',
+  ])
+})
+
+test('numpy sorts numbers of every type as Python does, NaN last, and argsort names the same order', { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import numpy as np
+rng = np.random.default_rng(2)
+for t in ('i2', 'u2', 'i4', 'u4', 'i8', 'u8', 'f2', 'f4', 'f8'):
+    good = []
+    for n in (0, 1, 2, 191, 192, 193, 1000, 20000):
+        if t[0] == 'f':
+            a = (rng.standard_normal(n) * 100).astype(t)
+            a[rng.random(n) < 0.02] = np.nan
+            a[rng.random(n) < 0.02] = np.inf
+            a[rng.random(n) < 0.02] = -np.inf
+        else:
+            a = rng.integers(np.iinfo(t).min, np.iinfo(t).max, n, dtype=t, endpoint=True)
+            a[rng.random(n) < 0.3] = 7
+        numbers = [v for v in a.tolist() if v == v]
+        want = np.array(sorted(numbers) + [float('nan')] * (n - len(numbers)), t)
+        for kind in ('quicksort', 'stable'):
+            good.append(np.array_equal(np.sort(a, kind=kind), want, equal_nan=t[0] == 'f'))
+            order = np.argsort(a, kind=kind)
+            good.append(sorted(order.tolist()) == list(range(n)) and np.array_equal(a[order], want, equal_nan=t[0] == 'f'))
+        strided = np.zeros((n, 3), t)
+        strided[:, 1] = a
+        strided[:, 1].sort()
+        good.append(np.array_equal(strided[:, 1], want, equal_nan=t[0] == 'f') and not strided[:, ::2].any())
+    print(t, all(good))
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'numpy sort'))
+  assert.deepEqual(out.stdout.trimEnd().split('\n'), ['i2', 'u2', 'i4', 'u4', 'i8', 'u8', 'f2', 'f4', 'f8'].map(t => `${t} True`))
+})
+
+test('a large product goes in parts to helper processes, with the bits of one process, and in one where they cannot start', { timeout }, async () => {
+  const source = count => `import sys, os
+sys.path.insert(0, ${JSON.stringify(SCI)})
+${count === 1 ? 'os.environ["OPENBLAS_NUM_THREADS"] = "1"' : ''}
+import numpy as np, hashlib
+rng = np.random.default_rng(3)
+def one_more():
+    pid = os.posix_spawn(sys.path[0] + '/scipy_openblas32/openblas-part', ['openblas-part', '1'], os.environ, file_actions=[(os.POSIX_SPAWN_OPEN, 0, '/dev/null', os.O_RDONLY, 0)])
+    os.waitpid(pid, 0)
+    return pid
+before = one_more() if ${count === 4 ? 'True' : 'False'} else 0
+said = []
+for t, m, k, n in (('d', 1400, 1250, 1200), ('f', 2800, 600, 1300), ('d', 300, 2600, 2700)):
+    a, b = rng.standard_normal((m, k)).astype(t), rng.standard_normal((k, n)).astype(t)
+    for x, y in ((a, b), (np.asfortranarray(a), b), (a, np.asfortranarray(b)), (np.asfortranarray(a), np.asfortranarray(b))):
+        said.append(hashlib.sha256((x @ y).tobytes()).hexdigest()[:16])
+print(len(set(said)), *said)
+if before:
+    # PIDs come from one counter: how many processes there were
+    print('helpers', one_more() - before - 1)
+`
+  const alone = await python(source(1)), without = await python(source(0)), parts = await python(source(4), {}, { processes: 'posix-processes-v1' })
+  assert.equal(alone.exitCode, 0, ran(alone, 'one process'))
+  assert.match(alone.stdout, /^3( [0-9a-f]{16}){12}\n$/u)
+  assert.equal(without.stdout, alone.stdout, ran(without, 'without the profile'))
+  assert.equal(parts.stdout, alone.stdout + 'helpers 36\n', ran(parts, 'in parts'))
 })
 
 test('scipy factors with LU, solves a linear program with HiGHS and takes an FFT', { timeout }, async () => {
@@ -222,7 +315,8 @@ from scipy.linalg import blas
 rng = np.random.default_rng(1)
 wrong = {}
 def check(name, got, want, tol):
-    if got.shape != want.shape or not np.all(np.abs(got - want) <= tol): wrong[name] = wrong.get(name, 0) + 1
+    same = np.array_equal(got, want) if tol == 0 else got.shape == want.shape and np.all(np.abs(got - want) <= tol)
+    if not same: wrong[name] = wrong.get(name, 0) + 1
 def plain(a, b): return (a[:, :, None].astype('d') * b[None].astype('d')).sum(axis=1)
 sizes = [1, 2, 3, 4, 5, 7, 8, 9, 13, 17]
 for t, eps in (('f', 1e-4), ('d', 1e-12)):
@@ -332,9 +426,6 @@ print('size', PIL.Image.open(io.BytesIO(data)).size)
 const VENV = '/tmp/venv'
 const VENV_SITE = `${VENV}/lib/python3.13/site-packages`
 
-// Unpacking 57 MB of wheels in one process costs more than a job's fuel; the run states what it took.
-const PIP_FUEL = 8 * PYTHON_FUEL
-
 test('pip installs numpy and pandas from the wheelhouse into a venv, and the process imports them', { timeout }, async t => {
   const out = await python(`import chronolog_pip as pip
 print('install', pip.main(['install', 'numpy', 'pandas']))
@@ -343,8 +434,8 @@ print('numpy', numpy.__file__)
 print('openblas', __import__('sys').modules['scipy_openblas32._openblas'].__file__)
 print('sums', pandas.DataFrame({'k': ['a', 'b', 'a'], 'v': [1, 2, 3]}).groupby('k').sum()['v'].to_dict())
 print('dot', float(numpy.ones(64) @ numpy.arange(64.0)))
-`, { PYTHONUSERBASE: VENV }, { maxFuel: PIP_FUEL })
-  t.diagnostic(`pip install numpy pandas and import: ${out.usage?.wasmOps} ops of ${PIP_FUEL}`)
+`, { PYTHONUSERBASE: VENV })
+  t.diagnostic(`pip install numpy pandas and import: ${out.usage?.wasmOps} ops of ${PYTHON_FUEL}`)
   assert.equal(out.exitCode, 0, ran(out, 'pip'))
   assert.match(out.stdout, /^Successfully installed [^\n]*\bnumpy-2\.5\.4\b[^\n]*\bpandas-3\.0\.4\b[^\n]*\bscipy[-_]openblas32-0\.3\.33\b/mu, ran(out, 'pip'))
   assert.match(out.stdout, /^install 0$/mu)
@@ -361,7 +452,7 @@ print('mounted', os.path.isdir('/pkg/wheel-files/six-1.17.0-py2.py3-none-any.whl
 print('install', pip.main(['install', 'six']))
 import six
 print('six', six.__file__)
-`, {}, { maxFuel: PIP_FUEL })
+`)
   assert.equal(out.exitCode, 0, ran(out, 'pip'))
   assert.match(out.stdout, /^mounted True$/mu, 'the image has the wheel unpacked, so pip asks to link it')
   assert.match(out.stdout, /^Successfully installed six-1\.17\.0$/mu, ran(out, 'pip'))

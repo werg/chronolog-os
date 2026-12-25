@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
-// Chronolog's prover: `base64` (the image's program) on the pinned reference image, which is
+// Chronolog's provers: `cxx` (a small C++ program) on the pinned SP1 reference guest, which is
 // accepted, `notes.jet` on a jet of a Chronolog test program (not of this image), accepted when its
 // image is trusted, and `pipeline` on an earlier guest, which is refused.
 import assert from 'node:assert/strict'
@@ -43,7 +43,7 @@ test('nearest refusals: a changed output, read set or journal, another module or
   }
   await assert.rejects(verifyProcessProof(proof, { expect: { module: 'cas:sha256-' + '0'.repeat(64) } }), /ZK_PROOF_MODULE_MISMATCH/u)
   await assert.rejects(verifyProcessProof(proof, { expect: { stdout: 'other\n' } }), /ZK_PROOF_OUTPUT_MISMATCH/u)
-  const jet = { ...proof, certificate: { ...proof.certificate, proof: { ...proof.certificate.proof, engine: 'jet' } } }
+  const jet = { ...proof, certificate: { ...proof.certificate, proof: { ...proof.certificate.proof, engine: 'aot' } } }
   await assert.rejects(verifyProcessProof(jet), /WASI_PROCESS_JET_UNTRUSTED/u)
 })
 

@@ -20,6 +20,9 @@
 # posix_spawn), fcntl and termios. sysconfig keeps both flags, so extension modules see the same
 # headers.
 #
+# Python's own allocator (upstream's WASI build leaves it out, and each object goes to malloc), -O3, and optimized as one program (LTO): together a fifth
+# less time. The archive so holds LLVM bitcode, and what links it compiles it.
+#
 # _ctypes is a static stdlib module over libffi.nix (calls only: on WASI a Python callback is
 # refused with NotImplementedError, patches/cpython-ctypes.patch).
 { native, sdk, zlib, posix, libffi, python ? native.python313 }:
@@ -39,9 +42,10 @@ in native.stdenv.mkDerivation {
       --with-build-python=${python}/bin/python3.13 \
       --prefix=/pkg/python3 \
       --disable-test-modules --with-ensurepip=no --with-system-libmpdec=no \
+      --with-pymalloc --with-lto=full LLVM_AR="${sdk}/bin/llvm-ar" \
       CC="${sdk}/bin/clang" CPP="${sdk}/bin/clang-cpp" CXX="${sdk}/bin/clang++" \
       AR="${sdk}/bin/llvm-ar" RANLIB="${sdk}/bin/llvm-ranlib" READELF=true \
-      CFLAGS="-O2 -g0 -ffile-prefix-map=$PWD=/src" \
+      CFLAGS="-O3 -g0 -ffile-prefix-map=$PWD=/src" \
       CPPFLAGS="-isystem ${posix}/include" LIBS="-L${posix}/lib -lchronolog-posix-base" \
       ZLIB_CFLAGS="-I${zlib}/include" ZLIB_LIBS="-L${zlib}/lib -lz" \
       LIBFFI_CFLAGS="-I${libffi}/include" LIBFFI_LIBS="-L${libffi}/lib -lffi"
@@ -74,7 +78,7 @@ in native.stdenv.mkDerivation {
     sed "s|$PWD|/src|g" $pybuilddir/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py
     sed "s|/pkg/python3|$out|g" $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/cross/_sysconfigdata__wasi_wasm32-wasi.py
     sed "s|^prefix=.*|prefix=$out|" $prefix/lib/pkgconfig/python-3.13.pc > $out/lib/pkgconfig/python-3.13.pc
-    cp python.wasm $out/bin/python3.wasm
+    ${sdk}/bin/llvm-strip python.wasm -o $out/bin/python3.wasm
     runHook postInstall
   '';
   passthru = { pythonVersion = "3.13"; sysconfigdataName = "_sysconfigdata__wasi_wasm32-wasi";

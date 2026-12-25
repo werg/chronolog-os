@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # OpenBLAS with its C translation of LAPACK for wasm32-wasip1, and the `scipy-openblas32` wheel
 # that ships it. Its own Wasm kernels, with the 128-bit SIMD of fixed width (Makefile.wasm: -msimd128),
-# which gives the same bits on every machine, and no threads.
+# which gives the same bits on every machine, and no threads: a large product goes in parts to helper processes (openblas_parts.c).
 #
 # The wheel holds one side module, scipy_openblas32/_openblas, which exports every BLAS, CBLAS and
 # LAPACK function. scipy's and numpy's extension modules import those by name; scipy_openblas32.load()
@@ -31,6 +31,8 @@ let
     # type traps, and a module that imports another type does not load (openblas_fortran_abi.py).
     postPatch = ''
       ${buildPython}/bin/python3 -I ${./openblas_fortran_abi.py}
+      cp ${./openblas_parts.h} interface/openblas_parts.h
+      ${buildPython}/bin/python3 -I ${./openblas_parts.py}
       # Our kernels, their packing, and blocks for the caches of today's processors
       cp ${./openblas_gemm.c} kernel/wasm/gemm_simd.c
       cp ${./openblas_dot.c} kernel/wasm/dot_simd.c
@@ -71,8 +73,16 @@ let
 
   init = native.writeText "openblas-init.c" ''
     #include <Python.h>
+    void openblas_set_helper(const char *program);
+    static PyObject *set_helper(PyObject *module, PyObject *name) {
+      const char *program = PyUnicode_AsUTF8(name);
+      if (program == NULL) return NULL;
+      openblas_set_helper(program);
+      Py_RETURN_NONE;
+    }
+    static PyMethodDef methods[] = {{"set_helper", set_helper, METH_O, "The program that computes parts of large products."}, {NULL}};
     static struct PyModuleDef module = {
-      PyModuleDef_HEAD_INIT, "_openblas", "OpenBLAS ${version} with LAPACK (Wasm SIMD kernels).", -1, NULL,
+      PyModuleDef_HEAD_INIT, "_openblas", "OpenBLAS ${version} with LAPACK (Wasm SIMD kernels).", -1, methods,
     };
     PyMODINIT_FUNC PyInit__openblas(void) { return PyModule_Create(&module); }
   '';
@@ -100,7 +110,11 @@ in
     cp ${pc} $pkg/lib/pkgconfig/scipy-openblas.pc
     sed 's|@version@|${version}|' ${./scipy_openblas32.py} > $pkg/__init__.py
     $CC -O2 -I${cpython}/include/python3.13 -c ${init} -o $TMPDIR/init.o
-    $CC -shared $TMPDIR/init.o -Wl,--whole-archive ${library}/lib/libopenblas.a -Wl,--no-whole-archive \
+    cp ${./openblas_parts.h} $TMPDIR/openblas_parts.h
+    $CC -O2 -I$TMPDIR -c ${./openblas_parts.c} -o $TMPDIR/parts.o
+    ${tools.toolchain}/bin/pyext-cc -O2 -I$TMPDIR ${./openblas_part.c} ${library}/lib/libopenblas.a -Wl,--strip-all -Wl,-z,stack-size=1048576 -o $pkg/openblas-part
+    chmod 755 $pkg/openblas-part
+    $CC -shared $TMPDIR/init.o $TMPDIR/parts.o -Wl,--whole-archive ${library}/lib/libopenblas.a -Wl,--no-whole-archive \
       -o $pkg/_openblas${cpython.extSuffix}
     whl=$(python3 -I ${./pywheel.py} --name scipy-openblas32 --version ${version} --tag ${cpython.wheelTag} \
       --root $TMPDIR/root --out $TMPDIR/dist \
