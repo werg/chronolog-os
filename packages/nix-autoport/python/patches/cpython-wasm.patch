@@ -3,7 +3,7 @@ objects without nesting deeper than the runtime's call depth.
 
 --- a/configure
 +++ b/configure
-@@ -29479,9 +29479,6 @@
+@@ -29479,8 +29479,5 @@
      py_cv_module__interpreters=n/a
      py_cv_module__interpchannels=n/a
      py_cv_module__interpqueues=n/a

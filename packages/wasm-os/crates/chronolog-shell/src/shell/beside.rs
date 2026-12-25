@@ -71,6 +71,7 @@ impl Shell {
     /// Wait for the program's end: its status, once what it wrote is where it goes.
     pub(super) fn ended(&mut self, beside: &Beside, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let Some(running) = beside.running.take() else { return beside.status.get() };
+        self.write_out(stdout, stderr);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = match running.wait() {
             Ok(result) => finished(&beside.name, result, &mut out, &mut err),

@@ -23,6 +23,7 @@ mod find;
 mod jobs;
 mod lines;
 mod lookup;
+mod own;
 mod session;
 mod syntax;
 mod vars;
@@ -130,6 +131,7 @@ pub struct Shell {
     /// `getopts`: characters read of the argument OPTIND names.
     option_at: usize,
     exit_trap: Option<String>,
+    own: own::Output,
     /// `trap ... ERR`, which functions and subshells have only with `set -E`.
     error_trap: Option<String>,
     errtrace: bool,
@@ -240,6 +242,7 @@ impl Shell {
             at: 0,
             option_at: 0,
             exit_trap: None,
+            own: own::Output::default(),
             error_trap: None,
             errtrace: false,
             late: Rc::default(),
@@ -307,6 +310,7 @@ impl Shell {
             at: 0,
             option_at: 0,
             exit_trap: None,
+            own: self.own,
             error_trap: None,
             errtrace: false,
             late: Rc::default(),
@@ -421,6 +425,7 @@ impl Shell {
             }
             status = self.exec_and_or(tokens, pos, stdin, stdout, stderr);
             self.last_status = status;
+            self.statement_done(stdout, stderr);
         }
         status
     }
@@ -1093,6 +1098,7 @@ impl Shell {
         if cmd == "cat" && args.iter().all(|a| matches!(a.as_str(), "-" | "-u")) && args.iter().filter(|a| *a == "-").count() < 2 && !self.has_program(cmd) {
             if let Some(done) = stdin.pass_on(&mut std::io::stdout().lock()) {
                 let Err(e) = done else { return 0 };
+                if e.kind() == std::io::ErrorKind::BrokenPipe { sdk::die(own::SIGPIPE); }
                 let _ = writeln!(stderr, "cat: {}", coreutils::reason(&e));
                 return 1;
             }
@@ -1138,7 +1144,7 @@ impl Shell {
         take_unsupported();
         let rc = self.builtin(cmd, args, stdin, stdout, stderr);
         if !take_unsupported() || is_function { return rc; }
-        let message = stderr.split_off(err);
+        let message = stderr.split_off(err.min(stderr.len()));
         stdout.truncate(out);
         if let Some(rc) = self.run_package(cmd, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr) { return rc; }
         stderr.extend(message);
@@ -1155,6 +1161,7 @@ impl Shell {
         if !self.has_program(name) { return None; }
         let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
+        self.write_out(stdout, stderr);
         if installed.is_none() {
             if let Some(slot) = self.beside.take() {
                 match self.go_beside(&slot, name, &format!("/pkg/{name}"), &argv, self.spawn_env(), sdk::Stdin::Bytes(stdin)) {
@@ -1431,6 +1438,7 @@ impl Shell {
                 tool_args.extend_from_slice(args);
                 let tool_env = self.spawn_env();
                 crate::access::program_started();
+                self.write_out(stdout, stderr);
                 if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                     return finished(cmd, res, stdout, stderr);
                 }
@@ -1503,6 +1511,7 @@ impl Shell {
             tool_args.extend_from_slice(args);
             let tool_env = self.spawn_env();
             crate::access::program_started();
+            self.write_out(stdout, stderr);
             if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
@@ -1521,6 +1530,7 @@ impl Shell {
             py_args.extend_from_slice(args);
             let py_env = self.spawn_env();
             crate::access::program_started();
+            self.write_out(stdout, stderr);
             if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
             }
@@ -1610,6 +1620,7 @@ impl Shell {
         let started_as = self.argv0.take().unwrap_or_else(|| cmd.into());
         let argv: Vec<String> = std::iter::once(started_as.clone()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
+        self.write_out(stdout, stderr);
         let mut env = self.spawn_env();
         env.insert(STARTED_AS.into(), started_as);
         let slot = self.beside.take();

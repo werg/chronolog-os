@@ -38,6 +38,12 @@ for line in 'one', 'two':
     print(p.stdout.readline(), end='')
 p.stdin.close()
 print(p.wait(), repr(p.stdout.read()))`, "one\ntwo\n0 ''\n"],
+  ['a shell writes as it goes, and ends when nobody reads', `
+import subprocess
+p = subprocess.Popen(['sh', '-c', 'echo first; while :; do echo more; done'], stdout=subprocess.PIPE, text=True)
+print(p.stdout.readline(), end='')
+p.stdout.close()
+print(p.wait())`, 'first\n-13\n'],
   ['raise_signal ends by the signal', `
 import subprocess, sys
 print(subprocess.run([sys.executable, '-c', 'import signal; signal.raise_signal(15)']).returncode)`, '-15\n'],
@@ -46,13 +52,10 @@ import os, subprocess, sys
 p = subprocess.Popen([sys.executable, '-c', 'import os, sys; os.execv(sys.executable, ["python3", "-c", "import os; print(os.getpid())"])'], stdout=subprocess.PIPE)
 print(int(p.communicate()[0]) == p.pid, p.returncode)`, 'True 0\n'],
   ['wait() takes the child that ends first', `
-import os, time
-slow = os.fork()
-if not slow:
-    time.sleep(2); os._exit(1)
-fast = os.fork()
-if not fast: os._exit(2)
-print([(pid == slow, os.waitstatus_to_exitcode(s)) for pid, s in (os.wait(), os.wait())])`, '[(False, 2), (True, 1)]\n'],
+import os, subprocess, sys
+slow = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(2); exit(1)'])
+fast = subprocess.Popen([sys.executable, '-c', 'exit(2)'])
+print([(pid == slow.pid, os.waitstatus_to_exitcode(s)) for pid, s in (os.wait(), os.wait())])`, '[(False, 2), (True, 1)]\n'],
   ['flock keeps another process out until it is given up', `
 import fcntl, os, subprocess, sys
 f = open('lock', 'w'); fcntl.flock(f, fcntl.LOCK_EX)

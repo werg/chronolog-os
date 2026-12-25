@@ -113,7 +113,7 @@ test('modes and times are kept by a runtime that has them, and refused before th
 
 test('bad descriptors, non-children, missing programs and non-terminals are rejected', async () => {
   const run = await batch()
-  const output = await run('rejected')
+  const output = await run('rejected', { processes: true })
   assert.equal(output.stdout, [
     'read(99): -1 EBADF', 'dup2(99, 5): -1 EBADF', 'dup(99): -1 EBADF', 'pipe2(bad flags): -1 EINVAL',
     'waitpid(4242): -1 ECHILD', 'wait() no children: -1 ECHILD', 'spawn missing: ENOENT', 'spawn outside /pkg: ENOENT',

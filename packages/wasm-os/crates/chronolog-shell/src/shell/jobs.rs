@@ -120,6 +120,7 @@ impl Shell {
             seconds += one;
         }
         self.clock += seconds;
+        self.write_out(stdout, stderr);
         self.pass(seconds);
         for index in self.jobs_before..self.background.len() { if !self.runs(index) { self.settle(index, stdout, stderr); } }
         0

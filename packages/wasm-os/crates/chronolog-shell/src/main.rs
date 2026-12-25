@@ -63,6 +63,7 @@ fn main() {
     let mut stderr_buf = Vec::new();
 
     let mut sh = shell::Shell::new(cwd, env_map, Vec::new());
+    sh.owns(&stdout_buf, &stderr_buf);
 
     let code = if args.is_empty() {
         let script = String::from_utf8_lossy(&stdin).into_owned();

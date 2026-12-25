@@ -27,6 +27,7 @@ while True: time.sleep(1)' & while [ ! -e up ]; do :; done; kill $!; wait %1; ec
   ['sleep passes beside a program that computes for ever', `python3 -c 'while True: pass' & sleep 1; echo up; kill -9 $!; wait $!; echo $?`, 'up\n137\n', 0, 'Killed'],
   ['timeout ends a program that computes for ever', `timeout 1 python3 -c 'print("on", flush=True)
 while True: pass'; echo $?; timeout 5 python3 -c 'print("in time"); exit(3)'; echo $?`, 'on\n124\nin time\n3\n', 0, 'Terminated'],
+  ['a script that is ended has written what it printed', `timeout 1 sh -c 'echo on; while :; do :; done'; echo $?`, 'on\n124\n', 0, 'Terminated'],
   ['what is not there is refused', `nosuchprogram & wait $!; echo $?`, '127\n', 0, 'nosuchprogram'],
   ['xargs -P keeps the order', `seq 1 12 | xargs -P 4 -n 1 sh -c 'echo n$0'`, Array.from({ length: 12 }, (_, i) => `n${i + 1}\n`).join(''), 0],
   ['xargs -P tells that one failed', `seq 1 3 | xargs -P 0 -I N python3 -c 'print(N); exit(N == 2)'; echo $?`, '1\n2\n3\n123\n', 0],

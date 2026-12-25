@@ -80,6 +80,8 @@ extern "C" {
     fn ext_waitpid(pid: i32, status_out: i32, options: i32) -> i32;
     #[link_name = "proc_kill"]
     fn ext_proc_kill(pid: i32, signal: i32) -> i32;
+    #[link_name = "proc_ids"]
+    fn ext_proc_ids(out: i32) -> i32;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +92,8 @@ unsafe fn ext_posix_spawn(_p: i32, _pl: i32, _a: i32, _al: i32, _ac: i32, _c: i3
 unsafe fn ext_waitpid(_pid: i32, _out: i32, _options: i32) -> i32 { 52 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn ext_proc_kill(_pid: i32, _signal: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_proc_ids(_out: i32) -> i32 { 52 }
 
 const INITIAL_BUF: usize = 8192;
 
@@ -509,6 +513,13 @@ pub fn spawn_path(
     stdin: Stdin,
 ) -> Result<SpawnResult, String> {
     start_path(path, args, env, cwd, stdin)?.wait()
+}
+
+/// End this program by a signal, as one that does not take it.
+pub fn die(signal: i32) -> ! {
+    let mut ids = [0i32; 2];
+    if unsafe { ext_proc_ids(ids.as_mut_ptr() as i32) } == 0 { unsafe { ext_proc_kill(ids[0], signal) }; }
+    std::process::exit(128 + signal)
 }
 
 /// A program that was started and runs beside this one.
