@@ -27,7 +27,6 @@ on:
       - 'scripts/build-job-programs.mjs'
       - 'scripts/build-python-job-builds.mjs'
       - 'scripts/fetch-clang-image.mjs'
-      - 'vendor/chronolog/**'
       - 'tests/python-extension-jobs.test.mjs'
       - 'tests/python-wheels-runtime.test.mjs'
       - 'tests/python-pip-drive.test.mjs'
@@ -57,7 +56,6 @@ on:
       - 'scripts/build-job-programs.mjs'
       - 'scripts/build-python-job-builds.mjs'
       - 'scripts/fetch-clang-image.mjs'
-      - 'vendor/chronolog/**'
       - 'tests/python-extension-jobs.test.mjs'
       - 'tests/python-wheels-runtime.test.mjs'
       - 'tests/python-pip-drive.test.mjs'
@@ -91,7 +89,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Run the interpreter just built, alone and with child processes
@@ -125,7 +122,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - id: python-image-key
@@ -141,7 +137,6 @@ jobs:
                 packages/wasm-os/src/cpython.mjs \
                 packages/wasm-os/src/jobs.mjs packages/wasm-os/src/preinstalled.mjs \
                 packages/wasm-os/src/env.mjs package-lock.json
-              sha256sum vendor/chronolog/PIN.json
             } | sha256sum | cut -d' ' -f1
           )
           echo "key=python-image-v2-$digest" >> "$GITHUB_OUTPUT"

@@ -58,17 +58,18 @@ let
       runHook postInstall
     '';
   });
-  pin = (builtins.fromJSON (builtins.readFile ../vendor/chronolog/PIN.json)).packages."@chronolog/records";
-  records = if (pin.url or null) != null
-    then pkgs.fetchurl { url = pin.url; sha256 = pin.sha256; }
-    else ../vendor/chronolog/external + "/${pin.file}";
+  locked = (builtins.fromJSON (builtins.readFile ../package-lock.json)).packages;
+  pin = locked."node_modules/@chronolog/records";
+  records = if lib.hasPrefix "file:" pin.resolved
+    then .. + "/${lib.removePrefix "file:" pin.resolved}"
+    else pkgs.fetchurl { url = pin.resolved; hash = pin.integrity; };
   validator = ../scripts/validate-wasi-abi.mjs;
   abiRules = ../packages/wasm-os/src/wasi-abi.mjs; # the validator imports it
   optimize = "-Oz --strip-debug --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int";
   recipe = builtins.hashString "sha256" (builtins.toJSON {
     inherit raw libRoot optimize;
     binaryen = pkgs.binaryen;
-    records = pin.sha256;
+    records = pin.integrity;
     validator = map (builtins.hashFile "sha256") [ validator abiRules ];
   });
   flags = lib.concatMapStringsSep " " (name: "--allow ${lib.escapeShellArg name}") allow;

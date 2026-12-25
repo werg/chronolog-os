@@ -10,7 +10,6 @@ on:
       - 'packages/nix-eval/**'
       - 'scripts/build-nix-eval.mjs'
       - 'scripts/nix-trace-reads.mjs'
-      - 'vendor/chronolog/**'
       - 'tests/nix-eval.test.mjs'
       - '.github/workflows/nix-eval.yml'
   push:
@@ -21,7 +20,6 @@ on:
       - 'packages/nix-eval/**'
       - 'scripts/build-nix-eval.mjs'
       - 'scripts/nix-trace-reads.mjs'
-      - 'vendor/chronolog/**'
       - 'tests/nix-eval.test.mjs'
       - '.github/workflows/nix-eval.yml'
 
@@ -45,7 +43,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Build nix.wasm and pack nixpkgs

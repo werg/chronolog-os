@@ -9,12 +9,14 @@ import { fetchOsImage, IMAGE_DIR, readImageIndex } from './fetch-os-image.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const [checkout, revision = 'HEAD'] = process.argv.slice(2)
-assert.ok(checkout, 'Usage: npm run verify:upstream -- ../chronolog [revision]')
-const repo = resolve(checkout)
-const sha = execFileSync('git', ['rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
-  { cwd: repo, encoding: 'utf8' }).trim()
-assert.match(sha, /^[a-f0-9]{40}$/)
+const [target, revision = 'HEAD'] = process.argv.slice(2)
+assert.ok(target, 'Usage: npm run verify:upstream -- <npm-version|../chronolog> [revision]')
+const isNpmVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(target)
+const sha = isNpmVersion
+  ? null
+  : execFileSync('git', ['rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
+    { cwd: resolve(target), encoding: 'utf8' }).trim()
+if (sha !== null) assert.match(sha, /^[a-f0-9]{40}$/)
 const work = ownedTempDir('chronolog-os-compat-')
 const node = (...args) => execFileSync(process.execPath, args, {
   cwd: work, stdio: 'inherit', env: { ...process.env, npm_config_ignore_scripts: 'true' },
@@ -32,14 +34,34 @@ try {
   execFileSync('git', ['init', '-q'], { cwd: work })
   execFileSync('git', ['--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'],
     { cwd: work, input: paths })
-  node('scripts/chronolog-pin.mjs', '--from-local', repo, '--rev', sha)
-  node('scripts/chronolog-pin.mjs', '--check', '--allow-local')
-  const pin = JSON.parse(readFileSync(join(work, 'vendor/chronolog/PIN.json'), 'utf8'))
-  assert.equal(pin.source, sha)
-  console.log('Testing freshly built Chronolog packages at', sha)
+  if (isNpmVersion) {
+    node('scripts/chronolog-pin.mjs', '--from-npm', target)
+    node('scripts/chronolog-pin.mjs', '--check', '--allow-canary')
+    console.log('Testing published Chronolog packages at', target)
+  } else {
+    const repo = resolve(target)
+    const stage = ownedTempDir('chronolog-upstream-pack-')
+    execFileSync('git', ['archive', sha], { cwd: repo, stdio: ['ignore', 'pipe', 'inherit'] })
+    execFileSync('pnpm', ['--dir', repo, 'package:all'], { stdio: 'inherit' })
+    const tarballs = [
+      `chronolog-peer-session-${sha}.tgz`,
+      `chronolog-crypto-${sha}.tgz`,
+      `chronolog-datalog-${sha}.tgz`,
+      `chronolog-derivations-${sha}.tgz`,
+      `chronolog-kernel-${sha}.tgz`,
+      `chronolog-materializer-${sha}.tgz`,
+      `chronolog-protocol-${sha}.tgz`,
+      `chronolog-records-${sha}.tgz`,
+    ].map(f => join(repo, 'dist', f))
+    execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-save', ...tarballs], { cwd: work, stdio: 'inherit' })
+    rmSync(stage, { recursive: true, force: true })
+    const prov = JSON.parse(readFileSync(join(work, 'node_modules/@chronolog/peer-session/provenance.json'), 'utf8'))
+    assert.equal(prov.source, sha)
+    console.log('Testing freshly built Chronolog packages at', sha)
+  }
   node('scripts/verify-models.mjs')
   for (const group of ['portable', 'chaos']) node('scripts/test-strict.mjs', '--group', group)
-  console.log('Verified OS compatibility at', sha)
+  console.log('Verified OS compatibility at', target)
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

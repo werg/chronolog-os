@@ -52,14 +52,14 @@
     "bench:os:check": "node scripts/private-tmp.mjs node scripts/bench-os.mjs --check default"
   },
   "dependencies": {
-    "@chronolog/crypto": "file:vendor/chronolog/external/chronolog-crypto-0.4.1.tgz",
-    "@chronolog/datalog": "file:vendor/chronolog/external/chronolog-datalog-0.4.1.tgz",
-    "@chronolog/derivations": "file:vendor/chronolog/external/chronolog-derivations-0.4.1.tgz",
-    "@chronolog/kernel": "file:vendor/chronolog/external/chronolog-kernel-0.4.1.tgz",
-    "@chronolog/materializer": "file:vendor/chronolog/external/chronolog-materializer-0.4.1.tgz",
-    "@chronolog/peer-session": "file:vendor/chronolog/external/chronolog-peer-session-0.4.1.tgz",
-    "@chronolog/protocol": "file:vendor/chronolog/external/chronolog-protocol-0.4.1.tgz",
-    "@chronolog/records": "file:vendor/chronolog/external/chronolog-records-0.4.1.tgz",
+    "@chronolog/crypto": "0.4.1",
+    "@chronolog/datalog": "0.4.1",
+    "@chronolog/derivations": "0.4.1",
+    "@chronolog/kernel": "0.4.1",
+    "@chronolog/materializer": "0.4.1",
+    "@chronolog/peer-session": "0.4.1",
+    "@chronolog/protocol": "0.4.1",
+    "@chronolog/records": "0.4.1",
     "semver": "7.8.6",
     "tar-stream": "3.3.0"
   },

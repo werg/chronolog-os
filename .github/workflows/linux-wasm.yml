@@ -39,7 +39,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - name: Fetch verified SDK and reproduce the WASI fixture
         run: node scripts/build-wasm-apps.mjs --verify-build --fetch-sdk "$RUNNER_TEMP/wasm-toolchain"

@@ -27,7 +27,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - uses: ./.github/actions/os-image
@@ -68,7 +67,10 @@ jobs:
         run: |
           if [ "$EVENT" = schedule ]; then ref=main
           elif [ -n "$REQUESTED" ]; then ref="$REQUESTED"
-          else ref="$(jq -er '.source | select(test("^[0-9a-f]{40}$"))' os/vendor/chronolog/PIN.json)"
+          else
+            ver="$(jq -er '.dependencies["@chronolog/peer-session"]' os/package.json)"
+            url="$(jq -er '.packages["node_modules/@chronolog/peer-session"].resolved' os/package-lock.json)"
+            ref="$(curl -fsSL "$url" | tar -xOzf - package/provenance.json | jq -er '.source | select(test("^[0-9a-f]{40}$"))')"
           fi
           case "$ref" in ''|-*|*[!A-Za-z0-9._/-]*) echo "Invalid upstream revision: $ref" >&2; exit 1 ;; esac
           echo "ref=$ref" >> "$GITHUB_OUTPUT"

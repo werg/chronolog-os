@@ -18,7 +18,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - run: npm run chronolog:check
@@ -52,7 +51,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/fetch-chronolog.mjs
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - run: node scripts/fetch-clang-image.mjs

@@ -28,7 +28,6 @@ let
     in "cp ${archive} packages/wasm-os/target/tree-sitter/${file}";
   # node's build ends in Chronolog's compileDeepCalls: its package and what that needs, as package-lock.json pins them
   locked = (builtins.fromJSON (builtins.readFile ../../package-lock.json)).packages;
-  chronologPins = (builtins.fromJSON (builtins.readFile ../../vendor/chronolog/PIN.json)).packages;
   modules = map (entry: entry.key) (builtins.genericClosure {
     startSet = [ { key = "@chronolog/materializer"; } ];
     operator = entry: map (key: { inherit key; }) (lib.attrNames (locked."node_modules/${entry.key}".dependencies or { }));
@@ -36,11 +35,8 @@ let
   unpackModule = name:
     let
       pin = locked."node_modules/${name}";
-      chronologPin = chronologPins.${name} or null;
       archive =
-        if chronologPin != null && (chronologPin.url or null) != null then
-          pkgs.fetchurl { url = chronologPin.url; sha256 = chronologPin.sha256; }
-        else if lib.hasPrefix "file:" pin.resolved then
+        if lib.hasPrefix "file:" pin.resolved then
           ../.. + "/${lib.removePrefix "file:" pin.resolved}"
         else
           pkgs.fetchurl { url = pin.resolved; hash = pin.integrity; };

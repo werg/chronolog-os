@@ -206,10 +206,13 @@ export function checkDeclarations(cwd) {
 
 function checkPackages(destination) {
   buildTypes()
-  const pin = JSON.parse(readFileSync(join(root, 'vendor/chronolog/PIN.json'), 'utf8'))
-  const peer = resolve(root, 'vendor/chronolog/external', pin.packages['@chronolog/peer-session'].file)
   const cwd = ownedTempDir('wasm-os-consumer-')
   try {
+    const peerPack = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd,
+      './node_modules/@chronolog/peer-session',
+    ], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))
+    assert.equal(peerPack.length, 1)
+    const peer = join(cwd, peerPack[0].filename)
     const packs = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd,
       ...Object.keys(packageArtifacts).map(name => `./packages/${name}`), './packages/nix-autoport',
     ], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))
