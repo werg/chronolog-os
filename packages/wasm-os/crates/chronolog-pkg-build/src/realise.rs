@@ -5,6 +5,7 @@ use crate::aterm::{name_of, Derivation};
 use crate::plan::{fetching, in_the_os, sources, tasks, Have, Plan, Step, Task, Tool, BINARY_TOOLS};
 use crate::{nar, os};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -125,6 +126,24 @@ fn shell_attrs(attrs: &Map<String, Value>) -> String {
     out
 }
 
+/// What a recipe writes, as `builtins.placeholder`, where it means the path of one of its own outputs.
+/// Nix puts the path there when the builder starts.
+fn placeholder(output: &str) -> String {
+    const DIGITS: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
+    let hash = Sha256::digest(format!("nix-output:{output}"));
+    let at = |i: usize| u16::from(hash.get(i).copied().unwrap_or(0));
+    let digits = (0..52).rev().map(|n| {
+        let (byte, bit) = (n * 5 / 8, n * 5 % 8);
+        char::from(DIGITS[usize::from((at(byte) | at(byte + 1) << 8) >> bit) & 31])
+    });
+    std::iter::once('/').chain(digits).collect()
+}
+
+/// `text` with the paths of `drv`'s outputs where it has their placeholders.
+fn placed(drv: &Derivation, text: &str) -> String {
+    drv.outputs.iter().fold(text.to_owned(), |text, o| text.replace(&placeholder(&o.name), &o.path))
+}
+
 /// A builder's environment, and the files it finds in its directory `dir`.
 fn environment(drv: &Derivation, dir: &str) -> Result<(BTreeMap<String, String>, Vec<(String, String)>), String> {
     let mut env: BTreeMap<String, String> = [
@@ -135,7 +154,7 @@ fn environment(drv: &Derivation, dir: &str) -> Result<(BTreeMap<String, String>,
     ].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
     let mut files = Vec::new();
     if let Some(attrs) = drv.env.get("__json") {
-        let mut attrs: Map<String, Value> = serde_json::from_str(attrs).map_err(|e| format!("structured attributes are no JSON: {e}"))?;
+        let mut attrs: Map<String, Value> = serde_json::from_str(&placed(drv, attrs)).map_err(|e| format!("structured attributes are no JSON: {e}"))?;
         attrs.insert("outputs".into(), drv.outputs.iter().map(|o| (o.name.clone(), json!(o.path))).collect::<Map<_, _>>().into());
         env.insert("NIX_ATTRS_SH_FILE".into(), format!("{dir}/.attrs.sh"));
         env.insert("NIX_ATTRS_JSON_FILE".into(), format!("{dir}/.attrs.json"));
@@ -146,9 +165,9 @@ fn environment(drv: &Derivation, dir: &str) -> Result<(BTreeMap<String, String>,
         for (key, value) in &drv.env {
             if in_files.contains(key.as_str()) {
                 env.insert(format!("{key}Path"), format!("{dir}/.attr-{key}"));
-                files.push((format!(".attr-{key}"), value.clone()));
+                files.push((format!(".attr-{key}"), placed(drv, value)));
             } else {
-                env.insert(key.clone(), value.clone());
+                env.insert(key.clone(), placed(drv, value));
             }
         }
     }
@@ -176,21 +195,32 @@ impl Builder {
         let (fetches, rest): (Vec<&Task>, Vec<&Task>) = tasks.iter().partition(|t| first.contains(&t.path));
         let mut wanted = Vec::new();
         let mut waiting = BTreeSet::new();
+        // Derivations that fetch one file in different ways have one output, which is made or asked for once
+        let outputs = |task: &Task| self.plan.derivations[&task.path].outputs.iter().map(|o| o.path.as_str()).collect::<Vec<_>>();
+        let (mut made, mut awaited) = (BTreeSet::new(), BTreeSet::new());
         for task in fetches {
-            if task.needs.iter().any(|need| waiting.contains(need)) {
+            if made.contains(&outputs(task)) {
+                continue;
+            }
+            if awaited.contains(&outputs(task)) || task.needs.iter().any(|need| waiting.contains(need)) {
                 waiting.insert(&task.path);
                 continue;
             }
             if let Some(from) = self.make(task)? {
                 waiting.insert(&task.path);
+                awaited.insert(outputs(task));
                 wanted.push(Wanted { name: name_of(&task.path).to_owned(), from });
+            } else {
+                made.insert(outputs(task));
             }
         }
         if !wanted.is_empty() {
             return Ok(Done::Wanted(wanted));
         }
         for task in rest {
-            self.make(task)?;
+            if made.insert(outputs(task)) {
+                self.make(task)?;
+            }
         }
         Ok(Done::Built(&self.plan.derivations[root]))
     }
@@ -317,7 +347,8 @@ impl Builder {
         let log = PathBuf::from(format!("{WORK}/{name}.log"));
         let quiet = !self.plan.roots.iter().any(|root| root == path);
         let output = if quiet { Some(File::create(&log).map_err(told(&log))?) } else { None };
-        let status = os::run(&drv.builder, &drv.args, &env, &dir, output.as_ref())?;
+        let args: Vec<String> = drv.args.iter().map(|arg| placed(drv, arg)).collect();
+        let status = os::run(&drv.builder, &args, &env, &dir, output.as_ref())?;
         drop(output);
         if quiet && status != 0 && !drv.is_fixed() {
             print!("{}", String::from_utf8_lossy(&fs::read(&log).unwrap_or_default()));
@@ -500,6 +531,20 @@ mod tests {
         let (env, files) = environment(&drv, "/d").unwrap();
         assert!(!env.contains_key("k") && env["NIX_ATTRS_SH_FILE"] == "/d/.attrs.sh");
         assert!(files[0].1.contains("declare -A outputs=(['out']='/nix/store/a-x' )"));
+    }
+
+    #[test]
+    fn puts_an_outputs_path_where_its_placeholder_is_and_leaves_that_of_an_output_it_lacks() {
+        // `nix eval --expr 'builtins.placeholder "out"'`
+        let out = "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9";
+        assert_eq!(placeholder("out"), out);
+        let other = placeholder("dev");
+        let drv = Derivation::parse(&format!(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("big","{out}/big"),("k","{out}/bin {other}"),("passAsFile","big")])"#)).unwrap();
+        let (env, files) = environment(&drv, "/d").unwrap();
+        assert_eq!(env["k"], format!("/nix/store/a-x/bin {other}"));
+        assert_eq!(files, [(".attr-big".to_owned(), "/nix/store/a-x/big".to_owned())]);
+        let drv = Derivation::parse(&format!(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("__json","{{\"k\":\"{out}\"}}")])"#)).unwrap();
+        assert!(environment(&drv, "/d").unwrap().1[0].1.contains("declare k='/nix/store/a-x'"));
     }
 
     #[test]

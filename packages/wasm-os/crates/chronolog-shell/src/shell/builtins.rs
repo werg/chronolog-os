@@ -41,6 +41,7 @@ impl Shell {
         child.late = Rc::default();
         child.jobs_before = child.background.len();
         child.beside = None;
+        child.argv0 = None;
         child
     }
 

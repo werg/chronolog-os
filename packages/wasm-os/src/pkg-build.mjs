@@ -224,8 +224,14 @@ export async function createPackageBuilder(app, {
     throw failure('PKG_BUILD_DOWNLOAD', `${what} could not be downloaded (${refused.join('; ') || 'it has no https address'})`)
   }
 
+  /** What the runs of this build have used, which a failure tells too. */
+  let fuel = 0
   /** @param {string[]} argv @returns {Promise<SandboxExecResult>} */
-  const run = argv => fork.exec(argv, { cwd: '/mnt', maxFuel, maxOutputLines: 0, spillover: false, signal: stop.signal })
+  async function run(argv) {
+    const ran = await fork.exec(argv, { cwd: '/mnt', maxFuel, maxOutputLines: 0, spillover: false, signal: stop.signal })
+    fuel += ran.telemetry.fuelUsed ?? 0
+    return ran
+  }
 
   /** @param {string[]} argv @param {string} code */
   async function must(argv, code) {
@@ -247,10 +253,14 @@ export async function createPackageBuilder(app, {
    */
   async function build(source) {
     fork = await sandbox.fork({ follow: false })
+    fuel = 0
     try {
       await fork.fs.mkdir(`${DIR}/downloads`, { parents: true })
       for (const [path, blob] of downloads) await fork.fs.write(path, blob)
       return await buildIn(source)
+    } catch (error) {
+      if (error instanceof Error) Object.assign(error, { fuel })
+      throw error
     } finally {
       await fork.discard()
     }
@@ -265,8 +275,6 @@ export async function createPackageBuilder(app, {
     if (isPhone(device)) throw failure('PKG_BUILD_PHONE', 'a build takes up to 2 GB of memory, more than a phone gives a page; build it on a computer, and the package is here too once it is installed')
     const { packages: installed, image } = await fork.inspect({ repoMap: false })
     const packages = Object.fromEntries(installed.map(p => [p.name, /** @type {string} */ (p.ref)]))
-    let fuel = 0
-    const count = (/** @type {SandboxExecResult} */ ran) => { fuel += ran.telemetry.fuelUsed ?? 0; return ran }
     let plan = `${DIR}/plan.json`
     if ('plan' in source) plan = source.plan
     else {
@@ -274,9 +282,9 @@ export async function createPackageBuilder(app, {
       if ('url' in source && !source.sha256) source = { ...source, sha256: await sha256(await bring(plainName(source.url), [source.url])) }
       const recipe = 'dir' in source && await fork.fs.exists(`${source.dir}/default.nix`)
       onProgress('evaluating')
-      count(await must(['nix', 'build', '--plan', plan, ...nixArguments(source, { recipe })], 'PKG_BUILD_EVALUATION'))
+      await must(['nix', 'build', '--plan', plan, ...nixArguments(source, { recipe })], 'PKG_BUILD_EVALUATION')
     }
-    const described = count(await must(['pkg-build', '--plan', plan, '--describe'], 'PKG_BUILD_IMPOSSIBLE'))
+    const described = await must(['pkg-build', '--plan', plan, '--describe'], 'PKG_BUILD_IMPOSSIBLE')
     /** @type {{ derivation: string, uses: string[] }} */
     const { derivation, uses } = JSON.parse(described.stdout)
     const spec = await nixBuildSpec({ derivation, uses, image: JSON.stringify(image), packages })
@@ -293,7 +301,7 @@ export async function createPackageBuilder(app, {
     const brought = new Set()
     for (;;) {
       onProgress(`building ${derivation.replace(/^.*?-|\.drv$/gu, '')}`)
-      ran = count(await run(['pkg-build', '--plan', plan, '--keep', DIR]))
+      ran = await run(['pkg-build', '--plan', plan, '--keep', DIR])
       if (ran.exitCode !== DOWNLOAD_FIRST) break
       /** @type {{ name: string, store?: string, urls?: string[] }[]} */
       const wanted = JSON.parse(await fork.fs.read(`${DIR}/wanted.json`) ?? '[]')

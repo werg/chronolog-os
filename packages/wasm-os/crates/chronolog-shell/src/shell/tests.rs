@@ -631,6 +631,9 @@ fn env_changes_directory_and_splits_words() {
     assert_eq!(with("env -C sub").0, 125);
     assert_eq!(with("env -i --unset=A X=1; env -u A -uB printenv A B; echo $?; env -i -0 X=1 Y=2 | tr '\\0' ,").1, "X=1\n1\nX=1,Y=2,");
     assert_eq!(with(r#"env -S "A=5 printenv A"; env -S'printf "%s|" "a b" c\ d' e"#).1, "5\na b|c d|e|");
+    // The name a program is started with: its own scripts and commands keep theirs
+    assert_eq!(with("env --argv0=other printf %s a; env -a other -C sub ./tool b; echo $?"), (0, format!("a{d}/sub:b:1\n0\n"), String::new()));
+    assert_eq!(with("env --argv0").0, 125);
     // After an assignment comes the command, whatever it looks like
     assert_eq!(with("env A=1 -i").0, 127);
     assert_eq!(with(r#"env -S "'a""#).0, 125);
@@ -1429,4 +1432,13 @@ fn a_configure_script_learns_the_system_from_its_site_file() {
     let site = r#"f=/etc/config.site; test -f $f && test -r $f && sed 's/^/| /' $f | tail -n 1; build_alias=; . $f; echo $build_alias; build_alias=mine; . $f; echo $build_alias; cat < $f | wc -l; test -f /etc/other.site || echo none"#;
     let (status, out, err) = run_both(site, "");
     assert_eq!((status, out.as_str(), err.as_str()), (0, "| test -n \"$build_alias\" || build_alias=wasm32-unknown-wasi\nwasm32-unknown-wasi\nmine\n2\nnone\n", ""));
+}
+
+#[test]
+fn tr_repeats_a_character_as_often_as_the_other_set_wants() {
+    let out = |script: &str| run(script, "", 0);
+    assert_eq!(out("echo abcde | tr abcde 'x[-*]y'; echo abcde | tr abcde '[-*2]z'"), "x---y\n--zzz\n");
+    // As the configure of a package reads its name: what is not a letter becomes a dash
+    assert_eq!(out("printf 'a1 b.c' | tr -c '[:alpha:]' '[-*]'"), "a--b-c");
+    assert_eq!(out("echo ab | tr '[x*]' ab; echo $?"), "1\n");
 }

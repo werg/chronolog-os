@@ -114,6 +114,8 @@ pub struct Shell {
     jobs_before: usize,
     /// Where the one command that runs leaves its program, if it may go on beside the shell.
     beside: Option<beside::Slot>,
+    /// The name the next program is started with in the place of the word that named it: `env -a`.
+    argv0: Option<String>,
     /// The seconds the shell has slept, which nothing waited for.
     clock: f64,
     /// When the `timeout` this runs under ends it.
@@ -228,6 +230,7 @@ impl Shell {
             background: Vec::new(),
             jobs_before: 0,
             beside: None,
+            argv0: None,
             clock: 0.0,
             deadline: None,
             began: std::time::Instant::now(),
@@ -294,6 +297,7 @@ impl Shell {
             background: Vec::new(),
             jobs_before: 0,
             beside: None,
+            argv0: None,
             clock: 0.0,
             deadline: self.deadline,
             began: std::time::Instant::now(),
@@ -1596,10 +1600,11 @@ impl Shell {
     }
 
     fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-        let argv: Vec<String> = std::iter::once(cmd.to_string()).chain(args.iter().cloned()).collect();
+        let started_as = self.argv0.take().unwrap_or_else(|| cmd.into());
+        let argv: Vec<String> = std::iter::once(started_as.clone()).chain(args.iter().cloned()).collect();
         crate::access::program_started();
         let mut env = self.spawn_env();
-        env.insert(STARTED_AS.into(), cmd.into());
+        env.insert(STARTED_AS.into(), started_as);
         let slot = self.beside.take();
         let input = || self.input_file.as_ref().and_then(|file| file.open(stdin)).map_or(sdk::Stdin::Bytes(stdin), sdk::Stdin::File);
         if slot.is_some_and(|slot| self.go_beside(&slot, cmd, path, &argv, env.clone(), input()).is_ok()) { return 0; }
@@ -1624,7 +1629,7 @@ impl Shell {
         }, |n| n.rem_euclid(256) as i32)
     }
 
-    /// `env [-i] [-0] [-u name] [-C directory] [-S words] [NAME=value...] [command [args...]]`
+    /// `env [-i] [-0] [-a name] [-u name] [-C directory] [-S words] [NAME=value...] [command [args...]]`
     fn env(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut child = self.child();
         child.env = self.exported();
@@ -1645,7 +1650,7 @@ impl Shell {
                 "-0" | "--null" => { end = "\0"; continue; }
                 _ => {}
             }
-            let taken = [("-u", "--unset"), ("-C", "--chdir"), ("-S", "--split-string")].into_iter().find_map(|(short, long)| {
+            let taken = [("-u", "--unset"), ("-C", "--chdir"), ("-S", "--split-string"), ("-a", "--argv0")].into_iter().find_map(|(short, long)| {
                 if arg == short || arg == long { return Some((short, None)); }
                 let joined = arg.strip_prefix(long).and_then(|rest| rest.strip_prefix('=')).or_else(|| arg.strip_prefix(short));
                 joined.map(|value| (short, Some(value.to_string())))
@@ -1662,6 +1667,7 @@ impl Shell {
             match option {
                 "-u" => { env.remove(&value); }
                 "-C" => directory = Some(value),
+                "-a" => child.argv0 = Some(value),
                 _ => {
                     let Some(words) = split_words(&value) else { return refuse(format!("no terminating quote in -S string: {value}")); };
                     args.splice(..i, words);

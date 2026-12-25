@@ -83,6 +83,8 @@ const TOOLS: &[(&str, Tool)] = &[
     ("findutils", Tool::Commands(&["find", "xargs"])),
     ("gawk", Tool::Commands(&["gawk", "awk"])),
     ("gcc-wrapper", Tool::Compiler),
+    // Data for glibc's locales, which tests ask for; the C library here reads none
+    ("glibc-locales", Tool::Commands(&[])),
     ("gnugrep", Tool::Commands(&["grep", "egrep", "fgrep"])),
     ("gnumake", Tool::Commands(&["make"])),
     ("gnum4", Tool::Commands(&["m4"])),
@@ -105,7 +107,8 @@ const TOOLS: &[(&str, Tool)] = &[
 
 /// What cannot be built here, and is asked for by name so that it is said before anything runs.
 const ABSENT: &[(&str, &str)] = &[
-    ("cargo", "Rust programs need rustc"), ("clang", "a compiler"), ("cmake", "it builds with CMake"), ("gcc", "a compiler"), ("ghc", "Haskell"),
+    ("cargo", "Rust programs need rustc"), ("clang", "a compiler"), ("cmake", "it builds with CMake"),
+    ("cmake-minimal", "it builds with CMake"), ("gcc", "a compiler"), ("ghc", "Haskell"),
     ("glibc", "the C library here is wasi-libc"), ("go", "Go programs need the Go compiler"), ("linux-headers", "there is no Linux kernel"),
     ("llvm", "a compiler"), ("musl", "the C library here is wasi-libc"), ("ninja", "it builds with Ninja"), ("nodejs", "it needs Node"),
     ("openjdk", "it needs Java"), ("perl", "its build scripts need Perl"), ("pkg-config-wrapper", "it needs pkg-config"),
@@ -334,6 +337,23 @@ mod tests {
             let refused = tasks(&p, &|_| Have::Nothing, &|_| false).err().unwrap();
             assert!(refused.contains("the sandbox has none") && refused.contains(why), "{refused}");
         }
+    }
+
+    #[test]
+    fn stands_nothing_in_for_glibcs_locales_and_refuses_glibc_and_every_cmake() {
+        let at = |name: &str| format!("/nix/store/{HASH}-{name}");
+        let p = plan(&[("x-1.0", &["glibc-locales-2.42"], &at("glibc-locales-2.42")), ("glibc-locales-2.42", &["glibc-2.44"], ""), ("glibc-2.44", &[], "")]);
+        let tasks = tasks(&p, &|_| Have::Nothing).unwrap();
+        assert_eq!(tasks.iter().map(|t| (name_of(&t.path), t.step)).collect::<Vec<_>>(),
+            [("glibc-locales-2.42", Step::Tool(Tool::Commands(&[]))), ("x-1.0", Step::Run)]);
+        for name in ["glibc-2.44", "cmake-minimal-4.1.2"] {
+            let p = plan(&[("x-1.0", &[name], &at(name)), (name, &[], "")]);
+            assert!(tasks_error(&p).contains(&format!("needs {}, and", plain_name(name))), "{name}");
+        }
+    }
+
+    fn tasks_error(plan: &Plan) -> String {
+        tasks(plan, &|_| Have::Nothing).err().unwrap()
     }
 
     #[test]
