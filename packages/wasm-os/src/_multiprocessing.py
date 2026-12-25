@@ -3,6 +3,7 @@
 CPython has them in C on named POSIX semaphores. Processes that share no memory cannot share one of those; the
 descriptors of a pipe go to a fork, and the runtime wakes whoever waits at it.
 """
+import errno
 import os
 import select
 import struct
@@ -16,7 +17,7 @@ flags = {'HAVE_SEM_OPEN': 1, 'HAVE_SEM_TIMEDWAIT': 1}
 
 
 def sem_unlink(name):
-    raise FileNotFoundError(2, os.strerror(2), name)
+    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
 
 
 class SemLock:
@@ -29,7 +30,7 @@ class SemLock:
         if not unlink:
             raise ValueError("only the start method 'fork' has locks here")
         if not 0 <= value <= self.SEM_VALUE_MAX:
-            raise OSError(22, os.strerror(22))
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
         self.kind, self.maxvalue, self.name = kind, maxvalue, None
         self._taken, self._owner = 0, None
         self.handle, self._put = os.pipe()

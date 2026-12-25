@@ -1103,6 +1103,13 @@ impl Shell {
                 return 1;
             }
         }
+        // Whoever started it waits for its end, or ends it
+        if cmd == "sleep" && !self.has_program(cmd) {
+            let before = self.clock;
+            let rc = self.sleep(args, stdout, stderr);
+            if rc == 0 { std::thread::sleep(std::time::Duration::from_secs_f64((self.clock - before).min(1e6))); }
+            return rc;
+        }
         // These start commands, which may want it, or are the language itself
         let starts = match cmd {
             "find" => args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")),

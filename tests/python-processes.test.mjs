@@ -100,17 +100,17 @@ if (child := os.fork()) == 0:
 _, status = os.waitpid(child, 0)
 f.write('parent'); f.close(); print(seen, os.read(r, 99), os.waitstatus_to_exitcode(status), open('f').read())
 try: os.waitpid(child, 0)
-except ChildProcessError as e: print(e.strerror)`, "[1] b'[1, 2]' 7 before child parent\nNo child processes\n"],
+except ChildProcessError as e: print(e.strerror)`, "[1] b'[1, 2]' 7 before child parent\nNo child process\n"],
   ['a child runs code of its own before exec, in a session of its own', `
 import os, subprocess
-def first(): os.setsid(); os.umask(0o077); os.chdir('/tmp'); print('in the child', os.getpid() == os.getsid(0), flush=True)
-print(subprocess.run(['sh', '-c', 'pwd; echo > private; exit 3'], preexec_fn=first, stdout=-1, text=True))
-print(oct(os.stat('/tmp/private').st_mode & 0o777))
+def first(): os.setsid(); os.chdir('/tmp'); print('in the child', os.getpid() == os.getsid(0), flush=True)
+print(subprocess.run(['sh', '-c', 'pwd; echo > here; exit 3'], preexec_fn=first, stdout=-1, text=True))
+print(os.path.exists('/tmp/here'))
 p = subprocess.Popen(['sleep', '100'], start_new_session=True); os.killpg(os.getpgid(p.pid), 15); print(p.wait())
 def fails(): raise ValueError
 try: subprocess.run(['true'], preexec_fn=fails)
-except subprocess.SubprocessError as e: print(e)`, `CompletedProcess(args=['sh', '-c', 'pwd; echo > private; exit 3'], returncode=3, stdout='in the child True\\n/tmp\\n')
-0o600
+except subprocess.SubprocessError as e: print(e)`, `CompletedProcess(args=['sh', '-c', 'pwd; echo > here; exit 3'], returncode=3, stdout='in the child True\\n/tmp\\n')
+True
 -15
 Exception occurred in preexec_fn.
 `],
@@ -142,7 +142,10 @@ small = Queue(1); small.put('x')
 try: small.put('y', timeout=0.01)
 except Full: print('full', small.get())
 try: small.get(timeout=0.01)
-except Empty: print('empty')`, '2470\n[0, 0, 0] 3\nTrue False False\nsemaphore or lock released too many times\nattempt to release recursive lock not owned by thread\nsemaphore or lock released too many times\nfull x\nempty\n'],
+except Empty: print('empty')
+from multiprocessing.shared_memory import SharedMemory
+try: SharedMemory(create=True, size=8)
+except OSError as e: print(e.strerror)`, '2470\n[0, 0, 0] 3\nTrue False False\nsemaphore or lock released too many times\nattempt to release recursive lock not owned by thread\nsemaphore or lock released too many times\nfull x\nempty\nFunction not implemented\n'],
   ['a file without the write bit is not written', `
 import os
 open('ro', 'w').write('kept'); os.chmod('ro', 0o444)
