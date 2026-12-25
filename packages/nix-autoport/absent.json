@@ -1,5 +1,6 @@
 [
-  {"names": ["flex", "flex++", "lex"], "say": "not available yet: it starts copies of itself, which this version cannot do. re2c writes scanners too, from rules in its own syntax: re2c file.re"},
+  {"names": ["flex++"], "say": "it is flex for C++: flex -+"},
+  {"names": ["lex"], "say": "flex does what lex does: flex -l"},
   {"names": ["re2d"], "say": "it is re2c with another output language: re2c --lang d"},
   {"names": ["re2go"], "say": "it is re2c with another output language: re2c --lang go"},
   {"names": ["re2hs"], "say": "it is re2c with another output language: re2c --lang haskell"},

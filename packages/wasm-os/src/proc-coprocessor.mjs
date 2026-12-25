@@ -53,15 +53,13 @@ export function coprocessBackupDelayMs(peerId, step) {
 export function processLiveStatus(proc, { deviceKey = null } = {}) {
   if (!proc || !record(proc)) return { state: 'missing', cooperative: false, waitingForOtherOwner: false, owner: null, httpRequest: null }
   const waitReason = String(proc.waitReason ?? '')
-  const isHttp = proc.status === 'waiting' && (waitReason === 'http' || waitReason.startsWith('http:') || Boolean(proc.httpRequest || proc.frame?.request))
-  const isPipe = proc.status === 'waiting' && waitReason === 'pipe'
+  const isHttp = proc.status === 'waiting' && (waitReason === 'http' || waitReason.startsWith('http:') || Boolean(proc.frame?.request))
   const ownerKey = typeof proc.ownerKey === 'string' && proc.ownerKey
     ? proc.ownerKey
     : (typeof proc.owner === 'string' && proc.owner ? proc.owner : null)
   const waitingForOtherOwner = Boolean(isHttp && typeof deviceKey === 'string' && deviceKey && ownerKey && ownerKey !== deviceKey)
   const state = proc.status === 'yielded' ? 'yielded'
     : isHttp ? 'waiting-http'
-    : isPipe ? 'waiting-pipe'
     : proc.status === 'waiting' && (waitReason === 'stdin' || waitReason === 'input') ? 'waiting-input'
     : proc.status === 'exited' || proc.status === 'killed' ? proc.status
     : proc.status ?? 'unknown'

@@ -293,6 +293,17 @@ export function imageToolBuildSources() {
 }
 
 /**
+ * The stored program of a starter package that stops where it waits (`job` in starter-packages.mjs), or null.
+ * @param {Cas} cas @param {import('./starter-packages.mjs').StarterPackage} spec
+ */
+export async function starterContinuation(cas, { job }) {
+  const files = job === undefined ? null : toolJobFiles(job)
+  if (job === undefined || files === null) return null
+  return cached(cas, `continuation:${job}`, async () =>
+    putWasmContinuationProgram(cas, readContinuationFile(JSON.parse(readFileSync(files.json, 'utf8')), new Uint8Array(readFileSync(files.wasm)), job), 'public'))
+}
+
+/**
  * Package the directly-compiled core coding WASI tools (`@chronolog/wasm-os-tools`: js, node, oxc,
  * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image,
  * each of TOOL_BUILD_MIN_BYTES or more pinning its prebuilt build
@@ -329,7 +340,7 @@ async function defaultCodingPackages(cas, { toolBuilds = null } = {}) {
     const { ref, limits, builds } = /** @type {NonNullable<ReturnType<typeof blobs.get>>} */ (blobs.get(spec.wasmPath))
     out[name] = (await putWasiToolPackage(cas, {
       name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name, libRoot,
-      description: spec.description, limits, builds,
+      description: spec.description, limits, builds, continuation: await starterContinuation(cas, spec),
     })).ref
   }
   return out

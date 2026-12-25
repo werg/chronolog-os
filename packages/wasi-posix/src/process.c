@@ -69,11 +69,12 @@ int pipe2(int fds[2], int flags) {
   int32_t out[2];
   int rc = __chronolog_ext_pipe(out);
   if (rc) return fail(rc);
-  /* Pipe ends never wait: an empty read or a full write answers EAGAIN. */
   fds[0] = out[0];
   fds[1] = out[1];
   __chronolog_cloexec_set(fds[0], (flags & O_CLOEXEC) != 0);
   __chronolog_cloexec_set(fds[1], (flags & O_CLOEXEC) != 0);
+  /* The ends wait in a one-shot run, unless asked not to; in a resident process they never do. */
+  if (flags & O_NONBLOCK) for (int i = 0; i < 2; i++) fcntl(fds[i], F_SETFL, O_NONBLOCK);
   return 0;
 }
 
@@ -145,7 +146,7 @@ int fcntl(int fd, int cmd, ...) {
     __wasi_fdstat_t st;
     int rc = __wasi_fd_fdstat_get(fd, &st);
     if (rc) return fail(rc);
-    /* Pipe and socket ends never wait (O_NONBLOCK is their only mode); their flags are fixed. */
+    /* A resident process's pipe and socket ends never wait: O_NONBLOCK is their only mode. */
     if (st.fs_rights_base & __WASI_RIGHTS_POLL_FD_READWRITE && st.fs_flags & __WASI_FDFLAGS_NONBLOCK &&
         (st.fs_filetype == __WASI_FILETYPE_UNKNOWN || st.fs_filetype == __WASI_FILETYPE_SOCKET_STREAM ||
          st.fs_filetype == __WASI_FILETYPE_SOCKET_DGRAM)) return 0;

@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
-// Chronolog's prover: `pipeline` on the reference image (drive read, pipe, /pkg child, waitpid,
-// drive write) and `notes` on a jet (drive read and write). Chronolog takes no process
-// proof until a new guest is pinned, so a sound one is refused too, on the host and in a process.
-// Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
 // Chronolog's prover: `base64` (the image's program) on the pinned reference image, which is
 // accepted, `notes.jet` on a jet of a Chronolog test program (not of this image), accepted when its
 // image is trusted, and `pipeline` on an earlier guest, which is refused.
@@ -20,7 +16,7 @@ const path = name => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
 const proof = JSON.parse(fixture('base64.reference.bundle.json'))
 const earlier = JSON.parse(fixture('pipeline.reference.bundle.json'))
 const jet = JSON.parse(fixture('notes.jet.bundle.json'))
-const JET_IMAGE = '2f975426e39e73660bbd18613a577913167ad1c8dffbfeafaab76214311c2771'
+const JET_IMAGE = '471496d852c3e1abe825d6f9d74a594fafa8741b7936280bbbb9484171b7055e'
 /** The program the bundle is about, and what it printed for "proved in the full image". */
 const MODULE = proof.certificate.executables[0].module
 const STDOUT = 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n'

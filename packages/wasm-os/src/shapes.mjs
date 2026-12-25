@@ -121,7 +121,7 @@
 // ---- Processes (`chronolog/proc-tree`) -----------------------------------------------------------
 
 /** @typedef {'running' | 'ready' | 'yielded' | 'waiting' | 'exited' | 'killed'} ProcStatus `running` at step 0: started, no quantum run yet */
-/** @typedef {'quantum' | 'stdin' | 'input' | 'child' | 'pipe' | 'http' | `http:${string}`} ProcWaitReason */
+/** @typedef {'quantum' | 'stdin' | 'input' | 'http' | `http:${string}`} ProcWaitReason `http:<id>`: for nothing but that answer */
 /** @typedef {'owner' | 'writers' | 'members' | 'admins' | 'anyone' | { principals: readonly string[] }} PermissionRule */
 /** @typedef {{ compute: PermissionRule, deliver: PermissionRule, signal: PermissionRule, fork: PermissionRule }} ProcPermissions */
 /** @typedef {{ vfsAllow?: readonly string[], topicWrites?: readonly string[], fuelBudget?: number }} ProcCapabilities a missing field is unrestricted */
@@ -140,14 +140,11 @@
 /**
  * One delivery a process has not read yet.
  * @typedef {object} ProcInboxItem
- * @property {'stdin' | 'message' | 'signal' | 'http' | 'timer' | 'child' | 'output'} kind
+ * @property {'stdin' | 'message' | 'signal' | 'http' | 'timer'} kind
  * @property {string} [data]
  * @property {string} [signal]
  * @property {number} [signo]
  * @property {string} [requestId]
- * @property {number} [pid] a child's, in the parent's numbering
- * @property {number} [status]
- * @property {number} [fd]
  * @property {string} [author]
  * @property {string} [opId]
  * @property {number} [timestampMs]
@@ -190,8 +187,9 @@
  * @property {Tty | null} tty
  * @property {ProcStatus} status
  * @property {ProcWaitReason | null} waitReason
- * @property {number | null} [waitPid] with `child`: the child it waits for
- * @property {ProcHttpRequest | null} httpRequest
+ * @property {ProcHttpRequest | null} httpRequest one that waits for its answer, also beside a prompt or a sleep
+ * @property {readonly { pid: number, ppid: number, name: string, state: 'ready' | 'waiting', fuelUsed: string }[]} [processes] those that live of a job of several
+ * @property {{ exitCode: number, signal?: number }} [leader] how its first process ended while others go on
  * @property {string} fuelUsed a decimal count
  * @property {string | null} [vmgenid] the fork generation id `chronolog/proc-tree` gives each branch
  * @property {number[]} openFds
@@ -221,9 +219,6 @@
  * @property {string} stateRoot
  * @property {number} createdAtMs
  * @property {number} lastTimeMs
- * @property {string} [command] set on a child the job started: the package command it runs
- * @property {string} [group] that child's job
- * @property {number} [guestPid]
  * @property {boolean} [sharedTemplate] booted by an administrator as a template (proc-tree-topic.mjs)
  * @property {{ path: string, digest: string }} [fileGuard] the file an interaction may write, as it was at launch
  * @property {unknown[]} [kernelRuns] the notebook runs' ledger (kernel-runs.mjs)

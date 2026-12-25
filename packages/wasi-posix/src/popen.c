@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-/* popen/pclose over pipes and /pkg/sh. A child runs to completion when it is spawned, so a
- * reading popen runs the command at once and its output (up to the 4 MiB pipe capacity) waits
- * in the pipe; a writing popen collects the input in the pipe and runs the command in pclose. */
+/* popen/pclose over pipes and /pkg/sh. In a one-shot run the command runs beside the caller, and each
+ * waits for the other at the pipe. In a resident process a child runs to completion when it is
+ * spawned: what a reading popen's command writes (up to 4 MiB) waits in the pipe, and a writing popen
+ * collects the input there and runs the command in pclose. */
 #include <errno.h>
 #include <fcntl.h>
 #include <paths.h>
@@ -22,6 +23,12 @@ struct stream {
 
 static struct stream *streams;
 
+/* Whether processes wait at this pipe: elsewhere its ends never do. */
+static int waits(int fd) {
+  int flags = fcntl(fd, F_GETFL);
+  return flags >= 0 && !(flags & O_NONBLOCK);
+}
+
 static int run_shell(const char *command, posix_spawn_file_actions_t *fa, pid_t *pid) {
   char *argv[] = {"sh", "-c", (char *)command, NULL};
   /* No other stream reaches the command: neither its own end nor, for a pending writing
@@ -32,6 +39,22 @@ static int run_shell(const char *command, posix_spawn_file_actions_t *fa, pid_t 
   }
   extern char **environ;
   return posix_spawn(pid, _PATH_BSHELL, fa, NULL, argv, environ);
+}
+
+/* Runs a writing stream's command with `input` as its standard input. */
+static int run_writer(const char *command, int input, int output, pid_t *pid) {
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  /* With stdin closed the read end may already be descriptor 0: it stays, as in glibc. */
+  if (input != 0) {
+    posix_spawn_file_actions_adddup2(&fa, input, 0);
+    posix_spawn_file_actions_addclose(&fa, input);
+  }
+  if (output > 0) posix_spawn_file_actions_addclose(&fa, output);
+  int rc = run_shell(command, &fa, pid);
+  posix_spawn_file_actions_destroy(&fa);
+  close(input);
+  return rc;
 }
 
 FILE *popen(const char *command, const char *mode) {
@@ -71,6 +94,26 @@ FILE *popen(const char *command, const char *mode) {
       if (s->pid) waitpid(s->pid, NULL, 0);
       goto fail;
     }
+  } else if (waits(fds[1])) {
+    /* With stdin closed the write end may be descriptor 0, where the command's input goes. */
+    if (fds[1] == 0) {
+      int moved = fcntl(fds[1], F_DUPFD, 3);
+      if (moved < 0) { rc = errno; goto fail; }
+      close(fds[1]);
+      fds[1] = moved;
+    }
+    rc = run_writer(command, fds[0], fds[1], &s->pid);
+    fds[0] = -1;
+    /* Like a shell that cannot run: nobody reads the stream and pclose reports 127. */
+    if (rc == ENOENT) rc = 0, s->pid = 0;
+    if (rc) goto fail;
+    if (!(s->file = fdopen(fds[1], "w"))) {
+      rc = errno;
+      close(fds[1]);
+      fds[1] = -1;
+      if (s->pid) waitpid(s->pid, NULL, 0);
+      goto fail;
+    }
   } else {
     s->input = fds[0];
     if (!(s->command = strdup(command)) || !(s->file = fdopen(fds[1], "w"))) { rc = errno; goto fail; }
@@ -80,7 +123,7 @@ FILE *popen(const char *command, const char *mode) {
   return s->file;
 fail:
   if (reading) close(fds[0]);
-  else { close(fds[0]); close(fds[1]); }
+  else { if (fds[0] >= 0) close(fds[0]); if (fds[1] >= 0) close(fds[1]); }
   free(s->command);
   free(s);
   errno = rc ? rc : errno;
@@ -95,16 +138,7 @@ int pclose(FILE *file) {
   int rc = 0;
   if (s->command) {
     fclose(file);
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    /* With stdin closed the read end may already be descriptor 0: it stays, as in glibc. */
-    if (s->input != 0) {
-      posix_spawn_file_actions_adddup2(&fa, s->input, 0);
-      posix_spawn_file_actions_addclose(&fa, s->input);
-    }
-    rc = run_shell(s->command, &fa, &s->pid);
-    posix_spawn_file_actions_destroy(&fa);
-    close(s->input);
+    rc = run_writer(s->command, s->input, -1, &s->pid);
   } else {
     fclose(file);
   }

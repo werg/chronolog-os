@@ -3,31 +3,31 @@
   "programs": {
     "awk": {
       "file": "jobs/gawk-gawk.continuation.wasm",
-      "source": "e593ceb4f7b32d1ee68d12290ae9bf8adf3cb6e596109745b618c09666c19771"
+      "source": "f7a4e42d7900d0eea82240c345379d475d8e6a516c1aa01b6f588257e0dc5c44"
     },
     "bc": {
       "file": "jobs/bc-bc.continuation.wasm",
-      "source": "ca874cf454329a80b8078c64aabd7671d882e83221c91cd2e9ceb96ea19a3fa7"
+      "source": "c19cb8de8ec5df50034797b286d9fa4188213e7d41b9ea1dddeeec2e48750a95"
     },
     "bison": {
       "file": "jobs/bison-bison.continuation.wasm",
-      "source": "1060153d8bc9910faa2de1b9804a5ba999a90e7cb5cba214619d129823b66217"
+      "source": "5e2ac05bcaa255253ddf07122835484a117195233e6da659cc4a33056c4faf78"
     },
     "dc": {
       "file": "jobs/bc-dc.continuation.wasm",
-      "source": "fa038275cb56c53c9ea77aa87b4c5894565634073928c97e7e85e5769ccac645"
+      "source": "e48ab7598d4e5b370528ae0fa2f0b9332eb800becbc28915467b8dda7932cc3e"
     },
     "ed": {
       "file": "jobs/ed-ed.continuation.wasm",
-      "source": "46cb938d7ebad955c3c7f02c3a46d49a67eb2a06f2ef652d6ccf44e0ad7cd379"
+      "source": "425a04bb7cc79deb47e5915409c5aa368873079ea0febefd10b924304b7dbd33"
     },
     "funzip": {
       "file": "jobs/unzip-funzip.continuation.wasm",
-      "source": "94c8bc9f459d11820254c08314490c6656b7e33f521d28307721a0c789d9bcf1"
+      "source": "da25a2097a363b694c80d24464510bb516bd87e095e4e1e7acdfd388d4a57d31"
     },
     "gawk": {
       "file": "jobs/gawk-gawk.continuation.wasm",
-      "source": "e593ceb4f7b32d1ee68d12290ae9bf8adf3cb6e596109745b618c09666c19771"
+      "source": "f7a4e42d7900d0eea82240c345379d475d8e6a516c1aa01b6f588257e0dc5c44"
     },
     "ipython": {
       "aliasOf": "python3",
@@ -53,19 +53,19 @@
     },
     "less": {
       "file": "jobs/less-less.continuation.wasm",
-      "source": "6c23c79ab15e3174ad1e056aae6cb5efdf8f9b5a3fa2ce02f203ad13ec499b0b"
+      "source": "b79180a147cb5a2356830196a28498aa897d3ee17ed3e9e6fd8a4f08d1aed558"
     },
     "make": {
       "file": "jobs/gnumake-make.continuation.wasm",
-      "source": "99b44aa70f04ee4033f7cbbc4b5891cab72de15657e9290aeeb6c1158363679c"
+      "source": "453c5d0ad1b44766a6b2c25721f433e420f32d08b02f0c926b4124b83ede3ac8"
     },
     "mpg123": {
       "file": "jobs/mpg123-mpg123.continuation.wasm",
-      "source": "99883221b0c3c3f27f3acb217186e4b5372d0e07781b9c57a2c12d9c86d81309"
+      "source": "a8d1196d547b1a079b18fd2391e3e688bfb1608e31f00e38474b47dd8c36c9ae"
     },
     "nano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "34df9e8d4d7c04dc748a24f058ba84653a09cff62302cebd87ebb4ee536d0bc1"
+      "source": "e2efb94c2c509e51a7066c6b1c31b79a8a46e91ab4ab24a28711fb9179a54b10"
     },
     "pip": {
       "aliasOf": "python3",
@@ -154,23 +154,23 @@
     },
     "rnano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "34df9e8d4d7c04dc748a24f058ba84653a09cff62302cebd87ebb4ee536d0bc1"
+      "source": "e2efb94c2c509e51a7066c6b1c31b79a8a46e91ab4ab24a28711fb9179a54b10"
     },
     "sqlite3": {
       "file": "jobs/sqlite-sqlite3.continuation.wasm",
-      "source": "b18a70a1fe2361f925bae087fe8097c964572512dd23ab8da7e0ca716dac4eb9"
+      "source": "85a83c65bb73ee335cb410ac8477c82386fd5208cb0c4ba36d3f4a393f0ee360"
     },
     "unzip": {
       "file": "jobs/unzip-unzip.continuation.wasm",
-      "source": "41d0c66b34655d033d7808943960b3fc9dec6dcfb9f32d3c8021785ea5fc11ec"
+      "source": "068d32d7bfccff80d5d82258576a4432664fbf359b29f3908f5c0a2b3e661beb"
     },
     "zip": {
       "file": "jobs/zip-zip.continuation.wasm",
-      "source": "35edec9ba73984db216c6d7bf4b60c5a859b4b386afa0978399bf28a2bed2272"
+      "source": "79493cad471e8e95ef61bc9e8ea60f505194160cac409e92e9f0eeff30e650b4"
     },
     "zipcloak": {
       "file": "jobs/zip-zipcloak.continuation.wasm",
-      "source": "4255f88a9ce63bbe0a6c87ca8d8bc72d013c19a08d3980922994e884f9ed1ad4"
+      "source": "f08646cd07b94aa66899049049db23f80cfd6d822e76832092a1c6aa0d420837"
     }
   }
 }

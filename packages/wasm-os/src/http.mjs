@@ -88,7 +88,7 @@ export const sha256Hex = async (/** @type {Uint8Array} */ bytes) =>
 /** The digest a receipt binds: SHA-256 of `chronolog/http/request/v2:` and the canonical request. */
 export const httpRequestDigest = (/** @type {unknown} */ request) => sha256Hex(encoder.encode('chronolog/http/request/v2:' + canonicalJson(request)))
 
-/** A process waiting for its own HTTP request, owned by `owner` (an account id, or a device's id without one) or started by the device `ownerKey`. */
+/** The processes with an HTTP request that waits for its answer, whatever else of the same job goes on or waits beside it: owned by `owner` (an account id, or a device's id without one) or started by the device `ownerKey`. */
 /**
  * @template {Partial<ProcRecord>} P
  * @param {Readonly<Record<string, P>> | null | undefined} procs
@@ -101,8 +101,7 @@ export function ownedHttpWaits(procs, owner, ownerKey = null) {
   const out = []
   for (const proc of Object.values(procs ?? {})) {
     const request = proc?.httpRequest
-    if ((proc.owner === owner || (ownerKey !== null && proc.ownerKey === ownerKey)) && proc.status === 'waiting' && request && proc.waitReason === 'http:' + request.id &&
-        proc.pendingContinuation?.stepId) out.push(proc)
+    if ((proc.owner === owner || (ownerKey !== null && proc.ownerKey === ownerKey)) && (proc.status === 'waiting' || proc.status === 'yielded') && request && proc.pendingContinuation?.stepId) out.push(proc)
   }
   return out
 }
@@ -611,9 +610,9 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     // ownedHttpWaits lists only processes that have both
     const request = /** @type {ProcHttpRequest} */ (proc.httpRequest)
     const c = /** @type {import('./shapes.mjs').PendingContinuation} */ (proc.pendingContinuation)
-    // One fetch per intent (process incarnation, request id and digest), whatever step it is
-    // waiting at: if a reordered history moves the wait, the journaled response is delivered
-    // again at the new fence instead of being fetched twice.
+    // One fetch per intent (process incarnation, request id and digest), whatever step its job is at by
+    // then: if a reordered history moves the wait, the journaled response is delivered again there
+    // instead of being fetched twice.
     const key = [app.logId, 'proc', proc.pid, proc.incarnation, request.id, await httpRequestDigest(request)].join('/')
     const settled = await settle(key, request.method ?? 'GET', () => deliveryOf('http-deliver:', key + '/' + c.stepId), uncertain => uncertain
       ? uncertainReceipt(request)
@@ -622,7 +621,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     if (!settled) return
     const deliver = (/** @type {HttpReceipt} */ data, /** @type {string} */ operationId) => writeProc(operationId, 'deliver', {
       pid: proc.pid, kind: 'http', requestId: request.id, data, step: true,
-      fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
+      fence: { incarnation: c.incarnation },
     })
     let { receipt, operationId } = settled
     if (!await taken(deliver(receipt, operationId), settled.last, key)) {
@@ -630,7 +629,7 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
       const { format, id, requestDigest, origin, signer, logId, approval, via = 'direct', fetchedAtMs } = receipt
       const answered = receipt.error === undefined
       if (answered) receipt = { format, id, requestDigest, origin, signer, logId, approval, via, fetchedAtMs, error: 'undeliverable' }
-      operationId = answered && await taken(deliver(receipt, failed.id), failed.last) ? failed.id : await kill(proc.pid, c, key)
+      operationId = answered && await taken(deliver(receipt, failed.id), failed.last) ? failed.id : await kill(proc.pid, c, request.id, key)
       // The row keeps the answer: should the log refuse this write as late, the wait is ended again
       if (!branch) await journal.set(key, { phase: 'receipt', receipt: settled.receipt, delivery: operationId })
     }
@@ -662,13 +661,13 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
   }
 
   /**
-   * End a process that takes no answer at all, as a crash ends a program. Only while it still waits here.
-   * @param {string} pid @param {import('./shapes.mjs').PendingContinuation} at @param {string} key
+   * End a process that takes no answer at all, as a crash ends a program. Only while it still waits for this one.
+   * @param {string} pid @param {import('./shapes.mjs').PendingContinuation} at @param {string} request its id @param {string} key
    */
-  async function kill(pid, at, key) {
+  async function kill(pid, at, request, key) {
     const { id } = await deliveryOf('http-kill:', key + '/' + at.stepId)
     const now = /** @type {ProcRecord | null} */ (await target.query(procTopic, { query: 'get', arguments: { pid } }))
-    if (now?.incarnation === at.incarnation && now.pendingContinuation?.stepId === at.stepId) {
+    if (now?.incarnation === at.incarnation && now.httpRequest?.id === request) {
       await writeProc(id, 'signal', { pid, signal: 'SIGKILL', expectedProcess: { incarnation: now.incarnation, stateRoot: now.stateRoot } })
     }
     return id
@@ -743,7 +742,8 @@ export function createEgressGateway(/** @type {GatewayApp} */ app, /** @type {Cr
     // Without a key nothing in the log is this device's own
     const me = app.publicKeyHex === undefined ? null : principalOf(app.publicKeyHex)
     for (const proc of ownedHttpWaits(state?.procs, owner, me)) {
-      const key = 'proc:' + proc.pid + ':' + /** @type {import('./shapes.mjs').PendingContinuation} */ (proc.pendingContinuation).stepId
+      // Not by its step: the job may go on while the request is under way
+      const key = ['proc', proc.pid, proc.incarnation, /** @type {ProcHttpRequest} */ (proc.httpRequest).id].join(':')
       jobs.push(key)
       launch(key, () => processJob(proc))
     }

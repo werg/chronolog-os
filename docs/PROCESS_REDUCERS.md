@@ -25,7 +25,8 @@ Rather than forcing every shell command, Git push, or developer tool into a 256 
 
 Long-running Wasm computations are compiled by Chronolog's pausing pass, which lets them stop at any loop or call (`wasi-proc-v3-quantum.ts`), and run in bounded fuel quanta:
 - Linear memory is checkpointed in a 4 KiB `MerklePageFile` (`ramRoot`), writing only dirty pages per quantum; the frames of the stopped calls are stored as a separate CAS blob (`stackRoot`).
-- `fork` creates a child process descriptor sharing the parent's `checkpointRoot` and `ramRoot` in **O(1)** with zero bytes copied.
+- What a program starts itself (`fork`, `posix_spawn`, pipelines) runs in its own row, on one schedule, saved in one checkpoint and one fact a step. `processes` lists them (Chronolog's docs/WASI_PROCESSES.md, "A long-running job").
+- The topic's `fork` command creates a process row sharing the parent's `checkpointRoot` and `ramRoot` in **O(1)** with zero bytes copied.
 - Continuation fencing (`{ incarnation, branchId, expectedCheckpointRoot, consumedStepId }`) prevents double-resume races.
 - Pure derivations (`reads.pure === true`) are globally memoized across logs and branches by canonical derivation hash.
 

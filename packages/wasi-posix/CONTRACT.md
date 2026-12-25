@@ -77,23 +77,21 @@ Preview 1 `poll_oneoff` and `clock_time_get` come with the read hook.
 
 ## Processes
 
-A child runs to completion inside `posix_spawn`, on the parent's remaining fuel, with a copy of
-the parent's descriptor table. That makes the following exact, not approximate:
+The processes of a one-shot run, and those of a long-running program, take turns in a fixed order
+(Chronolog's docs/WASI_PROCESSES.md, "Who runs"): a child runs beside its parent, and each waits for the
+other at pipes and in `waitpid`. It runs on the parent's remaining fuel, with a copy of the parent's
+descriptor table, and the following is exact:
 
-- `waitpid` returns the child's status at once. `WNOHANG` finds no running child (but see waiting
-  children below), and stop or
+- `waitpid` waits for the child. With `WNOHANG` it answers 0 while the child lives. Stop or
   continue reports never occur. `waitpid(-1)`/`wait` reap children in spawn order; a PID that is
   not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children (4096 under
   `posix-processes-v1`): past that
   `posix_spawn` (and `popen`, `system`) fails with `EAGAIN` before the child runs, so no child is
   ever dropped from `wait`.
-- A pipe holds up to 4 MiB, so a child can write its whole output before the parent reads it.
-  A child that reads from a pipe sees EOF only if the parent closed its write end before the spawn.
-- Pipe ends never wait: an empty pipe answers `EAGAIN` while a writer remains, and `O_NONBLOCK` is
-  their only mode (`fcntl(F_SETFL)` on a pipe end succeeds and changes nothing). `fstat` reports
-  them as `S_IFIFO`; Preview 1 itself has no FIFO type.
-- `popen(cmd, "r")` runs the command when called; `popen(cmd, "w")` collects what the caller
-  writes and runs the command in `pclose`, with that input on its standard input.
+- A pipe holds 64 KiB, as on Linux, and its ends wait unless `O_NONBLOCK` is set. In a one-shot run a
+  wait that nothing can end is `EDEADLK`; a long-running program goes on waiting, as a signal can still come.
+- `fstat` reports pipe ends as `S_IFIFO`; Preview 1 itself has no FIFO type.
+- `popen` starts the command when called.
 - `exec*` runs the new program as a child with the same descriptors and environment, then exits
   with its status (signal deaths as 128 + signal), skipping `atexit` handlers and stdio flushing
   as exec would. The new image has the child's PID, not the caller's. A failed exec returns -1.
@@ -107,13 +105,8 @@ the parent's descriptor table. That makes the following exact, not approximate:
   glibc and musl. Spawn attributes that need sessions,
   another process group than its own (0), schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
-- `fork` copies the process, and the child runs to its end before the call returns in the parent.
-  `vfork` is `fork`. Both need a one-shot run whose descriptor has `processes: 'posix-processes-v1'`,
-  and fail with `ENOSYS` in any other.
-- In such a run a child that would wait for bytes this process has yet to write to a pipe is undone,
-  and runs again from its start when this process waits for it, waits for a pipe itself, or ends.
-  `waitpid` with `WNOHANG` answers 0 until then. Waiting for a child that waits for this process is
-  `EDEADLK`. A pipe holds 64 MiB there, and its ends wait unless `O_NONBLOCK` is set.
+- `fork` copies the process; the child goes on first. `vfork` is `fork`. A one-shot run needs a descriptor with
+  `processes: 'posix-processes-v1'` for them, and answers `ENOSYS` without it. So does any program that opened libraries.
 - A file that starts with `#!` runs its interpreter with the line's one argument, the script's path
   and the script's arguments, as the kernel does. Another file that is not Wasm is `ENOEXEC`.
 - A child's arguments, and its environment, may take 2 MiB each. Other runs than the above refuse
@@ -130,8 +123,8 @@ Dispositions, masks and pending sets are per process and live in its memory.
   installs handlers with `SA_RESTART`, as glibc does. A process that computes without waiting sees
   its signals at its next wait: the runtime cannot interrupt a quantum.
 - `raise`, and `kill` of the process's own PID (or 0, -1, its group), deliver at once.
-  `kill` of an unreaped child succeeds and does nothing, since the child has already exited; any
-  other PID is `ESRCH`.
+  `kill` of an unreaped child succeeds and does nothing, also while the child lives: signals between
+  processes are not provided yet. Any other PID is `ESRCH`.
 - Default actions: SIGCHLD, SIGURG, SIGWINCH, SIGCONT and the stop signals (SIGSTOP, SIGTSTP,
   SIGTTIN, SIGTTOU) are ignored, as there is no job control; every other signal ends the process
   with exit status 128 + signal. SIGKILL and SIGSTOP cannot be caught.

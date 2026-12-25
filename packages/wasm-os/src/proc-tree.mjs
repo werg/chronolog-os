@@ -14,7 +14,7 @@ import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifa
 import { REDUCERS } from './reducers.generated.mjs'
 import { overBudget, stepBasis, stepRefusals } from './step-refusals.mjs'
 import { processRefusal } from './proc-interactions.mjs'
-import { createTypedInput, foregroundProcess, isLongInput } from './typed-input.mjs'
+import { createTypedInput, isLongInput } from './typed-input.mjs'
 import {
   compileWasmContinuation,
   putPackageDag,
@@ -398,7 +398,7 @@ async function deliverLongInput(app, { topic, pid, data, operationId, signal, on
             if (signal?.aborted) fail(signal.reason)
           }
         },
-        getProc: async () => foregroundProcess(/** @type {ProcTreeState | null} */ (await app.query(topic, { query: 'list', arguments: {} }))?.procs ?? {}, pid),
+        getProc: async () => /** @type {ProcRecord | null} */ (await app.query(topic, { query: 'get', arguments: { pid } })),
         onWaiting: waiting => {
           // A branch: nobody else steps its processes
           if (waiting !== null && app.onChange === undefined) fail(processRefusal('proc:inbox_full'))
@@ -560,6 +560,9 @@ export async function listDueProcs(app, { topic = 'procs', nowMs = Date.now() } 
   return (await inspectSchedule(app, topic, nowMs)).due
 }
 
+/** Nothing but an answer from the network lets it go on: no input, no time. @param {ProcRecord} proc */
+const onlyHttp = proc => typeof proc.waitReason === 'string' && proc.waitReason.startsWith('http:')
+
 /** @typedef {{ pid: string, reason: 'ready' | 'yielded' | 'running' | 'inbox' | 'deadline', proc: ProcRecord }} DueProc */
 /** @param {Pick<OsApp, 'query'>} app @param {string} topic @param {number} nowMs @returns {Promise<{ due: DueProc[], deadline: number }>} */
 async function inspectSchedule(app, topic, nowMs) {
@@ -575,7 +578,7 @@ async function inspectSchedule(app, topic, nowMs) {
       continue
     }
     if (p.status === 'waiting') {
-      if (p.httpRequest) continue
+      if (onlyHttp(p)) continue
       if (Array.isArray(p.inbox) && p.inbox.length > 0) {
         due.push({ pid: p.pid, reason: 'inbox', proc: p })
       } else if (p.nextDeadlineMs !== null && Number.isSafeInteger(p.nextDeadlineMs)) {
@@ -662,7 +665,7 @@ async function runQuantum(app, {
     if (after && after.status !== 'exited' && after.status !== 'killed') {
       if (after.status === 'ready' || after.status === 'yielded' || (after.status === 'running' && after.step === 0)) {
         needsFollowUp = true
-      } else if (after.status === 'waiting' && !after.httpRequest) {
+      } else if (after.status === 'waiting' && !onlyHttp(after)) {
         if (Array.isArray(after.inbox) && after.inbox.length > 0) {
           needsFollowUp = true
         } else if (after.nextDeadlineMs !== null && Number.isSafeInteger(after.nextDeadlineMs)) {
@@ -672,9 +675,8 @@ async function runQuantum(app, {
       }
     }
   }
-  // A step that changes a pipe between processes wakes the processes waiting on it in the same
-  // fact, up to its chain of quanta; the rest are left `yielded`, ready to step. They are not the
-  // processes stepped here, so look again before going idle.
+  // A step may leave others ready that were not stepped here (a write to a topic they watch), so look
+  // again before going idle.
   if (stepped.length > 0 && !needsFollowUp) {
     const steppedPids = new Set(stepped.map(item => item.pid))
     const { due: left } = await inspectSchedule(app, topic, nowMs)

@@ -10,19 +10,23 @@ const FILTER_WASM_PATH = resolve(import.meta.dirname, '..', '..', 'wasm-apps', '
 /** TypeScript needs over 100 MiB for the smallest program. What a program does not use costs nothing. */
 const NODE_LIMITS = Object.freeze({ maxMemoryBytes: 256 * 1024 * 1024 })
 
-/** @typedef {Readonly<{ name: string, version?: string, wasmPath: string, libZipPath?: string, description: string, limits?: Readonly<{ maxMemoryBytes: number }> }>} StarterPackage */
+// `job`: the program of `@chronolog/wasm-os-tools` (`<job>.continuation.wasm`) that stops where it waits. A process
+// of a job that starts the command runs that one.
+/** @typedef {Readonly<{ name: string, version?: string, wasmPath: string, libZipPath?: string, job?: string, description: string, limits?: Readonly<{ maxMemoryBytes: number }> }>} StarterPackage */
 
 export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterPackage>} */ ({
   js: Object.freeze({
     name: 'js',
     wasmPath: toolArtifact('js.wasm'),
     limits: NODE_LIMITS,
+    job: 'js',
     description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~1.2 MiB) with Node-compat modules and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
   }),
   node: Object.freeze({
     name: 'node',
     wasmPath: toolArtifact('js.wasm'),
     limits: NODE_LIMITS,
+    job: 'js',
     description: 'QuickJS-NG with Node\'s everyday modules, CommonJS and ES modules, and node --test',
   }),
   jq: Object.freeze({

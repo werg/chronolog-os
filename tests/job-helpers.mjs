@@ -108,7 +108,7 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
     const cur = await proc(pid)
     const c = cur?.pendingContinuation
     if (!c?.stepId) return null
-    const sleeping = cur.status === 'waiting' && !cur.httpRequest && Number.isSafeInteger(cur.nextDeadlineMs)
+    const sleeping = cur.status === 'waiting' && !String(cur.waitReason).startsWith('http:') && Number.isSafeInteger(cur.nextDeadlineMs)
     if (cur.status !== 'yielded' && cur.status !== 'ready' && !sleeping) return null
     if (sleeping) await new Promise(resolve => setTimeout(resolve, Math.max(0, cur.nextDeadlineMs - Date.now())))
     const fence = { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId }

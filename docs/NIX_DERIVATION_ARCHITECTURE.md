@@ -205,7 +205,7 @@ After the build, `postprocess.mjs` (inside Nix) keeps only executables of the ta
 - **A host of many logs** stores the whole catalogue once: `storeNixCatalogue(cas)` returns its root, and `whole` for Chronolog's `contentInStore({ store, whole })` in `LogServiceOptions.content`. Installing is then one fact with a ref: `applyEnv(app, { lock, hostRoots: [root] })` reads and uploads nothing. A host that does not hold the root refuses the write (`CONTENT_UNAVAILABLE`). Keep older roots for as long as logs or images name them.
 - **The OS terminal** has the list alone, mounted at `/pkg/catalogue/packages.json`, for `pkg search` and `pkg add`. After the vote, the requester's page performs the root run with `runApproved(app, { id })` from `@chronolog/wasm-os/root-run`. On a host without the catalogue, pass `provide: refs => provideNixPackages(app.cas, source, refs)`.
 
-For a command that no package has, the catalogue can say why and what to use instead (`packages/nix-autoport/absent.json`: bison, flex, and re2c's other names). The terminal adds that line to `command not found`, `pkg add`, `pkg search` and `pkg info` repeat it, and so does an environment that names it. A note goes away when a package brings the command.
+For a command that no package has, the catalogue can say why and what to use instead (`packages/nix-autoport/absent.json`: lex, and re2c's other names). The terminal adds that line to `command not found`, `pkg add`, `pkg search` and `pkg info` repeat it, and so does an environment that names it. A note goes away when a package brings the command.
 
 To add packages, run `node scripts/build-nix-catalogue.mjs <attribute>...`. It converts and smoke-runs them, runs the real uses of every package on this checkout's Chronolog, leaves out what fails, rewrites the index and prints the `gh release create` command for the archive. Publish the release before committing the index. The same outputs give the same archive, byte for byte.
 
@@ -257,6 +257,8 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | sqlite | 3.54.0 | `sqlite3` | 1925 KiB |
 | nano | 9.3 | `nano` `rnano` | 757 KiB |
 | gnum4 | 1.4.21 | `m4` | 424 KiB |
+| flex | 2.6.4 | `flex` | 376 KiB |
+| bison | 3.8.2 | `bison` | 641 KiB |
 | gnugrep | 3.12 | `grep` | 549 KiB |
 | gnupatch | 2.8.1 | `patch` | 167 KiB |
 | zip | 3.0 | `zip` `zipcloak` `zipnote` `zipsplit` | 563 KiB |
@@ -267,7 +269,7 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | lua5_2 | 5.2.4 | `lua`* `luac`* | 367 KiB |
 | lua5_3 | 5.3.6 | `lua`* `luac`* | 399 KiB |
 
-49 packages, 98 commands, 25.0 MiB. `*` uses Wasm exceptions (setjmp/longjmp). bison and flex wait for a runtime with `fork`; `preinstalled.json` records what they did. An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
+52 packages, 101 commands, 27.1 MiB. `*` uses Wasm exceptions (setjmp/longjmp). An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
 
 ### Measured coverage
 

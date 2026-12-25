@@ -21,7 +21,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
   const bot = { pid: 'bot', status: 'waiting', nextDeadlineMs: /** @type {number | null} */ (9000), inbox: /** @type {string[]} */ ([]) }
   const procs = {
     bot,
-    gateway: { pid: 'gateway', status: 'waiting', nextDeadlineMs: 1100, httpRequest: { id: 'x' }, inbox: ['message'] },
+    gateway: { pid: 'gateway', status: 'waiting', waitReason: 'http:x', nextDeadlineMs: 1100, httpRequest: { id: 'x' }, inbox: ['message'] },
     idle: { pid: 'idle', status: 'waiting' },
   }
   /** @type {((change?: { changedTopics?: string[] }) => void) | undefined} */ // the driver's change listener, set by `onChange`
@@ -158,12 +158,12 @@ test('a watch wakes on provisional state, without a final read', async () => {
   assert.equal(wakes.length, 1, 'a provisional change must wake the watch at once')
 })
 
-test('a step whose pipe wakes run out of chained quanta leaves the rest yielded, and the driver steps them next', async t => {
+test('a step that leaves another process ready has the driver step that one next', async t => {
   const advance = clock(t)
-  // The writer's step fills a pipe; its reader would go on in the same fact, but the chain is spent.
+  // The writer's step writes what the reader watches
   const procs = {
     writer: { pid: 'writer', status: 'ready', inbox: [] },
-    reader: { pid: 'reader', status: 'waiting', waitReason: 'pipe', inbox: [] },
+    reader: { pid: 'reader', status: 'waiting', waitReason: 'input', inbox: [] },
   }
   const steps = []
   const driver = driveFake({

@@ -9,7 +9,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { bindProcTree, deliverToProc, spawnProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.mjs'
-import { createTypedInput, foregroundProcess, INPUT_PIECE_BYTES, isLongInput } from '../packages/wasm-os/src/typed-input.mjs'
+import { createTypedInput, INPUT_PIECE_BYTES, isLongInput } from '../packages/wasm-os/src/typed-input.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.mjs'
 
@@ -125,15 +125,6 @@ test('a program with little room of its own gets smaller pieces, and one with no
   none.input.type('s')
   await none.settled()
   assert.deepEqual(none.stops.map(s => [s.error.reason, s.unsent]), [['proc:inbox_full', 's']])
-})
-
-test('input goes to the child in the foreground', () => {
-  const procs = /** @type {any} */ ({
-    sh: { pid: 'sh', guestPid: 1, status: 'waiting', waitReason: 'child', waitPid: 2 },
-    cat: { pid: 'cat', guestPid: 2, status: 'waiting', waitReason: 'stdin' },
-  })
-  assert.equal(foregroundProcess(procs, 'sh')?.pid, 'cat')
-  assert.equal(foregroundProcess(procs, 'gone'), null)
 })
 
 // Writes what it reads, and waits for more.

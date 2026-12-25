@@ -95,7 +95,7 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
   assert.deepEqual(result.fetches.wheels, summary.wheels)
 })
 
-test('a cell whose processes wait on pipes is committed and answered by the step that finishes it', async () => {
+test('a cell whose processes have more to do is committed and answered by the step that finishes it', async () => {
   // Yielded by a step that used the cell's whole budget, it is not on its way (refused as kernel:budget)
   const halt = /** @type {any} a partial halt */ ({ mode: 'quantum', quantumFuel: 1000 })
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '12' }), true)
@@ -103,7 +103,7 @@ test('a cell whose processes wait on pipes is committed and answered by the step
   const id = 'r1'
   const reply = frame({ type: 'execute_reply', id, cell: 'c', status: 'ok', execution_count: 2,
     outputs: [{ output_type: 'stream', name: 'stdout', text: 'a.txt\n' }] })
-  const waiting = { pid: 'k', status: 'waiting', waitReason: 'pipe', step: 3, stdout: '', stdoutDelta: '' }
+  const waiting = { pid: 'k', status: 'yielded', waitReason: 'quantum', step: 3, stdout: '', stdoutDelta: '' }
   const settledCalls = []
   const transport = {
     get: async () => ({ pid: 'k', status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1, stdout: '' }),

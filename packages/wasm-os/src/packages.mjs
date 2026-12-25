@@ -4,7 +4,7 @@
 //! hot-installable into any live `os/<name>` topic in ONE fact (zero reboots, zero rebinds).
 
 import { existsSync, readFileSync } from 'node:fs'
-import { installOsPackage } from './os.mjs'
+import { installOsPackage, starterContinuation } from './os.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 import { requireOptionalArtifact } from './optional-artifacts.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
@@ -47,12 +47,13 @@ export async function installStarterPackages(app, {
       bytesByPath.set(spec.wasmPath, bytes)
     }
   }
-  const storedList = await Promise.all(specs.map(({ pkgName, spec }) => putWasiToolPackage(app.cas, {
+  const storedList = await Promise.all(specs.map(async ({ pkgName, spec }) => putWasiToolPackage(app.cas, {
     name: pkgName,
     version: spec.version ?? '0.1.0',
     wasmBytes: bytesByPath.get(spec.wasmPath),
     binName: pkgName,
     description: spec.description,
+    continuation: await starterContinuation(app.cas, spec),
     ...(spec.limits !== undefined ? { limits: spec.limits } : {}),
   })))
   /** @type {Awaited<ReturnType<typeof installOsPackage>>[]} */

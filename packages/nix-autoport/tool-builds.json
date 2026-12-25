@@ -2,54 +2,54 @@
  "format": "chronolog-os-tool-builds/v1",
  "dir": "tool-builds",
  "programs": {
-  "2bd822f7a5127816adeab828153142569018f361218ab9a947b0c58ec7117236": {
-   "tool": "fd",
-   "sourceHash": "436ee42152ca0441154f5f624fc796c4c8e74118df607905ad32c5f7eeafd803",
+  "4892ca27bd22b6bfc1166e5ccc47e28aa6bc9ef877fafbadeff7e8b73a5b0e3f": {
+   "tool": "rg",
+   "sourceHash": "46a1b0466619ce1cdd3bf8f63e5e58de0d95fa9f347ddb1b2e10204606c56994",
    "maxMemoryBytes": 67108864,
-   "bytes": 785657,
-   "root": "2604cb2a9764c85285cad03777dc6e2630862ad38fb4b066da9891ee4fdf241d"
+   "bytes": 1734686,
+   "root": "0c909050d9efdd50a8c06625248f78db23a7f4dcfffd545258c479daab5995ea"
   },
-  "47df3554efdf1a416167f9e47edb6cb1710e604e2dfe874bb2c31b1d1de16781": {
+  "4fb93963427a44fac799eb7fd3df27eaad4aea693d95b9b2eb50a617f83ea6f5": {
+   "tool": "tree-sitter",
+   "sourceHash": "ccee4a85452a77fb3eda57a699dc1716fd038065b4648c2beaf810680a83e2e3",
+   "maxMemoryBytes": 67108864,
+   "bytes": 9079886,
+   "root": "2b8f25c3993d05591d071474a3614be0202ae3b9863b88ec5a67f8cf440f8cbe"
+  },
+  "81915730a9a4cdceceae86e8b06d2fee8b6797aabb8d51df00312224e8f1ea25": {
+   "tool": "zk",
+   "sourceHash": "fe32fae3d6f470c2cb7d19442c20126c5c70af0d0ff89eec9ebf45b5e6caa79d",
+   "maxMemoryBytes": 67108864,
+   "bytes": 3364174,
+   "root": "3a188ac0c776b0c4ddd2bb2d12fa805fdb18c8b00459ed378205d72f066d2433"
+  },
+  "9c4e35b4e7d7f6a564c019b2891474e02d0e4c0aef155d73be978f7e23684ce1": {
+   "tool": "wasm-tools",
+   "sourceHash": "329633bb3ef1623804d7de4857a818a8c0e78bcbca8a5cf59f099a2546ab22da",
+   "maxMemoryBytes": 67108864,
+   "bytes": 3294161,
+   "root": "4761a3e48cf706be9b02eec76e82ad3154bbde191685f406f347257018124464"
+  },
+  "aea5c8ab4e9ebcb60f5a05722cb93ce47176363cfc68900065a56788c6b26a6d": {
    "tool": "js",
    "sourceHash": "a9bdc857eec33c75da170e4d7d9d3498f695940679e13d36ce798501c2bbd489",
    "maxMemoryBytes": 268435456,
    "bytes": 5347361,
    "root": "10b2a43721da2990a267c2fd30eaf89926826669e9093219005cca0795cdfbb6"
   },
-  "69989db55573d61318b098b8300fe833be9bd248063e9ec806422a1ff9aec783": {
-   "tool": "wasm-tools",
-   "sourceHash": "329633bb3ef1623804d7de4857a818a8c0e78bcbca8a5cf59f099a2546ab22da",
-   "maxMemoryBytes": 67108864,
-   "bytes": 1659385,
-   "root": "6fea3b065e40c08079b827fbc21a9201947f26204264622d0957dc5d309668be"
-  },
-  "9c6e375dd99f4de6654b032cf8ad12f6bdaeade2b178ca21966791012cebeb59": {
+  "ba1d53699b7b93495c2c0e33f12521d05c2d94b506f7c7f8b4eee35ba945370f": {
    "tool": "oxc",
    "sourceHash": "841758eee36025e384ccf3778ae127dcddcbe278879fc52c1baad0b57b1e77c9",
    "maxMemoryBytes": 67108864,
-   "bytes": 3237465,
-   "root": "f1885c783816ebeee589b17afca854fc025162c83802a53fcfc4608b248ad8d3"
+   "bytes": 6049693,
+   "root": "088663bc3e5d3553f06004aa5cef6eec3d849c2b367dbfc8a24f04421a0dfee8"
   },
-  "9ca85c188caf3aa656050d0cc441a04113fb5e4248c5eed6c1fa5edb4b48790b": {
-   "tool": "tree-sitter",
-   "sourceHash": "ccee4a85452a77fb3eda57a699dc1716fd038065b4648c2beaf810680a83e2e3",
+  "d60a59931cb961b9b83ec86d76e8aa2ffcce2fdb68da9ffbc02d0e8f7da75904": {
+   "tool": "fd",
+   "sourceHash": "436ee42152ca0441154f5f624fc796c4c8e74118df607905ad32c5f7eeafd803",
    "maxMemoryBytes": 67108864,
-   "bytes": 4669633,
-   "root": "91e38d6d9f280cb1f16c1bb6ad69f3e98046e640eebd4cbd5a74cc4d19fabff5"
-  },
-  "ab1552b5a07363e6c28ac8a935af9cf9efc62fd24455274bed49849a39698417": {
-   "tool": "rg",
-   "sourceHash": "46a1b0466619ce1cdd3bf8f63e5e58de0d95fa9f347ddb1b2e10204606c56994",
-   "maxMemoryBytes": 67108864,
-   "bytes": 908262,
-   "root": "3fa0658d41cd2d28aea78db50e48943705f058793cd8da2c062e3627b224abe9"
-  },
-  "c16b9bbaa3376d560bf39cb51fbcafe2997d91192cdfcc71a79206d8ebe4e48c": {
-   "tool": "zk",
-   "sourceHash": "6bbd562f2b2211c91f4fbdd10310580ede79025f31f5f98d2049ef9cc6c5f395",
-   "maxMemoryBytes": 67108864,
-   "bytes": 1700386,
-   "root": "cfb9ce85a02d4aebe423a7aae4809f7af242dbac950dcbe86fb7d8b75d1876c2"
+   "bytes": 1506648,
+   "root": "a449829e1635c2a4936a7b77d08b7ce1cad048815aa70ec52bec64c7eff25bc1"
   }
  }
 }

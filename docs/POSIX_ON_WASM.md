@@ -34,20 +34,17 @@ table); `scripts/validate-wasi-abi.mjs` refuses any other.
 ## Processes
 
 Children are packages: `posix_spawn("/pkg/sort", ...)`, and `/bin/sort` or a bare `sort` map to the
-same package. A child runs to completion inside `posix_spawn`, on the parent's fuel and with a copy
-of its descriptors, so `waitpid` returns at once and a pipe holds the child's whole output: up to
-64 MiB in an OS, whose runs have `processes: 'posix-processes-v1'`, and 4 MiB in a run without it. `popen(cmd, "r")` runs `/pkg/sh -c cmd` immediately; `popen(cmd, "w")` runs it at `pclose`
-with the written data as input. `exec*` runs the new program and exits with its status.
+same package. In a command (a one-shot run) and in a long-running program alike, a child runs beside its parent, on the parent's fuel and
+with a copy of its descriptors. The processes take turns in a fixed order, a pipe holds 64 KiB, and
+its ends wait as on Linux, so `yes | head -1` and a long pipeline need no room for the whole output.
+`popen` starts `/pkg/sh -c cmd` at once. A long-running program and all it starts are one row of the
+process table, whose `processes` lists them. `exec*` runs the new program and exits with its status.
 
-`fork` works in a command (a one-shot run) of an OS, whose descriptor has `processes:
-'posix-processes-v1'`. The child is a copy of its parent that runs until it ends or waits for bytes
-its parent has yet to write. A program that calls it has to be built with its call stack in memory
-(`compileWasmFork`). The commands of the image and those `pkg build` installs are; in what `cc` alone
-makes, `fork` fails with `ENOSYS`. `/bin` then lists the OS's commands,
+`fork` works in both, in a command by the `processes: 'posix-processes-v1'` that an OS's descriptor has. The child is a copy of its parent. In a program that opens libraries
+or changes its table, as `python3` does, it fails with `ENOSYS`. In a command `/bin` lists the OS's commands,
 files have modes and times, `/tmp`, `/nix` and the drive take symbolic links, and `/dev/fd/<n>` opens
 a descriptor again. That is what `configure` scripts and `make` rely on; [`pkg
-build`](NIX_DERIVATION_ARCHITECTURE.md#building-a-package) builds on it. In a resident process `fork`
-fails with `ENOSYS`. Named pipes are not provided. See Chronolog's docs/WASI_PROCESSES.md, "Processes
+build`](NIX_DERIVATION_ARCHITECTURE.md#building-a-package) builds on it. Named pipes are not provided. See Chronolog's docs/WASI_PROCESSES.md, "Processes
 as POSIX programs expect".
 
 ## Terminals

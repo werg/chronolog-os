@@ -17,9 +17,15 @@ async function sha256Hex(/** @type {Uint8Array} */ bytes) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
 }
 
+/**
+ * The form tools are built in: it stops where the tool waits for another process, which one that others start has to, and
+ * a run takes it wherever the tool runs.
+ */
+export const TOOL_LOWERING = 'stopping'
+
 /** The key a run asks for the build of a statically linked tool by. */
 export const toolBuildKey = (/** @type {Uint8Array} */ wasmBytes, /** @type {number} */ maxMemoryBytes) =>
-  wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, 'static'), { maxMemoryBytes, lowering: 'static' })
+  wasiProcV3BuildKey(wasiProcV3BuildSource(wasmBytes, TOOL_LOWERING), { maxMemoryBytes, lowering: TOOL_LOWERING })
 
 /**
  * Pre-instrument a `wasm32-wasip1` binary with `wasiProcV3Build` and store its ready-to-run
@@ -44,7 +50,7 @@ export async function prebuildWasiToolBuilds(cas, wasmBytes, {
     let builtBytes
     // A build the run would make the same way: a failure here is the program failing to run, so
     // it surfaces now instead of leaving the package's pins to depend on where it was built.
-    try { builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering: 'static' }) }
+    try { builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering: TOOL_LOWERING }) }
     catch (cause) {
       throw new Error(`WASI_PREBUILD_FAILED:${sourceHash}: ${/** @type {{ message?: string } | null} */ (cause)?.message ?? cause}`, { cause })
     }
@@ -166,6 +172,7 @@ export function wasmImportNames(/** @type {Uint8Array} */ bytes) {
  * @property {import('./shapes.mjs').JsonObject | null} [schema]
  * @property {ProgramLimits | null} [limits]
  * @property {Record<string, string> | null} [builds]
+ * @property {string | null} [continuation] the program that stops where it waits, for the processes of a job that start the command
  * @property {boolean} [prebuild]
  */
 /**
@@ -186,6 +193,7 @@ export async function putWasiToolPackage(/** @type {ContentAddressedStore} */ ca
   schema = null,
   limits = null,
   builds = null,
+  continuation = null,
   prebuild = false,
 } = /** @type {PutWasiToolPackageOptions} */ ({})) {
   const entryPath = `bin/${binName ?? name}.wasm`
@@ -221,6 +229,7 @@ export async function putWasiToolPackage(/** @type {ContentAddressedStore} */ ca
       ...(description !== null ? { description } : {}),
       ...(cleanLimits !== null ? { limits: cleanLimits } : {}),
       ...(resolvedBuilds !== null && Object.keys(resolvedBuilds).length > 0 ? { builds: resolvedBuilds } : {}),
+      ...(continuation !== null ? { continuation: { [binName ?? name]: continuation } } : {}),
     },
   }, 'public')
 }

@@ -227,6 +227,22 @@ int main(int argc, char **argv, char **envp) {
     printf("pclose w: WEXITSTATUS=%d\n", WEXITSTATUS(status));
     return 0;
   }
+  if (!strcmp(c, "waits")) {
+    /* More than a pipe holds, to a command that reads it, and ends that were asked not to wait. */
+    FILE *w = popen("wc -c", "w");
+    check(w != NULL, "popen wc");
+    char line[100];
+    memset(line, 'x', sizeof line);
+    size_t put = 0;
+    for (int i = 0; i < 3000; i++) put += fwrite(line, 1, sizeof line, w);
+    int status = pclose(w), fds[2];
+    printf("put=%zu status=%d\n", put, status);
+    check(pipe2(fds, O_NONBLOCK) == 0, "pipe2");
+    char byte;
+    ssize_t got = read(fds[0], &byte, 1);
+    printf("empty: %zd %s\n", got, errno == EAGAIN ? "EAGAIN" : strerror(errno));
+    return 0;
+  }
   if (!strcmp(c, "system")) {
     fflush(stdout);
     int status = system("echo via system; exit 5");

@@ -198,14 +198,12 @@ const spentQuantum = (/** @type {KernelProc | null | undefined} */ proc) => {
   }
 }
 /**
- * Whether a committed cell is still on its way: waiting for its owner's HTTP receipt, or for its
- * child processes through pipes between processes, or left ready to step (`yielded`) because a
- * fact's chain of pipe wakes ran out. The device's process scheduler steps such processes; the
+ * Whether a committed cell is still on its way: waiting for its owner's HTTP receipt, or left ready
+ * to step (`yielded`) because it, or a process it started, has more to do. The device's process scheduler steps such processes; the
  * reply is in the step that finishes the cell. A kernel that yielded because its own step used the
  * cell's whole budget is not on its way: that cell is refused (kernelReply, `kernel:budget`).
  */
-export const kernelPending = (/** @type {KernelProc | null | undefined} */ proc) => waitingForHttp(proc) || (proc?.status === 'yielded' && !spentQuantum(proc)) ||
-  (proc?.status === 'waiting' && proc.waitReason === 'pipe')
+export const kernelPending = (/** @type {KernelProc | null | undefined} */ proc) => waitingForHttp(proc) || (proc?.status === 'yielded' && !spentQuantum(proc))
 const HTTP_PENDING = Object.freeze({ pending: 'http' })
 const YIELDED_PENDING = Object.freeze({ pending: 'yielded' })
 
@@ -390,9 +388,8 @@ export function kernelLiveStatus(/** @type {KernelProc | null | undefined} */ pr
   const ownerKey = live.owner
   const isEnded = live.state === 'exited' || live.state === 'killed'
   const isHttp = live.state === 'waiting-http'
-  const isPipe = live.state === 'waiting-pipe'
   const isYielded = live.cooperative
-  const state = isEnded ? 'ended' : isHttp ? 'waiting_http' : isPipe ? 'waiting_pipe' : isYielded ? 'yielded' : 'idle'
+  const state = isEnded ? 'ended' : isHttp ? 'waiting_http' : isYielded ? 'yielded' : 'idle'
   const waitingForOtherOwner = live.waitingForOtherOwner
   let waiting = null
   const frames = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
@@ -407,7 +404,7 @@ export function kernelLiveStatus(/** @type {KernelProc | null | undefined} */ pr
   let liveStreams = []
   /** @type {string | null} */
   let activeCell = null
-  if (isYielded || isHttp || isPipe) {
+  if (isYielded || isHttp) {
     let lastTerminal = -1
     for (let i = frames.length - 1; i >= 0; i--) {
       if (frames[i].type === 'ready' || frames[i].type === 'execute_reply' || frames[i].type === 'refused') {

@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path'
 import { ContentAddressedStore, MemoryBytesStore, putBlobDag, wasiProcV3Build } from '@chronolog/peer-session/kernel'
 import { imageToolBuildSources, TOOL_BUILDS_DIR } from '../packages/wasm-os/src/os.mjs'
-import { TOOL_BUILDS_FORMAT, toolBuildKey, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
+import { TOOL_BUILDS_FORMAT, TOOL_LOWERING, toolBuildKey, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
 import { IMAGE_DIR } from './fetch-os-image.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -34,7 +34,7 @@ export async function buildToolBuilds(/** @type {{ dir?: any, sources?: any, bui
     const key = toolBuildKey(bytes, maxMemoryBytes)
     if (Object.hasOwn(programs, key)) continue
     let built
-    try { built = build(bytes, { maxMemoryBytes, lowering: 'static' }) }
+    try { built = build(bytes, { maxMemoryBytes, lowering: TOOL_LOWERING }) }
     catch (cause) { throw new Error(`TOOL_BUILD_FAILED:${name}: ${/** @type {{ message?: string } | null | undefined} */ (cause)?.message ?? cause}`, { cause }) }
     // The root a device reads the build by, as `putBlobDag` stores it anywhere
     const { hash: root } = await putBlobDag(new ContentAddressedStore({ store: new MemoryBytesStore() }), built, 'public')

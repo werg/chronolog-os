@@ -41,18 +41,6 @@ function pieceEnd(text, maxBytes) {
 /** Whether `text` needs more than one piece. @param {string} text @param {number} [maxBytes] */
 export const isLongInput = (text, maxBytes = INPUT_PIECE_BYTES) => text.length > maxBytes / 6 && pieceEnd(text, maxBytes) < text.length
 
-/** The process that terminal input to `pid` reaches: the child it waits for, if any. @param {Readonly<Record<string, ProcView>>} procs @param {string} pid @returns {ProcView | null} */
-export function foregroundProcess(procs, pid) {
-  let proc = Object.hasOwn(procs, pid) ? procs[pid] : null
-  for (let depth = 0; depth < 16 && proc?.status === 'waiting' && proc.waitReason === 'child'; depth++) {
-    const { waitPid } = proc
-    const child = Object.values(procs).find(p => p.guestPid === waitPid && p.status !== 'exited' && p.status !== 'killed')
-    if (child === undefined) break
-    proc = child
-  }
-  return proc
-}
-
 const ended = (/** @type {ProcView | null} */ proc) => proc?.status === 'exited' || proc?.status === 'killed'
 const refusedFor = (/** @type {unknown} */ error, /** @type {string} */ code) => {
   const { reason, message } = /** @type {{ reason?: unknown, message?: unknown }} */ (error ?? {})
@@ -66,7 +54,7 @@ const noRoom = (/** @type {unknown} */ error) => refusedFor(error, 'proc:inbox_f
  * @property {(piece: string, at: { offset: number, attempt: number }) => Promise<unknown>} send
  *   delivers one piece and settles once the process took or refused it. `offset` counts from the start
  *   of this input, `attempt` the refusals so far: together they name the write, also when it is retried
- * @property {() => ProcView | null | Promise<ProcView | null>} getProc the process the input reaches (`foregroundProcess`), as it is now
+ * @property {() => ProcView | null | Promise<ProcView | null>} getProc the process, as it is now
  * @property {() => Promise<unknown>} [interrupt] a SIGINT, which is never refused: for a Ctrl-C there is no room for
  * @property {(waiting: { left: number } | null) => void} [onWaiting] the process has no room for the
  *   `left` characters that remain (`proc:input_waiting` says so in words); null: it goes on
@@ -110,7 +98,7 @@ export function createTypedInput({ send, getProc, interrupt, onWaiting = () => {
     const proc = await getProc()
     if (drops !== before) return
     const smaller = Math.max(Math.min(MIN_PIECE_BYTES, size), size >> 1)
-    if (proc?.httpRequest || proc?.inbox?.some(d => d.kind !== 'output')) {
+    if (proc?.waitReason?.startsWith('http:') || proc?.inbox?.length) {
       onWaiting({ left: rest.length })
       try { await untilMoved(proc.stateRoot, before) } finally { onWaiting(null) }
     } else if (full && smaller === size) throw error
