@@ -14,7 +14,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 // to the page producer or its runtime inputs requires fresh qualification.
 export const checkpointEvidenceFiles = Object.freeze(['../linux-wasm/gate-evidence.mjs', 'kernel-checkpoint-pages.mjs', 'kernel-checkpoint-cas.mjs', 'kernel-snapshot-admission.mjs',
   'kernel-auto-host.mjs', 'kernel-auto-transform.mjs', 'kernel-auto-config.mjs',
-  '../../vendor/chronolog/PIN.json', '../../package-lock.json', '../../package.json'])
+  '../../package-lock.json', '../../package.json'])
 
 export function checkPageEvidence(recorded, current) {
   for (const path of checkpointEvidenceFiles) {

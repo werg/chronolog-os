@@ -126,10 +126,10 @@ For a new invariant, add it to the model's configuration and check all actions a
 Keep a local Chronolog clone and the pnpm version from its package manifest. Supply a commit available in that checkout, such as the pinned source commit.
 
 ```sh
-npm run verify:upstream -- ../chronolog "$(node -p "require('./vendor/chronolog/PIN.json').source")"
+npm run verify:upstream -- ../chronolog "$(node -p "require('./node_modules/@chronolog/peer-session/provenance.json').source")"
 ```
 
-The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests and chaos. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) tests upstream main on Mondays, with the longer chaos campaign. Run it manually to compare against the pinned commit, or against another revision with `chronolog_ref`.
+The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean clone, checks provenance and runs the models, portable tests and chaos. It leaves the shipping pin (`package.json`, `package-lock.json`) untouched. The [OS workflow](../.github/workflows/os-verification.yml) tests upstream main on Mondays, with the longer chaos campaign. Run it manually to compare against the pinned commit, or against another revision with `chronolog_ref`.
 
 ## Type check, reducers and temporary files
 

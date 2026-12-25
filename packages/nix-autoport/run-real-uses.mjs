@@ -21,7 +21,7 @@ import { FILES, REAL_USES } from './real-uses.mjs'
 
 /** Where packages are mounted. */
 const BIN = '/bin/'
-const CHRONOLOG_PIN = resolve(import.meta.dirname, '../../vendor/chronolog/PIN.json')
+const CHRONOLOG_BUILD = resolve(import.meta.dirname, '../../node_modules/@chronolog/peer-session/provenance.json')
 const COMMAND = /\/bin\/([\w.+-]*\w)/gu
 
 /** The commands a use needs: those it names, and those they start. @param {RealUse} use @returns {string[]} */
@@ -50,7 +50,7 @@ async function moduleOf(cas, ref) {
  * @returns {ReturnType<typeof kernel.compileWasmContinuation>}
  */
 async function terminalProgram(bytes) {
-  const key = createHash('sha256').update(readFileSync(CHRONOLOG_PIN)).update(bytes).digest('hex')
+  const key = createHash('sha256').update(readFileSync(CHRONOLOG_BUILD)).update(bytes).digest('hex')
   const dir = privateImageCacheDir(join(nixCatalogueCacheDir(), 'terminal-programs'))
   const path = dir && join(dir, key)
   if (path && existsSync(path + '.json')) return readContinuationFile(JSON.parse(readFileSync(path + '.json', 'utf8')), new Uint8Array(readFileSync(path + '.wasm')), path)

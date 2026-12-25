@@ -119,11 +119,11 @@ npm test                          # same as npm run verify
 npm run test:rust                 # for Rust changes
 ```
 
-`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the vendored Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.mjs <test file>` or `--group <name>`.
+`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.mjs <test file>` or `--group <name>`.
 
 Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification guide](docs/VERIFICATION.md). They list what must stay identical across execution paths and which checks each kind of change needs.
 
-**Chronolog pin.** The `@chronolog/*` packages are vendored as tarballs in `vendor/chronolog/`. [`vendor/chronolog/PIN.json`](vendor/chronolog/PIN.json) records their version, SHA-256 and source commit. `npm run chronolog:check` validates them. `npm run verify:upstream` tests a different Chronolog revision without changing the pin.
+**Chronolog pin.** The `@chronolog/*` packages come from npm at the exact version in `package.json`; `package-lock.json` has their digests. `npm run chronolog:check` validates them. `npm run chronolog:pin -- --from-local ../chronolog` installs the packages of a local commit to try the OS on it (`npm ci` goes back), and `npm run verify:upstream` runs the tests on a different revision. Neither changes the pin.
 
 ### Wasm sandbox
 

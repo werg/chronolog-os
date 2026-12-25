@@ -219,7 +219,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 - **pip**: the real pip (`pip`, `pip3`, `python -m pip`, `%pip` in IPython and notebooks) installs into the shared drive's user site, `/mnt/shared/.venv` (`PYTHONUSERBASE`), which every run, job and kernel imports from. It installs wheels only: first from the image's wheelhouse at `/pkg/wheels` (offline, wasm32-wasi builds tagged `cp313-cp313-wasi_0_0_0_wasm32`), then pure-Python wheels from PyPI, fetched through the owner's HTTP approval and replayed from the receipts (8 MiB per response). Binary wheels for other platforms and source-only projects are refused with a message naming what the image has. A fetch needs a job (the terminal's `pip`, a notebook cell); a one-shot `python -m pip` installs from the wheelhouse only.
 
 The host needs the matching `@chronolog/peer-session` runtime. In this
-checkout, `npm ci --ignore-scripts` installs the exact clean revision in `vendor/chronolog/PIN.json`.
+checkout, `npm ci --ignore-scripts` installs the exact version in the root `package.json`.
 Programs that stop and go on are compiled by that runtime; no other compiler is needed.
 
 For an existing log, [inspect and update the binding](../../docs/AGENTIC_SANDBOX_GUIDE.md#update-an-existing-image) before starting a new job. On a direct session, use `await app.caughtUp()` before treating an empty first read as an empty drive. Changes to the image, the environment lock and the page UI are separate operations.

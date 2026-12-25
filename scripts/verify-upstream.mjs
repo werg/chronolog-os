@@ -39,24 +39,7 @@ try {
     node('scripts/chronolog-pin.mjs', '--check', '--allow-canary')
     console.log('Testing published Chronolog packages at', target)
   } else {
-    const repo = resolve(target)
-    const stage = ownedTempDir('chronolog-upstream-pack-')
-    execFileSync('git', ['archive', sha], { cwd: repo, stdio: ['ignore', 'pipe', 'inherit'] })
-    execFileSync('pnpm', ['--dir', repo, 'package:all'], { stdio: 'inherit' })
-    const tarballs = [
-      `chronolog-peer-session-${sha}.tgz`,
-      `chronolog-crypto-${sha}.tgz`,
-      `chronolog-datalog-${sha}.tgz`,
-      `chronolog-derivations-${sha}.tgz`,
-      `chronolog-kernel-${sha}.tgz`,
-      `chronolog-materializer-${sha}.tgz`,
-      `chronolog-protocol-${sha}.tgz`,
-      `chronolog-records-${sha}.tgz`,
-    ].map(f => join(repo, 'dist', f))
-    execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-save', ...tarballs], { cwd: work, stdio: 'inherit' })
-    rmSync(stage, { recursive: true, force: true })
-    const prov = JSON.parse(readFileSync(join(work, 'node_modules/@chronolog/peer-session/provenance.json'), 'utf8'))
-    assert.equal(prov.source, sha)
+    node('scripts/chronolog-pin.mjs', '--from-local', resolve(target), '--rev', sha)
     console.log('Testing freshly built Chronolog packages at', sha)
   }
   node('scripts/verify-models.mjs')

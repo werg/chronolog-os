@@ -1,6 +1,6 @@
 # Working on Chronolog OS
 
-For sandbox setup and image changes start with the [agent guide](docs/AGENTIC_SANDBOX_GUIDE.md). For an existing page use its current URL and inspect the bound image. For a Chronolog update compare the revision in `vendor/chronolog/PIN.json` with the target source. A new runtime pin, a new OS image, and a page upgrade have separate verification steps.
+For sandbox setup and image changes start with the [agent guide](docs/AGENTIC_SANDBOX_GUIDE.md). For an existing page use its current URL and inspect the bound image. For a Chronolog update compare the revision in `package.json` (its commit: `node_modules/@chronolog/peer-session/provenance.json`) with the target source. A new runtime pin, a new OS image, and a page upgrade have separate verification steps.
 
 Read [the verification guide](docs/VERIFICATION.md) before changing behavior. Identify the state, outputs, reads, writes, fuel and receipts that must remain identical across execution paths.
 

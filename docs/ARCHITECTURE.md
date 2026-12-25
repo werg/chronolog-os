@@ -29,7 +29,7 @@ contract:
    nor `vm/<name>` (`chronolog:machine`) ever spawns an external daemon or host PTY. A peer that runs
    a command attests it; every other replica adopts the attestation (with fine-grained read-set
    validation) or re-executes deterministically.
-2. **Consumer of `@chronolog/*` only.** No forks of Chronolog core; the pinned packages are vendored under `vendor/chronolog`.
+2. **Consumer of `@chronolog/*` only.** No forks of Chronolog core; the packages come from npm at an exact version.
 3. **No ambient non-determinism.** Time advances from executed cycles and the fact's time; entropy comes from a deterministic stream seeded by `vmgenid`; the 9P server answers from the drive as the fold finds it.
 4. **No secrets in the guest.** A command has no signing or network: its output depends only on the machine it runs on, the command, its time and what it read from the log.
 

@@ -67,8 +67,13 @@ async function interpret(/** @type {PythonJob} */ { args, dirs, interpreter: { h
     path_stat: (/** @type {number} */ fd, /** @type {number} */ follow, /** @type {number} */ path, /** @type {number} */ length, /** @type {number} */ out) =>
       withMode(preview1.path_filestat_get(fd, follow, path, length, out), out),
   }
+  // No library is loaded here, and of the interpreter's own functions it needs to know nothing (255)
+  const paramCounts = (/** @type {number} */ from, /** @type {number} */ count, /** @type {number} */ out) => {
+    new Uint8Array(memory.buffer, out, count).fill(255)
+    return /** @type {WebAssembly.Table} */ (instance.exports.__indirect_function_table).length - from
+  }
   /** @type {Record<string, Record<string, any>>} */
-  const imports = { wasi_snapshot_preview1: preview1 }
+  const imports = { wasi_snapshot_preview1: preview1, env: { dl_param_counts: paramCounts } }
   // Nothing else of the port is called by a build's script: ENOSYS
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {
     (imports[from] ??= {})[name] ??= from === 'wasi_ext' && name in posix ? posix[/** @type {keyof typeof posix} */ (name)] : () => 52

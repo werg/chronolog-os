@@ -6,6 +6,9 @@
  *
  *   npm run chronolog:pin -- --from-npm <version>
  *       Pins all `@chronolog/*` packages to exact npm `<version>` and updates `package-lock.json`.
+ *   npm run chronolog:pin -- --from-local <chronolog repository> [--rev <commit>]
+ *       Builds the packages of a commit (HEAD by default) in a clone of its own and installs them into node_modules, to try
+ *       the OS on a Chronolog that is not released. The pins stay as they are: `npm ci` goes back to them.
  *   npm run chronolog:check [--allow-dirty] [--allow-canary]
  *       CI/deploy gate: every `@chronolog/*` dependency is an exact npm version matching
  *       `package-lock.json` (registry URL + sha512 integrity), `packages/wasm-os` peerDependencies,
@@ -14,9 +17,10 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const OS_PACKAGE = join(ROOT, 'packages', 'wasm-os', 'package.json')
@@ -72,6 +76,35 @@ export function pinFromNpm(version) {
 
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact',
     ...Object.keys(PACKAGES).map(name => `${name}@${version}`)], { cwd: ROOT, stdio: 'inherit' })
+}
+
+/**
+ * Installs the packages of the commit `rev` of the Chronolog repository `repo` into `into`, whose package.json and lock
+ * stay as they are. Answers the commit.
+ */
+export function installFromLocal(repo, rev = 'HEAD', into = ROOT) {
+  const from = resolve(repo)
+  const commit = run('git', ['rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`], { cwd: from }).trim()
+  const dir = ownedTempDir('chronolog-local-')
+  try {
+    run('git', ['clone', '--quiet', '--shared', '--no-checkout', from, dir])
+    run('git', ['checkout', '--quiet', '--detach', commit], { cwd: dir })
+    run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts'], { cwd: dir, stdio: 'inherit' })
+    run('node', ['tools/package-standalone.mjs', '--all', '--release', '--output', 'artifacts/standalone'], { cwd: dir, stdio: 'inherit' })
+    run('node', ['tools/package-peer-session.mjs', '--release'], { cwd: dir, stdio: 'inherit' })
+    const archives = Object.values(PACKAGES).map(({ slug, unscoped }) => {
+      const out = join(dir, 'artifacts', unscoped === 'peer-session' ? unscoped : `standalone/${unscoped}`)
+      const made = readdirSync(out).filter(name => name.startsWith(`${slug}-`) && name.endsWith('.tgz'))
+      assert.equal(made.length, 1, `${out} has ${made.length} archives`)
+      return join(out, made[0])
+    })
+    run('npm', ['install', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', '--legacy-peer-deps', ...archives], { cwd: into, stdio: 'inherit' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const { source } = JSON.parse(readFileSync(join(into, 'node_modules/@chronolog/peer-session/provenance.json'), 'utf8'))
+  assert.equal(source, commit, 'the installed packages are of another commit')
+  return commit
 }
 
 export function check({ allowDirty = false, allowCanary = false } = {}) {
@@ -139,6 +172,8 @@ async function main() {
   const { values } = parseArgs({
     options: {
       'from-npm': { type: 'string' },
+      'from-local': { type: 'string' },
+      rev: { type: 'string' },
       'allow-dirty': { type: 'boolean', default: false },
       'allow-canary': { type: 'boolean', default: false },
       check: { type: 'boolean', default: false },
@@ -153,7 +188,11 @@ async function main() {
     console.log(`chronolog pin OK: ${Object.keys(PACKAGES).length} npm packages @${version}${source ? ` (werg/chronolog@${source})` : ''}${dirty ? ' (dirty)' : ''}`)
     return
   }
-  assert(values['from-npm'], 'usage: node scripts/chronolog-pin.mjs --from-npm <version> | --check [--allow-canary]')
+  if (values['from-local']) {
+    console.log(`installed @chronolog/* of werg/chronolog@${installFromLocal(values['from-local'], values.rev)}; npm ci goes back to the pins`)
+    return
+  }
+  assert(values['from-npm'], 'usage: node scripts/chronolog-pin.mjs --from-npm <version> | --from-local <repository> [--rev <commit>] | --check [--allow-canary]')
   pinFromNpm(values['from-npm'])
   console.log(`pinned ${Object.keys(PACKAGES).length} @chronolog/* packages to npm @${values['from-npm']}`)
 }

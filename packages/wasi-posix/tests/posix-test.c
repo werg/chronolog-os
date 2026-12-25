@@ -2,6 +2,7 @@
 /* One test program for libchronolog-posix, installed under several package names.
  * `posix-test <case>` runs a case and prints lines that tests/wasi-posix.test.mjs compares
  * exactly; as `child` it is the program the cases spawn. */
+#define _GNU_SOURCE /* mremap */
 #include <err.h>
 #include <errno.h>
 #include <dirent.h>

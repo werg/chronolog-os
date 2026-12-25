@@ -18,7 +18,6 @@ artifacts/
 !packages/wasm-os-apps/artifacts/*.continuation.wasm
 !packages/wasm-os-apps/artifacts/*.continuation.json
 *.tgz
-/vendor/chronolog/external/
 /.chronolog/
 packages/wasi-jet/target/
 
