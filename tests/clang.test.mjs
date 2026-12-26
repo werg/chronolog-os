@@ -137,6 +137,76 @@ test('C++ with exceptions compiles in the OS and runs as a command', { timeout: 
   assert.deepEqual(same.stdout.trim().split('\n').map(line => line.split(/\s+/u)[0]), Array(3).fill(built.stdout.trim().split(/\s+/u)[0]))
 })
 
+// What packages/wasi-posix/tests/threads-test.c prints on Linux (glibc 2.43), and its exit status
+const THREADS = {
+  join: '8000 8000 8428 7\n0', reads: 'line 0\nline 1\nline 2\n0', waits: '-1 1\n0\n1\n0 1\n0',
+  leave: 'pushed\nkey\nleft\nthe first, then the last\nat exit\n0',
+  cancel: 'cleaned\nc 1\ncleaned\ns 1\ncleaned\nr 1\ncleaned\nn 1\ncleaned\nt 1\nnot yet\ncleaned\nd 1\n0',
+  signals: '0\n-1 1 1\n1 0\nsigwait 1\n1 0\n1\n1 1\n0', fork: 'before child 9 1 1003\nbefore 4\n1\n0',
+  c11: 'once\n1\n1\n0', attributes: 'starts 1 0 1048576\nrenamed\nstarts starts\n0',
+  timers: '0 10 -1 1 1 1 1 0\n1 1 20000 20000 5 0\n1 1 3\n0 142 142 142 1\n0', shared: '0 0 0\nturn of 2\nturn of 1\nturn of 0\n60 3\n0',
+}
+
+// The same of packages/wasi-posix/tests/sockets-test.c
+const SOCKETS = {
+  tcp: '0 0 0 1\n10 11 12 0',
+  unix: '1 0 1 1 0 0 0 1 1 1 0 1\n11 5 11 hello there 1 1 1 3 0 1\n1 0 0 0 1 1 0 0 0 0',
+  pair: '0 0 IBM 0 1 137\n2 on 1 0 three 1 1 1 1\n0',
+  udp: '5 ping 1 1 agai\n0',
+  waits: '1 1 0 1 1 0 1 1 1 0 1 1 1 1 1 1 1\n0',
+  names: '0 127.0.0.1 80 1 0 localhost 80 0.0.0.0 1 443 0 127\n0',
+  told: '0 1 0 1 0 0.0.0.0 0 127.0.0.1 127.0.0.1\n0 0 4 0 4 peer 1\n0',
+  child: '3 0 1 1 1 1 5 1 1 0 1 7\n0',
+  gone: '0 1111 1011 1111 0 1011\n1111 1111 1 1 1 1\n0',
+}
+
+test('programs of one job talk over sockets as on Linux', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  const names = Object.keys(SOCKETS)
+  const c = await sh(`cd /mnt && cc -O2 -Wall -Werror -pthread s.c -o s -lpthread && for c in ${names.join(' ')}; do echo "== $c"; ./s $c; echo $?; done; ./s other; echo $?`,
+    { files: { '/mnt/s.c': readFileSync(new URL('../packages/wasi-posix/tests/sockets-test.c', import.meta.url), 'utf8') } })
+  assert.equal(c.exitCode, 0, JSON.stringify(c).slice(0, 2000))
+  assert.equal(c.stdout, names.map(name => `== ${name}\n${SOCKETS[name]}\n`).join('') + '64\n')
+})
+
+test('programs with threads build and do what they do on Linux, in C and in C++', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  const names = Object.keys(THREADS)
+  const c = await sh(`cd /mnt && cc -O2 -Wall -Werror -pthread t.c -o t -lpthread && for c in ${names.join(' ')}; do echo "== $c"; ./t $c; echo $?; done; ./t other; echo $?`,
+    { files: { '/mnt/t.c': readFileSync(new URL('../packages/wasi-posix/tests/threads-test.c', import.meta.url), 'utf8') } })
+  assert.equal(c.exitCode, 0, JSON.stringify(c).slice(0, 2000))
+  assert.equal(c.stdout, names.map(name => `== ${name}\n${THREADS[name]}\n`).join('') + '64\n')
+  const cxx = await sh('cd /mnt && c++ -O2 -std=c++20 t.cc -o tt && ./tt', { files: { '/mnt/t.cc': `
+#include <condition_variable>
+#include <future>
+#include <iostream>
+#include <mutex>
+#include <thread>
+#include <vector>
+struct Leaves { ~Leaves() { std::cout << "left\\n"; } };
+static thread_local Leaves leaves;
+int main() {
+  std::mutex m; std::condition_variable changed; std::vector<int> given; bool done = false; int sum = 0;
+  std::thread takes([&] {
+    for (std::unique_lock l(m);;) {
+      changed.wait(l, [&] { return done || !given.empty(); });
+      if (given.empty()) return;
+      sum += given.back(); given.pop_back();
+    }
+  });
+  std::vector<std::thread> gives;
+  for (int i = 1; i <= 4; i++) gives.emplace_back([&, i] { std::lock_guard l(m); given.push_back(i); changed.notify_one(); });
+  for (auto &t : gives) t.join();
+  { std::lock_guard l(m); done = true; }
+  changed.notify_all(); takes.join();
+  std::cout << sum << "\\n" << std::async(std::launch::async, [] { (void)&leaves; return 42; }).get() << "\\n";
+  try { (void)std::async(std::launch::async, []() -> int { throw std::runtime_error("thrown in a thread"); }).get(); }
+  catch (const std::exception &e) { std::cout << e.what() << "\\n"; }
+}
+` } })
+  assert.deepEqual([cxx.exitCode, cxx.stdout], [0, '10\nleft\n42\nthrown in a thread\n'], JSON.stringify(cxx).slice(0, 2000))
+})
+
 test('cc -shared makes a side module the wheel audit accepts', { timeout: 300_000 }, async t => {
   const { sh } = await openOs(t)
   const ext = '#include <stdio.h>\n#include <math.h>\nvolatile double k = 2, exponent = 0.5;\n' +
@@ -208,11 +278,8 @@ for wrong in 'loose.one(1)', 'loose.plain()', 'thing.one(1)', 'del thing.kept', 
 test('cc builds a dynamic main and cc -shared its library; the main runs as a job and loads the library while it runs', { timeout: 900_000 }, async t => {
   const { sh } = await openOs(t)
   const source = name => readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url), 'utf8')
-  // The flags of Chronolog's docs/WASI_DYNAMIC_LINKING.md: the main exports everything it links and
-  // imports the dl calls from the host; the library is cc -shared's side module.
-  const built = await sh('cd /mnt && cc -Oz main.c -o main.wasm -Wl,--export-all -Wl,--export-table -Wl,--growable-table ' +
-    '-Wl,--allow-undefined-file=chronolog-dl.syms -Wl,-u,aligned_alloc && cc -shared -Oz libprompt.c -o libprompt.so && echo built', {
-    files: { '/mnt/main.c': source('main.c'), '/mnt/libprompt.c': source('libprompt.c'), '/mnt/chronolog-dl.syms': source('chronolog-dl.syms') } })
+  const built = await sh('cd /mnt && cc -Oz main.c -o main.wasm && cc -shared -Oz libprompt.c -o libprompt.so && echo built', {
+    files: { '/mnt/main.c': source('main.c'), '/mnt/libprompt.c': source('libprompt.c') } })
   assert.equal(built.exitCode, 0, built.stderr)
   assert.equal(built.stdout, 'built\n')
   const bytes = async path => new Uint8Array(Buffer.from((await sh(`base64 ${path}`)).stdout.replace(/\s+/gu, ''), 'base64'))
@@ -220,4 +287,86 @@ test('cc builds a dynamic main and cc -shared its library; the main runs as a jo
   const lib = await bytes('/mnt/libprompt.so')
   assert.equal(sideModuleInfo(lib, { name: 'libprompt.so' }).exceptions, null)
   await runPromptJob(t, { main, lib })
+})
+
+test('each thread has its own thread_local variables of a library, also a thread that was there before it', { timeout: 900_000 }, async t => {
+  const { sh } = await openOs(t)
+  const out = await sh('cd /mnt && c++ -O2 -shared lib.cc -o lib.so && cc -O2 -c main.c && c++ main.o -o main && ./main ./lib.so && cc -O2 alone.c -o alone && ls -l alone | tr -s " " | cut -d" " -f5', {
+    files: { // wasm-ld's own list of where the variables are used crashes on a function from outside that is held and not called
+      '/mnt/lib.cc': `extern "C" int abs(int); extern "C" __attribute__((visibility("default"))) int (*held())(int) { return abs; }
+#include <cstdio>
+#include <string>
+static thread_local int first = 7, only[1000];
+struct Name { std::string text = "n"; ~Name() { printf("gone %s %d\\n", text.c_str(), first); fflush(stdout); } };
+static thread_local Name name;
+alignas(64) static thread_local char wide[64];
+extern "C" __attribute__((visibility("default"))) int count(const char *add) {
+  name.text += add; only[999]++; return ++first * 1000 + only[999] * 10 + (__UINTPTR_TYPE__)wide % 64;
+}
+`, '/mnt/main.c': `#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+static pthread_barrier_t b; static int (*count)(const char *);
+static void *work(void *a) {
+  pthread_barrier_wait(&b); pthread_barrier_wait(&b); /* it was there before the library */
+  int last = 0; for (int i = 0; i < 3; i++) last = count(a);
+  return (void *)(long)last;
+}
+int main(int n, char **v) {
+  pthread_t t[2]; void *r;
+  pthread_barrier_init(&b, 0, 3);
+  for (int i = 0; i < 2; i++) pthread_create(&t[i], 0, work, i ? "b" : "a");
+  pthread_barrier_wait(&b);
+  void *lib = dlopen(v[1], RTLD_NOW); if (!lib) { puts(dlerror()); return 1; }
+  count = (int (*)(const char *))dlsym(lib, "count");
+  printf("%d\\n", count("m")); fflush(stdout);
+  pthread_barrier_wait(&b);
+  for (int i = 0; i < 2; i++) { pthread_join(t[i], &r); printf("%ld\\n", (long)r); }
+  printf("%d\\n", count("m")); fflush(stdout);
+  return n - 2;
+}
+`,
+      '/mnt/alone.c': '#include <stdio.h>\nint main(void) { puts("alone"); }\n' } })
+  assert.equal(out.exitCode, 0, JSON.stringify(out).slice(0, 2000))
+  // What g++ and glibc print
+  assert.match(out.stdout, /^8010\ngone naaa 10\ngone nbbb 10\n10030\n10030\n9020\ngone nmm 9\n\d+\n$/u)
+  assert.ok(Number(out.stdout.trimEnd().split('\n').at(-1)) < 500_000, 'a program that loads nothing does not have all of libc')
+})
+
+test('exceptions go through a C++ library, its own and those of the program that loads it, in each thread', { timeout: 900_000 }, async t => {
+  const { sh } = await openOs(t)
+  const out = await sh('cd /mnt && c++ -O2 -shared lib.cc -o lib.so && c++ -O2 main.cc -o main && ./main ./lib.so', {
+    files: { '/mnt/lib.cc': `#include <cstdio>
+#include <stdexcept>
+#include <string>
+struct Gone { ~Gone() { puts("  unwound"); } };
+static void fail(int n) { Gone g; if (n > 0) throw std::runtime_error("no " + std::to_string(n)); if (n < 0) throw n; }
+extern "C" __attribute__((visibility("default"))) int guarded(int n, void (*then)(int)) {
+  try { fail(n); then(n); return 0; }
+  catch (const std::exception &e) { printf("  library: %s\\n", e.what()); return 1; }
+  catch (int code) { printf("  library: int %d\\n", code); if (code == -2) throw; return 2; }
+}
+`, '/mnt/main.cc': `#include <cstdio>
+#include <dlfcn.h>
+#include <stdexcept>
+#include <thread>
+typedef int (*guarded_t)(int, void (*)(int));
+static void then(int) { throw std::logic_error("from the program"); }
+static void calm(int) { puts("  calm"); }
+int main(int, char **argv) {
+  void *lib = dlopen(argv[1], RTLD_NOW);
+  if (!lib) { puts(dlerror()); return 1; }
+  auto guarded = (guarded_t)dlsym(lib, "guarded");
+  auto all = [&] {
+    printf("%d\\n", guarded(3, calm)); printf("%d\\n", guarded(-1, calm)); printf("%d\\n", guarded(0, calm)); printf("%d\\n", guarded(0, then));
+    try { guarded(-2, calm); } catch (int code) { printf("program: %d\\n", code); }
+  };
+  all(); std::thread(all).join(); puts("end");
+}
+` } })
+  assert.equal(out.exitCode, 0, JSON.stringify(out).slice(0, 2000))
+  // What g++ and glibc print
+  const one = ['  unwound', '  library: no 3', '1', '  unwound', '  library: int -1', '2', '  unwound', '  calm', '0', '  unwound', '  library: from the program', '1',
+    '  unwound', '  library: int -2', 'program: -2']
+  assert.deepEqual(out.stdout.trimEnd().split('\n'), [...one, ...one, 'end'])
 })

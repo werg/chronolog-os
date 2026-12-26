@@ -108,5 +108,5 @@ impl Shell {
 fn runs(path: &str) -> bool {
     let mut head = [0; 4];
     fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok_and(|()| &head == b"\0asm")
-        || crate::access::access(path).is_ok_and(|bits| bits & crate::access::EXECUTE != 0)
+        || crate::access::access(path) & crate::access::EXECUTE != 0
 }

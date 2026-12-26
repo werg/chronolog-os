@@ -1,0 +1,470 @@
+/* SPDX-License-Identifier: MIT */
+/* Threads, a case for each argument. Each prints what it prints on Linux, where this builds too:
+ *   cc -pthread tests/threads-test.c && ./a.out <case> */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <threads.h>
+#include <time.h>
+#include <unistd.h>
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static int state;
+static _Thread_local int own = 7;
+static pthread_t first;
+
+static void set(int to) {
+  pthread_mutex_lock(&lock);
+  state = to;
+  pthread_cond_broadcast(&changed);
+  pthread_mutex_unlock(&lock);
+}
+static void until(int is) {
+  pthread_mutex_lock(&lock);
+  while (state < is) pthread_cond_wait(&changed, &lock);
+  pthread_mutex_unlock(&lock);
+}
+static struct timespec in(int ms) {
+  struct timespec t;
+  clock_gettime(CLOCK_REALTIME, &t);
+  t.tv_nsec += ms * 1000000l;
+  t.tv_sec += t.tv_nsec / 1000000000;
+  t.tv_nsec %= 1000000000;
+  return t;
+}
+
+/* ---- */
+static long count;
+static atomic_int atomics;
+static void *adds(void *arg) {
+  own += (int)(long)arg;
+  for (int i = 0; i < 1000; i++) {
+    pthread_mutex_lock(&lock);
+    count++;
+    pthread_mutex_unlock(&lock);
+    atomics++;
+    if (i % 100 == 0) sched_yield();
+  }
+  errno = (int)(long)arg;
+  return (void *)(long)(own * 100 + errno);
+}
+static int join(void) {
+  pthread_t t[8];
+  long sum = 0;
+  for (long i = 0; i < 8; i++) if (pthread_create(&t[i], NULL, adds, (void *)i)) return 1;
+  for (int i = 0; i < 8; i++) {
+    void *result;
+    pthread_join(t[i], &result);
+    sum += (long)result;
+  }
+  printf("%ld %d %ld %d\n", count, atomics, sum, own);
+  return 0;
+}
+
+static void *produces(void *arg) {
+  int fd = *(int *)arg;
+  for (int i = 0; i < 3; i++) dprintf(fd, "line %d\n", i);
+  close(fd);
+  return NULL;
+}
+static int reads(void) {
+  int fds[2];
+  char line[64];
+  pthread_t t;
+  if (pipe(fds)) return 1;
+  /* The reader waits in a call while the writer has not begun */
+  pthread_create(&t, NULL, produces, &fds[1]);
+  FILE *f = fdopen(fds[0], "r");
+  while (fgets(line, sizeof line, f)) fputs(line, stdout);
+  pthread_join(t, NULL);
+  return 0;
+}
+
+static sem_t sem;
+static void *posts(void *arg) { sem_post(&sem); return arg; }
+static int waits(void) {
+  pthread_t t;
+  struct timespec soon = in(20);
+  sem_init(&sem, 0, 0);
+  int rc = sem_timedwait(&sem, &soon);
+  printf("%d %d\n", rc, errno == ETIMEDOUT);
+  pthread_create(&t, NULL, posts, NULL);
+  printf("%d\n", sem_wait(&sem));
+  pthread_join(t, NULL);
+  pthread_mutex_lock(&lock);
+  soon = in(20);
+  printf("%d\n", pthread_cond_timedwait(&changed, &lock, &soon) == ETIMEDOUT);
+  pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
+  pthread_rwlock_rdlock(&rw);
+  printf("%d %d\n", pthread_rwlock_tryrdlock(&rw), pthread_rwlock_trywrlock(&rw) == EBUSY);
+  return 0;
+}
+
+/* ---- */
+static void leaves(void *text) { puts(text); }
+static pthread_key_t key;
+static int deep(int n) {
+  if (n) return deep(n - 1) + 1;
+  static volatile int goes = 1;
+  if (goes) pthread_exit("left");
+  return 0;
+}
+static void *exits(void *arg) {
+  pthread_setspecific(key, "key");
+  pthread_cleanup_push(leaves, "pushed");
+  deep(5);
+  pthread_cleanup_pop(0);
+  return arg;
+}
+static void at_exit(void) { puts("at exit"); }
+static void *last(void *arg) {
+  void *result;
+  pthread_join(first, &result);
+  printf("%s, then the last\n", (char *)result);
+  return arg;
+}
+static int leave(void) {
+  pthread_t t;
+  void *result;
+  pthread_key_create(&key, leaves);
+  atexit(at_exit);
+  pthread_create(&t, NULL, exits, NULL);
+  pthread_join(t, &result);
+  puts(result);
+  first = pthread_self();
+  pthread_create(&t, NULL, last, NULL);
+  pthread_exit("the first");
+}
+
+/* ---- */
+static void *waits_for(void *how) {
+  static char byte;
+  static int fds[2];
+  pthread_cleanup_push(leaves, "cleaned");
+  switch (*(char *)how) {
+  case 'c':
+    pthread_cleanup_push((void (*)(void *))(void *)pthread_mutex_unlock, &lock);
+    pthread_mutex_lock(&lock);
+    state = 1;
+    for (;;) pthread_cond_wait(&changed, &lock);
+    pthread_cleanup_pop(1);
+    break;
+  case 's': set(1); sem_wait(&sem); break;
+  case 'r': if (pipe(fds)) break; set(1); if (read(fds[0], &byte, 1) == 0) puts("end"); break;
+  case 'n': set(1); sleep(1000); break;
+  case 't': for (set(1);; sched_yield()) pthread_testcancel();
+  case 'd': /* not while it is disabled */
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+    set(1);
+    until(2);
+    puts("not yet");
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+    pthread_testcancel();
+  }
+  puts("goes on");
+  pthread_cleanup_pop(0);
+  return NULL;
+}
+static int cancel(void) {
+  sem_init(&sem, 0, 0);
+  for (char *how = "csrntd"; *how; how++) {
+    pthread_t t;
+    void *result = NULL;
+    state = 0;
+    pthread_create(&t, NULL, waits_for, how);
+    until(0);
+    while (pthread_mutex_lock(&lock), state == 0) { pthread_mutex_unlock(&lock); sched_yield(); }
+    pthread_mutex_unlock(&lock);
+    if (*how == 'n' || *how == 'r') usleep(1000);
+    pthread_cancel(t);
+    if (*how == 'd') set(2);
+    pthread_join(t, &result);
+    printf("%c %d\n", *how, result == PTHREAD_CANCELED);
+  }
+  return 0;
+}
+
+/* ---- */
+static volatile int taken, by_first;
+static void handler(int sig) { taken = sig; by_first = pthread_equal(pthread_self(), first); }
+static void *sleeps(void *arg) {
+  (void)arg;
+  set(1);
+  struct timespec left, t = {1000, 0};
+  int rc = nanosleep(&t, &left);
+  printf("%d %d %d\n", rc, errno == EINTR, left.tv_sec > 900);
+  return NULL;
+}
+static void *takes(void *arg) {
+  int sig;
+  set(1);
+  sigwait(arg, &sig);
+  printf("sigwait %d\n", sig == SIGTERM);
+  return NULL;
+}
+static int signals(void) {
+  pthread_t t;
+  sigset_t set_, old;
+  first = pthread_self();
+  struct sigaction act = {.sa_handler = handler};
+  sigaction(SIGUSR1, &act, NULL);
+  pthread_create(&t, NULL, sleeps, NULL);
+  until(1);
+  usleep(1000);
+  printf("%d\n", pthread_kill(t, SIGUSR1));
+  pthread_join(t, NULL);
+  printf("%d %d\n", taken == SIGUSR1, by_first);
+  /* One for the process, which the first thread blocks, is for the thread in sigwait */
+  sigemptyset(&set_);
+  sigaddset(&set_, SIGTERM);
+  pthread_sigmask(SIG_BLOCK, &set_, &old);
+  state = 0;
+  pthread_create(&t, NULL, takes, &set_);
+  until(1);
+  usleep(1000);
+  kill(getpid(), SIGTERM);
+  pthread_join(t, NULL);
+  /* A thread has the mask of the one that started it, and its own from there on */
+  pthread_sigmask(SIG_SETMASK, NULL, &old);
+  printf("%d %d\n", sigismember(&old, SIGTERM), pthread_kill(first, 0));
+  /* For the first thread, which waits in a call, though another was there before it */
+  taken = 0;
+  pid_t pid = fork();
+  if (!pid) { usleep(20000); kill(getppid(), SIGUSR1); _exit(0); }
+  int status, rc = waitpid(pid, &status, 0);
+  printf("%d\n", rc == pid || errno == EINTR);
+  if (rc != pid) waitpid(pid, &status, 0);
+  printf("%d %d\n", taken == SIGUSR1, by_first);
+  return 0;
+}
+
+/* ---- */
+static void before(void) { fputs("before ", stdout); }
+static void parent(void) { }
+static void child(void) { fputs("child ", stdout); }
+static void *forks(void *arg) {
+  own = 9;
+  fflush(stdout);
+  pid_t pid = fork();
+  if (!pid) {
+    pthread_t t;
+    void *result;
+    /* It is the first of its process, and starts others as one is */
+    printf("%d %d ", own, gettid() == getpid());
+    pthread_create(&t, NULL, adds, (void *)3l);
+    pthread_join(t, &result);
+    printf("%ld\n", (long)result);
+    fflush(stdout);
+    _exit(4);
+  }
+  int status;
+  waitpid(pid, &status, 0);
+  printf("%d\n", WEXITSTATUS(status));
+  return arg;
+}
+static int fork_(void) {
+  pthread_t t, other;
+  sem_init(&sem, 0, 0);
+  pthread_atfork(before, parent, child);
+  pthread_create(&other, NULL, (void *(*)(void *))(void *)sem_wait, &sem);
+  pthread_create(&t, NULL, forks, NULL);
+  pthread_join(t, NULL);
+  sem_post(&sem);
+  pthread_join(other, NULL);
+  printf("%d\n", gettid() == getpid());
+  return 0;
+}
+
+/* ---- */
+static once_flag once = ONCE_FLAG_INIT;
+static mtx_t m;
+static cnd_t c;
+static void only_once(void) { puts("once"); }
+static int c11_thread(void *arg) {
+  call_once(&once, only_once);
+  mtx_lock(&m);
+  (*(int *)arg)++;
+  cnd_signal(&c);
+  mtx_unlock(&m);
+  thrd_exit(40 + *(int *)arg);
+}
+static int c11(void) {
+  thrd_t t[2];
+  int n = 0, a, b;
+  mtx_init(&m, mtx_plain);
+  cnd_init(&c);
+  mtx_lock(&m);
+  for (int i = 0; i < 2; i++) if (thrd_create(&t[i], c11_thread, &n) != thrd_success) return 1;
+  while (n < 2) cnd_wait(&c, &m);
+  mtx_unlock(&m);
+  thrd_join(t[0], &a);
+  thrd_join(t[1], &b);
+  printf("%d\n", a + b >= 83);
+  struct timespec soon = in(5);
+  mtx_lock(&m);
+  printf("%d\n", cnd_timedwait(&c, &m, &soon) == thrd_timedout);
+  return 0;
+}
+
+static void *names(void *arg) {
+  char name[16];
+  pthread_getname_np(pthread_self(), name, sizeof name);
+  printf("%s ", name);
+  set(1);
+  until(2);
+  pthread_getname_np(pthread_self(), name, sizeof name);
+  puts(name);
+  return arg;
+}
+static int attributes(void) {
+  pthread_t t;
+  pthread_attr_t a;
+  size_t size;
+  pthread_attr_init(&a);
+  pthread_attr_setstacksize(&a, 1 << 20);
+  pthread_attr_getstacksize(&a, &size);
+  pthread_setname_np(pthread_self(), "starts");
+  pthread_create(&t, &a, names, NULL);
+  until(1);
+  printf("%d %d %zu\n", pthread_setname_np(t, "sixteen letters!") == ERANGE, pthread_setname_np(t, "renamed"), size);
+  set(2);
+  pthread_join(t, NULL);
+  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+  state = 0;
+  pthread_create(&t, &a, names, NULL);
+  until(1);
+  set(2);
+  usleep(1000);
+  return 0;
+}
+
+/* ---- */
+static volatile int rings;
+static void rings_(int sig) { rings++; taken = sig; by_first = pthread_equal(pthread_self(), first); }
+static void again(int sig) { if (++rings < 3) alarm(1); taken = sig; }
+static long ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+/* A child that would go on for ever, and what ended it */
+static int ends_by(int how) {
+  int status;
+  fflush(stdout);
+  pid_t pid = fork();
+  if (!pid) {
+    if (how == 2) alarm(0);
+    if (how) signal(SIGALRM, SIG_DFL), alarm(1);
+    if (how == 3) for (volatile unsigned n = 0;; n++);
+    if (how) for (;;) pause();
+    usleep(1500000);
+    _exit(rings); /* fork's child has no timer */
+  }
+  waitpid(pid, &status, 0);
+  return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+}
+static int timers(void) {
+  int fds[2], error;
+  char c;
+  struct itimerval t = {{0, 20000}, {0, 30000}}, is;
+  struct sigaction act = {.sa_handler = rings_};
+  sigset_t set_;
+  first = pthread_self();
+  if (pipe(fds)) return 1;
+  /* It ends a read, by the first thread, when it is due */
+  sigaction(SIGALRM, &act, NULL);
+  long from = ms();
+  printf("%u ", alarm(10));
+  printf("%u ", alarm(1));
+  int rc = read(fds[0], &c, 1);
+  error = errno;
+  printf("%d %d %d %d %d %u\n", rc, error == EINTR, taken == SIGALRM, by_first, ms() - from >= 990 && ms() - from < 1900, alarm(0));
+  /* One that has been turned off does not ring */
+  alarm(1);
+  alarm(0);
+  usleep(1200000);
+  printf("%d ", rings);
+  /* Every 20 ms, until it is turned off */
+  setitimer(ITIMER_REAL, &t, NULL);
+  getitimer(ITIMER_REAL, &is);
+  printf("%d %d ", is.it_value.tv_sec == 0 && is.it_value.tv_usec > 0 && is.it_value.tv_usec <= 30000, (int)is.it_interval.tv_usec);
+  while (rings < 5) pause();
+  memset(&t, 0, sizeof t);
+  setitimer(ITIMER_REAL, &t, &is);
+  printf("%d ", (int)is.it_interval.tv_usec);
+  getitimer(ITIMER_REAL, &is);
+  usleep(100000);
+  printf("%d %d\n", rings, is.it_value.tv_sec || is.it_value.tv_usec || is.it_interval.tv_usec);
+  t.it_value.tv_usec = 1000000;
+  printf("%d ", setitimer(ITIMER_REAL, &t, NULL) < 0 && errno == EINVAL);
+  /* A handler sets the next one, and sigwait takes one */
+  rings = 0;
+  signal(SIGALRM, again);
+  alarm(1);
+  while (rings < 3) pause();
+  sigemptyset(&set_);
+  sigaddset(&set_, SIGALRM);
+  sigprocmask(SIG_BLOCK, &set_, NULL);
+  alarm(1);
+  int got = 0;
+  sigwait(&set_, &got);
+  sigprocmask(SIG_UNBLOCK, &set_, NULL);
+  printf("%d %d\n", got == SIGALRM, rings);
+  /* Nobody takes it: it ends the process, which waits or computes; and fork's child has none */
+  rings = 0;
+  alarm(100);
+  printf("%d %d %d %d ", ends_by(0), ends_by(1), ends_by(2), ends_by(3));
+  printf("%d\n", alarm(0) > 80);
+  return 0;
+}
+
+/* A mutex, a condition variable and a semaphore in memory that processes share: each adds under the lock,
+ * and they take turns. */
+static int shared(void) {
+  struct { pthread_mutex_t lock; pthread_cond_t changed; sem_t done; int sum, turn; } *s =
+    mmap(NULL, sizeof *s, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  pthread_mutexattr_t m;
+  pthread_condattr_t c;
+  pthread_mutexattr_init(&m);
+  pthread_mutexattr_setpshared(&m, PTHREAD_PROCESS_SHARED);
+  pthread_condattr_init(&c);
+  pthread_condattr_setpshared(&c, PTHREAD_PROCESS_SHARED);
+  printf("%d %d %d\n", pthread_mutex_init(&s->lock, &m), pthread_cond_init(&s->changed, &c), sem_init(&s->done, 1, 0));
+  fflush(stdout);
+  for (int id = 0; id < 3; id++) if (!fork()) {
+    for (int i = 0; i < 20; i++) {
+      pthread_mutex_lock(&s->lock);
+      int was = s->sum;
+      sched_yield();
+      s->sum = was + 1;
+      pthread_mutex_unlock(&s->lock);
+    }
+    pthread_mutex_lock(&s->lock);
+    while (s->turn != 2 - id) pthread_cond_wait(&s->changed, &s->lock);
+    printf("turn of %d\n", id);
+    fflush(stdout);
+    s->turn++;
+    pthread_cond_broadcast(&s->changed);
+    pthread_mutex_unlock(&s->lock);
+    sem_post(&s->done);
+    _exit(0);
+  }
+  for (int i = 0; i < 3; i++) sem_wait(&s->done);
+  while (wait(NULL) > 0) { }
+  printf("%d %d\n", s->sum, s->turn);
+  return 0;
+}
+
+int main(int argc, char **argv) {
+  static const struct { const char *name; int (*run)(void); } cases[] = {
+    {"join", join}, {"reads", reads}, {"waits", waits}, {"leave", leave}, {"cancel", cancel},
+    {"signals", signals}, {"fork", fork_}, {"c11", c11}, {"attributes", attributes}, {"timers", timers}, {"shared", shared}};
+  for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
+  return 64;
+}

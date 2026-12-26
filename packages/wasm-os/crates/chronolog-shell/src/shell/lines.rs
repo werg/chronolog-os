@@ -1,11 +1,11 @@
 //! What a shell knows of the run itself: the line a command stands on (`$LINENO`, `caller`), the
 //! time (`time`, `$SECONDS`) and random numbers (`$RANDOM`).
-use super::{jobs, Shell, Token};
+use super::{Shell, Token};
 use std::cell::Cell;
 use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
 use std::rc::Rc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The lines of tokens that run, found by where they are in memory: blocks are slices of them.
 #[derive(Clone)]
@@ -69,9 +69,9 @@ impl Shell {
         (0..tokens.len()).map(|i| self.code.iter().rev().find_map(|code| code.line(first + i * size)).unwrap_or(0)).collect()
     }
 
-    /// The seconds of work done and slept since the shell began.
-    fn seconds(&self) -> f64 {
-        self.began.elapsed().as_secs_f64() / jobs::WORK_PER_SECOND + self.clock
+    /// The seconds worked and slept since the shell began.
+    pub(super) fn now(&self) -> f64 {
+        self.began.elapsed().as_secs_f64() + self.clock
     }
 
     /// A variable whose value the shell finds when it is asked for.
@@ -80,7 +80,7 @@ impl Shell {
         Some(match name {
             "LINENO" => self.line().max(1).to_string(),
             "RANDOM" => self.random.next().to_string(),
-            "SECONDS" => ((self.seconds() + self.seconds_from).floor() as i64).to_string(),
+            "SECONDS" => ((self.now() + self.seconds_from).floor() as i64).to_string(),
             "EPOCHSECONDS" => now().as_secs().to_string(),
             "EPOCHREALTIME" => format!("{}.{:06}", now().as_secs(), now().subsec_micros()),
             _ => return None,
@@ -95,7 +95,7 @@ impl Shell {
                 self.random.state.set(Some(number() as u32));
                 self.random.last.set(0);
             }
-            "SECONDS" => self.seconds_from = number() as f64 - self.seconds(),
+            "SECONDS" => self.seconds_from = number() as f64 - self.now(),
             "LINENO" | "EPOCHSECONDS" | "EPOCHREALTIME" => {}
             _ => return false,
         }
@@ -103,15 +103,15 @@ impl Shell {
     }
 
     /// When a command that `time` is about begins.
-    pub(super) fn started_at(&self) -> (Instant, f64) {
-        (Instant::now(), self.clock)
+    pub(super) fn started_at(&self) -> [f64; 2] {
+        [self.now(), self.napped()]
     }
 
     /// What `time` says of it at its end. All its work is the processor's.
-    pub(super) fn say_time(&self, (began, slept): (Instant, f64), plain: bool, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
-        let work = began.elapsed().as_secs_f64() / jobs::WORK_PER_SECOND;
+    pub(super) fn say_time(&self, [began, napped]: [f64; 2], plain: bool, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+        let real = self.now() - began;
         let mut text = String::from(if plain { "" } else { "\n" });
-        for (name, seconds) in [("real", work + self.clock - slept), ("user", work), ("sys", 0.0)] { text += &duration(name, seconds, plain); }
+        for (name, seconds) in [("real", real), ("user", real - (self.napped() - napped)), ("sys", 0.0)] { text += &duration(name, seconds, plain); }
         let _ = self.deliver(&self.to[1], text.as_bytes(), stdout, stderr);
     }
 

@@ -47,7 +47,7 @@ else
     pyext=$(build autoport.python.sideToolchain)
     cpython=$(build autoport.python.cpython)
     PYEXT="$pyext" CPYTHON="$cpython" tests/fixtures/python-extension/build.sh
-    cp tests/fixtures/python-extension/hello.cpython-313-wasm32-wasi.so "$out/"
+    cp tests/fixtures/python-extension/hello.cpython-313-wasm32-wasi-threads.so "$out/"
   else
     src=$(build "$pkg")
     cp -RL "$src/." "$out/"
@@ -56,7 +56,7 @@ else
   nix hash path "$out" > "$dir/hash"
 fi
 case "$pkg" in
-  extension) cp "$out/hello.cpython-313-wasm32-wasi.so" tests/fixtures/python-extension/ ;;
+  extension) cp "$out/hello.cpython-313-wasm32-wasi-threads.so" tests/fixtures/python-extension/ ;;
   autoport.python.image.dynamic) echo "PYTHON_DYNAMIC_IMAGE=$out" >> "$GITHUB_ENV" ;;
   autoport.python.wheelhouse) echo "PYTHON_WHEELHOUSE=$out" >> "$GITHUB_ENV" ;;
   *)

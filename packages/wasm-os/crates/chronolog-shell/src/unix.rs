@@ -624,7 +624,6 @@ fn link(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
             let _ = writeln!(stderr, "unlink: cannot unlink '{}': {why}", given.names[0]);
             return 1;
         }
-        crate::access::forget(&from);
         return 0;
     }
     let (name, to) = (&given.names[1], resolve_path(cwd, &given.names[1]));
@@ -736,7 +735,7 @@ fn install(args: &[String], cwd: &str, identity: &ProcessIdentity, stdout: &mut 
     }
     let mut names = given.names.clone();
     let set = |path: &str, name: &str, stderr: &mut Vec<u8>| match crate::access::set_mode(path, mode) {
-        Ok(_) => true,
+        Ok(()) => true,
         Err(e) => {
             let _ = writeln!(stderr, "install: cannot set permissions of '{name}': {e}");
             false

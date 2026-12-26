@@ -1,7 +1,7 @@
 """The semaphores of multiprocessing, on pipes: a pipe holds a byte for each time it can still be taken.
 
 CPython has them in C on named POSIX semaphores. Processes that share no memory cannot share one of those; the
-descriptors of a pipe go to a fork, and the runtime wakes whoever waits at it.
+descriptors of a pipe go to a fork or to a program that is started, and the runtime wakes whoever waits at it.
 """
 import errno
 import os
@@ -27,21 +27,26 @@ class SemLock:
     def __init__(self, kind, value, maxvalue, name, unlink):
         if kind not in (RECURSIVE_MUTEX, SEMAPHORE):
             raise ValueError('unrecognized kind')
-        if not unlink:
-            raise ValueError("only the start method 'fork' has locks here")
         if not 0 <= value <= self.SEM_VALUE_MAX:
             raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
         self.kind, self.maxvalue, self.name = kind, maxvalue, None
         self._taken, self._owner = 0, None
-        self.handle, self._put = os.pipe()
-        os.set_blocking(self.handle, False)
+        self._take, self._put = os.pipe()
+        os.set_blocking(self._take, False)
         if value:
             os.write(self._put, bytes(value))
 
     def __del__(self):
-        for fd in getattr(self, 'handle', None), getattr(self, '_put', None):
+        for fd in getattr(self, '_take', None), getattr(self, '_put', None):
             if fd is not None:
                 os.close(fd)
+
+    @property
+    def handle(self):
+        """What multiprocessing gives a process that it starts with the start method 'spawn'."""
+        from multiprocessing.context import get_spawning_popen
+        popen = get_spawning_popen()
+        return self._take if popen is None else [popen.duplicate_for_child(fd) for fd in (self._take, self._put)]
 
     def _is_mine(self):
         return self._taken > 0 and self._owner == get_ident()
@@ -53,14 +58,14 @@ class SemLock:
         until = None if timeout is None else time.monotonic() + max(timeout, 0)
         while True:
             try:
-                os.read(self.handle, 1)
+                os.read(self._take, 1)
                 break
             except BlockingIOError:
                 left = None if until is None else until - time.monotonic()
                 if not block or left is not None and left <= 0:
                     return False
             poll = select.poll()
-            poll.register(self.handle, select.POLLIN)
+            poll.register(self._take, select.POLLIN)
             poll.poll(None if left is None else left * 1000)
         self._taken += 1
         self._owner = get_ident()
@@ -75,8 +80,9 @@ class SemLock:
                 return
         elif self._get_value() >= self.maxvalue:
             raise ValueError('semaphore or lock released too many times')
-        os.write(self._put, b'\0')
+        # First, since another thread may take it at once
         self._taken -= 1
+        os.write(self._put, b'\0')
 
     def __enter__(self):
         return self.acquire()
@@ -88,7 +94,7 @@ class SemLock:
         return self._taken
 
     def _get_value(self):
-        return struct.unpack('i', ioctl(self.handle, FIONREAD, b'\0' * 4))[0]
+        return struct.unpack('i', ioctl(self._take, FIONREAD, b'\0' * 4))[0]
 
     def _is_zero(self):
         return self._get_value() == 0
@@ -96,6 +102,12 @@ class SemLock:
     def _after_fork(self):
         self._taken = 0
 
-    @staticmethod
-    def _rebuild(handle, kind, maxvalue, name):
-        raise ValueError("only the start method 'fork' has locks here")
+    @classmethod
+    def _rebuild(cls, handle, kind, maxvalue, name):
+        self = cls.__new__(cls)
+        self._take, self._put = handle
+        # Whether a read waits is said of a process's own descriptor
+        os.set_blocking(self._take, False)
+        self.kind, self.maxvalue, self.name = kind, maxvalue, name
+        self._taken, self._owner = 0, None
+        return self

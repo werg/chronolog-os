@@ -10,9 +10,6 @@
 #define W __attribute__((weak))
 static int missing(void) { errno = ENOSYS; return -1; }
 
-W int memfd_create(const char *name, unsigned flags) { (void)name; (void)flags; return missing(); }
-W int shm_open(const char *name, int flags, mode_t mode) { (void)name; (void)flags; (void)mode; return missing(); }
-W int shm_unlink(const char *name) { (void)name; return missing(); }
 W int msync(void *at, size_t n, int flags) { (void)at; (void)n; (void)flags; return missing(); }
 
 /* No memory can be kept out of a checkpoint, which is what a program that locks a key asks for. */

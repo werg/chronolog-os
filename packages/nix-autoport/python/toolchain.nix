@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # The compilers a Python package build sees, and C libraries the interpreter and extension modules
-# link. `pyext-cc`/`pyext-c++` compile for wasm32-wasip1 with exception handling and turn a
+# link. `pyext-cc`/`pyext-c++` compile for wasm32-wasip1-threads with exception handling and turn a
 # `-shared` link into a relocatable extension object; `noop-strip` keeps build systems from
 # stripping the relocation sections those objects need. `posix` is libchronolog-posix for this SDK.
 { native, sdk }:
@@ -25,15 +25,19 @@ let
     };
     dontConfigure = true;
     dontFixup = true;
-    makeFlags = [ "CC=${sdk}/bin/clang" "AR=${sdk}/bin/llvm-ar" "PREFIX=${placeholder "out"}" ];
+    preBuild = ''makeFlagsArray+=(CC="${sdk}/bin/clang ${sdk.threads.flags}")'';
+    makeFlags = [ "AR=${sdk}/bin/llvm-ar" "PREFIX=${placeholder "out"}" ];
     installTargets = [ "install" ];
   };
+
+  # The last step of a side module's link, the one of the OS's own compiler
+  library = import ../clang/library.nix { inherit native sdk; };
 
   wrapIn = side: driver: native.replaceVarsWith {
     src = ./pyext-cc.sh;
     isExecutable = true;
     replacements = { bash = "${native.bash}/bin/bash"; node = "${native.nodejs_24}/bin/node";
-      link = "${scripts}/pyext-link.mjs"; side = if side then "1" else "0"; inherit driver sdk posix; };
+      link = "${scripts}/pyext-link.mjs"; side = if side then "1" else "0"; inherit driver sdk posix library; threads = sdk.threads.flags; program = sdk.threads.link; };
   };
   toolchainFor = side: native.runCommand "chronolog-pyext-toolchain${if side then "-side" else ""}" { } ''
     mkdir -p $out/bin
@@ -50,7 +54,7 @@ in rec {
 
   # The environment a C library's own build uses (zlib, freetype, ...): plain wasi-sdk, the same
   # exception-handling flags as extension modules.
-  cflags = "-O2 -g0 -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN";
+  cflags = "${sdk.threads.flags} -O2 -g0 -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN";
   envFor = tc: ''
     export CC=${tc}/bin/pyext-cc CXX=${tc}/bin/pyext-c++
     export AR=${sdk}/bin/llvm-ar RANLIB=${sdk}/bin/llvm-ranlib NM=${sdk}/bin/llvm-nm STRIP=${tc}/bin/noop-strip
@@ -63,7 +67,7 @@ in rec {
     dontFixup = true;
     # Plain wasi-sdk, not pyext-cc, so a change to the extension wrapper does not rebuild CPython.
     configurePhase = ''
-      export CC=${sdk}/bin/clang AR=${sdk}/bin/llvm-ar RANLIB=${sdk}/bin/llvm-ranlib
+      export CC="${sdk}/bin/clang ${sdk.threads.flags}" AR=${sdk}/bin/llvm-ar RANLIB=${sdk}/bin/llvm-ranlib
       CFLAGS="-O2 -g0" CHOST=wasm32-wasip1 ./configure --static --prefix=$out
     '';
     buildPhase = "make -j\${NIX_BUILD_CORES:-1} libz.a";
@@ -84,7 +88,7 @@ in rec {
     dontFixup = true;
     buildPhase = ''
       for f in blocksort huffman crctable randtable compress decompress bzlib; do
-        ${sdk}/bin/clang -O2 -g0 -D_FILE_OFFSET_BITS=64 -c $f.c -o $f.o
+        ${sdk}/bin/clang ${sdk.threads.flags} -O2 -g0 -D_FILE_OFFSET_BITS=64 -c $f.c -o $f.o
       done
       ${sdk}/bin/llvm-ar rcs libbz2.a *.o
     '';
@@ -101,7 +105,7 @@ in rec {
     configurePhase = ''
       ./configure --host=wasm32-wasip1 --prefix=$out --disable-shared --disable-threads --disable-nls \
         --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-scripts --disable-doc \
-        --enable-sandbox=no CC=${sdk}/bin/clang AR=${sdk}/bin/llvm-ar RANLIB=${sdk}/bin/llvm-ranlib CFLAGS="-O2 -g0"
+        --enable-sandbox=no CC="${sdk}/bin/clang ${sdk.threads.flags}" AR=${sdk}/bin/llvm-ar RANLIB=${sdk}/bin/llvm-ranlib CFLAGS="-O2 -g0"
     '';
     buildPhase = "make -j\${NIX_BUILD_CORES:-1}";
     installPhase = "make install";

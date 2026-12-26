@@ -523,7 +523,6 @@ pub fn mv(io: &mut Io, args: &[String]) -> Res {
             if !Path::new(&repo.full(parent)).is_dir() { return Err(bad("destination directory does not exist")); }
         }
         fs::rename(repo.full(&from), repo.full(&to)).map_err(|e| Fail::fatal(format!("renaming '{from}' failed: {e}")))?;
-        crate::access::moved(&repo.full(&from), &repo.full(&to));
         for (path, entry) in files {
             repo.meta.index.remove(&path);
             repo.meta.index.insert(format!("{to}{}", &path[from.len()..]), entry);

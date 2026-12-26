@@ -319,7 +319,7 @@ impl Shell {
                 Some((name.clone(), "a function".to_string()))
             } else if name.contains('/') {
                 let path = coreutils::resolve_path(&self.cwd, name);
-                let runs = fs::metadata(&path).is_ok_and(|m| m.is_file()) && crate::access::access(&path).is_ok_and(|bits| bits & crate::access::EXECUTE != 0);
+                let runs = fs::metadata(&path).is_ok_and(|m| m.is_file()) && crate::access::access(&path) & crate::access::EXECUTE != 0;
                 runs.then(|| (name.clone(), path))
             } else {
                 match self.find_program(name) {

@@ -12,11 +12,16 @@ pid_t waitpid(pid_t pid, int *status, int options) {
   else if (pid == 0) pid = -1;
   int32_t ended[2] = {0, pid};
   int rc;
-  while ((rc = __chronolog_ext_waitpid(pid, ended, options & WNOHANG)) == EAGAIN && !(options & WNOHANG))
+  CHRONOLOG_CANCELLATION_POINT();
+  while ((rc = __chronolog_ext_waitpid(pid, ended, options & WNOHANG)) == EAGAIN && !(options & WNOHANG)) {
+    CHRONOLOG_CANCELLATION_POINT();
     if (__chronolog_signals_dispatch()) { rc = EINTR; break; }
+  }
   if (rc == EAGAIN) return 0;
   if (rc) { errno = rc; return -1; }
   __chronolog_child_take(ended[1]);
+  /* The SIGCHLD that came with it is handled before this returns */
+  __chronolog_signals_dispatch();
   if (status) *status = ended[0];
   return ended[1];
 }

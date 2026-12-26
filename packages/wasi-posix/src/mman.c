@@ -1,50 +1,42 @@
 /* SPDX-License-Identifier: MIT */
-/* mmap in memory of the program's own. A map of a file holds a copy of its bytes. What a shared,
- * writable map has changed goes to the file with msync and munmap, before another program starts, and
- * when the process ends. Each block of such a map has a digest of what the file was given or gave
- * last, so only blocks that were written go out, and the rest of the file stays as others left it. */
+/* mmap in memory of the program's own. A private map of a file holds a copy of its bytes, which is this
+ * file's business alone. A shared map, of a file or with no file (MAP_ANON), is the runtime's: it keeps the
+ * memory and the file the same, for this program and for all that share them (wasi_ext.map_shared). A program that
+ * maps one part of a file twice gets the same address, and gives it back as often. */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <wasi/api.h>
 #include "internal.h"
-
-void __chronolog_cloexec_set(int fd, int on); /* process.c */
 
 enum { PAGE = 65536, BLOCK = 4096 };
 
+/* One more mmap that got a map's address, and what it asked for */
+struct again { struct again *next; size_t length; };
+
 struct map {
   struct map *next;
+  struct again *again;
   char *at;
   size_t size;      /* whole pages */
   size_t left;      /* pages still mapped */
   size_t length;    /* what the program asked for */
   off_t offset;
-  int fd;           /* of a shared, writable map; else -1 */
-  int shared;       /* a file's, for reading */
-  uint64_t *digests;
+  int shared;
 };
 static struct map *maps;
 
 static size_t whole(size_t length, size_t unit) { return (length + unit - 1) / unit; }
 
-static uint64_t digest(const char *block) {
-  uint64_t a = 1, b = 2, c = 3, d = 4, w[4];
-  for (size_t i = 0; i < BLOCK; i += sizeof w) {
-    memcpy(w, block + i, sizeof w);
-    a = (a ^ w[0]) * 0x9e3779b97f4a7c15u; a ^= a >> 29;
-    b = (b ^ w[1]) * 0xbf58476d1ce4e5b9u; b ^= b >> 31;
-    c = (c ^ w[2]) * 0x94d049bb133111ebu; c ^= c >> 30;
-    d = (d ^ w[3]) * 0xd6e8feb86659fd93u; d ^= d >> 32;
-  }
-  a = (a ^ (b << 17 | b >> 47)) * 0x9e3779b97f4a7c15u;
-  c = (c ^ (d << 23 | d >> 41)) * 0xbf58476d1ce4e5b9u;
-  return a ^ (c << 32 | c >> 32);
+static int failed(int rc) {
+  if (!rc) return 0;
+  errno = rc;
+  return -1;
 }
 
 /* The map that has the byte at `address`. */
@@ -54,102 +46,98 @@ static struct map *map_of(const void *address) {
   return NULL;
 }
 
-/* The file's bytes from `from` to the end of the map; zeros where it has none. */
-static int fill(struct map *m, int fd, size_t from) {
+/* The file's bytes; zeros where it has none. */
+static int fill(struct map *m, int fd) {
+  size_t from = 0;
   while (from < m->length) {
     ssize_t n = pread(fd, m->at + from, m->length - from, m->offset + (off_t)from);
     if (n < 0) return errno;
     if (n == 0) break;
     from += (size_t)n;
   }
-  /* The last page of the file shows what follows the length asked for as well; that is not kept up. */
   memset(m->at + from, 0, m->size - from);
   return 0;
 }
 
-static void remember(struct map *m, size_t from) {
-  for (size_t i = from / BLOCK; i < whole(m->length, BLOCK); i++) m->digests[i] = digest(m->at + i * BLOCK);
+/* The runtime fills the blocks that it shares; the rest of the last page is the program's own. */
+static void clear_rest(struct map *m) {
+  size_t end = whole(m->length, BLOCK) * BLOCK;
+  memset(m->at + end, 0, m->size - end);
 }
-
-static int put(struct map *m, size_t from, size_t to) {
-  while (from < to) {
-    ssize_t n = pwrite(m->fd, m->at + from, to - from, m->offset + (off_t)from);
-    if (n < 0) return errno;
-    from += (size_t)n;
-  }
-  return 0;
-}
-
-/* Give the file the written blocks of [from, to). A map never makes its file longer. */
-static int save(struct map *m, size_t from, size_t to) {
-  struct stat st;
-  if (m->fd < 0) return 0;
-  if (fstat(m->fd, &st)) return errno;
-  size_t end = st.st_size <= m->offset ? 0 : st.st_size - m->offset < (off_t)m->length ? (size_t)(st.st_size - m->offset) : m->length;
-  if (to > end) to = end;
-  int failed = 0;
-  size_t start = 0, stop = 0; /* neighbours go out in one write */
-  for (size_t i = from / BLOCK; i * BLOCK < to; i++) {
-    uint64_t now = digest(m->at + i * BLOCK);
-    if (now == m->digests[i]) continue;
-    m->digests[i] = now;
-    if (stop != i * BLOCK) {
-      int rc = put(m, start, stop);
-      if (rc) failed = rc;
-      start = i * BLOCK;
-    }
-    stop = (i + 1) * BLOCK < to ? (i + 1) * BLOCK : to;
-  }
-  int rc = put(m, start, stop);
-  return rc ? rc : failed;
-}
-
-void __chronolog_maps_save(void) {
-  int saved = errno;
-  for (struct map *m = maps; m; m = m->next) save(m, 0, m->length);
-  errno = saved;
-}
-
-/* After the handlers of atexit, which may still write. */
-__attribute__((destructor)) static void at_end(void) { __chronolog_maps_save(); }
 
 static void drop(struct map *m) {
   for (struct map **p = &maps; *p; p = &(*p)->next)
     if (*p == m) { *p = m->next; break; }
-  if (m->fd >= 0) { /* not with close, which lets go of the process's record locks on the file */
-    if (!__wasi_fd_close(m->fd)) __chronolog_cloexec_set(m->fd, 0);
-  }
-  free(m->digests);
   free(m->at);
   free(m);
+}
+
+/* The runtime says at `m->at` where the program has this part of the file. */
+static void *mapped_again(struct map *m) {
+  struct map *had = map_of((void *)(uintptr_t)*(uint32_t *)m->at);
+  struct again *a = had ? malloc(sizeof *a) : NULL;
+  size_t length = m->length;
+  drop(m);
+  if (!a) { errno = ENOMEM; return MAP_FAILED; }
+  *a = (struct again){ had->again, length };
+  had->again = a;
+  return had->at;
+}
+
+/* The bytes that are shared of [address, address + length), which a page may go past. */
+static size_t shared_part(struct map *m, size_t from, size_t to) {
+  size_t end = whole(m->length, BLOCK) * BLOCK;
+  return from >= end ? 0 : (to < end ? to : end) - from;
+}
+
+/* Whether another mmap has [address, address + length) too. Then this one is given back, and the map stays. */
+static int given_back(struct map *m, const void *address, size_t length) {
+  struct again **p = &m->again, **longest = p;
+  if (!*p) return 0;
+  if (address != m->at) return 1;
+  for (; *p; p = &(*p)->next) {
+    if (whole((*p)->length, PAGE) == whole(length, PAGE)) { longest = p; break; }
+    if ((*p)->length > (*longest)->length) longest = p;
+  }
+  struct again *a = *longest;
+  if (!*p) { /* the one with all of it, or a part, which another may still have */
+    if (whole(m->length, PAGE) != whole(length, PAGE)) return 1;
+    size_t from = whole(a->length, PAGE) * PAGE, n = shared_part(m, from, m->size);
+    if (n) __chronolog_ext_munmap(m->at + from, n);
+    m->left -= (m->size - from) / PAGE;
+    m->length = a->length;
+  }
+  *longest = a->next;
+  free(a);
+  return 1;
 }
 
 void *mmap(void *hint, size_t length, int prot, int flags, int fd, off_t offset) {
   int type = flags & MAP_TYPE, file = !(flags & MAP_ANON), rc = 0;
   if (!length || offset < 0 || offset % BLOCK || (type != MAP_SHARED && type != MAP_PRIVATE && type != MAP_SHARED_VALIDATE)) { errno = EINVAL; return MAP_FAILED; }
-  if (flags & MAP_FIXED || prot & PROT_EXEC) { errno = ENOTSUP; return MAP_FAILED; }
+  /* No program can run what it writes to memory. A file that is mapped to be run can be read. */
+  if (flags & MAP_FIXED || (prot & PROT_EXEC && (prot & PROT_WRITE || !file))) { errno = ENOTSUP; return MAP_FAILED; }
   if (length > PTRDIFF_MAX - PAGE) { errno = ENOMEM; return MAP_FAILED; }
-  int shared = file && type != MAP_PRIVATE, keeps = shared && prot & PROT_WRITE;
+  int shared = type != MAP_PRIVATE;
   if (file) {
     struct stat st;
     int mode = fcntl(fd, F_GETFL);
     if (mode < 0 || fstat(fd, &st)) return MAP_FAILED;
     if (!S_ISREG(st.st_mode)) { errno = ENODEV; return MAP_FAILED; }
     mode &= O_ACCMODE;
-    if (mode == O_WRONLY || (keeps && mode != O_RDWR)) { errno = EACCES; return MAP_FAILED; }
+    if (mode == O_WRONLY || (shared && prot & PROT_WRITE && mode != O_RDWR)) { errno = EACCES; return MAP_FAILED; }
   }
   struct map *m = calloc(1, sizeof *m);
   if (!m) return MAP_FAILED;
-  *m = (struct map){ .size = whole(length, PAGE) * PAGE, .left = whole(length, PAGE), .length = length, .offset = offset, .fd = -1, .shared = shared };
+  *m = (struct map){ .size = whole(length, PAGE) * PAGE, .left = whole(length, PAGE), .length = length, .offset = offset, .shared = shared };
   m->at = aligned_alloc(PAGE, m->size);
   if (!m->at) rc = ENOMEM;
-  else if (!file) memset(m->at, 0, m->size);
-  else rc = fill(m, fd, 0);
-  if (!rc && keeps) {
-    if (!(m->digests = malloc(whole(length, BLOCK) * sizeof *m->digests))) rc = ENOMEM;
-    else if ((m->fd = fcntl(fd, F_DUPFD_CLOEXEC, 3)) < 0) rc = errno;
-    else remember(m, 0);
-  }
+  else if (shared) {
+    rc = __chronolog_ext_map_shared(m->at, length, prot & ~PROT_EXEC, file ? fd : -1, file ? offset : 0);
+    if (rc == EEXIST) return mapped_again(m);
+    if (!rc) clear_rest(m);
+  } else if (file) rc = fill(m, fd);
+  else memset(m->at, 0, m->size);
   if (rc) { drop(m); errno = rc; return MAP_FAILED; }
   m->next = maps;
   maps = m;
@@ -165,26 +153,25 @@ static int range(struct map *m, const void *address, size_t length, size_t *from
 }
 
 int msync(void *address, size_t length, int flags) {
-  size_t from, to;
+  size_t from, to, n;
   struct map *m = map_of(address);
-  int rc = (uintptr_t)address % BLOCK || flags & ~(MS_ASYNC | MS_SYNC | MS_INVALIDATE) || (flags & MS_ASYNC && flags & MS_SYNC) ? EINVAL
-    : !m || range(m, address, length, &from, &to) ? ENOMEM : save(m, from, to);
-  if (rc) { errno = rc; return -1; }
-  return 0;
+  if ((uintptr_t)address % BLOCK || flags & ~(MS_ASYNC | MS_SYNC | MS_INVALIDATE) || (flags & MS_ASYNC && flags & MS_SYNC)) return failed(EINVAL);
+  if (!m || range(m, address, length, &from, &to)) return failed(ENOMEM);
+  return m->shared && (n = shared_part(m, from, to)) ? failed(__chronolog_ext_msync(address, n, flags)) : 0;
 }
 
 /* The memory is the program's again when the last page of a map goes. A page goes once. */
 int munmap(void *address, size_t length) {
-  size_t from, to;
-  if ((uintptr_t)address % PAGE || !length) { errno = EINVAL; return -1; }
+  size_t from, to, n;
+  if ((uintptr_t)address % PAGE || !length) return failed(EINVAL);
   struct map *m = map_of(address);
   if (!m) return 0;
+  if (given_back(m, address, length)) return 0;
   range(m, address, length, &from, &to);
-  int rc = save(m, from, to);
+  int rc = m->shared && (n = shared_part(m, from, to)) ? __chronolog_ext_munmap(address, n) : 0;
   m->left -= whole(to - from, PAGE);
   if (!m->left) drop(m);
-  if (rc) { errno = rc; return -1; }
-  return 0;
+  return failed(rc);
 }
 
 void *mremap(void *address, size_t was, size_t length, int flags, ...) {
@@ -192,46 +179,45 @@ void *mremap(void *address, size_t was, size_t length, int flags, ...) {
   if (!length || !m || m->at != address || flags & ~MREMAP_MAYMOVE) { errno = EINVAL; return MAP_FAILED; }
   if (length > PTRDIFF_MAX - PAGE) { errno = ENOMEM; return MAP_FAILED; }
   size_t size = whole(length, PAGE) * PAGE, kept = m->length < length ? m->length : length;
-  if (size > m->size && !(flags & MREMAP_MAYMOVE)) { errno = ENOMEM; return MAP_FAILED; }
-  int rc = save(m, 0, m->length);
-  if (rc) { errno = rc; return MAP_FAILED; }
+  if ((size > m->size && !(flags & MREMAP_MAYMOVE)) || (length != m->length && m->again)) { errno = ENOMEM; return MAP_FAILED; }
   char *at = size == m->size ? m->at : aligned_alloc(PAGE, size);
-  uint64_t *digests = m->digests ? realloc(m->digests, whole(length > m->length ? length : m->length, BLOCK) * sizeof *digests) : NULL;
-  if (digests) m->digests = digests;
-  if (!at || (m->fd >= 0 && !digests)) {
+  if (!at) { errno = ENOMEM; return MAP_FAILED; }
+  int rc = m->shared ? __chronolog_ext_map_move(m->at, at, length) : 0;
+  if (rc) {
     if (at != m->at) free(at);
-    errno = ENOMEM;
+    errno = rc;
     return MAP_FAILED;
   }
   if (at != m->at) {
-    memcpy(at, m->at, kept);
+    if (!m->shared) memcpy(at, m->at, kept);
     free(m->at);
     m->at = at;
     m->size = size;
     m->left = size / PAGE;
   }
   m->length = length;
-  if (m->fd >= 0) {
-    if ((rc = fill(m, m->fd, kept))) { errno = rc; return MAP_FAILED; }
-    remember(m, kept);
-  } else memset(m->at + kept, 0, m->size - kept);
-  return m->at;
+  if (m->shared) clear_rest(m);
+  else memset(at + kept, 0, size - kept);
+  return at;
 }
 
-/* All of a program's memory can be read and written. A shared map of a file for reading has no way back to it. */
+/* All of a program's memory can be read and written. What is written to a shared map without PROT_WRITE stays in this program. */
 int mprotect(void *address, size_t length, int prot) {
+  size_t from, to, n;
   struct map *m = map_of(address);
-  int rc = (uintptr_t)address % BLOCK ? EINVAL : prot & PROT_EXEC ? ENOTSUP : prot & PROT_WRITE && m && m->shared && m->fd < 0 ? EACCES : 0;
-  if (rc) { errno = rc; return -1; }
-  return 0;
+  if ((uintptr_t)address % BLOCK) return failed(EINVAL);
+  if (prot & PROT_EXEC) return failed(ENOTSUP);
+  if (!m || !m->shared) return 0;
+  range(m, address, length, &from, &to);
+  return (n = shared_part(m, from, to)) ? failed(__chronolog_ext_mprotect(address, n, prot)) : 0;
 }
 
 int madvise(void *address, size_t length, int advice) {
   size_t from, to;
   struct map *m = map_of(address);
-  if ((uintptr_t)address % BLOCK) { errno = EINVAL; return -1; }
+  if ((uintptr_t)address % BLOCK) return failed(EINVAL);
   /* Private memory that is given back reads as zeros afterwards; other advice may be ignored. */
-  if (advice == MADV_DONTNEED && m && m->fd < 0 && !m->shared && !m->offset && !range(m, address, length, &from, &to)) memset(m->at + from, 0, to - from);
+  if (advice == MADV_DONTNEED && m && !m->shared && !m->offset && !range(m, address, length, &from, &to)) memset(m->at + from, 0, to - from);
   return 0;
 }
 int posix_madvise(void *address, size_t length, int advice) { return 0; }

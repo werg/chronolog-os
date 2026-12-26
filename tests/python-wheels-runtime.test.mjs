@@ -136,7 +136,7 @@ sys.path.insert(0, ${JSON.stringify(SCI)})
 import importlib.util
 # Nearest refusal: numpy's LAPACK module before OpenBLAS is loaded globally.
 spec = importlib.util.spec_from_file_location('numpy.linalg._umath_linalg',
-    ${JSON.stringify(SCI)} + '/numpy/linalg/_umath_linalg.cpython-313-wasm32-wasi.so')
+    ${JSON.stringify(SCI)} + '/numpy/linalg/_umath_linalg.cpython-313-wasm32-wasi-threads.so')
 try:
     importlib.util.module_from_spec(spec)
     print('loaded without OpenBLAS')
@@ -163,6 +163,19 @@ test('numpy solves a 50×50 system through the global OpenBLAS, which a LAPACK c
   assert.match(out.stdout, /^x -?0x1\.[0-9a-f]+p[-+]\d+$/mu)
   // Warm (compiled modules cached): the same output, writes and usage.
   assert.deepEqual(await python(NUMPY), out)
+})
+
+test('numpy in several threads gives what it gives in one', { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import numpy as np
+from concurrent.futures import ThreadPoolExecutor
+a = np.arange(90000, dtype=float).reshape(300, 300) % 97
+work = lambda n: (float((a @ a.T)[n, n]), float(np.sort(a, axis=None)[n * 1000]), float(np.linalg.solve(a @ a.T + np.eye(300) * 1e6, a[n])[0] > -1))
+with ThreadPoolExecutor(4) as pool: print(list(pool.map(work, range(6))) == [work(n) for n in range(6)])
+try: np.zeros(3) + np.zeros(4)
+except ValueError as e: print(str(e)[:38])`)
+  assert.equal(out.stdout, 'True\noperands could not be broadcast togeth\n', ran(out, 'numpy'))
 })
 
 test("numpy's vector exp, log, sin, cos and tanh have the bits of the C library's", { timeout }, async () => {
@@ -440,7 +453,7 @@ print('dot', float(numpy.ones(64) @ numpy.arange(64.0)))
   assert.match(out.stdout, /^Successfully installed [^\n]*\bnumpy-2\.5\.4\b[^\n]*\bpandas-3\.0\.4\b[^\n]*\bscipy[-_]openblas32-0\.3\.33\b/mu, ran(out, 'pip'))
   assert.match(out.stdout, /^install 0$/mu)
   assert.ok(out.stdout.includes(`numpy ${VENV_SITE}/numpy/__init__.py`), ran(out, 'pip'))
-  assert.ok(out.stdout.includes(`openblas ${VENV_SITE}/scipy_openblas32/_openblas.cpython-313-wasm32-wasi.so\n`), ran(out, 'pip'))
+  assert.ok(out.stdout.includes(`openblas ${VENV_SITE}/scipy_openblas32/_openblas.cpython-313-wasm32-wasi-threads.so\n`), ran(out, 'pip'))
   assert.match(out.stdout, /^sums \{'a': 4, 'b': 2\}$/mu)
   assert.match(out.stdout, /^dot 2016\.0$/mu)
 })

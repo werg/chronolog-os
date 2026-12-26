@@ -1189,7 +1189,7 @@ fn tree_object_sha<'a>(entries: impl Iterator<Item = (&'a str, &'a str, &'a str)
 
 /// The mode Git records for a file. Only one that looks like a program is asked for its own.
 pub fn git_mode(full: &str, bytes: &[u8]) -> String {
-    let runs = access::looks_executable(bytes) && access::access(full).is_ok_and(|bits| bits & access::EXECUTE != 0);
+    let runs = access::looks_executable(bytes) && access::access(full) & access::EXECUTE != 0;
     if runs { "100755" } else { "100644" }.to_string()
 }
 

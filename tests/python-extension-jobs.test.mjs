@@ -21,7 +21,7 @@ import { present } from './present.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 assert.ok(imageDir, 'set PYTHON_DYNAMIC_IMAGE to the output of nix build .#autoport.python.image.dynamic')
-const SO = 'hello.cpython-313-wasm32-wasi.so'
+const SO = 'hello.cpython-313-wasm32-wasi-threads.so'
 const extension = new Uint8Array(readFileSync(new URL(`./fixtures/python-extension/${SO}`, import.meta.url)))
 const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
 
@@ -43,7 +43,7 @@ test('a CPython job imports a C extension written after it started, waits inside
     await g.app.sync()
   }
   await put(`/ext/${SO}`, extension)
-  await put('/ext/broken.cpython-313-wasm32-wasi.so', Buffer.from('not a library\n'))
+  await put('/ext/broken.cpython-313-wasm32-wasi-threads.so', Buffer.from('not a library\n'))
   await g.send('py', "import sys; sys.path.insert(0, '/mnt/ext')\r")
   const imported = await g.send('py', 'import hello; print(hello.add(2, 40))\r')
   assert.equal(imported.status, 'waiting', JSON.stringify(imported).slice(-1500))

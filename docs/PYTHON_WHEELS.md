@@ -81,7 +81,7 @@ These follow from the same signature check:
 
 `wheel.mjs audit` checks each built wheel. Every extension must be a side module (`dylink.0`) that imports only from `env`, `GOT.mem` and `GOT.func`, exports its `PyInit_<name>` and `__wasm_call_ctors`, and defines no exception tags of its own. The audit writes `wheel.json` with each module's digest, size, exception profile and imports. `wheel.mjs check` then compares every wheel's imports with `python3.exports`, and the wheelhouse is not built if anything is missing. A `GOT` entry for a symbol the module defines itself, such as a vtable or typeinfo, is not counted, because the loader resolves it to the module's own export. A function the module both defines and imports from `env` (a weak definition with default visibility) is counted: the loader binds an `env` function only from a module loaded earlier.
 
-Extensions build with SIMD of fixed width (`-msimd128`), and without threads or link-time optimization. `pyext-cc` drops `-flto` and the wheels configure meson with `-Db_lto=false`, because an optimizing link would generate code without the exception and `setjmp` lowering. In side modules, pybind11's exception classes keep the hidden visibility of the rest of pybind11 (`PYBIND11_EXPORT_EXCEPTION` is empty). scipy's FFT uses ducc without its thread pool, and HiGHS keeps its thread-local executor state private to one file, as on Windows.
+Extensions build with SIMD of fixed width (`-msimd128`), for threads (`--target=wasm32-wasip1-threads -pthread`, as the interpreter) and without link-time optimization. The link itself is for `wasm32-wasip1`: the memory is the interpreter's, and a side module that asked for a shared one of its own would not load. `errno` is a call to the interpreter's `__errno_location`, so each thread has its own. `pyext-cc` drops `-flto` and the wheels configure meson with `-Db_lto=false`, because an optimizing link would generate code without the exception and `setjmp` lowering. In side modules, pybind11's exception classes keep the hidden visibility of the rest of pybind11 (`PYBIND11_EXPORT_EXCEPTION` is empty). scipy's FFT uses ducc without its thread pool, and HiGHS keeps its thread-local executor state private to one file, as on Windows.
 
 ## Libraries shared by several wheels
 
@@ -89,7 +89,7 @@ numpy and scipy both use BLAS and LAPACK. The library ships once, in the `scipy-
 
 Their extensions are linked against a pkg-config file with no libraries, so every BLAS call stays an import. `wheel.mjs audit --global` marks the library's wheel and lists the names it provides; `wheel.mjs check` counts those names as available to the other wheels.
 
-OpenBLAS is built with its own kernels for Wasm SIMD (`WASM128_GENERIC`), single-threaded, with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
+OpenBLAS is built with its own kernels for Wasm SIMD (`WASM128_GENERIC`), without threads of its own but with locks (`USE_LOCKING`), since numpy calls it from several, and with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
 
 numpy has vector loops for some functions only on processors Wasm is not. `numpy_simd.py` puts ours in their place (`numpy_simd_math.c`, `numpy_simd_sort.cpp`):
 
@@ -98,7 +98,7 @@ numpy has vector loops for some functions only on processors Wasm is not. `numpy
 
 ### One product on several cores
 
-The library has no threads, but a large product of `float32` or `float64` matrices (2 billion multiplications, 1260 cubed, or more) goes in parts to helper processes. `openblas_parts.c` cuts the result into four strips, computes the first itself and gives each other one to a process of its own (`scipy_openblas32/openblas-part`, `openblas_part.c`):
+The library makes no threads, since those of one process take turns, but a large product of `float32` or `float64` matrices (2 billion multiplications, 1260 cubed, or more) goes in parts to helper processes. `openblas_parts.c` cuts the result into four strips, computes the first itself and gives each other one to a process of its own (`scipy_openblas32/openblas-part`, `openblas_part.c`):
 
 1. The matrices the helpers need go into a file without a name in `/tmp`, which each helper has as its input.
 2. A helper reads its part, calls `sched_yield` and computes. From the yield on it needs nothing of the host, so Chronolog can have it compute in a worker while the others do too (Chronolog `docs/FASTER_PROGRAMS.md`, "At the same time, with the same result").

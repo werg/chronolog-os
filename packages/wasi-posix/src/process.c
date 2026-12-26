@@ -146,10 +146,6 @@ int fcntl(int fd, int cmd, ...) {
     __wasi_fdstat_t st;
     int rc = __wasi_fd_fdstat_get(fd, &st);
     if (rc) return fail(rc);
-    /* A resident process's pipe and socket ends never wait: O_NONBLOCK is their only mode. */
-    if (st.fs_rights_base & __WASI_RIGHTS_POLL_FD_READWRITE && st.fs_flags & __WASI_FDFLAGS_NONBLOCK &&
-        (st.fs_filetype == __WASI_FILETYPE_UNKNOWN || st.fs_filetype == __WASI_FILETYPE_SOCKET_STREAM ||
-         st.fs_filetype == __WASI_FILETYPE_SOCKET_DGRAM)) return 0;
     rc = __wasi_fd_fdstat_set_flags(fd, arg & 0xfff);
     if (rc) return fail(rc);
     return 0;
@@ -164,6 +160,7 @@ int fcntl(int fd, int cmd, ...) {
 }
 
 static int32_t ids[2] = {-1, -1};
+void __chronolog_ids_none(void) { ids[0] = ids[1] = -1; }
 
 static void load_ids(void) {
   if (ids[0] < 0 && __chronolog_ext_proc_ids(ids)) ids[0] = ids[1] = 0;

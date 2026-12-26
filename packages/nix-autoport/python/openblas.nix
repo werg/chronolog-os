@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # OpenBLAS with its C translation of LAPACK for wasm32-wasip1, and the `scipy-openblas32` wheel
 # that ships it. Its own Wasm kernels, with the 128-bit SIMD of fixed width (Makefile.wasm: -msimd128),
-# which gives the same bits on every machine, and no threads: a large product goes in parts to helper processes (openblas_parts.c).
+# which gives the same bits on every machine. It makes no threads, since those of a process take turns: a large product goes in
+# parts to helper processes (openblas_parts.c). A program's threads may call it at the same time (USE_LOCKING).
 #
 # The wheel holds one side module, scipy_openblas32/_openblas, which exports every BLAS, CBLAS and
 # LAPACK function. scipy's and numpy's extension modules import those by name; scipy_openblas32.load()
@@ -12,14 +13,15 @@
 let
   lib = native.lib;
   version = native.openblas.version;
+  errno = native.runCommand "chronolog-errno-header" { } "install -Dm444 ${tools.posix}/include/errno.h $out/errno.h";
   makeFlags = [
-    "CC=${sdk}/bin/clang" "AR=${sdk}/bin/llvm-ar" "RANLIB=${sdk}/bin/llvm-ranlib" "HOSTCC=cc"
+    "CC=${sdk}/bin/clang ${sdk.threads.flags}" "AR=${sdk}/bin/llvm-ar" "RANLIB=${sdk}/bin/llvm-ranlib" "HOSTCC=cc"
     "TARGET=WASM128_GENERIC" "BINARY=32" "NOFORTRAN=1" "C_LAPACK=1" "NO_LAPACKE=1" "NO_SHARED=1"
-    "USE_THREAD=0" "USE_OPENMP=0" "USE_LOCKING=0" "NO_AFFINITY=1"
+    "USE_THREAD=0" "USE_OPENMP=0" "USE_LOCKING=1" "NO_AFFINITY=1"
     # Not the build machine's core count: the same library everywhere.
     "NUM_THREADS=1" "NUM_CORES=1"
-    # A side module is position-independent and exports what it defines.
-    "CFLAGS=-fPIC -fvisibility=default -D_WASI_EMULATED_MMAN -DNO_SYSV_IPC"
+    # A side module is position-independent, exports what it defines and asks the interpreter for errno.
+    "CFLAGS=-isystem ${errno} -fPIC -fvisibility=default -D_WASI_EMULATED_MMAN -DNO_SYSV_IPC"
   ];
 
   library = native.stdenv.mkDerivation {

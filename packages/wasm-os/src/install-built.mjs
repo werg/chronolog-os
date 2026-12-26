@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Host review boundary between guest build products and immutable public tools.
 import { createHash } from 'node:crypto'
-import { instrumentWasmModule, lowerWasmExceptions } from '@chronolog/peer-session/kernel'
+import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
 import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { putWasiToolPackage } from './registry.mjs'
-import { POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
+import { loweredProgram, POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
 
 /** @typedef {import('./shapes.mjs').Session} Session */
 /**
@@ -47,7 +47,11 @@ export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @t
     view.release()
   }
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('OS_BUILD_DIGEST_MISMATCH')
-  const mod = new WebAssembly.Module(bytes)
+  // A program with exceptions or threads runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
+  // checked the way it will run.
+  let program
+  try { program = loweredProgram(bytes) } catch { throw new Error('OS_BUILD_ABI_INVALID') }
+  const mod = new WebAssembly.Module(program)
   const exports = WebAssembly.Module.exports(mod)
   if (!exports.some(e => e.name === '_start' && e.kind === 'function') ||
       !exports.some(e => e.name === 'memory' && e.kind === 'memory') ||
@@ -56,10 +60,8 @@ export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @t
         !(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))))) {
     throw new Error('OS_BUILD_ABI_INVALID')
   }
-  // A program with exceptions runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
-  // checked the way it will run.
   try {
-    instrumentWasmModule(lowerWasmExceptions(bytes), {
+    instrumentWasmModule(program, {
       allowWasiImports: true,
       allowProcImports: true,
       memoryMaxBytes: 64 * 1024 * 1024,

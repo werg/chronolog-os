@@ -70,13 +70,13 @@ test('the Python image refuses an interpreter, a slot module or a wheel module w
   const audit = (slot, wheels) => auditCompileBudget(pythonModuleBuilds(slot, wheels, { maxMemoryBytes: 1 << 20 }))
   assert.equal(wasmCompileCost(builtOver), null, 'the module itself is under the budget')
   const dynamic = { linking: 'dynamic', files: { 'bin/python3.wasm': builtUnder, 'lib/python3.13/os.py': Buffer.from('') } }
-  audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi.so': builtUnderSide, 'demo/__init__.py': Buffer.from('') }))
+  audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi-threads.so': builtUnderSide, 'demo/__init__.py': Buffer.from('') }))
   audit(dynamic, null)
   assert.throws(() => audit({ files: { 'bin/python3.wasm': builtOver } }, null),
     /^Error: PYTHON_IMAGE_TOO_COMPLEX:python3\/bin\/python3\.wasm:function_0:/u, 'the interpreter as a run compiles it')
-  assert.throws(() => audit({ ...dynamic, files: { ...dynamic.files, 'lib/python3.13/site-packages/m.cpython-313-wasm32-wasi.so': builtOverSide } }, null),
-    /PYTHON_IMAGE_MODULE_REJECTED:python3\/lib\/python3\.13\/site-packages\/m\.cpython-313-wasm32-wasi\.so:WASM_MODULE_REJECTED:compile_cost:/u, "the slot's side modules too: the build itself refuses them")
-  assert.throws(() => audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi.so': builtOverSide })),
-    /PYTHON_IMAGE_MODULE_REJECTED:python-wheels\/demo-1-cp313-cp313-wasi_0_0_0_wasm32\.whl!demo\/_x\.cpython-313-wasm32-wasi\.so:WASM_MODULE_REJECTED:compile_cost:/u,
+  assert.throws(() => audit({ ...dynamic, files: { ...dynamic.files, 'lib/python3.13/site-packages/m.cpython-313-wasm32-wasi-threads.so': builtOverSide } }, null),
+    /PYTHON_IMAGE_MODULE_REJECTED:python3\/lib\/python3\.13\/site-packages\/m\.cpython-313-wasm32-wasi-threads\.so:WASM_MODULE_REJECTED:compile_cost:/u, "the slot's side modules too: the build itself refuses them")
+  assert.throws(() => audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi-threads.so': builtOverSide })),
+    /PYTHON_IMAGE_MODULE_REJECTED:python-wheels\/demo-1-cp313-cp313-wasi_0_0_0_wasm32\.whl!demo\/_x\.cpython-313-wasm32-wasi-threads\.so:WASM_MODULE_REJECTED:compile_cost:/u,
     'every side module inside a wheel')
 })

@@ -736,6 +736,19 @@ fn globstar_and_umask() {
 }
 
 #[test]
+fn a_program_begins_with_the_mask_of_the_one_that_starts_it() {
+    let mut sh = Shell::new("/".into(), BTreeMap::from([("CHRONOLOG_UMASK".into(), "027".into())]), Vec::new());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(sh.eval("umask; echo ${CHRONOLOG_UMASK-unset}", b"", &mut out, &mut err), 0);
+    assert_eq!(String::from_utf8_lossy(&out), "0027\nunset\n");
+    assert_eq!(sh.spawn_env().get("CHRONOLOG_UMASK").map(String::as_str), Some("027"));
+    let mut usual = Shell::new("/".into(), BTreeMap::new(), Vec::new());
+    assert_eq!(usual.spawn_env().get("CHRONOLOG_UMASK"), None);
+    usual.eval("umask 2", b"", &mut out, &mut err);
+    assert_eq!(usual.spawn_env().get("CHRONOLOG_UMASK").map(String::as_str), Some("002"));
+}
+
+#[test]
 fn printf_q_quotes_as_bash_does_and_pipestatus_has_each_status() {
     assert_eq!(
         run(r##"printf '%q\n' "it's a b" '' 'a$b' $'x\ny' plain-1 '~x' 'a~' 'a=~' '#c' 'a#' é '{},!' $'\t\001\e'"##, "", 0),

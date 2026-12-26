@@ -1,0 +1,101 @@
+Threads on WASI over libchronolog-posix (packages/wasi-posix), which has pthread_exit and pause and gives threads turns.
+
+--- a/Python/thread_pthread.h
++++ b/Python/thread_pthread.h
+@@ -54,6 +54,11 @@
+ #undef  THREAD_STACK_SIZE
+ #define THREAD_STACK_SIZE       0x400000
+ #endif
++/* wasi-libc gives 128 KiB, and Python code nested in C to Py_C_RECURSION_LIMIT needs far more. */
++#if defined(__wasi__) && defined(THREAD_STACK_SIZE) && THREAD_STACK_SIZE == 0
++#undef  THREAD_STACK_SIZE
++#define THREAD_STACK_SIZE       0x400000
++#endif
+ #if defined(_AIX) && defined(THREAD_STACK_SIZE) && THREAD_STACK_SIZE == 0
+ #undef  THREAD_STACK_SIZE
+ #define THREAD_STACK_SIZE       0x200000
+@@ -419,26 +424,14 @@
+ {
+     if (!initialized)
+         exit(0);
+-#if defined(__wasi__)
+-    /*
+-     * wasi-threads doesn't have pthread_exit right now
+-     * cf. https://github.com/WebAssembly/wasi-threads/issues/7
+-     */
+-    abort();
+-#else
+     pthread_exit(0);
+-#endif
+ }
+ 
+ void _Py_NO_RETURN
+ PyThread_hang_thread(void)
+ {
+     while (1) {
+-#if defined(__wasi__)
+-        sleep(9999999);  // WASI doesn't have pause() ?!
+-#else
+         pause();
+-#endif
+     }
+ }
+ 
+--- a/Python/ceval_gil.c
++++ b/Python/ceval_gil.c
+@@ -197,11 +197,21 @@
+     _Py_ANNOTATE_RWLOCK_DESTROY(&gil->locked);
+ }
+ 
++#ifdef __wasi__
++/* Threads take turns here, and each keeps its own until it waits. Elsewhere one that wants the GIL runs on another
++   core and has it while its holder is in a system call; so a thread that gives it up lets those go on. */
++#include <sched.h>
++static int gil_wanted;
++#endif
++
+ #ifdef HAVE_FORK
+ static void recreate_gil(struct _gil_runtime_state *gil)
+ {
+     _Py_ANNOTATE_RWLOCK_DESTROY(&gil->locked);
+     /* XXX should we destroy the old OS resources here? */
++#ifdef __wasi__
++    gil_wanted = 0;
++#endif
+     create_gil(gil);
+ }
+ #endif
+@@ -260,6 +270,12 @@
+ 
+     drop_gil_impl(tstate, gil);
+ 
++#ifdef __wasi__
++    if (!final_release && !drop_requested && gil_wanted > 0) {
++        sched_yield();
++    }
++#endif
++
+ #ifdef FORCE_SWITCHING
+     /* We might be releasing the GIL for the last time in this thread.  In that
+        case there's a possible race with tstate->interp getting deleted after
+@@ -333,6 +349,9 @@
+     MUTEX_LOCK(gil->mutex);
+ 
+     int drop_requested = 0;
++#ifdef __wasi__
++    gil_wanted++;
++#endif
+     while (_Py_atomic_load_int_relaxed(&gil->locked)) {
+         unsigned long saved_switchnum = gil->switch_number;
+ 
+@@ -370,6 +389,10 @@
+         }
+     }
+ 
++#ifdef __wasi__
++    gil_wanted--;
++#endif
++
+ #ifdef Py_GIL_DISABLED
+     if (!_Py_atomic_load_int_relaxed(&gil->enabled)) {
+         // Another thread disabled the GIL between our check above and

@@ -16,6 +16,7 @@
 
 extern char **environ;
 int __chronolog_cloexec_get(int fd);
+int __chronolog_umask(void);
 
 enum { FA_CLOSE, FA_DUP2, FA_OPEN, FA_CHDIR };
 
@@ -182,9 +183,14 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
   for (char *const *a = argv; *a; a++) if ((rc = append(&args, *a, strlen(*a) + 1))) goto done;
   /* PWD names the child's starting directory, set below. */
   for (char *const *e = envp ? envp : environ; e && *e; e++) {
-    if (!strncmp(*e, "PWD=", 4)) continue;
+    if (!strncmp(*e, "PWD=", 4) || !strncmp(*e, "CHRONOLOG_UMASK=", 16)) continue;
     if (!strchr(*e, '=') || **e == '=') { rc = EINVAL; goto done; }
     if ((rc = append(&env, *e, strlen(*e) + 1))) goto done;
+  }
+  if (__chronolog_umask() != 022) {
+    char mask[24];
+    int n = snprintf(mask, sizeof mask, "CHRONOLOG_UMASK=%03o", (unsigned)__chronolog_umask());
+    if ((rc = append(&env, mask, (size_t)n + 1))) goto done;
   }
   int capacity = (fa ? fa->__count * 2 : 0) + 1024 + 2;
   if (!(actions = malloc((size_t)capacity * sizeof *actions))) { rc = ENOMEM; goto done; }
@@ -291,7 +297,6 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
                  const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
   struct paths *p = malloc(sizeof *p);
   if (!p) return ENOMEM;
-  if (__chronolog_maps_save) __chronolog_maps_save();
   int rc = spawn_in(p, pid, command, fa, attr, argv, envp);
   /* As the kernel does for `#!`: the interpreter runs, with its one argument, the script's path and
    * the script's own arguments. An interpreter that is a script itself is ENOEXEC. */

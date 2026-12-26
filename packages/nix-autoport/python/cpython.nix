@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: MIT
 # CPython for wasm32-wasip1 from nixpkgs' python313 source, configured the way upstream builds its
-# WASI tier-2 target (Tools/wasm/config.site-wasm32-wasi, static stdlib modules, no threads), with
-# wasi-sdk 34. Nothing here links extension modules: the output is what `image.mjs` relinks with a
+# WASI tier-2 target (Tools/wasm/config.site-wasm32-wasi, static stdlib modules), with
+# wasi-sdk 34 and threads: the compiler named here is for the target that has them (--enable-wasm-pthreads
+# would name an older one, and a memory of 10 MiB). Nothing here links extension modules: the output is what `image.mjs` relinks with a
 # chosen set of them.
 #
 #   include/python3.13/                      headers with the wasm32 pyconfig.h
 #   lib/libpython3.13.a                      the interpreter and its static stdlib modules
-#   lib/python3.13/config-3.13-wasm32-wasi/  python.o (main), config.c (the inittab), the bundled
+#   lib/python3.13/config-3.13-wasm32-wasi-threads/  python.o (main), config.c (the inittab), the bundled
 #                                            libraries the link line names (libmpdec, expat, HACL)
 #   lib/python3.13/                          the standard library for /pkg/python3 (no tests, IDLE, Tk)
 #   lib/cross/                               the same sysconfigdata with paths into this output,
@@ -31,7 +32,7 @@ let
 in native.stdenv.mkDerivation {
   pname = "chronolog-cpython-wasi";
   inherit (python) version src;
-  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ./patches/cpython-wasm.patch ];
+  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ./patches/cpython-wasm.patch ./patches/cpython-threads.patch ./patches/cpython-sockets.patch ];
   dontFixup = true;
   enableParallelBuilding = true;
   configurePhase = ''
@@ -43,9 +44,9 @@ in native.stdenv.mkDerivation {
       --prefix=/pkg/python3 \
       --disable-test-modules --with-ensurepip=no --with-system-libmpdec=no \
       --with-pymalloc --with-lto=full LLVM_AR="${sdk}/bin/llvm-ar" \
-      CC="${sdk}/bin/clang" CPP="${sdk}/bin/clang-cpp" CXX="${sdk}/bin/clang++" \
+      CC="${sdk}/bin/clang ${sdk.threads.flags}" CPP="${sdk}/bin/clang-cpp ${sdk.threads.flags}" CXX="${sdk}/bin/clang++ ${sdk.threads.flags}" \
       AR="${sdk}/bin/llvm-ar" RANLIB="${sdk}/bin/llvm-ranlib" READELF=true \
-      CFLAGS="-O3 -g0 -ffile-prefix-map=$PWD=/src" \
+      CFLAGS="-O3 -g0 -ffile-prefix-map=$PWD=/src" LDFLAGS_NODIST="${sdk.threads.link}" \
       CPPFLAGS="-isystem ${posix}/include" LIBS="-L${posix}/lib -lchronolog-posix-base" \
       ZLIB_CFLAGS="-I${zlib}/include" ZLIB_LIBS="-L${zlib}/lib -lz" \
       BZIP2_CFLAGS="-I${bzip2}/include" BZIP2_LIBS="-L${bzip2}/lib -lbz2" \
@@ -62,7 +63,7 @@ in native.stdenv.mkDerivation {
     runHook preInstall
     make DESTDIR=$TMPDIR/inst inclinstall libainstall
     prefix=$TMPDIR/inst/pkg/python3
-    config=lib/python3.13/config-3.13-wasm32-wasi
+    config=lib/python3.13/config-3.13-wasm32-wasi-threads
     mkdir -p $out/lib/cross $out/lib/pkgconfig $out/bin
     cp -r $prefix/include $out/include
     mkdir -p $out/$config
@@ -77,15 +78,15 @@ in native.stdenv.mkDerivation {
     ${native.lib.concatMapStringsSep "\n" (p: "rm -rf $out/lib/python3.13/${p}") dropLib}
     find $out/lib/python3.13 -name __pycache__ -prune -exec rm -rf {} +
     pybuilddir=$(cat pybuilddir.txt)
-    sed "s|$PWD|/src|g" $pybuilddir/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py
-    sed "s|/pkg/python3|$out|g" $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi.py > $out/lib/cross/_sysconfigdata__wasi_wasm32-wasi.py
+    sed "s|$PWD|/src|g" $pybuilddir/_sysconfigdata__wasi_wasm32-wasi-threads.py > $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi-threads.py
+    sed "s|/pkg/python3|$out|g" $out/lib/python3.13/_sysconfigdata__wasi_wasm32-wasi-threads.py > $out/lib/cross/_sysconfigdata__wasi_wasm32-wasi-threads.py
     sed "s|^prefix=.*|prefix=$out|" $prefix/lib/pkgconfig/python-3.13.pc > $out/lib/pkgconfig/python-3.13.pc
     ${sdk}/bin/llvm-strip python.wasm -o $out/bin/python3.wasm
     runHook postInstall
   '';
-  passthru = { pythonVersion = "3.13"; sysconfigdataName = "_sysconfigdata__wasi_wasm32-wasi";
+  passthru = { pythonVersion = "3.13"; sysconfigdataName = "_sysconfigdata__wasi_wasm32-wasi-threads";
     # sysconfig.get_platform() on the guest: wasi-libc's uname() is wasi / 0.0.0 / wasm32, so
     # wheels are tagged cp313-cp313-wasi_0_0_0_wasm32, which pip on the guest accepts.
     hostPlatform = "wasi-0.0.0-wasm32"; wheelTag = "cp313-cp313-wasi_0_0_0_wasm32";
-    extSuffix = ".cpython-313-wasm32-wasi.so"; };
+    extSuffix = ".cpython-313-wasm32-wasi-threads.so"; };
 }

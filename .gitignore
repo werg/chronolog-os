@@ -32,7 +32,7 @@ packages/nix-autoport/jobs.fetch-*/
 packages/nix-autoport/.image-fetched
 clang-image-*.tar.zst
 /dist/
-/tests/fixtures/python-extension/hello.cpython-313-wasm32-wasi.so
+/tests/fixtures/python-extension/hello.cpython-313-wasm32-wasi-threads.so
 
 # TypeScript incremental state (npm run typecheck)
 /.cache/

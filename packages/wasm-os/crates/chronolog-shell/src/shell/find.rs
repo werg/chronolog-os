@@ -262,7 +262,7 @@ impl Walk {
     /// Read the modes of `paths`, where a rule asks for modes.
     fn ask(&mut self, paths: &[String]) {
         let Some(known) = &mut self.modes else { return };
-        let found = access::modes(paths).unwrap_or_default();
+        let found = access::modes(paths);
         known.extend(paths.iter().zip(found).filter_map(|(path, mode)| Some((path.clone(), mode?))));
     }
 
@@ -416,7 +416,7 @@ impl Shell {
             Rule::Delete => {
                 let done = if item.meta.is_dir() { fs::remove_dir(item.path) } else { fs::remove_file(item.path) };
                 match done {
-                    Ok(()) => crate::access::forget(item.path),
+                    Ok(()) => {}
                     Err(e) => {
                         let _ = writeln!(stderr, "find: cannot delete '{}': {e}", item.shown);
                         walk.rc = 1;

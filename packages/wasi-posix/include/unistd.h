@@ -12,6 +12,7 @@ extern "C" {
 #endif
 int access(const char *, int) __asm__("chronolog_access");
 int faccessat(int, const char *, int, int) __asm__("chronolog_faccessat");
+long sysconf(int) __asm__("chronolog_sysconf");
 int pipe(int [2]);
 int pipe2(int [2], int);
 int dup(int);

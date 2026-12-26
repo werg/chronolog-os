@@ -19,7 +19,7 @@ import { principalOf } from './principal.mjs'
 import { putConvertedPackage } from './preinstalled.mjs'
 import { openSandbox } from './sandbox.mjs'
 import { validateWasiAbi } from './wasi-abi.mjs'
-import { extensionImports, POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
+import { extensionImports, loweredProgram, POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
 
 /** @import { CasRef, Session, VfsEntry } from './shapes.mjs' */
 /** @import { ApproveHttp, HttpRelay } from './http.mjs' */
@@ -321,7 +321,7 @@ export async function createPackageBuilder(app, {
       const bytes = await fork.fs.readBytes(`${DIR}/package/${path}`)
       if (!bytes) throw failure('PKG_BUILD_FAILED', `the package has no ${path}`)
       if (!path.startsWith('bin/')) return bytes
-      validateWasiAbi(/** @type {Uint8Array<ArrayBuffer>} */ (bytes), POSIX_WASI_EXT_IMPORTS.map(call => `wasi_ext.${call}`))
+      validateWasiAbi(loweredProgram(bytes), POSIX_WASI_EXT_IMPORTS.map(call => `wasi_ext.${call}`))
       return bytes
     }
     const { commands } = await putConvertedPackage(app.cas, { attr: 'attr' in source ? source.attr : made.pname, ...made }, read)

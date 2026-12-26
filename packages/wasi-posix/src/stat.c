@@ -24,6 +24,22 @@ _Static_assert(offsetof(struct file_info, mode) == 64, "Chronolog POSIX stat lay
 int32_t __chronolog_fd_stat(int fd, struct file_info *) CHRONOLOG_EXT(fd_stat);
 int32_t __chronolog_path_stat(int fd, int follow, const char *, size_t, struct file_info *) CHRONOLOG_EXT(path_stat);
 
+/* It is here and not in sockets.c, which a program that only asks for a file's kind is to have nothing of. */
+int __chronolog_socket_file(int fd, struct chronolog_socket_file *file) {
+  return pread(fd, file, sizeof *file, 0) == sizeof *file && !memcmp(file->mark, CHRONOLOG_SOCKET_MARK, sizeof file->mark) && file->length <= sizeof file->name;
+}
+
+/* The file of a Unix socket is a socket to stat. Only one of its size is looked into. */
+static int is_socket(int dir, const char *path, int follow) {
+  int fd, saved = errno;
+  if (__wasi_path_open(dir, follow ? __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW : 0, path, 0, __WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_SEEK, 0, 0, &fd)) return 0;
+  struct chronolog_socket_file file;
+  int is = __chronolog_socket_file(fd, &file);
+  (void)__wasi_fd_close(fd);
+  errno = saved;
+  return is;
+}
+
 static int unpack(int rc, const struct file_info *info, struct stat *st) {
   if (rc) {
     errno = rc;
@@ -73,7 +89,12 @@ int fstatat(int fd, const char *path, struct stat *st, int flags) {
   }
   struct file_info info;
   int rc = __chronolog_path_stat(fd, !(flags & AT_SYMLINK_NOFOLLOW), path, strlen(path), &info);
-  return unpack(rc, &info, st);
+  if (unpack(rc, &info, st)) return -1;
+  if (S_ISREG(st->st_mode) && st->st_size == sizeof(struct chronolog_socket_file) && is_socket(fd, path, !(flags & AT_SYMLINK_NOFOLLOW))) {
+    st->st_mode ^= S_IFREG ^ S_IFSOCK;
+    st->st_size = 0;
+  }
+  return 0;
 }
 
 int stat(const char *path, struct stat *st) { return fstatat(AT_FDCWD, path, st, 0); }

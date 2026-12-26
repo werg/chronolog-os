@@ -446,7 +446,12 @@ and import the required library inside the guest. Host Python packages
 are separate. On a compiler image, try [the C and C++ examples](DESKTOP_APPS.md#compile-in-the-browser).
 If an older page lacks a tool, inspect its bound image and job descriptors
 before changing its environment. A process fork starts from a checkpoint.
-Its memory diverges on write. Do not rely on shared Wasm memory or threads.
+Its memory diverges on write.
+
+Programs in C, C++, Rust and Python can use threads. The threads of a process
+take turns on one core, at the same points on every device, so they help a
+program wait for several things and do not make it compute faster. Use several
+processes to use several cores.
 
 For repeated bare Python launches, `execOnOs(app, { ...options, useTemplate: true })`
 asks the process tree to keep a protected fork of a clean first prompt.

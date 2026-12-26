@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: MIT */
-/* Sockets: the calls wasi-libc leaves out. socket() fails with ENOSYS (network.c). */
+/* Sockets: the calls wasi-libc leaves out (sockets.c). */
 #include_next <sys/socket.h>
 #ifndef CHRONOLOG_POSIX_SYS_SOCKET_H
 #define CHRONOLOG_POSIX_SYS_SOCKET_H
 #include <sys/types.h>
 #include <sys/uio.h>
-#ifndef SOCK_RAW
+/* wasi-libc has its file types here. Programs have come to rely on Linux's numbers: Python asks for `type & SOCK_STREAM`. */
+#undef SOCK_STREAM
+#undef SOCK_DGRAM
+#define SOCK_STREAM 1
+#define SOCK_DGRAM 2
 #define SOCK_RAW 3
-#endif
-#ifndef SOCK_SEQPACKET
-#define SOCK_SEQPACKET 7
-#endif
+#define SOCK_RDM 4
+#define SOCK_SEQPACKET 5
 #ifndef PF_UNIX
 #define PF_UNIX AF_UNIX
 #endif
@@ -19,7 +21,7 @@
 #define AF_LOCAL AF_UNIX
 #endif
 #ifndef SOMAXCONN
-#define SOMAXCONN 128
+#define SOMAXCONN 4096
 #endif
 #ifndef MSG_OOB
 #define MSG_OOB 0x10000000
@@ -42,8 +44,14 @@
 #define SO_OOBINLINE 10
 #define SO_LINGER 13
 #define SO_REUSEPORT 15
+#define SO_ACCEPTCONN 30
+#define SO_PROTOCOL 38
+#define SO_DOMAIN 39
 #define SO_RCVTIMEO 66
 #define SO_SNDTIMEO 67
+#endif
+#ifndef SO_REUSEPORT
+#define SO_REUSEPORT 15
 #endif
 #ifdef __cplusplus
 extern "C" {
@@ -60,6 +68,7 @@ ssize_t sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_
 ssize_t recvfrom(int, void *__restrict, size_t, int, struct sockaddr *__restrict, socklen_t *__restrict);
 ssize_t sendmsg(int, const struct msghdr *, int);
 ssize_t recvmsg(int, struct msghdr *, int);
+int accept4(int, struct sockaddr *__restrict, socklen_t *__restrict, int);
 #ifdef __cplusplus
 }
 #endif

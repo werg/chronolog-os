@@ -33,7 +33,7 @@ assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PR
   'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
 
 const SDIST = new Uint8Array(readFileSync(new URL('./fixtures/python-sdist/mmh3-5.3.2.tar.gz', import.meta.url)))
-const SO = 'mmh3.cpython-313-wasm32-wasi.so'
+const SO = 'mmh3.cpython-313-wasm32-wasi-threads.so'
 const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
 const BUILT = /Created wheel for mmh3: filename=mmh3-5\.3\.2-cp313-cp313-wasi_0_0_0_wasm32\.whl size=\d+ sha256=([0-9a-f]{64})/u
 

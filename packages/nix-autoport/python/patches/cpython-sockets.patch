@@ -1,0 +1,62 @@
+Sockets for CPython on WASI over libchronolog-posix (packages/wasi-posix/CONTRACT.md#sockets).
+
+socketmodule.c: names of Unix sockets without a file, as on Linux.
+socket.py: check who has connected in the fallback for socketpair(). A socket is connected when connect() returns.
+
+--- a/Lib/socket.py
++++ b/Lib/socket.py
+@@ -634,22 +634,18 @@
+     # Authenticating avoids using a connection from something else
+     # able to connect to {host}:{port} instead of us.
+     # We expect only AF_INET and AF_INET6 families.
+-    #
+-    # Note that we skip this on WASI because on that platorm the client socket
+-    # may not have finished connecting by the time we've reached this point (gh-146139).
+-    if sys.platform != "wasi":
+-        try:
+-            if (
+-                    ssock.getsockname() != csock.getpeername()
+-                    or csock.getsockname() != ssock.getpeername()
+-            ):
+-                raise ConnectionError("Unexpected peer connection")
+-        except:
+-            # getsockname() and getpeername() can fail
+-            # if either socket isn't connected.
+-            ssock.close()
+-            csock.close()
+-            raise
++    try:
++        if (
++                ssock.getsockname() != csock.getpeername()
++                or csock.getsockname() != ssock.getpeername()
++        ):
++            raise ConnectionError("Unexpected peer connection")
++    except:
++        # getsockname() and getpeername() can fail
++        # if either socket isn't connected.
++        ssock.close()
++        csock.close()
++        raise
+ 
+     return (ssock, csock)
+ 
+--- a/Modules/socketmodule.c
++++ b/Modules/socketmodule.c
+@@ -1403,7 +1403,7 @@
+     case AF_UNIX:
+     {
+         struct sockaddr_un *a = (struct sockaddr_un *) addr;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+         size_t linuxaddrlen = addrlen - offsetof(struct sockaddr_un, sun_path);
+         if (linuxaddrlen > 0 && a->sun_path[0] == 0) {  /* Linux abstract namespace */
+             return PyBytes_FromStringAndSize(a->sun_path, linuxaddrlen);
+@@ -1795,7 +1795,7 @@
+ 
+         struct sockaddr_un* addr = &addrbuf->un;
+         memset(addr, 0, sizeof(struct sockaddr_un));
+-#ifdef __linux__
++#if defined(__linux__) || defined(__wasi__)
+         if (path.len == 0 || *(const char *)path.buf == 0) {
+             /* Linux abstract namespace extension:
+                - Empty address auto-binding to an abstract address

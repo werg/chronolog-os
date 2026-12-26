@@ -13,6 +13,7 @@
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,13 +85,11 @@ static int child(int argc, char **argv) {
     return 0;
   }
   if (!strcmp(mode, "map")) {
-    /* Shows two bytes of the file, changes the first through a map, and ends without msync, by _exit or by return. */
+    /* Shows two bytes of the file, and changes the first through a map. */
     int fd = open("/tmp/map", O_RDWR);
     char *at = mmap(NULL, 10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     printf("child sees %c %c\n", at[0], at[5000]);
     at[0]++;
-    fflush(stdout);
-    if (argc > 2) _exit(0);
     return 0;
   }
   if (!strcmp(mode, "wait-for-signal")) {
@@ -502,8 +501,9 @@ int main(int argc, char **argv, char **envp) {
     at[0] = 'd';
     fflush(stdout);
     system("/pkg/child map");
-    system("/pkg/child map _exit");
+    system("/pkg/child map");
     SEE("children");
+    printf("in the map: %c\n", at[0]);
     at[5000] = 'e';
     check(munmap(at, sizeof text) == 0 && munmap(own, sizeof text) == 0, "munmap");
     SEE("munmap");
@@ -533,6 +533,34 @@ int main(int argc, char **argv, char **envp) {
     REFUSED("at an address", mmap(at, 1, PROT_READ, MAP_PRIVATE | MAP_FIXED, rd, 0));
     at = mmap(NULL, 1, PROT_READ, MAP_SHARED, rd, 0);
     printf("mprotect: %d %s\n", mprotect(at, 1, PROT_READ | PROT_WRITE), strerror(errno));
+    /* Memory without a file, which a forked child shares; by name; and a file without one. */
+    int *sum = mmap(NULL, sizeof *sum, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    pid_t child = fork();
+    if (!child) { *sum = 41; _exit(0); }
+    waitpid(child, NULL, 0);
+    printf("shared with a child: %d\n", ++*sum);
+    int one = shm_open("/named", O_CREAT | O_EXCL | O_RDWR, 0600), two = shm_open("named", O_RDWR, 0);
+    check(ftruncate(one, 100) == 0 && (at = mmap(NULL, 100, PROT_READ | PROT_WRITE, MAP_SHARED, one, 0)) != MAP_FAILED, "shm");
+    at[99] = 'n';
+    printf("by name: %c %s\n", pread(two, seen, 1, 99) == 1 ? seen[0] : '?', shm_open("/named", O_CREAT | O_EXCL | O_RDWR, 0600) < 0 ? strerror(errno) : "twice");
+    /* One part of it mapped several times, also shorter and only to read; each goes by itself */
+    char *more = mmap(NULL, 100, PROT_READ | PROT_WRITE, MAP_SHARED, two, 0), *some = mmap(NULL, 9, PROT_READ, MAP_SHARED, two, 0);
+    more[5] = 'x';
+    printf("twice: %c%c", at[5], some[5]);
+    munmap(at, 100);
+    more[6] = 'y';
+    printf("%c", some[6]);
+    munmap(more, 100);
+    printf("%c %d", some[99], munmap(some, 9));
+    at = mmap(NULL, 100, PROT_READ, MAP_SHARED, two, 0);
+    printf(" %c%c\n", at[5], at[6]);
+    at = mmap(NULL, 1, PROT_READ | PROT_EXEC, MAP_SHARED, one, 0);
+    printf("to run: %d %d\n", at != MAP_FAILED, mmap(NULL, 1, PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) != MAP_FAILED);
+    printf("shm_unlink: %d %d %s\n", shm_unlink("/named"), shm_open("/named", O_RDWR, 0), strerror(errno));
+    printf("shm_open: %d %s\n", shm_open("/a/b", O_CREAT | O_RDWR, 0600), strerror(errno));
+    int mem = memfd_create("none", MFD_CLOEXEC);
+    printf("memfd: %d %d %d", (int)write(mem, "mem", 3), (int)pread(mem, seen, 3, 0), fcntl(mem, F_GETFD));
+    printf(" %d %s\n", memfd_create("none", MFD_HUGETLB), strerror(errno));
     return 0;
   }
   if (!strcmp(c, "kill")) {

@@ -433,8 +433,7 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
     let show = |items: &[Entry], total: bool, stdout: &mut Vec<u8>| {
-        // Where the modes cannot be read they are the usual ones
-        let modes = if has('l') || has('F') { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()).unwrap_or_default() } else { Vec::new() };
+        let modes = if has('l') || has('F') { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()) } else { Vec::new() };
         let size = |meta: &fs::Metadata| if has('h') { human(meta.len()) } else { meta.len().to_string() };
         let width = items.iter().map(|i| size(&i.2).len()).max().unwrap_or(0);
         let blocks = |meta: &fs::Metadata| if has('h') { human(meta.len().div_ceil(512) * 512) } else { meta.len().div_ceil(1024).to_string() };
@@ -633,7 +632,6 @@ fn cmd_rm(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
         } else {
             remove_shown(&abs, t, &mut told)
         };
-        access::forget(&abs);
         if let Err(e) = removed {
             if !force || e.kind() != std::io::ErrorKind::NotFound {
                 let _ = writeln!(stderr, "rm: cannot remove '{t}': {}", reason(&e));
@@ -866,7 +864,7 @@ fn cmd_mv(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
         }
         if given.has('n') && Path::new(&dst).exists() { continue; }
         if fs::rename(&src, &dst).is_ok() {
-            access::moved(&src, &dst);
+            // Its mode went with it
         } else if let Err(e) = copy_recursive(&src, &dst, Copying { links: true, times: true, modes: true, ..Copying::default() }, &mut copied)
             .and_then(|()| access::copied(&copied, true).map_err(std::io::Error::other)).and_then(|()| remove_recursive(&src)) {
             fail(format!("cannot move '{from}' to '{to}': {}", reason(&e)));
@@ -977,13 +975,7 @@ fn cmd_stat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
             continue;
         };
         let mode = if meta.is_symlink() { 0o777 } else if format.contains(['a', 'A', 'f']) {
-            match access::modes(std::slice::from_ref(&path)) {
-                Ok(modes) => modes[0].unwrap_or(0),
-                Err(e) => {
-                    let _ = writeln!(stderr, "stat: {name}: cannot read its permissions: {e}");
-                    return 1;
-                }
-            }
+            access::modes(std::slice::from_ref(&path))[0].unwrap_or(0)
         } else { 0 };
         let mut chars = format.chars();
         while let Some(c) = chars.next() {
@@ -1056,7 +1048,7 @@ pub fn test_unary(op: &str, value: &str, cwd: &str) -> Result<bool, String> {
                 "-w" => access::WRITE,
                 _ => access::EXECUTE,
             };
-            !value.is_empty() && access::access(&path()).map_err(|e| format!("{value}: cannot read its permissions: {e}"))? & wanted != 0
+            !value.is_empty() && access::access(&path()) & wanted != 0
         }
         _ => return Err(format!("{op}: unary operator expected")),
     })
@@ -1611,30 +1603,15 @@ fn cmd_chmod(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
         files.push((name, path));
     }
     // Octal says all of it; only the letters need the mode that was
-    let old = if spec.starts_with(|c: char| c.is_ascii_digit()) { Ok(vec![Some(0); files.len()]) } else {
+    let old = if spec.starts_with(|c: char| c.is_ascii_digit()) { vec![Some(0); files.len()] } else {
         access::modes(&files.iter().map(|(_, path)| path.clone()).collect::<Vec<_>>())
     };
-    let old = match old {
-        Ok(old) => old,
-        Err(e) => {
-            let _ = writeln!(stderr, "chmod: cannot read the modes: {e}");
-            return 1;
+    for ((name, path), old) in files.iter().zip(old) {
+        let mode = new_mode(spec, old.unwrap_or(0), Path::new(path).is_dir()).unwrap_or(0);
+        if let Err(e) = access::set_mode(path, mode) {
+            if !quiet { let _ = writeln!(stderr, "chmod: changing permissions of '{name}': {e}"); }
+            rc = 1;
         }
-    };
-    let mut all_kept = true;
-    let new: Vec<(String, u32)> = files.iter().zip(old)
-        .map(|((_, path), old)| (path.clone(), new_mode(spec, old.unwrap_or(0), Path::new(path).is_dir()).unwrap_or(0))).collect();
-    for ((name, _), set) in files.iter().zip(access::set_modes(&new)) {
-        match set {
-            Ok(kept) => all_kept &= kept,
-            Err(e) => {
-                if !quiet { let _ = writeln!(stderr, "chmod: changing permissions of '{name}': {e}"); }
-                rc = 1;
-            }
-        }
-    }
-    if !all_kept && !quiet {
-        let _ = writeln!(stderr, "chmod: the new permissions last until this terminal program ends; run chmod as a command of its own to keep them");
     }
     rc
 }
@@ -1696,7 +1673,6 @@ fn cmd_ln(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
                 fail(format!("cannot remove '{to}': {}", reason(&e)));
                 continue;
             }
-            access::forget(&dst);
         }
         let says = if given.has('r') {
             let real = |path: &str| links::resolved(path).unwrap_or_else(|| path.to_string());

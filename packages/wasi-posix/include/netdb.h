@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Name lookups, which all fail: there is no network (network.c). */
+/* Name lookups, which know this machine and numbers: there is no network (network.c). */
 #ifndef CHRONOLOG_POSIX_NETDB_H
 #define CHRONOLOG_POSIX_NETDB_H
 #include <netinet/in.h>

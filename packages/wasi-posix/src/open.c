@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -14,11 +15,20 @@ W void __chronolog_made_directory(int fd, const char *path, mode_t mode);
 int __chronolog_libc_openat(int, const char *, int, ...) __asm__("openat");
 W void __chronolog_created_mode(int fd, mode_t mode);
 
-static mode_t mask = 022;
+/* The mask is the process's, and a program that it starts or becomes begins with it: the environment
+ * says so where it is not the usual one (spawn.c, and `umask` in the shell). */
+static int mask = -1;
+int __chronolog_umask(void) {
+  if (mask < 0) {
+    const char *given = getenv("CHRONOLOG_UMASK");
+    mask = given ? (int)strtol(given, NULL, 8) & 0777 : 022;
+  }
+  return mask;
+}
 W mode_t umask(mode_t next) {
-  mode_t old = mask;
+  int old = __chronolog_umask();
   mask = next & 0777;
-  return old;
+  return (mode_t)old;
 }
 
 /* open takes the mode of a file it creates, which wasi-libc drops, and O_CLOEXEC. The runtime
@@ -32,7 +42,7 @@ int __chronolog_openat(int fd, const char *path, int flags, ...) {
   if (flags & O_CREAT) {
     va_list ap;
     va_start(ap, flags);
-    mode = va_arg(ap, unsigned) & 0777 & ~mask;
+    mode = va_arg(ap, unsigned) & 0777 & ~(mode_t)__chronolog_umask();
     va_end(ap);
     struct stat st;
     created = __chronolog_created_mode && mode != 0644 && (flags & O_EXCL || fstatat(fd, path, &st, 0));
@@ -60,7 +70,7 @@ int __chronolog_creat(const char *path, mode_t mode) {
 int mkdirat(int fd, const char *path, mode_t mode) {
   if (!*path) { errno = ENOENT; return -1; }
   if (__chronolog_libc_mkdirat(fd, path, mode)) return -1;
-  mode &= 0777 & ~mask;
+  mode &= 0777 & ~(mode_t)__chronolog_umask();
   if (__chronolog_made_directory && mode != 0755) {
     int saved = errno;
     __chronolog_made_directory(fd, path, mode);

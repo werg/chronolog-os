@@ -224,7 +224,7 @@ const validLimits = (/** @type {{ maxFuel: number, maxMemoryBytes: number }} */ 
 /**
  * @typedef {object} InstallOsHostFromBytesOptions
  * @property {Uint8Array | null} [shellWasmBytes]
- * @property {Record<string, string> | null} [shellBuilds] prebuilt `tool.builds` for `shellWasmBytes`
+ * @property {Record<string, string> | null} [shellBuilds] the builds `shellWasmBytes`'s package pins (`tool.builds`)
  * @property {CasRef | null} [shell]
  * @property {PackageRefs | null} [packages] mounted under `/pkg`, over the image's
  * @property {CasRef | null} [image]
@@ -259,7 +259,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
       runtime: 'esm-quickjs',
       files: { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'] },
       exports: { '.': 'index.mjs' },
-      builtins: ['chronolog:blob', 'chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'],
+      builtins: ['chronolog:derive', 'chronolog:crypto'],
     }, 'public'),
     seedStandardModules(cas),
   ])

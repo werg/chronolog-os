@@ -41,6 +41,31 @@ int32_t __chronolog_ext_sig_next(int32_t *signo) CHRONOLOG_EXT(sig_next);
 int32_t __chronolog_ext_proc_ids(int32_t ids[2]) CHRONOLOG_EXT(proc_ids);
 int32_t __chronolog_ext_path_chmod(int32_t dir, const char *path, size_t len, int32_t mode) CHRONOLOG_EXT(path_chmod);
 int32_t __chronolog_ext_fd_chmod(int32_t fd, int32_t mode) CHRONOLOG_EXT(fd_chmod);
+/* Sockets of this job: a Unix socket's address is a name, the other's 127.0.0.1:port. */
+/* What the file that a Unix socket is bound to has: a mark, how long the name is that the runtime knows it by, and that.
+ * All are of one size. */
+#define CHRONOLOG_SOCKET_MARK "chronolog-socket"
+#define CHRONOLOG_SOCKET_NAME 200
+struct chronolog_socket_file { char mark[sizeof CHRONOLOG_SOCKET_MARK]; unsigned char length; char name[CHRONOLOG_SOCKET_NAME]; };
+int __chronolog_socket_file(int fd, struct chronolog_socket_file *);
+int32_t __chronolog_ext_sock_open(int32_t domain, int32_t type, int32_t *fd) CHRONOLOG_EXT(sock_open);
+int32_t __chronolog_ext_sock_pair(int32_t type, int32_t fds[2]) CHRONOLOG_EXT(sock_pair);
+int32_t __chronolog_ext_sock_bind(int32_t fd, const char *address, size_t len) CHRONOLOG_EXT(sock_bind);
+int32_t __chronolog_ext_sock_connect(int32_t fd, const char *address, size_t len) CHRONOLOG_EXT(sock_connect);
+int32_t __chronolog_ext_sock_listen(int32_t fd, int32_t backlog) CHRONOLOG_EXT(sock_listen);
+int32_t __chronolog_ext_sock_accept(int32_t fd, int32_t *accepted) CHRONOLOG_EXT(sock_accept);
+int32_t __chronolog_ext_sock_shutdown(int32_t fd, int32_t how) CHRONOLOG_EXT(sock_shutdown);
+/* `name`: how long the address is, and the domain. */
+int32_t __chronolog_ext_sock_name(int32_t fd, int32_t peer, char *address, size_t cap, uint32_t name[2]) CHRONOLOG_EXT(sock_name);
+/* Flags: 1 leaves what it reads, 2 does not wait. `got`: the bytes, the length of the address and of the whole datagram. */
+int32_t __chronolog_ext_sock_send(int32_t fd, const void *data, size_t len, int32_t flags, const char *address, size_t address_len, uint32_t *sent) CHRONOLOG_EXT(sock_send);
+int32_t __chronolog_ext_sock_recv(int32_t fd, void *data, size_t len, int32_t flags, char *address, size_t cap, uint32_t got[3]) CHRONOLOG_EXT(sock_recv);
+/* Memory at `at` that this program shares with an open file, or for -1 with the processes it forks. */
+int32_t __chronolog_ext_map_shared(void *at, size_t len, int32_t prot, int32_t fd, int64_t offset) CHRONOLOG_EXT(map_shared);
+int32_t __chronolog_ext_map_move(void *at, void *to, size_t len) CHRONOLOG_EXT(map_move);
+int32_t __chronolog_ext_munmap(void *at, size_t len) CHRONOLOG_EXT(munmap);
+int32_t __chronolog_ext_mprotect(void *at, size_t len, int32_t prot) CHRONOLOG_EXT(mprotect);
+int32_t __chronolog_ext_msync(void *at, size_t len, int32_t flags) CHRONOLOG_EXT(msync);
 int32_t __chronolog_ext_fork(void *control, int32_t *pid) CHRONOLOG_EXT(fork);
 
 /* Children the process has spawned and not yet reaped (process.c). */
@@ -58,8 +83,15 @@ int __chronolog_record_lock(int fd, int cmd, struct flock *lock);
 __attribute__((weak)) void __chronolog_locks_close(int fd);
 __attribute__((weak)) void __chronolog_locks_none(void);
 
-/* What shared maps of files hold goes to the files (mman.c), linked in with mmap. */
-__attribute__((weak)) void __chronolog_maps_save(void);
+/* fork's child has the one thread that called (threads.c), linked in with pthread_create. */
+__attribute__((weak)) void __chronolog_threads_none(void);
+__attribute__((weak)) void __chronolog_timers_none(void); /* and no timer (timers.c) */
+/* Before and after a wait (cancel.c, linked in with pthread_cancel): ends the thread if another has cancelled it.
+ * ECANCELED where the thread wants to hear of it, 0 otherwise. */
+__attribute__((weak)) int __chronolog_cancelled(void);
+#define CHRONOLOG_CANCELLATION_POINT() ((void)(__chronolog_cancelled && __chronolog_cancelled()))
+
+void __chronolog_ids_none(void);     /* its own number and its parent's are asked for again */
 
 /* The one account (identity.c). */
 unsigned __chronolog_uid(void);

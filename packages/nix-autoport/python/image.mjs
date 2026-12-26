@@ -33,7 +33,7 @@ import { walk } from './collect.mjs'
 export const IMAGE_FORMAT = 'chronolog-python-image/v1'
 export const GUEST_PREFIX = '/pkg/python3'
 const PY = 'python3.13'
-const CONFIG = `lib/${PY}/config-3.13-wasm32-wasi`
+const CONFIG = `lib/${PY}/config-3.13-wasm32-wasi-threads`
 // Build inputs, not runtime files: headers, Cython and C sources, stubs, static libraries.
 const BUILD_ONLY = /\.(?:h|hpp|c|cc|cpp|pxd|pyx|pxi|pyi|a|pc|cmake)$/u
 /** What a dynamic interpreter asks the host about the functions of its libraries (patches/cpython-wasm.patch, `_PyWasm_ParamCounts`). */
@@ -55,7 +55,7 @@ export function inittab(configC, modules) {
   return configC.replace(m1, decls + m1).replace(m2, entries + m2)
 }
 
-const SYSCONFIGDATA = '_sysconfigdata__wasi_wasm32-wasi'
+const SYSCONFIGDATA = '_sysconfigdata__wasi_wasm32-wasi-threads'
 
 /** sysconfig data with the OS's compiler commands in place of wasi-sdk's paths on the build machine. */
 export function guestCompiler(text, sdk) {
@@ -107,22 +107,24 @@ print(json.dumps(errors))
 function linkVars(cpython) {
   const script = 'import json,sys; ns={}; exec(open(sys.argv[1]).read(), ns); v=ns["build_time_vars"]; ' +
     'print(json.dumps({k: v.get(k, "") for k in ["PY_CORE_LDFLAGS","LINKFORSHARED","LIBS","MODLIBS","SYSLIBS","VERSION"]}))'
-  return JSON.parse(execFileSync('python3', ['-I', '-c', script, join(cpython, 'lib', 'cross', '_sysconfigdata__wasi_wasm32-wasi.py')], { encoding: 'utf8' }))
+  return JSON.parse(execFileSync('python3', ['-I', '-c', script, join(cpython, 'lib', 'cross', '_sysconfigdata__wasi_wasm32-wasi-threads.py')], { encoding: 'utf8' }))
 }
 const words = s => s.split(/\s+/u).filter(Boolean)
 
 /** The static libraries a dynamic interpreter exports whole (see `exportNames`); zlib is CPython's. */
 export function exportedArchives(sdk, posixLibDir, zlibDir = null) {
-  const sysroot = join(sdk, 'share', 'wasi-sysroot', 'lib', 'wasm32-wasip1')
+  const sysroot = join(sdk, 'share', 'wasi-sysroot', 'lib', 'wasm32-wasip1-threads')
   return [
     ...['libc.a', 'libsetjmp.a', 'libwasi-emulated-signal.a', 'libwasi-emulated-process-clocks.a'].map(a => join(sysroot, a)),
     ...['libc++.a', 'libc++abi.a', 'libunwind.a'].map(a => join(sysroot, 'eh', a)),
-    join(sdk, 'lib', 'clang', CLANG_MAJOR, 'lib', 'wasm32-unknown-wasip1', 'libclang_rt.builtins.a'),
+    join(sdk, 'lib', 'clang', CLANG_MAJOR, 'lib', 'wasm32-unknown-wasip1-threads', 'libclang_rt.builtins.a'),
     ...(zlibDir !== null ? [join(zlibDir, 'libz.a')] : []),
     join(posixLibDir, 'libchronolog-posix-base.a'),
   ]
 }
 const CLANG_MAJOR = '23'
+/** The target of the interpreter and of all it links (wasi-sdk.nix `threads`). */
+const THREADS = ['--target=wasm32-wasip1-threads', '-pthread']
 
 /** The host's dl calls: undefined in a dynamic interpreter, imported from `env`. */
 export const DL_IMPORTS = ['dlopen', 'dlsym', 'dlclose', 'dlerror', 'dl_param_counts']
@@ -130,13 +132,13 @@ export const DL_IMPORTS = ['dlopen', 'dlsym', 'dlclose', 'dlerror', 'dl_param_co
 export const DYNAMIC_EXPORTS = ['memory', '__indirect_function_table', '__stack_pointer', '__heap_base', 'aligned_alloc']
 
 /**
- * A dynamic interpreter's own problems: an `env` import other than the dl calls (an unresolved
+ * A dynamic interpreter's own problems: an `env` import other than its memory and the dl calls (an unresolved
  * name), or a missing export the host needs.
  */
 export function dynamicMainProblems(imports, exportNames) {
   const have = new Set(exportNames)
   return [
-    ...imports.filter(i => i.module === 'env' && !DL_IMPORTS.includes(i.name)).map(i => `import:env.${i.name}`),
+    ...imports.filter(i => i.module === 'env' && i.name !== 'memory' && !DL_IMPORTS.includes(i.name)).map(i => `import:env.${i.name}`),
     ...DYNAMIC_EXPORTS.filter(n => !have.has(n)).map(n => `export:${n}`),
   ]
 }
@@ -185,7 +187,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
   const modules = pyexts.flatMap(p => p.modules.map(m => ({ ...m, object: join(p.dir, m.object), package: p.pname })))
   const configDir = join(cpython, CONFIG)
   writeFileSync(join(work, 'config.c'), inittab(readFileSync(join(configDir, 'config.c'), 'utf8'), modules) + (dynamic ? PARAM_COUNTS : ''))
-  execFileSync(join(sdk, 'bin', 'clang'), ['-O2', '-g0', '-I', join(cpython, 'include', PY), '-c', join(work, 'config.c'), '-o', join(work, 'config.o')], { stdio: 'inherit' })
+  execFileSync(join(sdk, 'bin', 'clang'), [...THREADS, '-O2', '-g0', '-I', join(cpython, 'include', PY), '-c', join(work, 'config.c'), '-o', join(work, 'config.o')], { stdio: 'inherit' })
   const libpython = join(work, 'libpython3.13.a')
   copyFileSync(join(cpython, 'lib', 'libpython3.13.a'), libpython)
   execFileSync('chmod', ['u+w', libpython])
@@ -209,7 +211,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
   }
   // wasi-libc's libdl.a defines weak dl stubs, which would replace the host's imports.
   const libs = [...words(v.LIBS), ...words(v.MODLIBS), ...words(v.SYSLIBS)].filter(w => !(dynamic && w === '-ldl'))
-  const args = ['-fwasm-exceptions', ...words(v.PY_CORE_LDFLAGS), ...words(v.LINKFORSHARED), ...ldflags, '-o', wasm,
+  const args = [...THREADS, '-fwasm-exceptions', ...words(v.PY_CORE_LDFLAGS), ...words(v.LINKFORSHARED), ...ldflags, '-o', wasm,
     entry ?? join(configDir, 'python.o'), join(work, 'config.o'), ...modules.map(m => m.object),
     ...(dynamic ? ['-Wl,--whole-archive', libpython, '-Wl,--no-whole-archive', `-Wl,@${join(work, 'exports.rsp')}`,
       '-Wl,--export-all', '-Wl,--growable-table', '-Wl,--export-table',
@@ -221,7 +223,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
   execFileSync(join(sdk, 'bin', 'clang++'), args, { cwd: configDir, stdio: 'inherit' })
   const expected = modules.some(m => m.exceptions) ? 'wasm-eh-v1' : null
   if (optimize) {
-    const flags = ['-O2', '--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
+    const flags = ['-O2', '--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-threads', '--enable-sign-ext',
       '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
       ...(hasTagSection(readFileSync(wasm)) ? ['--enable-exception-handling', '--enable-reference-types'] : [])]
     execFileSync('wasm-opt', [...flags, wasm, '-o', wasm + '.opt'], { stdio: 'inherit' })

@@ -2,7 +2,8 @@
 /* Signal dispositions and masks. Signals from the host (terminal ISIG characters, proc-tree
  * `signal`) are taken with wasi_ext.sig_next and handled when the process would wait: in a
  * terminal read or a poll. raise() and kill() of the own process handle them at once. Of another
- * process's signal the runtime takes the default action itself, unless sig_catch named it. */
+ * process's signal the runtime takes the default action itself, unless sig_catch named it.
+ * Each thread has its own mask. A signal for the process goes to any thread that does not block it. */
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
@@ -12,16 +13,28 @@
 #include <string.h>
 #include <unistd.h>
 #include "internal.h"
+#include "threads.h"
 
 #define MAX_SIGNAL 64
 #define BIT(s) (1ull << ((s) - 1))
 
+#ifdef _REENTRANT
+#define PER_THREAD static _Thread_local
+#else
+#define PER_THREAD static
+#endif
+
 static struct sigaction actions[MAX_SIGNAL + 1];
-static unsigned long long blocked, pending, interrupting;
-static int depth;
-static unsigned long handled; /* handlers run so far */
-static unsigned long long awaited; /* in sigwait: these end the wait, still blocked */
-static int suspended;          /* in sigsuspend: any handler ends the wait, SA_RESTART or not */
+static unsigned long long pending, interrupting;
+PER_THREAD unsigned long long blocked;
+PER_THREAD unsigned long long directed; /* what pthread_kill and raise have for this thread */
+PER_THREAD int depth;
+PER_THREAD unsigned long handled; /* handlers run so far */
+PER_THREAD unsigned long long awaited; /* in sigwait: these end the wait, still blocked */
+#ifdef _REENTRANT
+PER_THREAD int apart;          /* the timer's thread, which is not the program's */
+#endif
+PER_THREAD int suspended;      /* in sigsuspend: any handler ends the wait, SA_RESTART or not */
 
 /* How many handlers are running. sigsetjmp saves it and siglongjmp restores it, so a handler
  * that leaves by siglongjmp (back to a prompt, say) does not count as running forever. */
@@ -33,7 +46,7 @@ void __chronolog_signal_depth_restore(int saved) { depth = saved; }
  * still inside that handler runs below it. A frame at or above that address means the handler's
  * frames are gone: it is no longer running. */
 #define TRACKED_DEPTH 16
-static uintptr_t entered[TRACKED_DEPTH];
+PER_THREAD uintptr_t entered[TRACKED_DEPTH];
 
 static void forget_left_handlers(const volatile char *here) {
   while (depth > 0 && depth <= TRACKED_DEPTH && (uintptr_t)here >= entered[depth - 1]) depth--;
@@ -97,6 +110,12 @@ _Noreturn static void die(int sig) {
 static void tell(void) {
   static unsigned long long told;
   unsigned long long caught = blocked;
+#ifdef _REENTRANT
+  /* One that some thread blocks comes here, and another thread takes its default action. */
+  if (apart) caught = 0;
+  for (struct chronolog_thread *self = (void *)pthread_self(), *t = self->next; t != self; t = t->next)
+    if (!*THREADS_OWN(t, apart)) caught |= *THREADS_OWN(t, blocked);
+#endif
   for (int s = 1; s <= MAX_SIGNAL; s++) if (actions[s].sa_handler != SIG_DFL) caught |= BIT(s);
   if (caught == told) return;
   told = caught;
@@ -141,13 +160,46 @@ static int deliver(int sig) {
 static int deliver_pending(void) {
   int interrupted = 0;
   for (int s = 1; s <= MAX_SIGNAL; s++) {
-    if ((pending & BIT(s)) && !(blocked & BIT(s))) {
-      pending &= ~BIT(s);
+    if (((pending | directed) & BIT(s)) && !(blocked & BIT(s))) {
+      if (directed & BIT(s)) directed &= ~BIT(s);
+      else pending &= ~BIT(s);
       interrupted |= deliver(s);
     }
   }
   return interrupted;
 }
+
+#ifdef _REENTRANT
+/* A signal that this thread blocks is for one that does not, or that is in sigwait for it. */
+static void offer(void) {
+  for (int s = 1; s <= MAX_SIGNAL; s++) {
+    if (!(pending & blocked & ~awaited & BIT(s))) continue;
+    for (struct chronolog_thread *self = (void *)pthread_self(), *t = self->next; t != self; t = t->next) {
+      if (*THREADS_OWN(t, blocked) & ~*THREADS_OWN(t, awaited) & BIT(s)) continue;
+      __chronolog_thread_wakes((pthread_t)t);
+      break;
+    }
+  }
+}
+
+unsigned long long __chronolog_signals_blocked(void) { return blocked; }
+void __chronolog_signals_begin(unsigned long long mask) { blocked = mask; }
+void __chronolog_signals_direct(pthread_t t, int sig) {
+  if (t == pthread_self()) raise(sig);
+  else {
+    *THREADS_OWN(t, directed) |= BIT(sig);
+    __chronolog_thread_wakes(t);
+  }
+}
+void __chronolog_signals_apart(void) { blocked = ~0ull; apart = 1; tell(); }
+void __chronolog_signals_timer(void) {
+  /* As the runtime does with another process's: one that nobody takes ends a process that computes, too */
+  tell();
+  __chronolog_ext_kill(getpid(), SIGALRM);
+}
+#else
+static void offer(void) {}
+#endif
 
 int __chronolog_signals_dispatch(void) {
   volatile char frame = 0;
@@ -160,7 +212,8 @@ int __chronolog_signals_dispatch(void) {
   }
   unsigned long before = handled;
   int interrupted = deliver_pending();
-  return (interrupted || (suspended && handled != before)) || (pending & awaited);
+  offer();
+  return (interrupted || (suspended && handled != before)) || ((pending | directed) & awaited);
 }
 
 unsigned long __chronolog_signals_handled(void) { return handled; }
@@ -213,14 +266,14 @@ int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict ol
 }
 
 int sigpending(sigset_t *set) {
-  from_mask(pending & blocked, set);
+  from_mask((pending | directed) & blocked, set);
   return 0;
 }
 
 int raise(int sig) {
   if (!valid(sig)) return fail(EINVAL);
   if (sig == SIGKILL) die(SIGKILL);
-  pending |= BIT(sig);
+  directed |= BIT(sig);
   deliver_pending();
   return 0;
 }
@@ -233,10 +286,19 @@ _Noreturn void abort(void) {
   die(SIGABRT);
 }
 
+/* A signal for the process: whichever thread does not block it takes it. */
+static int to_itself(int sig) {
+  if (sig == SIGKILL) die(SIGKILL);
+  pending |= BIT(sig);
+  deliver_pending();
+  offer();
+  return 0;
+}
+
 /* A child that ended is a zombie until it is waited for, and takes any signal. A group is a process alone. */
 int kill(pid_t pid, int sig) {
   if (sig != 0 && !valid(sig)) return fail(EINVAL);
-  if (pid == getpid() || pid == 0 || pid == -1 || pid == -getpid()) return sig ? raise(sig) : 0;
+  if (pid == getpid() || pid == 0 || pid == -1 || pid == -getpid()) return sig ? to_itself(sig) : 0;
   if (pid < 0) pid = -pid;
   int rc = __chronolog_ext_kill(pid, sig);
   return !rc || (rc == ESRCH && __chronolog_child_known(pid)) ? 0 : fail(rc);
@@ -274,13 +336,14 @@ int sigwait(const sigset_t *restrict set, int *restrict sig) {
   tell();
   awaited = mask;
   __chronolog_signals_dispatch();
-  if (!(pending & mask)) poll(NULL, 0, INT_MAX);
+  if (!((pending | directed) & mask)) poll(NULL, 0, INT_MAX);
   awaited = was;
   blocked = saved;
   tell();
   for (int s = 1; s <= MAX_SIGNAL; s++) {
-    if (!(pending & mask & BIT(s))) continue;
-    pending &= ~BIT(s);
+    if (!((pending | directed) & mask & BIT(s))) continue;
+    if (directed & BIT(s)) directed &= ~BIT(s);
+    else pending &= ~BIT(s);
     *sig = s;
     return 0;
   }

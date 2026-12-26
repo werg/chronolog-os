@@ -73,10 +73,8 @@
 //! or true where Chronolog no longer names them).
 //! - `{ query: 'describe' }` — unified `chronolog-tool/v1` descriptor for humans and agents
 
-import { read as blobRead, size as blobSize } from 'chronolog:blob'
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
-import { get as prollyGet } from 'chronolog:prolly'
 import {
   claimAccount,
   runsKept,
@@ -179,68 +177,6 @@ function wrotePaths(commands) {
     for (const path of [args.path, args.from, args.to]) if (typeof path === 'string' && path.startsWith('/')) paths.add(path)
   }
   return [...paths].sort().slice(0, WROTE_KEPT)
-}
-
-/**
- * What a run names to stage a file's mode (`chmod`, chronolog-shell's access.rs): WASI cannot change
- * one, so the program hands it over as a topic write. No topic has this name.
- */
-const DRIVE_MODES = '/mnt'
-
-/**
- * Whether a run's `delete` takes the drive path `path`. One with `paths` takes what that list
- * (`chronolog-path-list/v1`) names below its path, and leaves the rest of the folder.
- * @param {{ path?: unknown, paths?: unknown } | null | undefined} args
- * @returns {(path: string) => boolean}
- */
-function deleted(args) {
-  const dir = args?.path
-  if (typeof dir !== 'string') return () => false
-  if (typeof args?.paths !== 'string') return path => path === dir || path.startsWith(dir + '/')
-  const bytes = blobRead(args.paths, 0, blobSize(args.paths) ?? 0)
-  let text = ''
-  for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode.apply(null, /** @type {any} */ (bytes.subarray(at, at + 8192)))
-  const base = dir === '/' ? '/' : dir + '/'
-  const gone = new Set(JSON.parse(text).paths.map((/** @type {string} */ name) => base + name))
-  return path => {
-    for (let at = path; at !== ''; at = at.slice(0, at.lastIndexOf('/'))) if (gone.has(at)) return true
-    return false
-  }
-}
-
-/**
- * The drive commands for the modes a run staged, the last for each path; null when it staged
- * anything else there. They go after the run's files. A file that is not there at the end would
- * refuse the whole apply (`vfs:not_found`), so what the run is seen to have left without one is dropped.
- * A run that read too much to say what (`reads` null) is seen by the drive it started from.
- * @param {unknown} entries @param {Array<Record<string, any>>} commands @param {ReadSet | null | undefined} reads
- * @param {{ treeRoot?: string | null } | null | undefined} drive
- */
-function modeCommands(entries, commands, reads, drive) {
-  /** @type {Map<string, number>} */
-  const modes = new Map()
-  for (const entry of Array.isArray(entries) ? entries : [null]) {
-    const { path, mode } = entry?.command === 'chmod' ? entry.arguments ?? {} : {}
-    if (typeof path !== 'string' || !path.startsWith('/')) return null
-    if (mode === null) modes.delete(path)
-    else if (Number.isSafeInteger(mode) && mode >= 0 && mode <= 0o7777) modes.set(path, mode)
-    else return null
-  }
-  if (modes.size === 0) return []
-  const removes = commands.map(c => c.command === 'delete' ? deleted(c.arguments) : null)
-  /** @param {string} path @param {unknown} dir */
-  const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
-  /** @param {string} path */
-  const there = path => {
-    let known = reads ? !Object.hasOwn(reads, path) || reads[path] !== null
-      : typeof drive?.treeRoot === 'string' && prollyGet(drive.treeRoot, path) !== null
-    for (const [i, { command, arguments: args }] of commands.entries()) {
-      if (command === 'delete' ? removes[i]?.(path) : command === 'move' && within(path, args?.from)) known = false
-      else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
-    }
-    return known
-  }
-  return [...modes].filter(([path]) => there(path)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, mode]) => ({ command: 'chmod', arguments: { path, mode } }))
 }
 
 /** How many drive paths a run's `result.reads` keeps; a run that looked up more keeps their count. */
@@ -646,7 +582,7 @@ function runCommand(state, input, tx, ctx) {
       env,
       cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      writes: [...writes, DRIVE_MODES, ...(sudo !== null ? [self] : [])],
+      writes: [...writes, ...(sudo !== null ? [self] : [])],
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
@@ -665,10 +601,6 @@ function runCommand(state, input, tx, ctx) {
 
   /** @type {Record<string, readonly StagedCommand[]>} */
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
-  const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries,
-    /** @type {{ treeRoot?: string | null } | null | undefined} */ (drive))
-  if (modes === null) return { ok: false, code: 'os:invalid_mode' }
-  delete staged[DRIVE_MODES]
   let packages = state.packages
   if (sudo !== null && self && Object.hasOwn(staged, self)) {
     const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
@@ -681,7 +613,7 @@ function runCommand(state, input, tx, ctx) {
   const user = sudo !== null ? 'root' : account.user
 
   const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
-  const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
+  const driveCommands = Array.isArray(out.commands) ? out.commands : []
   // `applyDrive: false` leaves the drive as it was: a preview build that takes its outputs from the
   // answer (`unsaved`) and never needs them on the drive
   const saves = input.applyDrive !== false

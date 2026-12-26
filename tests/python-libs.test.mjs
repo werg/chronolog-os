@@ -66,7 +66,7 @@ function elf(machine) {
 test('putPythonLibraries locks loadable Wasm PIC members and rejects native wheels', async () => {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
-  const path = 'demo/demo.cpython-313-wasm32-wasi.so'
+  const path = 'demo/demo.cpython-313-wasm32-wasi-threads.so'
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   const pin = /** @type {(typeof pins)[number]} */ ({ name: 'demo', version: '1', url: 'https://example.test/demo.whl' }) // `install` sets its sha256
   const spec = 'python-lib:1'

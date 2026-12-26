@@ -11,7 +11,7 @@
 let
   src = native.lib.fileset.toSource { root = ./libffi; fileset = native.lib.fileset.unions [
     ./libffi/ffi.h ./libffi/ffi_wasm.h ./libffi/ffi.c ./libffi/gen-dispatch.py ]; };
-  cc = "${sdk}/bin/clang --target=wasm32-wasip1 -O2 -g0 -Wall -Wextra -Werror";
+  cc = "${sdk}/bin/clang ${sdk.threads.flags} -O2 -g0 -Wall -Wextra -Werror";
   library = native.stdenv.mkDerivation {
     pname = "chronolog-libffi-wasi";
     version = "0.1.0";
@@ -41,7 +41,7 @@ let
   };
   tests = native.runCommand "chronolog-libffi-wasi-tests" { } ''
     mkdir -p $out
-    ${cc} --no-wasm-opt -I${library}/include ${./libffi/ffi-test.c} -L${library}/lib -lffi -o $out/ffi-test.wasm
+    ${cc} --no-wasm-opt -I${library}/include ${./libffi/ffi-test.c} -L${library}/lib -lffi ${sdk.threads.link} -o $out/ffi-test.wasm
     (cd $out && sha256sum ffi-test.wasm > SHA256SUMS)
   '';
 in { inherit library tests; }

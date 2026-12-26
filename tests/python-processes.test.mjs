@@ -94,13 +94,13 @@ except TypeError as e: print(e)
 print(r[:], len(mmap.mmap(-1, 1 << 20)))`, "b'hello'\n69990 b'later' 69990\nb'later' b'!' 80000\nmmap can't modify a readonly memory map.\nb'hello' 1048576\n"],
   ['fork copies the program: files, pipes and what it had computed', `
 import os
-seen = [1]; r, w = os.pipe(); f = open('f', 'w'); f.write('before '); f.flush()
+me = os.getpid(); seen = [1]; r, w = os.pipe(); f = open('f', 'w'); f.write('before '); f.flush()
 if (child := os.fork()) == 0:
-    seen.append(2); f.write('child '); f.flush(); os.write(w, repr(seen).encode()); os._exit(7)
+    seen.append(2); seen += [os.getppid() == me, os.getpid() != me]; f.write('child '); f.flush(); os.write(w, repr(seen).encode()); os._exit(7)
 _, status = os.waitpid(child, 0)
 f.write('parent'); f.close(); print(seen, os.read(r, 99), os.waitstatus_to_exitcode(status), open('f').read())
 try: os.waitpid(child, 0)
-except ChildProcessError as e: print(e.strerror)`, "[1] b'[1, 2]' 7 before child parent\nNo child process\n"],
+except ChildProcessError as e: print(e.strerror)`, "[1] b'[1, 2, True, True]' 7 before child parent\nNo child process\n"],
   ['a child runs code of its own before exec, in a session of its own', `
 import os, subprocess
 def first(): os.setsid(); os.chdir('/tmp'); print('in the child', os.getpid() == os.getsid(0), flush=True)
@@ -114,6 +114,14 @@ True
 -15
 Exception occurred in preexec_fn.
 `],
+  ['a program that is started has the mask of the one that starts it', `
+import os, subprocess, sys
+mode = lambda path: oct(os.stat(path).st_mode & 0o777)
+os.umask(0o077); open('file', 'w').close(); os.mkdir('dir')
+print(subprocess.run(['sh', '-c', 'umask; echo > shell; env | grep -c UMASK'], stdout=-1, text=True).stdout.split())
+subprocess.run([sys.executable, '-c', 'open("child", "w")'])
+os.umask(0o022); subprocess.run(['sh', '-c', 'echo > usual'])
+print([mode(p) for p in ('file', 'dir', 'shell', 'child', 'usual')])`, "['0077', '0']\n['0o600', '0o700', '0o600', '0o600', '0o644']\n"],
   ['a program closes all descriptors and finds its files, as daemons do', `
 import os, subprocess
 open('kept', 'w').write('found'); here = os.getcwd()
@@ -142,10 +150,77 @@ small = Queue(1); small.put('x')
 try: small.put('y', timeout=0.01)
 except Full: print('full', small.get())
 try: small.get(timeout=0.01)
-except Empty: print('empty')
-from multiprocessing.shared_memory import SharedMemory
-try: SharedMemory(create=True, size=8)
-except OSError as e: print(e.strerror)`, '2470\n[0, 0, 0] 3\nTrue False False\nsemaphore or lock released too many times\nattempt to release recursive lock not owned by thread\nsemaphore or lock released too many times\nfull x\nempty\nFunction not implemented\n'],
+except Empty: print('empty')`, '2470\n[0, 0, 0] 3\nTrue False False\nsemaphore or lock released too many times\nattempt to release recursive lock not owned by thread\nsemaphore or lock released too many times\nfull x\nempty\n'],
+  ['multiprocessing shares memory between processes: values, arrays, named blocks, barriers and conditions', `
+import mmap, os
+from multiprocessing import Array, Barrier, Condition, Process, Value
+from multiprocessing.shared_memory import ShareableList, SharedMemory
+def work(i, total, squares, barrier, name, ready, turn):
+    for _ in range(50):
+        with total.get_lock(): total.value += 1
+    squares[i] = i * i
+    barrier.wait()
+    block = SharedMemory(name); block.buf[i] += 65 + i; block.close()
+    with ready:
+        while turn.value != i: ready.wait()
+        turn.value += 1; ready.notify_all()
+total, squares, barrier, ready, turn = Value('i', 0), Array('d', 4), Barrier(4), Condition(), Value('i', 0)
+block, listed = SharedMemory(create=True, size=100), ShareableList([1, 'two', 3.5])
+team = [Process(target=work, args=(i, total, squares, barrier, block.name, ready, turn)) for i in range(4)]
+for p in team: p.start()
+for p in team: p.join()
+print([p.exitcode for p in team], total.value, squares[:], bytes(block.buf[:5]), turn.value)
+if not os.fork(): listed[1] = 'own'; os._exit(0)
+os.wait(); print(list(listed)); listed.shm.close(); listed.shm.unlink()
+try: SharedMemory(block.name, create=True, size=1)
+except FileExistsError: print('there')
+block.close(); block.unlink()
+try: SharedMemory(block.name)
+except FileNotFoundError: print('gone')
+own = mmap.mmap(-1, 10)
+if not os.fork(): own[:5] = b'child'; os._exit(0)
+os.wait(); print(own[:6])`, "[0, 0, 0, 0] 200 [0.0, 1.0, 4.0, 9.0] b'ABCD\\x00' 4\n[1, 'own', 3.5]\nthere\ngone\nb'child\\x00'\n"],
+  ['who reads from a script gets its lines as time goes by', `
+import subprocess, time
+p, t = subprocess.Popen('for i in 1 2 3; do echo $i; sleep 1; done; time -p sleep 2', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True), time.time()
+for line in p.stdout: print(line.strip(), round(time.time() - t))
+print(p.stderr.read().split()[:2], round(time.time() - t))`, "1 0\n2 1\n3 2\n['real', '2.00'] 5\n"],
+  ['the end of a child is a signal for its parent, and waitpid tells of the child', `
+import os, signal, time
+ends = []
+signal.signal(signal.SIGCHLD, lambda sig, frame: ends.append(os.waitpid(-1, 0)[1]))
+if not os.fork(): os._exit(3)
+signal.pause()
+print([os.waitstatus_to_exitcode(e) for e in ends])
+signal.signal(signal.SIGCHLD, lambda sig, frame: ends.append('told'))
+if not (child := os.fork()): os._exit(4)
+print(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), ends[1:])`, "[3]\n4 ['told']\n"],
+  ['a server and its clients in other processes, over TCP and a path, and nobody else', `
+import os, socket, stat, sys
+def serve(s, n):
+    for _ in range(n):
+        c, _ = s.accept()
+        with c, c.makefile('rwb') as f: f.write(f.readline().upper())
+for s in socket.create_server(('', 0)), socket.socket(socket.AF_UNIX):
+    if s.family == socket.AF_UNIX: s.bind('/tmp/s.sock'); s.listen()
+    at = s.getsockname()
+    if s.family == socket.AF_INET: at = 'localhost', at[1]
+    for i in range(2):
+        if not os.fork():
+            c = socket.socket(s.family); c.connect(at); c.sendall(b'from %d\\n' % i); print(c.makefile().read(), end='', flush=True); os._exit(0)
+    serve(s, 2)
+    for i in range(2): os.wait()
+print(stat.S_ISSOCK(os.stat('/tmp/s.sock').st_mode))
+for host in 'example.com', '192.0.2.1':
+    try: socket.create_connection((host, 80))
+    except OSError as e: print(type(e).__name__, e.errno)`, 'FROM 0\nFROM 1\nFROM 0\nFROM 1\nTrue\ngaierror -3\nOSError 40\n'],
+  ['a manager keeps data for other processes', `
+from multiprocessing import Manager, Pool
+def add(it): it[0][it[1]] = it[1] ** 2
+with Manager() as m, Pool(2) as pool:
+    d = m.dict()
+    pool.map(add, [(d, n) for n in range(4)])
+    print(sorted(d.items()))`, '[(0, 0), (1, 1), (2, 4), (3, 9)]\n'],
   ['a file without the write bit is not written', `
 import os
 open('ro', 'w').write('kept'); os.chmod('ro', 0o444)
@@ -162,9 +237,18 @@ x = []
 for _ in range(200000): x = [x]
 del x
 print('freed')`, '1800\ntoo deep\nfreed\n'],
-  ['resource tells the limits', `
-import resource
-print(resource.getrlimit(resource.RLIMIT_NOFILE), resource.getrusage(resource.RUSAGE_SELF).ru_utime >= 0)`, '(1024, 1024) True\n'],
+  ['resource and sysconf tell the limits', `
+import os, resource
+print(resource.getrlimit(resource.RLIMIT_NOFILE), resource.getrusage(resource.RUSAGE_SELF).ru_utime >= 0)
+print(os.sysconf('SC_OPEN_MAX'), os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGESIZE') == 2 ** 30)`, '(1024, 1024) True\n1024 True\n'],
+  ['devices open for reading and writing, and an event loop hears that a child is gone', `
+import os, select, subprocess, sys
+with open('/dev/null', 'r+') as null: print(null.write('gone'), null.seek(0), null.read() == '')
+with open('/dev/urandom', 'rb', 0) as r: a, b = r.read(40), r.read(40)
+print(len(a), len(b), a[32:] != b[:8], open('/dev/zero', 'rb', 0).read(3))
+p = subprocess.Popen([sys.executable, '-c', 'input()'], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+poll = select.poll(); poll.register(p.stdin, select.POLLIN)
+print(poll.poll(50)); p.kill(); print([e for _, e in poll.poll(60000)] == [select.POLLERR], p.wait())`, "4 0 True\n40 40 True b'\\x00\\x00\\x00'\n[]\nTrue -9\n"],
 ]
 
 test('Python programs work with other processes, locks and deep data', { timeout: 600_000 }, async t => {

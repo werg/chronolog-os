@@ -786,10 +786,8 @@ apply: applySudo,
 
 
 
-import { read as blobRead, size as blobSize } from 'chronolog:blob'
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
-import { get as prollyGet } from 'chronolog:prolly'
 import {
 claimAccount,
 runsKept,
@@ -892,68 +890,6 @@ const args = c && typeof c.arguments === 'object' && c.arguments !== null ? c.ar
 for (const path of [args.path, args.from, args.to]) if (typeof path === 'string' && path.startsWith('/')) paths.add(path)
 }
 return [...paths].sort().slice(0, WROTE_KEPT)
-}
-
-
-
-
-
-const DRIVE_MODES = '/mnt'
-
-
-
-
-
-
-
-function deleted(args) {
-const dir = args?.path
-if (typeof dir !== 'string') return () => false
-if (typeof args?.paths !== 'string') return path => path === dir || path.startsWith(dir + '/')
-const bytes = blobRead(args.paths, 0, blobSize(args.paths) ?? 0)
-let text = ''
-for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode.apply(null, (bytes.subarray(at, at + 8192)))
-const base = dir === '/' ? '/' : dir + '/'
-const gone = new Set(JSON.parse(text).paths.map((name) => base + name))
-return path => {
-for (let at = path; at !== ''; at = at.slice(0, at.lastIndexOf('/'))) if (gone.has(at)) return true
-return false
-}
-}
-
-
-
-
-
-
-
-
-
-function modeCommands(entries, commands, reads, drive) {
-
-const modes = new Map()
-for (const entry of Array.isArray(entries) ? entries : [null]) {
-const { path, mode } = entry?.command === 'chmod' ? entry.arguments ?? {} : {}
-if (typeof path !== 'string' || !path.startsWith('/')) return null
-if (mode === null) modes.delete(path)
-else if (Number.isSafeInteger(mode) && mode >= 0 && mode <= 0o7777) modes.set(path, mode)
-else return null
-}
-if (modes.size === 0) return []
-const removes = commands.map(c => c.command === 'delete' ? deleted(c.arguments) : null)
-
-const within = (path, dir) => typeof dir === 'string' && (path === dir || path.startsWith(dir + '/'))
-
-const there = path => {
-let known = reads ? !Object.hasOwn(reads, path) || reads[path] !== null
-: typeof drive?.treeRoot === 'string' && prollyGet(drive.treeRoot, path) !== null
-for (const [i, { command, arguments: args }] of commands.entries()) {
-if (command === 'delete' ? removes[i]?.(path) : command === 'move' && within(path, args?.from)) known = false
-else if (command === 'move' ? within(path, args?.to) : command === 'writeTree' ? within(path, args?.path) : args?.path === path) known = true
-}
-return known
-}
-return [...modes].filter(([path]) => there(path)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, mode]) => ({ command: 'chmod', arguments: { path, mode } }))
 }
 
 
@@ -1359,7 +1295,7 @@ args,
 env,
 cwd,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-writes: [...writes, DRIVE_MODES, ...(sudo !== null ? [self] : [])],
+writes: [...writes, ...(sudo !== null ? [self] : [])],
 ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
 ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
 
@@ -1378,10 +1314,6 @@ if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:n
 
 
 const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
-const modes = modeCommands(staged[DRIVE_MODES] ?? [], Array.isArray(out.commands) ? out.commands : [], answer.reads?.entries,
-(drive))
-if (modes === null) return { ok: false, code: 'os:invalid_mode' }
-delete staged[DRIVE_MODES]
 let packages = state.packages
 if (sudo !== null && self && Object.hasOwn(staged, self)) {
 const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
@@ -1394,7 +1326,7 @@ if (undeclared !== undefined) return { ok: false, code: 'os:undeclared_write', d
 const user = sudo !== null ? 'root' : account.user
 
 const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
-const driveCommands = [...(Array.isArray(out.commands) ? out.commands : []), ...modes]
+const driveCommands = Array.isArray(out.commands) ? out.commands : []
 
 
 const saves = input.applyDrive !== false

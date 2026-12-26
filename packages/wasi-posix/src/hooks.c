@@ -40,6 +40,7 @@ static int interrupted(int fd, int32_t rc) {
 
 int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int32_t count, int32_t nread) {
   for (;;) {
+    CHRONOLOG_CANCELLATION_POINT();
     int32_t rc = __chronolog_real_fd_read(fd, iovs, count, nread);
     if (!interrupted(fd, rc)) return rc;
     if (__chronolog_signals_dispatch()) return __WASI_ERRNO_INTR;
@@ -48,6 +49,7 @@ int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int3
 
 int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int32_t count, int32_t nwritten) {
   for (;;) {
+    CHRONOLOG_CANCELLATION_POINT();
     int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
     if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
     if (!interrupted(fd, rc)) return rc;
@@ -103,9 +105,11 @@ int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, i
     clock->flags |= __WASI_SUBCLOCKFLAGS_SUBSCRIPTION_CLOCK_ABSTIME;
   }
   int32_t rc;
+  CHRONOLOG_CANCELLATION_POINT();
   for (;;) {
     rc = __chronolog_real_poll_oneoff((int32_t)copy, out, count, nevents);
     if (rc != __WASI_ERRNO_AGAIN) break;
+    CHRONOLOG_CANCELLATION_POINT();
     /* SA_RESTART starts no poll and no sleep again. */
     unsigned long before = __chronolog_signals_handled();
     if (__chronolog_signals_dispatch() || __chronolog_signals_handled() != before) { rc = __WASI_ERRNO_INTR; break; }

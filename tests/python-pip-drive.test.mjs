@@ -119,8 +119,8 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   // The files are on the drive, each step's as one writeTree, including the bytecode shipped in the wheel.
   const site = SITE.replace(/^\/mnt/u, '')
   const names = async (app, path) => (await app.query('vfs', { query: 'readdir', arguments: { path } })).map(entry => entry.path.split('/').at(-1))
-  assert.ok((await names(g.app, `${site}/numpy/linalg`)).includes('_umath_linalg.cpython-313-wasm32-wasi.so'))
-  assert.ok((await names(g.app, `${site}/scipy_openblas32`)).includes('_openblas.cpython-313-wasm32-wasi.so'))
+  assert.ok((await names(g.app, `${site}/numpy/linalg`)).includes('_umath_linalg.cpython-313-wasm32-wasi-threads.so'))
+  assert.ok((await names(g.app, `${site}/scipy_openblas32`)).includes('_openblas.cpython-313-wasm32-wasi-threads.so'))
   // A freshly compiled file would have its own pages instead of the wheel's blob reference.
   const cache = 'numpy/__pycache__'
   const shipped = Object.entries(wheelFiles).filter(([path]) => /^numpy-[^/]+\.whl\/numpy\/__pycache__\/[^/]+\.pyc$/u.test(path))

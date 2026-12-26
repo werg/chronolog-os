@@ -33,6 +33,7 @@ use crate::support::{take_unsupported, unsupported, take_endless, take_left};
 use crate::{chronolog_cli, coreutils, git};
 use chronolog_proc_sdk as sdk;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -41,6 +42,8 @@ use std::rc::Rc;
 /// The name a program file was started by, in that program's environment. Such a program may be a
 /// copy of this shell, which would otherwise take its own name for the command to run.
 pub const STARTED_AS: &str = "CHRONOLOG_STARTED_AS";
+/// The mask of modes (octal) that a program begins with where a script has set one (`umask`; packages/wasi-posix/src/open.c).
+const UMASK: &str = "CHRONOLOG_UMASK";
 
 #[derive(Clone, Debug)]
 pub struct ProcessIdentity {
@@ -117,8 +120,12 @@ pub struct Shell {
     beside: Option<beside::Slot>,
     /// The name the next program is started with in the place of the word that named it: `env -a`.
     argv0: Option<String>,
-    /// The seconds the shell has slept, which nothing waited for.
+    /// The seconds slept that were not waited for, but only counted: what runs in turn here and side by side on
+    /// Linux sleeps at the same time (`apart`), and tests do not wait.
     clock: f64,
+    apart: bool,
+    /// The seconds that this shell and those it began have waited in a sleep.
+    slept: Rc<Cell<f64>>,
     /// When the `timeout` this runs under ends it.
     deadline: Option<std::time::Instant>,
     /// When this shell began, and what `SECONDS=` added to the time since.
@@ -183,7 +190,8 @@ pub fn quoted(word: &str) -> Cow<'_, str> {
 }
 
 impl Shell {
-    pub fn new(cwd: String, env: BTreeMap<String, String>, pos_args: Vec<String>) -> Self {
+    pub fn new(cwd: String, mut env: BTreeMap<String, String>, pos_args: Vec<String>) -> Self {
+        let umask = env.remove(UMASK).and_then(|mask| u32::from_str_radix(&mask, 8).ok()).filter(|mask| *mask <= 0o777);
         let identity = Rc::new(ProcessIdentity::from_env(&env));
         let dynamic_packages_raw: Option<Rc<str>> = env
             .get("CHRONOLOG_PACKAGES")
@@ -234,6 +242,8 @@ impl Shell {
             beside: None,
             argv0: None,
             clock: 0.0,
+            apart: false,
+            slept: Rc::default(),
             deadline: None,
             began: std::time::Instant::now(),
             seconds_from: 0.0,
@@ -254,7 +264,7 @@ impl Shell {
             descriptors: Rc::default(),
             dir_stack: Rc::default(),
             aliases: Rc::default(),
-            umask: None,
+            umask,
             pipe_status: Vec::new(),
             dynamic_packages,
             dynamic_packages_raw,
@@ -302,6 +312,8 @@ impl Shell {
             beside: None,
             argv0: None,
             clock: 0.0,
+            apart: self.apart,
+            slept: Rc::clone(&self.slept),
             deadline: self.deadline,
             began: std::time::Instant::now(),
             seconds_from: 0.0,
@@ -334,7 +346,7 @@ impl Shell {
     /// `sh args...`: a shell of its own, which this one waits for.
     fn run_shell(&mut self, name: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         // Beside this one it is a process of its own, which has only what a process is given
-        if let Some(slot) = self.beside.take().filter(|_| self.exported_functions.is_empty() && self.descriptors.is_empty() && self.umask.is_none()) {
+        if let Some(slot) = self.beside.take().filter(|_| self.exported_functions.is_empty() && self.descriptors.is_empty()) {
             let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
             if self.go_beside(&slot, name, "/pkg/sh", &argv, self.spawn_env(), sdk::Stdin::Bytes(stdin)).is_ok() { return 0; }
         }
@@ -357,6 +369,10 @@ impl Shell {
         match self.dynamic_packages_raw.as_deref() {
             Some(p) => { child.insert("CHRONOLOG_PACKAGES".into(), p.into()); }
             None => { child.remove("CHRONOLOG_PACKAGES"); }
+        }
+        match self.umask {
+            Some(mask) => { child.insert(UMASK.into(), format!("{mask:03o}")); }
+            None => { child.remove(UMASK); }
         }
         child
     }
@@ -414,6 +430,7 @@ impl Shell {
                 let status = {
                     let mut child = self.child();
                     child.beside = slot.clone();
+                    child.apart = true;
                     let status = child.exec_list(&tokens[start..end], &mut 0, &[], stdin, stdout, stderr);
                     child.finish(status, stdin, stdout, stderr)
                 };
@@ -525,7 +542,7 @@ impl Shell {
         }
         self.at = stages[stages.len() - 1].as_ptr() as usize;
         // They run side by side: the one that sleeps longest is waited for
-        let mut clock = self.clock;
+        let (before, mut longest) = (self.napped(), 0.0);
         let mut statuses = Vec::with_capacity(stages.len());
         let (mut input, mut output): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
         // Of each stage: whether a `yes` in it ran out, and whether it left some of its input unread
@@ -537,6 +554,7 @@ impl Shell {
             child.ignore_errexit |= !last;
             child.piped |= !last;
             if !last { child.capture(); }
+            child.apart |= !last;
             if last && self.merged() { stdout.append(stderr); }
             let read: &[u8] = if idx == 0 { stdin } else { &input };
             let end = read.as_ptr_range().end as usize;
@@ -560,11 +578,11 @@ impl Shell {
             endless.push(!last && take_endless());
             if idx == 0 && child.input_id == self.input_id { self.input_offset = child.input_offset; }
             statuses.push(rc);
-            clock = clock.max(child.clock);
+            if last { self.clock = child.clock; } else { longest = f64::max(longest, child.clock - self.clock); }
             std::mem::swap(&mut input, &mut output);
         }
         if outer { crate::support::endless(); }
-        self.clock = clock;
+        self.nap(longest - (self.napped() - before));
         // A filter whose own reader closed on it closes on what feeds it
         let mut closed = false;
         for idx in (1..stages.len()).rev() {
@@ -1103,13 +1121,7 @@ impl Shell {
                 return 1;
             }
         }
-        // Whoever started it waits for its end, or ends it
-        if cmd == "sleep" && !self.has_program(cmd) {
-            let before = self.clock;
-            let rc = self.sleep(args, stdout, stderr);
-            if rc == 0 { std::thread::sleep(std::time::Duration::from_secs_f64((self.clock - before).min(1e6))); }
-            return rc;
-        }
+        if cmd == "sleep" && !self.has_program(cmd) { return self.sleep(args, stdout, stderr); }
         // These start commands, which may want it, or are the language itself
         let starts = match cmd {
             "find" => args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")),
@@ -1167,7 +1179,6 @@ impl Shell {
         let installed = self.dynamic_packages.get(name).cloned();
         if !self.has_program(name) { return None; }
         let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
-        crate::access::program_started();
         self.write_out(stdout, stderr);
         if installed.is_none() {
             if let Some(slot) = self.beside.take() {
@@ -1444,7 +1455,6 @@ impl Shell {
                 tool_args.push("git-https".to_string());
                 tool_args.extend_from_slice(args);
                 let tool_env = self.spawn_env();
-                crate::access::program_started();
                 self.write_out(stdout, stderr);
                 if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                     return finished(cmd, res, stdout, stderr);
@@ -1517,7 +1527,6 @@ impl Shell {
             tool_args.push(cmd.to_string());
             tool_args.extend_from_slice(args);
             let tool_env = self.spawn_env();
-            crate::access::program_started();
             self.write_out(stdout, stderr);
             if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
@@ -1536,7 +1545,6 @@ impl Shell {
             py_args.push(module.to_string());
             py_args.extend_from_slice(args);
             let py_env = self.spawn_env();
-            crate::access::program_started();
             self.write_out(stdout, stderr);
             if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
                 return finished(cmd, res, stdout, stderr);
@@ -1577,11 +1585,7 @@ impl Shell {
         }
         if let Err(e) = fs::File::open(path).and_then(|f| f.take(512).read_to_end(&mut head)) { return refuse(126, &e.to_string()); }
         if head.starts_with(b"\0asm") { return self.run_program(cmd, path, args, stdin, stdout, stderr); }
-        match crate::access::access(path) {
-            Ok(bits) if bits & crate::access::EXECUTE == 0 => return refuse(126, "Permission denied (chmod +x makes it executable)"),
-            Ok(_) => {}
-            Err(e) => return refuse(126, &format!("cannot read its permissions: {e}")),
-        }
+        if crate::access::access(path) & crate::access::EXECUTE == 0 { return refuse(126, "Permission denied (chmod +x makes it executable)"); }
         let line = head.strip_prefix(b"#!").map(|rest| String::from_utf8_lossy(rest.split(|b| *b == b'\n').next().unwrap_or(rest)).trim().to_string());
         if line.is_none() && head.contains(&0) { return refuse(126, "cannot execute binary file"); }
         let line = line.filter(|l| !l.is_empty()).unwrap_or_else(|| "/bin/sh".into());
@@ -1626,7 +1630,6 @@ impl Shell {
     fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let started_as = self.argv0.take().unwrap_or_else(|| cmd.into());
         let argv: Vec<String> = std::iter::once(started_as.clone()).chain(args.iter().cloned()).collect();
-        crate::access::program_started();
         self.write_out(stdout, stderr);
         let mut env = self.spawn_env();
         env.insert(STARTED_AS.into(), started_as);

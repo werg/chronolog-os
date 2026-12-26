@@ -21,8 +21,6 @@ globalThis.__osTopicStubs = {
 const stubbed = readFileSync(resolve(src, 'os-topic.mjs'), 'utf8')
   .replace("import { derive } from 'chronolog:derive'", 'const derive = (...args) => globalThis.__osTopicStubs.derive(...args)')
   .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__osTopicStubs')
-  .replace("import { get as prollyGet } from 'chronolog:prolly'", '')
-  .replace("import { read as blobRead, size as blobSize } from 'chronolog:blob'", '')
   .replaceAll("from './accounts.mjs'", `from '${pathToFileURL(resolve(src, 'accounts.mjs')).href}'`)
 const { default: os } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
 

@@ -25,10 +25,14 @@ in native.stdenv.mkDerivation {
     py=$(echo Python-*)
     sqlite=$(dirname $(find . -maxdepth 2 -name sqlite3.c | head -n 1))
     # SQLite itself is compiled without libchronolog-posix's headers, which rename open and openat
-    # to names a side module may not import; it needs neither's additions. CPython's part needs them.
-    ${tools.sdk}/bin/clang -c -fPIC -Os -g0 -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false \
+    # to names a side module may not import; it needs of them only that errno is the interpreter's, and the numbers of
+    # fcntl's locks. By default it locks nothing but by a directory beside the database on WASI, and then a file has
+    # one connection at a time. CPython's part needs the headers.
+    install -Dm444 ${tools.posix}/include/errno.h errno/errno.h
+    ${tools.sdk}/bin/clang ${tools.sdk.threads.flags} -isystem errno -c -fPIC -Os -g0 -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false \
       -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN \
-      -ffile-prefix-map=$PWD=/src -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_WAL \
+      -ffile-prefix-map=$PWD=/src -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_WAL \
+      -DSQLITE_DEFAULT_UNIX_VFS='"unix"' -DF_GETLK=5 -DF_SETLK=6 -DF_SETLKW=7 -DF_RDLCK=0 -DF_WRLCK=1 -DF_UNLCK=2 \
       -DSQLITE_ENABLE_FTS4 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS \
       $sqlite/sqlite3.c -o sqlite3.o
     for source in $py/Modules/_sqlite/*.c; do

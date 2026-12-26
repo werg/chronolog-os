@@ -233,7 +233,6 @@ impl Shell {
 
     pub(super) fn made(&self, path: &str, directory: bool) {
         if let Some(mask) = self.umask {
-            // A file system that keeps no modes leaves the usual one
             let _ = crate::access::set_mode(path, (if directory { 0o777 } else { 0o666 }) & !mask);
         }
     }

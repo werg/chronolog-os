@@ -84,8 +84,9 @@ with real input in an OS and checks its exact output.
 | nano | proc-tree terminal: type, `^O` save, `^X` exit | none |
 | ncurses | `curses-demo` in the library's test suite | `.#wasi-posix-ncurses` |
 
-Threads are not supported, so a package that defaults to a threaded path must turn it off. xz's
-threaded encoder, for example, reports the failed `pthread_create` as "Out of memory".
+These packages are built for `wasm32-wasip1`, where `pthread_create` fails, so a package that defaults to a threaded path must turn it off. xz's
+threaded encoder, for example, reports the failure as "Out of memory". What `cc` in the OS builds, and its Python, are for
+`wasm32-wasip1-threads` and [have threads](../packages/wasi-posix/CONTRACT.md#threads).
 
 ### Perl
 
@@ -93,6 +94,7 @@ Every extension is linked into the one program, so a module with C code that did
 
 ## What is not provided
 
-Threads, `fork` in a resident process, `dlopen`, memory that processes share (a [map of a file](../packages/wasi-posix/CONTRACT.md#memory-maps) reaches
-others through the file), timers and `alarm`, sessions and job control, and host sockets. Programs that need a Linux kernel run in a
+Memory that processes share (a [map of a file](../packages/wasi-posix/CONTRACT.md#memory-maps) reaches
+others through the file), timers other than `alarm` and `setitimer`'s real-time one, sessions and job control, and a network:
+[sockets](../packages/wasi-posix/CONTRACT.md#sockets) reach the processes of the same job. Programs that need a Linux kernel run in a
 Linux machine (see [VM](../packages/vm)), not through this stack.

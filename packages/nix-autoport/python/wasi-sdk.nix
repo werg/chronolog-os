@@ -2,6 +2,9 @@
 # wasi-sdk 34 (LLVM 23), the toolchain of the Python stack: its sysroot ships libc++, libc++abi and
 # libunwind built for WebAssembly exception handling (lib/wasm32-wasip1/eh), which C++ extension
 # modules (numpy, pybind11, matplotlib) need. The same tarball and digest as packages/specialty/duckdb.
+#
+# `threads.flags` compile for its target with threads, which everything here is for; `threads.link` go to a
+# program's link besides: its memory is shared, and the system makes it.
 { pkgs }:
 let
   spec = {
@@ -25,4 +28,8 @@ in pkgs.stdenv.mkDerivation {
     mkdir -p "$out"
     cp -a . "$out/"
   '';
+  passthru.threads = {
+    flags = "--target=wasm32-wasip1-threads -pthread";
+    link = "-Wl,--import-memory -Wl,--export-memory -Wl,--max-memory=4294967296";
+  };
 }

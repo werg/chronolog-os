@@ -108,7 +108,7 @@ descriptor table, and the following is exact:
   glibc and musl. Spawn attributes that need sessions,
   another process group than its own (0), schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
-- `fork` copies the process; the child goes on first. `vfork` is `fork`. A one-shot run needs a descriptor with
+- `fork` copies the process and its calling thread; the child goes on first. `vfork` is `fork`. A one-shot run needs a descriptor with
   `processes: 'posix-processes-v1'` for them, and answers `ENOSYS` without it.
 - A file that starts with `#!` runs its interpreter with the line's one argument, the script's path
   and the script's arguments, as the kernel does. Another file that is not Wasm is `ENOEXEC`.
@@ -141,8 +141,11 @@ Dispositions, masks and pending sets are per process and live in its memory.
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
   `siginterrupt` work on the process's own state. `sigsuspend`, `sigpause` and `pause` return once a
   handler has run, and `sigwait` takes a signal without its handler; with no signal pending and no terminal to send one they fail with `EDEADLK` instead of
-  waiting for ever. There are no real-time signal queues and no timers: `alarm` returns 0 and never fires,
-  and `setitimer` with a time is `ENOSYS`.
+  waiting for ever. There are no real-time signal queues.
+- `alarm`, `ualarm` and `setitimer(ITIMER_REAL)` send `SIGALRM` by the run's clock, from a thread of the library that is there while a
+  timer runs. With the default action it ends the process, even while it computes; a handler runs at the next wait. `fork`'s child has no
+  timer, and unlike on Linux neither has the program that `exec` starts. The timers that count computing time are `ENOSYS`, as all
+  are in a library built without threads, where `alarm` never fires.
 - `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero, and a
   handler left by `siglongjmp` counts as ended (host signals keep arriving however often a
   handler jumps back to a prompt). A handler left by a plain `longjmp` counts as ended once
@@ -188,8 +191,27 @@ There is one account, an ordinary user: user ID `UID` from the environment (1001
 1000. It owns every file (`stat`), and is named by `LOGNAME` or `USER` with the home directory `HOME`.
 `getpwnam`, `getpwuid`, `getgrnam` and `getgrgid` find it and nobody else; with neither variable set
 they find nobody. `chown` to that account succeeds and to another is `EPERM`, as are `setuid` and the
-rest. There is no network: `socket` is `ENOSYS`, `getaddrinfo` fails with `EAI_SYSTEM`, and
-`gethostbyname` and `getservbyname` find nothing.
+rest.
+
+There is no network. `getaddrinfo` and `gethostbyname` know `localhost`, the machine's own name and numbers; for another name they fail as on Linux
+without a network, with `EAI_AGAIN` and `TRY_AGAIN`. `getservbyname` knows a few common services.
+
+## Sockets
+
+`socket` and the calls on it reach the processes of the same job: Unix sockets, and TCP and UDP on `127.0.0.1` (`INADDR_ANY` means
+that too). `AF_INET6` is `EAFNOSUPPORT`, another address `ENETUNREACH`, or `EADDRNOTAVAIL` for `bind`.
+
+- A stream is connected at once, before it is accepted. A blocking `connect` waits where as many wait as `listen` allows.
+- `bind` to a path makes a file there, as on Linux, and `connect` finds the socket by what is in it: a path that was removed or
+  renamed behaves accordingly. `stat` calls it a socket; a tool of the OS that is not built with this library calls it a file. Names that begin with a zero byte have no file.
+- A UDP datagram arrives, in order, or `sendto` waits for room. One for a port that nobody has is lost; a connected socket hears of it at
+  once, as `ECONNREFUSED`.
+- Over TCP the first write after the other side closed succeeds and is lost, and the next is `EPIPE`; elsewhere already the first is.
+- `poll` and `select` report an end whose other side is gone as Linux does, also the writing end of a pipe that is only watched for
+  reading (`POLLERR`), which is how event loops notice that a child ended.
+- `MSG_PEEK`, `MSG_DONTWAIT`, `MSG_WAITALL` and `MSG_NOSIGNAL` work. `SO_ERROR` and `SO_TYPE` say how it is. The options that only tune a network
+  are accepted, and those that are on or off read back; a time limit (`SO_RCVTIMEO`, `SO_SNDTIMEO`) is `ENOPROTOOPT`, as `poll` has one.
+- `sendmsg` passes no descriptors or credentials (`EOPNOTSUPP`). There are no `SOCK_SEQPACKET` and no raw sockets.
 
 ## File locks
 
@@ -200,23 +222,53 @@ processes that lock different parts of a file exclude each other. `F_GETLK` tell
 ## Memory maps
 
 `mmap`, `munmap`, `msync`, `mremap`, `mprotect` and `madvise` work on memory and on files (`src/mman.c`), for as much as the
-program's memory has room for. A map of a file is a copy of its bytes, made by `mmap`. What a program writes to a `MAP_SHARED` map
-goes to the file with `msync` and `munmap`, before the program starts another or is replaced, and when it ends (`_exit` too, a signal's
-default action not). Only 4 KiB blocks that were written go out, so other parts of the file stay as others left them. So:
+program's memory has room for. A private map of a file is a copy of its bytes, made by `mmap`. A `MAP_SHARED` map is the runtime's
+(`wasi_ext.map_shared`): all processes of the job that map the file, or that were forked from one with a shared map without a file, see
+what another wrote when their next turn begins, and so do `read` and `write` of the file. So atomic instructions, mutexes and condition
+variables (`PTHREAD_PROCESS_SHARED`, or not) work between processes in such memory.
 
-- `read` of the file sees a map's changes only after one of these, and a map never sees what is written to the file after `mmap`.
-  Processes cannot talk through a map, nor through a shared anonymous one, which each of them has for itself.
+- `shm_open` names shared memory, whose files are in `/tmp` and end with the job. `memfd_create` gives a file without a name, which cannot
+  be sealed.
+- A process that wrote to a map whose file has no more room ends with `SIGBUS`.
 - Pages are 64 KiB (`getpagesize`), and offsets are multiples of 4 KiB. The bytes past the file's end are zeros and are not written.
-- `MAP_FIXED` and `PROT_EXEC` are `ENOTSUP`. All memory can be read and written, whatever `mprotect` was asked for; only a shared map of
-  a file that is open to read does not become writable (`EACCES`).
+- `MAP_FIXED` is `ENOTSUP`, and so is `PROT_EXEC`, except for a file that is only read. All memory can be read and written, whatever `mprotect` was asked for: what is written to a
+  shared map without `PROT_WRITE` stays in the process. A map of a file that is open to read does not become writable (`EACCES`).
+- A process that maps one part of a file again gets the address it has, and gives it back as often. A second map that shows more of the file, or
+  that may write where the first may not, has memory of its own, and the two agree after the next turn. `mremap` gives a map that is held
+  several times no other length (`ENOMEM`).
+- A run with shared maps cannot be proven.
 
 `-lwasi-emulated-mman` is not needed.
 
 ## What is missing
 
 These compile, link and fail, so a program can report it: FIFOs and device nodes (`mkfifo`, `mknod`),
-`sigaltstack`, pseudo-terminals and `wordexp`. `pthread_create` fails with `ENOTSUP`, so a C++
-`std::thread` throws `std::system_error`; mutexes and condition variables work within the one thread.
+`sigaltstack`, pseudo-terminals and `wordexp`.
+
+## Threads
+
+A program built for `wasm32-wasip1-threads`, as `cc` in the OS builds every one, has POSIX threads, C11's and C++'s
+(docs/THREADS.md in Chronolog). They take turns and do not run at once; the order belongs to
+the result. For `wasm32-wasip1` `pthread_create` fails with `ENOTSUP`.
+
+- **Signals.** Each thread has its mask, and a new one has that of the thread that starts it. A signal for the process (`kill`) goes to a thread that does
+  not block it or waits for it in `sigwait`; `pthread_kill` and `raise` are for one thread. A handler runs as that thread waits.
+- **`pthread_cancel`** ends a thread at its next cancellation point: a wait for a file, a child, a time, a condition, a semaphore or a thread, and
+  `pthread_testcancel`. One in such a wait is got out of it. `PTHREAD_CANCEL_ASYNCHRONOUS` ends it there too, not in the middle of a computation.
+- **`pthread_exit`** works in the first thread too, and the program ends with status 0 when the last thread has. The functions of
+  `pthread_cleanup_push` and of keys run; destructors of C++ objects in the calls that are left do not.
+- **`fork`** copies the thread that calls. `pthread_atfork` works.
+- A thread has 2 MiB of stack unless its attributes say otherwise. Scheduling policies other than `SCHED_OTHER` are `ENOTSUP`. Robust mutexes, priority
+  ceilings and semaphores with a name are not there, and processes share no memory that one could be in.
+- A function is called by its own type. `(void (*)(void *))pthread_mutex_unlock` as a cleanup function works; another function
+  cast to a type that differs in its parameters or result ends the program.
+
+## Loaded libraries
+
+`cc -shared` in the OS makes a library, and a program that calls `dlopen` loads it (Chronolog's docs/WASI_DYNAMIC_LINKING.md). `cc` links such a program
+with all of libc, and `c++` with all of libc++, because a library brings none of its own and takes them from the program; a program that
+does not call `dlopen` has only what it uses. Each thread has its own `thread_local` variables of a library, also a thread that
+was there before the library, and C++ destructors of them run as the thread ends.
 
 ## File permissions
 
@@ -229,9 +281,10 @@ directories to 0755, symbolic links to 0777 and devices to 0666.
 `chmod` and its variants set the nine permission bits (`wasi_ext.path_chmod`, `fd_chmod`: runs with
 `processes: 'posix-processes-v1'`). In a run without modes they succeed only for the mode a file already
 has. The set-user-ID, set-group-ID and sticky bits are `ENOSYS`. `open` gives a file it creates the mode
-asked for less the `umask` (022 at start) in a program that also uses `chmod` or `fchmod`, and 0644 in
+asked for less the `umask` in a program that also uses `chmod` or `fchmod`, and 0644 in
 any other, which therefore needs no runtime with modes; `-Wl,-u,fchmod` links it in. `mkdir` takes its mode in
-the same way, and makes 0755 without it.
+the same way, and makes 0755 without it. `fopen` makes a file with what the mask leaves of 0666. A program begins with the mask of the one that starts
+it, which `CHRONOLOG_UMASK` in its environment says where it is not 022.
 
 The guest has one simulated identity. Access queries check the requested bits
 across the permission classes. They do not grant rights or change ownership.

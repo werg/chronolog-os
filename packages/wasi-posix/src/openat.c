@@ -7,10 +7,15 @@
  * a directory; without one the runtime decides alone.
  *
  * It has two names: a link with wasi-libc ahead of this library names it with --wrap
- * (packages/nix-autoport/default.nix), other links find the plain one here first. */
+ * (packages/nix-autoport/default.nix), other links find the plain one here first. A program for WASI alone
+ * has it without the rest of this library, and so without a mask (WASI_ALONE). */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <wasi/api.h>
+
+__attribute__((weak)) void __chronolog_created_mode(int fd, mode_t mode);
+int __chronolog_umask(void);
 
 #define WRITES (__WASI_RIGHTS_FD_DATASYNC | __WASI_RIGHTS_FD_WRITE | __WASI_RIGHTS_FD_ALLOCATE | __WASI_RIGHTS_FD_FILESTAT_SET_SIZE)
 #define READS (__WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_READDIR)
@@ -24,10 +29,19 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
   if (mode == O_WRONLY || mode == O_RDWR) rights |= WRITES;
   __wasi_fdstat_t st;
   if (!__wasi_fd_fdstat_get(fd, &st) && st.fs_filetype == __WASI_FILETYPE_DIRECTORY) given = st.fs_rights_inheriting;
+  /* fopen has no mode to give: a file it makes has what the mask leaves of 0666. The runtime makes 0644 (open.c). */
+#ifndef WASI_ALONE
+  __wasi_filestat_t there;
+  int masked = flags & O_CREAT && __chronolog_created_mode && __chronolog_umask() != 022 &&
+    __wasi_path_filestat_get(fd, __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW, path, &there) == __WASI_ERRNO_NOENT;
+#endif
   __wasi_fd_t made;
   __wasi_errno_t error = __wasi_path_open(fd, flags & O_NOFOLLOW ? 0 : __WASI_LOOKUPFLAGS_SYMLINK_FOLLOW, path,
     (flags >> 12) & 0xfff, rights & given, given, flags & 0xfff, &made);
   if (error) { errno = error; return -1; }
+#ifndef WASI_ALONE
+  if (masked) __chronolog_created_mode((int)made, 0666 & ~(mode_t)__chronolog_umask());
+#endif
   return (int)made;
 }
 int __wrap___wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) __attribute__((alias("__wasilibc_nocwd_openat_nomode")));

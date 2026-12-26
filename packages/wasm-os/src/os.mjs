@@ -21,7 +21,7 @@ import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages,
 import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
-import { pinnedWasiToolBuilds, prebuildWasiToolBuilds, putWasiToolPackage, toolBuildsIndex } from './wasi-package.mjs'
+import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex } from './wasi-package.mjs'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.mjs'
 import {
   base64ToBytes,
@@ -253,7 +253,7 @@ function extractZipEntries(zipBytes) {
   return files
 }
 
-// The one-shot builds (lowered and metered, `wasiProcV3Build`) of the image's large coding tools
+// The one-shot builds (lowered and metered, `wasiProcV3Build`) of the shell and the image's large coding tools
 // are made once, when the image is packed (scripts/build-tool-builds.mjs), never at image
 // preparation. tool-builds.json (committed) names each by its build key with its root; its
 // files (artifacts/tool-builds/<root>.wasm) travel with the image's other files. Preparation only pins them
@@ -276,19 +276,13 @@ function installedToolBuilds(dir) {
 
 /**
  * The programs whose builds the image pins, as the pack step builds them: `{ name, bytes,
- * maxMemoryBytes }` for every coding tool of TOOL_BUILD_MIN_BYTES or more.
+ * maxMemoryBytes }` for the shell and every coding tool of TOOL_BUILD_MIN_BYTES or more.
  */
 export function imageToolBuildSources() {
   /** @type {{ name: string, bytes: Uint8Array, maxMemoryBytes: number | undefined }[]} */
   const out = []
   const seen = new Set()
-  if (existsSync(SHELL_WASM_PATH)) {
-    seen.add(SHELL_WASM_PATH)
-    const bytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
-    if (bytes.byteLength >= TOOL_BUILD_MIN_BYTES) {
-      out.push({ name: 'sh', bytes, maxMemoryBytes: SHELL_LIMITS.maxMemoryBytes })
-    }
-  }
+  out.push({ name: 'sh', bytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), maxMemoryBytes: SHELL_LIMITS.maxMemoryBytes })
   for (const name of DEFAULT_CODING_STARTERS) {
     const spec = STARTER_PACKAGES[name], path = spec?.wasmPath
     if (!path || !existsSync(path) || seen.has(path)) continue
@@ -300,26 +294,8 @@ export function imageToolBuildSources() {
   return out
 }
 
-/**
- * Resolve the prebuilt `tool.builds` map for `chronolog-shell.wasm`: uses the pinned index entry
- * when present in `toolBuilds`, otherwise prebuilds once (memoized per content hash) and stores
- * the lowered build in `cas` so cold devices skip JS Wasm lowering on their first shell command.
- * @param {Cas} cas
- * @param {Uint8Array} shellBytes
- * @param {ToolBuildsIndex | null} [toolBuilds]
- */
-async function shellToolBuilds(cas, shellBytes, toolBuilds = null) {
-  const pinned = await pinnedWasiToolBuilds(toolBuilds, shellBytes, { maxMemoryBytes: SHELL_LIMITS.maxMemoryBytes })
-  if (pinned !== null) return pinned
-  try {
-    return await prebuildWasiToolBuilds(cas, shellBytes, { maxMemoryBytes: SHELL_LIMITS.maxMemoryBytes, minBytes: TOOL_BUILD_MIN_BYTES })
-  } catch (error) {
-    // If the installed Chronolog runtime does not yet accept a newer shell import signature,
-    // leave builds unpinned so callers surface the runtime error at execution rather than setup.
-    if (/** @type {{ cause?: { code?: string } }} */ (error)?.cause?.code === 'WASM_MODULE_REJECTED') return null
-    throw error
-  }
-}
+/** The shell's pin, as the coding tools have theirs: a page's first command takes the build instead of making it. @param {ToolBuildsIndex | null} toolBuilds @param {Uint8Array} shellBytes */
+const pinnedShellBuilds = (toolBuilds, shellBytes) => pinnedWasiToolBuilds(toolBuilds, shellBytes, { maxMemoryBytes: SHELL_LIMITS.maxMemoryBytes })
 
 /**
  * The stored program of a starter package that stops where it waits (`job` in starter-packages.mjs), or null.
@@ -397,7 +373,7 @@ export function preinstalledPackages(cas, { dir = PREINSTALLED_DIR, includeCodin
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const [shellBlob, shellBuilds] = await Promise.all([
       putBlobDag(cas, shellBytes, 'public'),
-      shellToolBuilds(cas, shellBytes, toolBuilds),
+      pinnedShellBuilds(toolBuilds, shellBytes),
     ])
     const shell = await putShellPackage(cas, casRef(shellBlob.hash), { builds: shellBuilds })
     return {
@@ -519,7 +495,7 @@ export function osImageRoot(cas, { dir = PREINSTALLED_DIR, imageCache: useDiskCa
     }
     const [image, jobs] = await Promise.all([preinstalledImage(cas, { dir }), preinstalledJobs(cas, { dir })])
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
-    const shellBuilds = await shellToolBuilds(cas, shellBytes, installedToolBuilds(dir))
+    const shellBuilds = await pinnedShellBuilds(installedToolBuilds(dir), shellBytes)
     const host = await installOsHostFromBytes(cas, { shellWasmBytes: shellBytes, shellBuilds, image })
     const root = { image, shell: host.shell, descriptor: host.descriptor, jobs }
     const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image, host.shell) }
@@ -621,7 +597,7 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, maxF
       return { ...host, jobs: root.jobs, osImage: root.ref }
     }
     const bytes = shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH))
-    const shellBuilds = await shellToolBuilds(cas, bytes, root !== null ? installedToolBuilds(PREINSTALLED_DIR) : null)
+    const shellBuilds = await pinnedShellBuilds(installedToolBuilds(PREINSTALLED_DIR), bytes)
     const host = await installOsHostFromBytes(cas, {
       shellWasmBytes: bytes,
       shellBuilds,

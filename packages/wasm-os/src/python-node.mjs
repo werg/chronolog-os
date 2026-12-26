@@ -73,7 +73,7 @@ async function interpret(/** @type {PythonJob} */ { args, dirs, interpreter: { h
     return /** @type {WebAssembly.Table} */ (instance.exports.__indirect_function_table).length - from
   }
   /** @type {Record<string, Record<string, any>>} */
-  const imports = { wasi_snapshot_preview1: preview1, env: { dl_param_counts: paramCounts } }
+  const imports = { wasi_snapshot_preview1: preview1, env: { dl_param_counts: paramCounts, memory: importedMemory(wasm) } }
   // Nothing else of the port is called by a build's script: ENOSYS
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {
     (imports[from] ??= {})[name] ??= from === 'wasi_ext' && name in posix ? posix[/** @type {keyof typeof posix} */ (name)] : () => 52
@@ -82,6 +82,25 @@ async function interpret(/** @type {PythonJob} */ { args, dirs, interpreter: { h
   memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory)
   const status = wasi.start(instance)
   if (status !== 0) process.exitCode = status
+}
+
+/**
+ * The memory that a program with threads imports, as large as it asks for. JavaScript does not say how large that is.
+ * @param {Uint8Array} wasm
+ */
+function importedMemory(wasm) {
+  const name = Buffer.from('\x03env\x06memory\x02', 'latin1'), found = Buffer.from(wasm.buffer, wasm.byteOffset, wasm.byteLength).indexOf(name)
+  if (found < 0) return undefined
+  let at = found + name.length
+  const number = () => {
+    for (let n = 0, by = 1; ; by *= 128) {
+      const byte = /** @type {number} */ (wasm[at++])
+      n += (byte & 127) * by
+      if (byte < 128) return n
+    }
+  }
+  const flags = number(), initial = number()
+  return new WebAssembly.Memory({ initial, ...(flags & 1 ? { maximum: number() } : {}), shared: (flags & 2) !== 0 })
 }
 
 /** The committed image's interpreter. @returns {Promise<PythonInterpreter>} */

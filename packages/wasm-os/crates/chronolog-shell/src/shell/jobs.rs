@@ -49,14 +49,10 @@ fn duration(word: &str) -> Option<f64> {
     number.parse::<f64>().ok().filter(|n| *n >= 0.0).map(|n| n * unit)
 }
 
-/// The monotonic clock counts a run's work, a microsecond for each unit, and a computer does about
-/// 1,500 million units of a shell loop in a second.
-pub(super) const WORK_PER_SECOND: f64 = if cfg!(target_os = "wasi") { 1.5e3 } else { 1.0 };
-
 impl Shell {
     /// Keep the job that `tokens` were, which ran with `status`.
     pub(super) fn started(&mut self, tokens: &[Token], status: i32, beside: Option<Rc<Beside>>, stdin: &[u8], stderr: &mut Vec<u8>) {
-        let mut job = Job { status, ends: self.clock, text: String::new(), waited: false, beside };
+        let mut job = Job { status, ends: self.now(), text: String::new(), waited: false, beside };
         if let Some(beside) = &job.beside { job.text.clone_from(&beside.text); }
         // A job that only sleeps has done nothing yet that shows
         if matches!(tokens.first(), Some(Token::Word(w)) if w == "sleep") && !tokens.iter().any(|t| matches!(t, Token::Pipe | Token::AndIf | Token::OrIf)) {
@@ -78,7 +74,7 @@ impl Shell {
     /// Whether the job at `index` still runs or sleeps, and has not been waited for.
     fn runs(&self, index: usize) -> bool {
         let job = &self.background[index];
-        !job.waited && (job.ends > self.clock || job.beside.as_ref().is_some_and(|beside| beside.runs()))
+        !job.waited && (job.ends > self.now() || job.beside.as_ref().is_some_and(|beside| beside.runs()))
     }
 
     /// Wait until the program of the job at `index` has ended, and pass on what it wrote.
@@ -98,12 +94,19 @@ impl Shell {
         if running.len() >= AT_ONCE { self.settle(running[0], stdout, stderr); }
     }
 
-    /// Give the programs beside the shell that much time. The run's own clock goes by the work they do, and
-    /// jumps ahead once they all wait.
-    fn pass(&self, seconds: f64) {
-        if !self.background.iter().any(|job| job.beside.as_ref().is_some_and(|beside| beside.runs())) { return; }
-        std::thread::sleep(Duration::from_secs_f64(seconds.min(1e6)));
+    /// Let that much time go by. The run's clock goes by the work that others do meanwhile, and jumps ahead
+    /// once they all wait.
+    pub(super) fn nap(&mut self, seconds: f64) {
+        if seconds <= 0.0 { return; }
+        let waits = cfg!(target_os = "wasi") && !self.apart;
+        if waits || self.background.iter().any(|job| job.beside.as_ref().is_some_and(|beside| beside.runs())) {
+            std::thread::sleep(Duration::from_secs_f64(seconds.min(1e6)));
+        }
+        if waits { self.slept.set(self.slept.get() + seconds); } else { self.clock += seconds; }
     }
+
+    /// The seconds slept so far, waited for or counted.
+    pub(super) fn napped(&self) -> f64 { self.clock + self.slept.get() }
 
     /// `sleep seconds...`: whatever runs beside the shell goes on for that long.
     pub(super) fn sleep(&mut self, args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -119,15 +122,14 @@ impl Shell {
             };
             seconds += one;
         }
-        self.clock += seconds;
         self.write_out(stdout, stderr);
-        self.pass(seconds);
+        self.nap(seconds);
         for index in self.jobs_before..self.background.len() { if !self.runs(index) { self.settle(index, stdout, stderr); } }
         0
     }
 
-    /// `timeout [options] duration command [args...]`. A `sleep` outlasts its time on the shell's own
-    /// clock; commands and loops of the shell stop once their work has taken it (`WORK_PER_SECOND`).
+    /// `timeout [options] duration command [args...]`. Commands and loops of the
+    /// shell stop once their time is over.
     /// A program runs beside the shell, without its terminal, and gets the signal when its time is over.
     pub(super) fn timeout(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut at, mut sends, mut preserve, mut kill_after) = (0, 15, false, f64::INFINITY);
@@ -157,12 +159,13 @@ impl Shell {
         };
         let rest = &args[at + 2..];
         if command == "sleep" && limit > 0.0 && rest.iter().map(|w| duration(w)).sum::<Option<f64>>().is_some_and(|s| s > limit) {
-            self.clock += limit;
+            self.write_out(stdout, stderr);
+            self.nap(limit);
             return if preserve || sends == 9 { 128 + sends } else { 124 };
         }
         // As a process of its own: what it changes of the shell, and how it ends, is its own
         let mut child = self.child_of_rest();
-        let ends = (limit > 0.0 && limit < 1e6).then(|| Instant::now() + Duration::from_secs_f64(limit * WORK_PER_SECOND));
+        let ends = (limit > 0.0 && limit < 1e6).then(|| Instant::now() + Duration::from_secs_f64(limit));
         child.deadline = [self.deadline, ends].into_iter().flatten().min();
         let slot = Slot::default();
         if ends.is_some() { child.beside = Some(slot.clone()); }
@@ -255,19 +258,20 @@ impl Shell {
                 self.signalled(number, stdin, stdout, stderr);
                 continue;
             }
+            let now = self.now();
             let found = if target == "0" {
                 for job in &mut self.background {
                     if let Some(beside) = &job.beside { beside.kill(number); }
-                    if number != 0 && job.ends > self.clock { (job.status, job.ends) = (128 + number, self.clock); }
+                    if number != 0 && job.ends > now { (job.status, job.ends) = (128 + number, now); }
                 }
                 true
             } else if let Some(index) = self.job(target) {
-                let (clock, runs) = (self.clock, self.runs(index));
+                let runs = self.runs(index);
                 let job = &mut self.background[index];
                 if let (true, Some(beside)) = (runs, &job.beside) {
                     beside.kill(number)
-                } else if job.ends > clock {
-                    if !matches!(number, 0 | 18 | 19) { (job.status, job.ends) = (128 + number, clock); }
+                } else if job.ends > now {
+                    if !matches!(number, 0 | 18 | 19) { (job.status, job.ends) = (128 + number, now); }
                     true
                 } else {
                     // One that ended and was not waited for takes a signal, but is not there
@@ -332,10 +336,13 @@ impl Shell {
 
     fn waited_for(&mut self, index: usize, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         self.settle(index, stdout, stderr);
-        let job = &mut self.background[index];
-        job.waited = true;
-        if job.ends.is_finite() { self.clock = self.clock.max(job.ends); }
-        job.status
+        let Job { status, ends, .. } = self.background[index];
+        self.background[index].waited = true;
+        if ends.is_finite() {
+            self.write_out(stdout, stderr);
+            self.nap(ends - self.now());
+        }
+        status
     }
 
     /// `jobs [-p]`: those still running.

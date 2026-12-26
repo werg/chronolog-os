@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Build choices for the python-extension class, per nixpkgs attribute, each with its reason. Rules
-# for every package (the WASI sysconfigdata, pyext-cc, the meson cross file, no PIC, no threads in
-# the interpreter) live in ext.nix and pyext-cc.sh; what is left here is a package's own options.
+# for every package (the WASI sysconfigdata, pyext-cc, the meson cross file, no PIC) live in ext.nix
+# and pyext-cc.sh; what is left here is a package's own options.
 { native, ext, tools, buildPython }:
 let
   # pybind11's pkg-config file, for meson's dependency('pybind11'); headers only.
@@ -25,10 +25,10 @@ let
   sse = native.lib.concatStringsSep " " ([ "-isystem${sseHeaders}" ]
     ++ map (name: "-DNPY_HAVE_${name}") [ "SSE" "SSE2" "SSE3" "SSSE3" "SSE41" "SSE42" ]
     ++ map (name: "-D__${name}__") [ "SSE" "SSE2" "SSE3" "SSSE3" "SSE4_1" "SSE4_2" ]);
-  # numpy for the target: no threads. numpy knows no processor features for wasm32, so none are asked
+  # numpy for the target. numpy knows no processor features for wasm32, so none are asked
   # for or dispatched on, nor SVML or x86-simd-sort; Highway has Wasm SIMD of its own. nixpkgs'
   # postPatch without its test-only edit (tests are not shipped).
-  numpyArgs = [ "-Duse-ilp64=false" "-Ddisable-threading=true" "-Dc_args=${sse}" "-Dcpp_args=${sse}"
+  numpyArgs = [ "-Duse-ilp64=false" "-Dc_args=${sse}" "-Dcpp_args=${sse}"
     "-Ddisable-svml=true" "-Ddisable-intel-sort=true" "-Dcpu-baseline=none"
     "-Dcpu-baseline-detect=disabled" "-Dcpu-dispatch=none" ];
   numpyPostPatch = ''
@@ -130,8 +130,7 @@ in
   };
 
   contourpy = {
-    # wasi-libc's pthread stubs make the threaded generator fail only when asked for more than one
-    # thread; matplotlib uses the serial one. contourpy builds with -Werror, which its CI compilers
+    # contourpy builds with -Werror, which its CI compilers
     # pass and clang 23 does not (-Wunused-template in pybind11's headers).
     mesonArgs = [ "-Dwerror=false" ];
     pkgConfigDirs = [ pybind11 ];
@@ -190,8 +189,8 @@ in
       old = "py3.extension_module('_test_internal',\n  [cython_gen.process('_test_internal.pyx'), 'dd_real_wrappers.cpp'],\n"
       assert p.read_text().count(old) == 1, "scipy.special._test_internal moved"
       p.write_text(p.read_text().replace(old, old + "  c_args: ['-DFE_UPWARD=0x800', '-DFE_DOWNWARD=0x400'],\n"))
-      # No threads: ducc's FFT runs on the calling thread (its threading would register
-      # pthread_atfork, which a single-threaded libc does not have), and with scalar code.
+      # ducc's FFT runs on the calling thread (a process's threads take turns, so its own would only
+      # cost), and with scalar code.
       p = pathlib.Path("scipy/fft/_duccfft/meson.build")
       assert p.read_text().startswith("duccfft_args = []\n"), "scipy's duccfft arguments moved"
       p.write_text(p.read_text().replace("duccfft_args = []\n",

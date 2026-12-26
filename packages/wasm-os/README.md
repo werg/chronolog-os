@@ -137,7 +137,7 @@ is stopped leaves no error in the page. The OS and its image are the same.
 - `node` has the modules a build uses, streams, `WebAssembly` (2.0 without SIMD: build a
   module for it with `cc -mno-simd128`) and answers its everyday options. `npm` gives every package the version it asks for, side by side where two differ,
   and follows a lock file.
-- Python has `sqlite3`, `asyncio` and `subprocess`.
+- Python has `sqlite3`, `asyncio`, `subprocess`, `threading` and `multiprocessing`.
 - The shell has `pushd`, `alias`, `globstar`, `umask`, `printf %q`, `declare -A`, `readonly`, jobs and
   file descriptors 3 to 9 as bash has them. `git` reads options and answers as git does.
 - A member's run may use 1,000 G of fuel, a visitor's 100 G.

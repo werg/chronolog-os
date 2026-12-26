@@ -12,12 +12,13 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 | `atime` updates on read | `noatime` (`atime == mtime`) | Reads stay read-only and pure |
 | Mutable `/usr`, `/bin`, `/lib` | Immutable CAS `/pkg/<name>` mounts | Zero bytes copied into checkpoints; 1-fact hot install |
 | Persistent `/mnt` copy-in/copy-out | Demand-paged `/mnt` over Prolly + 4 KiB `MerklePageFile` | O(touched pages) reads & fine-grained read-set claims |
-| `fork()` + `exec()` + pipe FDs | `chronolog_proc.spawn({ package \| program, args, env, cwd, stdin })` | Process trees compose in memory without copying address spaces |
+| `fork()`, `exec()`, pipes | The same calls for programs built with libchronolog-posix, in a run with processes (`posix-processes-v1`) | A fork copies the memory; `posix_spawn` starts a program without one. The processes take turns in an order that belongs to the result |
 | 9P/vsock JSON control files | Direct `chronolog_proc` Wasm host imports | Zero kernel/9P/CLI marshaling overhead |
-| `chmod()` | `chmod` in the shell stages the mode, and the OS topic applies it to the drive after the run's files | WASI has no call for it; `test -x`, `ls -l` and `./script.sh` follow the mode in the same run and in later ones |
+| `chmod()` | `wasi_ext.path_chmod` and `fd_chmod`, for every program and for the shell | WASI has no call for it. The mode of a file that the run did not write is staged alone, without its content. Bits above 0777 are refused |
 | `.git/objects` loose zlib files | Direct CAS `chronolog-source-tree/v2` via `cas_put` / `source_push` | 18× faster Git commit/push/clone, zero inode churn |
-| `sock_*` / ambient network | `ENOSYS` | Network I/O lives in Chronolog outbox/effects, never inside reducers |
-| `sleep(n)` | Logical no-op (single-shot) or `nextDeadlineMs` yield (resumable `proc/<id>`) | Never stalls synchronous folds |
+| Sockets | Unix, TCP and UDP sockets between the processes of one job; an address outside it cannot be reached | Network I/O lives in Chronolog outbox/effects, never inside reducers |
+| `sleep(n)` | The run's own clock moves on (one-shot), or the job yields until `nextDeadlineMs` (`proc/<id>`) | Never stalls synchronous folds |
+| `mmap(MAP_SHARED)`, `shm_open` | `wasi_ext.map_shared`: what a process wrote reaches the others when their next turn begins | Wasm memories cannot overlap ([the contract](../packages/wasi-posix/CONTRACT.md#memory-maps)) |
 
 ## The shell
 
@@ -29,7 +30,7 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 - Time is what the run did and slept, not what the computer took, so `time` and `$SECONDS` are the same wherever it is run again.
 - The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `print | cmd`, `diffutils` for `diff -r`, `grep` for a pattern that refers back.
 - `uname` says `Linux` and `wasm32`: scripts ask it which commands and files they may count on.
-- `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode through a small helper program. A run that does so cannot be proved until the proof host answers `path_stat`.
+- `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode (`path_stat`, `path_chmod`). A run that does so cannot be proved until the proof host answers these calls.
 
 Many commands (`diff`, `sort`, `sed`, `awk`, `tar`, `jq`, …) are built into the shell, because that is faster than starting a program.
 

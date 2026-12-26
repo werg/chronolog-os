@@ -44,6 +44,13 @@
    "bytes": 1548814,
    "root": "437f7c8244aac072e0b07f0db77c74208adc2e7a010c132a1fb3bfeda8c0e2c4"
   },
+  "ddd3010f449b3f268ad74a55950d00d6c01b0028806fa4b4102d235f747642bf": {
+   "tool": "sh",
+   "sourceHash": "c7416b289deb2d049cbc77cc94824b413ea5bb57fb47405f0af116d482f15041",
+   "maxMemoryBytes": 67108864,
+   "bytes": 8560008,
+   "root": "3e215978c1110883b9be6f2c8ea7b95a88d2c6991fbb34599d70f1e7ac19e80d"
+  },
   "f19de84aaafbde98ffcd328f0ecdd2d41dd7dc3a0c3635e3469d1f87c4434a86": {
    "tool": "rg",
    "sourceHash": "1f5242373599f4941a7734787a11f55de96ab3a5316d646be2882d83eee49f1c",

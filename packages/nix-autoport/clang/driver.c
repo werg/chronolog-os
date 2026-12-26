@@ -9,6 +9,10 @@
 // kind and default library is exactly what wasi-sdk 34's clang does with this sysroot.
 //
 // Defaults, before the caller's own arguments (later options win):
+//   --target=wasm32-wasip1-threads -pthread
+//                               every program can start threads, as with glibc, so a configure script that
+//                               looks for them finds them; -Wl,--import-memory -Wl,--export-memory
+//                               -Wl,--max-memory=4294967296 on links: the threads' memory, whose limit is the runtime's
 //   --sysroot / -resource-dir   the package's lib tree (/pkg/<argv0>/lib/{sysroot,resource})
 //   -isystem posix/include      libchronolog-posix's headers ahead of wasi-libc's (processes,
 //                               pipes, signals, terminals), and on links -lchronolog-posix
@@ -31,9 +35,13 @@
 // and so uses the same exception flags as that program. Symbols stay hidden unless marked, as in
 // the image's own builds (wasi-sdk's default; a visible data symbol would become a GOT import of the
 // module itself): a library whose functions other code finds with dlsym needs -fvisibility=default.
+// A program that calls dlopen is linked a second time, as one that loads libraries: it has all of libc (and c++ all of
+// libc++), which a library takes from it, exports what it has and leaves the dl calls to the system.
+// A library's memory is the program's and not shared for the linker, which would else import a shared one. Its last step is
+// library.c, which gives each thread its own thread_local variables.
 // Checked against Chronolog's parseSideModule (C with setjmp, C++ with exceptions, -O0 and -O2).
 // GNU ld options that wasm-ld lacks (-Wl,--as-needed, -Wl,-soname,..., which meson and setuptools
-// add) and -pthread are dropped.
+// add) are dropped. -dumpmachine answers wasm32-unknown-wasip1, which config.sub knows.
 //
 // ld runs wasm-ld (the llvm multi-call binary's `ld` is the ELF linker).
 //
@@ -44,6 +52,8 @@
 // When a build fails, the driver adds a plain hint after the diagnostics for the commonest
 // mistakes: a header that is not there, a function used before its header is included, no main,
 // a symbol nothing linked defines, a missing library or input file.
+#include "library.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -389,7 +399,7 @@ static int has(int argc, char **argv, const char *flag) {
 static int gnu_ld_only(const char *a) {
   static const char *opts[] = {"-Wl,--as-needed", "-Wl,--no-as-needed", "-Wl,--allow-shlib-undefined",
                                "-Wl,--no-undefined", "-Wl,--start-group", "-Wl,--end-group", "-Wl,-z,relro",
-                               "-Wl,-z,now", "-Wl,-z,noexecstack", "-Wl,-O1", "-pthread", NULL};
+                               "-Wl,-z,now", "-Wl,-z,noexecstack", "-Wl,-O1", NULL};
   for (int k = 0; opts[k]; k++)
     if (eq(a, opts[k])) return 1;
   return starts(a, "-Wl,--version-script=") || starts(a, "-Wl,-soname,") || starts(a, "-Wl,-rpath,");
@@ -405,6 +415,10 @@ static int loader_library(const char *a) {
 }
 
 static int compiler(int argc, char **argv, int cxx) {
+  if (has(argc, argv, "-dumpmachine")) {
+    puts("wasm32-unknown-wasip1");
+    return 0;
+  }
   const char *lib = lib_root(self);
   int verbose = has(argc, argv, "-v");
   // Only a link needs jobs run as separate processes.
@@ -420,7 +434,14 @@ static int compiler(int argc, char **argv, int cxx) {
     if (argv[i][0] != '-' || eq(argv[i], "-")) inputs++;
   }
   if (inputs == 0 && !has(argc, argv, "-x")) link = 0;
-  int eh = cxx, shared = 0, relocatable = 0, nostdlib = 0, stack = 0;
+  // cc compiles C++ sources too, and only links without C++'s library
+  int cxx_source = cxx;
+  for (int i = 1; i < argc; i++) {
+    if (starts(argv[i], "-xc++") || (i > 1 && eq(argv[i - 1], "-x") && starts(argv[i], "c++"))) cxx_source = 1;
+    const char *dot = strrchr(argv[i], '.');
+    if (argv[i][0] != '-' && dot != NULL && (eq(dot, ".cc") || eq(dot, ".cpp") || eq(dot, ".cxx") || eq(dot, ".C") || eq(dot, ".c++"))) cxx_source = 1;
+  }
+  int eh = cxx_source, shared = 0, relocatable = 0, nostdlib = 0, stack = 0, most = 0, program = 0;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (eq(a, "-fno-exceptions") || eq(a, "-fno-cxx-exceptions") || eq(a, "-fno-wasm-exceptions")) eh = 0;
@@ -429,6 +450,7 @@ static int compiler(int argc, char **argv, int cxx) {
     if (eq(a, "-r") || eq(a, "-Wl,-r") || eq(a, "-Wl,--relocatable")) relocatable = 1;
     if (eq(a, "-nostdlib") || eq(a, "-nodefaultlibs") || eq(a, "-nolibc")) nostdlib = 1;
     if (strstr(a, "stack-size") != NULL) stack = 1;
+    if (strstr(a, "--max-memory") != NULL) most = 1;
   }
 
   char cwd[PATH_MAX];
@@ -438,17 +460,19 @@ static int compiler(int argc, char **argv, int cxx) {
 
   Args a = args_new();
   push(&a, cxx ? "clang++" : "clang");
+  push(&a, "--target=wasm32-wasip1-threads");
+  push(&a, "-pthread");
   push(&a, concat("--sysroot=", concat(lib, "/sysroot")));
   push(&a, concat("-resource-dir=", concat(lib, "/resource")));
   push(&a, "-isystem");
   push(&a, concat(lib, "/posix/include"));
   // The WASI driver cannot discover libc++'s version directory by
   // enumerating the mounted sysroot. Match wasi-sdk 34's multilib layout.
-  if (cxx && !has(argc, argv, "-nostdinc") && !has(argc, argv, "-nostdinc++") &&
+  if (cxx_source && !has(argc, argv, "-nostdinc") && !has(argc, argv, "-nostdinc++") &&
       !has(argc, argv, "-nostdlibinc")) {
     push(&a, "-isystem");
-    push(&a, concat(lib, eh ? "/sysroot/include/wasm32-wasip1/eh/c++/v1"
-                           : "/sysroot/include/wasm32-wasip1/noeh/c++/v1"));
+    push(&a, concat(lib, eh ? "/sysroot/include/wasm32-wasip1-threads/eh/c++/v1"
+                           : "/sysroot/include/wasm32-wasip1-threads/noeh/c++/v1"));
   }
   push(&a, "-D_WASI_EMULATED_PROCESS_CLOCKS");
   // Ahead of the command's own options, so -mno-simd128 turns it off, as -mno-sse does elsewhere
@@ -458,7 +482,7 @@ static int compiler(int argc, char **argv, int cxx) {
   push(&a, "-wasm-enable-sjlj");
   push(&a, "-mllvm");
   push(&a, "-wasm-use-legacy-eh=false");
-  if (cxx && eh) push(&a, "-fwasm-exceptions");
+  if (cxx_source && eh) push(&a, "-fwasm-exceptions");
   push(&a, concat("-ffile-prefix-map=", concat(cwd, "=.")));
   push(&a, "-Qunused-arguments");
   if (colour > 0) push(&a, "-fcolor-diagnostics");
@@ -480,6 +504,9 @@ static int compiler(int argc, char **argv, int cxx) {
     push(&a, "-Wl,--experimental-pic");
   } else if (!relocatable && !nostdlib) {
     if (!stack) push(&a, STACK);
+    push(&a, "-Wl,--import-memory");
+    push(&a, "-Wl,--export-memory");
+    if (!most) push(&a, "-Wl,--max-memory=4294967296");
     if (!has(argc, argv, "-mexec-model=reactor") && !has(argc, argv, "-nostartfiles") &&
         !has(argc, argv, "-Wl,--no-entry")) {
       push(&a, "-Wl,--undefined=__main_argc_argv");
@@ -490,6 +517,9 @@ static int compiler(int argc, char **argv, int cxx) {
     if (eh) push(&a, "-lunwind");
     push(&a, "-lwasi-emulated-signal");
     push(&a, "-lwasi-emulated-process-clocks");
+    // The system answers the dl calls, and not the C library's -ldl, which only says that there are none.
+    push(&a, concat("-Wl,--allow-undefined-file=", concat(lib, "/program/host.txt")));
+    program = 1;
   }
   push(&a, "-###");
   char *plan = NULL;
@@ -510,7 +540,22 @@ static int compiler(int argc, char **argv, int cxx) {
         fprintf(stderr, "%s: too many jobs\n", self);
         return 2;
       }
-      jobs[count++] = parse_job(line);
+      Args job = parse_job(line);
+      if (shared && job.n > 0 && !(job.n > 2 && starts(job.v[2], "-cc1"))) {
+        int kept = 0;
+        for (int k = 0; k < job.n; k++)
+          if (!eq(job.v[k], "--shared-memory")) job.v[kept++] = job.v[k];
+        job.v[job.n = kept] = NULL;
+        const char *finishing[] = { concat(lib, "/sysroot/lib/wasm32-wasip1-threads/libchronolog-library.a"), LIBRARY_LINK };
+        for (size_t k = 0; k < sizeof finishing / sizeof *finishing; k++) push(&job, finishing[k]);
+      }
+      if (program && job.n > 0 && !(job.n > 2 && starts(job.v[2], "-cc1"))) {
+        int kept = 0;
+        for (int k = 0; k < job.n; k++)
+          if (!eq(job.v[k], "-ldl")) job.v[kept++] = job.v[k];
+        job.v[job.n = kept] = NULL;
+      }
+      jobs[count++] = job;
       if (verbose) fprintf(stderr, "%s\n", line);
     } else if (verbose || !banner(line)) {
       fprintf(stderr, "%s\n", line);
@@ -541,6 +586,27 @@ static int compiler(int argc, char **argv, int cxx) {
     for (int k = 1; k + 1 < job.n; k++)
       if (eq(job.v[k], "-o") && starts(job.v[k + 1], "/tmp/") && j + 1 < count) push(&temps, job.v[k + 1]);
     rc = run_reported(argv_job);
+    if (rc == 0 && shared && eq(job.v[0], "wasm-ld")) {
+      const char *output = "a.out";
+      for (int k = 1; k + 1 < job.n; k++) if (eq(job.v[k], "-o")) output = job.v[k + 1];
+      rc = library_finish(output);
+      if (rc == LIBRARY_NEEDS_TLS) {
+        const char *more[] = { LIBRARY_LINK_TLS };
+        for (size_t k = 0; k < sizeof more / sizeof *more; k++) push(&job, more[k]);
+        rc = run_reported(job.v);
+        if (rc == 0) rc = library_finish(output);
+      }
+    }
+    if (rc == 0 && program && eq(job.v[0], "wasm-ld")) {
+      const char *output = "a.out";
+      for (int k = 1; k + 1 < job.n; k++) if (eq(job.v[k], "-o")) output = job.v[k + 1];
+      if (library_loads(output)) {
+        const char *more[] = { "--export-all", "--export-table", "--growable-table", concat("@", concat(lib, "/program/c.txt")),
+                               cxx && eh ? concat("@", concat(lib, "/program/c++.txt")) : NULL };
+        for (size_t k = 0; k < sizeof more / sizeof *more; k++) if (more[k] != NULL) push(&job, more[k]);
+        rc = run_reported(job.v);
+      }
+    }
     if (rc != 0) break;
   }
   for (int t = 0; t < temps.n; t++) unlink(temps.v[t]);

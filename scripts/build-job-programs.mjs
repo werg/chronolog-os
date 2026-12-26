@@ -17,8 +17,8 @@
 // `--changed` keeps the job programs built from the same command, with the same limits, by this
 // Chronolog's compiler. Without it all are built.
 // `--check` rebuilds in memory and fails on any difference from the committed files. Each program
-// is built in a child process of its own (`buildJobProgramIsolated`): binaryen's heap never shrinks,
-// so one instance building every program left CPython a large, fragmented heap to fail in. A
+// is built in a child process of its own (`buildJobProgramIsolated`): what compiling one
+// leaves in memory does not add up. A
 // command or job program with a function over Chronolog's compile budget fails the build
 // (JOBS_PROGRAM_TOO_COMPLEX), since every run would refuse it as wasi:module_too_complex.
 import { spawnSync } from 'node:child_process'
@@ -43,35 +43,6 @@ export function isTerminalProgram(/** @type {Uint8Array<ArrayBuffer>} */ bytes, 
   return WebAssembly.Module.imports(new WebAssembly.Module(bytes)).some(i => i.module === 'wasi_ext' && TTY_IMPORTS.has(i.name))
 }
 
-// The Preview 1 functions a proc-tree process gets (Chronolog's continuation host). A command
-// importing another one gets ENOSYS from it, as a one-shot run gets from an unsupported call.
-export const CONTINUATION_WASI = new Set(['args_get', 'args_sizes_get', 'clock_res_get', 'clock_time_get', 'environ_get',
-  'environ_sizes_get', 'fd_close', 'fd_datasync', 'fd_fdstat_get', 'fd_fdstat_set_flags', 'fd_filestat_get',
-  'fd_filestat_set_times', 'fd_pread', 'fd_prestat_dir_name', 'fd_prestat_get', 'fd_read', 'fd_readdir', 'fd_seek',
-  'fd_sync', 'fd_tell', 'fd_write', 'path_create_directory', 'path_filestat_get', 'path_filestat_set_times', 'path_open',
-  'path_readlink', 'path_remove_directory', 'path_rename', 'path_unlink_file', 'poll_oneoff', 'proc_exit', 'random_get',
-  'sched_yield'])
-const ENOSYS = 52
-
-async function withoutMissingImports(/** @type {Uint8Array} */ bytes) {
-  const { default: binaryen } = await import('binaryen')
-  const module = binaryen.readBinary(bytes)
-  try {
-    let changed = false
-    for (let i = module.getNumFunctions() - 1; i >= 0; i--) {
-      const fn = binaryen.getFunctionInfo(module.getFunctionByIndex(i))
-      if (fn.module !== 'wasi_snapshot_preview1' || CONTINUATION_WASI.has(fn.base ?? '')) continue
-      if (fn.results !== binaryen.i32) throw new Error(`JOB_IMPORT_UNSUPPORTED:${fn.base}`)
-      module.removeFunction(fn.name)
-      module.addFunction(fn.name, fn.params, fn.results, [], module.i32.const(ENOSYS))
-      changed = true
-    }
-    return changed ? module.emitBinary() : bytes
-  } finally {
-    module.dispose()
-  }
-}
-
 /**
  * Refuse, at build time, a module Chronolog would refuse to compile (`wasi:module_too_complex`):
  * one function whose locals times blocks pass WASM_COMPILE_BUDGET. The compiler adds locals and
@@ -92,7 +63,7 @@ export function assertCompileBudget(/** @type {Uint8Array} */ bytes, /** @type {
  * program that never waits still runs in bounded slices and takes signals between them. Its memory is at most `maxMemoryBytes`.
  */
 export async function buildJobProgram(/** @type {Uint8Array} */ bytes, { maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
-  return compileWasmContinuation(await withoutMissingImports(bytes), compileOptions({ maxMemoryBytes }))
+  return compileWasmContinuation(bytes, compileOptions({ maxMemoryBytes }))
 }
 const compileOptions = (/** @type {{ maxMemoryBytes: number }} */ limits) => ({ ...limits, allowWasi: true, polls: /** @type {const} */ ('io+fuel') })
 

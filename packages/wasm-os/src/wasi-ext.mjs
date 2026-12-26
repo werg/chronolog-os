@@ -1,46 +1,30 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: what programs need of the runtime beyond WASI Preview 1, and whether this one has it.
-import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
+import { lowerWasmExceptions, lowerWasmThreads, offersCall } from '@chronolog/peer-session/kernel'
 
 /**
- * POSIX process, terminal and filesystem imports granted to libchronolog-posix guests
+ * POSIX process, thread, terminal and filesystem imports granted to libchronolog-posix guests
  * (packages/wasi-posix/CONTRACT.md): what an install, the converter and the build checks accept.
  */
 export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
-  ['dup2', 'fd_chmod', 'fd_lock', 'fd_stat', 'fork', 'path_chmod', 'path_stat', 'pipe', 'posix_spawn', 'proc_exec', 'proc_ids', 'proc_kill', 'sig_catch', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
+  ['dup2', 'fd_chmod', 'fd_lock', 'fd_stat', 'fork', 'futex_wait', 'futex_wake', 'map_move', 'map_shared', 'mprotect', 'msync', 'munmap', 'path_chmod', 'path_stat', 'pipe', 'posix_spawn', 'proc_exec', 'proc_ids', 'proc_kill', 'sig_catch', 'sig_next',
+    'sock_accept', 'sock_bind', 'sock_connect', 'sock_listen', 'sock_name', 'sock_open', 'sock_pair', 'sock_recv', 'sock_send', 'sock_shutdown', 'thread_exit', 'thread_interrupt', 'thread_start', 'tty_get', 'tty_set', 'waitpid'])
 
-/** What a program imports beyond WASI Preview 1, as sorted `module.name`. @param {BufferSource} bytes @returns {string[]} */
+/**
+ * The module as the runtime runs it: exceptions and threads lowered to plain Wasm. A program with threads
+ * then has its own memory and imports functions only, so what checks programs looks at this form.
+ * @param {Uint8Array} bytes @returns {Uint8Array<ArrayBuffer>}
+ */
+export const loweredProgram = bytes => /** @type {Uint8Array<ArrayBuffer>} the lowerings make no shared one */ (lowerWasmThreads(lowerWasmExceptions(bytes)))
+
+/** What a program imports beyond WASI Preview 1, as sorted `module.name`. @param {Uint8Array} bytes @returns {string[]} */
 export function extensionImports(bytes) {
-  return [...new Set(WebAssembly.Module.imports(new WebAssembly.Module(bytes))
+  return [...new Set(WebAssembly.Module.imports(new WebAssembly.Module(loweredProgram(bytes)))
     .filter(({ module }) => module !== 'wasi_snapshot_preview1').map(({ module, name }) => `${module}.${name}`))].sort()
 }
 
-/** The most parameters a runtime function takes (`wasi_ext.posix_spawn`), and one to spare. */
-const MAX_PARAMS = 8
-/** @type {Map<string, boolean>} */
-const provided = new Map()
-
-/**
- * Whether the Chronolog this runs on has the function, asked of its own admission check with a module
- * that only imports it. Every such function takes and returns i32; the count is what is tried.
- * @param {string} name `module.name`
- */
-export function runtimeProvides(name) {
-  const known = provided.get(name)
-  if (known !== undefined) return known
-  const dot = name.indexOf('.')
-  const text = (/** @type {string} */ s) => { const bytes = [...new TextEncoder().encode(s)]; return [bytes.length, ...bytes] }
-  const section = (/** @type {number} */ id, /** @type {number[]} */ body) => [id, body.length, ...body]
-  let found = false
-  for (let params = 0; params <= MAX_PARAMS && !found && name.length < 100; params++) {
-    const probe = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
-      ...section(1, [1, 0x60, params, ...Array(params).fill(0x7f), 1, 0x7f]),
-      ...section(2, [1, ...text(name.slice(0, dot)), ...text(name.slice(dot + 1)), 0, 0])])
-    try { instrumentWasmModule(probe, { allowWasiImports: true, allowProcImports: true }); found = true } catch { /* not with this many, or not at all */ }
-  }
-  provided.set(name, found)
-  return found
-}
+/** Whether the Chronolog this runs on has the function `name` (`module.name`). @param {string} name @returns {boolean} */
+export const runtimeProvides = name => offersCall(name)
 
 /** What a list of packages says of one this runtime cannot start. */
 const NEEDS_NEWER = 'needs a newer page version'

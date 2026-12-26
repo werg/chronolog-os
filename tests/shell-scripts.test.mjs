@@ -163,28 +163,7 @@ chmod: changing permissions of '/pkg/sh': Read-only file system
   assert.deepEqual(await run(await open(store), cmd, 'modes'), expected)
 })
 
-/**
- * Writes a program that stages modes and then removes /mnt/gone: any program can stage one, and one
- * that is no shell does not look what became of the file.
- * @param {LogApplicationSession} app
- */
-const stager = app => async (/** @type {string} */ path, /** @type {Array<{ path: string, mode: unknown }>} */ modes) => {
-  const requests = modes.map(arguments_ => JSON.stringify({ command: 'chmod', arguments: arguments_ }))
-  const wat = binaryen.parseText(`(module
-    (import "chronolog_proc" "topic_write" (func $stage (param i32 i32 i32 i32) (result i32)))
-    (import "wasi_snapshot_preview1" "path_unlink_file" (func $unlink (param i32 i32 i32) (result i32)))
-    (memory (export "memory") 1)
-    (data (i32.const 0) "/mnt/gone")
-    ${requests.map((request, i) => `(data (i32.const ${256 * (i + 1)}) ${JSON.stringify(request).replaceAll('\\"', '\\22')})`).join('\n')}
-    (func (export "_start")
-      ${requests.map((request, i) => `(drop (call $stage (i32.const 0) (i32.const 4) (i32.const ${256 * (i + 1)}) (i32.const ${request.length})))`).join('\n')}
-      (drop (call $unlink (i32.const 3) (i32.const 1) (i32.const 8)))))`)
-  const bytes = wat.emitBinary()
-  wat.dispose()
-  await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64'), mode: 0o755 } } }] })).materialized()
-}
-
-test('every program of a run sees the mode the shell gave a file outside the drive, in the store too', async t => {
+test('every program of a run sees the mode the shell gave a file, on the drive, outside it and in the store too', async t => {
   const { app } = await openOs(t)
   // Ends with the owner's bits of /tmp/s, as the runtime has them
   const module = binaryen.parseText(`(module
@@ -239,29 +218,11 @@ test('a program is told the name it was called by, and can seek in the file it r
   })
 })
 
-test('a mode staged for a file its run then removed is dropped, and one that is no mode refuses the run', async t => {
-  const { app, put } = await openOs(t)
-  await put('/kept', 'x', 0o644)
-  const program = stager(app)
-  const mode = async (/** @type {string} */ path) => /** @type {any} */ (await app.query('vfs', { query: 'stat', arguments: { path } }))?.mode
-  await program('/stage', [{ path: '/gone', mode: 0o755 }, { path: '/kept', mode: 0o700 }])
-  assert.deepEqual(await run(app, 'echo x > gone; ./stage'), { exitCode: 0, stdout: '', stderr: '' })
-  assert.deepEqual([await mode('/gone'), await mode('/kept')], [undefined, 0o700])
-  await put('/gone', 'x', 0o644)
-  assert.deepEqual(await run(app, './stage'), { exitCode: 0, stdout: '', stderr: '' })
-  assert.equal(await mode('/gone'), undefined)
-  await program('/stage', [{ path: '/kept', mode: '755' }])
-  const refused = await runOnOs(app, { name: 'dev', cmd: 'echo y > kept; ./stage' })
-  assert.deepEqual([refused.code, refused.result], ['os:invalid_mode', null])
-  assert.equal(await mode('/kept'), 0o700)
-})
-
 test('a run that looks up too much to say what keeps that fact, and its modes for the files it left', async t => {
   const { app, put, open } = await openOs(t)
   await put('/kept', 'x', 0o644)
   const many = 'i=0; while [ $i -lt 1100 ]; do test -e no$i; i=$((i+1)); done'
-  const cmd = `${many}; chmod 700 kept; echo x > made; chmod 750 made; echo x > gone; ./stage`
-  await stager(app)('/stage', [{ path: '/gone', mode: 0o755 }])
+  const cmd = `${many}; chmod 700 kept; echo x > made; chmod 750 made; echo x > gone; chmod 755 gone; rm gone`
   assert.deepEqual(await run(app, cmd, 'many'), { exitCode: 0, stdout: '', stderr: '' })
   for (const device of [app, await open(new MemoryBytesStore())]) {
     const mode = async (/** @type {string} */ path) => /** @type {any} */ (await device.query('vfs', { query: 'stat', arguments: { path } }))?.mode

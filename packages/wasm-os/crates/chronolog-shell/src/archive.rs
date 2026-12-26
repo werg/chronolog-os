@@ -488,9 +488,8 @@ fn append(t: &Tar, out: &mut Vec<u8>) -> Result<(), String> {
 }
 
 fn write_members(t: &Tar, members: &[(String, PathBuf, Member)], sink: &mut dyn Write) -> Result<(), String> {
-    // One question for all the modes; where there is no answer they are the usual one
     let files: Vec<String> = members.iter().filter(|(_, _, member)| matches!(member, Member::File(_))).map(|(_, path, _)| path.to_string_lossy().into_owned()).collect();
-    let mut modes = if files.is_empty() { Vec::new() } else { crate::access::modes(&files).unwrap_or_default() }.into_iter();
+    let mut modes = crate::access::modes(&files).into_iter();
     let mut writer = tar::Builder::new(sink);
     for (name, path, member) in members {
         let mut header = if t.ustar { tar::Header::new_ustar() } else { tar::Header::new_gnu() };
@@ -714,7 +713,7 @@ fn unpack(t: &Tar, source: Source, out: &mut Vec<u8>, err: &mut Vec<u8>, through
     // Where modes cannot be changed the files are still extracted
     let mut modes: Vec<(String, u32)> = modes.into_iter().map(|(path, mode)| (path.to_string_lossy().into_owned(), mode)).collect();
     modes.sort_unstable();
-    let _ = crate::access::set_modes(&modes);
+    for (path, mode) in &modes { let _ = crate::access::set_mode(path, *mode); }
     // A directory's time comes after all that is put into it
     times.sort();
     for (path, changed) in times.iter().rev() {

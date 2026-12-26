@@ -14,8 +14,8 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { casRef, decodePackageNode, putBlobDag } from '@chronolog/peer-session/kernel'
 import { buildToolBuilds } from '../scripts/build-tool-builds.mjs'
 import { checkToolBuilds } from '../scripts/check-wasm-os-package.mjs'
-import { imageToolBuildSources, installOsHost, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
-import { putShellPackage, SHELL_LIMITS } from '../packages/wasm-os/src/os-browser.mjs'
+import { imageToolBuildSources, installOsHost, PREINSTALLED_DIR, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
+import { SHELL_LIMITS } from '../packages/wasm-os/src/os-browser.mjs'
 import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
 import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildKey, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
 import { tempDir } from './temp-dir.mjs'
@@ -115,31 +115,18 @@ test('an image cache pack is kept when the root pins a build the store does not 
   assert.equal(existsSync(join(cacheDir, `${'2'.repeat(64)}.cimg`)), true)
 })
 
-test('chronolog-shell is included in imageToolBuildSources and installOsHost pins its prebuilt build', async () => {
-  const sources = imageToolBuildSources()
-  const shSource = sources.find(s => s.name === 'sh')
-  assert.ok(shSource, 'imageToolBuildSources must include chronolog-shell as sh')
-  assert.equal(shSource.maxMemoryBytes, SHELL_LIMITS.maxMemoryBytes)
+test("the shell's build is made with the image and pinned; another shell's is made by the device that runs it", async () => {
+  const shell = present(imageToolBuildSources().find(s => s.name === 'sh'))
+  assert.equal(shell.maxMemoryBytes, SHELL_LIMITS.maxMemoryBytes)
+  /** What the shell of an OS pins */
+  const pins = async (/** @type {Awaited<ReturnType<typeof newCas>>} */ cas, /** @type {string} */ ref) =>
+    decodePackageNode(present(await cas.get(ref.slice('cas:sha256-'.length), 'public')).bytes).tool?.builds
+  const { programs } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'tool-builds.json'), 'utf8'))
+  const key = toolBuildKey(shell.bytes, shell.maxMemoryBytes), cas = newCas()
+  const host = await installOsHost(cas, { packages: {} })
+  assert.deepEqual(await pins(cas, host.shell), { [key]: `cas:sha256-${present(programs[key]).root}` })
+  assert.equal(await cas.get(programs[key].root, 'public'), null, 'pinned, and stored by the host alone')
 
-  // putShellPackage attaches pinned tool.builds when provided, and omits them when null
-  const cas = newCas()
-  const blobRef = casRef((await putBlobDag(cas, utf8('\0asm shell'), 'public')).hash)
-  const buildRef = casRef((await putBlobDag(cas, utf8('prebuilt-shell'), 'public')).hash)
-  const buildKey = 'a'.repeat(64)
-  const withBuildsRef = await putShellPackage(cas, blobRef, { builds: { [buildKey]: buildRef } })
-  const withBuildsNode = await cas.get(withBuildsRef.slice('cas:sha256-'.length), 'public')
-  assert.deepEqual(decodePackageNode(present(withBuildsNode).bytes).tool?.builds, { [buildKey]: buildRef })
-
-  // installOsHost prebuilds a large WASI shell binary and stores its build in CAS (using a
-  // >TOOL_BUILD_MIN_BYTES WASI binary accepted by the installed Chronolog runtime)
-  const { STARTER_PACKAGES } = await import('../packages/wasm-os/src/starter-packages.mjs')
-  const sampleWasmPath = STARTER_PACKAGES.fd?.wasmPath ?? STARTER_PACKAGES.rg?.wasmPath
-  assert.ok(sampleWasmPath && existsSync(sampleWasmPath), 'expected a bundled >512 KiB starter WASI binary')
-  const hostCas = newCas()
-  const host = await installOsHost(hostCas, { packages: {}, shellWasmBytes: new Uint8Array(readFileSync(sampleWasmPath)) })
-  const shellNode = await hostCas.get(host.shell.slice('cas:sha256-'.length), 'public')
-  const shellBuilds = decodePackageNode(present(shellNode).bytes).tool?.builds
-  assert.ok(shellBuilds && Object.keys(shellBuilds).length === 1, 'installOsHost must pin a prebuilt shell build')
-  const [pinnedRef] = Object.values(shellBuilds)
-  assert.ok(await hostCas.get(pinnedRef.slice('cas:sha256-'.length), 'public'), 'prebuilt shell build must be stored in CAS')
+  const other = await installOsHost(cas, { packages: {}, shellWasmBytes: utf8('\0asm another shell') })
+  assert.equal(await pins(cas, other.shell), undefined)
 })

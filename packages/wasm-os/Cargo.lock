@@ -189,7 +189,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tar",
- "wat",
 ]
 
 [[package]]

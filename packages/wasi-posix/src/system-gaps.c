@@ -5,7 +5,6 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <malloc.h>
-#include <poll.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdio.h>
@@ -81,6 +80,25 @@ W int sched_getcpu(void) { return 0; }
 W int getloadavg(double *load, int n) { (void)load; (void)n; return -1; }
 
 W int getdtablesize(void) { return 1024; }
+
+long __chronolog_real_sysconf(int) __asm__("sysconf");
+/* wasi-libc has no limits to look up here, and answers with numbers of its own table. */
+long sysconf(int name) {
+  /* What a program that sizes its buffers by the memory may take for it: a GiB */
+  const long memory = (1L << 30) / getpagesize();
+  switch (name) {
+    case _SC_OPEN_MAX: return getdtablesize();
+    case _SC_CHILD_MAX: return 4096;
+    case _SC_ARG_MAX: return 2 * 1024 * 1024;
+    case _SC_LINE_MAX: return 2048;
+    case _SC_PHYS_PAGES: return memory;
+    case _SC_AVPHYS_PAGES: {
+      long used = __builtin_wasm_memory_size(0);
+      return used < memory ? memory - used : 0;
+    }
+    default: return __chronolog_real_sysconf(name);
+  }
+}
 W int getrlimit(int resource, struct rlimit *limit) {
   limit->rlim_cur = limit->rlim_max = resource == RLIMIT_NOFILE ? 1024 : resource == RLIMIT_CORE ? 0 : RLIM_INFINITY;
   return 0;
@@ -182,20 +200,3 @@ W struct utmpx *getutxid(const struct utmpx *u) { (void)u; return NULL; }
 W struct utmpx *getutxline(const struct utmpx *u) { (void)u; return NULL; }
 W struct utmpx *pututxline(const struct utmpx *u) { (void)u; errno = EPERM; return NULL; }
 W int utmpxname(const char *path) { (void)path; return fail(ENOTSUP); }
-
-/* No timer interrupts a program (CONTRACT.md#signals); turning one off is done already. */
-W int getitimer(int which, struct itimerval *now) { (void)which; memset(now, 0, sizeof *now); return 0; }
-W int setitimer(int which, const struct itimerval *restrict next, struct itimerval *restrict old) {
-  if (old) getitimer(which, old);
-  return next->it_value.tv_sec || next->it_value.tv_usec ? fail(ENOSYS) : 0;
-}
-
-W int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *timeout, const sigset_t *mask) {
-  sigset_t saved;
-  int ms = !timeout ? -1 : timeout->tv_sec > 2000000 ? 2000000000 : (int)(timeout->tv_sec * 1000 + (timeout->tv_nsec + 999999) / 1000000);
-  if (mask) sigprocmask(SIG_SETMASK, mask, &saved);
-  int rc = poll(fds, n, ms), error = errno;
-  if (mask) sigprocmask(SIG_SETMASK, &saved, NULL);
-  errno = error;
-  return rc;
-}

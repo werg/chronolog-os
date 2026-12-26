@@ -25,4 +25,3 @@ libc = "0.2"
 
 [build-dependencies]
 jiff-tzdb = "=0.1.10"
-wat = { version = "=1.264.0", default-features = false }

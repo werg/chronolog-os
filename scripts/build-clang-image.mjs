@@ -38,7 +38,7 @@ export function buildClangImage(tree) {
     if (!rel.startsWith('bin/') && !rel.startsWith('lib/')) throw new Error(`CLANG_IMAGE_UNEXPECTED_FILE:${rel}`)
     files.set(rel, new Uint8Array(readFileSync(path)))
   }
-  for (const entry of ['bin/llvm.wasm', 'bin/cc.wasm', 'lib/sysroot/lib/wasm32-wasip1/libc.a', 'lib/THIRD_PARTY_NOTICES.txt']) {
+  for (const entry of ['bin/llvm.wasm', 'bin/cc.wasm', 'lib/sysroot/lib/wasm32-wasip1-threads/libc.a', 'lib/THIRD_PARTY_NOTICES.txt']) {
     if (!files.has(entry)) throw new Error(`CLANG_IMAGE_FILE_MISSING:${entry}`)
   }
   const index = {

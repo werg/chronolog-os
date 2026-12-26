@@ -66,5 +66,5 @@ test('a Python job takes the pinned build of the module it loads, and fetches no
   assert.match(plain(done.stdout), /SQLite 3\.\d+/u)
   const taken = []
   for (const { source, root } of Object.values(index.jobBuilds.programs)) if (await held(g.app.cas, root)) taken.push(source.split('/').at(-1))
-  assert.deepEqual(taken, ['_sqlite3.cpython-313-wasm32-wasi.so'])
+  assert.deepEqual(taken, ['_sqlite3.cpython-313-wasm32-wasi-threads.so'])
 })

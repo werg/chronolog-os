@@ -17,8 +17,8 @@ import { definedGlobals, exceptionProfile, initSymbol, rewriteObject } from './p
 
 export const PYEXT_FORMAT = 'chronolog-pyext/v1'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-// Extension module file names: <name>.cpython-313-wasm32-wasi.so, <name>.abi3.so, <name>.so.
-const EXTENSION = /^([A-Za-z_][A-Za-z0-9_]*)(?:\.(?:cpython-\d+[a-z]*-wasm32-wasi|abi3))?\.so$/u
+// Extension module file names: <name>.cpython-313-wasm32-wasi-threads.so, <name>.abi3.so, <name>.so.
+const EXTENSION = /^([A-Za-z_][A-Za-z0-9_]*)(?:\.(?:cpython-\d+[a-z]*-wasm32-wasi-threads|abi3))?\.so$/u
 // Directories a running program never imports from.
 const DROPPED_DIRS = new Set(['tests', '__pycache__'])
 
