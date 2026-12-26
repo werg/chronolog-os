@@ -1,11 +1,56 @@
 /* SPDX-License-Identifier: MIT */
-/* getrusage for the whole struct: wasi-libc's knows the first two fields only and would leave the
- * rest unset. Uses the process CPU clock (work done, excluding sleeps); what is not measured is 0. */
+/* getrusage, getrlimit and setrlimit.
+ * getrusage fills the whole struct (wasi-libc's knows the first two fields only) using the process
+ * CPU clock. getrlimit/setrlimit maintain per-process soft/hard limits with POSIX validation
+ * (EINVAL on invalid resource or soft > hard, EPERM when raising a hard limit) and helpers for
+ * RLIMIT_FSIZE, RLIMIT_NOFILE and RLIMIT_CPU enforcement. */
 #include <errno.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <time.h>
 #include <wasi/api.h>
+
+enum { DEFINED_RLIMITS = RLIMIT_AS + 1 };
+
+static struct rlimit rlimits[DEFINED_RLIMITS] = {
+  [RLIMIT_CPU]     = { RLIM_INFINITY, RLIM_INFINITY },
+  [RLIMIT_FSIZE]   = { RLIM_INFINITY, RLIM_INFINITY },
+  [RLIMIT_DATA]    = { RLIM_INFINITY, RLIM_INFINITY },
+  [RLIMIT_STACK]   = { 8ULL * 1024 * 1024, RLIM_INFINITY },
+  [RLIMIT_CORE]    = { 0, 0 },
+  [RLIMIT_RSS]     = { RLIM_INFINITY, RLIM_INFINITY },
+  [RLIMIT_NPROC]   = { 4096, 4096 },
+  [RLIMIT_NOFILE]  = { 1024, 1024 },
+  [RLIMIT_MEMLOCK] = { RLIM_INFINITY, RLIM_INFINITY },
+  [RLIMIT_AS]      = { RLIM_INFINITY, RLIM_INFINITY },
+};
+
+rlim_t __chronolog_rlimit_cur(int resource) {
+  if (resource < 0 || resource >= DEFINED_RLIMITS) return RLIM_INFINITY;
+  return rlimits[resource].rlim_cur;
+}
+
+rlim_t __chronolog_rlimit_max(int resource) {
+  if (resource < 0 || resource >= DEFINED_RLIMITS) return RLIM_INFINITY;
+  return rlimits[resource].rlim_max;
+}
+
+int getrlimit(int resource, struct rlimit *limit) {
+  if (resource < 0 || resource >= DEFINED_RLIMITS) { errno = EINVAL; return -1; }
+  if (!limit) { errno = EFAULT; return -1; }
+  *limit = rlimits[resource];
+  return 0;
+}
+
+int setrlimit(int resource, const struct rlimit *limit) {
+  if (resource < 0 || resource >= DEFINED_RLIMITS) { errno = EINVAL; return -1; }
+  if (!limit) { errno = EFAULT; return -1; }
+  /* RLIM_INFINITY is ~0ULL (the maximum unsigned 64-bit value), so > handles infinity naturally. */
+  if (limit->rlim_cur > limit->rlim_max) { errno = EINVAL; return -1; }
+  if (limit->rlim_max > rlimits[resource].rlim_max) { errno = EPERM; return -1; }
+  rlimits[resource] = *limit;
+  return 0;
+}
 
 int getrusage(int who, struct rusage *usage) {
   if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN) { errno = EINVAL; return -1; }

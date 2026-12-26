@@ -10,9 +10,12 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <wasi/api.h>
 #include "internal.h"
+
+__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
 
 #define PREVIEW1(name) __attribute__((import_module("wasi_snapshot_preview1"), import_name(#name)))
 
@@ -22,6 +25,7 @@ int32_t __chronolog_real_poll_oneoff(int32_t, int32_t, int32_t, int32_t) PREVIEW
 int32_t __chronolog_real_fd_close(int32_t) PREVIEW1(fd_close);
 int32_t __chronolog_real_fd_seek(int32_t, int64_t, int32_t, int32_t) PREVIEW1(fd_seek);
 int32_t __chronolog_real_fd_tell(int32_t, int32_t) PREVIEW1(fd_tell);
+int32_t __chronolog_real_sched_yield(void) PREVIEW1(sched_yield);
 void __chronolog_cloexec_set(int fd, int on);
 
 int __chronolog_waits_on_terminal(int fd) {
@@ -48,6 +52,55 @@ int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int3
 }
 
 int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int32_t count, int32_t nwritten) {
+  rlim_t fsize = __chronolog_rlimit_cur ? __chronolog_rlimit_cur(RLIMIT_FSIZE) : RLIM_INFINITY;
+  if (fsize != RLIM_INFINITY && count > 0) {
+    __wasi_fdstat_t st;
+    if (__wasi_fd_fdstat_get(fd, &st) == 0 && st.fs_filetype == __WASI_FILETYPE_REGULAR_FILE) {
+      __wasi_filesize_t pos = 0;
+      int have_pos = 0;
+      if (st.fs_flags & __WASI_FDFLAGS_APPEND) {
+        __wasi_filestat_t fst;
+        if (__wasi_fd_filestat_get(fd, &fst) == 0) { pos = fst.size; have_pos = 1; }
+      } else {
+        if (__chronolog_real_fd_tell(fd, (int32_t)&pos) == 0) have_pos = 1;
+      }
+      if (have_pos) {
+        const __wasi_ciovec_t *v = (const __wasi_ciovec_t *)iovs;
+        uint64_t total = 0;
+        for (int32_t i = 0; i < count; i++) total += v[i].buf_len;
+        if (total > 0) {
+          if (pos >= fsize) {
+            raise(SIGXFSZ);
+            return __WASI_ERRNO_FBIG;
+          }
+          if (pos + total > fsize) {
+            uint64_t allow = fsize - pos;
+            __wasi_ciovec_t small[16], *trunc = count > 16 ? malloc((size_t)count * sizeof *trunc) : small;
+            if (!trunc) return __WASI_ERRNO_NOMEM;
+            int32_t tcount = 0;
+            uint64_t left = allow;
+            for (int32_t i = 0; i < count && left > 0; i++) {
+              size_t take = v[i].buf_len <= left ? v[i].buf_len : (size_t)left;
+              trunc[tcount].buf = v[i].buf;
+              trunc[tcount].buf_len = take;
+              tcount++;
+              left -= take;
+            }
+            int32_t rc;
+            for (;;) {
+              CHRONOLOG_CANCELLATION_POINT();
+              rc = __chronolog_real_fd_write(fd, (int32_t)trunc, tcount, nwritten);
+              if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
+              if (!interrupted(fd, rc)) break;
+              if (__chronolog_signals_dispatch()) { rc = __WASI_ERRNO_INTR; break; }
+            }
+            if (trunc != small) free(trunc);
+            return rc;
+          }
+        }
+      }
+    }
+  }
   for (;;) {
     CHRONOLOG_CANCELLATION_POINT();
     int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
@@ -88,6 +141,12 @@ int32_t __imported_wasi_snapshot_preview1_fd_renumber(int32_t from, int32_t to) 
     __chronolog_cloexec_set(to, 0);
     rc = __imported_wasi_snapshot_preview1_fd_close(from);
   }
+  return rc;
+}
+
+int32_t __imported_wasi_snapshot_preview1_sched_yield(void) {
+  int32_t rc = __chronolog_real_sched_yield();
+  if (!rc) __chronolog_signals_dispatch();
   return rc;
 }
 

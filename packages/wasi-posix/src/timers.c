@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -17,6 +18,8 @@
 #include "threads.h"
 
 #define W __attribute__((weak))
+W rlim_t __chronolog_rlimit_cur(int resource);
+W rlim_t __chronolog_rlimit_max(int resource);
 
 struct __clockid { __wasi_clockid_t id; };
 const struct __clockid _CLOCK_PROCESS_CPUTIME_ID = { __WASI_CLOCKID_PROCESS_CPUTIME_ID };
@@ -35,7 +38,9 @@ W int clock_getcpuclockid(pid_t pid, clockid_t *clock_id) {
 
 #ifdef _REENTRANT
 static int any_active(void);
+static volatile int timer_signals_queued;
 void __chronolog_timers_check(void);
+void __chronolog_timers_drained(void) { timer_signals_queued = 0; }
 #endif
 
 W int clock_gettime(clockid_t clock_id, struct timespec *tp) {
@@ -46,7 +51,11 @@ W int clock_gettime(clockid_t clock_id, struct timespec *tp) {
   tp->tv_sec = (time_t)(ns / SECOND);
   tp->tv_nsec = (long)(ns % SECOND);
 #ifdef _REENTRANT
-  if (any_active()) __chronolog_timers_check();
+  /* Never dispatch from the timer helper thread (futex.c calls clock_gettime there).
+   * Drain both host-queued timer signals and any newly due timers so nothing lingers stale. */
+  if (!__chronolog_signals_is_apart() && (any_active() || timer_signals_queued)) {
+    __chronolog_signals_dispatch();
+  }
 #endif
   return 0;
 }
@@ -181,6 +190,7 @@ static void *wait_for_it(void *arg) {
     int64_t wait_ns = INT64_MAX;
     int ns = collect_due(sigs, fns, vals, &nf, &wait_ns);
     if (ns > 0 || nf > 0) {
+      if (ns > 0) timer_signals_queued = 1;
       pthread_mutex_unlock(&lock);
       for (int i = 0; i < ns; i++) __chronolog_signals_timer(sigs[i]);
       for (int i = 0; i < nf; i++) fns[i](vals[i]);
@@ -215,8 +225,21 @@ static int begin(void) {
   return rc;
 }
 
-/* Synchronous check called from timer queries and signal dispatch so busy CPU loops see due timers immediately. */
+/* Synchronous check called from signal dispatch so busy CPU loops see due timers and RLIMIT_CPU promptly. */
 void __chronolog_timers_check(void) {
+  if (__chronolog_rlimit_cur) {
+    static uint64_t last_cpu_warn;
+    rlim_t soft = __chronolog_rlimit_cur(RLIMIT_CPU);
+    rlim_t hard = __chronolog_rlimit_max ? __chronolog_rlimit_max(RLIMIT_CPU) : RLIM_INFINITY;
+    if (soft != RLIM_INFINITY || hard != RLIM_INFINITY) {
+      uint64_t secs = (uint64_t)clock_now(__WASI_CLOCKID_PROCESS_CPUTIME_ID) / SECOND;
+      if (hard != RLIM_INFINITY && secs >= hard) raise(SIGKILL);
+      if (soft != RLIM_INFINITY && secs >= soft && secs > last_cpu_warn) {
+        last_cpu_warn = secs;
+        raise(SIGXCPU);
+      }
+    }
+  }
   if (!any_active()) return;
   if (pthread_mutex_trylock(&lock) != 0) return;
   int sigs[36];
@@ -234,20 +257,27 @@ void __chronolog_timers_none(void) {
   for (int i = 0; i < 3; i++) itimers[i].due = itimers[i].every = 0;
   memset(ptimers, 0, sizeof ptimers);
   waits = 0;
+  timer_signals_queued = 0;
   pthread_mutex_init(&lock, NULL);
 }
 
-W int getitimer(int which, struct itimerval *is) {
-  if (which < ITIMER_REAL || which > ITIMER_PROF) return fail(EINVAL);
-  __chronolog_timers_check();
+static void read_itimer_locked(int which, struct itimerval *is) {
   memset(is, 0, sizeof *is);
-  pthread_mutex_lock(&lock);
   struct itimer_slot *s = &itimers[which];
   if (s->due) {
     int64_t left = s->due - clock_now(s->clock);
     is->it_value = ns_to_tv(left > 0 ? left : 1);
     is->it_interval = ns_to_tv(s->every);
   }
+}
+
+W int getitimer(int which, struct itimerval *is) {
+  if (which < ITIMER_REAL || which > ITIMER_PROF) return fail(EINVAL);
+  if (!__chronolog_signals_is_apart() && (any_active() || timer_signals_queued)) {
+    __chronolog_signals_dispatch();
+  }
+  pthread_mutex_lock(&lock);
+  read_itimer_locked(which, is);
   pthread_mutex_unlock(&lock);
   return 0;
 }
@@ -257,9 +287,9 @@ W int setitimer(int which, const struct itimerval *restrict next, struct itimerv
   if (next->it_value.tv_sec < 0 || next->it_value.tv_usec < 0 || next->it_value.tv_usec > 999999 ||
       next->it_interval.tv_sec < 0 || next->it_interval.tv_usec < 0 || next->it_interval.tv_usec > 999999) return fail(EINVAL);
   struct itimerval was;
-  if (getitimer(which, &was)) return -1;
   int64_t in = tv_to_ns(next->it_value);
   pthread_mutex_lock(&lock);
+  read_itimer_locked(which, &was);
   int rc = in ? begin() : 0;
   if (!rc) {
     struct itimer_slot *s = &itimers[which];
@@ -323,18 +353,24 @@ W int timer_delete(timer_t timerid) {
   return 0;
 }
 
-W int timer_gettime(timer_t timerid, struct itimerspec *curr_value) {
-  if (!curr_value) return fail(EINVAL);
-  __chronolog_timers_check();
-  pthread_mutex_lock(&lock);
-  struct posix_timer *pt = lookup_ptimer(timerid);
-  if (!pt) { pthread_mutex_unlock(&lock); return fail(EINVAL); }
+static void read_ptimer_locked(struct posix_timer *pt, struct itimerspec *curr_value) {
   memset(curr_value, 0, sizeof *curr_value);
   if (pt->due) {
     int64_t left = pt->due - clock_now(pt->clock);
     curr_value->it_value = ns_to_ts(left > 0 ? left : 1);
     curr_value->it_interval = ns_to_ts(pt->every);
   }
+}
+
+W int timer_gettime(timer_t timerid, struct itimerspec *curr_value) {
+  if (!curr_value) return fail(EINVAL);
+  if (!__chronolog_signals_is_apart() && (any_active() || timer_signals_queued)) {
+    __chronolog_signals_dispatch();
+  }
+  pthread_mutex_lock(&lock);
+  struct posix_timer *pt = lookup_ptimer(timerid);
+  if (!pt) { pthread_mutex_unlock(&lock); return fail(EINVAL); }
+  read_ptimer_locked(pt, curr_value);
   pthread_mutex_unlock(&lock);
   return 0;
 }
@@ -343,11 +379,11 @@ W int timer_settime(timer_t timerid, int flags, const struct itimerspec *restric
   if (!new_value || (flags & ~TIMER_ABSTIME) != 0) return fail(EINVAL);
   if (!valid_ts(new_value->it_value) || !valid_ts(new_value->it_interval)) return fail(EINVAL);
   struct itimerspec was;
-  if (timer_gettime(timerid, &was)) return -1;
   int64_t val = ts_to_ns(new_value->it_value);
   pthread_mutex_lock(&lock);
   struct posix_timer *pt = lookup_ptimer(timerid);
   if (!pt) { pthread_mutex_unlock(&lock); return fail(EINVAL); }
+  read_ptimer_locked(pt, &was);
   int rc = val ? begin() : 0;
   if (!rc) {
     if (val) {

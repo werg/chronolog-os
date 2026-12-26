@@ -84,7 +84,15 @@ W int sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *set) {
 W int sched_getcpu(void) { return 0; }
 W int getloadavg(double *load, int n) { (void)load; (void)n; return -1; }
 
-W int getdtablesize(void) { return 1024; }
+W rlim_t __chronolog_rlimit_cur(int resource);
+
+W int getdtablesize(void) {
+  if (__chronolog_rlimit_cur) {
+    rlim_t cur = __chronolog_rlimit_cur(RLIMIT_NOFILE);
+    return cur < 1024 ? (int)cur : 1024;
+  }
+  return 1024;
+}
 
 long __chronolog_real_sysconf(int) __asm__("sysconf");
 /* wasi-libc has no limits to look up here, and answers with numbers of its own table. */
@@ -103,15 +111,6 @@ long sysconf(int name) {
     }
     default: return __chronolog_real_sysconf(name);
   }
-}
-W int getrlimit(int resource, struct rlimit *limit) {
-  limit->rlim_cur = limit->rlim_max = resource == RLIMIT_NOFILE ? 1024 : resource == RLIMIT_CORE ? 0 : RLIM_INFINITY;
-  return 0;
-}
-W int setrlimit(int resource, const struct rlimit *limit) {
-  struct rlimit now;
-  getrlimit(resource, &now);
-  return limit->rlim_cur == now.rlim_cur && limit->rlim_max == now.rlim_max ? 0 : fail(ENOSYS);
 }
 
 /* A write is in the process's file system when it returns. */

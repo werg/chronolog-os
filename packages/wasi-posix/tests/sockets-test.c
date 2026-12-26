@@ -472,9 +472,78 @@ static int rights(void) {
   return WIFEXITED(st) ? WEXITSTATUS(st) : 7;
 }
 
+/* Sends `text` with `count` descriptors, to `at` if a datagram names its receiver. */
+static ssize_t sends(int s, const char *text, const int *fds, size_t count, const struct sockaddr_un *at) {
+  union { char bytes[CMSG_SPACE(4 * sizeof(int))]; struct cmsghdr align; } data = {0};
+  struct iovec v = {(void *)text, strlen(text)};
+  struct msghdr m = {.msg_iov = &v, .msg_iovlen = 1, .msg_name = (void *)at, .msg_namelen = at ? sizeof *at : 0};
+  if (count) {
+    m.msg_control = data.bytes, m.msg_controllen = CMSG_SPACE(count * sizeof(int));
+    struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+    c->cmsg_level = SOL_SOCKET, c->cmsg_type = SCM_RIGHTS, c->cmsg_len = CMSG_LEN(count * sizeof(int));
+    memcpy(CMSG_DATA(c), fds, count * sizeof(int));
+  }
+  return sendmsg(s, &m, 0);
+}
+/* Receives up to `most` bytes in two pieces, and prints them, how many descriptors came of those there is `room` for, and the flags. */
+static int gets_(int s, size_t most, size_t room, int flags, int fds[4], struct sockaddr_un *at) {
+  union { char bytes[CMSG_SPACE(4 * sizeof(int))]; struct cmsghdr align; } data = {0};
+  char text[16] = "";
+  size_t half = most / 2;
+  struct iovec v[2] = {{text, half}, {text + half, most - half}};
+  struct msghdr m = {.msg_iov = v, .msg_iovlen = 2, .msg_control = room ? data.bytes : NULL, .msg_controllen = room ? CMSG_LEN(room * sizeof(int)) : 0,
+    .msg_name = at, .msg_namelen = at ? sizeof *at : 0};
+  ssize_t n = recvmsg(s, &m, flags);
+  struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+  int count = c ? (c->cmsg_len - CMSG_LEN(0)) / sizeof(int) : 0;
+  if (count) memcpy(fds, CMSG_DATA(c), count * sizeof(int));
+  printf("%zd '%.*s' %d%s%s\n", n, n > 0 ? (int)n : 0, text, count, m.msg_flags & MSG_CTRUNC ? " cut" : "", m.msg_flags & MSG_TRUNC ? " short" : "");
+  return count;
+}
+/* A descriptor comes with the bytes that it was sent with */
+static int passing(void) {
+  int s[2], d[2], p[2], got[4], bound = socket(AF_UNIX, SOCK_DGRAM, 0);
+  char text[8];
+  struct sockaddr_un at = {.sun_family = AF_UNIX, .sun_path = "/tmp/passing"}, from;
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, s) || socketpair(AF_UNIX, SOCK_DGRAM, 0, d) || pipe(p)) return 1;
+  sends(s[0], "ab", NULL, 0, NULL), sends(s[0], "cd", p, 1, NULL), sends(s[0], "ef", (int[]){p[1], p[1], p[1]}, 3, NULL);
+  gets_(s[1], 1, 4, 0, got, NULL);
+  gets_(s[1], 8, 4, MSG_CMSG_CLOEXEC, got, NULL);
+  int r = got[0];
+  printf("%d ", fcntl(r, F_GETFD) == FD_CLOEXEC);
+  gets_(s[1], 8, 2, MSG_WAITALL, got, NULL);
+  printf("%d ", fcntl(got[0], F_GETFD) == 0);
+  write(got[1], "pipe", 4);
+  close(p[0]), close(p[1]), close(got[0]), close(got[1]);
+  /* All its writers are gone, also the one that there was no room for */
+  P(read(r, text, sizeof text));
+  P(read(r, text, sizeof text));
+  close(r);
+  printf("%.4s\n", text);
+  /* A datagram has its own, which one read past it closes */
+  pipe(p);
+  bind(bound, A(at));
+  sends(d[0], "one", p, 2, NULL), sends(d[0], "two", NULL, 0, NULL), sends(d[0], "three", p + 1, 1, NULL);
+  close(p[1]);
+  gets_(d[1], 2, 4, 0, got, NULL);
+  close(got[0]), close(got[1]);
+  gets_(d[1], 8, 4, 0, got, NULL);
+  P(recv(d[1], text, sizeof text, 0));
+  printf("%zd\n", read(p[0], text, sizeof text));
+  sends(d[0], "to", p, 1, &at);
+  int c = socket(AF_UNIX, SOCK_DGRAM, 0);
+  printf("%zd ", sends(c, "named", p, 1, &at));
+  gets_(bound, 8, 4, 0, got, &from);
+  int tcp_ = socket(AF_INET, SOCK_DGRAM, 0);
+  printf("%d ", sends(s[0], "x", (int[]){999}, 1, NULL) < 0 && errno == EBADF);
+  printf("%d ", sends(tcp_, "x", p, 1, NULL) < 0);
+  printf("%d\n", recvmsg(s[1], &(struct msghdr){.msg_iov = &(struct iovec){text, 1}, .msg_iovlen = 1}, MSG_DONTWAIT) < 0 && errno == EAGAIN);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   static const struct { const char *name; int (*run)(void); } cases[] = {
-    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}, {"rights", rights}};
+    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}, {"rights", rights}, {"passing", passing}};
   for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
   return 64;
 }

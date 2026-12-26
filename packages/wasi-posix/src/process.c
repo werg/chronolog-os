@@ -5,11 +5,18 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <wasi/api.h>
 #include "internal.h"
 
 #define MAX_FDS 1024
+__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
+static int max_open_fds(void) {
+  if (!__chronolog_rlimit_cur) return MAX_FDS;
+  rlim_t lim = __chronolog_rlimit_cur(RLIMIT_NOFILE);
+  return lim < MAX_FDS ? (int)lim : MAX_FDS;
+}
 /* As many as a `posix-processes-v1` run allows; another run's posix_spawn answers EAGAIN past 128. */
 #define MAX_CHILDREN 4096
 
@@ -69,6 +76,12 @@ int pipe2(int fds[2], int flags) {
   int32_t out[2];
   int rc = __chronolog_ext_pipe(out);
   if (rc) return fail(rc);
+  int lim = max_open_fds();
+  if (out[0] >= lim || out[1] >= lim) {
+    close(out[0]);
+    close(out[1]);
+    return fail(EMFILE);
+  }
   fds[0] = out[0];
   fds[1] = out[1];
   __chronolog_cloexec_set(fds[0], (flags & O_CLOEXEC) != 0);
@@ -81,9 +94,11 @@ int pipe2(int fds[2], int flags) {
 int pipe(int fds[2]) { return pipe2(fds, 0); }
 
 static int dup_at(int fd, int min, int close_on_exec) {
+  int lim = max_open_fds();
   if (min < 0 || min >= MAX_FDS) return fail(EINVAL);
   if (!is_open(fd)) return fail(EBADF);
-  for (int to = min; to < MAX_FDS; to++) {
+  if (min >= lim) return fail(EMFILE);
+  for (int to = min; to < lim; to++) {
     if (is_open(to)) continue;
     int rc = __chronolog_ext_dup2(fd, to);
     if (rc) return fail(rc);
@@ -96,7 +111,7 @@ static int dup_at(int fd, int min, int close_on_exec) {
 int dup(int fd) { return dup_at(fd, 0, 0); }
 
 int dup2(int from, int to) {
-  if (to < 0 || to >= MAX_FDS) return fail(EBADF);
+  if (to < 0 || to >= max_open_fds()) return fail(EBADF);
   int rc = __chronolog_ext_dup2(from, to);
   if (rc) return fail(rc);
   if (from != to) __chronolog_cloexec_set(to, 0);

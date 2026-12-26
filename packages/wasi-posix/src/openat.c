@@ -11,10 +11,13 @@
  * has it without the rest of this library, and so without a mask (WASI_ALONE). */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <wasi/api.h>
 
 __attribute__((weak)) void __chronolog_created_mode(int fd, mode_t mode);
+__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
 int __chronolog_umask(void);
 /* Linked in with fchdir. */
 __attribute__((weak)) void __chronolog_opened(int fd, int at, const char *path);
@@ -42,6 +45,14 @@ int __wasilibc_nocwd_openat_nomode(int fd, const char *path, int flags) {
     (flags >> 12) & 0xfff, rights & given, given, flags & 0xfff, &made);
   if (error) { errno = error; return -1; }
 #ifndef WASI_ALONE
+  if (__chronolog_rlimit_cur) {
+    rlim_t lim = __chronolog_rlimit_cur(RLIMIT_NOFILE);
+    if ((rlim_t)made >= lim) {
+      close((int)made);
+      errno = EMFILE;
+      return -1;
+    }
+  }
   if (masked) __chronolog_created_mode((int)made, 0666 & ~(mode_t)__chronolog_umask());
 #endif
   if (__chronolog_opened && !(mode & O_WRONLY)) __chronolog_opened((int)made, fd, path);

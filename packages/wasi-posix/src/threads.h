@@ -44,8 +44,10 @@ void __chronolog_signals_begin(unsigned long long blocked);
 void __chronolog_signals_direct(pthread_t t, int sig);
 /* The timer's thread takes no signal, and gives the process a timer signal (SIGALRM, SIGVTALRM, SIGPROF, or custom). */
 void __chronolog_signals_apart(void);
+int __chronolog_signals_is_apart(void);
 void __chronolog_signals_timer(int sig);
 __attribute__((weak)) void __chronolog_timers_check(void);
+__attribute__((weak)) void __chronolog_timers_drained(void);
 
 #endif
 #endif

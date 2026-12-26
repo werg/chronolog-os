@@ -12,11 +12,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <wasi/api.h>
 #include "internal.h"
+
+__attribute__((weak)) rlim_t __chronolog_rlimit_cur(int resource);
+static int over_nofile(int fd) {
+  if (!__chronolog_rlimit_cur) return 0;
+  return (rlim_t)fd >= __chronolog_rlimit_cur(RLIMIT_NOFILE);
+}
 
 enum { UNIX = 1, INET = 2, STREAM = 1, DGRAM = 2, PEEK = 1, DONT_WAIT = 2, NAME = CHRONOLOG_SOCKET_NAME };
 void __chronolog_cloexec_set(int fd, int on);
@@ -74,7 +81,9 @@ int socket(int domain, int type, int protocol) {
   if (!t) return fail(domain == AF_INET && (type & 0xff) == SOCK_RAW ? EPERM : EPROTONOSUPPORT);
   if (protocol && (domain == AF_UNIX || protocol != (t == STREAM ? IPPROTO_TCP : IPPROTO_UDP))) return fail(EPROTONOSUPPORT);
   int32_t rc = __chronolog_ext_sock_open(domain == AF_UNIX ? UNIX : INET, t, &fd);
-  return rc ? fail(rc) : with_flags(fd, type);
+  if (rc) return fail(rc);
+  if (over_nofile(fd)) { close(fd); return fail(EMFILE); }
+  return with_flags(fd, type);
 }
 
 int socketpair(int domain, int type, int protocol, int fds[2]) {
@@ -83,6 +92,11 @@ int socketpair(int domain, int type, int protocol, int fds[2]) {
   if (!t || protocol) return fail(EPROTONOSUPPORT);
   int32_t rc = __chronolog_ext_sock_pair(t, fds);
   if (rc) return fail(rc);
+  if (over_nofile(fds[0]) || over_nofile(fds[1])) {
+    close(fds[0]);
+    close(fds[1]);
+    return fail(EMFILE);
+  }
   with_flags(fds[0], type);
   with_flags(fds[1], type);
   return 0;
@@ -242,6 +256,7 @@ int accept4(int fd, struct sockaddr *restrict at, socklen_t *restrict len, int f
     rc = __chronolog_ext_sock_accept(fd, &accepted);
   } while (rc && again(fd, rc, 0));
   if (rc) return -1;
+  if (over_nofile(accepted)) { close(accepted); return fail(EMFILE); }
   if (at) getpeername(accepted, at, len);
   with_flags(accepted, flags);
   if (fd < DESCRIPTORS && accepted < DESCRIPTORS) options[accepted] = options[fd];
@@ -251,13 +266,18 @@ int accept(int fd, struct sockaddr *restrict at, socklen_t *restrict len) { retu
 
 int shutdown(int fd, int how) { return kind(fd) < 0 ? -1 : result(__chronolog_ext_sock_shutdown(fd, how)); }
 
+int __chronolog_sock_named(int fd, const struct sockaddr *at, socklen_t at_len, char name[NAME]) {
+  int type = kind(fd);
+  if (type < 0) return -1;
+  /* A stream goes to who it is connected with */
+  if (!at || !at_len || type != SOCK_DGRAM) return 0;
+  return same_family(fd, at) ? -1 : named(at, at_len, name, 0);
+}
 ssize_t sendto(int fd, const void *data, size_t len, int flags, const struct sockaddr *at, socklen_t at_len) {
   char name[NAME];
-  int type = kind(fd), n = 0, no_wait = flags & MSG_DONTWAIT;
-  if (type < 0) return -1;
+  int n = __chronolog_sock_named(fd, at, at_len, name), no_wait = flags & MSG_DONTWAIT;
+  if (n < 0) return -1;
   if (flags & MSG_OOB) return fail(EOPNOTSUPP);
-  /* A stream goes to who it is connected with */
-  if (at && at_len && type == SOCK_DGRAM && (same_family(fd, at) || (n = named(at, at_len, name, 0)) < 0)) return -1;
   uint32_t sent;
   int32_t rc;
   do {
@@ -271,7 +291,14 @@ ssize_t sendto(int fd, const void *data, size_t len, int flags, const struct soc
 }
 ssize_t send(int fd, const void *data, size_t len, int flags) { return sendto(fd, data, len, flags, NULL, 0); }
 
-static ssize_t receive(int fd, void *data, size_t len, int flags, struct sockaddr *at, socklen_t *at_len, uint32_t *whole) {
+/* Who sent a datagram, as `recvfrom` says it. */
+void __chronolog_sock_from(int fd, const char *name, size_t len, struct sockaddr *at, socklen_t *at_len) {
+  uint32_t is[2];
+  char none[1];
+  __chronolog_ext_sock_name(fd, 0, none, 0, is);
+  address(name, len, is[1], at, at_len);
+}
+ssize_t recvfrom(int fd, void *restrict data, size_t len, int flags, struct sockaddr *restrict at, socklen_t *restrict at_len) {
   char name[NAME];
   uint32_t got[3];
   int type = kind(fd), no_wait = flags & MSG_DONTWAIT;
@@ -288,29 +315,17 @@ static ssize_t receive(int fd, void *data, size_t len, int flags, struct sockadd
     done += got[0];
     if (type == SOCK_DGRAM || !(flags & MSG_WAITALL) || flags & MSG_PEEK || done == len || !got[0]) break;
   }
-  if (whole) *whole = type == SOCK_DGRAM ? got[2] : done;
   if (at_len) {
     if (type == SOCK_STREAM) *at_len = 0;
-    else if (at) {
-      uint32_t is[2];
-      char none[1];
-      __chronolog_ext_sock_name(fd, 0, none, 0, is);
-      address(name, got[1], is[1], at, at_len);
-    }
+    else if (at) __chronolog_sock_from(fd, name, got[1], at, at_len);
   }
   return done;
 }
-ssize_t recvfrom(int fd, void *restrict data, size_t len, int flags, struct sockaddr *restrict at, socklen_t *restrict at_len) {
-  return receive(fd, data, len, flags, at, at_len, NULL);
-}
-ssize_t recv(int fd, void *data, size_t len, int flags) { return receive(fd, data, len, flags, NULL, NULL, NULL); }
+ssize_t recv(int fd, void *data, size_t len, int flags) { return recvfrom(fd, data, len, flags, NULL, NULL); }
 
-/* Shared helper for msg.c (sendmsg/recvmsg kept in a separate object so programs that never call
- * sendmsg/recvmsg do not import wasi_ext.sock_send_fds / sock_recv_fds). */
 int __chronolog_sock_again(int fd, int32_t rc, int no_wait) { return again(fd, rc, no_wait); }
-ssize_t __chronolog_sock_receive(int fd, void *data, size_t len, int flags, struct sockaddr *at, socklen_t *at_len, uint32_t *whole) {
-  return receive(fd, data, len, flags, at, at_len, whole);
-}
+/* A descriptor that somebody sent has a number of this process, which may have been another's. */
+void __chronolog_sock_came(int fd, int cloexec) { with_flags(fd, cloexec ? SOCK_CLOEXEC : 0); }
 
 int setsockopt(int fd, int level, int option, const void *value, socklen_t len) {
   int bit = option_bit(level, option), on;

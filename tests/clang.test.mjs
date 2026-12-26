@@ -182,6 +182,8 @@ const SOCKETS = {
   told: '0 1 0 1 0 0.0.0.0 0 127.0.0.1 127.0.0.1\n0 0 4 0 4 peer 1\n0',
   child: '3 0 1 1 1 1 5 1 1 0 1 7\n0',
   gone: '0 1111 1011 1111 0 1011\n1111 1111 1 1 1 1\n0',
+  rights: 'pipe:file\n0',
+  passing: "1 'a' 0\n3 'bcd' 1\n1 2 'ef' 2 cut\n1 4 0 pipe\n2 'on' 2 short\n3 'two' 0\n5 0\n5 2 'to' 1\n1 1 1\n0",
 }
 
 test('programs of one job talk over sockets as on Linux', { timeout: 600_000 }, async t => {

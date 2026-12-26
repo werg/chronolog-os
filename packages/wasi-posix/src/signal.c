@@ -194,6 +194,7 @@ void __chronolog_signals_direct(pthread_t t, int sig) {
   }
 }
 void __chronolog_signals_apart(void) { blocked = ~0ull; apart = 1; tell(); }
+int __chronolog_signals_is_apart(void) { return apart; }
 void __chronolog_signals_timer(int sig) {
   /* As the runtime does with another process's: one that nobody takes ends a process that computes, too */
   tell();
@@ -204,17 +205,21 @@ static void offer(void) {}
 #endif
 
 int __chronolog_signals_dispatch(void) {
+#ifdef _REENTRANT
+  if (apart) return 0;
+#endif
   volatile char frame = 0;
   forget_left_handlers(&frame);
   if (depth > 8) return 0;
-#ifdef _REENTRANT
-  if (!apart && __chronolog_timers_check) __chronolog_timers_check();
-#endif
   for (;;) {
     int32_t sig = 0;
     if (__chronolog_ext_sig_next(&sig) || sig <= 0) break;
     if (valid(sig)) pending |= BIT(sig);
   }
+#ifdef _REENTRANT
+  if (__chronolog_timers_drained) __chronolog_timers_drained();
+  if (__chronolog_timers_check) __chronolog_timers_check();
+#endif
   unsigned long before = handled;
   int interrupted = deliver_pending();
   offer();
@@ -222,6 +227,41 @@ int __chronolog_signals_dispatch(void) {
 }
 
 unsigned long __chronolog_signals_handled(void) { return handled; }
+
+/* Inherit signal mask and SIG_IGN dispositions across posix_spawn/exec (spawn.c). */
+unsigned long long __chronolog_signals_spawn_mask(const sigset_t *override) {
+  return override ? to_mask(override) : blocked;
+}
+
+unsigned long long __chronolog_signals_spawn_ign(const sigset_t *reset_def) {
+  unsigned long long ign = 0;
+  for (int s = 1; s <= MAX_SIGNAL; s++) {
+    if (actions[s].sa_handler == SIG_IGN) ign |= BIT(s);
+  }
+  if (reset_def) ign &= ~to_mask(reset_def);
+  return ign & ~(BIT(SIGKILL) | BIT(SIGSTOP));
+}
+
+__attribute__((constructor(101))) static void chronolog_initial_signals(void) {
+  int changed = 0;
+  const char *m = getenv("CHRONOLOG_SIGMASK");
+  if (m && *m) {
+    blocked = strtoull(m, NULL, 16) & ~(BIT(SIGKILL) | BIT(SIGSTOP));
+    unsetenv("CHRONOLOG_SIGMASK");
+    changed = 1;
+  }
+  const char *ign = getenv("CHRONOLOG_SIGIGN");
+  if (ign && *ign) {
+    unsigned long long mask = strtoull(ign, NULL, 16) & ~(BIT(SIGKILL) | BIT(SIGSTOP));
+    for (int s = 1; s <= MAX_SIGNAL; s++) {
+      if (mask & BIT(s)) actions[s].sa_handler = SIG_IGN;
+    }
+    unsetenv("CHRONOLOG_SIGIGN");
+    changed = 1;
+  }
+  if (changed) tell();
+  errno = 0;
+}
 
 int sigaction(int sig, const struct sigaction *restrict act, struct sigaction *restrict old) {
   if (!valid(sig) || (act && (sig == SIGKILL || sig == SIGSTOP))) return fail(EINVAL);
@@ -246,8 +286,13 @@ void (*bsd_signal(int sig, void (*handler)(int)))(int) { return signal(sig, hand
 
 int siginterrupt(int sig, int flag) {
   if (!valid(sig)) return fail(EINVAL);
-  if (flag) interrupting |= BIT(sig);
-  else interrupting &= ~BIT(sig);
+  if (flag) {
+    interrupting |= BIT(sig);
+    actions[sig].sa_flags &= ~SA_RESTART;
+  } else {
+    interrupting &= ~BIT(sig);
+    actions[sig].sa_flags |= SA_RESTART;
+  }
   return 0;
 }
 
@@ -271,6 +316,11 @@ int pthread_sigmask(int how, const sigset_t *restrict set, sigset_t *restrict ol
 }
 
 int sigpending(sigset_t *set) {
+  for (;;) {
+    int32_t sig = 0;
+    if (__chronolog_ext_sig_next(&sig) || sig <= 0) break;
+    if (valid(sig)) pending |= BIT(sig);
+  }
   from_mask((pending | directed) & blocked, set);
   return 0;
 }

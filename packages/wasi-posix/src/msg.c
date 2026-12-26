@@ -1,143 +1,111 @@
 /* SPDX-License-Identifier: MIT */
-/* sendmsg and recvmsg with SCM_RIGHTS file descriptor passing over AF_UNIX sockets.
- * Kept in its own translation unit so programs that do not call sendmsg/recvmsg never import
- * wasi_ext.sock_send_fds or wasi_ext.sock_recv_fds. */
+/* sendmsg and recvmsg, with the descriptors that go over a Unix socket (SCM_RIGHTS). They have a file of
+ * their own, so that a program without them imports neither wasi_ext.sock_send_fds nor sock_recv_fds. */
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <unistd.h>
+#include <wasi/api.h>
 #include "internal.h"
 
-enum { PEEK = 1, DONT_WAIT = 2, MAX_RIGHTS = 253 };
-
-int __chronolog_sock_again(int fd, int32_t rc, int no_wait);
-ssize_t __chronolog_sock_receive(int fd, void *data, size_t len, int flags, struct sockaddr *at, socklen_t *at_len, uint32_t *whole);
+enum { PEEK = 1, DONT_WAIT = 2, MAX_RIGHTS = 253, NAME = CHRONOLOG_SOCKET_NAME };
 
 static ssize_t fail(int error) { errno = error; return -1; }
 
-static size_t total_iov(const struct msghdr *m) {
-  size_t n = 0;
-  for (int i = 0; i < m->msg_iovlen; i++) n += m->msg_iov[i].iov_len;
-  return n;
+/* The message's bytes in one piece: its only buffer, or `*made`, which the caller frees. NULL: there is no memory. */
+static char *whole(const struct msghdr *m, size_t *len, char **made) {
+  *len = 0;
+  *made = NULL;
+  for (int i = 0; i < m->msg_iovlen; i++) *len += m->msg_iov[i].iov_len;
+  return m->msg_iovlen == 1 ? m->msg_iov->iov_base : (*made = malloc(*len + 1));
 }
 
 ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
   int32_t fds[MAX_RIGHTS];
-  size_t nfds = 0;
+  size_t nfds = 0, len, at = 0;
   if (m->msg_control && m->msg_controllen) {
     for (struct cmsghdr *c = CMSG_FIRSTHDR(m); c; c = CMSG_NXTHDR((struct msghdr *)m, c)) {
       if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) return fail(EOPNOTSUPP);
-      if (c->cmsg_len < CMSG_LEN(0)) return fail(EINVAL);
-      size_t dlen = (size_t)c->cmsg_len - CMSG_LEN(0);
-      if (dlen % sizeof(int) != 0) return fail(EINVAL);
-      size_t count = dlen / sizeof(int);
-      if (nfds + count > MAX_RIGHTS) return fail(EINVAL);
-      memcpy(fds + nfds, CMSG_DATA(c), dlen);
+      size_t bytes = c->cmsg_len < CMSG_LEN(0) ? 1 : (size_t)c->cmsg_len - CMSG_LEN(0), count = bytes / sizeof(int);
+      if (bytes % sizeof(int) || nfds + count > MAX_RIGHTS) return fail(EINVAL);
+      memcpy(fds + nfds, CMSG_DATA(c), bytes);
       nfds += count;
     }
   }
-  size_t len = total_iov(m);
-  if (nfds == 0) {
-    if (m->msg_iovlen == 1) return sendto(fd, m->msg_iov->iov_base, m->msg_iov->iov_len, flags, m->msg_name, m->msg_name ? m->msg_namelen : 0);
-    char *all = malloc(len + 1);
-    if (!all) return fail(ENOBUFS);
-    size_t at = 0;
-    for (int i = 0; i < m->msg_iovlen; at += m->msg_iov[i++].iov_len) memcpy(all + at, m->msg_iov[i].iov_base, m->msg_iov[i].iov_len);
-    ssize_t rc = sendto(fd, all, len, flags, m->msg_name, m->msg_name ? m->msg_namelen : 0);
-    int error = errno;
-    free(all);
-    errno = error;
-    return rc;
+  char *made, *data = whole(m, &len, &made);
+  if (!data && len) return fail(ENOBUFS);
+  if (made) for (int i = 0; i < m->msg_iovlen; at += m->msg_iov[i++].iov_len) memcpy(made + at, m->msg_iov[i].iov_base, m->msg_iov[i].iov_len);
+  ssize_t sent = -1;
+  if (!nfds) sent = sendto(fd, data, len, flags, m->msg_name, m->msg_name ? m->msg_namelen : 0);
+  else if (flags & MSG_OOB) errno = EOPNOTSUPP;
+  else {
+    char name[NAME];
+    int n = __chronolog_sock_named(fd, m->msg_name, m->msg_name ? m->msg_namelen : 0, name), no_wait = flags & MSG_DONTWAIT;
+    uint32_t went = 0;
+    int32_t rc = 0;
+    if (n >= 0) {
+      do {
+        CHRONOLOG_CANCELLATION_POINT();
+        rc = __chronolog_ext_sock_send_fds(fd, data, len, no_wait ? DONT_WAIT : 0, name, n, fds, nfds, &went);
+      } while (rc && __chronolog_sock_again(fd, rc, no_wait));
+      if (rc == EPIPE && !(flags & MSG_NOSIGNAL)) { raise(SIGPIPE); errno = EPIPE; }
+      if (!rc) sent = went;
+    }
   }
-  if (flags & MSG_OOB) return fail(EOPNOTSUPP);
-  const void *buf = m->msg_iovlen == 1 ? m->msg_iov->iov_base : NULL;
-  char *heap = NULL;
-  if (!buf) {
-    heap = malloc(len + 1);
-    if (!heap) return fail(ENOBUFS);
-    size_t at = 0;
-    for (int i = 0; i < m->msg_iovlen; at += m->msg_iov[i++].iov_len) memcpy(heap + at, m->msg_iov[i].iov_base, m->msg_iov[i].iov_len);
-    buf = heap;
-  }
-  int no_wait = flags & MSG_DONTWAIT;
-  uint32_t sent = 0;
-  int32_t rc;
-  do {
-    CHRONOLOG_CANCELLATION_POINT();
-    rc = __chronolog_ext_sock_send_fds(fd, buf, len, no_wait ? DONT_WAIT : 0, fds, nfds, &sent);
-  } while (rc && __chronolog_sock_again(fd, rc, no_wait));
-  free(heap);
-  if (rc == EPIPE && !(flags & MSG_NOSIGNAL)) { raise(SIGPIPE); errno = EPIPE; }
-  return rc ? -1 : (ssize_t)sent;
+  int error = errno;
+  free(made);
+  errno = error;
+  return sent;
 }
 
 ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
-  size_t len = total_iov(m);
-  int wants_cmsg = m->msg_control && m->msg_controllen >= CMSG_SPACE(sizeof(int));
-  if (wants_cmsg) {
-    uint32_t info[2] = {0, 0};
-    char none[1];
-    if (__chronolog_ext_sock_name(fd, 0, none, 0, info) == 0 && info[1] == 1 /* AF_UNIX */) {
-      if (flags & MSG_OOB) return fail(EINVAL);
-      size_t cap = ((size_t)m->msg_controllen - CMSG_LEN(0)) / sizeof(int);
-      if (cap > MAX_RIGHTS) cap = MAX_RIGHTS;
-      int32_t fds[MAX_RIGHTS];
-      char *all = m->msg_iovlen == 1 ? m->msg_iov->iov_base : malloc(len + 1);
-      if (!all && m->msg_iovlen != 1) return fail(ENOBUFS);
-      int no_wait = flags & MSG_DONTWAIT;
-      uint32_t got[2] = {0, 0};
-      int32_t rc;
-      do {
-        CHRONOLOG_CANCELLATION_POINT();
-        rc = __chronolog_ext_sock_recv_fds(fd, all, len, (flags & MSG_PEEK ? PEEK : 0) | (no_wait ? DONT_WAIT : 0), fds, cap, got);
-      } while (rc && __chronolog_sock_again(fd, rc, no_wait));
-      int error = errno;
-      if (rc) {
-        if (m->msg_iovlen != 1) free(all);
-        errno = error;
-        return -1;
-      }
-      if (m->msg_iovlen != 1) {
-        size_t at = 0;
-        for (int i = 0; i < m->msg_iovlen && at < got[0]; i++) {
-          size_t part = got[0] - at < m->msg_iov[i].iov_len ? got[0] - at : m->msg_iov[i].iov_len;
-          memcpy(m->msg_iov[i].iov_base, all + at, part);
-          at += part;
-        }
-        free(all);
-      }
-      if (m->msg_name) m->msg_namelen = 0;
-      if (got[1] > 0) {
-        struct cmsghdr *c = CMSG_FIRSTHDR(m);
-        c->cmsg_level = SOL_SOCKET;
-        c->cmsg_type = SCM_RIGHTS;
-        c->cmsg_len = (socklen_t)CMSG_LEN(got[1] * sizeof(int));
-        memcpy(CMSG_DATA(c), fds, got[1] * sizeof(int));
-        m->msg_controllen = (socklen_t)CMSG_SPACE(got[1] * sizeof(int));
-      } else {
-        m->msg_controllen = 0;
-      }
-      m->msg_flags = 0;
-      return (ssize_t)got[0];
-    }
+  int32_t fds[MAX_RIGHTS];
+  char name[NAME], *made, *data;
+  uint32_t got[4] = {0};
+  size_t len, done = 0, at = 0, nfds = 0;
+  __wasi_fdstat_t st;
+  int rc = __wasi_fd_fdstat_get(fd, &st), no_wait = flags & MSG_DONTWAIT;
+  if (rc) return fail(rc);
+  if (flags & MSG_OOB) return fail(EINVAL);
+  if (!(data = whole(m, &len, &made)) && len) return fail(ENOBUFS);
+  for (;;) {
+    do {
+      CHRONOLOG_CANCELLATION_POINT();
+      rc = __chronolog_ext_sock_recv_fds(fd, data + done, len - done, (flags & MSG_PEEK ? PEEK : 0) | (no_wait ? DONT_WAIT : 0), name, sizeof name, fds, MAX_RIGHTS, got);
+    } while (rc && __chronolog_sock_again(fd, rc, no_wait));
+    if (rc) break;
+    done += got[0];
+    nfds = got[3];
+    /* As on Linux, even MSG_WAITALL ends with the message whose descriptors came */
+    if (st.fs_filetype != __WASI_FILETYPE_SOCKET_STREAM || !(flags & MSG_WAITALL) || flags & MSG_PEEK || nfds || done == len || !got[0]) break;
   }
-  char *all = m->msg_iovlen == 1 ? m->msg_iov->iov_base : malloc(len + 1);
-  uint32_t whole = 0;
-  if (!all && m->msg_iovlen != 1) return fail(ENOBUFS);
-  ssize_t got = __chronolog_sock_receive(fd, all, len, flags, m->msg_name, m->msg_name ? &m->msg_namelen : NULL, &whole);
   int error = errno;
-  if (m->msg_iovlen != 1) {
-    size_t at = 0;
-    for (int i = 0; i < m->msg_iovlen && (ssize_t)at < got; i++) {
-      size_t part = (size_t)got - at < m->msg_iov[i].iov_len ? (size_t)got - at : m->msg_iov[i].iov_len;
-      memcpy(m->msg_iov[i].iov_base, all + at, part);
-      at += part;
-    }
-    free(all);
+  if (made) for (int i = 0; i < m->msg_iovlen && at < done; i++) {
+    size_t part = done - at < m->msg_iov[i].iov_len ? done - at : m->msg_iov[i].iov_len;
+    memcpy(m->msg_iov[i].iov_base, made + at, part);
+    at += part;
   }
-  m->msg_controllen = 0;
-  m->msg_flags = got >= 0 && whole > (size_t)got ? MSG_TRUNC : 0;
-  errno = error;
-  return got;
+  free(made);
+  if (rc && !done) return fail(error);
+
+  m->msg_flags = 0;
+  if (st.fs_filetype == __WASI_FILETYPE_SOCKET_STREAM) m->msg_namelen = 0;
+  else {
+    if (got[2] > got[0]) m->msg_flags |= MSG_TRUNC;
+    if (m->msg_name) __chronolog_sock_from(fd, name, got[1], m->msg_name, &m->msg_namelen);
+  }
+  /* All that came have a number here. Those that the program has no room for are closed */
+  size_t room = m->msg_control && m->msg_controllen >= CMSG_LEN(0) ? (m->msg_controllen - CMSG_LEN(0)) / sizeof(int) : 0, keep = nfds < room ? nfds : room;
+  if (keep < nfds) m->msg_flags |= MSG_CTRUNC;
+  for (size_t i = keep; i < nfds; i++) close(fds[i]);
+  for (size_t i = 0; i < keep; i++) __chronolog_sock_came(fds[i], flags & MSG_CMSG_CLOEXEC);
+  if (keep) {
+    struct cmsghdr *c = CMSG_FIRSTHDR(m);
+    *c = (struct cmsghdr){.cmsg_len = CMSG_LEN(keep * sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};
+    memcpy(CMSG_DATA(c), fds, keep * sizeof(int));
+    if (CMSG_SPACE(keep * sizeof(int)) < m->msg_controllen) m->msg_controllen = CMSG_SPACE(keep * sizeof(int));
+  } else m->msg_controllen = 0;
+  return done;
 }

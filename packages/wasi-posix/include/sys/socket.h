@@ -27,6 +27,12 @@
 #ifndef SOMAXCONN
 #define SOMAXCONN 4096
 #endif
+#ifndef MSG_CTRUNC
+#define MSG_CTRUNC 0x0008
+#endif
+#ifndef MSG_CMSG_CLOEXEC
+#define MSG_CMSG_CLOEXEC 0x04000000
+#endif
 #ifndef MSG_OOB
 #define MSG_OOB 0x10000000
 #endif

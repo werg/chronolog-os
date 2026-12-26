@@ -60,9 +60,15 @@ int32_t __chronolog_ext_sock_name(int32_t fd, int32_t peer, char *address, size_
 /* Flags: 1 leaves what it reads, 2 does not wait. `got`: the bytes, the length of the address and of the whole datagram. */
 int32_t __chronolog_ext_sock_send(int32_t fd, const void *data, size_t len, int32_t flags, const char *address, size_t address_len, uint32_t *sent) CHRONOLOG_EXT(sock_send);
 int32_t __chronolog_ext_sock_recv(int32_t fd, void *data, size_t len, int32_t flags, char *address, size_t cap, uint32_t got[3]) CHRONOLOG_EXT(sock_recv);
-/* Atomic AF_UNIX payload + SCM_RIGHTS descriptor passing (`msg.c`). `got`: `[bytes, nfds]`. */
-int32_t __chronolog_ext_sock_send_fds(int32_t fd, const void *data, size_t len, int32_t flags, const int32_t *fds, size_t nfds, uint32_t *sent) CHRONOLOG_EXT(sock_send_fds);
-int32_t __chronolog_ext_sock_recv_fds(int32_t fd, void *data, size_t len, int32_t flags, int32_t *fds, size_t cap, uint32_t got[2]) CHRONOLOG_EXT(sock_recv_fds);
+/* The same with descriptors that go with the first byte (`msg.c`). `got` ends with how many came. */
+int32_t __chronolog_ext_sock_send_fds(int32_t fd, const void *data, size_t len, int32_t flags, const char *address, size_t address_len, const int32_t *fds, size_t nfds, uint32_t *sent) CHRONOLOG_EXT(sock_send_fds);
+int32_t __chronolog_ext_sock_recv_fds(int32_t fd, void *data, size_t len, int32_t flags, char *address, size_t cap, int32_t *fds, size_t fds_cap, uint32_t got[4]) CHRONOLOG_EXT(sock_recv_fds);
+struct sockaddr;
+/* What `msg.c` needs of `sockets.c`. `named`: the address that a datagram goes to, and its length, 0 for none and -1 with errno. */
+int __chronolog_sock_again(int fd, int32_t rc, int no_wait);
+int __chronolog_sock_named(int fd, const struct sockaddr *at, unsigned at_len, char name[CHRONOLOG_SOCKET_NAME]);
+void __chronolog_sock_from(int fd, const char *name, size_t len, struct sockaddr *at, unsigned *at_len);
+void __chronolog_sock_came(int fd, int cloexec);
 /* Memory at `at` that this program shares with an open file, or for -1 with the processes it forks. */
 int32_t __chronolog_ext_map_shared(void *at, size_t len, int32_t prot, int32_t fd, int64_t offset) CHRONOLOG_EXT(map_shared);
 int32_t __chronolog_ext_map_move(void *at, void *to, size_t len) CHRONOLOG_EXT(map_move);

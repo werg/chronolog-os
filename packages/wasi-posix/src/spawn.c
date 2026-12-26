@@ -17,6 +17,8 @@
 extern char **environ;
 int __chronolog_cloexec_get(int fd);
 int __chronolog_umask(void);
+__attribute__((weak)) unsigned long long __chronolog_signals_spawn_mask(const sigset_t *override);
+__attribute__((weak)) unsigned long long __chronolog_signals_spawn_ign(const sigset_t *reset_def);
 
 enum { FA_CLOSE, FA_DUP2, FA_OPEN, FA_CHDIR };
 
@@ -162,13 +164,10 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
   if (pid && !__chronolog_child_room()) return EAGAIN;
   if (attr) {
     int flags = attr->__flags;
-    sigset_t empty;
-    sigemptyset(&empty);
-    /* Children start with default dispositions and an empty mask; there are no sessions,
-     * user IDs or schedulers to set. A child's process group is its own, which is what group 0 asks for. */
+    /* There are no sessions, user IDs or schedulers to set. A child's process group is its own,
+     * which is what group 0 asks for. Signal masks and SIG_IGN resets are passed via env below. */
     if (flags & POSIX_SPAWN_SETPGROUP && attr->__pgrp) return ENOTSUP;
     if (flags & (POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return ENOTSUP;
-    if (flags & POSIX_SPAWN_SETSIGMASK && memcmp(&attr->__mask, &empty, sizeof empty)) return ENOTSUP;
   }
   struct buffer args = {0}, env = {0};
   struct chronolog_action *actions = NULL;
@@ -183,7 +182,8 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
   for (char *const *a = argv; *a; a++) if ((rc = append(&args, *a, strlen(*a) + 1))) goto done;
   /* PWD names the child's starting directory, set below. */
   for (char *const *e = envp ? envp : environ; e && *e; e++) {
-    if (!strncmp(*e, "PWD=", 4) || !strncmp(*e, "CHRONOLOG_UMASK=", 16)) continue;
+    if (!strncmp(*e, "PWD=", 4) || !strncmp(*e, "CHRONOLOG_UMASK=", 16) ||
+        !strncmp(*e, "CHRONOLOG_SIGMASK=", 18) || !strncmp(*e, "CHRONOLOG_SIGIGN=", 17)) continue;
     if (!strchr(*e, '=') || **e == '=') { rc = EINVAL; goto done; }
     if ((rc = append(&env, *e, strlen(*e) + 1))) goto done;
   }
@@ -191,6 +191,24 @@ static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, c
     char mask[24];
     int n = snprintf(mask, sizeof mask, "CHRONOLOG_UMASK=%03o", (unsigned)__chronolog_umask());
     if ((rc = append(&env, mask, (size_t)n + 1))) goto done;
+  }
+  if (__chronolog_signals_spawn_mask) {
+    const sigset_t *ov = attr && (attr->__flags & POSIX_SPAWN_SETSIGMASK) ? &attr->__mask : NULL;
+    unsigned long long sm = __chronolog_signals_spawn_mask(ov);
+    if (sm) {
+      char buf[40];
+      int n = snprintf(buf, sizeof buf, "CHRONOLOG_SIGMASK=%llx", sm);
+      if ((rc = append(&env, buf, (size_t)n + 1))) goto done;
+    }
+  }
+  if (__chronolog_signals_spawn_ign) {
+    const sigset_t *def = attr && (attr->__flags & POSIX_SPAWN_SETSIGDEF) ? &attr->__def : NULL;
+    unsigned long long si = __chronolog_signals_spawn_ign(def);
+    if (si) {
+      char buf[40];
+      int n = snprintf(buf, sizeof buf, "CHRONOLOG_SIGIGN=%llx", si);
+      if ((rc = append(&env, buf, (size_t)n + 1))) goto done;
+    }
   }
   int capacity = (fa ? fa->__count * 2 : 0) + 1024 + 2;
   if (!(actions = malloc((size_t)capacity * sizeof *actions))) { rc = ENOMEM; goto done; }
