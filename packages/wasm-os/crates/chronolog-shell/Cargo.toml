@@ -10,6 +10,7 @@ name = "chronolog-shell"
 path = "src/main.rs"
 
 [dependencies]
+chronolog-heap = { path = "../chronolog-heap" }
 chronolog-proc-sdk = { path = "../chronolog-proc-sdk" }
 regex = { version = "1", default-features = false, features = ["std", "perf-literal", "unicode-case", "unicode-perl"] }
 serde = "1"

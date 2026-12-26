@@ -146,7 +146,7 @@ fn run_mails(io: &mut Io, repo: &mut Repo) -> Res {
         let mail = parse_mail(&text)?;
         let quiet = repo.meta.op["quiet"] == true;
         if !quiet { out!(io, "Applying: {}", mail.subject); }
-        if let Err(e) = crate::patch::apply(&[], &repo.root, &Input::Given(mail.patch.as_bytes()), true) {
+        if let Err(e) = crate::patch::apply(&[], &repo.root, &Input::of(mail.patch.as_bytes()), true) {
             repo.save()?;
             return Err(Fail::new(128, format!("error: patch failed: {e}\nPatch failed at 0001 {}\nhint: Use 'git am --show-current-patch' to see the failed patch\nhint: When you have resolved this problem, run \"git am --continue\".\nhint: If you prefer to skip this patch, run \"git am --skip\" instead.\nhint: To restore the original branch and stop patching, run \"git am --abort\".", mail.subject)));
         }

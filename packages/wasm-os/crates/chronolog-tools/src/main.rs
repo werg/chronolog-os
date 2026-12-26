@@ -4,6 +4,9 @@ mod zip;
 
 use std::path::PathBuf;
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cwd = std::env::var("PWD")

@@ -1,4 +1,5 @@
 //! The commands about processes: those that run another one, locks, limits and `yes`.
+use crate::input::Input;
 use super::Shell;
 use crate::coreutils::resolve_path;
 use crate::support::{endless, unsupported};
@@ -31,7 +32,7 @@ const LIMITS: [(char, &str, &str); 8] = [
 impl Shell {
     /// `nohup`, `setsid` and `nice`: no hangup, terminal or other process to share time with, so
     /// the command just runs.
-    pub(super) fn run_as(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn run_as(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut at = 0;
         while let Some(flag) = args.get(at).filter(|a| a.starts_with('-') && a.len() > 1) {
             at += 1;
@@ -66,7 +67,7 @@ impl Shell {
     /// `flock [-sxnu] [-w secs] [-E code] file command...`, `-c string`, or `flock [options] fd`.
     /// Only a command inside another `flock` can find a lock held: then `-n` and `-w` give up, and
     /// without them the wait would never end. Runs at the same time do not see each other's locks.
-    pub(super) fn flock(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn flock(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut at, mut shared, mut gives_up, mut unlock, mut conflict) = (0, false, false, false, 1);
         while let Some(flag) = args.get(at).filter(|a| a.starts_with('-') && a.len() > 1) {
             at += 1;

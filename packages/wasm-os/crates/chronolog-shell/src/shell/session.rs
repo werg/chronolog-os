@@ -71,7 +71,7 @@ impl Shell {
                 return 1;
             };
             let from = self.cwd.clone();
-            if self.dispatch("cd", &[target], &[], stdout, stderr) != 0 { return 1; }
+            if self.dispatch("cd", &[target], &crate::input::Input::none(), stdout, stderr) != 0 { return 1; }
             let stack = Rc::make_mut(&mut self.dir_stack);
             match (command, operand) {
                 ("popd", _) => { stack.remove(0); }

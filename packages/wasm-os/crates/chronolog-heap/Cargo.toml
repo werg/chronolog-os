@@ -1,0 +1,6 @@
+[package]
+name = "chronolog-heap"
+version = "0.1.0"
+edition = "2021"
+description = "The allocator of the OS's Wasm programs: small blocks from lists of equal ones"
+publish = false

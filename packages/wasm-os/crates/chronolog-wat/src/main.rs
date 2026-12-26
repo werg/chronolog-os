@@ -100,6 +100,9 @@ fn run() -> Result<(), String> {
     }
 }
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("wasm-tools: {e}");

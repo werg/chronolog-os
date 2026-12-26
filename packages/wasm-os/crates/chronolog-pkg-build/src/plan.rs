@@ -83,6 +83,8 @@ const TOOLS: &[(&str, Tool)] = &[
     ("findutils", Tool::Commands(&["find", "xargs"])),
     ("gawk", Tool::Commands(&["gawk", "awk"])),
     ("gcc-wrapper", Tool::Compiler),
+    // `iconv` is a part of the C library, and the C library here has it too
+    ("glibc-iconv", Tool::Commands(&[])),
     // Data for glibc's locales, which tests ask for; the C library here reads none
     ("glibc-locales", Tool::Commands(&[])),
     ("gnugrep", Tool::Commands(&["grep", "egrep", "fgrep"])),

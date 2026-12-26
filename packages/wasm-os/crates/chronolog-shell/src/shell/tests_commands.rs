@@ -11,7 +11,7 @@ fn table(cases: &[(&str, i32, &str)]) {
         std::fs::create_dir(&dir).unwrap();
         let mut sh = Shell::new(dir.to_string_lossy().into_owned(), BTreeMap::new(), vec![]);
         let (mut out, mut err) = (vec![], vec![]);
-        let got = sh.run_script(script, b"", &mut out, &mut err);
+        let got = sh.run_script(script, &crate::input::Input::none(), &mut out, &mut err);
         std::fs::remove_dir_all(&dir).unwrap();
         let out = String::from_utf8_lossy(&out);
         if got != status || out != expected {
@@ -216,4 +216,67 @@ fn awk_and_git_times() {
 for d in local format-local:'%F %T %z %Z' iso-local default; do git log -1 --date="$d" --format=%ad; done; git log -1 --date=local | grep Date"#, 0,
             "Wed Nov 15 03:58:20 2023\n2023-11-15 03:58:20 +0545 +0545\n2023-11-15 03:58:20 +0545\nTue Nov 14 17:13:20 2023 -0500\nDate:   Wed Nov 15 03:58:20 2023\n"),
     ]);
+}
+
+/// Whole numbers and separators of one character go a shorter way, with the same results.
+#[test]
+fn numbers_and_separators_of_awk_and_seq() {
+    table(&[
+        ("seq -3 2 4; seq 5 -2 0; seq -w 8 11; seq 0.5 1 3; seq 1e3 1001; seq -s, 3; seq 1 0.5 2", 0,
+            "-3\n-1\n1\n3\n5\n3\n1\n08\n09\n10\n11\n0.5\n1.5\n2.5\n1000\n1001\n1,2,3\n1.0\n1.5\n2.0\n"),
+        ("seq 3 1", 0, ""),
+        (r#"printf '007;1e2;12345678901234567890;+5;0x1f; 42 \n' | awk -F';' '{print $1+0, $2+0, ($3 == 12345678901234567890), $4+0, $5+0, $6+0, ($6 == 42), ($1 == 7)}'"#, 0,
+            "7 100 1 5 0 42 1 1\n"),
+        (r"printf 'aéb|c' | awk -Fé '{print $2}'; printf 'a\\b' | awk -F'\\' '{print $2}'", 0, "b|c\nb\n"),
+        (r#"printf '1é2é3' | awk 'BEGIN{RS="é"} {n+=$1} /2/{k++} END{print NR, n, k}'"#, 0, "3 6 1\n"),
+    ]);
+}
+
+#[test]
+fn tar_updates_an_archive() {
+    table(&[
+        ("mkdir d; echo 1 > d/a; echo 2 > d/b; tar cf t.tar --mtime=2100-01-01 d; echo 3 > d/c; tar uvf t.tar d; tar tf t.tar; tar --update -f t.tar d; tar tf t.tar | wc -l", 0,
+            "d/c\nd/\nd/a\nd/b\nd/c\n4\n"),
+        ("echo 1 > a; tar cf t.tar --mtime=2000-01-01 a; echo 2 > a; tar uf t.tar a; tar tf t.tar; rm a; tar xf t.tar; cat a", 0, "a\na\n2\n"),
+        ("echo 1 > a; tar uf new.tar a; tar tf new.tar; tar uzf new.tgz a 2>&1", 2, "a\ntar: cannot update compressed archives\n"),
+    ]);
+}
+
+/// Patterns over a whole file, as nixpkgs' `substituteInPlace` has them: work that grows with the text, not with its square.
+#[test]
+fn patterns_over_long_texts() {
+    table(&[
+        (r#"t=$(seq 60000); a=${t//$'\n'5/<}; b=${t//[13]?/_}; c=${t%%7*}; d=${t#*59999}; e=${t//nothing*here/x}; f=${t/%6?000/end}; g=${t##*[!0-9]}
+echo ${#t} ${#a} ${#b} ${#c} "$d" ${#e} "${f: -9}" $g"#, 0, "348893 337782 290557 12 \n60000 348893 59999\nend 60000\n"),
+        (r#"x=aXbXc; echo ${x//X/} ${x/X/-} ${x//[Xb]/.} ${x/#a/_} ${x/%c/_} ${x/#X/_} ${x/%*X?/_} ${x//*/_} ${x%X*} ${x%%X*} ${x#*X} ${x##*X}; shopt -s nocasematch; echo ${x//x/-} ${x//A/-}"#, 0,
+            "abc a-bXc a...c _XbXc aXbX_ aXbXc _ _ aXb a bXc c\na-b-c -XbXc\n"),
+    ]);
+}
+
+/// All who read an input go on where the last one stopped. What bash and the GNU commands print.
+#[test]
+fn an_input_is_read_to_one_place() {
+    let dir = std::env::temp_dir().join(format!("chronolog-shell-place-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let numbers = "printf '1\\n2\\n3\\n4\\n5\\n' > in; ";
+    for (script, out) in [
+        ("(cat; echo -; cat) < in", "1\n2\n3\n4\n5\n-\n"),
+        ("{ head -n 1; echo -; sed 2q; echo -; cat; } < in", "1\n-\n2\n3\n-\n4\n5\n"),
+        ("{ read a; (read b; echo \"$b\"); cat; } < in", "2\n3\n4\n5\n"),
+        ("while read a; do echo \"[$a]\"; head -n 1; done < in", "[1]\n2\n[3]\n4\n[5]\n"),
+        ("exec 3< in; read -u 3 x; read y <&3; echo \"$x $y\"; head -n 1 <&3; cat <&3; echo 6 >> in; cat <&3", "1 2\n3\n4\n5\n6\n"),
+        ("exec 4<> in; read -u 4 a; echo X >&4; read -u 4 b; echo \"$a $b\"; cat in", "1 3\n1\nX\n3\n4\n5\n"),
+        ("f() { read a; echo \"f $a\"; }; { f; f; sh -c 'read x; echo \"in $x\"'; cat; } < in", "f 1\nf 2\nin 3\n4\n5\n"),
+        ("printf 'äöx\\n' | { read -n 2 a; echo \"$a\"; cat; }", "äö\nx\n"),
+        ("{ grep -m 1 '[24]'; echo -; cat; } < in", "2\n-\n3\n4\n5\n"),
+        ("{ dd bs=1 count=2 2> /dev/null; echo -; env cat; cat; } < in", "1\n-\n2\n3\n4\n5\n"),
+        ("{ true; ls > /dev/null; xargs echo; cat; } < in", "1 2 3 4 5\n"),
+        ("exec < in; read a; echo \"$a\"; (read b; echo \"$b\"); cat", "1\n2\n3\n4\n5\n"),
+    ] {
+        let (mut stdout, mut err) = (Vec::new(), Vec::new());
+        let mut sh = Shell::new(dir.to_string_lossy().into_owned(), Default::default(), Vec::new());
+        sh.run_script(&format!("{numbers}{script}"), &crate::input::Input::none(), &mut stdout, &mut err);
+        assert_eq!((String::from_utf8_lossy(&stdout), String::from_utf8_lossy(&err)), (out.into(), "".into()), "{script}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

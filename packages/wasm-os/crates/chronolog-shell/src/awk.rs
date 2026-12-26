@@ -6,7 +6,7 @@ use crate::format::printf;
 use crate::text::{date_text, days_of, regex_of};
 use crate::zone::Zone;
 use regex::Regex;
-use crate::support::{unsupported, left_input};
+use crate::support::unsupported;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
@@ -103,6 +103,15 @@ fn text_of(raw: &str) -> String {
     String::from_utf8_lossy(&escapes(&raw.replace("\\/", "/"), Escapes::Printf).0).into_owned()
 }
 
+/// The number `text` is, of which `number_len` has found that it is one, or nothing.
+fn parsed(text: &str) -> f64 {
+    // Fifteen digits are exact as they are
+    if text.len() <= 15 && text.bytes().all(|b| b.is_ascii_digit()) {
+        return text.bytes().fold(0u64, |n, b| n * 10 + u64::from(b - b'0')) as f64;
+    }
+    text.parse().unwrap_or(0.0)
+}
+
 /// How much of the start of `text` is a number.
 fn number_len(text: &str) -> usize {
     let bytes = text.as_bytes();
@@ -143,7 +152,7 @@ impl Value {
             Value::Number(n) => *n,
             Value::Text(s) | Value::Input(s) => {
                 let s = s.trim_start();
-                s[..number_len(s)].parse().unwrap_or(0.0)
+                parsed(&s[..number_len(s)])
             }
             Value::Unset => 0.0,
         }
@@ -156,7 +165,7 @@ impl Value {
             Value::Input(s) => {
                 let s = s.trim();
                 let len = number_len(s);
-                (len > 0 && len == s.len()).then(|| s.parse().unwrap_or(0.0))
+                (len > 0 && len == s.len()).then(|| parsed(s))
             }
             Value::Unset => Some(0.0),
             Value::Text(_) => None,
@@ -176,7 +185,7 @@ type Place = usize;
 
 enum Expr {
     Value(Value),
-    Regex(Regex),
+    Regex(Rc<Regex>),
     Field(Box<Expr>),
     Variable(Place),
     Element(Place, Vec<Expr>),
@@ -651,7 +660,7 @@ impl Parser {
         Ok(match token {
             Token::Number(n) => Expr::Value(Value::Number(n)),
             Token::Text(s) => Expr::Value(Value::text(s)),
-            Token::Regex(s) => Expr::Regex(compile(&s)?),
+            Token::Regex(s) => Expr::Regex(Rc::new(compile(&s)?)),
             Token::Op("$") => {
                 let step = if self.op("++") { Some(1.0) } else if self.op("--") { Some(-1.0) } else { None };
                 let of = self.primary()?;
@@ -747,7 +756,7 @@ struct Machine<'a> {
     inputs: Vec<String>,
     /// The text of the one that is read now.
     text: Option<String>,
-    stdin: &'a Input<'a>,
+    stdin: &'a Input,
     argv: [Place; 2],
     unread: bool,
     /// The input that is read, how far, and the files `getline < file` reads
@@ -842,7 +851,7 @@ impl Machine<'_> {
         if text.is_empty() { return Ok(Vec::new()); }
         if separator == " " { return Ok(text.split_ascii_whitespace().map(value).collect()); }
         if separator.is_empty() { return Ok(text.chars().map(|c| value(&c.to_string())).collect()); }
-        if separator.chars().count() == 1 && separator != "\\" { return Ok(text.split(separator).map(value).collect()); }
+        if let Some(c) = lone(separator) { return Ok(text.split(c).map(value).collect()); }
         let regex = self.regex(&separator.into())?;
         Ok(regex.split(text).map(value).collect())
     }
@@ -897,7 +906,7 @@ impl Machine<'_> {
 
     /// The regular expression an operand of `~` stands for.
     fn pattern(&mut self, expr: &Expr) -> Result<Rc<Regex>, Fault> {
-        if let Expr::Regex(regex) = expr { return Ok(Rc::new(regex.clone())); }
+        if let Expr::Regex(regex) = expr { return Ok(Rc::clone(regex)); }
         let value = self.eval(expr)?;
         let text = self.text(&value);
         self.regex(&text)
@@ -1472,12 +1481,18 @@ fn assignment(word: &str) -> Option<(&str, &str)> {
 }
 
 /// The next record of `text`, from `offset` on; an empty separator splits at blank lines.
+/// The character that `text` is, if it is one.
+fn lone(text: &str) -> Option<char> {
+    let mut all = text.chars();
+    all.next().filter(|_| all.as_str().is_empty())
+}
+
 fn next_record(text: &str, offset: &mut usize, separator: &str) -> Option<String> {
     let paragraphs = separator.is_empty();
     if paragraphs { *offset += text[*offset..].bytes().take_while(|b| *b == b'\n').count(); }
     let rest = &text[*offset..];
     if rest.is_empty() { return None; }
-    let found = if paragraphs { rest.find("\n\n").map(|at| (at, 2)) } else if separator.chars().count() == 1 { rest.find(separator).map(|at| (at, separator.len())) } else {
+    let found = if paragraphs { rest.find("\n\n").map(|at| (at, 2)) } else if let Some(c) = lone(separator) { rest.find(c).map(|at| (at, separator.len())) } else {
         compile(separator).ok()?.find(rest).map(|m| (m.start(), m.len()))
     };
     let (len, skipped) = found.unwrap_or((rest.len(), 0));
@@ -1561,7 +1576,7 @@ pub fn run(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &I
     let result = machine.all();
     // Ended without reading all of its input
     let from_stdin = machine.inputs.get(machine.input).is_some_and(|name| name.is_empty() || name == "-");
-    if from_stdin && machine.text.as_ref().is_some_and(|text| machine.offset < text.len()) { left_input(stdin); }
+    if let Some(text) = machine.text.as_ref().filter(|_| from_stdin) { stdin.leave(text.len().saturating_sub(machine.offset)); }
     let (status, unread) = (machine.status, machine.unread);
     let written = std::mem::take(&mut machine.written);
     let mut fail = |message: &str| {

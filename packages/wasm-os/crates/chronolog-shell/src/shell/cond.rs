@@ -1,4 +1,5 @@
 //! `[[ ... ]]`: its words are not split, and the right side of `==` is a pattern.
+use crate::input::Input;
 use super::{syntax, Shell};
 use crate::coreutils;
 use std::rc::Rc;
@@ -7,7 +8,7 @@ struct Test<'a> {
     shell: &'a mut Shell,
     words: Vec<&'a str>,
     at: usize,
-    stdin: &'a [u8],
+    stdin: &'a Rc<Input>,
 }
 
 fn words(text: &str) -> Vec<&str> {
@@ -64,7 +65,7 @@ fn words(text: &str) -> Vec<&str> {
 }
 
 impl Shell {
-    pub(super) fn condition(&mut self, text: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn condition(&mut self, text: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> i32 {
         let mut test = Test { shell: self, words: words(text), at: 0, stdin };
         let result = test.or(true, stderr);
         let left = test.words.get(test.at).map(|w| w.to_string());

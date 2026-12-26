@@ -61,6 +61,63 @@ impl Glob {
         }
     }
 
+    /// How long the longest (or shortest) start of `text` is that matches.
+    pub fn start(&self, text: &str, longest: bool) -> Option<usize> {
+        self.part_of(text, longest, false)
+    }
+
+    /// How long the longest (or shortest) end of `text` is that matches.
+    pub fn end(&self, text: &str, longest: bool) -> Option<usize> {
+        self.part_of(text, longest, true)
+    }
+
+    fn part_of(&self, text: &str, longest: bool, end: bool) -> Option<usize> {
+        if self.parts.iter().any(|part| matches!(part, Part::List(..))) {
+            let fit = |len: usize| fits(&self.parts, if end { &text[text.len() - len..] } else { &text[..len] }, self.any_case);
+            let mut lengths = text.char_indices().map(|(at, _)| if end { text.len() - at } else { at }).chain([if end { 0 } else { text.len() }]);
+            return if longest == end { lengths.find(|len| fit(*len)) } else { lengths.rev().find(|len| fit(*len)) };
+        }
+        if end { self.walk(text.chars().rev(), text.len(), longest, |at| &self.parts[self.parts.len() - 1 - at]) }
+        else { self.walk(text.chars(), text.len(), longest, |at| &self.parts[at]) }
+    }
+
+    /// Goes over `chars`, `size` bytes in all, once, with every place in the pattern where a match can be, and stops
+    /// where none can be any more. `part` tells the pattern's parts in the order in which they are met.
+    fn walk<'a>(&'a self, chars: impl Iterator<Item = char>, size: usize, longest: bool, part: impl Fn(usize) -> &'a Part) -> Option<usize> {
+        let count = self.parts.len();
+        // Ascending: a place that is not after the last one is there already, for a star's place brings all up to the next that is none
+        let enter = |places: &mut Vec<usize>, mut at: usize| while places.last().is_none_or(|last| at > *last) {
+            places.push(at);
+            if at == count || !matches!(part(at), Part::Star) { break; }
+            at += 1;
+        };
+        let (mut places, mut next) = (Vec::with_capacity(4), Vec::with_capacity(4));
+        enter(&mut places, 0);
+        let (mut found, mut len) = (None, 0);
+        let mut chars = chars;
+        loop {
+            if places.last() == Some(&count) {
+                found = Some(len);
+                if !longest { break; }
+                // A star at the end takes all the rest
+                if count > 0 && matches!(part(count - 1), Part::Star) { return Some(size); }
+            }
+            let Some(c) = chars.next().filter(|_| !places.is_empty()) else { break };
+            len += c.len_utf8();
+            next.clear();
+            for &at in places.iter().filter(|at| **at < count) {
+                if matches!(part(at), Part::Star) { enter(&mut next, at); } else if part(at).holds(c, self.any_case) { enter(&mut next, at + 1); }
+            }
+            std::mem::swap(&mut places, &mut next);
+        }
+        found
+    }
+
+    /// The one text a pattern without wildcards matches, if letters match in their own case only.
+    pub fn exact(&self) -> Option<String> {
+        self.literal().filter(|_| !self.any_case)
+    }
+
     /// The one text a pattern without wildcards matches.
     pub fn literal(&self) -> Option<String> {
         self.parts.iter().map(|part| if let Part::Char(c) = part { Some(*c) } else { None }).collect()
@@ -69,8 +126,13 @@ impl Glob {
 
 impl Part {
     fn holds(&self, c: char, any_case: bool) -> bool {
-        let cases = [c, c.to_lowercase().next().unwrap_or(c), c.to_uppercase().next().unwrap_or(c)];
-        let cases = if any_case { &cases[..] } else { &cases[..1] };
+        let all;
+        let cases = if any_case {
+            all = [c, c.to_lowercase().next().unwrap_or(c), c.to_uppercase().next().unwrap_or(c)];
+            &all[..]
+        } else {
+            std::slice::from_ref(&c)
+        };
         match self {
             Part::Char(own) => cases.contains(own),
             Part::Any => true,
@@ -187,4 +249,35 @@ fn class(name: &str) -> Option<fn(char) -> bool> {
         "graph" => |c| !c.is_control() && !c.is_whitespace(),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The parts `start` and `end` find are those that trying every length finds.
+    #[test]
+    fn parts_that_match() {
+        let pieces = ["a", "b", "?", "*", "[ab]", "[!a]", "é", "@(a|ab)", "*(b)"];
+        let texts = ["", "a", "ab", "ba", "aab", "abab", "bbba", "éa", "aéb", "baéab"];
+        let mut patterns = vec![String::new()];
+        for from in [0, 1, 1 + pieces.len()] {
+            patterns.extend(patterns[from..].to_vec().iter().flat_map(|p| pieces.map(|piece| format!("{p}{piece}"))));
+        }
+        let mut found = 0;
+        for pattern in &patterns {
+            for any_case in [false, true] {
+                let glob = Glob::extended(pattern, true).any_case(any_case);
+                for text in texts {
+                    let cuts: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
+                    let starts: Vec<usize> = cuts.iter().copied().filter(|at| glob.matches(&text[..*at])).collect();
+                    let ends: Vec<usize> = cuts.iter().copied().filter(|at| glob.matches(&text[*at..])).map(|at| text.len() - at).collect();
+                    assert_eq!([glob.start(text, true), glob.start(text, false)], [starts.last().copied(), starts.first().copied()], "start of {text} by {pattern}");
+                    assert_eq!([glob.end(text, true), glob.end(text, false)], [ends.first().copied(), ends.last().copied()], "end of {text} by {pattern}");
+                    found += starts.len() + ends.len();
+                }
+            }
+        }
+        assert!(patterns.len() > 800 && found > 10_000, "{} patterns, {found} parts", patterns.len());
+    }
 }

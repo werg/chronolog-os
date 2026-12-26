@@ -152,7 +152,7 @@ mod tests {
                 "comm",
                 &args,
                 dir.to_str().unwrap(),
-                &Input::Given(b"a\nc\nx\n"),
+                &Input::of("a\nc\nx\n"),
                 &mut out,
                 &mut Vec::new()
             ),

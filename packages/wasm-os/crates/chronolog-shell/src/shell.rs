@@ -29,7 +29,7 @@ mod syntax;
 mod vars;
 
 use crate::input::Input;
-use crate::support::{take_unsupported, unsupported, take_endless, take_left};
+use crate::support::{take_unsupported, unsupported, take_endless};
 use crate::{chronolog_cli, coreutils, git};
 use chronolog_proc_sdk as sdk;
 use std::borrow::Cow;
@@ -91,7 +91,6 @@ pub struct Shell {
     command_string: bool,
     xtrace: bool,
     ignore_errexit: bool,
-    input_offset: usize,
     /// Whether what this shell writes goes into a pipe, whose reader ends what writes to it.
     piped: bool,
     substitution_status: Option<i32>,
@@ -108,11 +107,8 @@ pub struct Shell {
     /// The `streams` around these, which are written to again later, and what is held for them.
     around: Vec<u32>,
     held: fds::Held,
-    /// The input's number, and what `exec < file` put in its place.
-    input_id: u32,
-    own_input: Option<Rc<Vec<u8>>>,
-    /// The file that is the input of the one command that runs, for a program to seek in.
-    input_file: Option<fds::InputFile>,
+    /// What `exec < file` put in the place of the input.
+    own_input: Option<Rc<Input>>,
     background: Vec<jobs::Job>,
     /// How many of those are the jobs of the shell this one began as a part of.
     jobs_before: usize,
@@ -223,7 +219,6 @@ impl Shell {
             command_string: false,
             xtrace: false,
             ignore_errexit: false,
-            input_offset: 0,
             piped: false,
             substitution_status: None,
             noglob: false,
@@ -234,9 +229,7 @@ impl Shell {
             to,
             around: Vec::new(),
             held: Rc::default(),
-            input_id: fds::new_id(),
             own_input: None,
-            input_file: None,
             background: Vec::new(),
             jobs_before: 0,
             beside: None,
@@ -293,7 +286,6 @@ impl Shell {
             command_string: false,
             xtrace: false,
             ignore_errexit: false,
-            input_offset: 0,
             piped: self.piped,
             substitution_status: None,
             noglob: false,
@@ -304,9 +296,7 @@ impl Shell {
             to: self.to.clone(),
             around: self.around.clone(),
             held: Rc::clone(&self.held),
-            input_id: fds::new_id(),
             own_input: None,
-            input_file: None,
             background: Vec::new(),
             jobs_before: 0,
             beside: None,
@@ -344,11 +334,11 @@ impl Shell {
     }
 
     /// `sh args...`: a shell of its own, which this one waits for.
-    fn run_shell(&mut self, name: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn run_shell(&mut self, name: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         // Beside this one it is a process of its own, which has only what a process is given
         if let Some(slot) = self.beside.take().filter(|_| self.exported_functions.is_empty() && self.descriptors.is_empty()) {
             let argv: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
-            if self.go_beside(&slot, name, "/pkg/sh", &argv, self.spawn_env(), sdk::Stdin::Bytes(stdin)).is_ok() { return 0; }
+            if self.go_beside(&slot, name, "/pkg/sh", &argv, self.spawn_env(), stdin).is_ok() { return 0; }
         }
         let mut shell = self.subshell(Vec::new(), name.into());
         let status = shell.invoke(args, stdin, stdout, stderr);
@@ -377,13 +367,13 @@ impl Shell {
         child
     }
 
-    pub fn eval(&mut self, script: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub fn eval(&mut self, script: &str, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         // Its lines count on from the command it is a part of
         self.eval_after(self.line().saturating_sub(1), script, stdin, stdout, stderr)
     }
 
     /// `eval` for a script that begins after `before` lines.
-    fn eval_after(&mut self, before: u32, script: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn eval_after(&mut self, before: u32, script: &str, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (tokens, lines) = tokenize_lines(script, before);
         if tokens.contains(&Token::Invalid) {
             let _ = writeln!(stderr, "sh: invalid syntax");
@@ -403,7 +393,7 @@ impl Shell {
         tokens: &[Token],
         pos: &mut usize,
         stop_words: &[&str],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -425,6 +415,9 @@ impl Shell {
             }
             let start = *pos;
             if let Some(end) = background_end(tokens, start) {
+                // What this program shares with who started it is not for these, unless they ask for it: `<&0`
+                let none = (stdin.is_own() && !tokens[start..end].iter().any(|token| matches!(token, Token::DupFd { .. }))).then(Input::none);
+                let stdin = none.as_ref().unwrap_or(stdin);
                 let slot = beside::lone_command(&tokens[start..end]).then(beside::Slot::default);
                 if slot.is_some() { self.make_room(stdout, stderr); }
                 let status = {
@@ -453,7 +446,7 @@ impl Shell {
     }
 
     /// Run a loop's body once; false when the loop ends there.
-    fn run_body(&mut self, body: &[Token], rc: &mut i32, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> bool {
+    fn run_body(&mut self, body: &[Token], rc: &mut i32, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> bool {
         self.loops += 1;
         *rc = self.exec_list(body, &mut 0, &[], stdin, stdout, stderr);
         self.loops -= 1;
@@ -471,7 +464,7 @@ impl Shell {
         &mut self,
         tokens: &[Token],
         pos: &mut usize,
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -501,9 +494,9 @@ impl Shell {
                 // skipped final command must never turn an earlier test fatal.
                 let outer = self.ignore_errexit;
                 self.ignore_errexit |= tested;
-                let began = self.started_at();
+                let timed = timed.map(|plain| (plain, self.started_at()));
                 status = if nothing { 0 } else { self.exec_pipeline(&stages, stdin, stdout, stderr) };
-                if let Some(plain) = timed { self.say_time(began, plain, stdout, stderr); }
+                if let Some((plain, began)) = timed { self.say_time(began, plain, stdout, stderr); }
                 self.ignore_errexit = outer;
                 if negate { status = i32::from(status == 0); }
                 self.last_status = status;
@@ -530,7 +523,7 @@ impl Shell {
     fn exec_pipeline(
         &mut self,
         stages: &[&[Token]],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -556,9 +549,8 @@ impl Shell {
             if !last { child.capture(); }
             child.apart |= !last;
             if last && self.merged() { stdout.append(stderr); }
-            let read: &[u8] = if idx == 0 { stdin } else { &input };
-            let end = read.as_ptr_range().end as usize;
-            take_left();
+            let piped = (idx > 0).then(|| Input::of(std::mem::take(&mut input)));
+            let read = piped.as_ref().unwrap_or(stdin);
             let rc = if last {
                 let rc = child.exec_simple(stage, read, stdout, stderr);
                 child.finish(rc, read, stdout, stderr)
@@ -567,19 +559,14 @@ impl Shell {
                 let rc = child.exec_simple(stage, read, &mut output, stderr);
                 child.finish(rc, read, &mut output, stderr)
             };
-            // These stop without reading, or with lines still to read
-            let stopped = match stage.first() {
-                Some(Token::Word(w)) if matches!(w.as_str(), "true" | "false" | ":") => true,
-                Some(Token::Word(w)) if matches!(w.as_str(), "read" | "while" | "until") => child.input_offset > 0 && child.input_offset < read.len(),
-                _ => false,
-            };
-            left.push(idx > 0 && (stopped || take_left() == end));
+            left.push(idx > 0 && read.has_rest());
             // The last stage's `yes` is for the pipeline around this one to judge
             endless.push(!last && take_endless());
-            if idx == 0 && child.input_id == self.input_id { self.input_offset = child.input_offset; }
             statuses.push(rc);
             if last { self.clock = child.clock; } else { longest = f64::max(longest, child.clock - self.clock); }
             std::mem::swap(&mut input, &mut output);
+            // Its room is for what the next one writes
+            if let Some(read) = piped.and_then(|piped| Rc::try_unwrap(piped).ok()) { output = read.into_bytes(); }
         }
         if outer { crate::support::endless(); }
         self.nap(longest - (self.napped() - before));
@@ -608,7 +595,7 @@ impl Shell {
         &mut self,
         tokens: &[Token],
         pos: &mut usize,
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -666,7 +653,7 @@ impl Shell {
     fn exec_for(
         &mut self,
         tokens: &[Token],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -702,7 +689,7 @@ impl Shell {
     }
 
     /// The words of `for name [in words]`; without `in` they are the script's arguments.
-    fn loop_words(&mut self, tokens: &[Token], pos: &mut usize, stdin: &[u8], stderr: &mut Vec<u8>) -> Vec<String> {
+    fn loop_words(&mut self, tokens: &[Token], pos: &mut usize, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Vec<String> {
         skip_newlines(tokens, pos);
         if !matches!(tokens.get(*pos), Some(Token::Word(w)) if w == "in") { return self.pos_args.clone(); }
         *pos += 1;
@@ -715,7 +702,7 @@ impl Shell {
     }
 
     /// `select name [in words]; do ... done`: a menu, and the body for each line read as an answer.
-    fn exec_select(&mut self, tokens: &[Token], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn exec_select(&mut self, tokens: &[Token], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let Some(Token::Word(name)) = tokens.get(1).filter(|t| matches!(t, Token::Word(w) if builtins::identifier(w))) else {
             self.fail(2, "select: expected a variable's name", stderr);
             return 2;
@@ -751,7 +738,7 @@ impl Shell {
     fn exec_while(
         &mut self,
         tokens: &[Token],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -775,7 +762,7 @@ impl Shell {
     fn exec_case(
         &mut self,
         tokens: &[Token],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -833,7 +820,7 @@ impl Shell {
     fn exec_simple(
         &mut self,
         stage: &[Token],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -848,7 +835,7 @@ impl Shell {
         }
     }
 
-    fn exec_command(&mut self, stage: &[Token], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn exec_command(&mut self, stage: &[Token], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let compound = syntax::compound_len(stage);
         let (block, tail) = stage.split_at(compound);
         let descriptors = tail.iter().any(fds::redirects_descriptors).then(|| Rc::clone(&self.descriptors));
@@ -862,7 +849,7 @@ impl Shell {
             self.around.extend(outside);
             self.streams = ids;
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let rc = self.exec_one(block, tail, input.as_ref().map_or(stdin, |bytes| bytes), &mut out, &mut err);
+            let rc = self.exec_one(block, tail, input.as_ref().unwrap_or(stdin), &mut out, &mut err);
             self.streams = outside;
             self.around.truncate(self.around.len() - 2);
             if self.own_input.is_none() { self.own_input = input; }
@@ -884,7 +871,7 @@ impl Shell {
     }
 
     /// `exec_simple` for a command that is `block` or the words of `tail`, whose output goes to the buffers.
-    fn exec_one(&mut self, block: &[Token], tail: &[Token], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn exec_one(&mut self, block: &[Token], tail: &[Token], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         if tail.iter().any(|t| matches!(t, Token::Process(_) | Token::Sink(_))) {
             let mut files = syntax::ProcessFiles::default();
             let mut named = tail.to_vec();
@@ -935,16 +922,14 @@ impl Shell {
         if grouped && !raw_words.is_empty() { return 2; }
         if !grouped && raw_words == ["exec"] && tail.len() > 1 {
             // They are the shell's from here on
-            if let Some(input) = io.input {
-                let copied = input.copied();
-                match self.input(input) {
-                    Ok(bytes) => self.own_input = Some(Rc::new(bytes.into_owned())),
+            if let Some(given) = io.input {
+                match self.input(given, false) {
+                    Ok(input) => self.own_input = Some(input),
                     Err(why) => {
                         let _ = writeln!(stderr, "sh: {why}");
                         return 1;
                     }
                 }
-                self.begin(copied.as_deref());
             }
             self.to = io.to;
             return 0;
@@ -1007,18 +992,15 @@ impl Shell {
 
         // Prepare input/output buffers according to redirections
         let redirected = io.input.is_some();
-        let copied = io.input.as_ref().and_then(fds::Input::copied);
         // What a group or a function runs may put another file in its place
-        let path = io.input.as_ref().filter(|_| !grouped && !self.functions.contains_key(&argv[0])).and_then(|input| self.file_of(input));
-        let effective_in = match io.input.map_or(Ok(Cow::Borrowed(stdin)), |input| self.input(input)) {
-            Ok(bytes) => bytes,
+        let alone = !grouped && !self.functions.contains_key(&argv[0]);
+        let effective_in = match io.input.map_or_else(|| Ok(Rc::clone(stdin)), |given| self.input(given, alone)) {
+            Ok(input) => input,
             Err(why) => {
                 let _ = writeln!(stderr, "sh: {why}");
                 return 1;
             }
         };
-
-        let input_file = std::mem::replace(&mut self.input_file, path.map(|path| fds::InputFile::new(path, &effective_in)));
 
         let mut local_out = Vec::new();
         let mut local_err = Vec::new();
@@ -1031,13 +1013,7 @@ impl Shell {
         let ids = [io.to[0].id, io.to[1].id];
         let direct = ids == self.streams;
         self.release(stdout, stderr);
-        let (offset, input_id) = (self.input_offset, self.input_id);
-        let own_input = if redirected {
-            self.begin(copied.as_deref());
-            self.own_input.take()
-        } else {
-            None
-        };
+        let own_input = if redirected { self.own_input.take() } else { None };
         let (outside, to) = (self.streams, self.to.clone());
         if !direct {
             self.around.extend(outside);
@@ -1051,7 +1027,6 @@ impl Shell {
         } else if let Some(Token::Group(script)) = group {
             let mut child = self.child();
             let rc = child.run_script(script, &effective_in, out, err);
-            if child.input_id == self.input_id { self.input_offset = child.input_offset; }
             self.clock = child.clock;
             rc
         } else if let Some(Token::Condition(test)) = group {
@@ -1071,25 +1046,13 @@ impl Shell {
         } else {
             self.dispatch(&argv[0], &argv[1..], &effective_in, out, err)
         };
-        if redirected {
-            let read = self.input_offset;
-            self.input_offset = offset;
-            self.input_id = input_id;
-            self.own_input = own_input;
-            self.find_place();
-            if let Some(file) = copied {
-                // These leave what they did not read to the next command
-                let partly = grouped || self.functions.contains_key(&argv[0]) || lookup::is_builtin(&argv[0]);
-                self.read_to(&file, if partly { read } else { effective_in.len() });
-            }
-        }
+        if redirected { self.own_input = own_input; }
         if !direct {
             self.around.truncate(self.around.len() - 2);
             self.streams = outside;
             self.to = to;
         }
 
-        self.input_file = input_file;
         self.give_back(saved_env);
 
         if direct {
@@ -1109,55 +1072,40 @@ impl Shell {
             || std::path::Path::new("/pkg").join(name).exists() && !crate::support::is_shell_name(name)
     }
 
-    /// The command this program was started as (`["ls", "-l"]`): as `dispatch`, but its input is
-    /// read only where the command wants it.
-    pub fn start(&mut self, cmd: &str, args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    /// The command this program was started as (`["ls", "-l"]`).
+    pub fn start(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let cmd = package_command(cmd).filter(|name| !self.has_program(name)).unwrap_or(cmd);
-        if cmd == "cat" && args.iter().all(|a| matches!(a.as_str(), "-" | "-u")) && args.iter().filter(|a| *a == "-").count() < 2 && !self.has_program(cmd) {
-            if let Some(done) = stdin.pass_on(&mut std::io::stdout().lock()) {
-                let Err(e) = done else { return 0 };
-                if e.kind() == std::io::ErrorKind::BrokenPipe { sdk::die(own::SIGPIPE); }
-                let _ = writeln!(stderr, "cat: {}", coreutils::reason(&e));
-                return 1;
-            }
-        }
-        if cmd == "sleep" && !self.has_program(cmd) { return self.sleep(args, stdout, stderr); }
-        // These start commands, which may want it, or are the language itself
-        let starts = match cmd {
-            "find" => args.iter().any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")),
-            "env" => !args.is_empty(),
-            _ => false,
-        };
-        if !starts && !(crate::support::program_first(cmd, args) && self.has_program(cmd)) {
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            take_unsupported();
-            let rc = match cmd {
-                "find" => Some(self.find(args, &[], &mut out, &mut err)),
-                "git" if !git_goes_out(args) && !git_runs_commands(args) => Some(git::run(args, &self.cwd, &self.env, stdin, &mut out, &mut err)),
-                _ => coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, &mut out, &mut err),
-            };
-            if let Some(rc) = rc.filter(|_| !take_unsupported()) {
-                stdout.append(&mut out);
-                stderr.append(&mut err);
-                return rc;
-            }
-        }
         self.dispatch(cmd, args, stdin, stdout, stderr)
+    }
+
+    /// `cat` from this program's own input to its own output, as it comes; None for any other.
+    fn pass_on(&mut self, args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> Option<i32> {
+        if !args.iter().all(|a| matches!(a.as_str(), "-" | "-u")) || args.iter().filter(|a| *a == "-").count() > 1 || !stdin.is_own() || !self.is_own_output(stdout) { return None; }
+        self.write_out(stdout, stderr);
+        let Err(e) = stdin.pass_on(&mut std::io::stdout().lock())? else { return Some(0) };
+        if e.kind() == std::io::ErrorKind::BrokenPipe { sdk::die(own::SIGPIPE); }
+        let _ = writeln!(stderr, "cat: {}", coreutils::reason(&e));
+        Some(1)
     }
 
     /// Run a command by its name or path. A builtin that does not support what it is asked leaves
     /// the command to the installed program of its name.
-    pub fn dispatch(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub fn dispatch(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+        let rc = self.run_command(cmd, args, stdin, stdout, stderr);
+        stdin.settle();
+        rc
+    }
+
+    fn run_command(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let is_function = self.functions.contains_key(cmd);
-        let unread = self.input_offset;
         // A directory of the script's own on PATH comes before the system's commands
         if !is_function && !cmd.contains('/') && !lookup::is_builtin(cmd) {
             if let Some((file, true)) = self.on_path(cmd).filter(|(file, _)| self.stands_for.as_deref() != Some(cmd) && own_command(file).as_deref() != Some(cmd)) {
-                return self.run_file(cmd, &file, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr);
+                return self.run_file(cmd, &file, args, stdin, stdout, stderr);
             }
         }
         if !is_function && crate::support::program_first(cmd, args) {
-            if let Some(rc) = self.run_package(cmd, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr) { return rc; }
+            if let Some(rc) = self.run_package(cmd, args, stdin, stdout, stderr) { return rc; }
         }
         let (out, err) = (stdout.len(), stderr.len());
         take_unsupported();
@@ -1165,7 +1113,7 @@ impl Shell {
         if !take_unsupported() || is_function { return rc; }
         let message = stderr.split_off(err.min(stderr.len()));
         stdout.truncate(out);
-        if let Some(rc) = self.run_package(cmd, args, stdin.get(unread..).unwrap_or_default(), stdout, stderr) { return rc; }
+        if let Some(rc) = self.run_package(cmd, args, stdin, stdout, stderr) { return rc; }
         stderr.extend(message);
         if let Some(package) = fs::read_to_string(crate::pkg::LIST).ok().and_then(|list| crate::pkg::provider(cmd, &list)) {
             let _ = writeln!(stderr, "{cmd}: the shell's own {cmd} is a short one; for the full one: pkg add {package}");
@@ -1174,7 +1122,7 @@ impl Shell {
     }
 
     /// Start the program that a package has for `name`; None without one. `stdin` is what it reads.
-    fn run_package(&mut self, name: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> Option<i32> {
+    fn run_package(&mut self, name: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> Option<i32> {
         if name.contains('/') { return None; }
         let installed = self.dynamic_packages.get(name).cloned();
         if !self.has_program(name) { return None; }
@@ -1182,7 +1130,7 @@ impl Shell {
         self.write_out(stdout, stderr);
         if installed.is_none() {
             if let Some(slot) = self.beside.take() {
-                match self.go_beside(&slot, name, &format!("/pkg/{name}"), &argv, self.spawn_env(), sdk::Stdin::Bytes(stdin)) {
+                match self.go_beside(&slot, name, &format!("/pkg/{name}"), &argv, self.spawn_env(), stdin) {
                     Ok(()) => return Some(0),
                     Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => return None,
                     // Run as any other, which says what is wrong
@@ -1193,11 +1141,12 @@ impl Shell {
         let ran = match installed {
             Some(program) => sdk::spawn_program(&program, &argv, &self.spawn_env(), &self.cwd, stdin),
             // Started in a terminal, it may end with a code that asks for a job (src/os-topic.mjs, NEEDS_TERMINAL)
-            None if self.env.contains_key("CHRONOLOG_TERMINAL") => sdk::spawn_package_answering(name, &argv, &self.spawn_env(), &self.cwd, stdin),
-            None => sdk::spawn_package(name, &argv, &self.spawn_env(), &self.cwd, stdin),
+            // This program's own may be that terminal: then the program has it too
+            None if self.env.contains_key("CHRONOLOG_TERMINAL") && !(stdin.is_own() && std::io::IsTerminal::is_terminal(&std::io::stdin())) => sdk::spawn_package_answering(name, &argv, &self.spawn_env(), &self.cwd, stdin),
+            None => sdk::spawn_package(name, &argv, &self.spawn_env(), &self.cwd, stdin.for_program()),
         };
         match ran {
-            Ok(res) => Some(finished(name, res, stdout, stderr)),
+            Ok(res) => Some(finished(name, res, stdin, stdout, stderr)),
             Err(code) if code == "proc:unknown_package" => None,
             Err(code) if code == "proc:output_too_large" => {
                 let _ = writeln!(stderr, "sh: {name}: it printed more than 4 MiB, which is not shown; send its output to a file: {name} ... > file");
@@ -1214,7 +1163,7 @@ impl Shell {
         &mut self,
         cmd: &str,
         args: &[String],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -1280,9 +1229,9 @@ impl Shell {
                 let file = found.as_ref().unwrap_or(file);
                 let abs = coreutils::resolve_path(&self.cwd, file);
                 let script = if matches!(abs.as_str(), "/dev/stdin" | "/dev/fd/0" | "/proc/self/fd/0") {
-                    let rest = stdin.get(self.input_offset..).unwrap_or_default();
-                    self.input_offset = stdin.len();
-                    String::from_utf8_lossy(rest).into_owned()
+                    let text = String::from_utf8_lossy(stdin).into_owned();
+                    stdin.settle();
+                    text
                 } else if let Some(text) = coreutils::system_text(&abs) {
                     text.into()
                 } else {
@@ -1331,8 +1280,8 @@ impl Shell {
             _ if !self.functions.contains_key(cmd) && PROCESS_COMMANDS.contains(&cmd) => return match cmd {
                 "pgrep" | "pkill" => self.pgrep(cmd, args, stdin, stdout, stderr),
                 "ps" => self.ps(args, stdout, stderr),
-                "nohup" | "setsid" | "nice" => self.run_as(cmd, args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
-                "flock" => self.flock(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
+                "nohup" | "setsid" | "nice" => self.run_as(cmd, args, stdin, stdout, stderr),
+                "flock" => self.flock(args, stdin, stdout, stderr),
                 "yes" => self.yes(args, stdout, stderr),
                 _ => unreachable!(),
             },
@@ -1345,7 +1294,7 @@ impl Shell {
             }
             "jobs" => return self.jobs(args, stdout),
             "sleep" => return self.sleep(args, stdout, stderr),
-            "timeout" => return self.timeout(args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr),
+            "timeout" => return self.timeout(args, stdin, stdout, stderr),
             "eval" => {
                 let code_str = args.join(" ");
                 return self.eval(&code_str, stdin, stdout, stderr);
@@ -1430,12 +1379,11 @@ impl Shell {
             }
             "env" if !args.is_empty() => return self.env(args, stdin, stdout, stderr),
             _ if self.is_own_shell(cmd) => {
-                return self.run_shell(cmd, args, stdin.get(self.input_offset..).unwrap_or_default(), stdout, stderr);
+                return self.run_shell(cmd, args, stdin, stdout, stderr);
             }
             _ => {}
         }
 
-        let stdin = stdin.get(self.input_offset..).unwrap_or_default();
         // 2. Native Chronolog CLI & CAS-native Git
         if cmd == "chronolog" {
             return chronolog_cli::run(args, &self.cwd, &self.exported(), &self.identity, stdin, stdout, stderr);
@@ -1456,14 +1404,14 @@ impl Shell {
                 tool_args.extend_from_slice(args);
                 let tool_env = self.spawn_env();
                 self.write_out(stdout, stderr);
-                if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
-                    return finished(cmd, res, stdout, stderr);
+                if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin.for_program()) {
+                    return finished(cmd, res, stdin, stdout, stderr);
                 }
             }
             // `git bisect run` runs its command in this shell
             let (cwd, env) = (self.cwd.clone(), self.exported());
-            let mut exec = |command: &[String], out: &mut Vec<u8>, err: &mut Vec<u8>| self.dispatch(&command[0], &command[1..], &[], out, err);
-            return git::run_with(args, &cwd, &env, &Input::Given(stdin), stdout, stderr, Some(&mut exec));
+            let mut exec = |command: &[String], out: &mut Vec<u8>, err: &mut Vec<u8>| self.dispatch(&command[0], &command[1..], &Input::none(), out, err);
+            return git::run(args, &cwd, &env, stdin, stdout, stderr, &mut exec);
         }
 
         if cmd == "tar" {
@@ -1471,14 +1419,14 @@ impl Shell {
             let mut through = |name: &str, options: &[&str], bytes: &[u8]| {
                 let (mut out, mut err) = (Vec::new(), Vec::new());
                 let options: Vec<String> = options.iter().map(|option| option.to_string()).collect();
-                match self.child_of_rest().dispatch(name, &options, bytes, &mut out, &mut err) {
+                match self.child_of_rest().dispatch(name, &options, &Input::of(bytes), &mut out, &mut err) {
                     0 => Ok(out),
                     // As when tar cannot start it, for a tar that has it built in
                     127 => Err(unsupported(format!("{name}: Cannot exec: No such file or directory"))),
                     code => Err(format!("{}{name} ended with status {code}", String::from_utf8_lossy(&err))),
                 }
             };
-            return crate::archive::tar(args, &cwd, &env, &Input::Given(stdin), stdout, stderr, &mut through);
+            return crate::archive::tar(args, &cwd, &env, stdin, stdout, stderr, &mut through);
         }
 
         // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
@@ -1508,11 +1456,14 @@ impl Shell {
         }
 
         // 3. In-process POSIX coreutils
+        if cmd == "cat" {
+            if let Some(rc) = self.pass_on(args, stdin, stdout, stderr) { return rc; }
+        }
         if cmd == "find" { return self.find(args, stdin, stdout, stderr); }
         // Those that read the environment get the exported variables
         let env = if matches!(cmd, "env" | "printenv" | "awk" | "jq" | "date" | "ls" | "ll" | "la" | "stat" | "diff" | "cal" | "pr" | "envsubst") { self.exported() } else { Rc::clone(&self.env) };
         let makes = self.to_be_made(cmd, args);
-        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, &Input::Given(stdin), stdout, stderr) {
+        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &env, &self.identity, stdin, stdout, stderr) {
             for path in makes {
                 if let Ok(meta) = fs::metadata(&path) { self.made(&path, meta.is_dir()); }
             }
@@ -1528,8 +1479,8 @@ impl Shell {
             tool_args.extend_from_slice(args);
             let tool_env = self.spawn_env();
             self.write_out(stdout, stderr);
-            if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
-                return finished(cmd, res, stdout, stderr);
+            if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin.for_program()) {
+                return finished(cmd, res, stdin, stdout, stderr);
             }
         }
         // Python-hosted drivers that must execute inside CPython (pip, pytest)
@@ -1546,8 +1497,8 @@ impl Shell {
             py_args.extend_from_slice(args);
             let py_env = self.spawn_env();
             self.write_out(stdout, stderr);
-            if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
-                return finished(cmd, res, stdout, stderr);
+            if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin.for_program()) {
+                return finished(cmd, res, stdin, stdout, stderr);
             }
         }
         if let Some((file, _)) = self.on_path(cmd) {
@@ -1571,7 +1522,7 @@ impl Shell {
     /// Run the file at `path`, which `cmd` names: a Wasm program, or an executable script through
     /// its `#!` line, or by this shell without one. A program is told the name it was called by, a
     /// script the file that PATH led to.
-    fn run_file(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn run_file(&mut self, cmd: &str, path: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let file = if cmd.contains('/') { cmd } else { path };
         let mut refuse = |code: i32, why: &str| {
             let _ = writeln!(stderr, "sh: {file}: {why}");
@@ -1619,7 +1570,7 @@ impl Shell {
     }
 
     /// Run the Wasm program at `path`, or this shell's own command it is a link to.
-    fn run_program(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn run_program(&mut self, cmd: &str, path: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         match own_command(path) {
             Some(name) if self.is_own_shell(&name) => self.run_shell(cmd, args, stdin, stdout, stderr),
             Some(name) => self.dispatch(&name, args, stdin, stdout, stderr),
@@ -1627,17 +1578,16 @@ impl Shell {
         }
     }
 
-    fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn run_wasm(&mut self, cmd: &str, path: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let started_as = self.argv0.take().unwrap_or_else(|| cmd.into());
         let argv: Vec<String> = std::iter::once(started_as.clone()).chain(args.iter().cloned()).collect();
         self.write_out(stdout, stderr);
         let mut env = self.spawn_env();
         env.insert(STARTED_AS.into(), started_as);
         let slot = self.beside.take();
-        let input = || self.input_file.as_ref().and_then(|file| file.open(stdin)).map_or(sdk::Stdin::Bytes(stdin), sdk::Stdin::File);
-        if slot.is_some_and(|slot| self.go_beside(&slot, cmd, path, &argv, env.clone(), input()).is_ok()) { return 0; }
-        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, input()) {
-            Ok(res) => return finished(cmd, res, stdout, stderr),
+        if slot.is_some_and(|slot| self.go_beside(&slot, cmd, path, &argv, env.clone(), stdin).is_ok()) { return 0; }
+        let (code, why) = match sdk::spawn_path(path, &argv, &env, &self.cwd, stdin.for_program()) {
+            Ok(res) => return finished(cmd, res, stdin, stdout, stderr),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => (127, "No such file or directory".into()),
             Err(code) if code == format!("errno:{}", sdk::ERRNO_NOEXEC) || code == format!("errno:{}", sdk::ERRNO_ACCES) =>
                 (126, "cannot execute: not a Wasm program".into()),
@@ -1658,7 +1608,7 @@ impl Shell {
     }
 
     /// `env [-i] [-0] [-a name] [-u name] [-C directory] [-S words] [NAME=value...] [command [args...]]`
-    fn env(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn env(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let mut child = self.child();
         child.env = self.exported();
         child.attributes = Rc::default();
@@ -1728,7 +1678,7 @@ impl Shell {
         child.dispatch(command, &args[i + 1..], stdin, stdout, stderr)
     }
 
-    fn builtin_xargs(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    fn builtin_xargs(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut max_args, mut at_once) = (usize::MAX, 1);
         let mut replace: Option<String> = None;
         let mut delimiter: Option<u8> = None;
@@ -1783,7 +1733,6 @@ impl Shell {
             Some(command) if !command.is_empty() => command.to_vec(),
             _ => vec!["echo".to_string()],
         };
-        let stdin = stdin.get(self.input_offset..).unwrap_or_default();
         let text = String::from_utf8_lossy(stdin);
         let items: Vec<String> = if let Some(delimiter) = delimiter {
             let mut items: Vec<String> = stdin.split(|&b| b == delimiter).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
@@ -1819,7 +1768,7 @@ impl Shell {
             }
             let slot = (at_once > 1).then(beside::Slot::default);
             self.beside = slot.clone();
-            rc = xargs_status(rc, self.dispatch(&argv[0], &argv[1..], &[], stdout, stderr));
+            rc = xargs_status(rc, self.dispatch(&argv[0], &argv[1..], &Input::none(), stdout, stderr));
             self.beside = None;
             running.extend(slot.and_then(|slot| slot.take()));
             if matches!(rc, 126 | 127) || self.exit_requested.is_some() { break; }
@@ -1840,10 +1789,6 @@ fn xargs_status(before: i32, code: i32) -> i32 {
 }
 
 /// Whether git talks to another host here, which `chronolog-tools` does.
-fn git_runs_commands(args: &[String]) -> bool {
-    args.windows(2).any(|w| w[0] == "bisect" && w[1] == "run")
-}
-
 fn git_goes_out(args: &[String]) -> bool {
     args.first().is_some_and(|sub| matches!(sub.as_str(), "clone" | "fetch" | "push" | "ls-remote"))
         && args.iter().skip(1).any(|a| a.starts_with("https://") || a.starts_with("http://"))
@@ -1895,7 +1840,8 @@ fn xargs_words(text: &str) -> Option<Vec<String>> {
 /// A child's output and status. A child a signal ended is reported as bash reports it, with the
 /// signal's description (`sh: cc: CPU time limit exceeded` when it used its own fuel budget) and
 /// the status 128 plus the signal; its output so far is kept.
-fn finished(cmd: &str, res: sdk::SpawnResult, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn finished(cmd: &str, res: sdk::SpawnResult, stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    stdin.read_by_program(res.read);
     stdout.extend_from_slice(&res.stdout);
     stderr.extend_from_slice(&res.stderr);
     if let Some(signal) = res.signal {

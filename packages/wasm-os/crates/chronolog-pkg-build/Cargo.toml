@@ -10,6 +10,7 @@ name = "pkg-build"
 path = "src/main.rs"
 
 [dependencies]
+chronolog-heap = { path = "../chronolog-heap" }
 chronolog-proc-sdk = { path = "../chronolog-proc-sdk" }
 serde_json = "1"
 sha1 = "0.10.7"

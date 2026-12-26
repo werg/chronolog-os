@@ -3,7 +3,6 @@
 //! The builtin answers wherever it supports what it is asked: that is faster than starting a
 //! program. Where it does not it says so with `unsupported`, before it has changed anything, and the
 //! shell drops its message and starts the installed program. Without one the message stands.
-use crate::input::Input;
 use std::borrow::Cow;
 use std::cell::Cell;
 
@@ -26,21 +25,11 @@ pub fn take_unsupported() -> bool {
 thread_local! {
     /// `yes` wrote all it writes, and a pipeline has yet to see whether its reader wanted more.
     static ENDLESS: Cell<bool> = const { Cell::new(false) };
-    /// Where the input ends that a command last left partly unread.
-    static LEFT: Cell<usize> = const { Cell::new(0) };
 }
 
 pub fn endless() { ENDLESS.set(true) }
 
 pub fn take_endless() -> bool { ENDLESS.replace(false) }
-
-/// The command that runs ends without reading the rest of `input`: a `yes` behind it was closed on.
-pub fn left_input(input: &Input) {
-    if let Input::Given(bytes) = input { LEFT.set(bytes.as_ptr_range().end as usize) }
-}
-
-/// Where the input ends that was left partly unread since this was last asked, or 0.
-pub fn take_left() -> usize { LEFT.replace(0) }
 
 /// Where the builtin only comes close to what the program prints or does, the program is first.
 pub fn program_first(cmd: &str, args: &[String]) -> bool {

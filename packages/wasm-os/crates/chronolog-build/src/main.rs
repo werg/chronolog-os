@@ -926,6 +926,9 @@ fn build_tendriller_page(
     Ok(report)
 }
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let prog = args.first().map(|s| s.rsplit('/').next().unwrap_or(s.as_str())).unwrap_or("tendril-build");

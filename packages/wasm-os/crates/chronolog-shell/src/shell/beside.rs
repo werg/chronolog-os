@@ -2,6 +2,7 @@
 //! goes on at once, and the programs compute at the same time where the run has workers. What one
 //! wrote is passed on when the shell waits for it, so a script's output does not depend on their speed.
 use super::{fds, finished, sdk, syntax, Shell, Token};
+use crate::input::Input;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -15,11 +16,17 @@ pub(super) const PASSES_ON: [&str; 3] = ["nice", "nohup", "setsid"];
 
 /// Where a command leaves the program it started.
 #[derive(Clone, Default)]
-pub(super) struct Slot(Rc<RefCell<Option<Rc<Beside>>>>);
+pub(super) struct Slot {
+    left: Rc<RefCell<Option<Rc<Beside>>>>,
+    /// The shell waits for it, so what it reads is the shell's own input.
+    waited: bool,
+}
 
 impl Slot {
+    pub(super) fn waited() -> Self { Self { waited: true, ..Self::default() } }
+
     pub(super) fn take(&self) -> Option<Rc<Beside>> {
-        self.0.borrow_mut().take()
+        self.left.borrow_mut().take()
     }
 }
 
@@ -31,6 +38,8 @@ pub(super) struct Beside {
     name: String,
     /// Its command line.
     pub(super) text: String,
+    /// The input that it goes on in, where the shell waits for it.
+    reads: Option<Rc<Input>>,
     /// Where its output and its errors go.
     to: [Rc<fds::OpenFile>; 2],
 }
@@ -55,14 +64,15 @@ pub(super) fn lone_command(tokens: &[Token]) -> bool {
 
 impl Shell {
     /// Start the program at `path` and leave it in `slot`. It has no terminal to ask anything of.
-    pub(super) fn go_beside(&self, slot: &Slot, name: &str, path: &str, argv: &[String], mut env: BTreeMap<String, String>, stdin: sdk::Stdin) -> Result<(), String> {
+    pub(super) fn go_beside(&self, slot: &Slot, name: &str, path: &str, argv: &[String], mut env: BTreeMap<String, String>, stdin: &Rc<Input>) -> Result<(), String> {
         env.remove("CHRONOLOG_TERMINAL");
-        let running = sdk::start_path(path, argv, &env, &self.cwd, stdin)?;
-        *slot.0.borrow_mut() = Some(Rc::new(Beside {
+        let running = sdk::start_path(path, argv, &env, &self.cwd, stdin.for_program())?;
+        *slot.left.borrow_mut() = Some(Rc::new(Beside {
             running: RefCell::new(Some(running)),
             status: Cell::new(0),
             name: name.into(),
             text: argv.join(" "),
+            reads: slot.waited.then(|| Rc::clone(stdin)),
             to: self.to.clone(),
         }));
         Ok(())
@@ -74,7 +84,7 @@ impl Shell {
         self.write_out(stdout, stderr);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = match running.wait() {
-            Ok(result) => finished(&beside.name, result, &mut out, &mut err),
+            Ok(result) => finished(&beside.name, result, beside.reads.as_deref().unwrap_or(&Input::none()), &mut out, &mut err),
             Err(why) => {
                 let _ = writeln!(err, "sh: {}: {why}", beside.name);
                 126

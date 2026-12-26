@@ -7,6 +7,7 @@
 //! until that one is written to again, and comes in the order it was written.
 use super::{Dup, Fd, Shell, Token};
 use crate::coreutils;
+use crate::input::Input;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -23,8 +24,6 @@ enum Source {
     Null,
     /// The output of this shell, or of a part of it whose output goes elsewhere.
     Stream,
-    /// All of an input.
-    Input(Vec<u8>),
 }
 
 pub(super) struct OpenFile {
@@ -34,7 +33,10 @@ pub(super) struct OpenFile {
     writes: bool,
     /// `<>`: it is read and written, both from the same place on.
     both: bool,
-    at: Cell<usize>,
+    /// Where a file that is written and read goes on.
+    at: Rc<Cell<usize>>,
+    /// What is read from it.
+    input: RefCell<Rc<Input>>,
 }
 
 pub(super) type Descriptors = BTreeMap<u8, Rc<OpenFile>>;
@@ -48,7 +50,30 @@ pub(super) fn new_id() -> u32 {
 
 impl OpenFile {
     fn new(source: Source, writes: bool) -> Rc<Self> {
-        Rc::new(Self { id: new_id(), source, writes, both: false, at: Cell::new(0) })
+        Self::of(source, writes, false)
+    }
+
+    fn of(source: Source, writes: bool, both: bool) -> Rc<Self> {
+        let at = Rc::<Cell<usize>>::default();
+        let input = match &source {
+            Source::File(path) if both || !writes => Input::file(path.clone(), Rc::clone(&at)),
+            _ => Input::none(),
+        };
+        Rc::new(Self { id: new_id(), source, writes, both, at, input: RefCell::new(input) })
+    }
+
+    /// The copy of an input that another descriptor is.
+    fn copy_of(input: &Rc<Input>) -> Rc<Self> {
+        Rc::new(Self { id: new_id(), source: Source::Null, writes: false, both: false, at: Rc::default(), input: RefCell::new(Rc::clone(input)) })
+    }
+
+    /// What a command reads from it: of a file, what it has now, if it was written to or all of it was read.
+    pub(super) fn input(&self) -> Rc<Input> {
+        let mut input = self.input.borrow_mut();
+        if let (Source::File(path), true) = (&self.source, self.both || self.at.get() > 0 && !input.has_rest()) {
+            *input = Input::file(path.clone(), Rc::clone(&self.at));
+        }
+        Rc::clone(&input)
     }
 
     pub(super) fn stream() -> Rc<Self> {
@@ -56,47 +81,15 @@ impl OpenFile {
     }
 }
 
-pub(super) enum Input<'a> {
+pub(super) enum Given<'a> {
     Text(Cow<'a, [u8]>),
     File(String),
     Copy(Rc<OpenFile>),
 }
 
-impl Input<'_> {
-    pub(super) fn copied(&self) -> Option<Rc<OpenFile>> {
-        match self {
-            Self::Copy(file) => Some(Rc::clone(file)),
-            _ => None,
-        }
-    }
-}
-
-/// The file whose bytes are a command's input.
-#[derive(Clone)]
-pub(super) struct InputFile {
-    path: String,
-    len: usize,
-    /// Where its bytes end, which tells them from another input.
-    end: usize,
-}
-
-impl InputFile {
-    pub(super) fn new(path: String, bytes: &[u8]) -> Self {
-        Self { path, len: bytes.len(), end: bytes.as_ptr_range().end as usize }
-    }
-
-    /// The file at the place `rest`, what is left to read of the input, begins.
-    pub(super) fn open(&self, rest: &[u8]) -> Option<fs::File> {
-        if rest.as_ptr_range().end as usize != self.end { return None; }
-        let mut file = fs::File::open(&self.path).ok()?;
-        file.seek(SeekFrom::Start(self.len.checked_sub(rest.len())? as u64)).ok()?;
-        Some(file)
-    }
-}
-
 /// A command's input, where it is not the one around it, and its two outputs.
 pub(super) struct Redirected<'a> {
-    pub(super) input: Option<Input<'a>>,
+    pub(super) input: Option<Given<'a>>,
     pub(super) to: [Rc<OpenFile>; 2],
 }
 
@@ -131,52 +124,8 @@ impl Shell {
         self.streams[0] = self.to[0].id;
     }
 
-    pub(super) fn reader(&self, fd: u8) -> Option<Rc<OpenFile>> {
-        self.descriptors.get(&fd).filter(|f| !f.writes || f.both).cloned()
-    }
-
-    /// All of a file, also what was read of it.
-    fn whole(&self, file: &OpenFile) -> Vec<u8> {
-        match &file.source {
-            Source::File(path) => fs::read(path).unwrap_or_default(),
-            Source::Input(bytes) => bytes.clone(),
-            Source::Null | Source::Stream => Vec::new(),
-        }
-    }
-
-    /// What is left to read of a file.
-    pub(super) fn rest(&self, file: &OpenFile) -> Vec<u8> {
-        self.keep_place();
-        let mut bytes = self.whole(file);
-        bytes.drain(..file.at.get().min(bytes.len()));
-        bytes
-    }
-
-    pub(super) fn took(&mut self, file: &OpenFile, bytes: usize) {
-        self.read_to(file, file.at.get() + bytes);
-    }
-
-    /// A file was read up to `at`, for all its copies.
-    pub(super) fn read_to(&mut self, file: &OpenFile, at: usize) {
-        file.at.set(at);
-        for copy in self.descriptors.values().filter(|copy| copy.id == file.id) { copy.at.set(at); }
-        self.find_place();
-    }
-
-    /// Another input takes the place of this one: a copy goes on where it was read to.
-    pub(super) fn begin(&mut self, copied: Option<&OpenFile>) {
-        self.keep_place();
-        (self.input_id, self.input_offset) = copied.map_or_else(|| (new_id(), 0), |file| (file.id, file.at.get()));
-    }
-
-    /// Before another input takes its place: the copies of this one know how far it was read.
-    fn keep_place(&self) {
-        for copy in self.descriptors.values().filter(|copy| copy.id == self.input_id) { copy.at.set(self.input_offset); }
-    }
-
-    /// The input goes on where its copies have left it.
-    pub(super) fn find_place(&mut self) {
-        if let Some(copy) = self.descriptors.values().find(|copy| copy.id == self.input_id) { self.input_offset = copy.at.get(); }
+    pub(super) fn reader(&self, fd: u8) -> Option<Rc<Input>> {
+        self.descriptors.get(&fd).filter(|f| !f.writes || f.both).map(|file| file.input())
     }
 
     /// Put `bytes` where `to` leads; `stdout` and `stderr` are the buffers `streams` numbers.
@@ -196,7 +145,6 @@ impl Shell {
             });
             written.map_err(|e| format!("{path}: {}", coreutils::reason(&e)))?;
             to.at.set(at + bytes.len());
-            for copy in self.descriptors.values().filter(|copy| copy.id == to.id) { copy.at.set(at + bytes.len()); }
         } else if let Source::File(path) = &to.source {
             match fs::OpenOptions::new().append(true).open(path).and_then(|mut file| file.write_all(bytes)) {
                 // Removed since it was opened: nobody can read it
@@ -216,37 +164,26 @@ impl Shell {
         if let Some(bytes) = held.remove(&self.streams[1]) { stderr.extend(bytes); }
     }
 
-    /// The file an input is, where it is one and not text this shell makes up.
-    pub(super) fn file_of(&self, input: &Input) -> Option<String> {
-        let path = match input {
-            Input::File(name) => coreutils::resolve_path(&self.cwd, name),
-            Input::Copy(file) => match &file.source {
-                Source::File(path) => path.clone(),
-                _ => return None,
-            },
-            Input::Text(_) => return None,
+    /// What a command reads. A program that runs `alone`, with nothing to put another file in its place, gets the file itself.
+    pub(super) fn input(&self, given: Given, alone: bool) -> Result<Rc<Input>, String> {
+        let name = match given {
+            Given::Text(text) => return Ok(Input::of(text)),
+            Given::Copy(file) => return Ok(file.input()),
+            Given::File(name) => name,
         };
-        (!["/dev/", "/proc/", "/etc/"].iter().any(|dir| path.starts_with(dir))).then_some(path)
-    }
-
-    /// The bytes of a command's input; `begin` says where a copy goes on.
-    pub(super) fn input<'a>(&self, input: Input<'a>) -> Result<Cow<'a, [u8]>, String> {
-        let name = match input {
-            Input::Text(text) => return Ok(text),
-            Input::Copy(file) => return Ok(self.whole(&file).into()),
-            Input::File(name) => name,
-        };
-        if name == "/dev/null" { return Ok(Cow::Borrowed(&[])); }
+        if name == "/dev/null" { return Ok(Input::none()); }
         let path = coreutils::resolve_path(&self.cwd, &name);
-        match coreutils::read_virtual_file(&path, &self.cwd, &self.env, &self.identity) {
-            Some(bytes) => Ok(bytes.into()),
-            None => fs::read(&path).map(Cow::Owned).map_err(|e| format!("{name}: {}", coreutils::reason(&e))),
+        if let Some(bytes) = coreutils::read_virtual_file(&path, &self.cwd, &self.env, &self.identity) { return Ok(Input::of(bytes)); }
+        let failed = |e: std::io::Error| format!("{name}: {}", coreutils::reason(&e));
+        if alone && !["/dev/", "/proc/", "/etc/"].iter().any(|dir| path.starts_with(dir)) && fs::File::open(&path).and_then(|file| file.metadata()).map_err(failed)?.is_file() {
+            return Ok(Input::file(path, Rc::default()));
         }
+        fs::read(&path).map(Input::of).map_err(failed)
     }
 
     /// Apply the redirection at `i` to `io`, and step over it; false when there is none. An error
     /// has the status the command ends with.
-    pub(super) fn redirect<'a>(&mut self, tail: &'a [Token], i: &mut usize, io: &mut Redirected<'a>, stdin: &[u8], stderr: &mut Vec<u8>) -> Result<bool, (i32, String)> {
+    pub(super) fn redirect<'a>(&mut self, tail: &'a [Token], i: &mut usize, io: &mut Redirected<'a>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Result<bool, (i32, String)> {
         let failed = |why: String| (1, why);
         let named = matches!(&tail[*i], Token::RedirOut | Token::RedirAppend | Token::RedirIn | Token::RedirErr | Token::RedirErrAppend | Token::RedirBoth
             | Token::RedirBothAppend | Token::HereString | Token::OpenFd { .. } | Token::DupFd { from: Dup::Word, .. });
@@ -264,16 +201,16 @@ impl Shell {
             }
             Token::ErrToOut => io.to[1] = Rc::clone(&io.to[0]),
             Token::OutToErr => io.to[0] = Rc::clone(&io.to[1]),
-            Token::RedirIn => io.input = Some(Input::File(name)),
-            Token::HereString => io.input = Some(Input::Text(Cow::Owned((name + "\n").into_bytes()))),
-            Token::Heredoc { body, expand } => io.input = Some(Input::Text(if *expand {
+            Token::RedirIn => io.input = Some(Given::File(name)),
+            Token::HereString => io.input = Some(Given::Text(Cow::Owned((name + "\n").into_bytes()))),
+            Token::Heredoc { body, expand } => io.input = Some(Given::Text(if *expand {
                 Cow::Owned(self.expand_heredoc(body, stdin, stderr).into_bytes())
             } else {
                 Cow::Borrowed(body.as_bytes())
             })),
             Token::OpenFd { fd: Fd::Number(fd @ 0..=2), reads: true, append: true } => {
                 let file = self.both(&name).map_err(failed)?;
-                if *fd == 0 { io.input = Some(Input::Copy(file)); } else { io.to[usize::from(*fd) - 1] = file; }
+                if *fd == 0 { io.input = Some(Given::Copy(file)); } else { io.to[usize::from(*fd) - 1] = file; }
             }
             Token::OpenFd { fd, reads, append } => {
                 let number = match fd {
@@ -307,7 +244,7 @@ impl Shell {
                 if from == "-" {
                     match fd {
                         // Nothing to read, and what is written is lost
-                        0 => io.input = Some(Input::Text(Cow::Borrowed(&[]))),
+                        0 => io.input = Some(Given::Text(Cow::Borrowed(&[]))),
                         1 | 2 => io.to[usize::from(fd) - 1] = OpenFile::new(Source::Null, true),
                         _ => { Rc::make_mut(&mut self.descriptors).remove(&fd); }
                     }
@@ -323,19 +260,17 @@ impl Shell {
     }
 
     /// `fd>&from` and `fd<&from`
-    fn copy(&mut self, fd: u8, from: u8, io: &mut Redirected<'_>, stdin: &[u8]) -> Result<(), String> {
+    fn copy(&mut self, fd: u8, from: u8, io: &mut Redirected<'_>, stdin: &Rc<Input>) -> Result<(), String> {
         let file = match from {
             0 => match io.input.take() {
-                None => {
-                    Rc::new(OpenFile { id: self.input_id, source: Source::Input(stdin.to_vec()), writes: false, both: false, at: Cell::new(self.input_offset) })
-                }
-                Some(Input::Copy(file)) => {
-                    io.input = Some(Input::Copy(Rc::clone(&file)));
+                None => OpenFile::copy_of(stdin),
+                Some(Given::Copy(file)) => {
+                    io.input = Some(Given::Copy(Rc::clone(&file)));
                     file
                 }
                 Some(input) => {
-                    let file = OpenFile::new(Source::Input(self.input(input)?.into_owned()), false);
-                    io.input = Some(Input::Copy(Rc::clone(&file)));
+                    let file = OpenFile::copy_of(&self.input(input, false)?);
+                    io.input = Some(Given::Copy(Rc::clone(&file)));
                     file
                 }
             },
@@ -344,7 +279,7 @@ impl Shell {
         };
         if fd < 3 && !file.both && file.writes != (fd > 0) { return Err(format!("{from}: Bad file descriptor")); }
         match fd {
-            0 => io.input = Some(Input::Copy(file)),
+            0 => io.input = Some(Given::Copy(file)),
             1 | 2 => io.to[usize::from(fd) - 1] = file,
             _ => { Rc::make_mut(&mut self.descriptors).insert(fd, file); }
         }
@@ -353,12 +288,12 @@ impl Shell {
 
     /// The file `name` to read and to write, made where it is not there.
     fn both(&self, name: &str) -> Result<Rc<OpenFile>, String> {
-        if name == "/dev/null" { return Ok(Rc::new(OpenFile { id: new_id(), source: Source::Null, writes: true, both: true, at: Cell::new(0) })); }
+        if name == "/dev/null" { return Ok(OpenFile::of(Source::Null, true, true)); }
         let path = coreutils::resolve_path(&self.cwd, name);
         let new = self.makes(&path);
         fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| format!("{name}: {}", coreutils::reason(&e)))?;
         if new { self.made(&path, false); }
-        Ok(Rc::new(OpenFile { id: new_id(), source: Source::File(path), writes: true, both: true, at: Cell::new(0) }))
+        Ok(OpenFile::of(Source::File(path), true, true))
     }
 
     /// The file `name` to write to, made or emptied now.

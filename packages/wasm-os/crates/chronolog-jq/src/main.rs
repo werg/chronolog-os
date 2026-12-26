@@ -28,6 +28,9 @@ fn parse_stream(text: &str) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut raw = false;

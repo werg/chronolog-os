@@ -2,6 +2,7 @@
 //! shell (`beside.rs`); any other command has run to its end at once. `sleep` takes time on a clock
 //! of the shell's own that nothing waits for, so a `sleep ... &` is still running until the shell has
 //! slept or waited past it. A signal reaches the shell itself and the programs beside it.
+use crate::input::Input;
 use crate::coreutils::access_names;
 use crate::support::unsupported;
 use std::time::{Duration, Instant};
@@ -51,7 +52,7 @@ fn duration(word: &str) -> Option<f64> {
 
 impl Shell {
     /// Keep the job that `tokens` were, which ran with `status`.
-    pub(super) fn started(&mut self, tokens: &[Token], status: i32, beside: Option<Rc<Beside>>, stdin: &[u8], stderr: &mut Vec<u8>) {
+    pub(super) fn started(&mut self, tokens: &[Token], status: i32, beside: Option<Rc<Beside>>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) {
         let mut job = Job { status, ends: self.now(), text: String::new(), waited: false, beside };
         if let Some(beside) = &job.beside { job.text.clone_from(&beside.text); }
         // A job that only sleeps has done nothing yet that shows
@@ -131,7 +132,7 @@ impl Shell {
     /// `timeout [options] duration command [args...]`. Commands and loops of the
     /// shell stop once their time is over.
     /// A program runs beside the shell, without its terminal, and gets the signal when its time is over.
-    pub(super) fn timeout(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn timeout(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut at, mut sends, mut preserve, mut kill_after) = (0, 15, false, f64::INFINITY);
         while let Some(flag) = args.get(at).filter(|a| a.starts_with('-') && a.len() > 1) {
             at += 1;
@@ -167,7 +168,7 @@ impl Shell {
         let mut child = self.child_of_rest();
         let ends = (limit > 0.0 && limit < 1e6).then(|| Instant::now() + Duration::from_secs_f64(limit));
         child.deadline = [self.deadline, ends].into_iter().flatten().min();
-        let slot = Slot::default();
+        let slot = Slot::waited();
         if ends.is_some() { child.beside = Some(slot.clone()); }
         let status = child.dispatch(command, rest, stdin, stdout, stderr);
         self.clock = child.clock;
@@ -209,7 +210,7 @@ impl Shell {
     }
 
     /// `kill [-s signal | -signal] pid | %job...`
-    pub(super) fn kill(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn kill(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         if let Some("-l" | "-L") = args.first().map(String::as_str) {
             let mut rc = 0;
             for word in &args[1..] {
@@ -289,7 +290,7 @@ impl Shell {
     }
 
     /// The shell got the signal `number`: its trap runs, or it ends.
-    fn signalled(&mut self, number: i32, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+    fn signalled(&mut self, number: i32, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         if matches!(number, 0 | 18 | 19) { return; }
         let Some(action) = self.traps.get(&number).cloned() else {
             // Nothing runs after KILL
@@ -386,7 +387,7 @@ impl Shell {
 
     /// `pgrep [-flxc] pattern` and `pkill [-signal] [-fx] pattern`, among the shell's jobs that
     /// still run and the shell itself.
-    pub(super) fn pgrep(&mut self, cmd: &str, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn pgrep(&mut self, cmd: &str, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut full, mut names, mut exact, mut count, mut sends, mut pattern) = (false, false, false, false, 15, None);
         for arg in args {
             match arg.as_str() {

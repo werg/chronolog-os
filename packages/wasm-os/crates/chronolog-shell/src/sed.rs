@@ -3,7 +3,7 @@ use crate::input::Input;
 use crate::coreutils::resolve_path;
 use crate::text::regex_of;
 use regex::{Captures, Regex, RegexBuilder};
-use crate::support::{unsupported, left_input};
+use crate::support::unsupported;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -618,7 +618,9 @@ pub fn run(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stde
             Ok(edited) => edited,
             Err(e) => return fail(&format!("-e expression: {e}")),
         };
-        if quit.is_some() && path.is_none() && input.next < input.lines.len() { left_input(stdin); }
+        if quit.is_some() && path.is_none() {
+            stdin.leave(input.lines[input.next..].iter().map(|line| line.len() + 1).sum::<usize>().saturating_sub(usize::from(input.open)));
+        }
         if let (Some(suffix), Some(path)) = (&in_place, path) {
             // What `q` left unread stays in the file
             if quit.is_some() {

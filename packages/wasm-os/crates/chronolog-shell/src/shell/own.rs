@@ -29,6 +29,11 @@ impl Shell {
         if self.own.commands >= COMMANDS || stdout.len() + stderr.len() >= BYTES { self.write_out(stdout, stderr); }
     }
 
+    /// Whether `buffer` is for this program's own output.
+    pub(super) fn is_own_output(&self, buffer: &Vec<u8>) -> bool {
+        self.own.buffers.is_some_and(|[out, _]| std::ptr::eq(out, buffer))
+    }
+
     /// Write what there is of this program's own output.
     pub(super) fn write_out(&mut self, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         let Some([out, err]) = self.own.buffers else { return };

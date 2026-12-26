@@ -10,6 +10,7 @@ name = "tendril-build"
 path = "src/main.rs"
 
 [dependencies]
+chronolog-heap = { path = "../chronolog-heap" }
 chronolog-proc-sdk = { path = "../chronolog-proc-sdk" }
 oxc_allocator = "=0.115.0"
 oxc_ast = "=0.115.0"

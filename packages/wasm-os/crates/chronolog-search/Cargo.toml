@@ -14,5 +14,6 @@ name = "fd"
 path = "src/fd.rs"
 
 [dependencies]
+chronolog-heap = { path = "../chronolog-heap" }
 regex = { version = "1", default-features = false, features = ["std", "perf-literal", "unicode-case", "unicode-perl"] }
 serde_json = "1"

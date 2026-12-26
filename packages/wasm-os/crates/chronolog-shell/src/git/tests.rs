@@ -26,7 +26,7 @@ fn session(name: &str, script: &str) -> Ran {
     env.insert("TMPDIR".to_string(), dir.to_str().unwrap().to_string());
     let mut shell = Shell::new(work.to_str().unwrap().to_string(), env, Vec::new());
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    shell.run_script(script, b"", &mut out, &mut err);
+    shell.run_script(script, &crate::input::Input::none(), &mut out, &mut err);
     let _ = std::fs::remove_dir_all(&dir);
     Ran { out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned() }
 }

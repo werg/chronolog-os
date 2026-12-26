@@ -1,4 +1,6 @@
 //! Lex nested shell expressions before recognizing outer pipes or redirections.
+use crate::input::Input;
+use std::rc::Rc;
 use super::{Shell, Token};
 use std::fs;
 use std::io::{self, Write};
@@ -443,7 +445,7 @@ impl ProcessFiles {
         &mut self,
         sh: &Shell,
         tokens: &mut [Token],
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stderr: &mut Vec<u8>,
     ) -> io::Result<()> {
         for token in tokens {
@@ -471,7 +473,7 @@ impl ProcessFiles {
     pub(super) fn finish(&mut self, sh: &Shell, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         for (path, script) in std::mem::take(&mut self.sinks) {
             let bytes = fs::read(&path).unwrap_or_default();
-            sh.child_of_rest().run_script(&script, &bytes, stdout, stderr);
+            sh.child_of_rest().run_script(&script, &Input::of(bytes), stdout, stderr);
         }
     }
 

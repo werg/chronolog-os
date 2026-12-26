@@ -3,7 +3,7 @@ use super::*;
 fn run(script: &str, stdin: &str, expected: i32) -> String {
     let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
     let (mut out, mut err) = (vec![], vec![]);
-    let status = sh.run_script(script, stdin.as_bytes(), &mut out, &mut err);
+    let status = sh.run_script(script, &crate::input::Input::of(stdin), &mut out, &mut err);
     assert_eq!(
         status,
         expected,
@@ -26,7 +26,7 @@ fn virtual_proc_etc_redirection_and_which() {
     let (mut out, mut err) = (vec![], vec![]);
     let status = sh.run_script(
         "id -un; which jq echo; shift; echo $1; cat /etc/passwd | grep alice; cat /proc/self/uid",
-        b"",
+        &crate::input::Input::none(),
         &mut out,
         &mut err,
     );
@@ -39,7 +39,7 @@ fn virtual_proc_etc_redirection_and_which() {
     let (mut out2, mut err2) = (vec![], vec![]);
     let s2 = sh.run_script(
         "f=$(mktemp); (echo out; echo err >&2) &> \"$f\"; cat \"$f\"; rm -f \"$f\"",
-        b"",
+        &crate::input::Input::none(),
         &mut out2,
         &mut err2,
     );
@@ -215,7 +215,7 @@ fn shell_env_override_cannot_spoof_process_identity_or_traverse_mailboxes() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = sh.eval(
         "USER=root UID=0 whoami && export USER=alice UID=1001 && id -un && cat /proc/self/user && sh -c 'whoami && id -u'",
-        b"",
+        &crate::input::Input::none(),
         &mut out,
         &mut err,
     );
@@ -226,14 +226,14 @@ fn shell_env_override_cannot_spoof_process_identity_or_traverse_mailboxes() {
     );
 
     let (mut out2, mut err2) = (Vec::new(), Vec::new());
-    let bad_rc = sh.eval("chronolog mail read ../escape", b"", &mut out2, &mut err2);
+    let bad_rc = sh.eval("chronolog mail read ../escape", &crate::input::Input::none(), &mut out2, &mut err2);
     assert_eq!(bad_rc, 2);
     assert!(String::from_utf8_lossy(&err2).contains("invalid mailbox"));
 
     let (mut out3, mut err3) = (Vec::new(), Vec::new());
     let rc3 = sh.eval(
         "export CHRONOLOG_PRINCIPAL=owner CHRONOLOG_IDENTITY=member CHRONOLOG_PACKAGES='{\"evil\":\"cas:sha256-0\"}' FOO=bar",
-        b"",
+        &crate::input::Input::none(),
         &mut out3,
         &mut err3,
     );
@@ -249,7 +249,7 @@ fn run_with(env: &[(&str, &str)], script: &str) -> (i32, String, String) {
     let env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let mut sh = Shell::new("/mnt/work".into(), env, vec![]);
     let (mut out, mut err) = (vec![], vec![]);
-    let status = sh.run_script(script, b"", &mut out, &mut err);
+    let status = sh.run_script(script, &crate::input::Input::none(), &mut out, &mut err);
     (status, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
@@ -327,7 +327,7 @@ impl Drop for TempDir {
 fn run_both(script: &str, stdin: &str) -> (i32, String, String) {
     let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
     let (mut out, mut err) = (vec![], vec![]);
-    let status = sh.run_script(script, stdin.as_bytes(), &mut out, &mut err);
+    let status = sh.run_script(script, &crate::input::Input::of(stdin), &mut out, &mut err);
     (status, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
@@ -477,7 +477,7 @@ fn rg_prints_what_ripgrep_prints_and_says_what_it_could_not_search() {
     let check = |args: &str, status: i32, expected: &str, told: &str| {
         let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
         let (mut out, mut err) = (vec![], vec![]);
-        let code = sh.run_script(&format!("cd {} && rg {args}", root.display()), b"", &mut out, &mut err);
+        let code = sh.run_script(&format!("cd {} && rg {args}", root.display()), &crate::input::Input::none(), &mut out, &mut err);
         let got = (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned());
         assert_eq!(got, (status, expected.to_string(), told.to_string()), "rg {args}");
     };
@@ -528,7 +528,7 @@ fn rg_follows_links_only_with_l_and_searches_what_a_rule_takes_back() {
     let check = |args: &str, status: i32, expected: &str, told: &str| {
         let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let got = sh.run_script(&format!("cd {} && rg {args}", root.display()), &[], &mut out, &mut err);
+        let got = sh.run_script(&format!("cd {} && rg {args}", root.display()), &crate::input::Input::none(), &mut out, &mut err);
         assert_eq!((got, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap()), (status, expected.into(), told.into()), "rg {args}");
     };
     check("-l hit", 0, ".env.example\n.github/ci\nd/in\n", "");
@@ -543,7 +543,7 @@ fn rg_follows_links_only_with_l_and_searches_what_a_rule_takes_back() {
     let json = |args: &str| {
         let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
         let mut out = Vec::new();
-        sh.run_script(&format!("cd {} && rg --json {args}", root.display()), &[], &mut out, &mut Vec::new());
+        sh.run_script(&format!("cd {} && rg --json {args}", root.display()), &crate::input::Input::none(), &mut out, &mut Vec::new());
         String::from_utf8(out).unwrap().lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>()
     };
     let events = json("hit d/in .gitignore");
@@ -739,12 +739,12 @@ fn globstar_and_umask() {
 fn a_program_begins_with_the_mask_of_the_one_that_starts_it() {
     let mut sh = Shell::new("/".into(), BTreeMap::from([("CHRONOLOG_UMASK".into(), "027".into())]), Vec::new());
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(sh.eval("umask; echo ${CHRONOLOG_UMASK-unset}", b"", &mut out, &mut err), 0);
+    assert_eq!(sh.eval("umask; echo ${CHRONOLOG_UMASK-unset}", &crate::input::Input::none(), &mut out, &mut err), 0);
     assert_eq!(String::from_utf8_lossy(&out), "0027\nunset\n");
     assert_eq!(sh.spawn_env().get("CHRONOLOG_UMASK").map(String::as_str), Some("027"));
     let mut usual = Shell::new("/".into(), BTreeMap::new(), Vec::new());
     assert_eq!(usual.spawn_env().get("CHRONOLOG_UMASK"), None);
-    usual.eval("umask 2", b"", &mut out, &mut err);
+    usual.eval("umask 2", &crate::input::Input::none(), &mut out, &mut err);
     assert_eq!(usual.spawn_env().get("CHRONOLOG_UMASK").map(String::as_str), Some("002"));
 }
 
@@ -767,7 +767,7 @@ fn as_bash(name: &str, cases: &[(&str, i32, &str)]) {
         let env = [("PATH", "/bin:/usr/bin"), ("LANG", "C.UTF-8")].map(|(k, v)| (k.to_string(), v.to_string())).into();
         let mut sh = Shell::new("/".into(), env, vec![]);
         let (mut out, mut err) = (vec![], vec![]);
-        let code = sh.run_script(&script.replace("@/", &format!("{path}/")).replace("cd @;", &format!("cd {path};")), b"", &mut out, &mut err);
+        let code = sh.run_script(&script.replace("@/", &format!("{path}/")).replace("cd @;", &format!("cd {path};")), &crate::input::Input::none(), &mut out, &mut err);
         std::fs::remove_dir_all(&dir).unwrap();
         let out = String::from_utf8_lossy(&out).replace(&path, "@");
         assert_eq!((code, out.as_str()), (*status, *expected), "{script}: {}", String::from_utf8_lossy(&err));
@@ -839,6 +839,8 @@ text=$(declare -f f); unset -f f; eval "$text"; f a; f c"#, 0, "a and\n2\n2\n"),
 fn a_lone_bracket_is_no_pattern() {
     as_bash("a_lone_bracket_is_no_pattern", &[
         (r#"shopt -s nullglob; [ -z "" ] && echo z; echo [ [a [b] a] x* "[b]" \[b]; shopt -u nullglob; echo [b] x*"#, 0, "z\n[ [a a] [b] [b]\n[b] x*\n"),
+        // Nor is a word with one that nothing closes, whether a file has that name or not
+        (r#"cd @; shopt -s nullglob; echo a[b; : > 'a[b'; echo a[b a[*; [ 1 = 1 ] && echo y; { time -p true; } 2>&1 | cut -d ' ' -f 1"#, 0, "a[b\na[b a[b\ny\nreal\nuser\nsys\n"),
     ]);
 }
 

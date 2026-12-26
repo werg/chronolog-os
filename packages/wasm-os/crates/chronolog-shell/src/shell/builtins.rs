@@ -1,4 +1,5 @@
 //! State scoped to one interpreter, and the builtins that read it.
+use crate::input::Input;
 use super::Shell;
 use crate::coreutils;
 use std::collections::BTreeMap;
@@ -48,8 +49,6 @@ impl Shell {
     /// A child whose input is another one, or only what is left of this one's.
     pub(super) fn child_of_rest(&self) -> Self {
         let mut child = self.child();
-        child.input_offset = 0;
-        child.input_id = super::fds::new_id();
         child.own_input = None;
         child
     }
@@ -57,7 +56,7 @@ impl Shell {
     pub fn run_script(
         &mut self,
         script: &str,
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -68,7 +67,7 @@ impl Shell {
     pub(super) fn finish(
         &mut self,
         status: i32,
-        stdin: &[u8],
+        stdin: &Rc<Input>,
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
@@ -124,7 +123,7 @@ impl Shell {
         }
         let start = args.get(i).cloned().unwrap_or_default();
         let mut names: Vec<String> = Vec::new();
-        if let Some(words) = words { names.extend(self.expand_single(&words, &[], stderr).split_whitespace().map(str::to_string)); }
+        if let Some(words) = words { names.extend(self.expand_single(&words, &Input::none(), stderr).split_whitespace().map(str::to_string)); }
         for kind in kinds {
             match kind.as_str() {
                 "variable" => names.extend(self.env.keys().chain(self.arrays.keys()).chain(self.assocs.keys()).cloned()),
@@ -168,7 +167,7 @@ impl Shell {
     /// Run this new shell as `sh args...` does: `sh [options] [script [args...]]`,
     /// `sh [options] -c commands [name [args...]]`, or commands from `stdin` (also `-s [args...]`).
     /// `self.arg0` is the name it was started by.
-    pub fn invoke(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub fn invoke(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let (mut commands, mut from_stdin) = (false, false);
         // As bash has it when it is started as `sh`
         self.shopts.inherit_errexit = self.arg0.rsplit('/').next() != Some("bash");
@@ -222,7 +221,9 @@ impl Shell {
         }
         let Some(file) = operands.first().filter(|_| !from_stdin) else {
             self.pos_args = operands.to_vec();
-            return self.run_script(&String::from_utf8_lossy(stdin), &[], stdout, stderr);
+            let script = String::from_utf8_lossy(stdin).into_owned();
+            stdin.settle();
+            return self.run_script(&script, &Input::none(), stdout, stderr);
         };
         let path = coreutils::resolve_path(&self.cwd, file);
         if fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
@@ -302,7 +303,7 @@ impl Shell {
     }
 
     /// `command [-v|-V] name [args...]`: run or describe a command, past functions of its name.
-    pub(super) fn command(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn command(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let describe = args.first().filter(|a| matches!(a.as_str(), "-v" | "-V")).map(|a| a == "-V");
         let names = &args[usize::from(describe.is_some())..];
         let Some(long) = describe else {
@@ -389,7 +390,7 @@ impl Shell {
     }
 
     /// `mapfile [-t] [-d delimiter] [array]`: the lines of its input as an array.
-    pub(super) fn mapfile(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn mapfile(&mut self, args: &[String], stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> i32 {
         let (found, names) = match crate::text::options(args, "t", "d") {
             Ok(parsed) => parsed,
             Err(e) => {
@@ -408,9 +409,8 @@ impl Shell {
         }
         let target = self.target(name);
         let name = target.as_deref().unwrap_or(name);
-        let lines = stdin.get(self.input_offset..).unwrap_or_default().split_inclusive(|b| *b == end);
+        let lines = stdin.split_inclusive(|b| *b == end);
         let array = lines.map(|l| String::from_utf8_lossy(if strip { l.strip_suffix(&[end]).unwrap_or(l) } else { l }).into_owned()).enumerate().collect();
-        self.input_offset = stdin.len();
         if self.is_readonly(name) {
             let _ = writeln!(stderr, "mapfile: {name}: readonly variable");
             return 1;
@@ -421,7 +421,7 @@ impl Shell {
     }
 
     /// `read [-r] [-p prompt] [-d delimiter] [-a array] [name...]`
-    pub(super) fn read_line(&mut self, args: &[String], stdin: &[u8], stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn read_line(&mut self, args: &[String], stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> i32 {
         let (mut raw, mut delimiter, mut array, mut from, mut most) = (false, b'\n', None, None, usize::MAX);
         let mut i = 0;
         while let Some(arg) = args.get(i).filter(|a| a.len() > 1 && a.starts_with('-')) {
@@ -470,31 +470,34 @@ impl Shell {
             return 2;
         }
         // `-u` reads its descriptor's file instead of the input
-        let data = from.as_ref().map(|file| self.rest(file));
-        let outer = self.input_offset;
-        if data.is_some() { self.input_offset = 0; }
-        let stdin = data.as_deref().unwrap_or(stdin);
+        let stdin = from.as_ref().unwrap_or(stdin);
         // Characters a backslash quoted separate nothing
         let mut text: Vec<(u8, bool)> = Vec::new();
         let mut ended = false;
         // `-n` counts characters, which are bytes where the locale says so
         let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().map(|name| self.value_of(name)).find(|value| !value.is_empty());
         let bytewise = locale.is_some_and(|value| matches!(&*value, "C" | "POSIX"));
-        while let Some(&b) = stdin.get(self.input_offset) {
-            if most == 0 && (bytewise || b & 0xc0 != 0x80) {
-                ended = true;
-                break;
-            }
-            self.input_offset += 1;
+        // How many bytes the character still has that the last one began
+        let mut more = 0u32;
+        while most > 0 || more > 0 {
+            let Some(b) = stdin.next() else { break };
             if b == 0 && delimiter != 0 { continue; }
-            if b != delimiter && (bytewise || b & 0xc0 != 0x80) { most = most.saturating_sub(1); }
+            if more > 0 && b & 0xc0 != 0x80 {
+                more = 0;
+                stdin.back();
+                continue;
+            }
+            more = more.saturating_sub(1);
+            if b != delimiter && (bytewise || b & 0xc0 != 0x80) {
+                most = most.saturating_sub(1);
+                if !bytewise && b >= 0xc0 { more = b.leading_ones().min(4) - 1; }
+            }
             if b == delimiter {
                 ended = true;
                 break;
             }
             if !raw && b == b'\\' {
-                if let Some(&next) = stdin.get(self.input_offset) {
-                    self.input_offset += 1;
+                if let Some(next) = stdin.next() {
                     if next != b'\n' { text.push((next, true)); }
                 }
             } else {
@@ -502,10 +505,6 @@ impl Shell {
             }
         }
         ended |= most == 0;
-        if let Some(file) = &from {
-            let read = std::mem::replace(&mut self.input_offset, outer);
-            self.took(file, read);
-        }
         let string = |part: &[(u8, bool)]| String::from_utf8_lossy(&part.iter().map(|(b, _)| *b).collect::<Vec<_>>()).into_owned();
         if names.is_empty() && array.is_none() {
             return i32::from(!self.assign_or_say("REPLY", string(&text), stderr) || !ended);

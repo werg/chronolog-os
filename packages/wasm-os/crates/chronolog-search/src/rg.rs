@@ -6,6 +6,9 @@ mod search;
 use std::env;
 use std::io;
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let cwd = env::var("PWD").unwrap_or_else(|_| "/mnt".to_string());

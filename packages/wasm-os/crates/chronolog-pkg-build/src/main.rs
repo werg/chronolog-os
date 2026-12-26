@@ -60,6 +60,9 @@ fn run() -> Result<ExitCode, String> {
     }
 }
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() -> ExitCode {
     run().unwrap_or_else(|message| {
         eprintln!("pkg-build: {message}");

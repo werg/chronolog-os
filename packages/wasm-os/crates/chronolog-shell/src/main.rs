@@ -42,6 +42,9 @@ use std::env;
 use std::fs;
 use std::io::{self, Write};
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut env_map: BTreeMap<String, String> = env::vars().collect();
@@ -67,7 +70,8 @@ fn main() {
 
     let code = if args.is_empty() {
         let script = String::from_utf8_lossy(&stdin).into_owned();
-        sh.run_script(&script, &[], &mut stdout_buf, &mut stderr_buf)
+        stdin.settle();
+        sh.run_script(&script, &input::Input::none(), &mut stdout_buf, &mut stderr_buf)
     } else {
         // A program of a directory (`/mnt/build.sh`) keeps its path; `/bin/ls` is the shell's own
         let own = args[0].rsplit_once('/').is_none_or(|(dir, _)| matches!(dir, "" | "/bin" | "/usr/bin"));
@@ -87,6 +91,7 @@ fn main() {
         }
     };
 
+    stdin.give_back();
     let _ = fs::write("/tmp/.chronolog_cwd", sh.cwd.as_bytes());
     let _ = io::stdout().write_all(&stdout_buf);
     let _ = io::stderr().write_all(&stderr_buf);

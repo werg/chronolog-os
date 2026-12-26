@@ -73,7 +73,7 @@ pub type Res = Result<(), Fail>;
 
 pub struct Io<'a> {
     pub ctx: Context,
-    pub stdin: &'a Input<'a>,
+    pub stdin: &'a Input,
     pub out: &'a mut Vec<u8>,
     pub err: &'a mut Vec<u8>,
 }
@@ -222,22 +222,11 @@ pub fn run(
     stdin: &Input,
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
-) -> i32 {
-    run_with(args, cwd, env, stdin, stdout, stderr, None)
-}
-
-pub fn run_with(
-    args: &[String],
-    cwd: &str,
-    env: &BTreeMap<String, String>,
-    stdin: &Input,
-    stdout: &mut Vec<u8>,
-    stderr: &mut Vec<u8>,
-    exec: Option<&mut Exec>,
+    exec: &mut Exec,
 ) -> i32 {
     let ctx = Context { cwd: cwd.to_string(), env: env.clone(), overrides: Vec::new() };
     let mut io = Io { ctx, stdin, out: stdout, err: stderr };
-    match dispatch(&mut io, args, exec) {
+    match dispatch(&mut io, args, Some(exec)) {
         Ok(()) => 0,
         Err(fail) => {
             if !fail.message.is_empty() {

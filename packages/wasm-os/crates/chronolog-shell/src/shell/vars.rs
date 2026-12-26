@@ -1,5 +1,6 @@
 //! Variables and their attributes: which of them a command gets, which stay as they are, and the
 //! builtins that declare and remove them.
+use crate::input::Input;
 use super::builtins::{identifier, SET_OPTIONS};
 use super::{quoted, tokenize, Shell, Token};
 use std::borrow::Cow;
@@ -529,7 +530,7 @@ impl Shell {
     }
 
     /// `name=(...)`, `name+=(...)`, `name[key]=value` and `name[key]+=value`; None for another word.
-    pub(super) fn array_assign(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Option<i32> {
+    pub(super) fn array_assign(&mut self, raw: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Option<i32> {
         // A key may have a `=` of its own
         let from = raw.find(['[', '=']).filter(|at| raw[*at..].starts_with('[')).and_then(|at| Some(at + super::expand::close_bracket(&raw[at..])?)).unwrap_or(0);
         let equals = from + raw[from..].find('=')?;
@@ -645,7 +646,7 @@ impl Shell {
     }
 
     /// An indexed array's subscript; a negative one counts from the end.
-    fn index(&mut self, name: &str, key: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Option<usize> {
+    fn index(&mut self, name: &str, key: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Option<usize> {
         let index = self.arithmetic(key, stdin, stderr)?;
         let last = self.arrays.get(name).and_then(|a| a.last_key_value()).map_or(0, |(&k, _)| k as i64 + 1);
         let found = usize::try_from(if index < 0 { index + last } else { index }).ok();

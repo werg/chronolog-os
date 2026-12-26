@@ -16,6 +16,7 @@
 //!   chronolog proc [ps|list|describe] [--topic <procs>]
 //!   chronolog utc
 
+use crate::input::Input;
 use crate::pkg;
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
@@ -29,7 +30,7 @@ pub fn run(
     cwd: &str,
     env: &BTreeMap<String, String>,
     identity: &ProcessIdentity,
-    stdin: &[u8],
+    stdin: &Input,
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
 ) -> i32 {
@@ -295,7 +296,7 @@ fn cmd_source(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i3
     }
 }
 
-fn cmd_cas(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_cas(args: &[String], stdin: &Input, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     match args.first().map(String::as_str) {
         Some("get") if args.len() >= 2 => match sdk::cas_read(&args[1]) {
             Ok(bytes) => {
@@ -335,7 +336,7 @@ fn cmd_utc(stdout: &mut Vec<u8>) -> i32 {
 
 // Stage an intent only. The host must independently authorize the URL and
 // logical handle, even if a request was created by other means in the VFS.
-fn stage_fetch(args: &[String], stdin: &[u8]) -> Result<String, String> {
+fn stage_fetch(args: &[String], stdin: &Input) -> Result<String, String> {
     use std::fs;
     const REQUESTS: &str = "/mnt/.chronolog/requests";
     const USAGE: &str = "usage: chronolog fetch <https-url> [--id <id>] [--secret secret:<name>] [-X GET|POST|PUT|PATCH|DELETE] [--json <value|-> | --body-ref <cas-ref>]";
@@ -654,7 +655,7 @@ fn stage_preview(args: &[String], cwd: &str, env: &BTreeMap<String, String>) -> 
     }
     let result = match installed_packages_map(env).get("tendril-build") {
         Some(program) => sdk::spawn_program(program, &argv, env, cwd, &[]),
-        None => sdk::spawn_package("tendril-build", &argv, env, cwd, &[]),
+        None => sdk::spawn_package("tendril-build", &argv, env, cwd, sdk::Stdin::Bytes(&[])),
     }.map_err(|e| format!("cannot run /pkg/tendril-build: {e}"))?;
     if result.exit_code != 0 {
         return Err(format!("build failed ({}): {}", result.exit_code, String::from_utf8_lossy(&result.stderr)));

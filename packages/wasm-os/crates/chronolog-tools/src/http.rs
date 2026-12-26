@@ -507,7 +507,7 @@ pub fn run_git_https(args: &[String], cwd: &Path) -> i32 {
     let run_shell = |cmd: &str, dir: &Path| -> Result<i32, String> {
         let env: BTreeMap<String, String> = std::env::vars().collect();
         let argv = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
-        let r = chronolog_proc_sdk::spawn_package("sh", &argv, &env, &dir.to_string_lossy(), &[])?;
+        let r = chronolog_proc_sdk::spawn_package("sh", &argv, &env, &dir.to_string_lossy(), chronolog_proc_sdk::Stdin::Bytes(&[]))?;
         if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
         if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
         Ok(r.exit_code)

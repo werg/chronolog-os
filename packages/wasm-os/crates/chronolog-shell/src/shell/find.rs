@@ -1,4 +1,6 @@
 //! `find`: it runs commands of this shell for `-exec`, so it is part of it.
+use crate::input::Input;
+use std::rc::Rc;
 use super::Shell;
 use crate::coreutils::{resolve_path, Glob};
 use crate::{access, links};
@@ -302,7 +304,7 @@ fn described(item: &Item, letter: char, walk: &Walk) -> String {
 }
 
 impl Shell {
-    pub(super) fn find(&mut self, args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    pub(super) fn find(&mut self, args: &[String], stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let split = args.iter().position(|a| (a.len() > 1 && a.starts_with('-')) || matches!(a.as_str(), "(" | "!")).unwrap_or(args.len());
         let cwd = self.cwd.clone();
         let mut parser = Parser { args: &args[split..], at: 0, cwd: &cwd, acts: false, batches: 0, min: 0, max: usize::MAX, depth_first: false, modes: false, regextype: "emacs".into() };
@@ -338,7 +340,7 @@ impl Shell {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn walk(&mut self, start: &str, shown: &str, path: &str, depth: usize, limits: (usize, usize, bool), rule: &Rule, walk: &mut Walk, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+    fn walk(&mut self, start: &str, shown: &str, path: &str, depth: usize, limits: (usize, usize, bool), rule: &Rule, walk: &mut Walk, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         let (min, max, depth_first) = limits;
         let Ok(meta) = fs::symlink_metadata(path) else { return };
         let item = Item { start, depth, shown, path, meta: &meta };
@@ -364,7 +366,7 @@ impl Shell {
         if depth_first && depth >= min && !walk.quit { self.holds(rule, &item, walk, stdin, stdout, stderr); }
     }
 
-    fn holds(&mut self, rule: &Rule, item: &Item, walk: &mut Walk, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> bool {
+    fn holds(&mut self, rule: &Rule, item: &Item, walk: &mut Walk, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> bool {
         match rule {
             Rule::True => true,
             Rule::Not(rule) => !self.holds(rule, item, walk, stdin, stdout, stderr),
@@ -437,7 +439,7 @@ impl Shell {
     }
 
     /// Run each `-exec ... +` for the paths it collected.
-    fn run_batches(&mut self, rule: &Rule, walk: &mut Walk, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+    fn run_batches(&mut self, rule: &Rule, walk: &mut Walk, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         match rule {
             Rule::Not(rule) => self.run_batches(rule, walk, stdin, stdout, stderr),
             Rule::And(a, b) | Rule::Or(a, b) => {

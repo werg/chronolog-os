@@ -2,7 +2,7 @@
 use crate::input::Input;
 use crate::coreutils::{escapes, read_inputs, resolve_path, Escapes};
 use regex::{Regex, RegexBuilder};
-use crate::support::{unsupported, left_input};
+use crate::support::unsupported;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs;
@@ -277,8 +277,17 @@ pub fn grep(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, std
     };
     if operands.is_empty() && !recursive {
         let matched = find(stdin, None, "(standard input)", stdout, stderr);
-        let done = matched > 0 && (search.quiet || search.files_with || search.files_without) || search.most.is_some_and(|most| matched >= most);
-        if done { left_input(stdin); }
+        // It stops after the last line that it selects
+        let most = if search.quiet || search.files_with || search.files_without { Some(1) } else { search.most };
+        if let Some(most) = most.filter(|most| *most > 0 && matched >= *most) {
+            let text = String::from_utf8_lossy(stdin);
+            let lines = text.split_inclusive('\n').scan(0, |at, line| {
+                *at += line.len();
+                Some((*at, line.trim_end_matches(['\n', '\r'])))
+            });
+            let end = lines.filter(|(_, line)| regex.is_match(line) != search.invert).nth(most - 1).map_or(text.len(), |(end, _)| end);
+            stdin.leave(text.len() - end);
+        }
         return i32::from(matched == 0);
     }
     if operands.is_empty() { operands.push(".".into()); }
@@ -862,7 +871,9 @@ pub fn seq(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let places = numbers[..numbers.len().max(2) - 1].iter().map(|n| n.split_once('.').map_or(0, |(_, d)| d.len())).max().unwrap_or(0);
     let count = ((last - first) / step + 1e-9).floor();
     if count < 0.0 { return 0; }
-    let text = |i: f64| format!("{:.places$}", first + i * step);
+    // Whole numbers are written as such: a fraction's digits cost many times as much to find
+    let whole = places == 0 && first == first.trunc() && step == step.trunc() && [first, last].iter().all(|n| n.abs() < 1e15);
+    let text = |i: f64| if whole { ((first + i * step) as i64).to_string() } else { format!("{:.places$}", first + i * step) };
     let width = if wide { text(0.0).len().max(text(count).len()) } else { 0 };
     let mut i = 0.0;
     while i <= count {
@@ -933,7 +944,7 @@ pub fn ends(cmd: &str, args: &[String], cwd: &str, stdin: &Input, stdout: &mut V
             }
         };
         // `head -n N` stops at its last line; `-n -N` reads to the end to find where that is
-        if from_stdin && cmd == "head" && !count.starts_with('-') && from_start(n) < data.len() { left_input(stdin); }
+        if from_stdin && cmd == "head" && !count.starts_with('-') { stdin.leave(data.len() - from_start(n)); }
         stdout.extend_from_slice(match (cmd, count.chars().next()) {
             ("head", Some('-')) => &data[..from_end(n)],
             ("head", _) => &data[..from_start(n)],

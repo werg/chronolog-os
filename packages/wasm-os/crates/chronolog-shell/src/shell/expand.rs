@@ -1,6 +1,8 @@
 //! Word expansion as POSIX orders it: parameters, commands and arithmetic, then field splitting of
 //! what an unquoted expansion gave, then pathnames. Also the brace lists, `$'...'`, substrings and
 //! replacements that scripts written for bash use.
+use crate::input::Input;
+use std::rc::Rc;
 use crate::glob::Glob;
 use super::{syntax, Shell};
 use crate::coreutils;
@@ -124,28 +126,29 @@ enum Value {
 
 impl Shell {
     /// The arguments a word of a command becomes: none, one or many.
-    pub(super) fn expand_word_into(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>, out: &mut Vec<String>) {
+    pub(super) fn expand_word_into(&mut self, raw: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>, out: &mut Vec<String>) {
         if raw.contains('{') {
             if let Some(words) = braces(raw) {
                 for word in words { self.expand_word_into(&word, stdin, stderr, out); }
                 return;
             }
         }
-        if plain(raw) {
+        // `[` alone is a command and no pattern
+        if plain(raw) || raw == "[" {
             out.push(raw.to_string());
             return;
         }
         let ifs = self.env.get("IFS").map_or(Cow::Borrowed(DEFAULT_IFS), |ifs| Cow::Owned(ifs.clone()));
         let mut fields = Fields::new(Some(ifs));
         fields.lists = self.shopts.extglob;
-        fields.matching = !self.noglob && raw.contains(['*', '?', '[', '(', '$', '`']);
+        fields.matching = !self.noglob && (raw.contains(['*', '?', '(', '$', '`']) || raw.contains('[') && raw.contains(']'));
         let rest = self.home(raw, &mut fields);
         self.expand(rest, Within::Word, &mut fields, stdin, stderr);
         for field in fields.finish() {
-            if field.magic && !self.noglob {
+            // A word with a `[` that nothing closes is no pattern either: it stands for itself, whether there is such a file or not
+            if field.magic && !self.noglob && self.pattern(&field.pattern).literal().is_none() {
                 let paths = pathnames(&self.cwd, &field.pattern, self.shopts);
-                // `[` alone is a command and no pattern
-                if !paths.is_empty() || self.shopts.nullglob && self.pattern(&field.pattern).literal().is_none() {
+                if !paths.is_empty() || self.shopts.nullglob {
                     out.extend(paths);
                     continue;
                 }
@@ -155,7 +158,7 @@ impl Shell {
     }
 
     /// A word that stays one: an assignment's value, a redirection's file, `case`'s subject.
-    pub(super) fn expand_single(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
+    pub(super) fn expand_single(&mut self, raw: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> String {
         if plain(raw) { return raw.to_string(); }
         let mut fields = Fields::new(None);
         fields.matching = false;
@@ -165,13 +168,13 @@ impl Shell {
     }
 
     /// A pattern to match text with: what was quoted stands for itself.
-    pub(super) fn expand_pattern(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
+    pub(super) fn expand_pattern(&mut self, raw: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> String {
         let mut fields = Fields::new(None);
         self.expand(raw, Within::Word, &mut fields, stdin, stderr);
         fields.now.pattern
     }
 
-    pub(super) fn expand_heredoc(&mut self, body: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
+    pub(super) fn expand_heredoc(&mut self, body: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> String {
         if !body.contains(['\\', '$', '`']) { return body.to_string(); }
         let mut fields = Fields::new(None);
         self.expand(body, Within::Heredoc, &mut fields, stdin, stderr);
@@ -189,7 +192,7 @@ impl Shell {
         }
     }
 
-    fn expand(&mut self, raw: &str, within: Within, out: &mut Fields, stdin: &[u8], stderr: &mut Vec<u8>) {
+    fn expand(&mut self, raw: &str, within: Within, out: &mut Fields, stdin: &Rc<Input>, stderr: &mut Vec<u8>) {
         let bytes = raw.as_bytes();
         // Set while inside double quotes of this text: whether "$@" without parameters was all of it
         let mut opened: Option<(usize, usize, bool)> = None;
@@ -259,7 +262,7 @@ impl Shell {
 
     /// Expand what begins with the `$` at `at`, and give where the text goes on. `none` is set by
     /// `$@` without parameters.
-    fn dollar(&mut self, raw: &str, at: usize, quoted: bool, none: &mut bool, out: &mut Fields, stdin: &[u8], stderr: &mut Vec<u8>) -> usize {
+    fn dollar(&mut self, raw: &str, at: usize, quoted: bool, none: &mut bool, out: &mut Fields, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> usize {
         let bytes = raw.as_bytes();
         let end = match bytes.get(at + 1) {
             Some(b'(') => {
@@ -303,7 +306,7 @@ impl Shell {
     }
 
     /// The output of `script` run in a child, without the newlines it ends with.
-    fn substitute(&mut self, script: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
+    fn substitute(&mut self, script: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> String {
         let mut bytes = Vec::new();
         let mut child = self.child();
         child.capture();
@@ -315,7 +318,7 @@ impl Shell {
     }
 
     /// Expand `expr`'s parameters and commands, then calculate it.
-    pub(super) fn arithmetic(&mut self, expr: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Option<i64> {
+    pub(super) fn arithmetic(&mut self, expr: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Option<i64> {
         let mut fields = Fields::new(None);
         self.expand(expr, Within::Quotes, &mut fields, stdin, stderr);
         if self.exit_requested.is_some() { return None; }
@@ -348,7 +351,7 @@ impl Shell {
     }
 
     /// `name` with an optional `[subscript]` after it, as a parameter.
-    fn read(&mut self, name: &str, subscript: Option<&str>, stdin: &[u8], stderr: &mut Vec<u8>) -> Value {
+    fn read(&mut self, name: &str, subscript: Option<&str>, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Value {
         let one = |s: String| Value::One(Some(s));
         let target = self.target(name);
         let name = target.as_deref().unwrap_or(name);
@@ -416,7 +419,7 @@ impl Shell {
     }
 
     /// What is between the braces of `${...}`, or the name after a bare `$`.
-    fn parameter(&mut self, expr: &str, quoted: bool, none: &mut bool, out: &mut Fields, stdin: &[u8], stderr: &mut Vec<u8>) {
+    fn parameter(&mut self, expr: &str, quoted: bool, none: &mut bool, out: &mut Fields, stdin: &Rc<Input>, stderr: &mut Vec<u8>) {
         let (length, body) = match expr.strip_prefix('#') {
             // `${#}`, `${#-word}` and `${#%pattern}` are about `$#` itself
             Some(rest) if rest.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '@' | '*' | '?')) => (true, rest),
@@ -536,7 +539,7 @@ impl Shell {
     }
 
     /// `#`, `%`, `/`, `^`, `,` and `:offset:length` after a parameter's name; None when `op` is none of them.
-    fn modify(&mut self, name: &str, value: Value, op: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Option<Value> {
+    fn modify(&mut self, name: &str, value: Value, op: &str, stdin: &Rc<Input>, stderr: &mut Vec<u8>) -> Option<Value> {
         let each = |value: Value, f: &dyn Fn(&str) -> String| match value {
             Value::One(text) => Value::One(Some(f(text.as_deref().unwrap_or("")))),
             Value::List { items, star } => Value::List { items: items.iter().map(|i| f(i)).collect(), star },
@@ -580,7 +583,12 @@ impl Shell {
                 };
                 match value {
                     Value::One(text) => {
-                        let chars: Vec<char> = text.unwrap_or_default().chars().collect();
+                        let text = text.unwrap_or_default();
+                        if text.is_ascii() {
+                            let (from, to) = span(text.len(), offset, length);
+                            return Some(Value::One(Some(text[from..to].into())));
+                        }
+                        let chars: Vec<char> = text.chars().collect();
                         let (from, to) = span(chars.len(), offset, length);
                         Value::One(Some(chars[from..to].iter().collect()))
                     }
@@ -648,36 +656,32 @@ pub(super) fn close_bracket(op: &str) -> Option<usize> {
 
 /// `text` without the shortest or longest start (or end) that matches.
 fn trim<'a>(text: &'a str, glob: &Glob, end: bool, longest: bool) -> &'a str {
-    let mut cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
-    // From the shortest part to the longest, or the other way
-    if end != longest { cuts.reverse(); }
-    for at in cuts {
-        let (head, tail) = text.split_at(at);
-        if glob.matches(if end { tail } else { head }) { return if end { head } else { tail }; }
-    }
-    text
+    if end { &text[..text.len() - glob.end(text, longest).unwrap_or(0)] } else { &text[glob.start(text, longest).unwrap_or(0)..] }
 }
 
-fn replace(text: &str, glob: &coreutils::Glob, with: &str, anchor: Option<char>, all: bool) -> String {
-    let cuts: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
-    let mut out = String::new();
-    let mut i = 0;
-    let mut done = false;
-    while i < cuts.len() {
-        let from = cuts[i];
-        let hit = (!done && (anchor != Some('#') || i == 0)).then(|| {
-            (i + 1..cuts.len()).rev().find(|&to| (anchor != Some('%') || to == cuts.len() - 1) && glob.matches(&text[from..cuts[to]]))
-        }).flatten();
-        if let Some(to) = hit {
+/// `text` with the first (or each) longest part that matches, at `anchor` if there is one, as `with`. No part is empty.
+fn replace(text: &str, glob: &Glob, with: &str, anchor: Option<char>, all: bool) -> String {
+    match anchor {
+        Some('#') => return glob.start(text, true).filter(|len| *len > 0).map_or_else(|| text.into(), |len| format!("{with}{}", &text[len..])),
+        Some(_) => return glob.end(text, true).filter(|len| *len > 0).map_or_else(|| text.into(), |len| format!("{}{with}", &text[..text.len() - len])),
+        None => {}
+    }
+    if let Some(exact) = glob.exact().filter(|exact| !exact.is_empty()) {
+        return if all { text.replace(&exact, with) } else { text.replacen(&exact, with, 1) };
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if let Some(len) = glob.start(rest, true).filter(|len| *len > 0) {
             out.push_str(with);
-            done = !all;
-            i = to;
+            rest = &rest[len..];
+            if !all { break; }
         } else {
-            if let Some(&next) = cuts.get(i + 1) { out.push_str(&text[from..next]); }
-            i += 1;
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
         }
     }
-    out
+    out + rest
 }
 
 fn change_case(text: &str, all: bool, change: fn(char) -> String) -> String {

@@ -121,6 +121,7 @@ dependencies = [
 name = "chronolog-build"
 version = "0.1.0"
 dependencies = [
+ "chronolog-heap",
  "chronolog-proc-sdk",
  "oxc_allocator",
  "oxc_ast",
@@ -134,6 +135,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronolog-heap"
+version = "0.1.0"
+
+[[package]]
 name = "chronolog-interactive"
 version = "0.1.0"
 
@@ -141,6 +146,7 @@ version = "0.1.0"
 name = "chronolog-jq"
 version = "0.1.0"
 dependencies = [
+ "chronolog-heap",
  "jaq-core",
  "jaq-json",
  "jaq-std",
@@ -151,6 +157,7 @@ dependencies = [
 name = "chronolog-pkg-build"
 version = "0.1.0"
 dependencies = [
+ "chronolog-heap",
  "chronolog-proc-sdk",
  "libc",
  "serde_json",
@@ -169,6 +176,7 @@ dependencies = [
 name = "chronolog-search"
 version = "0.1.0"
 dependencies = [
+ "chronolog-heap",
  "regex",
  "serde_json",
 ]
@@ -177,6 +185,7 @@ dependencies = [
 name = "chronolog-shell"
 version = "0.1.0"
 dependencies = [
+ "chronolog-heap",
  "chronolog-proc-sdk",
  "diffy",
  "flate2",
@@ -196,6 +205,7 @@ name = "chronolog-tools"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "chronolog-heap",
  "chronolog-proc-sdk",
  "crc32fast",
  "flate2",
@@ -208,6 +218,7 @@ dependencies = [
 name = "chronolog-wat"
 version = "0.1.0"
 dependencies = [
+ "chronolog-heap",
  "wasmparser",
  "wasmprinter",
  "wat",

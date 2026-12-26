@@ -37,6 +37,9 @@ fn separate(args: Vec<String>) -> Vec<String> {
     separate
 }
 
+#[global_allocator]
+static HEAP: chronolog_heap::Heap = chronolog_heap::Heap::new();
+
 fn main() {
     let args = separate(env::args().skip(1).collect());
     let mut glob_mode = false;

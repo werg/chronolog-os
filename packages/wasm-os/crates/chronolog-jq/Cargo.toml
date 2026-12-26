@@ -10,6 +10,7 @@ name = "jq"
 path = "src/main.rs"
 
 [dependencies]
+chronolog-heap = { path = "../chronolog-heap" }
 jaq-core = "2.2"
 jaq-json = { version = "1.1", features = ["serde_json"] }
 jaq-std = "2.1"

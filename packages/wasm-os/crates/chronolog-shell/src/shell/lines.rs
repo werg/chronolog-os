@@ -1,5 +1,6 @@
 //! What a shell knows of the run itself: the line a command stands on (`$LINENO`, `caller`), the
 //! time (`time`, `$SECONDS`) and random numbers (`$RANDOM`).
+use crate::input::Input;
 use super::{Shell, Token};
 use std::cell::Cell;
 use std::hash::{BuildHasher, Hasher};
@@ -128,7 +129,7 @@ impl Shell {
     }
 
     /// A command failed that nothing tests: the trap for it runs, in a function only with `set -E`.
-    pub(super) fn failed(&mut self, status: i32, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
+    pub(super) fn failed(&mut self, status: i32, stdin: &Rc<Input>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) {
         if !self.errtrace && !self.local_scopes.is_empty() || self.stopped() { return; }
         // Not again while it runs
         let Some(action) = self.error_trap.take() else { return };
