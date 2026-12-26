@@ -14,7 +14,12 @@ loaded only with the first hot function or hot loop.
 """
 
 import gc
+import os
 import sys
+
+# What the compiler calls, as it is before the program runs: one that puts others in their place, as tests do,
+# neither gets the compiler's calls nor gives it answers
+OPEN, MKDIR, REPLACE, GETPID = open, os.mkdir, os.replace, os.getpid
 
 TOOL, TOOL_ID, CALLS, OSR_THRESHOLD = 'chronolog_jit', 4, 2000, 64
 _mon = sys.monitoring
@@ -55,16 +60,34 @@ def candidate(code, names):
     return 2 if loops or code.co_name in code.co_names else CALLS
 
 
+_loaded = {}
+
+
 def _compiler():
     """The compiler, or None while it cannot be loaded: that puts modules into `sys.modules`, over which the
-    program may be going just now, and Python ends such a loop with an error."""
-    found = sys.modules.get('chronolog_jit')
-    if found is None or 'chronolog_kernels' not in sys.modules:
+    program may be going just now, and Python ends such a loop with an error. It is loaded once, also where the
+    program puts `sys.modules` back to what it was before."""
+    if not _loaded or any(name not in sys.modules for name in _loaded):
         if any(type(user).__name__.startswith('dict_') and type(user).__name__.endswith('iterator') for user in gc.get_referrers(sys.modules)):
             return None
-        import chronolog_jit as found
-        import chronolog_kernels  # noqa: F401
-    return found
+        if not _loaded:
+            import chronolog_jit
+            import chronolog_kernels
+            _loaded.update({name: sys.modules[name] for name in ('chronolog_jit', 'chronolog_kernels', *chronolog_jit.MODULE_NAMES)})
+        for name, module in _loaded.items():
+            sys.modules.setdefault(name, module)
+    return _loaded['chronolog_jit']
+
+
+def _own(error):
+    """Whether the compiler failed by itself, which leaves the code to the interpreter. What a signal handler of the
+    program raised while something was compiled is the program's."""
+    at = error.__traceback__
+    while at is not None:
+        if not at.tb_frame.f_code.co_filename.startswith(_LIBRARY):
+            return False
+        at = at.tb_next
+    return True
 
 
 def enable(threshold=None):
@@ -98,6 +121,10 @@ def enable(threshold=None):
                 return None
             del waiting[id(code)]
             compiler.tier_up(code, sys._getframe(1))
+        except Exception as error:
+            if not _own(error):
+                raise
+            waiting.pop(id(code), None)
         finally:
             busy = False
         return done
@@ -129,6 +156,9 @@ def enable(threshold=None):
                 entry[1] = -CALLS
                 return None
             ok = compiler.osr_loop(code, sys._getframe(1), destination_offset)
+        except Exception as error:
+            if not _own(error):
+                raise
         finally:
             busy = False
         if ok:

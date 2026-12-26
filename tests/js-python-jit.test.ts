@@ -55,7 +55,7 @@ async function runPyProc(code: string, { env = { HOME: '/tmp' } }: { env?: Recor
     descriptor: {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
       profile: 'wasi-proc-v3',
-      program: packages.python3,
+      program: present(packages.python3),
       packages,
       maxMemoryBytes: 256 * 1024 * 1024,
       maxFuel: 20_000_000_000,
@@ -715,6 +715,82 @@ again = sum(1 for name in sys.modules) == len(sys.modules)
 s = 0
 for i in range(1000): s += i
 print(seen, again, s)` },
+  // Each kind of compiled code is a module of its own, which Python puts there when it is first compiled
+  'over the modules that are loaded, with the compiler among them': { says: 'True 0 0 499500', source: `
+import sys
+def total(n):
+    t = 0
+    for i in range(n): t += i
+    return t
+total(10); total(10); total(10)
+sys.modules.update({"zz" + str(i): sys for i in range(200)})
+def first(name): return name.split(".")[0]
+def called(): return [name for name in sys.modules if first(name) == "none"]
+loaded = {name for name in sys.modules}
+found = [name for name in sys.modules if name.split(".")[0] == "none"]
+print({name for name in sys.modules} == loaded, len(found), len(called()), total(1000))` },
+  'while a test has put others in the place of what the compiler calls': { says: '0 0 0 0 89700 124750 134550', source: `
+from unittest import mock
+def work(n):
+    t = 0
+    for i in range(n): t += i * 2
+    return t
+def other(n):
+    t = 0
+    for i in range(n): t += i * 3
+    return t
+with mock.patch("builtins.open", mock.mock_open(read_data=b"x")) as o, mock.patch("os.replace") as r, mock.patch("os.mkdir") as m, mock.patch("os.getpid", return_value=7) as p:
+    got = [work(300) for _ in range(6)]
+    s = 0
+    for i in range(500): s += i
+print(o.call_count, r.call_count, m.call_count, p.call_count, got[-1], s, [other(300) for _ in range(6)][-1])` },
+  'after the loaded modules were put back to what they were': { says: 'True 89700 134550', source: `
+import sys
+from unittest import mock
+def work(n):
+    t = 0
+    for i in range(n): t += i * 2
+    return t
+def other(n):
+    t = 0
+    for i in range(n): t += i * 3
+    return t
+with mock.patch.dict(sys.modules, {"zz": sys}):
+    a = [work(300) for _ in range(4)][-1]
+    first = sys.modules.get("chronolog_jit")
+b = [other(300) for _ in range(4)][-1]
+print(first is sys.modules.get("chronolog_jit"), a, b)` },
+  'a fault in the compiler leaves the code to the interpreter': { says: '89700 124750', source: `
+import chronolog_jit, chronolog_kernels
+own = {}
+exec(compile("def broken(*a, **k): raise KeyError('inside the compiler')", "/pkg/python3/lib/python3.13/chronolog_broken.py", "exec"), own)
+chronolog_kernels.compile_kernels = chronolog_jit._compile_general = own["broken"]
+def work(n):
+    t = 0
+    for i in range(n): t += i * 2
+    return t
+a = [work(300) for _ in range(6)][-1]
+s = 0
+for i in range(500): s += i
+print(a, s)` },
+  'what a signal handler raises while something is compiled arrives': { says: 'True', source: `
+import signal, chronolog_hot, chronolog_jit
+class Stop(Exception): pass
+def handler(*_): raise Stop
+signal.signal(signal.SIGUSR1, handler)
+before = chronolog_jit.tier_up
+def during(code, frame):
+    signal.raise_signal(signal.SIGUSR1)
+    return before(code, frame)
+chronolog_jit.tier_up = during
+def work(n):
+    t = 0
+    for i in range(n): t += i
+    return t
+stopped = False
+try: work(300); work(300); work(300)
+except Stop: stopped = True
+print(stopped == chronolog_hot.is_enabled())` },
 }
 for (const [name, { source, says }] of Object.entries(PY_LOOPS)) {
   test(`Python loops compiled while they run: ${name}`, { timeout: 120_000 }, async () => {

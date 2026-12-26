@@ -27,7 +27,7 @@ import sys
 import types
 from typing import Any, Callable
 
-from chronolog_hot import disable, enable, is_enabled  # noqa: F401  (part of this module's interface)
+from chronolog_hot import GETPID, MKDIR, OPEN, REPLACE, disable, enable, is_enabled  # noqa: F401  (the last three: part of this module's interface)
 
 # ---------------------------------------------------------------------------
 # Wasm binary encoding primitives
@@ -1440,6 +1440,11 @@ _CACHE_DIR = os.environ.get("CHRONOLOG_JIT_CACHE", "/tmp/.chronolog-jit")
 _CACHE_DIR_BROKEN = False
 _DLOPEN_BROKEN = False
 _LOADED_MODULES: dict[str, types.ModuleType] = {}
+# Python puts each compiled module into `sys.modules` under its name. The names are there from the start: a
+# program may be going over that dict when something is compiled, and a new key would end its loop with an error.
+MODULE_NAMES = ("_cjit1", "_cjit2", "_cjit_osr")
+for _name in MODULE_NAMES:
+    sys.modules.setdefault(_name, types.ModuleType(_name))
 _STATS: dict[str, Any] = {"compiled": 0, "tier1": 0, "tier2": 0, "osr": 0, "osr_runs": 0, "cache_hits": 0, "wasm_bytes": 0, "functions": {}}
 
 
@@ -1452,18 +1457,22 @@ def _load_or_cache_so(mod_name: str, wasm_bytes: bytes) -> types.ModuleType:
     if _CACHE_DIR_BROKEN or _DLOPEN_BROKEN or _is_proving():
         raise CompileError("JIT dynamic loading unavailable")
     try:
-        os.makedirs(_CACHE_DIR, exist_ok=True)
+        for end in [i for i, c in enumerate(_CACHE_DIR) if c == "/" and i > 0] + [len(_CACHE_DIR)]:
+            try:
+                MKDIR(_CACHE_DIR[:end])
+            except OSError:
+                pass  # there already, or the file below says why not
         # Named by its content, and written only where it isn't there as it should be (the host has it compiled then)
         so_path = os.path.join(_CACHE_DIR, f"{mod_name}-{hashlib.sha256(wasm_bytes).hexdigest()[:24]}.so")
         try:
-            with open(so_path, "rb") as fp:
+            with OPEN(so_path, "rb") as fp:
                 there = fp.read() == wasm_bytes
         except FileNotFoundError:
             there = False
         if not there:
-            with open(f"{so_path}.{os.getpid()}", "wb") as fp:
+            with OPEN(f"{so_path}.{GETPID()}", "wb") as fp:
                 fp.write(wasm_bytes)
-            os.replace(f"{so_path}.{os.getpid()}", so_path)
+            REPLACE(f"{so_path}.{GETPID()}", so_path)
     except OSError as exc:
         _CACHE_DIR_BROKEN = True
         raise CompileError(f"JIT cache unwritable: {exc}") from exc
