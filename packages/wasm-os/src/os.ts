@@ -603,6 +603,11 @@ export interface InstallOsHostOptions {
   maxMemoryBytes?: number
 }
 export type OsHost = import('./os-browser.ts').InstalledOsHost & { jobs: JobMap, osImage?: CasRef }
+// A descriptor pins at most 256 packages, `sh` among them. The preinstalled image alone has as many,
+// so a map with that and more goes into an image of its own, which the descriptor names.
+const ownPackages = async (cas: Cas, packages: PackageRefs) => Object.keys(packages).length < 256
+  ? { packages } : { image: await putWasiImage(cas, packages) as CasRef }
+
 /**
  * Install `chronolog-shell.wasm`, its `wasi-proc-v3` descriptor, and the `os/<name>` reducer
  * package into `cas`. By default the descriptor names the preinstalled image (`osImageRoot`: the
@@ -627,7 +632,7 @@ export async function installOsHost(cas: Cas, { packages, shellWasmBytes = null,
     const [host] = await Promise.all([installOsHostFromBytes(cas, {
       shellWasmBytes: bytes,
       shellBuilds,
-      ...(root !== null ? { image: root.image } : { packages }),
+      ...(root !== null ? { image: root.image } : await ownPackages(cas, packages ?? {})),
       maxFuel, maxMemoryBytes,
     }), storeShellBuild(cas, shellBuilds, PREINSTALLED_DIR)])
     return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref } : { ...host, jobs: {} }
