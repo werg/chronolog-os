@@ -28,8 +28,6 @@ jobs:
         run: if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.ts; fi
       - name: Verify the image's Rust 1.90.0 toolchain index is present
         run: test -f packages/nix-autoport/rust.json && test -f packages/nix-autoport/artifacts/rust/bin/mrustc.wasm
-      - name: Populate Cargo registry cache for in-sandbox Rust crate tests
-        run: cargo metadata --locked --manifest-path packages/wasm-os/Cargo.toml --format-version 1 >/dev/null
       - run: node scripts/check-wasm-os-package.ts
       - run: npm run check:consistency
       - run: node scripts/test-strict.ts --group portable

@@ -8,15 +8,17 @@
 // from source via `cargo`, `cargo test` (passing, `#[should_panic]`, and failing exit 101),
 // borrow-check & type-error rejection, and bit-for-bit deterministic Wasm builds.
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, relative } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+import { gunzipSync } from 'node:zlib'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { contentInStore } from '@chronolog/peer-session/log-service'
 import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
+import { readTar } from '../scripts/tar.ts'
 import { quickSettlement } from './helpers.ts'
 
 assert.ok(
@@ -73,39 +75,18 @@ async function openOs(_t: test.TestContext) {
   return sharedOs
 }
 
-/** Read a real crates.io crate's Cargo.toml and src/ from local $CARGO_HOME/registry/src. */
-function loadRealCratesIoCrate(crateName: string) {
-  const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo')
-  const regSrc = join(cargoHome, 'registry', 'src')
-  assert.ok(existsSync(regSrc), `missing cargo registry cache at ${regSrc}`)
-  const prefix = `${crateName}-`
-  let foundDir: string | null = null
-  let foundVer: string | null = null
-  for (const idx of readdirSync(regSrc).sort()) {
-    const idxDir = join(regSrc, idx)
-    if (!statSync(idxDir).isDirectory()) continue
-    for (const entry of readdirSync(idxDir).sort()) {
-      if (entry.startsWith(prefix)) {
-        const cand = join(idxDir, entry)
-        if (existsSync(join(cand, 'Cargo.toml')) && existsSync(join(cand, 'src'))) {
-          foundDir = cand
-          foundVer = entry.slice(prefix.length)
-        }
-      }
-    }
+/** A crate as crates.io serves it (tests/fixtures/<name>-<version>.crate), checked against the checksum our own Cargo.lock has for it. */
+function cratesIoCrate(name: string, version: string) {
+  const id = `${name}-${version}`
+  const archive = readFileSync(join(import.meta.dirname, 'fixtures', `${id}.crate`))
+  const lock = readFileSync(join(import.meta.dirname, '../packages/wasm-os/Cargo.lock'), 'utf8')
+  const entry = lock.split('[[package]]').find(text => text.includes(`name = "${name}"\nversion = "${version}"\n`))
+  assert.equal(createHash('sha256').update(archive).digest('hex'), entry?.match(/checksum = "([0-9a-f]{64})"/u)?.[1], `${id}: not the crate Cargo.lock names`)
+  const files: Record<string, Uint8Array> = {}
+  for (const { path, type, data } of readTar(gunzipSync(archive), 'CRATE')) {
+    if (type === 'file' && (path === `${id}/Cargo.toml` || path.startsWith(`${id}/src/`))) files[`/mnt/.cargo/registry/src/${path}`] = data
   }
-  assert.ok(foundDir && foundVer, `real crates.io crate ${crateName} not found in ${regSrc}`)
-  const files: Record<string, string> = {}
-  files[`/mnt/.cargo/registry/src/${crateName}-${foundVer}/Cargo.toml`] = readFileSync(join(foundDir, 'Cargo.toml'), 'utf8')
-  const walkSrc = (dir: string) => {
-    for (const name of readdirSync(dir).sort()) {
-      const full = join(dir, name)
-      if (statSync(full).isDirectory()) walkSrc(full)
-      else files[`/mnt/.cargo/registry/src/${crateName}-${foundVer}/${relative(foundDir, full)}`] = readFileSync(full, 'utf8')
-    }
-  }
-  walkSrc(join(foundDir, 'src'))
-  return { version: foundVer, files }
+  return files
 }
 
 const REAL_STD_RS = `
@@ -526,10 +507,10 @@ fn test_bad() {
 
   // 4. Real crates.io crate (`itoa` — verbatim crates.io source with #[no_std], unsafe, u128, MaybeUninit)
   //    + workspace + build.rs (cargo:rustc-cfg) + [features] + Cargo.lock!
-  const itoa = loadRealCratesIoCrate('itoa')
+  const itoa = cratesIoCrate('itoa', '1.0.19')
   const ws = await sh('cd /mnt/ws && cargo test --features bonus && cd /mnt/ws/app && cargo run --features bonus && cat /mnt/ws/app/Cargo.lock', {
     files: {
-      ...itoa.files,
+      ...itoa,
       '/mnt/ws/Cargo.toml': '[workspace]\nmembers = ["app"]\n',
       '/mnt/ws/app/Cargo.toml': `[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n[features]\ndefault = []\nbonus = []\n\n[dependencies]\nitoa = "^1.0"\n`,
       '/mnt/ws/app/build.rs': 'fn main() { println!("cargo:rustc-cfg=from_build_rs"); }\n',
