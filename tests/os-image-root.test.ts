@@ -141,7 +141,7 @@ test('a device without the image creates an OS from the root alone, uploading on
 })
 
 test('an OS takes the preinstalled packages with more of its own, past what one descriptor pins', { timeout: 300_000 }, async t => {
-  const { app } = await createOsTestSession()
+  const first = await createOsTestSession(), { app } = first
   t.after(() => app.close())
   const image = await preinstalledPackages(app.cas)
   const own = Object.fromEntries(Array.from({ length: 256 }, (_, i) => [`own${i}`, present(image.hello)]))
@@ -150,6 +150,11 @@ test('an OS takes the preinstalled packages with more of its own, past what one 
     const { result } = await runOnOs(app, { name: 'many', cmd })
     assert.equal(present(result).stdout, 'Hello, world!\n', cmd)
   }
+  // A device that holds nothing gets the packages from the log.
+  await app.sync()
+  const other = (await createOsTestSession({ host: first.host, identity: first.identity, genesis: first.genesis })).app
+  t.after(() => other.close())
+  assert.equal(present((await runOnOs(other, { name: 'many', cmd: 'own7' })).result).stdout, 'Hello, world!\n')
   // A map that a descriptor holds stays in it, and a name that is no package's is refused in both.
   const few = await installOsHost(app.cas, { packages: { hello: present(image.hello) } })
   assert.equal(few.osImage, undefined)
