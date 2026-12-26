@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The programs a page stores carry no comments (scripts/build-reducers.mjs): a JSDoc type or a
+// The programs a page stores carry no comments (scripts/build-reducers.ts): a JSDoc type or a
 // comment in a reducer costs a page nothing, and Node and browsers store the same bytes.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

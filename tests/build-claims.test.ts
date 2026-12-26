@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// A compile in the OS as a Chronolog build (packages/wasm-os/src/build-claims.mjs): its spec names
+// A compile in the OS as a Chronolog build (packages/wasm-os/src/build-claims.ts): its spec names
 // the command, the image and the run's whole drive read set, so the same inputs give the same spec
 // in any folder and any changed input, a header included, gives another. Without a read set, or
 // for anything that is not one of the image's compilers, there is no spec, so nothing is claimed.

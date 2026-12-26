@@ -2,7 +2,7 @@
 // Packs a source tree (nixpkgs at one revision) for the `nix` command: an index of every name, and
 // the contents in data files. A run mounts the package at /pkg/<name> and loads its `lib` (the index
 // and the files most evaluations read) at once and parts of the rest as it touches them, so a device
-// fetches a few MB of a 200 MB tree. src/source.rs describes the format; index.mjs stores it.
+// fetches a few MB of a 200 MB tree. src/source.rs describes the format; index.ts stores it.
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'

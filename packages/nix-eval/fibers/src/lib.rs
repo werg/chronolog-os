@@ -23,7 +23,7 @@
 
 /// When a segment is left for a new one: once the bytes of linear-memory stack it uses, and
 /// `CHECK_BYTES` for each open check, add up to this. Evaluating nixpkgs' firefox (tens of thousands
-/// of switches) that was at most 671 of the runtime's 1024 units of depth; `scripts/nix-stack-depth.mjs`
+/// of switches) that was at most 671 of the runtime's 1024 units of depth; `scripts/nix-stack-depth.ts`
 /// measures it.
 const SEGMENT_BYTES: usize = 64 * 1024;
 const CHECK_BYTES: usize = 600;
@@ -145,7 +145,7 @@ mod imp {
         Task { call: call::<F>, data: std::ptr::from_mut(body).cast() }
     }
 
-    /// Lets `scripts/nix-stack-depth.mjs` read the call depth at a switch.
+    /// Lets `scripts/nix-stack-depth.ts` read the call depth at a switch.
     #[cfg(feature = "calibrate")]
     unsafe fn report() {
         #[link(wasm_import_module = "wasi_snapshot_preview1")]

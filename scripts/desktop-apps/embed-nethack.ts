@@ -81,6 +81,6 @@ export async function embed(directory, destination) {
 
 if (import.meta.main) {
   const [directory, destination] = process.argv.slice(2)
-  if (!directory || !destination) throw Error('Usage: node embed-nethack.mjs APP_DIRECTORY DESKTOP_DIRECTORY')
+  if (!directory || !destination) throw Error('Usage: node embed-nethack.ts APP_DIRECTORY DESKTOP_DIRECTORY')
   console.log(await embed(directory, destination))
 }

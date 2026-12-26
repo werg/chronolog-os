@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Reading the tar archives the image fetchers check (scripts/fetch-clang-image.mjs,
-// scripts/fetch-os-image.mjs). No dependencies, so a fetch runs before `npm ci`.
+// Reading the tar archives the image fetchers check (scripts/fetch-clang-image.ts,
+// scripts/fetch-os-image.ts). No dependencies, so a fetch runs before `npm ci`.
 import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 
 /** The bytes of a tar, from a zstd, gzip or plain archive. */

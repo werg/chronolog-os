@@ -72,7 +72,7 @@ export interface PackageBuild {
 export interface PackageBuildOptions {
   name?: string // the OS (default `dev`)
   domain?: string
-  approve: ApproveHttp // asked for each download, as in http.mjs
+  approve: ApproveHttp // asked for each download, as in http.ts
   relay?: HttpRelay | null
   fetchFn?: typeof fetch
   maxFuel?: number

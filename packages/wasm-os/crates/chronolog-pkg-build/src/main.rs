@@ -4,7 +4,7 @@
 //! `pkg-build --plan FILE --keep DIR`: builds a package from its derivation, as `nix build --plan`
 //! writes it, with the programs of this OS, and with `--check` runs its own tests too. What the build uses is taken
 //! from nixpkgs' cache where that serves here, or with `--from-source` built as well. `pkg build` runs it
-//! (src/pkg-build.mjs).
+//! (src/pkg-build.ts).
 //!
 //! Exit status 0: DIR/package holds the package, and DIR the outputs. 75: DIR/wanted.json names files to
 //! download to DIR/downloads first: `store`, an output that nixpkgs' cache may have (`<store hash>.nar.zst`,

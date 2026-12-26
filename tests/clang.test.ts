@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The image's C/C++ toolchain (packages/nix-autoport/clang, packed by scripts/build-clang-image.mjs
+// The image's C/C++ toolchain (packages/nix-autoport/clang, packed by scripts/build-clang-image.ts
 // into clang.json): cc compiles and links in the OS, the result installs as a command and runs, C++
 // throws and catches, a static library links, the same build gives the same bytes in another
 // operation, a compile error is refused with clang's diagnostic and exit status, and `cc -shared`
@@ -27,7 +27,7 @@ import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
-  'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
+  'the image has no Clang: run scripts/fetch-clang-image.ts (or build it: scripts/build-clang-image.ts)')
 
 // Publish the full toolchain once. Every test starts with its own log
 // and an empty device store, loading the packages the command reads.

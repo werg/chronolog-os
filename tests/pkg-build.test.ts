@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// `pkg build` (packages/wasm-os/src/pkg-build.mjs): what it asks `nix` for, how a build is named, and
+// `pkg build` (packages/wasm-os/src/pkg-build.ts): what it asks `nix` for, how a build is named, and
 // a build in the OS from its derivation to an installed command. nix and nixpkgs themselves are
-// tested in nix-eval.test.mjs, the reading of derivations in the crate chronolog-pkg-build.
+// tested in nix-eval.test.ts, the reading of derivations in the crate chronolog-pkg-build.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'

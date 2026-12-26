@@ -7,7 +7,7 @@
 // - main loops, timers and animation frames run only when the host calls frame();
 // - HTML5 input callbacks are recorded and fed from the input tape;
 // - every other import keeps Emscripten's implementation, or traps when the
-//   build-time plan (classify.mjs) found it impure or unknown.
+//   build-time plan (classify.ts) found it impure or unknown.
 //
 // Between frames the Wasm stack is idle, so linear memory, mutable globals,
 // the logical host state, the MEMFS tree with its open streams and each

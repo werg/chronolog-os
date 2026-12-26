@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// scripts/fetch-clang-image.mjs: the packed toolchain arrives as one archive, checked by its sha256
+// scripts/fetch-clang-image.ts: the packed toolchain arrives as one archive, checked by its sha256
 // and then file by file against clang.json, before it replaces artifacts/clang/. A tiny synthetic
-// toolchain stands for the real one (built by scripts/build-clang-image.mjs, over 150 MB).
+// toolchain stands for the real one (built by scripts/build-clang-image.ts, over 150 MB).
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

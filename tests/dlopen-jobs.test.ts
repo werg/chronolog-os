@@ -7,7 +7,7 @@
 // steps reach the same processes.
 // Needs the Chronolog pin with demo-flagship eb5a0549 and abe05d85 (compileWasmContinuation, and
 // dlopen in resident processes that builds side modules from their bytes), the job builder ported to
-// it (scripts/build-job-programs.mjs), and the fixture builds (tests/fixtures/dlopen-job/build.sh).
+// it (scripts/build-job-programs.ts), and the fixture builds (tests/fixtures/dlopen-job/build.sh).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

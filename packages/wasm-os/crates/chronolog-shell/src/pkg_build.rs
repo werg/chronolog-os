@@ -1,6 +1,6 @@
 //! `pkg build`: asks this device to build a package from its recipe. A build takes minutes, so it is
 //! no part of the command that asks: the page that filed the request runs it by itself
-//! (`servePackageBuilds`, src/pkg-build.mjs) and writes the answer beside it.
+//! (`servePackageBuilds`, src/pkg-build.ts) and writes the answer beside it.
 
 use serde_json::json;
 use std::fs;

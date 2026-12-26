@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The Chess app inside its opaque Desktop frame. The document is a PGN game
-// (chess-game.mjs). Stockfish runs in a blob Worker whose only fetch is
+// (chess-game.ts). Stockfish runs in a blob Worker whose only fetch is
 // answered with the Wasm bytes embedded in this page; there is no network.
 import { Chessboard, COLOR, INPUT_EVENT_TYPE, BORDER_TYPE } from 'cm-chessboard/src/Chessboard.js'
 import { Markers, MARKER_TYPE } from 'cm-chessboard/src/extensions/markers/Markers.js'
@@ -10,7 +10,7 @@ import { chessLens } from 'chronolog-chess-lens'
 import * as chess from './chess-game.ts'
 import { boardText, findMove, moveText, plyColor } from './chess-text.ts'
 // The Desktop's words for trust (kit helpers/trust.mjs) and its design system, bundled from the
-// Tendriller checkout the app is built for (chess.mjs aliases), so a badge reads the same here
+// Tendriller checkout the app is built for (chess.ts aliases), so a badge reads the same here
 import { runVerify, trustBadge, verifySummary } from 'chronolog-trust'
 import { badge, button, installDesign } from 'chronolog-desktop-design'
 
@@ -224,7 +224,7 @@ $('#move-entry').addEventListener('keydown', event => {
 })
 
 // Who made each move comes from the Desktop's signed history of this window (bridge `history`),
-// the others in the window from its presence (chess-game.mjs moveAuthors)
+// the others in the window from its presence (chess-game.ts moveAuthors)
 let history: unknown[] = [], viewers: { label?: unknown }[] = []
 // White and Black seats when the window has them (the Desktop's `seats`): null means anyone moves
 let seats: ({ held?: boolean, mine?: boolean, by?: string, idleAt: number } | null)[] | null = null
@@ -432,7 +432,7 @@ function renderSeats(node, watching) {
 
 // Re-run recent engine moves that this browser has not checked yet. Only on request: a visitor
 // sees the signed move without paying for its search (Verify, or the Desktop's audit replay).
-// Each must give the same move and the same analysis (chess-game.mjs compareSearch).
+// Each must give the same move and the same analysis (chess-game.ts compareSearch).
 const verifyProgress = Object.assign(document.createElement('p'), { id: 'verify-progress', hidden: true })
 verifyProgress.setAttribute('aria-live', 'polite')
 const verifyButton = button('Verify', { variant: 'secondary', size: 'sm',

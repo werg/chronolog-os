@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The Chess app's typed moves (scripts/desktop-apps/chess-text.mjs).
+// The Chess app's typed moves (scripts/desktop-apps/chess-text.ts).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { findMove } from '../scripts/desktop-apps/chess-text.ts'

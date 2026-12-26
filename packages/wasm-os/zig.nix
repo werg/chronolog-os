@@ -50,9 +50,9 @@ in pkgs.stdenvNoCC.mkDerivation {
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
-      ../../scripts/build-quickjs-wasi.mjs
-      ../../scripts/build-sqlite-wasi.mjs
-      ../../scripts/build-tree-sitter.mjs
+      ../../scripts/build-quickjs-wasi.ts
+      ../../scripts/build-sqlite-wasi.ts
+      ../../scripts/build-tree-sitter.ts
       ./crates/chronolog-js
       ./crates/chronolog-sqlite
       ./crates/chronolog-tree-sitter
@@ -75,9 +75,9 @@ in pkgs.stdenvNoCC.mkDerivation {
     cp ${sqlite} packages/wasm-os/target/sqlite/sqlite-amalgamation-3550000.zip
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList fetchGrammar pins)}
     ${lib.concatMapStrings unpackModule modules}
-    node scripts/build-quickjs-wasi.mjs
-    node scripts/build-sqlite-wasi.mjs
-    node scripts/build-tree-sitter.mjs
+    node scripts/build-quickjs-wasi.ts
+    node scripts/build-sqlite-wasi.ts
+    node scripts/build-tree-sitter.ts
     runHook postBuild
   '';
   installPhase = ''

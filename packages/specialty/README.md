@@ -7,11 +7,11 @@ From the repository root, use the Rust version and target in
 `rust-toolchain.toml`, plus Node 24.
 
 ```sh
-node scripts/build-specialty.mjs
-node scripts/build-specialty.mjs --check
-node --test packages/specialty/test.mjs
+node scripts/build-specialty.ts
+node scripts/build-specialty.ts --check
+node --test packages/specialty/test.ts
 npm ci --ignore-scripts
-node --test tests/specialty.test.mjs
+node --test tests/specialty.test.ts
 ```
 
 Pass `biome`, `resvg`, `ruff` or `typst` to build or check a single command. The first test
@@ -77,7 +77,7 @@ and [wasi-graphviz](https://codeload.github.com/pablormier/wasi-graphviz/tar.gz/
 as compressed tarballs. The builder checks their SHA-256 digests.
 
 ```sh
-node scripts/build-dot.mjs --from-source graphviz-16.1.3.tar.gz wasi-graphviz-0.1.7.tar.gz
+node scripts/build-dot.ts --from-source graphviz-16.1.3.tar.gz wasi-graphviz-0.1.7.tar.gz
 ```
 
 Without `--from-source` the script adapts the upstream binary, either
@@ -137,7 +137,7 @@ Nix also writes a deterministic `typst.lib.zip` with the same files. The
 `typst.wasm` file and fonts belong in the same registry package.
 Pass `libFiles: readTypstLibrary()` to `putWasiToolPackage` or
 `publishRegistryPackage` to mount these assets under `/pkg/typst/lib/`.
-[The integration test](../../tests/specialty.test.mjs) exercises that
+[The integration test](../../tests/specialty.test.ts) exercises that
 setup. Use `--font-path /mnt/fonts` to load a different directory of
 TrueType and OpenType fonts instead.
 
@@ -193,7 +193,7 @@ await installOsPackageFromVfs(app, {
 
 With the artifacts present, `node --test tests/specialty-cc.test.mjs`
 compiles and executes both a C and a C++ command on the metered host.
-`node --test tests/install-built.test.mjs` checks the review boundary
+`node --test tests/install-built.test.ts` checks the review boundary
 and hot installation on an in-memory log.
 
 ## Reproducible builds

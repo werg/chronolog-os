@@ -28,7 +28,7 @@ export const plain = (text: unknown) => String(text ?? '').replace(/\x1b\[[0-9;?
 requireImageFiles()
 /** The image's CPython (packages/nix-autoport/python.json): the one Python of the OS. */
 export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
-/** The image's CPython job program (scripts/build-job-programs.mjs). */
+/** The image's CPython job program (scripts/build-job-programs.ts). */
 export const PYTHON_JOB_PROGRAM = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
 
 /** The config of the `os/dev` binding (JSON: its `jobs`, its `derive` descriptors), as a log session reads it. */

@@ -8,10 +8,10 @@
 #                     sysroot/   wasi-sdk 34's wasm32-wasip1-threads headers and libraries (libc, libc++ with
 #                                and without exceptions, libunwind, setjmp, the emulation libraries)
 #                                plus libchronolog-posix.a
-#                     program/   what a program that calls dlopen links besides (program-names.mjs)
+#                     program/   what a program that calls dlopen links besides (program-names.ts)
 #                     resource/  Clang's own headers and compiler-rt builtins
 #                     posix/     libchronolog-posix's headers, searched before wasi-libc's
-#   clang.tree      bin/llvm.wasm, bin/cc.wasm and lib/: what scripts/build-clang-image.mjs packs
+#   clang.tree      bin/llvm.wasm, bin/cc.wasm and lib/: what scripts/build-clang-image.ts packs
 #
 # Every part comes from wasi-sdk 34 or is built by it, the SDK of the image's CPython, so a program
 # or extension module built in the OS matches what the image's own builds produce.
@@ -59,8 +59,8 @@ let
     cp ${import ./library.nix { inherit native sdk; }}/lib/libchronolog-library.a $out/sysroot/lib/wasm32-wasip1-threads/
     mkdir clang python
     for f in ${../python/image.mjs} ${../python/collect.mjs} ${../python/pyext-object.mjs}; do cp $f "python/$(basename $f | cut -d- -f2-)"; done
-    cp ${./program-names.mjs} clang/program-names.mjs
-    (cd $out/sysroot/lib/wasm32-wasip1-threads && ${native.nodejs_24}/bin/node $OLDPWD/clang/program-names.mjs ${sdk}/bin/llvm-nm $out/program \
+    cp ${./program-names.ts} clang/program-names.ts
+    (cd $out/sysroot/lib/wasm32-wasip1-threads && ${native.nodejs_24}/bin/node $OLDPWD/clang/program-names.ts ${sdk}/bin/llvm-nm $out/program \
       libc.a libsetjmp.a libwasi-emulated-signal.a libwasi-emulated-process-clocks.a \
       ${resource}/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a ${posix}/lib/libchronolog-posix-base.a \
       -- eh/libc++.a eh/libc++abi.a eh/libunwind.a)

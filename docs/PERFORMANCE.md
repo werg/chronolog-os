@@ -1,12 +1,12 @@
 # Performance harness
 
-`scripts/bench-os.mjs` measures what a Chronolog OS user waits for. `scripts/bench-shell.mjs` and `scripts/benchmark-wasi-jet.mjs` remain the focused shell and Wasm-engine benchmarks.
+`scripts/bench-os.ts` measures what a Chronolog OS user waits for. `scripts/bench-shell.ts` and `scripts/benchmark-wasi-jet.mjs` remain the focused shell and Wasm-engine benchmarks.
 
 ```sh
-node scripts/bench-os.mjs --output bench.json                 # OS flows + RISC-V hot loop
-node scripts/bench-os.mjs --vm --check default                # also boot Linux; compare with the budgets
-node scripts/bench-os.mjs --scenarios os --profile-dir prof   # one .cpuprofile per OS scenario
-node scripts/bench-os.mjs --vm --update-budgets default       # rewrite scripts/bench-os-budgets.json
+node scripts/bench-os.ts --output bench.json                 # OS flows + RISC-V hot loop
+node scripts/bench-os.ts --vm --check default                # also boot Linux; compare with the budgets
+node scripts/bench-os.ts --scenarios os --profile-dir prof   # one .cpuprofile per OS scenario
+node scripts/bench-os.ts --vm --update-budgets default       # rewrite scripts/bench-os-budgets.json
 npm run bench:os:check                                        # what CI runs: OS flows and hot loops against the budgets
 ```
 
@@ -53,7 +53,7 @@ The log's notary key is held by nobody, so nothing becomes final. A flow that wa
 
 ### 2026-12-13: RISC-V hot loops after the M-mode JIT fix (d0c5082)
 
-`node scripts/bench-os.mjs --scenarios riscv-loop --engines wasm,interp,jit` with `taskset -c 0-3`. Every measurement was taken under heavy load, so wall times and MIPS are not quiet-machine numbers. The table gives the median MIPS and the range. "Before" is the jet built at 1aa787f, run with this harness in 3 rounds (one-minute load 19-24). "After" is the jet built at d0c5082, run in 5 rounds (load 19-24). A separate run at 1aa787f under heavier load (about 30, `taskset -c 2`) measured the Sv39 loop at 27-42 MIPS for wasm, 74-85 for interp and 471-520 for jit, and bare S-mode JIT at 26 MIPS. Compare the load each run reports, not runs from different days.
+`node scripts/bench-os.ts --scenarios riscv-loop --engines wasm,interp,jit` with `taskset -c 0-3`. Every measurement was taken under heavy load, so wall times and MIPS are not quiet-machine numbers. The table gives the median MIPS and the range. "Before" is the jet built at 1aa787f, run with this harness in 3 rounds (one-minute load 19-24). "After" is the jet built at d0c5082, run in 5 rounds (load 19-24). A separate run at 1aa787f under heavier load (about 30, `taskset -c 2`) measured the Sv39 loop at 27-42 MIPS for wasm, 74-85 for interp and 471-520 for jit, and bare S-mode JIT at 26 MIPS. Compare the load each run reports, not runs from different days.
 
 | Loop | wasm before / after | interp before / after | jit before / after |
 | --- | --- | --- | --- |

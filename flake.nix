@@ -24,7 +24,7 @@
           vendor = pkgs.rustPlatform.importCargoLock {
             lockFile = ./packages/wasm-os/Cargo.lock;
           };
-          # build-wasm-tools.mjs shrinks the commands with the npm binaryen package: the exact
+          # build-wasm-tools.ts shrinks the commands with the npm binaryen package: the exact
           # tarball package-lock.json pins (as packages/specialty/dot.nix does).
           binaryenPin = (builtins.fromJSON (builtins.readFile ./package-lock.json)).packages."node_modules/binaryen";
           binaryen = pkgs.fetchurl {
@@ -36,7 +36,7 @@
             fileset = lib.fileset.unions [
               ./rust-toolchain.toml
               ./flake.lock
-              ./scripts/build-wasm-tools.mjs
+              ./scripts/build-wasm-tools.ts
               ./packages/wasm-os/Cargo.toml
               ./packages/wasm-os/Cargo.lock
               ./packages/wasm-os/crates
@@ -67,7 +67,7 @@
             CONFIG
             mkdir -p node_modules/binaryen
             tar xzf ${binaryen} --strip-components=1 -C node_modules/binaryen
-            node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build chronolog-tools pkg-build rustc
+            node scripts/build-wasm-tools.ts chronolog-shell jq wasm-tools rg fd tendril-build chronolog-tools pkg-build rustc
             (cd packages/wasm-os && cargo build --locked --offline --release --target wasm32-wasip1 -p chronolog-interactive)
             runHook postBuild
           '';

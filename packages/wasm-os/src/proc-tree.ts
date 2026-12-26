@@ -191,7 +191,7 @@ export type SubmitProcActionOptions = ProcCallOptions & { input: Record<string, 
 export type ProcActionDone = { outcome: string, preview?: import('./shapes.ts').LogBranchSubmitResult }
 /**
  * Submit one action on a process tree. The files it makes programs write are its own: the tree
- * names the drive that takes them (proc-tree-topic.mjs).
+ * names the drive that takes them (proc-tree-topic.ts).
  */
 async function submitProcAction(app: OsApp, { topic = 'procs', domain: rawDomain, input, attest = true, operationId }: SubmitProcActionOptions): Promise<ProcActionDone> {
   const domain = resolveTopicDomain(app, topic, rawDomain)
@@ -311,7 +311,7 @@ export interface ProcEvent {
 export type DeliverToProcOptions = ProcCallOptions & ProcEvent
 /**
  * Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`. A `stdin`
- * longer than one write may bring arrives in several (typed-input.mjs). If one is refused, or
+ * longer than one write may bring arrives in several (typed-input.ts). If one is refused, or
  * `signal` ends it, the error has the text that was not delivered as `unsent`.
  */
 export async function deliverToProc(app: OsApp, {
@@ -659,7 +659,7 @@ export interface ProcTreeDriver {
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
  * The driver wakes on `app.onChange` and on the earliest process deadline; it has no periodic
- * timer. `onError` is told of a refused step once; when it is submitted again: step-refusals.mjs. Remote writes reach it through the session's own sync, which materializes them.
+ * timer. `onError` is told of a refused step once; when it is submitted again: step-refusals.ts. Remote writes reach it through the session's own sync, which materializes them.
  */
 export function createProcTreeDriver(app: DriverApp, {
   topic = 'procs',

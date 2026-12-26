@@ -2,7 +2,7 @@
 // The machine's timeline: its moments, a folder brought back from an earlier machine, and the
 // difference between two machines. The past here is a frozen local branch taken before the
 // change, a real read-only machine; tests/machine-timeline-at.u-tt.mjs reads the same past with
-// `readViewAt` (Chronolog U-TT; machine-timeline-at.test.mjs runs it on a real session).
+// `readViewAt` (Chronolog U-TT; machine-timeline-at.test.ts runs it on a real session).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {

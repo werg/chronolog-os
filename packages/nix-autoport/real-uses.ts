@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // A real use of every converted package, with the result it must give: `--version` starting proves
-// little (zip once started and refused every archive; gunzip compressed). scripts/real-uses.mjs runs
-// these; scripts/build-nix-catalogue.mjs admits only a package whose uses all pass, and of it only
+// little (zip once started and refused every archive; gunzip compressed). scripts/real-uses.ts runs
+// these; scripts/build-nix-catalogue.ts admits only a package whose uses all pass, and of it only
 // the commands that a use names.
 //
 // A script names a converted command as `/bin/<command>`; every other command is a builtin of the OS
 // shell. It starts in an empty folder of the drive whose path has a space, with FILES beside it. `stdout` is what the native build of
-// the same nixpkgs package prints (`scripts/real-uses.mjs --native <attr>` compares); `native` says
+// the same nixpkgs package prints (`scripts/real-uses.ts --native <attr>` compares); `native` says
 // why there is nothing to compare with.
 
 export interface ScriptUse {

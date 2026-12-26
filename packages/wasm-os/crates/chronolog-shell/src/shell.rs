@@ -1149,7 +1149,7 @@ impl Shell {
         }
         let ran = match installed {
             Some(program) => sdk::spawn_program(&program, &argv, &self.spawn_env(), &self.cwd, stdin),
-            // Started in a terminal, it may end with a code that asks for a job (src/os-topic.mjs, NEEDS_TERMINAL)
+            // Started in a terminal, it may end with a code that asks for a job (src/os-topic.ts, NEEDS_TERMINAL)
             // This program's own may be that terminal: then the program has it too
             None if self.env.contains_key("CHRONOLOG_TERMINAL") && !(stdin.is_own() && std::io::IsTerminal::is_terminal(&std::io::stdin())) => sdk::spawn_package_answering(name, &argv, &self.spawn_env(), &self.cwd, stdin),
             None => sdk::spawn_package(name, &argv, &self.spawn_env(), &self.cwd, stdin.for_program()),

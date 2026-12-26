@@ -3,7 +3,7 @@
 // the measurement behind that crate's SEGMENT_BYTES and CHECK_BYTES, to repeat when brix, Binaryen or
 // the compiler changes. Build with `cargo build --features calibrate`, then `wasm-opt --asyncify`.
 //
-//   node --no-warnings --stack-size=60000 scripts/nix-stack-depth.mjs <nix.wasm> <packed nixpkgs dir> eval --expr '…'
+//   node --no-warnings --stack-size=60000 scripts/nix-stack-depth.ts <nix.wasm> <packed nixpkgs dir> eval --expr '…'
 import { readFileSync } from 'node:fs'
 import { WASI } from 'node:wasi'
 import { wasiProcV3Build } from '@chronolog/peer-session/kernel'

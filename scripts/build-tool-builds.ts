@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // Make the one-shot builds (lowered and metered, Chronolog's `wasiProcV3Build`) of the image's
 // large coding tools, once, at pack time:
-//   node scripts/build-tool-builds.mjs
+//   node scripts/build-tool-builds.ts
 // Writes packages/nix-autoport/artifacts/tool-builds/<CAS root>.wasm (image files, packed into the
 // OS image archive) and packages/nix-autoport/tool-builds.json (committed): each build by its key,
 // with the tool, source SHA-256, memory, byte count and CAS root. Image preparation pins
 // those roots (`tool.builds`) without building or storing anything; hosts store them
-// (`storeOsImageBuilds`) and devices fetch the one a run takes (packages/wasm-os/src/os.mjs).
-// scripts/pack-os-image.mjs runs this first. A tool that is not installed is left out, and builds on
+// (`storeOsImageBuilds`) and devices fetch the one a run takes (packages/wasm-os/src/os.ts).
+// scripts/pack-os-image.ts runs this first. A tool that is not installed is left out, and builds on
 // first use.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'

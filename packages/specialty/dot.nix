@@ -28,12 +28,12 @@ in pkgs.runCommand "chronolog-dot" {
   export PATH="$TMPDIR/zig:$PATH"
   export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global"
   export ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
-  cp ${../../scripts/build-dot.mjs} scripts/build-dot.mjs
-  cp ${../../scripts/owned-temp-dir.mjs} scripts/owned-temp-dir.mjs
+  cp ${../../scripts/build-dot.ts} scripts/build-dot.ts
+  cp ${../../scripts/owned-temp-dir.ts} scripts/owned-temp-dir.ts
   cp ${../../scripts/package_notices.py} scripts/package_notices.py
   cp ${./graphviz.py} packages/specialty/graphviz.py
   cp ${./notices/dot.txt} packages/specialty/notices/dot.txt
-  node scripts/build-dot.mjs --from-source ${graphviz} ${wrapper}
+  node scripts/build-dot.ts --from-source ${graphviz} ${wrapper}
   cp packages/specialty/artifacts/{dot.wasm,dot.lib.zip} "$out/"
   (cd "$out" && sha256sum dot.wasm dot.lib.zip > SHA256SUMS)
 ''

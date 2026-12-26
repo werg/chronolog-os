@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Pack the preinstalled image's files (packages/nix-autoport/artifacts/ without clang/, and jobs/)
-// into the release archive scripts/fetch-os-image.mjs fetches, and write its index:
-//   node scripts/pack-os-image.mjs [--out <dir>] [--repo werg/chronolog-os] [--no-tool-builds] [--jobs <n>]
-// It first makes the coding tools' one-shot builds (scripts/build-tool-builds.mjs:
+// into the release archive scripts/fetch-os-image.ts fetches, and write its index:
+//   node scripts/pack-os-image.ts [--out <dir>] [--repo werg/chronolog-os] [--no-tool-builds] [--jobs <n>]
+// It first makes the coding tools' one-shot builds (scripts/build-tool-builds.ts:
 // artifacts/tool-builds/ and tool-builds.json, which image preparation pins), so the release
 // carries them and no image preparation builds them; --no-tool-builds keeps the ones there. It also
-// makes the builds a Python job takes of the image's extension modules (scripts/build-python-job-builds.mjs),
+// makes the builds a Python job takes of the image's extension modules (scripts/build-python-job-builds.ts),
 // those it lacks: none, or the new modules, all 80 MiB of them after a change of Chronolog's compiler or
 // of the Python job's limits; --jobs says how many compile at a time (default: as cores and memory allow).
 // Writes <out>/os-image-<sha12>.tar.zst (default out: dist/) and packages/nix-autoport/image-files.json
 // (every file's sha256 and the archive's name, URL and sha256), then prints the `gh release` command
 // that publishes the archive where the index says it is. Run it after any script that writes the
-// image (scripts/nix-autoport.mjs, build-python-image.mjs, build-job-programs.mjs), upload, and
+// image (scripts/nix-autoport.ts, build-python-image.ts, build-job-programs.ts), upload, and
 // commit image-files.json (and python.json, when it made builds). The archive also goes to this machine's cache, so other checkouts here can
 // fetch it before it is published.
 // The archive is made reproducibly, as the Clang one is: the same files give the same bytes.
@@ -80,8 +80,8 @@ async function main() {
   console.log(`wrote packages/nix-autoport/${OS_IMAGE_INDEX}`)
   console.log('publish it with:')
   console.log(`  gh release create ${tag} --repo ${values.repo} --title "OS image files ${digest.slice(0, 12)}" ` +
-    `--notes "The preinstalled image's files for scripts/fetch-os-image.mjs (sha256 ${digest})" ${archivePath}`)
-  console.log(`then check it: node scripts/fetch-os-image.mjs --archive ${url}`)
+    `--notes "The preinstalled image's files for scripts/fetch-os-image.ts (sha256 ${digest})" ${archivePath}`)
+  console.log(`then check it: node scripts/fetch-os-image.ts --archive ${url}`)
 }
 
 if (process.argv[1] === import.meta.filename) await main()

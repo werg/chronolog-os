@@ -371,7 +371,7 @@ impl Host for SandboxHost {
         let have: Vec<&str> = others.iter().map(|s| s.name.as_str()).collect();
         Err(FetchError::new(format!(
             "'{}' is not a source tree this OS has mounted (it has: {}). This nix downloads nothing during evaluation: \
-             mount the tree as a package (packages/nix-eval/source-tree.mjs) or lock the input to one of these",
+             mount the tree as a package (packages/nix-eval/source-tree.ts) or lock the input to one of these",
             describe(&request.attrs),
             if have.is_empty() { "none".to_owned() } else { have.join(", ") },
         )))

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* One test program for libchronolog-posix, installed under several package names.
- * `posix-test <case>` runs a case and prints lines that tests/wasi-posix.test.mjs compares
+ * `posix-test <case>` runs a case and prints lines that tests/wasi-posix.test.ts compares
  * exactly; as `child` it is the program the cases spawn. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE /* mremap */
@@ -846,6 +846,21 @@ int main(int argc, char **argv, char **envp) {
     int posted = sem_post(sem);
     sem_getvalue(sem, &value);
     printf("post %d, then %d, destroy %d\n", posted, value, sem_destroy(sem));
+    return 0;
+  }
+  if (!strcmp(c, "zone")) {
+    // UTC and the zone of TZ in one program, on both sides of a change of the clock
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    time_t times[] = {1750000000, 1761440399, 1761440400};
+    for (int i = 0; i < 3; i++) {
+      struct tm utc, here;
+      char a[64], b[64];
+      gmtime_r(&times[i], &utc);
+      localtime_r(&times[i], &here);
+      strftime(a, sizeof a, "%F %T", &utc);
+      strftime(b, sizeof b, "%F %T %Z %z", &here);
+      printf("%s = %s, back %d %d\n", a, b, timegm(&utc) == times[i], mktime(&here) == times[i]);
+    }
     return 0;
   }
   if (!strcmp(c, "control")) {

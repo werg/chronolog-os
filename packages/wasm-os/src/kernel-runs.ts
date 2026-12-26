@@ -8,7 +8,7 @@
 // of the reply's outputs. Every replica folds the same facts, so every replica keeps the same
 // ledger. A Desktop compares a cell's outputs with the reply digest of the run the cell names.
 //
-// No imports: the reducer bundles this file (proc-tree.mjs putProcTreeProgram) with its own
+// No imports: the reducer bundles this file (proc-tree.ts putProcTreeProgram) with its own
 // sha256 (`chronolog:crypto`); the Desktop uses it with WebCrypto. Both hash the UTF-8 of
 // `replyText(outputs)`.
 
@@ -46,7 +46,7 @@ export function canonicalText(value: unknown): string {
 
 // One output as the notebook document keeps it (ipynb-lens.mjs normalizeOutput): a reply and the
 // cell that shows it spell the same output the same way. A cell's stored plots are read back in
-// (notebook-outputs.mjs inlineOutputs) before it is compared.
+// (notebook-outputs.ts inlineOutputs) before it is compared.
 function normalizedOutput(output: unknown) {
   if (!record(output)) return null
   const type = output.output_type
@@ -57,7 +57,7 @@ function normalizedOutput(output: unknown) {
   const data: Record<string, unknown> = {}
   for (const [mime, value] of Object.entries(record(output.data) ? output.data : {}))
     data[mime] = mime === 'application/json' || /\+json$/u.test(mime) ? value : multiline(value)
-  // A stored plot's placeholder (notebook-outputs.mjs externalizeOutputs) is not part of the reply
+  // A stored plot's placeholder (notebook-outputs.ts externalizeOutputs) is not part of the reply
   if (data['text/plain'] === 'Image') delete data['text/plain']
   // and a plot read back is base64 without line breaks
   for (const mime of BINARY_IMAGES) if (typeof data[mime] === 'string') data[mime] = (data[mime] as string).replace(/\s/gu, '')
@@ -80,7 +80,7 @@ function lines(text: unknown, prefix = '') {
   }
   return out
 }
-// notebook-kernel.mjs MARK: the kernel driver writes its frames after it; a cell's own prints are streams inside them
+// notebook-kernel.ts MARK: the kernel driver writes its frames after it; a cell's own prints are streams inside them
 const FRAME_MARK = '\x1echronolog-kernel/1 '
 
 const runId = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 128

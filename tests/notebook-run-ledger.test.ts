@@ -1,4 +1,4 @@
-// The kernel run ledger (kernel-runs.mjs): the process tree records each notebook cell run's fact,
+// The kernel run ledger (kernel-runs.ts): the process tree records each notebook cell run's fact,
 // signer, source and reply digest, so a cell's provenance is read from signed facts and never from
 // the notebook document. The proc-tree reducer runs here as plain JS, its component stubbed (a
 // kernel that answers each request line in the same fold, or in a later step when it yields).

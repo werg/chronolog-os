@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Optional integration gate. Run scripts/build-specialty.mjs first.
+// Optional integration gate. Run scripts/build-specialty.ts first.
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
@@ -21,7 +21,7 @@ import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
   test(`${pkgName} runs as a lazy package in the WASI shell`, {
-    skip: !existsSync(path) && 'run node scripts/build-specialty.mjs first',
+    skip: !existsSync(path) && 'run node scripts/build-specialty.ts first',
     timeout: 90000,
   }, async t => {
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })

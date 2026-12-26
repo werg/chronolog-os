@@ -45,7 +45,7 @@ const CELL_FUEL = 8 * PYTHON_FUEL
 const timeout = 3_600_000
 
 /**
- * The packages a kernel mounts, as build-python-image.mjs --from lays them out: the dynamic
+ * The packages a kernel mounts, as build-python-image.ts --from lays them out: the dynamic
  * interpreter as /pkg/python3, the committed libraries (pip, IPython) and the wheelhouse at
  * /pkg/wheels. Returns them and the interpreter's bytes as shipped there.
  */

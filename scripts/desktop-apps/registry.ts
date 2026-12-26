@@ -5,12 +5,12 @@
 //
 // An app is
 //   id, title    what `npm run desktop-apps:build -- <id>` takes
-//   dir          'inline' (shipped in the kit) or 'external' (served by sha256): see layout.mjs
+//   dir          'inline' (shipped in the kit) or 'external' (served by sha256): see layout.ts
 //   bundle       { match, count }: the JSON documents of the app, `{ digest, … }`, which get the provenance
 //   parts        the numbered pieces a large bundle may be split into (never stamped; kept in `dir`)
 //   extra        other files the build writes in `dir` that carry no digest
 //   generated    modules the build writes in the inline directory
-//   inputs       what the bundle is built from (provenance.mjs): modules (entry points whose relative
+//   inputs       what the bundle is built from (provenance.ts): modules (entry points whose relative
 //                imports are followed), files, aliases (esbuild aliases into Tendriller), packages
 //                (locked in this repo), tendrillerPackages (locked in Tendriller), lock (a directory
 //                with its own package.json and package-lock.json)

@@ -27,7 +27,7 @@ function stubKernel() {
   const ready = MARK + '{"type":"ready","implementation":"stub","python":"0"}\n'
   const before = MARK + '{"type":"execute_reply","status":"ok","execution_count":1,"outputs":[{"output_type":"display_data","metadata":{},"data":{"image/png":"'
   const after = '"}}],'
-  // The request's own fields end the reply, as in lazy-replicas.test.mjs.
+  // The request's own fields end the reply, as in lazy-replicas.test.ts.
   const module = binaryen.parseText(`(module
     (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "fd_write" (func $fd_write (param i32 i32 i32 i32) (result i32)))

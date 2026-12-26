@@ -4,7 +4,7 @@
 // sandbox on the image's CPython. The wheels hold their tests. A tool for a person, not a check of this
 // repository: nothing keeps a list of what passes.
 //
-//   node scripts/wheel-tests.mjs --with DIR [options] numpy/_core/tests/test_umath.py ...
+//   node scripts/wheel-tests.ts --with DIR [options] numpy/_core/tests/test_umath.py ...
 //
 // Each file is one process (wasi-proc-v3, posix-processes-v1). A run the runtime refuses (out of fuel,
 // a trap) returns no output, so its tests are then run by halves, down to the tests that do it.
@@ -31,7 +31,7 @@ const { values: options, positionals } = parseArgs({ allowPositionals: true, opt
   with: { type: 'string' }, list: { type: 'boolean' }, marks: { type: 'string', default: 'not slow' }, json: { type: 'string' },
   fuel: { type: 'string' }, seconds: { type: 'string', default: '600' },
 } })
-if (positionals.length === 0 || (!options.with && !options.list)) throw new Error('usage: node scripts/wheel-tests.mjs --with DIR file... | --list package...')
+if (positionals.length === 0 || (!options.with && !options.list)) throw new Error('usage: node scripts/wheel-tests.ts --with DIR file... | --list package...')
 
 requireImageFiles()
 /** site-packages with the image's wheels, then the given ones, laid out as pip does. */

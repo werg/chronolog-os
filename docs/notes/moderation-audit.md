@@ -33,7 +33,7 @@ do about it, and what is missing.
 | Desktop rights in the UI | `docs/tutorial/templates/desktop/page.mjs:144-158`, `:2097-2111` | `canWrite()` follows `admission.state` and `name.state`. `administrator` comes from `admission.state.administrator`. |
 | Window manager reducer | `docs/tutorial/templates/desktop/domain.mjs` | `isAdmin` `:33` is `ctx.can('administrator')`. A window belongs to its opener's principal (account, else key) `:35-39`. Only `registerApp` needs admin `:167-174`. Close: owner or admin, pinned needs admin `:304-311`. Seats: the holder leaves; the window owner or an admin frees any seat `:176-183`. 10 windows per user, 16 per room `:28-29`. |
 | Window eviction | `domain.mjs:280-286` | At 16 windows, **anyone's** open evicts the oldest unpinned window, whoever owns it. |
-| Process permissions | Chronolog `packages/materializer/src/std/programs/proc-tree.mjs:84-112`; Tendriller `docs/tutorial/shared/helpers/proc-operation.mjs:259-270` | Rules are `owner`, `writers`, `admins`, `anyone` or a principal list, fixed at spawn. `writers` includes every guest (`tx.guest !== undefined`). Admins pass every rule. A fork copies its parent's permissions (`proc-tree.mjs:769-770`). No command changes a live process's permissions. |
+| Process permissions | Chronolog `packages/materializer/src/std/programs/proc-tree.ts:84-112`; Tendriller `docs/tutorial/shared/helpers/proc-operation.mjs:259-270` | Rules are `owner`, `writers`, `admins`, `anyone` or a principal list, fixed at spawn. `writers` includes every guest (`tx.guest !== undefined`). Admins pass every rule. A fork copies its parent's permissions (`proc-tree.ts:769-770`). No command changes a live process's permissions. |
 | Presence | `docs/tutorial/shared/helpers/presence.mjs:15-28` | Online devices, keyed by device key. Labels are self-declared and untrusted. |
 | Window groups | `docs/tutorial/shared/helpers/window-group.mjs` | Live drafts and cursors over signals. Each frame carries the sender's key (`authorId`). |
 | Guest names | `docs/tutorial/templates/desktop/guest-name.mjs` | "Calm Otter 3f" from the first 4 hex digits of the device key. It is the same on every visit from one device. |
@@ -42,12 +42,12 @@ do about it, and what is missing.
 
 | Concept | Where | What it does |
 | --- | --- | --- |
-| Admin | `packages/wasm-os/src/accounts.mjs:53-55` | `ctx.can('administrator')`. Gates OS policy and package changes (`os-topic.mjs`, `os:admin_only`). |
-| Identity kind | `accounts.mjs:43-51` | `anonymous`, `signed-in` or `member`, from `tx.guest`. Exported to commands as `CHRONOLOG_IDENTITY`. |
-| Unix accounts | `accounts.mjs:121-160` | An anonymous guest gets a generated `anon-<adj>-<noun>` account on its first run. One account per principal, which is the key for an anonymous guest. |
+| Admin | `packages/wasm-os/src/accounts.ts:53-55` | `ctx.can('administrator')`. Gates OS policy and package changes (`os-topic.ts`, `os:admin_only`). |
+| Identity kind | `accounts.ts:43-51` | `anonymous`, `signed-in` or `member`, from `tx.guest`. Exported to commands as `CHRONOLOG_IDENTITY`. |
+| Unix accounts | `accounts.ts:121-160` | An anonymous guest gets a generated `anon-<adj>-<noun>` account on its first run. One account per principal, which is the key for an anonymous guest. |
 | Drive policy | Tendriller `domain.mjs:417-422` | `/system` is admin-only, `/home/<user>` belongs to its user, `/shared` is open to every writer including guests, 256 KiB per file. |
-| Root by consensus | `os-services-topic.mjs:44-57`, `:62-71`; `accounts.mjs:199-207`; model `verification/tla/SignedOsServices.tla` | `sudo request {argv, cwd, quorum}`. The requester's own ballot counts as yes. One ballot per account. Quorum is `max(1, minQuorum, requested)`. |
-| Sudo quorum floor | `os-browser.mjs:255-276`; Tendriller `docs/tutorial/templates/desktop/setup.mjs:106-107` | `minQuorum` defaults to 1, and the Desktop does not set it. |
+| Root by consensus | `os-services-topic.ts:44-57`, `:62-71`; `accounts.ts:199-207`; model `verification/tla/SignedOsServices.tla` | `sudo request {argv, cwd, quorum}`. The requester's own ballot counts as yes. One ballot per account. Quorum is `max(1, minQuorum, requested)`. |
+| Sudo quorum floor | `os-browser.ts:255-276`; Tendriller `docs/tutorial/templates/desktop/setup.mjs:106-107` | `minQuorum` defaults to 1, and the Desktop does not set it. |
 
 ## 2. What owners and administrators can already do
 
@@ -66,7 +66,7 @@ All of these are signed authority facts, so every replica agrees. None of them h
 ### Critical
 
 - **G1. An anonymous visitor can become root on their own.** The Desktop binds sudo with `minQuorum` 1
-  (`setup.mjs:107`, default `os-browser.mjs:260`). Any account holder, including the `anon-*` account a
+  (`setup.mjs:107`, default `os-browser.ts:260`). Any account holder, including the `anon-*` account a
   guest gets on its first run, can request quorum 1. Its own yes approves the request at once, and
   its next run executes as root. That run can change the OS package map that every member uses. A
   quorum floor alone would not fix it: anonymous accounts are free, so one person can cast many

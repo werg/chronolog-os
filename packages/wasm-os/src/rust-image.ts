@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: the image's Rust 1.90.0 toolchain as /pkg/mrustc. scripts/build-rust-image.mjs
+// Browser-safe: the image's Rust 1.90.0 toolchain as /pkg/mrustc. scripts/build-rust-image.ts
 // packs packages/nix-autoport/rust-toolchain into packages/nix-autoport/artifacts/rust/ with an
 // index (rust.json):
 //   bin/mrustc.wasm  mrustc compiled for wasm32-wasip1 with wasm32-wasip1 target support,

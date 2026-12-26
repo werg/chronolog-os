@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Making a catalogue (nix-catalogue.mjs) from converted packages: scripts/build-nix-catalogue.mjs.
+// Making a catalogue (nix-catalogue.ts) from converted packages: scripts/build-nix-catalogue.ts.
 import { createHash } from 'node:crypto'
 import { encodeCasBody, isCompressedCasBody, parseCasRef } from '@chronolog/peer-session/kernel'
 import { encodeImageCasPack } from '../image-cache.ts'

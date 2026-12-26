@@ -2,7 +2,7 @@
 // The same recipe gives the same package in every OS: two packages are compiled in two OSes that have
 // nothing in common but the image, and their content roots compared. A build is claimed under its
 // derivation (docs/NIX_DERIVATION_ARCHITECTURE.md "Building a package"), so two devices must agree.
-// Needs the image's C/C++ toolchain, as clang.test.mjs does.
+// Needs the image's C/C++ toolchain, as clang.test.ts does.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createOs, osImageRoot } from '../packages/wasm-os/src/os.ts'

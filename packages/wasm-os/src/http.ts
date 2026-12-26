@@ -659,7 +659,7 @@ export function createEgressGateway(app: GatewayApp, {
 
   function launch(key: string, run: () => Promise<unknown>) {
     if (running.has(key)) return
-    // A receipt the process refuses goes in again after a wait (step-refusals.mjs): the refusal itself
+    // A receipt the process refuses goes in again after a wait (step-refusals.ts): the refusal itself
     // changes the log, and so scans again.
     const until = refusals.waits(key, '')
     if (until !== null) return void scanAgainAt(until)

@@ -3,7 +3,7 @@
 //
 // The catalogue is an index (`nix-catalogue.json`, shipped with this package) and one set of public
 // CAS objects under one root node, as an OS image is. A host keeps the objects of a root once for
-// all its pages (nix-catalogue-node.mjs `storeNixCatalogue`), so a page installs a package by naming
+// all its pages (nix-catalogue-node.ts `storeNixCatalogue`), so a page installs a package by naming
 // its refs: one fact, nothing uploaded or fetched from elsewhere. Node reads the objects from the
 // release the index names. Either way every object is checked against its hash.
 import { casRef, decodeTreeNode, parseCasRef, putTreeDag, readBlobDag } from '@chronolog/peer-session/kernel'
@@ -43,7 +43,7 @@ export interface CataloguePackage {
   drvPath?: string // the derivation of nixpkgs for x86_64-linux it was converted from, by which `nix` knows it
   overlaySha256?: string // the converter's overlay
   narHash?: string // of the Nix output
-  imports?: string[] // what its commands need of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
+  imports?: string[] // what its commands need of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.ts)
   data: { ref: CasRef, files: number, bytes: number } | null // its data tree, at /pkg/<command>/lib
   commands: CatalogueCommand[]
   objects?: { offset: number, bytes: number, sha256: string, archive?: { name: string, url: string } } // its objects in the catalogue's archive, or in one of its own that holds nothing else
@@ -151,7 +151,7 @@ export function nixCatalogueEntries(catalogue: Pick<NixCatalogue, 'root'>, pkg: 
 }
 
 /**
- * An environment lock of catalogue packages alone, for a page: apply it with converge.mjs
+ * An environment lock of catalogue packages alone, for a page: apply it with converge.ts
  * `applyEnv(app, { lock, hostRoots: [catalogue.root] })` where the page's host holds the catalogue.
  * The list a root names (`readNixCatalogueRoot`) with that root is enough.
  */
@@ -194,7 +194,7 @@ export function unavailable(imports: readonly string[] | undefined): { unavailab
 /**
  * The list the terminal's `pkg` and `nix` read, as a tree mounted at /pkg/catalogue: what each package is, the
  * derivation it was converted from, its commands and their refs, and the catalogue's root, which the log's host
- * must hold for `pkg add` (else whoever performs the approved run provides the packages: root-run.mjs). A package
+ * must hold for `pkg add` (else whoever performs the approved run provides the packages: root-run.ts). A package
  * this runtime, the one the image is made for, cannot start says so in `unavailable`: the shell cannot ask it.
  */
 export async function putNixCatalogueMount(cas: Cas, catalogue: NixCatalogue, { image = {} }: { image?: Readonly<Record<string, CasRef>> } = {}): Promise<CasRef> {

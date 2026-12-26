@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Reading the nixpkgs catalogue (nix-catalogue.mjs) in Node: the index this package ships, and its
+// Reading the nixpkgs catalogue (nix-catalogue.ts) in Node: the index this package ships, and its
 // objects from the release the index names. The archive is one file of segments, one for each package;
 // a package's segment is fetched on its own (an HTTP range), checked against its digest, and kept in
 // `$XDG_CACHE_HOME/chronolog-os/nix-catalogue`. A package may have a release of its own instead (`nix`).
@@ -121,7 +121,7 @@ async function packageObjects(source: NixCatalogueSource, pkg: CataloguePackage,
 }
 
 /**
- * Where to copy catalogue objects from: a CasSource (converge.mjs `applyEnv` `sourceCas`) over the
+ * Where to copy catalogue objects from: a CasSource (converge.ts `applyEnv` `sourceCas`) over the
  * packages `refs` name. A package's objects are fetched when a missing node asks for them.
  */
 export function nixCatalogueObjects(source: NixCatalogueSource, refs: readonly CasRef[], options: FetchOptions = {}): CasSource {

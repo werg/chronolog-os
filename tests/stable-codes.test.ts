@@ -2,7 +2,7 @@
 // What a run's failure records is a stable code, never an engine's words. Chronolog's runner turns
 // an unexpected exception in a quantum into `wasi:<its message, lowercased>`; V8, SpiderMonkey and
 // JavaScriptCore word a stack overflow or a link error differently, so the os/<name> reducer keeps
-// a runner code only when it is one lowercase word (os-topic.mjs `runnerCode`). The reducer runs
+// a runner code only when it is one lowercase word (os-topic.ts `runnerCode`). The reducer runs
 // here as plain JS with its builtins stubbed: `derive` answers what each engine would.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'

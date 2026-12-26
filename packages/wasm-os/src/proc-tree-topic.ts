@@ -191,7 +191,7 @@ function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualRecei
   if (templateSpawn && spawned) {
     procs = { ...procs, [pid]: { ...spawned, sharedTemplate: true } }
   }
-  // A notebook cell run's fact, author and reply digest (kernel-runs.mjs): its provenance is read here
+  // A notebook cell run's fact, author and reply digest (kernel-runs.ts): its provenance is read here
   const target = typeof pid === 'string' ? procOf({ procs }, pid) : null
   const noted = target ? noteKernelRuns(target, tx, tx.payload, sha256) : target
   if (noted && noted !== target) procs = { ...procs, [(pid as string)]: noted }

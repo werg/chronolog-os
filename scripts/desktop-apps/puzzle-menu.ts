@@ -6,11 +6,11 @@
 //
 // Everything upstream that found the gap by its role finds it by its class now: the menu's own
 // CSS, the keyboard handler's number shortcuts (1-9 and 0 count the items that are not the gap, so
-// 3 is still New) and the Desktop's dark theme (puzzle-theme.mjs). The menu's other behaviour is
+// 3 is still New) and the Desktop's dark theme (puzzle-theme.ts). The menu's other behaviour is
 // untouched: arrow keys already skip an item with nothing to focus, and the gap has no children.
 //
-// This runs where the pages are packed (puzzle-pack.mjs, embed.mjs), not where they are compiled:
-// puzzles.mjs and puzzle-frontend.mjs are unchanged, so no Emscripten rebuild is needed, and the
+// This runs where the pages are packed (puzzle-pack.ts, embed.ts), not where they are compiled:
+// puzzles.ts and puzzle-frontend.ts are unchanged, so no Emscripten rebuild is needed, and the
 // engine's build id (a hash of the Wasm and its glue) still names the same engine.
 
 /** The gap as upstream writes it, and the CSS and script text that name it by its role. */

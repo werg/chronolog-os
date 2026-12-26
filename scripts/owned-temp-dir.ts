@@ -9,7 +9,7 @@
 // process that asks for a directory with the same prefix removes those of processes that are gone.
 //
 // `privateTmpdir(prefix)` points this process's TMPDIR (and so every process it starts) at such a
-// directory, so what tools and tests make there goes with the run (scripts/private-tmp.mjs).
+// directory, so what tools and tests make there goes with the run (scripts/private-tmp.ts).
 // Caches meant to outlive a run keep their usual places outside it.
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

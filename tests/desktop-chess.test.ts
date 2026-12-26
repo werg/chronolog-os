@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The Desktop Chess game: the shared lens document, canonical PGN, legality,
 // concurrent moves on one position, history labels and engine-move replay (with a stub search here;
-// desktop-chess-engine.test.mjs runs the pinned Stockfish build).
+// desktop-chess-engine.test.ts runs the pinned Stockfish build).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as chess from '../scripts/desktop-apps/chess-game.ts'

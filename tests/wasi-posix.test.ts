@@ -74,6 +74,8 @@ const expected = {
   directories: "before main: /tmp\nback: '', openat: /a/b, opendir: /c, copy: /a\nchdir: /c, through a link: /a/b, to nothing: -1 ENOENT\nfile: -1 ENOTDIR, closed: -1 EBADF, still in /a/b\n" +
     "real: 'link/b/../../c/./far/file': /a/b/file, 'c//far/': /a/b, 'c/far/file/': ENOTDIR, 'c/far/file/.': ENOTDIR, 'c/far/file/..': ENOTDIR, " +
     "'nothing': ENOENT, 'a/nothing/..': ENOENT, 'loop': ELOOP, '': ENOENT, '../../..//.': /\n",
+  zone: '2025-06-15 15:06:40 = 2025-06-15 17:06:40 CEST +0200, back 1 1\n2025-10-26 00:59:59 = 2025-10-26 02:59:59 CEST +0200, back 1 1\n' +
+    '2025-10-26 01:00:00 = 2025-10-26 02:00:00 CET +0100, back 1 1\n',
   control: "type 1 of 4\ntype 77 of 3\ndata 42 ab\nsent 3, received 3 'hi', with it nothing\n",
   semaphore: 'init 0, wait 0, trywait -1 EAGAIN, timedwait -1 ETIMEDOUT\nposted by a handler: 0, left 0\npost 0, then 1, destroy 0\n',
   suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',

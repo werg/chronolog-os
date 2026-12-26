@@ -118,7 +118,7 @@ for name in ['binonly', 'srconly']:
   assert.match(stdout, /^binonly 1$/mu)
   assert.match(stdout, /^srconly 1$/mu)
   assert.match(stderr, /There is no wasm32-wasi build of binonly: its wheels are for other platforms/u)
-  // This image cannot build sdists (chronolog_pip.source_builds names why; tests/pip-source-builds.test.mjs has each case).
+  // This image cannot build sdists (chronolog_pip.source_builds names why; tests/pip-source-builds.test.ts has each case).
   assert.match(stderr, /srconly has only a source distribution\. Building it (?:makes a compiled module, which this Python cannot load|needs Python's C headers|runs its build backend in a separate process|needs a C compiler)[^\n]*, so only wheels install here\./u)
   assert.ok(run.commands.some(c => c.command === 'writeFile' && c.arguments?.path === '/shared/.venv/lib/python3.13/site-packages/fakenum/__init__.py'),
     'the install is files on the shared drive')
@@ -170,7 +170,7 @@ async function pipOs(t) {
     for (let round = 0; round < Math.ceil(PYTHON_FUEL / 1_000_000_000) + 32; round++) {
       const proc = await g.proc(pid)
       if (done(proc)) return proc
-      // A job runs in slices (os-topic.mjs JOB_SLICE_FUEL, 1 G fuel each): a yielded one gets its
+      // A job runs in slices (os-topic.ts JOB_SLICE_FUEL, 1 G fuel each): a yielded one gets its
       // next slice, and one sleeping until a deadline is woken at it, as the device that shows it
       // does; one that waits for a receipt gets its requests released.
       if (await g.step(pid) === null) await release()

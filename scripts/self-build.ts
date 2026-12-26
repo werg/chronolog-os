@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // Which packages of nixpkgs this OS builds itself: `pkg build <attr>` for each, in a scratch OS with the
 // image, `nix`, and the build tools that the catalogue has beyond the image, and one line of what came of it.
-//   node scripts/self-build.mjs [--twice] [--check] [--from-source] [--logs <directory>] [--fuel <n>] <attr>...
+//   node scripts/self-build.ts [--twice] [--check] [--from-source] [--logs <directory>] [--fuel <n>] <attr>...
 // --from-source takes nothing built from nixpkgs' cache, --check runs each package's own tests too. --twice builds each in a second scratch OS too and compares the package refs, which must be the same.
-// --logs keeps what each failed or finished build said. Needs the image's files (scripts/fetch-os-image.mjs,
-// scripts/fetch-clang-image.mjs) and the network, for nixpkgs' sources. Exits with 1 if a build was
+// --logs keeps what each failed or finished build said. Needs the image's files (scripts/fetch-os-image.ts,
+// scripts/fetch-clang-image.ts) and the network, for nixpkgs' sources. Exits with 1 if a build was
 // refused or two builds of a package differ.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,7 +19,7 @@ const { values, positionals: attrs } = parseArgs({ allowPositionals: true, optio
   twice: { type: 'boolean', default: false }, check: { type: 'boolean', default: false }, 'from-source': { type: 'boolean', default: false }, logs: { type: 'string' }, fuel: { type: 'string', default: String(PKG_BUILD_FUEL) },
 } })
 if (!attrs.length) {
-  console.error('usage: node scripts/self-build.mjs [--twice] [--check] [--from-source] [--logs <directory>] [--fuel <n>] <attr>...')
+  console.error('usage: node scripts/self-build.ts [--twice] [--check] [--from-source] [--logs <directory>] [--fuel <n>] <attr>...')
   process.exit(2)
 }
 if (values.logs) mkdirSync(values.logs, { recursive: true })

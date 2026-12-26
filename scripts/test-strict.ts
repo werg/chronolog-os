@@ -12,7 +12,7 @@ const tests = (...names) => names.map(name => 'tests/' + name + '.test.ts')
 const special = {
   chaos: tests('vfs-crdt-chaos'),
   'chess-engine': tests('desktop-chess-engine'),
-  // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
+  // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.ts).
   clang: tests('clang', 'libffi-wasi', 'pkg-build-repeat'),
   // C extensions, the wheelhouse and %pip in CPython jobs: needs PYTHON_DYNAMIC_IMAGE and
   // PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and .#autoport.python.wheelhouse).
@@ -22,7 +22,7 @@ const special = {
   'python-build': tests('python-sdist-build'),
   python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration', 'python-pinned-builds'),
   'core-python': tests('core-oci', 'core-python'),
-  // The sandbox's nix and nixpkgs: needs packages/nix-eval/artifacts (scripts/build-nix-eval.mjs).
+  // The sandbox's nix and nixpkgs: needs packages/nix-eval/artifacts (scripts/build-nix-eval.ts).
   'nix-eval': tests('nix-eval'),
   specialty: ['packages/specialty/test.ts', ...tests('specialty')],
 }

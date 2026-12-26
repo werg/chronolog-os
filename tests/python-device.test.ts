@@ -14,7 +14,7 @@ import { quickSettlement } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 const needs = (!existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first') ||
-  (!existsSync(`${PREINSTALLED_DIR}/python.json`) && 'build the Python image: node scripts/build-python-image.mjs')
+  (!existsSync(`${PREINSTALLED_DIR}/python.json`) && 'build the Python image: node scripts/build-python-image.ts')
 
 test('python3, python and py are the image CPython, whose chronolog module writes and reads SQL that a trusting replica sees (needs /dev/chronolog)', {
   skip: needs, timeout: 300_000,

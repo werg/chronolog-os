@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Rebuild the locked WASI command suite with normalized compiler source paths.
-// node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd|tendril-build|chronolog-tools|pkg-build ...]
+// node scripts/build-wasm-tools.ts [--check] [chronolog-shell|jq|wasm-tools|rg|fd|tendril-build|chronolog-tools|pkg-build ...]
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// `nixpkgs:<attr>` in an environment (env.mjs `lockEnv`): the package from the OS image on this
+// `nixpkgs:<attr>` in an environment (env.ts `lockEnv`): the package from the OS image on this
 // machine, else from the catalogue, else converted here with Nix, else an error that says what to do.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -35,7 +35,7 @@ export type ImageIndex = { nixpkgsRev: string, packages: ImageIndexPackage[] }
 async function fromImage(cas: Cas, attr: string, catalogue: NixCatalogue): Promise<ResolvedNixPackage | null> {
   const image = await installedImage()
   const pkg = image?.index.packages.find(p => p.attr === attr)
-  // (a checkout has the index before scripts/fetch-os-image.mjs brings its files)
+  // (a checkout has the index before scripts/fetch-os-image.ts brings its files)
   if (!image || !pkg || !existsSync(join(image.dir, attr, 'autoport.json'))) return null
   const { commands } = await putConvertedPackage(cas, pkg, path => new Uint8Array(readFileSync(join(image.dir, attr, path))))
   const listed = findNixPackage(catalogue, attr)

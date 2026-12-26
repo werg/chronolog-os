@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// A program that stops and goes on, in one file with its manifest (packages/wasm-os/src/continuation-file.mjs).
+// A program that stops and goes on, in one file with its manifest (packages/wasm-os/src/continuation-file.ts).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import binaryen from 'binaryen'

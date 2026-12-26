@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The builds refuse what Chronolog would refuse to compile (`wasi:module_too_complex`): a job
-// program's command (scripts/build-job-programs.mjs) and the Python image's interpreter and
-// extension modules, in its slot and inside its wheels (scripts/build-python-image.mjs), each
+// program's command (scripts/build-job-programs.ts) and the Python image's interpreter and
+// extension modules, in its slot and inside its wheels (scripts/build-python-image.ts), each
 // with a function whose locals times blocks pass WASM_COMPILE_BUDGET. One just under passes. The
 // image is checked in what a run compiles (the one-shot build, lowered and metered), which may
 // pass the budget where the module does not.

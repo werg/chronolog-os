@@ -21,7 +21,7 @@ export async function embed(directory, destination) {
     script.subarray(start + argument.length)])
   const notices = await readFile(join(directory, 'licenses.txt'), 'utf8')
   const escape = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-  // The menu bar becomes a valid list (puzzle-menu.mjs); the page and its script change together
+  // The menu bar becomes a valid list (puzzle-menu.ts); the page and its script change together
   const menu = fixPuzzleMenu(await readFile(join(directory, 'play/fifteen.html'), 'utf8'), demo, 'fifteen')
   const page = menu.html
     .replace('<head>', () => `<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"><script>(${installDesktopBridge})();(${installPuzzleTheme})()</script>`)

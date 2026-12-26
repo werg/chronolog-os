@@ -4,8 +4,8 @@
 // Desktop uses it only to skip its own local order experiment or to go straight
 // to review. The reducer still re-executes every accepted step.
 //
-//   node scripts/desktop-apps/profile.mjs <package.json> [--write] [--seeds 1,2,3]
-//   node scripts/desktop-apps/profile.mjs <driver.mjs> [driver arguments] [--out profile.json]
+//   node scripts/desktop-apps/profile.ts <package.json> [--write] [--seeds 1,2,3]
+//   node scripts/desktop-apps/profile.ts <driver.mjs> [driver arguments] [--out profile.json]
 //
 // A driver module exports driver(argv) and resolves to { process, build,
 // classes, generate, start, write? } where process is a replayableProcess.
@@ -17,7 +17,7 @@ import { profileCommutation, replayableProcess, reportCard } from '../../package
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
-// The build a profile names: the package exactly as package.mjs writes it,
+// The build a profile names: the package exactly as package.ts writes it,
 // without a profile. Another module, display or button list changes it.
 export function profileBuild(doc) {
   const { profile, ...rest } = doc

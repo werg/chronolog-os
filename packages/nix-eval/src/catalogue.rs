@@ -12,7 +12,7 @@ use brix_store::StoreDir;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// The OS image's list (packages/wasm-os/src/nix-catalogue.mjs `putNixCatalogueMount`).
+/// The OS image's list (packages/wasm-os/src/nix-catalogue.ts `putNixCatalogueMount`).
 const LIST: &str = "/pkg/catalogue/packages.json";
 
 struct Command {

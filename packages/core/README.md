@@ -59,7 +59,7 @@ from a guest or a project manifest.
 | data | DuckDB 1.4.4 (`.#duckdb`), SQLite, Typst, resvg, Graphviz dot, jq |
 
 The `cpython` release is the package of the image's `/pkg/python3` under
-Core's name (`packages/core/python.mjs`): the same interpreter, library
+Core's name (`packages/core/python.ts`): the same interpreter, library
 and environment an OS runs. Its version names that package
 (`3.13.18-image.<12 hex>`), so a refreshed image is a new release. The
 preset's lock names its libraries (`/pkg/<name>/lib`) in
@@ -67,7 +67,7 @@ preset's lock names its libraries (`/pkg/<name>/lib`) in
 they import with no pip at run time.
 
 For larger workloads, allocate memory and fuel explicitly when creating
-the OS. The [Python test](../../tests/core-python.test.mjs) records the
+the OS. The [Python test](../../tests/core-python.test.ts) records the
 limits used for pytest, Jinja2, PyYAML and SymPy.
 
 ## Rehearse a release
@@ -89,8 +89,8 @@ npm ci --ignore-scripts
 (cd verified && sha256sum --check SHA256SUMS)
 (cd python && sha256sum --check SHA256SUMS)
 npm run test:portable
-CORE_PYTHON_DIR=python node scripts/test-strict.mjs --group core-python
-node packages/core/release.mjs --verified verified --python python \
+CORE_PYTHON_DIR=python node scripts/test-strict.ts --group core-python
+node packages/core/release.ts --verified verified --python python \
   --version 0.0.0-test --presets web,python,systems --out trial-locks
 ```
 

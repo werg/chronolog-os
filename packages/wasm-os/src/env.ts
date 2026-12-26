@@ -27,7 +27,7 @@ export interface EnvManifest {
   format: string // `chronolog-env/v1`
   runtime?: string // `wasm-os`
   packages?: Readonly<Record<string, string>> // mount -> spec (see `lockEnv`)
-  requiredBy?: Readonly<Record<string, readonly string[]>> // why a package is listed, where not only because somebody asked for it: `env add` writes it, so that `env remove` takes along what came only with a package (package-needs.mjs)
+  requiredBy?: Readonly<Record<string, readonly string[]>> // why a package is listed, where not only because somebody asked for it: `env add` writes it, so that `env remove` takes along what came only with a package (package-needs.ts)
   presets?: readonly string[] // keys of `ENV_PRESETS`
   libraries?: { npm?: Record<string, string>, pypi?: Record<string, string> } // name -> version
   channels?: Parameters<typeof import('./channels.ts').channelResolver>[0]['declarations']
@@ -58,9 +58,9 @@ export interface LockedPackage {
   compiler?: string | null
   wasmExtensions?: { path: string, ref: string, sha256: string }[]
   nix?: { nixpkgsRev: string, target: string, overlaySha256?: string, narHash?: string } // how a nixpkgs package was converted
-  imports?: string[] // what its program needs of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.mjs)
-  catalogue?: string // the catalogue root that holds it (nix-catalogue.mjs)
-  requiredBy?: readonly string[] // the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)
+  imports?: string[] // what its program needs of the runtime beyond WASI Preview 1, as `module.name` (wasi-ext.ts)
+  catalogue?: string // the catalogue root that holds it (nix-catalogue.ts)
+  requiredBy?: readonly string[] // the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.ts)
 }
 /** A `chronolog.lock.json`, as `lockEnv` writes it. */
 export interface EnvLock {
@@ -340,7 +340,7 @@ export async function importOciWasmToCas(cas: ContentAddressedStore, {
     assertMount(pkgName)
     if (!libFiles?.['python3.13/encodings/__init__.py'] || !libFiles.LICENSE) throw new Error('OCI_STDLIB_INVALID')
     // Only fixed runtime settings are inferred: the image's Python environment (the layers are the
-    // image's interpreter and library, packages/core/python.mjs) at this mount. No environment
+    // image's interpreter and library, packages/core/python.ts) at this mount. No environment
     // variables or commands are accepted from the remote registry configuration.
     const { pythonEnv } = await import('./jobs.ts')
     env = { ...pythonEnv(), PYTHONHOME: '/pkg/' + pkgName, PYTHONPATH: '/pkg/' + pkgName + '/lib/python3.13' }
@@ -419,7 +419,7 @@ export type LockProgress = { phase: 'lock', name: string, spec: string, index: n
  * Supports specs:
  * - `nixpkgs:<attr>` (or `nixpkgs#<attr>`) -> every command of that nixpkgs package, each mounted under
  *   its own name: from the OS image on this machine, the catalogue of converted packages, or a
- *   conversion here with Nix (nix/resolve.mjs). Its key in `packages` is a label only
+ *   conversion here with Nix (nix/resolve.ts). Its key in `packages` is a label only
  * - `starter:<name>` -> built-in `@chronolog/wasm-os` core package
  * - `<channel>:<pkgName>[@<version>]` -> signed `chronolog/registry` channel log in `channels`
  * - `cas:sha256-...` -> pinned CAS package ref directly
@@ -618,7 +618,7 @@ export async function lockEnv(manifest: EnvManifest, {
     const requiredBy = joinRequiredBy([...by], [...by])
     if (requiredBy?.length && Object.hasOwn(lockedPackages, mount)) lockedPackages[mount] = { ...lockedPackages[mount], requiredBy }
   }
-  // Egress is the requesting owner's per-origin decision (`http.mjs`), not an environment allowlist.
+  // Egress is the requesting owner's per-origin decision (`http.ts`), not an environment allowlist.
   if (manifest.egress !== undefined || manifest.policy?.egress !== undefined) throw new Error('ENV_EGRESS_REMOVED')
   const policy = { ...manifest.policy }
   if (manifest.executionBackend !== undefined) policy.env = { ...policy.env, CHRONOLOG_EXECUTION_BACKEND: execution }

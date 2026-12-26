@@ -3,9 +3,9 @@
 // (cm-chessboard, MIT), the rules (chess.js, BSD-2-Clause) and the unmodified
 // Stockfish.js 19 lite single-threaded release (GPL-3.0). The page also
 // carries the engine's corresponding source; its network is recovered from
-// the Wasm data segments on request (chess-game.mjs embeddedNetwork).
+// the Wasm data segments on request (chess-game.ts embeddedNetwork).
 //
-//   node scripts/desktop-apps/chess.mjs fetch                 verify the pinned upstream files
+//   node scripts/desktop-apps/chess.ts fetch                 verify the pinned upstream files
 //   npm run desktop-apps:build -- chess                       write docs/tutorial/templates/desktop-assets/chess.json
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -184,7 +184,7 @@ export async function buildChess(tendriller, files) {
   return { page, packages: view.packages }
 }
 
-// The window's colours. Text on each surface keeps 4.5:1 in both themes (tests/desktop-chess.test.mjs):
+// The window's colours. Text on each surface keeps 4.5:1 in both themes (tests/desktop-chess.test.ts):
 // --on-accent is the Desktop's own (white on its light accent, #071911 on its dark one), and the
 // notice, ok and bad colours are lighter in the dark theme, where the light ones were 2.2 to 3.2:1.
 export const style = `
@@ -243,7 +243,7 @@ pre{white-space:pre-wrap;font-size:11.5px}
 
 export async function writeChess(tendriller, files) {
   const { page, packages } = await buildChess(tendriller, files)
-  // The page's external assets directory: build.mjs pins what is there by sha256 (desktop-assets.mjs)
+  // The page's external assets directory: build.ts pins what is there by sha256 (desktop-assets.mjs)
   const destination = templateDirs(tendriller).external
   const digest = sha256(page)
   const data = gzipSync(page, { level: 9 }).toString('base64')

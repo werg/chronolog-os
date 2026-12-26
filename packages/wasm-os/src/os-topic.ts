@@ -10,7 +10,7 @@
 //! - `installPackage { name, ref, description?, schema? }` (hot-install a CAS Wasm tool; zero reboots!)
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`: each package is
-//!   `{ ref, description?, schema?, requiredBy? }`, the last why it is there (package-needs.mjs)
+//!   `{ ref, description?, schema?, requiredBy? }`, the last why it is there (package-needs.ts)
 //! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive?, terminal? }`
 //! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
@@ -33,7 +33,7 @@
 //! and 1,000 G fuel (`CLANG_LIMITS`) apply to `cc` run by the shell, by make or by pip alike.
 //!
 //! The image (this reducer, its descriptor and job builds) is the binding's, not
-//! the state's: an upgrade binds the topic again (`upgradeOs` in os.mjs, the log's `bind` right),
+//! the state's: an upgrade binds the topic again (`upgradeOs` in os.ts, the log's `bind` right),
 //! which keeps the state, so no command here changes what a run may derive.
 //!
 //! A run answers with its record (`result`), of which the topic keeps the newest RESULTS_KEPT
@@ -138,10 +138,10 @@ const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_P
 const isMount = (name: unknown): name is string => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-/** In `requiredBy`: somebody asked for the package itself (package-needs.mjs). */
+/** In `requiredBy`: somebody asked for the package itself (package-needs.ts). */
 const ASKED = '*'
 const MAX_REQUIRED_BY = 512
-/** Why a package is installed (package-needs.mjs): names of packages, and ASKED. */
+/** Why a package is installed (package-needs.ts): names of packages, and ASKED. */
 const isRequiredBy = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= MAX_REQUIRED_BY && v.every(by => by === ASKED || isMount(by))
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
 const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes'])
@@ -672,7 +672,7 @@ export default {
       return out
     }
     if (q?.query === 'image') {
-      // The digest of the image this OS runs (`upgradeOs` in os.mjs); null before images had one.
+      // The digest of the image this OS runs (`upgradeOs` in os.ts); null before images had one.
       return typeof ctx?.config?.image === 'string' ? ctx.config.image : null
     }
     if (q?.query === 'accountCount') {

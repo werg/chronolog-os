@@ -24,7 +24,7 @@ export interface ProcessSubmission {
   updates: readonly CommandUpdate[]
   operationId?: string
   expects: never[]
-  from?: { operationId: string, authorTimeMs: number } // the trial it follows (`trial.mjs`): what that ran does not run again
+  from?: { operationId: string, authorTimeMs: number } // the trial it follows (`trial.ts`): what that ran does not run again
 }
 export type SimulateProcess = (submission: ProcessSubmission & { selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>
 

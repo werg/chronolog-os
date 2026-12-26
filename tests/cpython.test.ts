@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The image's CPython (python.json) is the OS's one Python, built from source (scripts/build-python-image.mjs
+// The image's CPython (python.json) is the OS's one Python, built from source (scripts/build-python-image.ts
 // copies it from the nix image): an environment locks it as `image:python3`, and every
 // mounted library (/pkg/<name>/lib) is on its path. IPython runs one-shot from the same image.
 import assert from 'node:assert/strict'
@@ -98,7 +98,7 @@ test('the image\'s Python starts from bytecode alone, and ours is of the source 
 for name in ${JSON.stringify(Object.keys(PYTHON_DRIVERS).map(path => '/pkg/python3/lib/' + path))}:
     with open(name, 'rb') as source, open(util.cache_from_source(name), 'rb') as made:
         if made.read(16)[8:] != util.source_hash(source.read()): print(name)`])
-  assert.deepEqual([stale.exitCode, stale.stdout, stale.stderr], [0, '', ''], 'stale: node scripts/build-python-image.mjs --drivers')
+  assert.deepEqual([stale.exitCode, stale.stdout, stale.stderr], [0, '', ''], 'stale: node scripts/build-python-image.ts --drivers')
 })
 
 test('an environment locks the image\'s Python, and its command reads CSV and commits JSON to the signed drive', { timeout: 300_000 }, async t => {
@@ -129,7 +129,7 @@ test('an environment locks the image\'s Python, and its command reads CSV and co
   assert.deepEqual(JSON.parse(read.result.stdout), { ids: ['a,b', 'c'], qty: 7 })
 })
 
-// The pinned archives come from PyPI, or from CHRONOLOG_WHEEL_CACHE (packages/core/python.mjs <dir>
+// The pinned archives come from PyPI, or from CHRONOLOG_WHEEL_CACHE (packages/core/python.ts <dir>
 // fills one); the image's own Python compiles their bytecode.
 const wheelCache = process.env.CHRONOLOG_WHEEL_CACHE
 test('the python preset mounts its pinned libraries, and a command imports them and runs pytest with no pip', { timeout: 600_000 }, async t => {

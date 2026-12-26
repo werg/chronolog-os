@@ -29,6 +29,9 @@ static int tz_initialized = 0;
 char *tzname[2] = { std_name, dst_name };
 int daylight = 0;
 long timezone = 0;
+/* What wasi-libc's gmtime_r and timegm take from the file this one is in place of: without it they bring
+ * that file into the program too, and no name may be there twice. */
+const char __utc[] = "UTC";
 
 static int parse_name(const char **p, char out[TZ_NAME_MAX]) {
   const char *s = *p;

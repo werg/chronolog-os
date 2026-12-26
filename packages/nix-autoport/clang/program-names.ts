@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // What a program that loads libraries links besides its own needs: a library brings no libc or libc++ of its own,
 // so the program has all of it. Writes wasm-ld's response files that driver.c names:
-//   node program-names.mjs <llvm-nm> <out dir> <libc archives and libchronolog-posix-base.a>... -- <libc++ archives>...
+//   node program-names.ts <llvm-nm> <out dir> <libc archives and libchronolog-posix-base.a>... -- <libc++ archives>...
 // c.txt has the names of the first, c++.txt those of the second, and host.txt the calls that the system answers.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'

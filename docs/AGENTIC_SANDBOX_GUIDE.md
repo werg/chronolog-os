@@ -121,7 +121,7 @@ await createOs(app, { name: 'dev', packages: { python3: packages.python3 } })
 
 This example provides the interpreter only. Use the full image for tests
 of the default commands, terminal jobs, compiler or shipped Python library
-mounts. See the [package installation test](../tests/env-and-packages.test.mjs).
+mounts. See the [package installation test](../tests/env-and-packages.test.ts).
 
 ## Update an existing image
 
@@ -161,7 +161,7 @@ hand, for seeds, SQL and policy:
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.mjs
+node scripts/fetch-os-image.ts
 npm run chronolog:check
 npm run chronolog -- env init --preset web
 npm run chronolog -- env lock
@@ -197,7 +197,7 @@ The host supplies a trusted local ES module exporting `async function openSessio
 It returns `{ app, close }` for an administrator on the target log. The CLI calls
 `close()` on exit. Bind the drive and create the OS first. The example needs
 `os/dev`, `vfs` and `db` in the same `os` domain. Listing topics in a manifest
-does not create bindings. See the [session setup and rollback test](../tests/env-convergence.test.mjs)
+does not create bindings. See the [session setup and rollback test](../tests/env-convergence.test.ts)
 for a complete in-memory example.
 
 ```sh
@@ -226,8 +226,8 @@ packages were locked outside the destination app. A simple local example
 with an existing `app` is shown below.
 
 ```js
-import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './packages/wasm-os/src/env.mjs'
-import { runOnOs } from './packages/wasm-os/src/os.mjs'
+import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './packages/wasm-os/src/env.ts'
+import { runOnOs } from './packages/wasm-os/src/os.ts'
 
 await app.caughtUp()
 const lock = await lockEnv(ENV_PRESETS.web, { cas: app.cas })
@@ -261,8 +261,8 @@ console.log(result.stdout)
 
 The shell also supports `patch -p1`, `git apply --check`, `git apply --3way`,
 `cmp`, `comm`, `realpath`, `tar`, `gzip` and `zstd`. See the
-[shell examples](../tests/linux-shell.test.mjs) and
-[Tree-sitter examples](../tests/linux-tree-sitter.test.mjs).
+[shell examples](../tests/linux-shell.test.ts) and
+[Tree-sitter examples](../tests/linux-tree-sitter.test.ts).
 Programs compiled with `cc`/`c++` (including multi-file builds) and the image's
 CPython 3.13 share a full single-job POSIX layer backed by a faster allocator:
 `fork`, `exec*`, `kill`, `flock` (between processes of one run; separate runs do
@@ -368,7 +368,7 @@ the registry session. Configure its expected log ID and publisher from an
 independent trust source. The host checks the preset signature, resolves
 the graph against settled releases and repeats the check on application.
 A modified graph or revoked release fails the operation. See the
-[registry and mirror integration test](../tests/core-channel.test.mjs).
+[registry and mirror integration test](../tests/core-channel.test.ts).
 A session with only registry metadata can use a public mirror for the
 package bytes. The [Core release guide](../packages/core/README.md)
 shows how to configure a mirror and enforce a preset at the host.
@@ -431,7 +431,7 @@ seconds. Set a lower
 number on a page whose members you do not trust with that. Review resource limits per workload.
 
 ```sh
-node --test tests/cpython.test.mjs
+node --test tests/cpython.test.ts
 ```
 
 It needs the image (the `@chronolog/wasm-os-nixpkgs` package or a checkout's
@@ -583,7 +583,7 @@ owner's account, and a request file only from the device that wrote it.
 chronolog fetch https://api.example.org/v2/items --id item-42 -X POST --json '{"name":"sample"}'
 ```
 
-Run the [gateway](../packages/wasm-os/src/http.mjs) where that person is.
+Run the [gateway](../packages/wasm-os/src/http.ts) where that person is.
 The same module runs in a browser tab and in Node.
 
 ```js
@@ -663,11 +663,11 @@ A Node owner can hold `secret:<name>` handles in `credentials` (a
 The token goes only to the bound host and only projected fields enter the
 receipt. A request naming a handle the device does not hold is refused as
 `invalid`, and a credential is never sent through the relay. See the
-[integration tests](../tests/http.test.mjs).
+[integration tests](../tests/http.test.ts).
 
 ## Run resident processes
 
-Use the [process helpers](../packages/wasm-os/src/proc-tree.mjs) to bind
+Use the [process helpers](../packages/wasm-os/src/proc-tree.ts) to bind
 a program compiled to stop and go on. Pass `capabilities` such as
 `{ vfsAllow: ['/mnt/home/bot/'], topicWrites: [], fuelBudget: 50000 }`
 when spawning a PID. A guest can yield through
@@ -683,14 +683,14 @@ The following checks rebuild in temporary or ignored target directories
 and compare the resulting bytes with the checked-in commands.
 
 ```sh
-node scripts/build-wasm-tools.mjs --check
-node scripts/build-quickjs-wasi.mjs --check
-node scripts/build-sqlite-wasi.mjs --check
-node scripts/build-tree-sitter.mjs --check
+node scripts/build-wasm-tools.ts --check
+node scripts/build-quickjs-wasi.ts --check
+node scripts/build-sqlite-wasi.ts --check
+node scripts/build-tree-sitter.ts --check
 ```
 
 Omit `--check` to update the corresponding artifacts. After a change to `node` or `chronolog-tools`,
-`node scripts/build-tools-job.mjs` builds their job programs for the terminal again. The Rust script always
+`node scripts/build-tools-job.ts` builds their job programs for the terminal again. The Rust script always
 runs Cargo. Repeat builds skip Binaryen for a command when its raw Wasm,
 installed artifact, optimizer, Node runtime and build script match the previous
 build. Each record lives beside Cargo’s output as `*.wasm.binaryen.sha256`.
@@ -707,11 +707,11 @@ Run from the repository root with Node 24 and the PR base commit available local
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.mjs
+node scripts/fetch-os-image.ts
 npm run chronolog:check
 baseline=$(mktemp)
 git show 2157aec73302697a6decddc449bbbbf9161657fa:packages/wasm-os/artifacts/chronolog-shell.wasm > "$baseline"
-node scripts/bench-shell.mjs "$baseline"
+node scripts/bench-shell.ts "$baseline"
 rm "$baseline"
 ```
 
@@ -790,7 +790,7 @@ A program that runs can write files. They are saved with the operation that ran
 it, whoever submits that and however: the process tree sends them to the drive
 with its answer, and the fold hands them on right after the step. A drive that
 refuses a file refuses the step. The drive's binding must name the tree in
-`config.takesFrom` (`COMMAND_SENDERS` in `jobs.mjs`; the OS's own bindings do), or
+`config.takesFrom` (`COMMAND_SENDERS` in `jobs.ts`; the OS's own bindings do), or
 the step is refused with `APPLY_NOT_TAKEN:vfs`. A signed `applyFrom` is refused
 (`APPLY_ONLY_BY_FOLD:vfs`).
 

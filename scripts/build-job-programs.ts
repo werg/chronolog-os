@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // Build the job programs of the preinstalled image's terminal programs and of CPython, so a terminal
 // can run them as foreground jobs (os/<name> exec):
-//   node scripts/build-job-programs.mjs [--check | --changed]
+//   node scripts/build-job-programs.ts [--check | --changed]
 // A terminal program is one that asks for its terminal: it imports `wasi_ext.tty_get` or
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
 // (TERMINAL_INTERPRETERS). compileWasmContinuation lowers exception handling, so programs built
 // with it (less, lua, gawk, ed) get job programs too. CPython's job program is built from the interpreter the
 // image ships, a dynamic main with exception handling: a job builds the side modules it loads
 // (wheels' extension modules) the same way,
-// unless the image has their builds (build-python-job-builds.mjs). A name two packages provide is the first one's, as
+// unless the image has their builds (build-python-job-builds.ts). A name two packages provide is the first one's, as
 // in the image (imagePackages). Each job program is the command's own binary
 // compiled to stop where it waits for input and after each quantum's fuel (`polls: 'io+fuel'`), so a
 // runaway job runs in slices and Ctrl-C ends it at the next one. Writes
@@ -112,10 +112,10 @@ export function pythonJobs(file: string, source: string) {
   }
 }
 
-/** The path of the interpreter the image ships at /pkg/python3 (scripts/build-python-image.mjs puts it there). */
+/** The path of the interpreter the image ships at /pkg/python3 (scripts/build-python-image.ts puts it there). */
 function pythonInterpreter() {
   const shipped = join(root, 'artifacts', 'python3', 'bin', 'python3.wasm')
-  if (!existsSync(shipped)) throw new Error('JOBS_PYTHON_IMAGE_MISSING: run scripts/build-python-image.mjs first')
+  if (!existsSync(shipped)) throw new Error('JOBS_PYTHON_IMAGE_MISSING: run scripts/build-python-image.ts first')
   return shipped
 }
 
@@ -187,7 +187,7 @@ async function main() {
     writeFileSync(join(root, file.replace(/\.wasm$/u, '.json')), JSON.stringify(manifest, null, 2) + '\n')
   }
   writeFileSync(join(root, 'jobs.json'), JSON.stringify(index, null, 2) + '\n')
-  console.log('next: node scripts/pack-os-image.mjs, publish the archive, and commit jobs.json with image-files.json')
+  console.log('next: node scripts/pack-os-image.ts, publish the archive, and commit jobs.json with image-files.json')
 }
 
 if (process.argv[1] === import.meta.filename) {

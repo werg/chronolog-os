@@ -2,7 +2,7 @@
 // libffi for wasm32-wasip1 (packages/nix-autoport/python/libffi), the library CPython's _ctypes
 // calls C through. Its checks (libffi/ffi-test.c) are built from the sources and run in the OS:
 // the image's Python writes dispatch.c and the image's Clang compiles (clang.json,
-// scripts/fetch-clang-image.mjs). Each call through ffi_call equals the direct call, and the port
+// scripts/fetch-clang-image.ts). Each call through ffi_call equals the direct call, and the port
 // refuses what it cannot call.
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -16,7 +16,7 @@ import { quickSettlement } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
-  'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
+  'the image has no Clang: run scripts/fetch-clang-image.ts (or build it: scripts/build-clang-image.ts)')
 
 const SOURCES = ['ffi.h', 'ffi_wasm.h', 'ffi.c', 'gen-dispatch.py', 'ffi-test.c']
 

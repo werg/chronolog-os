@@ -12,7 +12,7 @@ From the repository root:
 ```sh
 OUT=$(nix build --cores 2 --max-jobs 1 --no-link --print-out-paths .#duckdb)
 (cd "$OUT" && sha256sum --check SHA256SUMS)
-node packages/specialty/duckdb/build.mjs --qualify "$OUT/duckdb.wasm"
+node packages/specialty/duckdb/build.ts --qualify "$OUT/duckdb.wasm"
 ```
 
 The Nix derivation (`packages/specialty/duckdb/default.nix`) pins:
@@ -42,7 +42,7 @@ It compiles all 343 translation units from `duckdb/manifest.json` (252 base, 23
 
 ## Qualification & engine parity
 
-`node packages/specialty/duckdb/build.mjs --qualify <duckdb.wasm>` verifies:
+`node packages/specialty/duckdb/build.ts --qualify <duckdb.wasm>` verifies:
 - Strict WASI Preview 1 function-only imports, `_start` export, and no exported
   exception tags.
 - Metering acceptance by `instrumentWasmModule(lowerWasmExceptions(bytes), { allowWasiImports: true, memoryMaxBytes: 256 MiB })`.

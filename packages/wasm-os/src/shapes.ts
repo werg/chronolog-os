@@ -208,7 +208,7 @@ export interface ProcRecord {
   savedStep?: number // its last step that wrote files
   pendingContinuation: PendingContinuation | null // what the next step must name (its fence)
   inbox: ProcInboxItem[]
-  stdout: string // all it printed, or the end of it: then `stdoutBytes` is the whole length (run-output.mjs `followOutput`)
+  stdout: string // all it printed, or the end of it: then `stdoutBytes` is the whole length (run-output.ts `followOutput`)
   stdoutBytes?: number
   stdoutDelta: string // what the write `deltaFact` added, or the end of it: then `stdoutDeltaBytes` is the whole length
   stdoutDeltaBytes?: number
@@ -226,9 +226,9 @@ export interface ProcRecord {
   stateRoot: string
   createdAtMs: number
   lastTimeMs: number
-  sharedTemplate?: boolean // booted by an administrator as a template (proc-tree-topic.mjs)
+  sharedTemplate?: boolean // booted by an administrator as a template (proc-tree-topic.ts)
   fileGuard?: { path: string, digest: string } // the file an interaction may write, as it was at launch
-  kernelRuns?: unknown[] // the notebook runs' ledger (kernel-runs.mjs)
+  kernelRuns?: unknown[] // the notebook runs' ledger (kernel-runs.ts)
 }
 /** a record, or the part of one an inspector is shown */
 export type ProcView = Partial<ProcRecord>
@@ -259,7 +259,7 @@ export interface OsPackage {
   addedBy?: string
   addedAtMs?: number
   sudo?: string // the approved request a root run installed it under
-  requiredBy?: readonly string[] // the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.mjs)
+  requiredBy?: readonly string[] // the packages that need it, `*` for whoever asked for it; absent: asked for (package-needs.ts)
 }
 /** An OS topic's state. */
 export interface OsState {

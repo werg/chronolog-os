@@ -8,7 +8,7 @@ import { ASKED } from './package-needs.ts'
 export interface PypiChoice {
   name: string
   version: string | null // null for one the environment has already
-  requiredBy: string[] // the packages that need it, and ASKED when asked for itself (package-needs.mjs)
+  requiredBy: string[] // the packages that need it, and ASKED when asked for itself (package-needs.ts)
 }
 export type PypiFile = { filename: string, packagetype?: string, yanked?: boolean, requires_python?: string | null }
 

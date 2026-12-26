@@ -9,7 +9,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 3.8 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
-| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.mjs`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` or an image root (below) |
+| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.ts`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` or an image root (below) |
 
 ### One image root, shared
 
@@ -400,7 +400,7 @@ What a run or process writes to other topics (files for the drive, rows, pushes,
 messages) goes to them with its answer (`applies`) and applies in the same write,
 or the whole write is refused. So its signed write is the run alone. A topic takes
 such commands only from the topics its binding names: bind your own database or
-process tree with `config: { takesFrom: COMMAND_SENDERS }` (`jobs.mjs`), or its
+process tree with `config: { takesFrom: COMMAND_SENDERS }` (`jobs.ts`), or its
 part is refused with `APPLY_NOT_TAKEN:<topic>`. `writes` is what a
 run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
 `sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not

@@ -3,7 +3,7 @@
 //   - Structured `cwd` emitted directly from chronolog-shell.wasm (zero WRAP hack!)
 //   - Unlock 1: Fork the Entire Computer (`forkComputer`) across VFS + SQL + Git + suspended proc-tree
 //   - Unlock 2: Sleep-at-Zero-Cost Resident Daemons & Reactive Agent Loops (`createProcTreeDriver`)
-//   - Unlock 4: 1-Fact CAS Package Registry Logs + Cross-Log Pure Build Cache (`registry.mjs`)
+//   - Unlock 4: 1-Fact CAS Package Registry Logs + Cross-Log Pure Build Cache (`registry.ts`)
 
 import test from 'node:test'
 import assert from 'node:assert/strict'

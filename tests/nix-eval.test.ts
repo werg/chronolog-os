@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The `nix` command in an OS: derivations are the ones Nix itself gives, answers are kept on the
 // drive for peers and only while they hold, and what it cannot do it says. Needs
-// scripts/build-nix-eval.mjs.
+// scripts/build-nix-eval.ts.
 import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'

@@ -15,15 +15,15 @@ in pkgs.stdenv.mkDerivation {
     fileset = lib.fileset.unions [
       ../../rust-toolchain.toml
       ../../flake.lock
-      ../../scripts/build-specialty.mjs
+      ../../scripts/build-specialty.ts
       ./Cargo.toml
       ./Cargo.lock
       ./biome
       ./resvg
       ./ruff
       ./typst
-      ./font-pack.mjs
-      ./test.mjs
+      ./font-pack.ts
+      ./test.ts
     ];
   };
   nativeBuildInputs = [ rust pkgs.nodejs_24 pkgs.python3 ];
@@ -44,13 +44,13 @@ in pkgs.stdenv.mkDerivation {
     [source.vendored-sources]
     directory = "$CHRONOLOG_CARGO_VENDOR"
     CONFIG
-    node scripts/build-specialty.mjs
+    node scripts/build-specialty.ts
     runHook postBuild
   '';
   doCheck = true;
   checkPhase = ''
     runHook preCheck
-    node --test packages/specialty/test.mjs
+    node --test packages/specialty/test.ts
     runHook postCheck
   '';
   installPhase = ''

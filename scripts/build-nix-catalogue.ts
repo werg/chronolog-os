@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Build the catalogue of converted nixpkgs packages (packages/wasm-os/src/nix-catalogue.mjs):
-//   node scripts/build-nix-catalogue.mjs [[<target>.]<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--nix] [--fresh] [--out dist]
+// Build the catalogue of converted nixpkgs packages (packages/wasm-os/src/nix-catalogue.ts):
+//   node scripts/build-nix-catalogue.ts [[<target>.]<attr>...] [--target wasi|wasi-posix] [--drop <attr>]... [--nix] [--fresh] [--out dist]
 // It holds the OS image's packages (packages/nix-autoport/artifacts/), what the current catalogue holds
 // beyond them, and the attributes named here, which it converts, validates and smoke-runs first (this
-// needs Nix). Then it uses each package for real (packages/nix-autoport/real-uses.mjs) on the Chronolog
+// needs Nix). Then it uses each package for real (packages/nix-autoport/real-uses.ts) on the Chronolog
 // this checkout has. One that fails is reported and left out, and so is a command that no use names.
 // packages/nix-autoport/absent.json is what the catalogue says of commands it lacks: why, and what to use.
 // --fresh starts without the current catalogue.
-// --nix takes the OS's own `nix` and nixpkgs from packages/nix-eval/artifacts (scripts/build-nix-eval.mjs).
+// --nix takes the OS's own `nix` and nixpkgs from packages/nix-eval/artifacts (scripts/build-nix-eval.ts).
 // They have an archive and a release of their own; without --nix the current entry stays as it is.
 // Writes packages/wasm-os/src/nix-catalogue.json and <out>/chronolog-nix-catalogue-<sha12>.bin, puts
 // the archive in this machine's cache, so the catalogue works here at once, and prints the `gh release` command that
@@ -80,7 +80,7 @@ async function main() {
       packages.set(pkg.attr, pkg)
     }
   }
-  // One with an archive of its own is not converted here, and has its own tests (tests/nix-eval.test.mjs)
+  // One with an archive of its own is not converted here, and has its own tests (tests/nix-eval.test.ts)
   const listed = [...packages.values()].filter(pkg => !pkg.objects?.archive)
   const proven = await provenCommands(cas, [
     ...converted.map(([pkg, include]) => ({ attr: pkg.attr, commands: pkg.commands.filter(c => include(c.name)) })),
@@ -112,7 +112,7 @@ async function main() {
   const cache = privateImageCacheDir(nixCatalogueCacheDir())
   const releases: string[] = []
   if (values.nix) {
-    if (!existsSync(join(NIX_ARTIFACTS, NIX_SOURCE_FILE))) throw new Error('NIX_SOURCE_MISSING: its licence asks for the source with it; run scripts/build-nix-eval.mjs without --wasm')
+    if (!existsSync(join(NIX_ARTIFACTS, NIX_SOURCE_FILE))) throw new Error('NIX_SOURCE_MISSING: its licence asks for the source with it; run scripts/build-nix-eval.ts without --wasm')
     const { pkg: entry, tag, release } = await nixCataloguePackage(cas)
     const { pkg, archive } = await ownArchive(cas, entry, release)
     const { name } = (pkg.objects?.archive as { name: string })

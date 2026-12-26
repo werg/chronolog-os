@@ -7,7 +7,7 @@
 //! checkpoints. People, browsers and scripts use the same `chronolog-tool/v1` contract.
 //!
 //! Pure browser/runtime helpers (`osTopic`, `osTopicState`, `osTopicConfig`, `isOsRunModifying`,
-//! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.mjs` so Node and browser builds
+//! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.ts` so Node and browser builds
 //! share a single implementation.
 
 import { observeOperation, submitOperation } from './operation.ts'
@@ -166,7 +166,7 @@ function imageDir() {
 export const PREINSTALLED_DIR = imageDir()
 
 // In a checkout the image's files are fetched, not committed: image-files.json indexes them and
-// scripts/fetch-os-image.mjs puts them in place (the npm package carries the files, not the index).
+// scripts/fetch-os-image.ts puts them in place (the npm package carries the files, not the index).
 // Refuse to read an image whose files are not all there, rather than read part of one.
 const fetchedImageDirs = new Set<string>()
 export function requireImageFiles(dir = PREINSTALLED_DIR) {
@@ -177,7 +177,7 @@ export function requireImageFiles(dir = PREINSTALLED_DIR) {
     try { files = JSON.parse(readFileSync(indexPath, 'utf8')).files } catch { files = null }
     if (!files || typeof files !== 'object') throw new Error(`OS_IMAGE_INDEX_INVALID:${indexPath}`)
     const missing = Object.keys(files).find(path => !existsSync(resolve(dir, path)))
-    if (missing !== undefined) throw new Error(`OS_IMAGE_NOT_FETCHED:${missing}: run node scripts/fetch-os-image.mjs, or node scripts/pack-os-image.mjs after building the image here`)
+    if (missing !== undefined) throw new Error(`OS_IMAGE_NOT_FETCHED:${missing}: run node scripts/fetch-os-image.ts, or node scripts/pack-os-image.ts after building the image here`)
   }
   fetchedImageDirs.add(dir)
 }
@@ -190,7 +190,7 @@ const cached = <T>(cas: Cas, key: string, load: () => Promise<T>): Promise<T> =>
 }
 /**
  * The image's C/C++ toolchain index (clang.json) when the toolchain is installed beside it, else
- * null. clang.json is committed, its files are not (scripts/fetch-clang-image.mjs puts them in
+ * null. clang.json is committed, its files are not (scripts/fetch-clang-image.ts puts them in
  * artifacts/<dir>/): without them the image has no compilers, and its digest says so. A toolchain
  * directory that is there but incomplete is an error (clangImagePackages).
  */
@@ -256,7 +256,7 @@ function extractZipEntries(zipBytes: Uint8Array) {
 }
 
 // The one-shot builds (lowered and metered, `wasiProcV3Build`) of the shell and the image's large coding tools
-// are made once, when the image is packed (scripts/build-tool-builds.mjs), never at image
+// are made once, when the image is packed (scripts/build-tool-builds.ts), never at image
 // preparation. tool-builds.json (committed) names each by its build key with its root; its
 // files (artifacts/tool-builds/<root>.wasm) travel with the image's other files. Preparation only pins them
 // (`tool.builds`), so it neither lowers nor stores a build, but for the shell's, which every OS runs. A host stores them
@@ -331,7 +331,7 @@ async function storeShellBuild(cas: Cas, shellBuilds: Record<string, string> | n
   if (files !== undefined) await storeImageBuilds(cas, roots.filter(root => existsSync(resolve(dir, 'artifacts', files, `${root}.wasm`))), { dir })
 }
 
-/** The stored program of a starter package that stops where it waits (`job` in starter-packages.mjs), or null. */
+/** The stored program of a starter package that stops where it waits (`job` in starter-packages.ts), or null. */
 export async function starterContinuation(cas: Cas, { job }: import('./starter-packages.ts').StarterPackage) {
   const files = job === undefined ? null : toolJobFiles(job)
   if (job === undefined || files === null) return null
@@ -420,7 +420,7 @@ export function preinstalledPackages(cas: Cas, { dir = PREINSTALLED_DIR, include
 export function preinstalledPython(cas: Cas, { dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `python:${dir}`, async () => {
     const indexPath = resolve(dir, 'python.json')
-    if (!existsSync(indexPath)) throw new Error('PYTHON_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or build it (scripts/build-python-image.mjs)')
+    if (!existsSync(indexPath)) throw new Error('PYTHON_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or build it (scripts/build-python-image.ts)')
     requireImageFiles(dir)
     const index = (JSON.parse(readFileSync(indexPath, 'utf8')) as PythonImageIndex)
     if (index.format !== PYTHON_IMAGE_FORMAT) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
@@ -442,7 +442,7 @@ export function preinstalledPython(cas: Cas, { dir = PREINSTALLED_DIR } = {}) {
 
 /**
  * The image's Python job program (jobs.json), stored, or null where it is not of this interpreter and its memory: while
- * an image is built, before scripts/build-job-programs.mjs.
+ * an image is built, before scripts/build-job-programs.ts.
  */
 async function pythonContinuation(cas: Cas, dir: string, { python }: PythonImageIndex): Promise<string | null> {
   const path = resolve(dir, 'jobs.json'), job = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).programs?.python3 : undefined
@@ -469,7 +469,7 @@ export function preinstalledImage(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir
 }
 
 /**
- * The job builds of the image's terminal programs (jobs.json, `scripts/build-job-programs.mjs`),
+ * The job builds of the image's terminal programs (jobs.json, `scripts/build-job-programs.ts`),
  * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor names the image
  * (`preinstalledImage`) that the OS's one-shot runs mount. Empty until they are built.
  */
@@ -484,7 +484,7 @@ export function preinstalledJobs(cas: Cas, { dir = PREINSTALLED_DIR }: ImageDir 
     if (pyDesc) {
       jobs.pytest ??= { descriptor: pyDesc, argv: [PYTHON_EXECUTABLE, '-m', 'chronolog_pytest'], env: pythonEnv(), maxFuel: PYTHON_FUEL, effects: ['compute'] }
     }
-    // The coding tools' own job programs (scripts/build-tools-job.mjs)
+    // The coding tools' own job programs (scripts/build-tools-job.ts)
     for (const { program, commands, maxFuel } of TOOL_JOBS) {
       const files = toolJobFiles(program)
       if (files === null) continue

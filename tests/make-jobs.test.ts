@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // `make -j` in the OS: the compilers it starts compute at the same time where the session has
 // reducer workers, and what they write, print and use is what one thread gives.
-// Needs the image's Clang (scripts/fetch-clang-image.mjs).
+// Needs the image's Clang (scripts/fetch-clang-image.ts).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'

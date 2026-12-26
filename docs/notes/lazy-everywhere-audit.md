@@ -180,26 +180,26 @@ No pages read `packages/wasm-os-apps`, `packages/wasm-os-tools`, `packages/core`
 
 | Where | What happens | Who pays, size | Status |
 |---|---|---|---|
-| `packages/wasm-os/src/proc-tree.mjs:349,420,473` (`stepProc`, `runQuantum`, `createProcTreeDriver`) | Default `attest = 'deferred'`. A trusting replica that folds a step before the claim runs it (U4). Callers are Node drivers and the CLI; Desktop pages submit with `attest: true` | hosts driving processes | fix now: default to the session's attest. DX8 has uncommitted edits in this file, so it is not changed here |
-| `proc-tree.mjs:387-413,430-437` `inspectSchedule` | The driver steps every due process, whoever owns it (up to 16 per tick) | the host running the driver | fix now: a `wakeable(proc)` option, as `wakeableHere` does in Tendriller (DX8's file) |
-| `drive-read.mjs:16-21` `readDriveRange` | A range read of a file stored by reference fetches the whole blob. Callers include `registry.mjs:379` (a 258-byte ELF header), `http.mjs:340` (8 KiB), `preview.mjs:41` and `fork.mjs:94` | the person acting; up to 16 MiB per call | upstream (U14): the pinned kernel exports neither `statBlobDag` nor `openBlobDagSync`, and `content.get` fetches the whole closure |
-| `fork.mjs:11-53,127-130` `diff()` | Walks both VFS trees in full (`readdir` and `stat` on every entry) whenever the roots differ | the person acting; unbounded | **done**: one `tree` query per side; the walk remains for a drive without it. Later: a Prolly diff that skips shared subtrees (upstream) |
-| `converge.mjs:164-218` `copyDags` | Re-walks a package's whole closure even when the root is already local (deliberate, `:161`), on every apply and `resolveCoreLock` | the person acting or the CLI; thousands of nodes for the Python stdlib | kept: the re-walk is local (`getSyncView`), and a remembered closure would be wrong once a store evicts nodes |
-| `jets.mjs:31-40,56-71` `programRoot` | At native session open, reads the shell and about 10 tools and runs `putBlobDag` into a throwaway store to learn their roots | native hosts, every open; about 14.5 MB (cached by mtime) | **done**: `computeBlobDagHash` (the file is still read and hashed, cached by mtime) |
-| `zk.mjs:82-84` `zkDeriveOptions` | Reads the 1.55 MB verifier at session open whenever proofs are configured | replicas that check proofs | **done**: a part of Chronolog, loaded with the first check |
-| `os-browser.mjs:433-451` (`ephemeral: 'auto'`), `notebook-kernel.mjs:321-334`, `http.mjs:320-325`, `vm/src/db.mjs:71-79` | `simulate`, then `submit` runs the step again | the person acting; twice the fuel | **done**: `submit({ from: trial })` |
+| `packages/wasm-os/src/proc-tree.ts:349,420,473` (`stepProc`, `runQuantum`, `createProcTreeDriver`) | Default `attest = 'deferred'`. A trusting replica that folds a step before the claim runs it (U4). Callers are Node drivers and the CLI; Desktop pages submit with `attest: true` | hosts driving processes | fix now: default to the session's attest. DX8 has uncommitted edits in this file, so it is not changed here |
+| `proc-tree.ts:387-413,430-437` `inspectSchedule` | The driver steps every due process, whoever owns it (up to 16 per tick) | the host running the driver | fix now: a `wakeable(proc)` option, as `wakeableHere` does in Tendriller (DX8's file) |
+| `drive-read.ts:16-21` `readDriveRange` | A range read of a file stored by reference fetches the whole blob. Callers include `registry.ts:379` (a 258-byte ELF header), `http.ts:340` (8 KiB), `preview.ts:41` and `fork.ts:94` | the person acting; up to 16 MiB per call | upstream (U14): the pinned kernel exports neither `statBlobDag` nor `openBlobDagSync`, and `content.get` fetches the whole closure |
+| `fork.ts:11-53,127-130` `diff()` | Walks both VFS trees in full (`readdir` and `stat` on every entry) whenever the roots differ | the person acting; unbounded | **done**: one `tree` query per side; the walk remains for a drive without it. Later: a Prolly diff that skips shared subtrees (upstream) |
+| `converge.ts:164-218` `copyDags` | Re-walks a package's whole closure even when the root is already local (deliberate, `:161`), on every apply and `resolveCoreLock` | the person acting or the CLI; thousands of nodes for the Python stdlib | kept: the re-walk is local (`getSyncView`), and a remembered closure would be wrong once a store evicts nodes |
+| `jets.ts:31-40,56-71` `programRoot` | At native session open, reads the shell and about 10 tools and runs `putBlobDag` into a throwaway store to learn their roots | native hosts, every open; about 14.5 MB (cached by mtime) | **done**: `computeBlobDagHash` (the file is still read and hashed, cached by mtime) |
+| `zk.ts:82-84` `zkDeriveOptions` | Reads the 1.55 MB verifier at session open whenever proofs are configured | replicas that check proofs | **done**: a part of Chronolog, loaded with the first check |
+| `os-browser.ts:433-451` (`ephemeral: 'auto'`), `notebook-kernel.ts:321-334`, `http.ts:320-325`, `vm/src/db.mjs:71-79` | `simulate`, then `submit` runs the step again | the person acting; twice the fuel | **done**: `submit({ from: trial })` |
 | `packages/vm/src/machines.mjs:165` `bootMachine`, `:227` `runOnMachine` (`'deferred'`) | A trusting replica that folds a boot or run before the claim boots or runs Linux itself | every viewer; boot up to 200 G cycles, RAM up to 1 GiB | upstream (U4) |
 | `packages/vm/src/machine-host/entry.mjs:77,103` | Machine records have no `hotPages`, so the machine content hint prefetches the snapshot and `ramRoot` with everything they link | viewers, when hinted (U7); RAM size (256 MiB default) | upstream (U8) |
 | `scripts/desktop-apps/emport/page.mjs:40-64` | At window open the app starts and a 60 fps loop advances it with no input, even for a spectator, until the author's checkpoint arrives | viewers while shown; the app's size, 60 frames/s | **done**: after a restore the loop stops until local input (pointer moves do not count) |
-| `scripts/desktop-apps/nethack-checkpoint.mjs:157-178` (generated) | `restore` waits for a fresh game's startup, then restarts from the save | viewers on restore; one NetHack startup | later: needs a restore-pending flag in the Desktop frame protocol and a NetHack rebuild |
-| `os.mjs:99-150`, `preinstalled.mjs`, `clang-image.mjs:38-70`, `jobs.mjs:118-140` | Install reads and stores the whole image (about 143 MiB) | the creator, once per CAS | kept (install only) |
-| `imports.mjs`, `env.mjs`, `python-libs.mjs` | Lock-time downloads and decompression (64 MiB budgets) | the lock author | kept (the result is a demand-paged tree) |
-| `install-built.mjs:49-67`, `tests/wizer-snapshot-fixture.mjs` | Compile on install; restore every nonzero page | the person acting | kept (JS memory cannot fault pages in) |
-| `os.mjs:235-247` `osImageDigest` | Hashes sources and the shell on each owner open | the owner; about 1.3 MB | kept |
+| `scripts/desktop-apps/nethack-checkpoint.ts:157-178` (generated) | `restore` waits for a fresh game's startup, then restarts from the save | viewers on restore; one NetHack startup | later: needs a restore-pending flag in the Desktop frame protocol and a NetHack rebuild |
+| `os.ts:99-150`, `preinstalled.ts`, `clang-image.ts:38-70`, `jobs.ts:118-140` | Install reads and stores the whole image (about 143 MiB) | the creator, once per CAS | kept (install only) |
+| `imports.ts`, `env.ts`, `python-libs.ts` | Lock-time downloads and decompression (64 MiB budgets) | the lock author | kept (the result is a demand-paged tree) |
+| `install-built.ts:49-67`, `tests/wizer-snapshot-fixture.mjs` | Compile on install; restore every nonzero page | the person acting | kept (JS memory cannot fault pages in) |
+| `os.ts:235-247` `osImageDigest` | Hashes sources and the shell on each owner open | the owner; about 1.3 MB | kept |
 
-Already lazy: `jobs.mjs` (dynamic kernel import), `notebook-kernel.mjs` (the kernel runs on a
-cell run; `kernelOutputs` renders without it), `http.mjs:35-43` (only the owner's device fetches),
-`os.mjs:286` (`upgradeOs` only when the digest changes), `zk.mjs:68-71` (memoised loaders), the
+Already lazy: `jobs.ts` (dynamic kernel import), `notebook-kernel.ts` (the kernel runs on a
+cell run; `kernelOutputs` renders without it), `http.ts:35-43` (only the owner's device fetches),
+`os.ts:286` (`upgradeOs` only when the digest changes), `zk.ts:68-71` (memoised loaders), the
 9P drive (`machine-host/drive.mjs`, every operation reads on demand), the machine host's file cache
 (256 KiB per file, 4 MiB in all, ranged reads above that) and `vm/src/db.mjs:26-29` (SQLite on
 first use).
@@ -214,7 +214,7 @@ DX21's U1 to U4 still apply. New items:
   standard module the map names, although `moduleBuiltins` walks only the modules reachable from
   `b.module`. Every viewer pays this at open while SQLite is not yet loaded.
   - Proposal: drop the up-front fetch, and fault each reachable module with `links: false`.
-  - `tests/lazy-replicas.test.mjs` opens without `prefetch: false`, so part of DX21's "47 nodes,
+  - `tests/lazy-replicas.test.ts` opens without `prefetch: false`, so part of DX21's "47 nodes,
     488,577 bytes" background figure may be this scan rather than the fold.
 - **U6. Declared machine prefetch runs under trust.** In `#scan`, a binding with a
   `riscv-linux-v1` descriptor starts a low-priority prefetch of the emulator closure unless the
@@ -283,5 +283,5 @@ DX21's U1 to U4 still apply. New items:
   Notes revokes its photo URLs. A private release opens with at most 2 MiB of small files.
 - Emscripten windows stop their frame loop after a restore until local input.
 - `scripts/test/lazy-static.test.mjs` (Tendriller) reads the templates for eager patterns and
-  mutates each guard, requiring its assertion to fail. `tests/emport.test.mjs` has a mutation for
+  mutates each guard, requiring its assertion to fail. `tests/emport.test.ts` has a mutation for
   the paused restore.

@@ -78,7 +78,7 @@ nix profile install nixpkgs#par                            # the same as pkg add
 
 **Converted packages.** `nix run`, `nix shell` and `nix profile install` take a package of the catalogue. It is the one asked for if its derivation is: the same attribute of the same nixpkgs, or an expression or flake whose `drvPath` is the entry's. Another version or build is refused, and the error names both. An installed package runs at once. For any other, the command files the request `pkg add` files, says so and exits with 1, since installing changes the OS for everyone and may take a vote; run it again once the package is there. `nix shell` without `-c` starts no shell: it says which commands are there.
 
-**Installing it** adds four packages: `nix`, `nix-instantiate`, `nix-build` and the source tree `nixpkgs`, together about 55 MB, which the page's log holds as one fact with four refs. They have a release of their own, beside the catalogue's archive, with the program's licence and source. `node scripts/build-nix-eval.mjs` builds the program and packs the nixpkgs revision `flake.lock` pins; `node scripts/build-nix-catalogue.mjs --nix` puts them in the catalogue. They are not in the OS image or on npm.
+**Installing it** adds four packages: `nix`, `nix-instantiate`, `nix-build` and the source tree `nixpkgs`, together about 55 MB, which the page's log holds as one fact with four refs. They have a release of their own, beside the catalogue's archive, with the program's licence and source. `node scripts/build-nix-eval.ts` builds the program and packs the nixpkgs revision `flake.lock` pins; `node scripts/build-nix-catalogue.ts --nix` puts them in the catalogue. They are not in the OS image or on npm.
 
 **The evaluator** is [brix](https://github.com/j-baker/brix), a Rust implementation of the Nix language and of store paths. It is under LGPL-2.1-or-later, so it is a program of its own, never linked into this repository's MIT code: [licence](../packages/nix-eval/README.md#licence). It recurses deeper than the runtime's limit on calls allows, so on WebAssembly it moves its frames to its own memory when it gets near (`packages/nix-eval/fibers`). That is ordinary metered code of the program; the runtime's limit stays.
 
@@ -126,7 +126,7 @@ pkg build ./my-program                           # a directory with a default.ni
 pkg build https://example.org/a-1.0.tar.gz       # such a source as a tarball; #sha256=<hex> says which bytes are meant
 ```
 
-The terminal files a request in `/mnt/.chronolog/builds`. The page it was typed in builds the package, if it runs [`servePackageBuilds`](../packages/wasm-os/src/pkg-build.mjs) as it runs the gateway of `chronolog fetch`, writes `result.json` and `log.txt` beside the request, and files the `sudo` request that installs the commands. From code, `buildPackage(app, source, { approve })` builds and installs, and `createPackageBuilder` keeps what builds have in common between them.
+The terminal files a request in `/mnt/.chronolog/builds`. The page it was typed in builds the package, if it runs [`servePackageBuilds`](../packages/wasm-os/src/pkg-build.ts) as it runs the gateway of `chronolog fetch`, writes `result.json` and `log.txt` beside the request, and files the `sudo` request that installs the commands. From code, `buildPackage(app, source, { approve })` builds and installs, and `createPackageBuilder` keeps what builds have in common between them.
 
 - **Where it runs.** In a private fork of the OS on the device that asked. Nobody else runs the build; the log gets the finished package. The build runs in a worker, so the page stays usable, and closing the page stops it. A phone refuses at once, since a build may take 2 GB of memory; any other device tries.
 - **What runs.** The derivations of [the plan](#the-plan) as Nix writes them, nixpkgs' `stdenv` included, by the guest program `pkg-build` (`packages/wasm-os/crates/chronolog-pkg-build`). Each has its environment, structured attributes and checks (`doCheck`, `doInstallCheck`), and the paths of its outputs where it has their placeholders.
@@ -162,7 +162,7 @@ In texts (`.pc`, CMake's files, headers) each path of the store is replaced by `
 
 A build of a recipe uses what the recipe names: where `NIX_BUILD_TOP` is set, `cc` and CMake do not look in `/usr`, and the recipe's `pkg-config` looks only at its dependencies. As a script could still look there by itself, the installed libraries are part of the build's name.
 
-[`node scripts/self-build.mjs <attr>...`](../scripts/self-build.mjs) says which packages of nixpkgs a checkout builds, what each build costs and, with `--twice`, whether two OSes make the same package.
+[`node scripts/self-build.ts <attr>...`](../scripts/self-build.ts) says which packages of nixpkgs a checkout builds, what each build costs and, with `--twice`, whether two OSes make the same package.
 
 ## Packages from nixpkgs
 
@@ -173,11 +173,11 @@ To use a package, see [Set up the environment](AGENTIC_SANDBOX_GUIDE.md#set-up-t
 ```sh
 chronolog pkg convert figlet                            # build, validate, smoke-run; needs Nix, but no checkout
 chronolog pkg convert figlet --channel core --session host.mjs   # ... and publish
-node scripts/nix-autoport.mjs check jq gawk cowsay      # eval only: verdict and reasons (JSON)
-node scripts/build-nix-catalogue.mjs figlet             # convert and add to the catalogue
+node scripts/nix-autoport.ts check jq gawk cowsay      # eval only: verdict and reasons (JSON)
+node scripts/build-nix-catalogue.ts figlet             # convert and add to the catalogue
 nix build .#autoport.wasi.hello .#autoport.rv64.hello   # the raw flake outputs
-node scripts/nix-autoport.mjs coverage                  # the corpus table in docs/data/
-node scripts/nix-autoport.mjs preinstall                # refresh the OS image's preinstalled set
+node scripts/nix-autoport.ts coverage                  # the corpus table in docs/data/
+node scripts/nix-autoport.ts preinstall                # refresh the OS image's preinstalled set
 ```
 
 ### check
@@ -231,13 +231,13 @@ After the build, `postprocess.mjs` (inside Nix) keeps only executables of the ta
 
 For a command that no package has, the catalogue can say why and what to use instead (`packages/nix-autoport/absent.json`: lex, and re2c's other names). The terminal adds that line to `command not found`, `pkg add`, `pkg search` and `pkg info` repeat it, and so does an environment that names it. A note goes away when a package brings the command.
 
-To add packages, run `node scripts/build-nix-catalogue.mjs <attribute>...`. It converts and smoke-runs them, runs the real uses of every package on this checkout's Chronolog, leaves out what fails, rewrites the index and prints the `gh release create` command for the archive. Publish the release before committing the index. The same outputs give the same archive, byte for byte.
+To add packages, run `node scripts/build-nix-catalogue.ts <attribute>...`. It converts and smoke-runs them, runs the real uses of every package on this checkout's Chronolog, leaves out what fails, rewrites the index and prints the `gh release create` command for the archive. Publish the release before committing the index. The same outputs give the same archive, byte for byte.
 
 ### The preinstalled image
 
 Each package in `preinstalled.json` records its own `overlaySha256` from its converted `autoport.json`. All packages share the indexed `nixpkgsRev`. The top-level `overlaySha256` appears only when all included packages used that overlay. A target rebuilt separately can therefore retain its own recipe alongside earlier outputs.
 
-`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run and their real uses, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. The outputs are not in Git: `node scripts/pack-os-image.mjs` packs them into an archive and lists them in `image-files.json`, and `node scripts/fetch-os-image.mjs` brings them ([verification guide](VERIFICATION.md)). `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
+`packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run and their real uses, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. The outputs are not in Git: `node scripts/pack-os-image.ts` packs them into an archive and lists them in `image-files.json`, and `node scripts/fetch-os-image.ts` brings them ([verification guide](VERIFICATION.md)). `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
 
 | Package | Version | Commands | Size |
 |---|---|---|---|
@@ -300,7 +300,7 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 
 ### Measured coverage
 
-These are samples, not the corpus. `packages/nix-autoport/corpus.json` lists 180 attributes; `node scripts/nix-autoport.mjs coverage` measures all of them and writes `docs/data/autoport-coverage.{json,md}`. A smoke pass means `--version` or `--help` started and exited without a trap. That is no proof that it works, so every package of the image and of the catalogue also has a real use with its expected output in `packages/nix-autoport/real-uses.mjs`. `node scripts/real-uses.mjs <converted output>...` runs them in an OS, from a folder of the drive; `--native` runs them with nixpkgs' own builds. The predicted column is the classifier's verdict before building; it is pessimistic about thread and socket call sites that configure turns off.
+These are samples, not the corpus. `packages/nix-autoport/corpus.json` lists 180 attributes; `node scripts/nix-autoport.ts coverage` measures all of them and writes `docs/data/autoport-coverage.{json,md}`. A smoke pass means `--version` or `--help` started and exited without a trap. That is no proof that it works, so every package of the image and of the catalogue also has a real use with its expected output in `packages/nix-autoport/real-uses.ts`. `node scripts/real-uses.ts <converted output>...` runs them in an OS, from a folder of the drive; `--native` runs them with nixpkgs' own builds. The predicted column is the classifier's verdict before building; it is pessimistic about thread and socket call sites that configure turns off.
 
 **Target wasi** (6 of 10 pass):
 

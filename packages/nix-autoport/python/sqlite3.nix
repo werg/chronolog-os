@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: MIT
 # `_sqlite3` as a side module for the dynamic interpreter: CPython's Modules/_sqlite with the SQLite
 # amalgamation linked in, loaded by `import sqlite3` and by nothing before it. The interpreter itself
-# is not rebuilt for it. build-python-image.mjs puts it in lib/python3.13/lib-dynload (--sqlite3).
+# is not rebuilt for it. build-python-image.ts puts it in lib/python3.13/lib-dynload (--sqlite3).
 #
 # `headers` are the interpreter's include/python3.13: cpython.nix's by default. The same headers from
 # an image already built give the same module bytes (their path is mapped out).
 { native, tools, cpython, python ? native.python313, headers ? "${cpython}/include/python3.13" }:
 let
-  # The release scripts/build-sqlite-wasi.mjs builds the `sqlite3` command from.
+  # The release scripts/build-sqlite-wasi.ts builds the `sqlite3` command from.
   amalgamation = native.fetchurl {
     url = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip";
     hash = "sha256-w0CGJhWUIOMJb/eIJWSHh+uS4+ElDsuuHqCWz+sf14I=";

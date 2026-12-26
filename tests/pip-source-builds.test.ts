@@ -4,7 +4,7 @@
 // C headers, processes for the build backend, the image's cc), and then with the OS's compiler,
 // wheels first, and fixed wheel times. Otherwise pip installs wheels only, and a source-only
 // project fails with a message that names the missing piece. These checks run chronolog_pip in the
-// image's Python with every piece and without the compiler; tests/python-sdist-build.test.mjs (group
+// image's Python with every piece and without the compiler; tests/python-sdist-build.test.ts (group
 // python-build) builds a real sdist with pip inside the OS.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

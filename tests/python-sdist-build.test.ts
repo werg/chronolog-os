@@ -11,9 +11,9 @@
 //
 // Needs (group python-build; see .github/workflows/python-image.yml):
 // - the image's Python built from the dynamic interpreter with the wheelhouse that has setuptools
-//   and wheel: node scripts/build-python-image.mjs --from <nix build .#autoport.python.image.dynamic>
+//   and wheel: node scripts/build-python-image.ts --from <nix build .#autoport.python.image.dynamic>
 //   --wheelhouse <nix build .#autoport.python.wheelhouse> (python.json with include/python3.13);
-// - the image's clang (clang.json, scripts/build-clang-image.mjs);
+// - the image's clang (clang.json, scripts/build-clang-image.ts);
 // - the Chronolog pin with demo-flagship eb5a0549 and abe05d85 (jobs of an interpreter with
 //   exceptions, dlopen in resident processes) and the job builder ported to it.
 import assert from 'node:assert/strict'
@@ -32,7 +32,7 @@ const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'ut
 assert.ok(index.python.files['include/python3.13/Python.h'], 'the image\'s Python has no C headers: build it from the dynamic interpreter')
 assert.ok(Object.keys(index.wheelhouse?.files ?? {}).some(path => /^setuptools-.*-py3-none-any\.whl$/u.test(path)), 'the wheelhouse has no setuptools')
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
-  'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
+  'the image has no Clang: run scripts/fetch-clang-image.ts (or build it: scripts/build-clang-image.ts)')
 
 const SDIST = new Uint8Array(readFileSync(new URL('./fixtures/python-sdist/mmh3-5.3.2.tar.gz', import.meta.url)))
 const SO = 'mmh3.cpython-313-wasm32-wasi-threads.so'

@@ -17,7 +17,7 @@ test('larger jobs opt in per binding, without changing cached defaults', async (
 })
 
 test('Core CPython renders YAML, runs pytest and factors an integer without native extensions', {
-  skip: !process.env.CORE_PYTHON_DIR && 'Run node packages/core/python.mjs <dir> and set CORE_PYTHON_DIR',
+  skip: !process.env.CORE_PYTHON_DIR && 'Run node packages/core/python.ts <dir> and set CORE_PYTHON_DIR',
   timeout: 240000,
 }, async () => {
   // Each vendored package declares its own copy of the class

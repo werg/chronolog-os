@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // build -> validate -> package -> smoke for one nixpkgs attribute, shared by `chronolog env`,
-// `chronolog pkg convert` and scripts/nix-autoport.mjs. Needs Nix; never runs in a page.
+// `chronolog pkg convert` and scripts/nix-autoport.ts. Needs Nix; never runs in a page.
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { build, formatOf, packageOutput, validateOutput } from './convert.ts'
@@ -26,7 +26,7 @@ export interface Row {
   smoke?: SmokeSummary
 }
 /**
- * A guess, from evaluation alone, of the target an attribute converts for (packages/nix-autoport/check.mjs,
+ * A guess, from evaluation alone, of the target an attribute converts for (packages/nix-autoport/check.ts,
  * in a checkout).
  */
 export type Prediction = { verdict: string, targets: unknown, package: { pname?: string, version?: string } | null }

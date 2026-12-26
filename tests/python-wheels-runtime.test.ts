@@ -366,7 +366,7 @@ print('wrong', wrong)
 // _ctypes over the port's libffi (packages/nix-autoport/python/libffi: calls only). scipy and pandas
 // import ctypes; numpy's .ctypes hands out pointers. libc is the interpreter's own (dlopen(NULL)).
 // A variadic function needs argtypes for its fixed part, as on macOS arm64: wasm checks each call's
-// signature. Struct arguments by value are checked in C (tests/libffi-wasi.test.mjs).
+// signature. Struct arguments by value are checked in C (tests/libffi-wasi.test.ts).
 test('ctypes calls C: cast, memmove, data_as, struct results through sret, variadic snprintf; a Python callback is refused', { timeout }, async () => {
   const out = await python(`import sys
 sys.path.insert(0, ${JSON.stringify(SCI)})

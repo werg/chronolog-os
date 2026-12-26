@@ -7,11 +7,11 @@ a builder are in [the Nix architecture](../../docs/NIX_DERIVATION_ARCHITECTURE.m
 An OS gets it from the catalogue of converted packages, like any of them: `pkg add nix`.
 
 ```sh
-node scripts/build-nix-eval.mjs              # needs Nix; writes packages/nix-eval/artifacts
-node scripts/build-nix-catalogue.mjs --nix   # makes that the catalogue's nix, and says what to publish
+node scripts/build-nix-eval.ts              # needs Nix; writes packages/nix-eval/artifacts
+node scripts/build-nix-catalogue.ts --nix   # makes that the catalogue's nix, and says what to publish
 ```
 
-`index.mjs` stores what the first builds as packages of an OS (`nixPackages`) or as the catalogue's
+`index.ts` stores what the first builds as packages of an OS (`nixPackages`) or as the catalogue's
 (`nixCataloguePackage`).
 
 ## Licence
@@ -30,7 +30,7 @@ unlike the rest of this repository. It is [brix](https://github.com/j-baker/brix
   package it installs has COPYING and a notice of where the source is.
 - The npm packages of this repository are MIT and do not contain it.
 
-Under MIT are `fibers`, `source-tree.mjs` and `index.mjs`. nixpkgs is under MIT too; its packages'
+Under MIT are `fibers`, `source-tree.ts` and `index.ts`. nixpkgs is under MIT too; its packages'
 sources are not part of it.
 
 ## Parts
@@ -40,5 +40,5 @@ sources are not part of it.
 | `src` | the commands, the sandbox's side of evaluation (files, flakes, `NIX_PATH`), the kept answers, the plan and the converted packages |
 | `brix.patch` | two settings brix read from the host, and its deep recursion through `fibers` on wasm32 |
 | `fibers` | a `stacker` for WebAssembly: recursion past the runtime's limit on call depth, by moving frames to memory (Binaryen's Asyncify) |
-| `source-tree.mjs` | packs a source tree such as nixpkgs |
+| `source-tree.ts` | packs a source tree such as nixpkgs |
 | `default.nix` | builds the program |

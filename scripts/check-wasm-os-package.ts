@@ -49,7 +49,7 @@ function checkArtifactSources() {
 const imageRoot = join(root, 'packages/nix-autoport')
 /**
  * The package ships the C/C++ toolchain whole or not at all: with clang.json (committed), every
- * file it lists must be in artifacts/<dir>/ with its sha256 (scripts/fetch-clang-image.mjs puts
+ * file it lists must be in artifacts/<dir>/ with its sha256 (scripts/fetch-clang-image.ts puts
  * them there; they are not committed) and nothing else, so a Desktop built from the package has
  * the compilers its image digest names.
  */
@@ -69,7 +69,7 @@ export function checkClangImage(dir = imageRoot) {
 
 /**
  * The package ships the image's fetched files whole: every file that image-files.json (committed)
- * lists must be below the image with its sha256 (scripts/fetch-os-image.mjs puts them there; they
+ * lists must be below the image with its sha256 (scripts/fetch-os-image.ts puts them there; they
  * are not committed), and no other file may sit where they go, so the package is the indexed image.
  */
 export function checkFetchedImage(dir = imageRoot) {
@@ -87,7 +87,7 @@ export function checkFetchedImage(dir = imageRoot) {
 
 /**
  * The package ships the prebuilt tool builds whole: with tool-builds.json (committed), every build
- * it names must be below artifacts/<dir>/ as the bytes it counts (scripts/build-tool-builds.mjs makes
+ * it names must be below artifacts/<dir>/ as the bytes it counts (scripts/build-tool-builds.ts makes
  * them), and no other file may sit there, so a pin the image makes names a build hosts can serve.
  */
 export function checkToolBuilds(dir = imageRoot) {
@@ -120,7 +120,7 @@ export function checkRustImage(dir = imageRoot) {
 /**
  * The package ships the Python image whole: with python.json (committed), every file it lists (the
  * interpreter's, each library's, the wheelhouse's and the builds', which the interpreter package
- * pins by ref) must be in artifacts/<dir>/ with its sha256 (scripts/build-python-image.mjs
+ * pins by ref) must be in artifacts/<dir>/ with its sha256 (scripts/build-python-image.ts
  * writes these shipping files), so no pinned ref names a file the package lacks.
  */
 export function checkPythonImage(dir = imageRoot) {
@@ -143,7 +143,7 @@ export function checkPythonImage(dir = imageRoot) {
 
 function imageFiles() {
   JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
-  // The C/C++ toolchain's index once scripts/build-clang-image.mjs has packed it.
+  // The C/C++ toolchain's index once scripts/build-clang-image.ts has packed it.
   const clang = existsSync(join(imageRoot, 'clang.json')) ? ['clang.json'] : []
   const rust = existsSync(join(imageRoot, 'rust.json')) ? ['rust.json'] : []
   const toolBuilds = existsSync(join(imageRoot, 'tool-builds.json')) ? ['tool-builds.json'] : []

@@ -1,4 +1,4 @@
-//! The host's SQL helpers over a `chronolog/sql` topic (`wasm-os/src/sql.mjs`).
+//! The host's SQL helpers over a `chronolog/sql` topic (`wasm-os/src/sql.ts`).
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

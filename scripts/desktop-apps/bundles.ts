@@ -2,13 +2,13 @@
 // Rebuilding the Desktop app bundles, and finding the ones that need it.
 //
 //   buildDesktopApps(…)  runs the builders of the chosen apps, puts each bundle in the directory it
-//                        belongs in, records what it was built from (provenance.mjs) and rewrites
-//                        Tendriller's manifest from the files (manifest.mjs).
+//                        belongs in, records what it was built from (provenance.ts) and rewrites
+//                        Tendriller's manifest from the files (manifest.ts).
 //   checkBundles(…)      compares what the bundles in a Tendriller checkout record with what their
 //                        inputs are now. Tendriller's test and `--check` both call it.
 //
 // The one command: `npm run desktop-apps:build -- [ids…] [--tendriller ../tendriller]`
-// (scripts/build-desktop-apps.mjs).
+// (scripts/build-desktop-apps.ts).
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { repo as defaultRepo, templateDirs } from './layout.ts'
@@ -78,7 +78,7 @@ export async function checkBundles({ tendriller, repo = defaultRepo, apps = regi
     for (const file of listing[dir].filter(name => !registered(name))) {
       const content = await readJson(join(dirs[dir], file)).catch(() => null)
       if (typeof content?.digest === 'string' && !ids)
-        add(null, file, 'unregistered', `looks like an app bundle (it has a digest) but no app in scripts/desktop-apps/registry.mjs builds it`)
+        add(null, file, 'unregistered', `looks like an app bundle (it has a digest) but no app in scripts/desktop-apps/registry.ts builds it`)
     }
   }
   return findings

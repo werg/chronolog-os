@@ -21,11 +21,11 @@ import { quickSettlement } from './helpers.ts'
 
 assert.ok(
   existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
-  'the image has no Clang: run scripts/fetch-os-image.mjs before running rust-sandbox tests',
+  'the image has no Clang: run scripts/fetch-os-image.ts before running rust-sandbox tests',
 )
 assert.ok(
   existsSync(join(PREINSTALLED_DIR, 'rust.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'rust', 'bin', 'mrustc.wasm')),
-  'the image has no Rust 1.90.0 toolchain: run scripts/build-rust-image.mjs before running rust-sandbox tests',
+  'the image has no Rust 1.90.0 toolchain: run scripts/build-rust-image.ts before running rust-sandbox tests',
 )
 
 let image, sharedContent, sharedOs

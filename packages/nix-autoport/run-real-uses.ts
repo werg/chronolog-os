@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Runs the real uses of converted packages (real-uses.mjs) in an OS on the Chronolog this checkout has:
+// Runs the real uses of converted packages (real-uses.ts) in an OS on the Chronolog this checkout has:
 // scripts in its shell, terminal sessions as its jobs, with a drive at /mnt.
 import { continuationFile, readContinuationFile } from '../wasm-os/src/continuation-file.ts'
 import { createHash } from 'node:crypto'
@@ -78,7 +78,7 @@ export async function provenCommands(cas: Cas, packages: readonly { attr: string
   for (const { attr, commands } of packages) {
     if (only && !only.has(attr)) continue
     const results = REAL_USES[attr] ? await runRealUses(cas, attr, { ...all, ...Object.fromEntries(commands.map(c => [c.name, c.pkgRef])) })
-      : [{ attr, does: '', ok: false, missing: [], detail: 'no use is written for it in packages/nix-autoport/real-uses.mjs' }]
+      : [{ attr, does: '', ok: false, missing: [], detail: 'no use is written for it in packages/nix-autoport/real-uses.ts' }]
     results.forEach(report)
     const failed = results.filter(r => !r.ok)
     const named = new Set((REAL_USES[attr] ?? []).flatMap(commandsOf))

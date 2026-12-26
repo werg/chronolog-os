@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // How deep a program in `node` may nest: thousands of calls and levels, as in Node, and past that a
-// RangeError it can catch. Never a dead program: the memory for frames (scripts/build-quickjs-wasi.mjs)
+// RangeError it can catch. Never a dead program: the memory for frames (scripts/build-quickjs-wasi.ts)
 // must not fill before the engine counts too much.
 import assert from 'node:assert/strict'
 import test from 'node:test'

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The packages that give an OS its `nix`: the program (LGPL-2.1-or-later, README.md) under the names
-// it answers to, and source trees such as nixpkgs. scripts/build-nix-eval.mjs makes their files.
+// it answers to, and source trees such as nixpkgs. scripts/build-nix-eval.ts makes their files.
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -106,7 +106,7 @@ export function readSourceTree(dir: string): Record<string, Uint8Array> {
   return files
 }
 
-/** The source's file in a release (scripts/build-nix-eval.mjs makes it). */
+/** The source's file in a release (scripts/build-nix-eval.ts makes it). */
 export const NIX_SOURCE_FILE = 'chronolog-nix-source.tar.gz'
 const RELEASES = 'https://github.com/werg/chronolog-os/releases/download/'
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
@@ -131,7 +131,7 @@ export async function nixPackages(cas: ContentAddressedStore, artifacts?: string
 }
 
 /**
- * The catalogue's entry (nix-catalogue.mjs) for this `nix`: its commands and nixpkgs, which is
+ * The catalogue's entry (nix-catalogue.ts) for this `nix`: its commands and nixpkgs, which is
  * installed and removed with them. It has no `drvPath`: it was not converted from a package of nixpkgs.
  */
 export async function nixCataloguePackage(cas: ContentAddressedStore, artifacts: string = NIX_ARTIFACTS) {

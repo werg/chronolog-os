@@ -83,6 +83,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   } else if (cmd === 'record') {
     await recordOs(a)
   } else {
-    throw new Error('Usage: node scripts/record-release.mjs <catalog <dir> <commit> | record <os.json>>')
+    throw new Error('Usage: node scripts/record-release.ts <catalog <dir> <commit> | record <os.json>>')
   }
 }

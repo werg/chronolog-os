@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // How programs nest calls: each takes the depth. JSON and source text first, they need the most memory for
-// the stack they use. For the runs of node (node-depth.test.mjs) and its prompt (node-prompt.test.mjs).
+// the stack they use. For the runs of node (node-depth.test.ts) and its prompt (node-prompt.test.ts).
 export const nest = 'const nest = n => { let o = 0; for (let i = 0; i < n; i++) o = [o]; return o };'
 
 /** Thousands of levels in a run. */

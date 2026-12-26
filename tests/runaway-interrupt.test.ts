@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A runaway program is always stoppable: a process runs in bounded steps, and an interrupt lands at
 // the next step boundary, so a tab never waits on a run it cannot stop. An OS gives a run up to
-// 40 G fuel (os-browser.mjs), which is only acceptable with this.
+// 40 G fuel (os-browser.ts), which is only acceptable with this.
 // The first test holds today: a program compiled to stop at fuel checks runs in quanta, and
 // SIGKILL ends it between two. The second is what the OS needs and Chronolog does not do yet: a
 // job (compiled to stop where it waits, `polls: 'io'`) is also sliced by fuel, and Ctrl-C at its

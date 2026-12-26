@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The image has the builds a Python job takes of the extension modules it loads
-// (scripts/build-python-job-builds.mjs: artifacts/python-job-builds/, python.json `jobBuilds`), so
+// (scripts/build-python-job-builds.ts: artifacts/python-job-builds/, python.json `jobBuilds`), so
 // no device compiles numpy for its notebook. A small image with one extension module: the build
 // is the one a device would make, the interpreter package pins it, a host stores it, and the script
-// makes it again only for other limits. (python-pinned-builds.test.mjs runs a job of the real image.)
+// makes it again only for other limits. (python-pinned-builds.test.ts runs a job of the real image.)
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

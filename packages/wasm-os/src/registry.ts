@@ -365,7 +365,7 @@ export interface RootInstallRequestOptions {
 /**
  * The argv a member asks the room to approve (`sudo ...`) to install a WASI release on `os/<name>`
  * by root consensus, after copying the package DAG into the target's CAS. Pages show this request;
- * a passed vote lets the requester run it once as root (see os-topic.mjs).
+ * a passed vote lets the requester run it once as root (see os-topic.ts).
  */
 export async function rootInstallRequest(targetApp: Session, { registryApp, registryTopic = 'packages', pkgName, version = null, targetPkgName = null }: RootInstallRequestOptions) {
   await registryApp.caughtUp()

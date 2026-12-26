@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// A source tree packed for the sandbox's nix (packages/nix-eval/source-tree.mjs): its hash is the
+// A source tree packed for the sandbox's nix (packages/nix-eval/source-tree.ts): its hash is the
 // one Nix gives the tree, whichever files are stored together.
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'

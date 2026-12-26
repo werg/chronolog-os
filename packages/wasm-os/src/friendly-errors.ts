@@ -107,7 +107,7 @@ export const ERROR_MESSAGES = Object.freeze(({
   'os:refused': denied('The OS refused this command.'),
   'os:sudo_exec_unsupported': denied('A terminal program cannot run as root.', 'Run it without sudo.'),
   'os:sudo_execute_outside_run': denied('Root access applies to one approved command only.', 'Ask for approval again with sudo.'),
-  // Moderation on a shared page (os-services-topic.mjs voters; the Desktop's window manager and page log)
+  // Moderation on a shared page (os-services-topic.ts voters; the Desktop's window manager and page log)
   'sudo:voter_not_allowed': denied('Only members of this page ask for root or vote on it.', 'Ask a member to run the command.'),
   'wm:guest_read_only': denied('An administrator made this window watch-only for guests.', 'Watch it, or open the app just for you.'),
   'wm:room_full': denied('The shared desktop is full.', 'Close one of your windows, or open this one just for you.'),
@@ -400,7 +400,7 @@ export const ERROR_MESSAGES = Object.freeze(({
   LOG_OWNER_CLOSED: unavailable('The workspace connection closed.', 'Reload the page to reconnect.'),
   FOLD_INTERRUPTED: unavailable('Catching up was interrupted.', 'It continues by itself.'),
   // A `host-fault` that is no closing connection: the page stands still at one command until an update
-  // can finish it or somebody takes it back (stopped.mjs names the command and who may)
+  // can finish it or somebody takes it back (stopped.ts names the command and who may)
   FOLD_STOPPED: unavailable('This page stopped at a command this device cannot finish. Changes after it wait.', 'It is tried again with every sync, and an update of the page may fix it. Someone who may moderate this page can also take that one command back.'),
   OS_RUN_FAULT: unavailable('This device could not finish this command. Nothing was changed or recorded.', 'An update of the page may fix it. Until then, try another way to do the same.'),
   OS_TAKE_BACK_DENIED: denied('You may not take back commands on this page.'),
@@ -511,7 +511,7 @@ export interface FailureLike {
   status?: number
   exitCode?: number
   stderr?: string
-  stopped?: FailureExplanation // what a stopped page says of itself (stopped.mjs)
+  stopped?: FailureExplanation // what a stopped page says of itself (stopped.ts)
 }
 
 /**

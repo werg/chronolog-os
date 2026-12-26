@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: the image's C/C++ toolchain as /pkg commands. scripts/build-clang-image.mjs packs
+// Browser-safe: the image's C/C++ toolchain as /pkg commands. scripts/build-clang-image.ts packs
 // it (packages/nix-autoport/clang) into packages/nix-autoport/artifacts/clang/ with an index
 // (clang.json). Two programs serve every command:
 //   bin/cc.wasm    the gcc-style driver: cc, gcc, clang, c++, g++, clang++ and ld. Each mounts the toolchain's lib
@@ -36,7 +36,7 @@ export const CLANG_LIMITS = Object.freeze({ maxFuel: 1_000_000_000_000, maxMemor
 
 // The packed toolchain (artifacts/clang/) is not committed: it is over 150 MB. It ships as one
 // reproducible archive (a tar.zst of artifacts/clang/), fetched and checked by
-// scripts/fetch-clang-image.mjs: the archive by its sha256, then every file against clang.json.
+// scripts/fetch-clang-image.ts: the archive by its sha256, then every file against clang.json.
 export const CLANG_IMAGE_ARCHIVE = Object.freeze({
   url: 'https://github.com/werg/chronolog-os/releases/download/clang-wasi-23.1.0-6432893c16ea/clang-image-23.1.0-6432893c16ea.tar.zst',
   sha256: '6432893c16ea29605bf19fa84c0af737a602909307903295a795dd6860dafa63',

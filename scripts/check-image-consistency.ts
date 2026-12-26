@@ -3,7 +3,7 @@
 // Consistency checks across the OS image indexes, starter packages, barrel exports, and docs:
 // 1. Every entry in PREBUILT_NIX_TOOLS exists as a command in preinstalled.json (with valid binary metadata on disk).
 // 2. Every STARTER_PACKAGES artifact (wasm, libZip, continuation job) exists and is valid Wasm.
-// 3. Barrel modules (procs.mjs, notebook.mjs, verify.mjs) re-export valid modules, browser-safe
+// 3. Barrel modules (procs.ts, notebook.ts, verify.ts) re-export valid modules, browser-safe
 //    barrels import zero `node:*` modules, and package.json subpath exports match README.md.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'

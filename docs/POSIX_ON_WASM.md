@@ -30,7 +30,7 @@ nix build .#wasi-posix-ncurses  # ncurses with compiled-in xterm-256color
 Compile with `-isystem <wasi-posix>/include` and link `-L<wasi-posix>/lib -lchronolog-posix`. The
 WASI auto-porter adds both through the cross compiler's include and extra-libs hook. The package's
 ABI grant must list the `wasi_ext` functions the binary imports (see the contract's admission
-table); `scripts/validate-wasi-abi.mjs` refuses any other.
+table); `scripts/validate-wasi-abi.ts` refuses any other.
 
 ## Processes
 
@@ -41,7 +41,7 @@ its ends wait as on Linux, so `yes | head -1` and a long pipeline need no room f
 `popen` starts `/pkg/sh -c cmd` at once. A long-running program and all it starts are one row of the
 process table, whose `processes` lists them. `exec*` runs the new program and exits with its status.
 
-`fork` works in both, in a command by the `processes: 'posix-processes-v1'` that an OS's descriptor has. The child is a copy of its parent and its calling thread — including dynamically linked programs that load side modules, such as `python3` (`os.fork()` is verified in `tests/python-processes.test.mjs`). In a command `/bin` lists the OS's commands,
+`fork` works in both, in a command by the `processes: 'posix-processes-v1'` that an OS's descriptor has. The child is a copy of its parent and its calling thread — including dynamically linked programs that load side modules, such as `python3` (`os.fork()` is verified in `tests/python-processes.test.ts`). In a command `/bin` lists the OS's commands,
 files have modes and times, `/tmp`, `/nix` and the drive take symbolic links, `fchdir` resolves open directory descriptors, `mmap`/`MAP_SHARED` shares memory across processes of a job, local sockets connect processes of the same job, and `/dev/fd/<n>` opens
 a descriptor again. That is what `configure` scripts and `make` rely on; [`pkg
 build`](NIX_DERIVATION_ARCHITECTURE.md#building-a-package) builds on it. Named pipes are not provided. See Chronolog's docs/WASI_PROCESSES.md, "Processes
@@ -65,7 +65,7 @@ ignored ones (SIGCHLD, SIGWINCH, SIGURG, SIGCONT) and the stop signals, as there
 ## Ported packages
 
 These nixpkgs packages build for `wasm32-wasip1` with the WASI auto-porter linked against
-libchronolog-posix. `node scripts/real-uses.mjs <converted output>...` runs each one
+libchronolog-posix. `node scripts/real-uses.ts <converted output>...` runs each one
 with real input in an OS and checks its exact output.
 
 | Package | Check | Build changes |

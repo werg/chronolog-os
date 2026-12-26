@@ -45,7 +45,7 @@ export interface DiffEnvOptions {
 export type EnvProgress = { phase: 'topics', topics: string[] } | { phase: 'diff', osName: string } | { phase: 'transfer', count: number } |
    { phase: 'submit', operationId: string, installed: number, removed: number }
 /**
- * `hostRoots`: content roots the log's host holds whole (its shared nixpkgs catalogue, nix-catalogue.mjs). A locked
+ * `hostRoots`: content roots the log's host holds whole (its shared nixpkgs catalogue, nix-catalogue.ts). A locked
  * package under one of them (`catalogue`) is named by ref alone: not read, copied or uploaded here.
  */
 export type ApplyEnvOptions = DiffEnvOptions & { domain?: string, sourceCas?: CasSource | null, onProgress?: ((progress: EnvProgress) => void) | null,

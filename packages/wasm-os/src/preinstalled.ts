@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: the OS image's preinstalled commands. `scripts/nix-autoport.mjs preinstall` converts
+// Browser-safe: the OS image's preinstalled commands. `scripts/nix-autoport.ts preinstall` converts
 // a curated list of nixpkgs packages, keeps those that build, validate and pass a smoke run, and
 // writes them to packages/nix-autoport/artifacts/<attr>/ with an index (preinstalled.json). Every
 // new OS pins them as `/pkg/<command>` unless its creator passes its own `packages` map. Node reads
-// the files from the repository (os.mjs); a page serves the same files and passes its own reader.
+// the files from the repository (os.ts); a page serves the same files and passes its own reader.
 import { casRef, encodeTreeNode, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { withCasBatch } from './internal/util.ts'
 import { PYTHON_LIMITS, pythonEnv } from './jobs.ts'
@@ -65,7 +65,7 @@ async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T
 /**
  * Store one package converted from nixpkgs: a `chronolog-pkg/v1` for each of its commands that
  * `include` accepts (all of them by default), sharing the data tree and, for an alias, the program.
- * The one way a conversion becomes packages, so the OS image, the catalogue (nix-catalogue.mjs) and
+ * The one way a conversion becomes packages, so the OS image, the catalogue (nix-catalogue.ts) and
  * a conversion on this machine give a command the same ref. `read(path)` returns a file of the
  * package: `share/...` (`pkg.data`) and `bin/<command>`.
  */
@@ -123,7 +123,7 @@ export async function imagePackages(cas: ContentAddressedStore, { index, readFil
 }
 
 // The image's Python: one interpreter at /pkg/python3 (also run as `python` and `py`) and the pinned
-// pure libraries at /pkg/<name>/lib. `scripts/build-python-image.mjs` writes it to
+// pure libraries at /pkg/<name>/lib. `scripts/build-python-image.ts` writes it to
 // packages/nix-autoport/artifacts/python3/ (the slot: bin/python3.wasm, lib/python3.13/, LICENSE)
 // and artifacts/python-libs/<name>/lib/, and the wheelhouse to artifacts/python-wheels/ (mounted
 // at /pkg/wheels, pip's offline source), with this index (python.json) naming every file and its
@@ -187,8 +187,8 @@ export async function pythonImagePackages(cas: ContentAddressedStore, { index, r
 /**
  * The image's interpreter as one package (the ref of /pkg/python3): bin/python3.wasm, its library
  * at /pkg/<name>/lib and pythonEnv(). Core publishes the same files under its own `name` and
- * `version` (packages/core/python.mjs), so there is one Python whichever way it is installed.
- * `continuation` is the image's Python job program (`pythonContinuation` in os.mjs): what a process of a job starts
+ * `version` (packages/core/python.ts), so there is one Python whichever way it is installed.
+ * `continuation` is the image's Python job program (`pythonContinuation` in os.ts): what a process of a job starts
  * too, so no device makes one for `subprocess`, and the pinned job builds are those of its extension modules.
  */
 export async function pythonInterpreterPackage(cas: ContentAddressedStore, { index, readFile, name = 'python3', version = index?.python?.version, continuation = null }: { index: PythonImageIndex, readFile: ImageReader, name?: string, version?: string, continuation?: string | null } = ({} as { index: PythonImageIndex, readFile: ImageReader })): Promise<string> {

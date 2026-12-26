@@ -6,7 +6,7 @@
 #   rust.mrustcHost  host mrustc + minicargo (used to build the wasm32-wasip1 sysroot)
 #   rust.mrustcWasi  mrustc cross-compiled to wasm32-wasip1 with wasi-sdk 34 + zlib + libchronolog-posix
 #   rust.sysroot     precompiled Rust 1.90.0 wasm32-wasip1 stdlib (*.rlib, *.rlib.hir, indexed *.rlib.a)
-#   rust.tree        bin/mrustc.wasm, lib/ and rust.json: what scripts/build-rust-image.mjs packs
+#   rust.tree        bin/mrustc.wasm, lib/ and rust.json: what scripts/build-rust-image.ts packs
 #
 # Compiled with the same wasi-sdk 34 and wasm32-wasip1-threads flags as packages/nix-autoport/clang
 # so /pkg/cc links the sysroot objects directly with user Rust crates with zero ABI mismatch.

@@ -6,7 +6,7 @@
 // replicas that execute or trust the steps reach the same processes. The program is
 // tests/fixtures/cxx-exceptions; the image's Lua uses setjmp/longjmp as Wasm exceptions.
 // Needs the Chronolog pin with demo-flagship eb5a0549 (the shipped compiler with exception lowering)
-// and the job builder ported to it (scripts/build-job-programs.mjs).
+// and the job builder ported to it (scripts/build-job-programs.ts).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Appended by life-engine-build.mjs after `const lifeWasm = '<base64>'`. The
+// Appended by life-engine-build.ts after `const lifeWasm = '<base64>'`. The
 // simulation contract: tick({ inputs, render }), save(), restore(bytes),
 // stateDigest(), frame(); players() feeds the heads-up display.
 

@@ -31,7 +31,7 @@ export interface Moment {
   kind: MomentKind
   paths: readonly string[]
 }
-/** What two entries are compared by: a `VfsEntry`, or `fork.mjs`'s summary of one. */
+/** What two entries are compared by: a `VfsEntry`, or `fork.ts`'s summary of one. */
 export type ComparableEntry = Partial<Omit<VfsEntry, 'kind'>> & { kind?: string, contentRef?: string | null }
 
 /** The topics whose commands are moments of the machine: drive, processes, windows, shell, database. */
@@ -199,7 +199,7 @@ async function driveEntries(target: TopicReader, drive: string) {
 }
 
 const beneath = (path: string, root: string) => path === root || path.startsWith(root === '/' ? '/' : root + '/')
-// What an entry holds: its pages, its blob, or its link target (a `tree` entry or fork.mjs's summary of one)
+// What an entry holds: its pages, its blob, or its link target (a `tree` entry or fork.ts's summary of one)
 const contentOf = (e: ComparableEntry) => e.contentRef ?? e.pageRoot ?? e.ref ?? e.target ?? null
 const sameFile = (a: ComparableEntry, b: ComparableEntry) => (a.kind ?? 'file') === (b.kind ?? 'file') && (a.kind === 'dir' || ((a.size ?? 0) === (b.size ?? 0) && contentOf(a) === contentOf(b)))
 

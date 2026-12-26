@@ -20,8 +20,8 @@ docs/data/*.rows.jsonl
 packages/wasi-posix/build/
 # The preinstalled image's files (packages/nix-autoport/artifacts/, under the artifacts/ rule above,
 # and jobs/) and its C/C++ toolchain: image-files.json and clang.json are committed, their files are
-# fetched (scripts/fetch-os-image.mjs, scripts/fetch-clang-image.mjs) or built and packed
-# (scripts/pack-os-image.mjs, scripts/build-clang-image.mjs), never committed.
+# fetched (scripts/fetch-os-image.ts, scripts/fetch-clang-image.ts) or built and packed
+# (scripts/pack-os-image.ts, scripts/build-clang-image.ts), never committed.
 packages/nix-autoport/jobs/
 packages/nix-autoport/jobs.fetch-*/
 packages/nix-autoport/.image-fetched
@@ -34,5 +34,5 @@ clang-image-*.tar.zst
 # Built JS and declarations generated from the source (scripts/build-types.ts)
 /packages/wasm-os/types/
 /packages/wasm-os/dist/
-# CPython's own test suite, fetched by scripts/cpython-tests.mjs
+# CPython's own test suite, fetched by scripts/cpython-tests.ts
 /.cpython-tests/

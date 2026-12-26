@@ -101,7 +101,7 @@ async function walkVfsEntries(target: TopicReader, drive: string) {
  * `chronolog/proc-tree` continuations) onto an isolated branch.
  *
  * Pass `shared: true` to create a collaborative sub-log fork others can join and publish from.
- * Pass `at: { factId }` (a moment from `timeline.mjs`) to fork the computer as it was right after
+ * Pass `at: { factId }` (a moment from `timeline.ts`) to fork the computer as it was right after
  * that moment; it needs a session with `readViewAt` whose `branch` takes `at` (Chronolog U-TT), and refuses with
  * `TIME_TRAVEL_UNAVAILABLE` otherwise, rather than forking the present.
  */

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Convertibility check and Desktop packaging for Emscripten apps.
 //
-//   node scripts/desktop-apps/emport.mjs check <module.wasm> [glue.js] [--adapter sdl2] [--json]
-//   node scripts/desktop-apps/emport.mjs wrap <module.wasm> <glue.js> <out.json> [--adapter sdl2]
+//   node scripts/desktop-apps/emport.ts check <module.wasm> [glue.js] [--adapter sdl2] [--json]
+//   node scripts/desktop-apps/emport.ts wrap <module.wasm> <glue.js> <out.json> [--adapter sdl2]
 //        [--title T] [--width W] [--height H] [--seed N] [--fps N] [--arg A]... [--allow-traps]
 //
 // check exits 0 when every import is kept or replaced, 2 when some imports

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // Runs a command with its own temporary directory, removed when the command ends.
 //
-//   node scripts/private-tmp.mjs [--strict] <command> [args...]
+//   node scripts/private-tmp.ts [--strict] <command> [args...]
 //
 // The command (and every process it starts) sees TMPDIR, TMP and TEMP set to a fresh
-// `chronolog-os-run-<pid>-*` directory under the system's (scripts/owned-temp-dir.mjs
+// `chronolog-os-run-<pid>-*` directory under the system's (scripts/owned-temp-dir.ts
 // `privateTmpdir`), so whatever it or the tools it runs leave there (a killed test's directories,
 // mutation copies, cargo test scratch) goes with the run. The directory goes however this process
 // ends; one killed outright (SIGKILL, an OOM kill) is removed by the next run once its process is
@@ -24,7 +24,7 @@ async function main(argv) {
   const strict = argv[0] === '--strict'
   const command = strict ? argv.slice(1) : argv
   if (command.length === 0) {
-    console.error('usage: node scripts/private-tmp.mjs [--strict] <command> [args...]')
+    console.error('usage: node scripts/private-tmp.ts [--strict] <command> [args...]')
     return 2
   }
   const dir = privateTmpdir(RUN_PREFIX)

@@ -5,7 +5,7 @@
 // (RECORD, INSTALLER, REQUESTED) and any file it must mark executable. Where the link is refused (a
 // one-shot run), and for any other wheel, pip writes every file. These checks run chronolog_pip and
 // the image's pip in the image's Python, with a stand-in chronolog.link that copies the files;
-// tests/python-pip-drive.test.mjs (group python-dynamic) installs numpy with the real call.
+// tests/python-pip-drive.test.ts (group python-dynamic) installs numpy with the real call.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'

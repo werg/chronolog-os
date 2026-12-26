@@ -9,7 +9,7 @@ import { admitWasmProgram } from '../packages/wasm-os/src/wasm-admit.ts'
 
 export const starter = ['chronolog-shell', 'chronolog-tools', 'pkg-build', 'jq', 'wasm-tools', 'rg', 'fd', 'rustc', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']
-/** What scripts/build-tools-job.mjs makes a job program of: no command itself. */
+/** What scripts/build-tools-job.ts makes a job program of: no command itself. */
 export const jobSources = ['js-job']
 export const expectedFiles = [...starter, ...specialty, ...jobSources].map(name => name + '.wasm').concat('dot.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
 
@@ -51,7 +51,7 @@ export function verifyWasiBuilds(left: string, right: string, output: string) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 5) throw new Error('Usage: verify-wasi-builds.mjs first second output')
+  if (process.argv.length !== 5) throw new Error('Usage: verify-wasi-builds.ts first second output')
   const [left, right, output] = (process.argv.slice(2) as [string, string, string])
   verifyWasiBuilds(left, right, output)
 }

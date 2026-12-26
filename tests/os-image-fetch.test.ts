@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// scripts/fetch-os-image.mjs: the preinstalled image's files arrive as one archive, checked by its
+// scripts/fetch-os-image.ts: the preinstalled image's files arrive as one archive, checked by its
 // sha256 and then file by file against image-files.json, and are kept in a local cache. A tiny
-// synthetic image stands for the real one (packed by scripts/pack-os-image.mjs).
+// synthetic image stands for the real one (packed by scripts/pack-os-image.ts).
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'

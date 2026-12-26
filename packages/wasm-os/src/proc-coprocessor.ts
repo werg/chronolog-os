@@ -17,7 +17,7 @@
 //     peer yields a brief `relayHandOffMs` baton so another peer can claim step `k+1`.
 //   - A refused step is reported once. One its program makes fail always (`proc:wasi:…`) is not
 //     submitted again until the process moves; another waits, twice as long each time
-//     (step-refusals.mjs).
+//     (step-refusals.ts).
 
 import { stepBasis, stepRefusals } from './step-refusals.ts'
 

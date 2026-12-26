@@ -326,7 +326,7 @@ async function nixPackage(action: string, attrs: string[], options: Record<strin
     return import(pathToFileURL(resolve(CHECKOUT, 'packages/nix-autoport', path)).href)
   }
   if (action === 'check') {
-    const out = await (await load('check.mjs')).checkMany(attrs, { cwd: CHECKOUT })
+    const out = await (await load('check.ts')).checkMany(attrs, { cwd: CHECKOUT })
     return out.length === 1 ? out[0] : out
   }
   if (attrs.length !== 1 || (values.channel === undefined) !== (values.session === undefined)) throw new Error(help)

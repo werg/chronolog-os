@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Builds what an OS needs for its `nix` command into packages/nix-eval/artifacts: nix.wasm, and the
-// nixpkgs revision flake.lock pins, packed (packages/nix-eval/source-tree.mjs), and the program's source
+// nixpkgs revision flake.lock pins, packed (packages/nix-eval/source-tree.ts), and the program's source
 // to publish with it. Needs Nix.
 //
-//   node scripts/build-nix-eval.mjs [--wasm FILE]   FILE instead of building .#nix-eval; it has no source here
+//   node scripts/build-nix-eval.ts [--wasm FILE]   FILE instead of building .#nix-eval; it has no source here
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'

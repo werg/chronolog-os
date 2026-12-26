@@ -2,7 +2,7 @@
 // Runs the pinned Stockfish.js release the Desktop Chess app ships, through
 // the same Worker bootstrap the page uses (an engine whose only fetch is
 // answered with the Wasm bytes). Provision with:
-//   node scripts/desktop-apps/chess.mjs fetch
+//   node scripts/desktop-apps/chess.ts fetch
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -15,7 +15,7 @@ import { defaultUpstreamDir, upstream } from '../scripts/desktop-apps/chess.ts'
 const files = Object.fromEntries(await Promise.all(Object.entries(upstream).map(async ([key, { name }]) => {
   const path = join(defaultUpstreamDir(), name)
   const bytes = await readFile(path).catch(() => {
-    throw Error(`Missing ${path}. Provision it with: node scripts/desktop-apps/chess.mjs fetch`)
+    throw Error(`Missing ${path}. Provision it with: node scripts/desktop-apps/chess.ts fetch`)
   })
   return [key, bytes]
 })))

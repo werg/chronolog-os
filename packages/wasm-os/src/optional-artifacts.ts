@@ -12,7 +12,7 @@ export function optionalArtifactPath(companion: string, file: string) {
   }
 }
 
-/** The job program of a coding tool (scripts/build-tools-job.mjs) and its manifest, or null where they are not installed. */
+/** The job program of a coding tool (scripts/build-tools-job.ts) and its manifest, or null where they are not installed. */
 export function toolJobFiles(program: string) {
   const wasm = optionalArtifactPath('wasm-os-tools', `${program}.continuation.wasm`)
   const json = optionalArtifactPath('wasm-os-tools', `${program}.continuation.json`)

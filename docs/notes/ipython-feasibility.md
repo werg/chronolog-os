@@ -1,7 +1,7 @@
 # IPython on Chronolog OS: feasibility
 
 Status on 2026-12-14. Measured with the pinned CPython 3.13.17 WASI build
-(`packages/wasm-os/src/cpython.mjs`) and IPython 9.19.1. Fuel counts are
+(`packages/wasm-os/src/cpython.ts`) and IPython 9.19.1. Fuel counts are
 Wasm operations as `executeWasiProcV3` reports them.
 
 ## Summary

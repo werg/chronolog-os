@@ -14,7 +14,7 @@
 //! 4. Exactly-once read-modify-write: a `strict-cas` ledger never contains a token twice, contains
 //!    every token whose operation was accepted and none whose operation was rejected.
 //!
-//! `CHAOS_SEEDS=1,2,3 CHAOS_STEPS=200 node --test tests/vfs-crdt-chaos.test.mjs` for a longer soak.
+//! `CHAOS_SEEDS=1,2,3 CHAOS_STEPS=200 node --test tests/vfs-crdt-chaos.test.ts` for a longer soak.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

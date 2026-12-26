@@ -24,7 +24,7 @@ const node = (...args) => execFileSync(process.execPath, args, {
 try {
   const paths = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
   for (const path of paths.split('\0').filter(Boolean)) cpSync(join(root, path), join(work, path))
-  // The image's files are fetched, not tracked (scripts/fetch-os-image.mjs): copy them as indexed.
+  // The image's files are fetched, not tracked (scripts/fetch-os-image.ts): copy them as indexed.
   await fetchOsImage()
   for (const path of Object.keys(readImageIndex().files)) {
     cpSync(join(IMAGE_DIR, path), join(work, 'packages/nix-autoport', path))

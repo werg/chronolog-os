@@ -54,7 +54,7 @@ typedef struct JSJitBytecodeInfo {
     void *bc_ptr;
 } JSJitBytecodeInfo;
 
-/* Functions implemented inside quickjs.c (patched by build-quickjs-wasi.mjs). */
+/* Functions implemented inside quickjs.c (patched by build-quickjs-wasi.ts). */
 extern int js_jit_inspect_fn(JSContext *ctx, JSValueConst func_obj, JSJitBytecodeInfo *out);
 extern void js_jit_set_entry(void *bc_ptr, void *entry, uint8_t state);
 extern int js_jit_is_internal_bc(JSContext *ctx, void *bc_ptr);

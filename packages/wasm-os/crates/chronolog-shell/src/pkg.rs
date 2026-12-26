@@ -332,7 +332,7 @@ struct Removal<'a> {
 }
 
 /// The packages that stay without `gone`: those asked for, and what they need. The same rule as
-/// package-needs.mjs. A package with no record was asked for.
+/// package-needs.ts. A package with no record was asked for.
 fn staying<'a>(pkgs: &'a Env, why: &BTreeMap<String, Vec<String>>, gone: &BTreeSet<&str>) -> BTreeSet<&'a str> {
     let left = || pkgs.keys().map(String::as_str).filter(|name| !gone.contains(name));
     let mut stay: BTreeSet<&str> = left().filter(|name| why.get(*name).is_none_or(|by| by.iter().any(|b| b == ASKED))).collect();

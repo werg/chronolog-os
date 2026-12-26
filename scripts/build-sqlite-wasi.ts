@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// node scripts/build-sqlite-wasi.mjs [--check] with Zig 0.14.1, curl and unzip.
+// node scripts/build-sqlite-wasi.ts [--check] with Zig 0.14.1, curl and unzip.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'

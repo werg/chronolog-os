@@ -17,9 +17,9 @@ claim whose read set validates instead of running the step
 (`packages/materializer/src/derivation-table.ts` `#fromClaims`, vendored at
 `node_modules/@chronolog/peer-session/chunks/chunk-CFHHL7UP.mjs:5824`). `fetchClaimNodes` fetches only
 the claim's read-set and output JSON nodes (`links: false`). Process steps are derivations
-(upstream `std/programs/proc-tree.mjs` `runOneQuantum`, about line 299), so this covers the shell,
+(upstream `std/programs/proc-tree.ts` `runOneQuantum`, about line 299), so this covers the shell,
 jobs and notebook kernels. Nothing new was needed in the OS: it already folds lazily when a peer
-uses trust mode. `tests/lazy-replicas.test.mjs` now proves this (below).
+uses trust mode. `tests/lazy-replicas.test.ts` now proves this (below).
 
 ## Findings, by path
 
@@ -30,10 +30,10 @@ Chronolog change, described at the end), **kept** (eager on purpose, bounded).
 
 | Path | What a background visitor did | Status |
 |---|---|---|
-| `os-topic.mjs` `runCommand` derive (about 373), `proc-tree-topic.mjs` step derive | Runs the step only without a valid claim. With `attest: true` the claim travels with the operation | lazy |
-| `os-browser.mjs:400` `runOnOs` default `attest: 'deferred'` | A command submitted with a deferred claim reaches others before its claim. A trusting replica with no claim executes it (`derivation-table.ts` falls back to `execute`) | upstream (U4). The Desktop submits with `attest: true` (`session/os-bridge.mjs:396`) |
-| `jobs.mjs` `execOnOs`, `notebook-kernel.mjs` | Job and kernel steps are proc-tree derivations: claimed, not run | lazy |
-| `notebook-kernel.mjs` | No way to show a kernel's results without the kernel | fixed: `kernelOutputs(proc)` reads each cell's latest reply from the folded `stdout` |
+| `os-topic.ts` `runCommand` derive (about 373), `proc-tree-topic.ts` step derive | Runs the step only without a valid claim. With `attest: true` the claim travels with the operation | lazy |
+| `os-browser.ts:400` `runOnOs` default `attest: 'deferred'` | A command submitted with a deferred claim reaches others before its claim. A trusting replica with no claim executes it (`derivation-table.ts` falls back to `execute`) | upstream (U4). The Desktop submits with `attest: true` (`session/os-bridge.mjs:396`) |
+| `jobs.ts` `execOnOs`, `notebook-kernel.ts` | Job and kernel steps are proc-tree derivations: claimed, not run | lazy |
+| `notebook-kernel.ts` | No way to show a kernel's results without the kernel | fixed: `kernelOutputs(proc)` reads each cell's latest reply from the folded `stdout` |
 | Checkpoint bundles (`peer-session/src/log-session-checkpoints.ts` `contentClosure`, about 76-135) | A cold visitor's checkpoint inlines content reachable from state, up to 2 MiB, including process checkpoints, memory pages and program nodes | upstream (U1) |
 | `LogSession.#fold` missing content (`peer-session/src/log-session.ts:1607-1650`) | Resuming a process fetches the whole checkpoint closure (links followed), not the touched pages | upstream (U2) |
 | `verifyForRelease` (`log-session-derivations.ts` about 195) on `queryFinal` and `exportCheckpoint` | Re-executes every claimed answer the query or export depends on | upstream (U3) |
@@ -47,7 +47,7 @@ Chronolog change, described at the end), **kept** (eager on purpose, bounded).
 | `shared-gui.mjs` `sync` (about 243-262) | A hidden mounted GUI window advanced on each new point: replayed the step or, when offscreen, destroyed and remounted the app and loaded the head checkpoint. A hidden package window loaded the app on mount | fixed: `visibility(visible)` from `syncWindows` (`page.mjs:1388-1394`); a hidden window neither loads, replays nor restores, and catches up when shown (`shared-gui.mjs:246-247`) |
 | `app-timeline.mjs` `advance` (about 477-532) | Replayed every new point in the live frame (`replayGuiCommand`): Chess re-ran each Stockfish search in every viewing browser ("Replay matched") | fixed: shows the author's signed checkpoint (`verdict: 'attested'`, journal "Signed · not replayed", signer named); replays only under `verify-policy.mjs` (`always`, or `sampled` 1 in 20 by point id) or on Verify in the journal |
 | `app-actions.mjs:160` `verifyAction` | Probes in hidden frames for every replayed point | fixed by the above: runs on Verify, or for replayed points only |
-| Chess app (`scripts/desktop-apps/chess-view.mjs` in this repo) | `restore` and `perform` scheduled re-running the last six engine searches in every browser | fixed: shows "Played in another browser and signed there"; the in-app Verify button re-runs the search |
+| Chess app (`scripts/desktop-apps/chess-view.ts` in this repo) | `restore` and `perform` scheduled re-running the last six engine searches in every browser | fixed: shows "Played in another browser and signed there"; the in-app Verify button re-runs the search |
 | `simulation-view.mjs` | A spectator's engine worker kept running for a hidden window | fixed: a spectator parks while hidden and boots from the newest snapshot when shown (`simulation-view.mjs:600`). A seated player keeps running |
 | `process-views.mjs` TUI, terminal | Renders from the folded `stdout` | lazy |
 | `process-views.mjs:166` Pi `createLocalLlmServer` | Constructed at mount, downloads on the first prompt | lazy |
@@ -59,7 +59,7 @@ Chronolog change, described at the end), **kept** (eager on purpose, bounded).
 
 ## Proof
 
-`tests/lazy-replicas.test.mjs` (registered in the portable group). Peers A and B use the Desktop's
+`tests/lazy-replicas.test.ts` (registered in the portable group). Peers A and B use the Desktop's
 trust policy; C executes everything.
 
 - A runs a shell command, starts a job and feeds it a line, and runs four cells on a notebook kernel.

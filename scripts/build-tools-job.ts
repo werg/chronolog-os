@@ -5,9 +5,9 @@
 // - `chronolog-tools`, so `curl`, `wget`, `npm install` and HTTPS `git` wait for the owner's approval and
 //   the signed receipt of a request;
 // - `js`, so `node` has a prompt and a program can read what a person types. Its source is
-//   packages/wasm-os/target/js-job.wasm, which scripts/build-quickjs-wasi.mjs makes with js.wasm.
+//   packages/wasm-os/target/js-job.wasm, which scripts/build-quickjs-wasi.ts makes with js.wasm.
 //
-//   node scripts/build-tools-job.mjs [--check] [chronolog-tools|js ...]
+//   node scripts/build-tools-job.ts [--check] [chronolog-tools|js ...]
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -39,7 +39,7 @@ export async function buildToolJob(name, { check = false } = {}) {
   const text = JSON.stringify(manifest, null, 2) + '\n'
   if (check) {
     if (!existsSync(wasm) || !existsSync(json) || !readFileSync(wasm).equals(Buffer.from(bytes)) || readFileSync(json, 'utf8') !== text) {
-      throw new Error(`TOOLS_CONTINUATION_STALE:${name}: run node scripts/build-tools-job.mjs`)
+      throw new Error(`TOOLS_CONTINUATION_STALE:${name}: run node scripts/build-tools-job.ts`)
     }
   } else {
     writeFileSync(wasm, bytes)

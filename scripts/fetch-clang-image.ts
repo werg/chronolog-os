@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Fetch the OS's packed C/C++ toolchain into packages/nix-autoport/artifacts/clang/, checked:
-//   node scripts/fetch-clang-image.mjs [--archive <path or https URL>] [--sha256 <hex>]
+//   node scripts/fetch-clang-image.ts [--archive <path or https URL>] [--sha256 <hex>]
 //                                      [--index <clang.json>] [--out <dir>]
 // The archive is a tar (zstd- or gzip-compressed, or plain) of artifacts/clang/ as
-// scripts/build-clang-image.mjs writes it, made reproducibly:
+// scripts/build-clang-image.ts writes it, made reproducibly:
 //   tar --format=posix --pax-option=delete=atime,delete=ctime --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
 //     -C packages/nix-autoport/artifacts -cf - clang | zstd -12 -T1 > clang-image-<llvm>-<rev>.tar.zst
-// Its sha256 must be --sha256, else the pin (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.mjs).
+// Its sha256 must be --sha256, else the pin (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.ts).
 // Then every file must be one clang.json lists, with its sha256, and every file clang.json lists
 // must be there; anything else refuses the whole archive and leaves the output as it was.
 // --archive defaults to the pin's URL; a local path is read as is.
@@ -25,7 +25,7 @@ const fail = code => { throw new Error(code) }
 
 export { decompress } from './tar.ts'
 
-/** The entries of a tar (`readTar` in tar.mjs), refusals coded CLANG_IMAGE_ARCHIVE_*. */
+/** The entries of a tar (`readTar` in tar.ts), refusals coded CLANG_IMAGE_ARCHIVE_*. */
 export const readTar = tar => readTarEntries(tar, 'CLANG_IMAGE')
 
 /**
@@ -85,8 +85,8 @@ async function main() {
   const source = values.archive ?? CLANG_IMAGE_ARCHIVE.url
   const expected = values.sha256 ?? CLANG_IMAGE_ARCHIVE.sha256
   if (typeof source !== 'string' || !source || typeof expected !== 'string') {
-    fail('CLANG_IMAGE_ARCHIVE_UNPINNED: no published archive is pinned yet (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.mjs); ' +
-      'pass --archive <path or URL> --sha256 <hex>, or build it: scripts/build-clang-image.mjs')
+    fail('CLANG_IMAGE_ARCHIVE_UNPINNED: no published archive is pinned yet (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.ts); ' +
+      'pass --archive <path or URL> --sha256 <hex>, or build it: scripts/build-clang-image.ts')
   }
   let index
   try {

@@ -63,8 +63,8 @@ let
   records = if lib.hasPrefix "file:" pin.resolved
     then .. + "/${lib.removePrefix "file:" pin.resolved}"
     else pkgs.fetchurl { url = pin.resolved; hash = pin.integrity; };
-  validator = ../scripts/validate-wasi-abi.mjs;
-  abiRules = ../packages/wasm-os/src/wasi-abi.mjs; # the validator imports it
+  validator = ../scripts/validate-wasi-abi.ts;
+  abiRules = ../packages/wasm-os/src/wasi-abi.ts; # the validator imports it
   optimize = "-Oz --strip-debug --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int";
   recipe = builtins.hashString "sha256" (builtins.toJSON {
     inherit raw libRoot optimize;
@@ -80,11 +80,11 @@ in pkgs.runCommand "chronolog-wasi-${pname}-${version}" {
   mkdir -p node_modules/@chronolog/records
   tar xzf ${records} -C node_modules/@chronolog/records --strip-components=1
   mkdir -p scripts packages/wasm-os/src
-  cp ${validator} scripts/validate-wasi-abi.mjs
-  cp ${abiRules} packages/wasm-os/src/wasi-abi.mjs
+  cp ${validator} scripts/validate-wasi-abi.ts
+  cp ${abiRules} packages/wasm-os/src/wasi-abi.ts
   wasm-opt ${optimize} ${raw}/guest.wasm -o optimized.wasm
-  node scripts/validate-wasi-abi.mjs optimized.wasm --emit "$out" --name ${lib.escapeShellArg pname} \
+  node scripts/validate-wasi-abi.ts optimized.wasm --emit "$out" --name ${lib.escapeShellArg pname} \
     --version ${lib.escapeShellArg version} --recipe ${recipe} ${flags} \
     ${lib.optionalString (libRoot != null) "--lib-root ${libRoot}"}
-  node scripts/validate-wasi-abi.mjs --verify "$out" ${flags}
+  node scripts/validate-wasi-abi.ts --verify "$out" ${flags}
 ''

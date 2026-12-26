@@ -18,7 +18,7 @@
 #include "zlib.h"
 #include "hashes.h"
 
-/* The heap ends a little before the package's own limit (NODE_LIMITS in starter-packages.mjs): what is
+/* The heap ends a little before the package's own limit (NODE_LIMITS in starter-packages.ts): what is
  * left is for the error that says so. */
 enum { HEAP_LIMIT = 232 * 1024 * 1024, HEAP_RESERVE = 8 * 1024 * 1024 };
 
@@ -346,8 +346,8 @@ static uint8_t *bytes_of(JSContext *ctx, JSValueConst val, size_t *len) {
 #include "jit_runtime.h"
 
 /* How much of the stack in memory JavaScript may use: a program that nests its calls deeper gets a
- * RangeError before Chronolog's call-depth / frame-memory ceiling (tests/node-depth.test.mjs and
- * tests/node-prompt.test.mjs). Both one-shot (`js.wasm`, dynamic main) and job (`js-job.wasm`) run
+ * RangeError before Chronolog's call-depth / frame-memory ceiling (tests/node-depth.test.ts and
+ * tests/node-prompt.test.ts). Both one-shot (`js.wasm`, dynamic main) and job (`js-job.wasm`) run
  * under Chronolog's pausing lowering, so both use the 2048 KB JS stack cap. */
 #define STACK_LIMIT (2560 * 1024)
 
@@ -410,7 +410,7 @@ static JSValue js_ready(JSContext *ctx, JSValueConst this_val, int argc, JSValue
 }
 
 /* A run that a person started in a terminal without giving it any input: what it wants of its input, only a
- * job can hear from them (src/os-topic.mjs, NEEDS_TERMINAL). Not for its children, so not in the environment. */
+ * job can hear from them (src/os-topic.ts, NEEDS_TERMINAL). Not for its children, so not in the environment. */
 static int terminal_waits;
 static void asks_input(int32_t fd) {
     if (fd == 0 && terminal_waits) _exit(65536);

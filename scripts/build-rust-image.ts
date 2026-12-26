@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Pack the OS's Rust 1.90.0 toolchain (packages/nix-autoport/rust-toolchain) into the image:
-//   node scripts/build-rust-image.mjs [--from <tree>] [--check]
+//   node scripts/build-rust-image.ts [--from <tree>] [--check]
 // <tree> is `nix build --no-link --print-out-paths .#autoport.rust.tree` (built when --from is
 // not given): bin/mrustc.wasm and lib/ (precompiled Rust 1.90.0 wasm32-wasip1 stdlib sysroot).
 // Writes packages/nix-autoport/artifacts/rust/ and packages/nix-autoport/rust.json, which
-// rustImagePackages (packages/wasm-os/src/rust-image.mjs) turns into /pkg/mrustc.
+// rustImagePackages (packages/wasm-os/src/rust-image.ts) turns into /pkg/mrustc.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'

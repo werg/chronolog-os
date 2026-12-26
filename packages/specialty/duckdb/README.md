@@ -31,9 +31,9 @@ It never packages that host library. For offline builds, set `DUCKDB_HEADER`
 and `DUCKDB_NATIVE_TGZ` to the local copies of the pinned inputs.
 
 ```sh
-node packages/specialty/duckdb/build.mjs --test-native
+node packages/specialty/duckdb/build.ts --test-native
 python3 scripts/build-cc.py
-node packages/specialty/duckdb/build.mjs --object
+node packages/specialty/duckdb/build.ts --object
 ```
 
 The second step requires Zig 0.14.1. The third uses `unzip`, the pinned
@@ -47,14 +47,14 @@ qualification suite under `wasi-proc-v3`:
 
 ```sh
 OUT=$(nix build --cores 2 --max-jobs 1 --no-link --print-out-paths .#duckdb)
-node packages/specialty/duckdb/build.mjs --qualify "$OUT/duckdb.wasm"
+node packages/specialty/duckdb/build.ts --qualify "$OUT/duckdb.wasm"
 ```
 
 You can also link an independently supplied static archive with `--link`:
 
 ```sh
 npm ci --ignore-scripts
-node packages/specialty/duckdb/build.mjs --link "$DUCKDB_WASI_ARCHIVE" "$DUCKDB_WASI_SHA256"
+node packages/specialty/duckdb/build.ts --link "$DUCKDB_WASI_ARCHIVE" "$DUCKDB_WASI_SHA256"
 ```
 
 The link step checks the archive, compiles the frontend, links the engine,

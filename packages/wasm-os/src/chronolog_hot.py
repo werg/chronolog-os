@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """
 chronolog_hot: finds the functions and hot loops that are worth compiling and has chronolog_jit
-compile them. It is loaded with every Python, so it is small and imports nothing; the compiler is
+compile them. It is loaded with every Python, so it is small and imports only what is built in; the compiler is
 loaded only with the first hot function or hot loop.
 
 - `PY_START` reports the first call of every non-library function. Both numeric/array functions
@@ -13,6 +13,7 @@ loaded only with the first hot function or hot loop.
   and runs the remaining iterations natively in Wasm (On-Stack Replacement).
 """
 
+import gc
 import sys
 
 TOOL, TOOL_ID, CALLS, OSR_THRESHOLD = 'chronolog_jit', 4, 2000, 64
@@ -54,6 +55,18 @@ def candidate(code, names):
     return 2 if loops or code.co_name in code.co_names else CALLS
 
 
+def _compiler():
+    """The compiler, or None while it cannot be loaded: that puts modules into `sys.modules`, over which the
+    program may be going just now, and Python ends such a loop with an error."""
+    found = sys.modules.get('chronolog_jit')
+    if found is None or 'chronolog_kernels' not in sys.modules:
+        if any(type(user).__name__.startswith('dict_') and type(user).__name__.endswith('iterator') for user in gc.get_referrers(sys.modules)):
+            return None
+        import chronolog_jit as found
+        import chronolog_kernels  # noqa: F401
+    return found
+
+
 def enable(threshold=None):
     """Compile hot functions and loops from now on; each function after `threshold` calls, if given."""
     disable()
@@ -77,11 +90,14 @@ def enable(threshold=None):
         found[1] -= 1
         if found[1] > 0:
             return None
-        del waiting[id(code)]
         busy = True
         try:
-            import chronolog_jit
-            chronolog_jit.tier_up(code, sys._getframe(1))
+            compiler = _compiler()
+            if compiler is None:
+                found[1] = CALLS
+                return None
+            del waiting[id(code)]
+            compiler.tier_up(code, sys._getframe(1))
         finally:
             busy = False
         return done
@@ -108,8 +124,11 @@ def enable(threshold=None):
         busy = True
         ok = False
         try:
-            import chronolog_jit
-            ok = chronolog_jit.osr_loop(code, sys._getframe(1), destination_offset)
+            compiler = _compiler()
+            if compiler is None:
+                entry[1] = -CALLS
+                return None
+            ok = compiler.osr_loop(code, sys._getframe(1), destination_offset)
         finally:
             busy = False
         if ok:

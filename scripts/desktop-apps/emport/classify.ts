@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Build-time convertibility check. Every import of an Emscripten module gets
-// one category; the runtime (capture.mjs) implements or traps each category.
+// one category; the runtime (capture.ts) implements or traps each category.
 import { parseWasm } from './wasm.ts'
 
 // Categories the capture keeps, replaces or traps. A trap stops the program

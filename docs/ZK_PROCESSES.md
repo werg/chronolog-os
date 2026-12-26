@@ -66,7 +66,7 @@ The receipt check is `chronolog_proc.zk_verify`: the runtime runs Chronolog's pi
 natively for a fixed charge (20 M fuel), so `zk verify` costs about 70 M of the default 500 M
 budget. `--portable` interprets the verifier in the process instead (over 500 M).
 
-On the host, `packages/wasm-os/src/zk.mjs` offers two equivalent checks:
+On the host, `packages/wasm-os/src/zk.ts` offers two equivalent checks:
 - `verifyProcessProof(bundle, { trustedJetImage, expect })` loads the bundle's blobs (each must
   hash to its reference) and runs Chronolog's `verifyWasiProcessProof` with the pinned verifier
   (a part of its package, loaded when first needed; about 100 ms), binding the statement to
@@ -145,7 +145,7 @@ process.
 
 ## Verification
 
-`tests/zk-processes.test.mjs` checks that sound proofs — on the pinned reference guest (`base64`)
+`tests/zk-processes.test.ts` checks that sound proofs — on the pinned reference guest (`base64`)
 and on a jet (`notes.jet`) when its image is trusted — are accepted on the host, inside a process
 (`zk verify`), and via `chronolog zk verify`, while proofs from an earlier guest (`pipeline`),
 untrusted jet images, or a changed output, read set, journal, module, or stdout are refused, along

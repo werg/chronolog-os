@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Fetch the preinstalled image's files (packages/nix-autoport/artifacts/ without clang/, and jobs/)
-// as one checked archive, as scripts/fetch-clang-image.mjs does for the C/C++ toolchain:
-//   node scripts/fetch-os-image.mjs [--archive <path or https URL>] [--verify] [--force]
-// packages/nix-autoport/image-files.json (written by scripts/pack-os-image.mjs) is the index: every
+// as one checked archive, as scripts/fetch-clang-image.ts does for the C/C++ toolchain:
+//   node scripts/fetch-os-image.ts [--archive <path or https URL>] [--verify] [--force]
+// packages/nix-autoport/image-files.json (written by scripts/pack-os-image.ts) is the index: every
 // file's sha256, below packages/nix-autoport/, and the published archive's name, URL and sha256.
 // The archive is checked against its sha256, then every file against the index, and every indexed
 // file must be there; anything else refuses the whole archive and leaves the files as they were.
@@ -13,7 +13,7 @@
 // When every indexed file is present and matches (checked once; .image-fetched beside the index keeps
 // what was found there), nothing is fetched; --verify checks every file's digest again. A new index
 // replaces the files an earlier one brought. Files that neither has (a local rebuild) are never
-// replaced unless --force: index them with scripts/pack-os-image.mjs.
+// replaced unless --force: index them with scripts/pack-os-image.ts.
 // The image's other indexes (preinstalled.json, jobs.json, python.json, tool-builds.json) name files
 // too: one that image-files.json does not have, or has otherwise, is an error (`imageGap`).
 import { createHash } from 'node:crypto'
@@ -34,7 +34,7 @@ const fail = (code, cause?) => { throw new Error(code, cause === undefined ? und
 
 /**
  * Whether `path` (below packages/nix-autoport/) is one of the image's fetched files: everything in
- * artifacts/ except the Clang toolchain (fetched by fetch-clang-image.mjs) and the jobs.
+ * artifacts/ except the Clang toolchain (fetched by fetch-clang-image.ts) and the jobs.
  */
 export function isImageFile(path) {
   if (path.startsWith('jobs/')) return true
@@ -48,7 +48,7 @@ export type ImageFilesIndex = { format: string, archive: { name: string, url: st
 /** The index in `dir`, checked. */
 export function readImageIndex(dir: string = IMAGE_DIR): ImageFilesIndex {
   const path = join(dir, OS_IMAGE_INDEX)
-  if (!existsSync(path)) fail(`OS_IMAGE_INDEX_MISSING:${path}: make it with scripts/pack-os-image.mjs`)
+  if (!existsSync(path)) fail(`OS_IMAGE_INDEX_MISSING:${path}: make it with scripts/pack-os-image.ts`)
   let index
   try { index = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { fail(`OS_IMAGE_INDEX_INVALID:${path}`, error) }
   const archive = index?.archive
@@ -98,9 +98,9 @@ export function imageGap(dir: string, index: ImageFilesIndex) {
     const packed = Object.hasOwn(index.files, path) ? index.files[path] : null
     if (packed !== null && (digest === null || digest === packed)) continue
     const here = existsSync(join(dir, path)) ? sha256(readFileSync(join(dir, path))) : null
-    if (here === null) return `OS_IMAGE_FILE_NOWHERE:${path}: named by an index of the image, but neither in image-files.json nor here; build the image again, then run node scripts/pack-os-image.mjs`
-    if (digest !== null && here !== digest) return `OS_IMAGE_FILE_DRIFT:${path}: not the file that the image's index names; build the image again, then run node scripts/pack-os-image.mjs`
-    return `OS_IMAGE_NOT_PACKED:${path}: image-files.json does not have this file as it is; run node scripts/pack-os-image.mjs`
+    if (here === null) return `OS_IMAGE_FILE_NOWHERE:${path}: named by an index of the image, but neither in image-files.json nor here; build the image again, then run node scripts/pack-os-image.ts`
+    if (digest !== null && here !== digest) return `OS_IMAGE_FILE_DRIFT:${path}: not the file that the image's index names; build the image again, then run node scripts/pack-os-image.ts`
+    return `OS_IMAGE_NOT_PACKED:${path}: image-files.json does not have this file as it is; run node scripts/pack-os-image.ts`
   }
   return null
 }
@@ -237,11 +237,11 @@ export async function fetchOsImage({ dir = IMAGE_DIR, archive = null, verify = f
     if (!stamped) writeFileSync(stamp, JSON.stringify(index))
     return { fetched: false, reason: 'present' }
   }
-  // Never replace files someone built here (scripts/nix-autoport.mjs, build-python-image.mjs, ...).
+  // Never replace files someone built here (scripts/nix-autoport.ts, build-python-image.ts, ...).
   const changed = force ? null : firstLocalChange(dir, installed ? [index, installed] : [index])
   if (changed !== null) {
     fail(`OS_IMAGE_LOCAL_CHANGES:${changed}: the image files differ from image-files.json; ` +
-      'index them with scripts/pack-os-image.mjs, or replace them with scripts/fetch-os-image.mjs --force')
+      'index them with scripts/pack-os-image.ts, or replace them with scripts/fetch-os-image.ts --force')
   }
   rmSync(stamp, { force: true })
   const cached = join(cacheDir, `${index.archive.sha256}.tar.zst`)

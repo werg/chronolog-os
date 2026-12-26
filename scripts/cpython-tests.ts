@@ -3,7 +3,7 @@
 // CPython's own test suite on the image's CPython, to find system functions the OS lacks or gets
 // wrong. A tool for a person, not a check of this repository: nothing keeps a list of what passes.
 //
-//   node scripts/cpython-tests.mjs [options] module[:-Name,-Name...] ...
+//   node scripts/cpython-tests.ts [options] module[:-Name,-Name...] ...
 //
 // A module is `os` or `test_os`; `os:-FDTests` leaves out every test whose id contains a name.
 // Each runs under unittest in its own sandboxed process (wasi-proc-v3, posix-processes-v1) with the
@@ -39,7 +39,7 @@ const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: {
   'lib-test': { type: 'string' }, 'as-wasi': { type: 'boolean' }, compile: { type: 'boolean' }, 'per-class': { type: 'boolean' }, python: { type: 'string' }, materializer: { type: 'string' }, json: { type: 'string' }, fuel: { type: 'string' }, seconds: { type: 'string' },
 } })
-if (positionals.length === 0) throw new Error('usage: node scripts/cpython-tests.mjs [--lib-test DIR] [--python DIR] [--materializer FILE] [--json FILE] [--fuel N] [--per-class] module...')
+if (positionals.length === 0) throw new Error('usage: node scripts/cpython-tests.ts [--lib-test DIR] [--python DIR] [--materializer FILE] [--json FILE] [--fuel N] [--per-class] module...')
 const { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } = options.materializer
   ? await import(pathToFileURL(resolve(options.materializer)).href)
   : await import('@chronolog/materializer')

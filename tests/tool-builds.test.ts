@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The coding tools' one-shot builds are made once, when the image is packed
-// (scripts/build-tool-builds.mjs: artifacts/tool-builds/ and tool-builds.json). Preparing an image
+// (scripts/build-tool-builds.ts: artifacts/tool-builds/ and tool-builds.json). Preparing an image
 // pins them (`tool.builds`) and neither builds nor stores one, but for the shell's, which every OS runs; a host stores them (`storeOsImageBuilds`) and a device's
-// first run fetches the build it takes (python-pinned-builds.test.mjs has the real image). Two
+// first run fetches the build it takes (python-pinned-builds.test.ts has the real image). Two
 // synthetic programs and a stand-in build function stand for the tools and Chronolog's `wasiProcV3Build`.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'

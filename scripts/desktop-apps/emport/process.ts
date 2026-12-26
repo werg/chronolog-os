@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Disposable instances for replayableProcess (packages/wasm-os/src/interaction.mjs).
+// Disposable instances for replayableProcess (packages/wasm-os/src/interaction.ts).
 // open() boots a fresh module and returns { capture, close }. A command is
 // { frames, events }: the events enter the first frame and every frame ends
 // at an idle stack. Effectful imports trap, so a finished command has no

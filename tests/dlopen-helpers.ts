@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A C job that loads a shared library while it runs (tests/fixtures/dlopen-job): the main asks for a
 // library, dlopens it and calls its ask(), which waits for a name inside the library. Used with the
-// committed fixture builds (tests/dlopen-jobs.test.mjs) and with the OS's own cc (tests/clang.test.mjs).
+// committed fixture builds (tests/dlopen-jobs.test.ts) and with the OS's own cc (tests/clang.test.ts).
 import assert from 'node:assert/strict'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.ts'

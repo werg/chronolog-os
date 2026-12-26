@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! A source tree (nixpkgs, or any other) as a mounted package serves it: an index of names and
 //! sizes, and the files' contents in blocks, of which an evaluation reads only those it needs.
-//! `source-tree.mjs` writes the format; every multi-byte number is little-endian.
+//! `source-tree.ts` writes the format; every multi-byte number is little-endian.
 //!
 //! ```text
 //! source.json    what the tree is: name, narHash, store path, revision, lastModified

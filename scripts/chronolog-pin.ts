@@ -192,7 +192,7 @@ async function main() {
     console.log(`installed @chronolog/* of werg/chronolog@${installFromLocal(values['from-local'], values.rev)}; npm ci goes back to the pins`)
     return
   }
-  assert(values['from-npm'], 'usage: node scripts/chronolog-pin.mjs --from-npm <version> | --from-local <repository> [--rev <commit>] | --check [--allow-canary]')
+  assert(values['from-npm'], 'usage: node scripts/chronolog-pin.ts --from-npm <version> | --from-local <repository> [--rev <commit>] | --check [--allow-canary]')
   pinFromNpm(values['from-npm'])
   console.log(`pinned ${Object.keys(PACKAGES).length} @chronolog/* packages to npm @${values['from-npm']}`)
 }

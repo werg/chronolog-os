@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// node scripts/build-quickjs-wasi.mjs [--check] with Zig 0.14.1, curl and tar.
+// node scripts/build-quickjs-wasi.ts [--check] with Zig 0.14.1, curl and tar.
 import { createHash } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -12,7 +12,7 @@ const CACHE_DIR = join(ROOT, 'packages/wasm-os/target/quickjs-ng-src')
 const MAIN_C = join(ROOT, 'packages/wasm-os/crates/chronolog-js/quickjs_main.c')
 const LIB_DIR = join(ROOT, 'packages/wasm-os/crates/chronolog-js/lib')
 const OUT_WASM = join(ROOT, 'packages/wasm-os-tools/artifacts/js.wasm')
-/** What a terminal runs, before scripts/build-tools-job.mjs makes it pausable. */
+/** What a terminal runs, before scripts/build-tools-job.ts makes it pausable. */
 const JOB_WASM = join(ROOT, 'packages/wasm-os/target/js-job.wasm')
 const tmp = join(CACHE_DIR, 'js.wasm')
 const ZIG = process.env.ZIG || (existsSync(`${process.env.HOME}/.local/bin/zig`) ? `${process.env.HOME}/.local/bin/zig` : 'zig')

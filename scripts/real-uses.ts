@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Use converted nixpkgs packages for real (packages/nix-autoport/real-uses.mjs) and check the results.
-//   node scripts/real-uses.mjs <converted output>...    outputs of `nix build .#autoport.<target>.<attr>`
-//   node scripts/real-uses.mjs --catalogue [<attr>...]  the packages of the catalogue
-//   node scripts/real-uses.mjs --native [<attr>...]     what the native builds of the catalogue's nixpkgs
+// Use converted nixpkgs packages for real (packages/nix-autoport/real-uses.ts) and check the results.
+//   node scripts/real-uses.ts <converted output>...    outputs of `nix build .#autoport.<target>.<attr>`
+//   node scripts/real-uses.ts --catalogue [<attr>...]  the packages of the catalogue
+//   node scripts/real-uses.ts --native [<attr>...]     what the native builds of the catalogue's nixpkgs
 //                                                       print; from the binary cache, never built here
 // One line for each use. A FAIL makes the exit status 1; a use whose commands are not all here is a
 // SKIP, which checks nothing: name the outputs that have them too.
@@ -69,7 +69,7 @@ async function main() {
     await provideNixPackages(cas, source, source.catalogue.packages.flatMap(p => p.commands.map(c => c.ref)))
     for (const pkg of source.catalogue.packages) packages.push({ attr: pkg.attr, commands: pkg.commands.map(c => ({ name: c.name, pkgRef: c.ref })) })
   } else {
-    if (!positionals.length) throw new Error('usage: real-uses.mjs [--catalogue | --native] <converted output or attribute>...')
+    if (!positionals.length) throw new Error('usage: real-uses.ts [--catalogue | --native] <converted output or attribute>...')
     for (const output of positionals) packages.push(await packageOutput(cas, output, { build: { drvPath: '', outPath: output, narHash: null } }))
   }
   await provenCommands(cas, packages, { report, only: values.catalogue && positionals.length ? new Set(positionals) : undefined })

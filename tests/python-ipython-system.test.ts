@@ -14,7 +14,7 @@ import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
 const needs = (!existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first') ||
-  (!existsSync(`${PREINSTALLED_DIR}/python.json`) && 'build the Python image: node scripts/build-python-image.mjs')
+  (!existsSync(`${PREINSTALLED_DIR}/python.json`) && 'build the Python image: node scripts/build-python-image.ts')
 
 test('!cmd in IPython runs through subprocess: its output joins the cell and _exit_code is its status', {
   skip: needs, timeout: 600_000,

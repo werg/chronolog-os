@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Browser-safe: performing the root run a passed `sudo` vote allows. The vote decides (os-topic.mjs,
-// os-services-topic.mjs): this submits exactly the command that was voted on, and the OS refuses it
+// Browser-safe: performing the root run a passed `sudo` vote allows. The vote decides (os-topic.ts,
+// os-services-topic.ts): this submits exactly the command that was voted on, and the OS refuses it
 // for anyone but the requester, for any other command, and without a passed vote.
 import { parseCasRef, readWasiProcV3Descriptor, wasiProcV3Packages } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation } from './operation.ts'
@@ -37,7 +37,7 @@ export interface RunApprovedOptions {
   domain?: string
   sudo?: string // the sudo topic (default: the one the OS's binding names, else `sudo`)
   operationId?: string // the same request runs under the same id, so a retry finds the first run (and a second one the log refuses)
-  provide?: ((refs: CasRef[]) => Promise<void>) | null // brings the packages the command installs into `app.cas`, from where they go to the log's host with the run: `refs => provideNixPackages(app.cas, source, refs)` (nix-catalogue-node.mjs). Leave it out where the host holds the catalogue.
+  provide?: ((refs: CasRef[]) => Promise<void>) | null // brings the packages the command installs into `app.cas`, from where they go to the log's host with the run: `refs => provideNixPackages(app.cas, source, refs)` (nix-catalogue-node.ts). Leave it out where the host holds the catalogue.
 }
 /**
  * Run an approved request once, as root. Returns what the log made of it: `{ outcome, code }`. A request

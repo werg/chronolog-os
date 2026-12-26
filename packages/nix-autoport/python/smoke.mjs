@@ -11,9 +11,9 @@ import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
-import { SHELL_WASM_PATH } from '../../wasm-os/src/os.mjs'
-import { putWasiToolPackage } from '../../wasm-os/src/wasi-package.mjs'
-import { putPythonImage } from './package.mjs'
+import { SHELL_WASM_PATH } from '../../wasm-os/src/os.ts'
+import { putWasiToolPackage } from '../../wasm-os/src/wasi-package.ts'
+import { putPythonImage } from './package.ts'
 
 export const CASES = {
   base: {

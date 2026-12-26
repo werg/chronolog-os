@@ -15,7 +15,7 @@ const qualifying = mode === '--qualify'
 if (!(linking ? archive && /^[a-f0-9]{64}$/u.test(digest)
   : qualifying ? Boolean(archive) && (!digest || /^[a-f0-9]{64}$/u.test(digest))
   : ['--object', '--test-native'].includes(mode) && !archive)) {
-  throw new Error('Usage: node build.mjs --test-native | --object | --link libduckdb.a SHA256 | --qualify duckdb.wasm [SHA256]')
+  throw new Error('Usage: node build.ts --test-native | --object | --link libduckdb.a SHA256 | --qualify duckdb.wasm [SHA256]')
 }
 
 function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex') }

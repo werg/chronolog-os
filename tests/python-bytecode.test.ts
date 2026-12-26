@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Python bytecode for builds (`chronolog env lock --precompile`, scripts/build-python-image.mjs) is
-// compiled by the image's own CPython (packages/wasm-os/src/python-node.mjs): no Python on the host.
+// Python bytecode for builds (`chronolog env lock --precompile`, scripts/build-python-image.ts) is
+// compiled by the image's own CPython (packages/wasm-os/src/python-node.ts): no Python on the host.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pythonBytecode } from '../packages/wasm-os/src/python-libs.ts'

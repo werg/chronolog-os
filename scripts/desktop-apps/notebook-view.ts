@@ -169,7 +169,7 @@ function outputNodes(outputs) {
 // A run names the source it executed (run.of): outputs of an earlier source are kept and say so.
 const staleRun = cell => cell.cell_type === 'code' && typeof cell.run?.of === 'string' && cell.run.of !== sourceStamp(cell.source)
 // The run record a cell keeps: which run it shows (its kernel and request, the process tree's
-// record of it: kernel-runs.mjs), when, and the source it ran, when known. Who ran it is never the
+// record of it: kernel-runs.ts), when, and the source it ran, when known. Who ran it is never the
 // document's word: the Desktop reads it from the run's signed record.
 const runRecord = (run, source) => ({ ...(run ?? {}), ...(typeof source === 'string' && { of: sourceStamp(source) }) })
 const namesRun = run => typeof run?.pid === 'string' && typeof run?.request === 'string'
@@ -366,7 +366,7 @@ function renderOutputs(cell, into) {
   }
 }
 
-// Code colours: CSS variables with a light and a dark value, each 4.5:1 on the editor (notebook-theme.mjs)
+// Code colours: CSS variables with a light and a dark value, each 4.5:1 on the editor (notebook-theme.ts)
 const codeColours = HighlightStyle.define(highlightSpecs(tags))
 // An editor is a text box with a name ("Cell 3 code"), and it is focusable itself: its scroller scrolls
 // sideways on a long line, and a scrolling region must be reachable from the keyboard (axe: aria-input-field-name,

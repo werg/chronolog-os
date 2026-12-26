@@ -107,7 +107,7 @@ let
           buildPhase = ''
             $CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
               -isystem wrap -idirafter include -c compat.c -o compat.o
-            $CC -O2 -DWASI_ALONE -c ${../wasi-posix/src/openat.c} -o openat.o
+            $CC -O2 -DWASI_ALONE -D_WASI_EMULATED_PROCESS_CLOCKS -c ${../wasi-posix/src/openat.c} -o openat.o
             $AR rcs libchronolog-wasi-compat.a compat.o openat.o
           '';
           installPhase = "install -Dm444 libchronolog-wasi-compat.a $out/lib/libchronolog-wasi-compat.a";
@@ -459,10 +459,10 @@ in lib.genAttrs targets lazy // {
   # CPython with statically linked extension modules (python/default.nix): autoport.python.ext.<attr>,
   # autoport.python.image.<name>. Its python.json names what it was built from by store path.
   python = import ./python { inherit native; };
-  # The OS's C/C++ toolchain (clang/default.nix): autoport.clang.tree for build-clang-image.mjs,
+  # The OS's C/C++ toolchain (clang/default.nix): autoport.clang.tree for build-clang-image.ts,
   # autoport.clang.llvm (Clang + LLD from source, the heavy part), autoport.clang.sysroot.
   clang = import ./clang { inherit native; };
   # The OS's Rust 1.90.0 toolchain (rust-toolchain/default.nix): autoport.rust.tree for
-  # build-rust-image.mjs (mrustc.wasm + precompiled Rust 1.90.0 wasm32-wasip1 stdlib sysroot).
+  # build-rust-image.ts (mrustc.wasm + precompiled Rust 1.90.0 wasm32-wasip1 stdlib sysroot).
   rust = import ./rust-toolchain { inherit native; };
 }

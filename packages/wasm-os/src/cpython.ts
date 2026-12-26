@@ -95,7 +95,7 @@ const bridge = readFileSync(new URL('./chronolog.py', import.meta.url))
 // The IPython session driver imports IPython only when used. Mount the pinned
 // IPython libraries (the python preset does) to run `python3 -m chronolog_ipython`.
 const ipythonDriver = readFileSync(new URL('./chronolog_ipython.py', import.meta.url))
-// The notebook kernel (`python3 -m chronolog_kernel`, notebook-kernel.mjs) uses
+// The notebook kernel (`python3 -m chronolog_kernel`, notebook-kernel.ts) uses
 // IPython when it is mounted and the standard library otherwise.
 const kernelDriver = readFileSync(new URL('./chronolog_kernel.py', import.meta.url))
 const source = (name: string) => readFileSync(new URL(name, import.meta.url))

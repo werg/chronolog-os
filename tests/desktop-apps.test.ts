@@ -18,7 +18,7 @@ test('an incomplete app build preserves the previous entry', async t => {
   assert.equal(await readFile(join(root,'puzzles/index.html'),'utf8'),'original')
 })
 
-// The document the bridge labels and speaks through (bridge.mjs label() and announce()).
+// The document the bridge labels and speaks through (bridge.ts label() and announce()).
 function fakeDocument() {
   const element = tagName => ({ tagName, hidden: false, children: ([] as unknown[]), attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
     setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })

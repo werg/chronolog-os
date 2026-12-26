@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Prints which files of a packed source tree an evaluation reads (build-nix-eval.mjs): `{ log }`, in
+// Prints which files of a packed source tree an evaluation reads (build-nix-eval.ts): `{ log }`, in
 // order. `node:wasi` runs the module here, on the building machine; an OS runs it in its reducer.
 import { closeSync, openSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

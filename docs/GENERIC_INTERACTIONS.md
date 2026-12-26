@@ -13,7 +13,7 @@ Start with a trusted, single-file, offline document that derives its view from i
 
 ```sh
 desktop=../tendriller/docs/tutorial/templates/desktop
-node scripts/desktop-apps/control-app.mjs tests/fixtures/control-calculator.html "$desktop/sum.json"
+node scripts/desktop-apps/control-app.ts tests/fixtures/control-calculator.html "$desktop/sum.json"
 ```
 
 Add the following entry to the template's `gui-catalog.mjs` array before provisioning the page. The asset name and ID must agree.
@@ -30,11 +30,11 @@ The wrapper installs the existing private message channel, an offline content po
 
 | Mechanism | What the implementation uses | Limits |
 | --- | --- | --- |
-| Framework capture | [Control surface](../packages/wasm-os/src/control-surface.mjs) traverses native inputs, selections, open shadow roots and supported ARIA controls. Replay uses native setters and events. | A canvas-only widget, a hidden heap or a closed shadow root may have no reconstructible controls. A Qt or GTK app needs an exposed surface or a dedicated interpreter. |
-| Speculative ordering | [Interaction experiments](../packages/wasm-os/src/interaction.mjs) execute A then B and B then A from independent copies, with metered fresh WASI instances for portable packages. | Up to 47 intervening inputs within a single fuel budget, same grant and build. No retry after an uncertain submission. |
+| Framework capture | [Control surface](../packages/wasm-os/src/control-surface.ts) traverses native inputs, selections, open shadow roots and supported ARIA controls. Replay uses native setters and events. | A canvas-only widget, a hidden heap or a closed shadow root may have no reconstructible controls. A Qt or GTK app needs an exposed surface or a dedicated interpreter. |
+| Speculative ordering | [Interaction experiments](../packages/wasm-os/src/interaction.ts) execute A then B and B then A from independent copies, with metered fresh WASI instances for portable packages. | Up to 47 intervening inputs within a single fuel budget, same grant and build. No retry after an uncertain submission. |
 | Interaction boundaries | A portable step ends when the linked program returns its fixed-size image. Controls group adjacent edits, retain activations in order, and sample the projection until quiet. The bridge checks pointer and composition state. | A quiet projection cannot establish that arbitrary background tasks are complete. Oversized commands fall back to checkpoints. |
 | Equivalence | The observer records a complete checkpoint digest and optional persistent, structural and visual digests. Both copies can receive the same follow-up sequence. | A passing sample only covers those steps. The portable UI checks state bytes and pixels separately and uses their combined digest for exact equality. Local probe fuel is reported separately from the charge on the accepted step. |
-| State discovery | Desktop recognizes UTF-8 text, structured JSON, stable collections, embedded documents and fixed-size PNGs. A fresh iframe must restore the candidate and save it again. [Persistent surfaces](../packages/wasm-os/src/persistent-surface.mjs) compare path entries, keyed rows and Unicode text. | Unknown bytes, overlapping edits, reordered identities, unsupported transparency and failed restoration retain a recovery proposal. Row comparison requires an explicit unique key. |
+| State discovery | Desktop recognizes UTF-8 text, structured JSON, stable collections, embedded documents and fixed-size PNGs. A fresh iframe must restore the candidate and save it again. [Persistent surfaces](../packages/wasm-os/src/persistent-surface.ts) compare path entries, keyed rows and Unicode text. | Unknown bytes, overlapping edits, reordered identities, unsupported transparency and failed restoration retain a recovery proposal. Row comparison requires an explicit unique key. |
 
 ## Choosing how to handle a race
 
@@ -67,7 +67,7 @@ The tab retains a held portable input in page-scoped browser storage when availa
 
 Different inputs are not automatically independent. Rotate two different tiles in the Net puzzle and the final board can look identical in either order. Undo still tells the two histories apart, because each remembers a different last move. That is why a comparison runs follow-up actions after the pair and reports the first one that differs.
 
-The unit of replication is still the process and its accepted history. An experiment asks a narrower question about one build, starting point and observation. `replayableProcess` in [interaction.mjs](../packages/wasm-os/src/interaction.mjs) opens a fresh instance, restores a copied checkpoint, and applies the recorded actions. Every step must report rest, no external effects and a bounded cost. The driver validates supplied observation digests, then tries the reversed pair from a fresh restore. Both orders share a budget. A suffix of up to eight probes can expose a hidden difference. The driver closes each instance on failure and cancellation. An adapter still has to enforce isolation and accurately report cost. The driver cannot sandbox arbitrary JavaScript.
+The unit of replication is still the process and its accepted history. An experiment asks a narrower question about one build, starting point and observation. `replayableProcess` in [interaction.ts](../packages/wasm-os/src/interaction.ts) opens a fresh instance, restores a copied checkpoint, and applies the recorded actions. Every step must report rest, no external effects and a bounded cost. The driver validates supplied observation digests, then tries the reversed pair from a fresh restore. Both orders share a budget. A suffix of up to eight probes can expose a hidden difference. The driver closes each instance on failure and cancellation. An adapter still has to enforce isolation and accurately report cost. The driver cannot sandbox arbitrary JavaScript.
 
 The Desktop uses these comparisons in two places. **Compare orders** in a portable package window runs both orders of the last two inputs, and strict mode repeats the comparison at each intervening checkpoint before it moves a held input, unless the package's commutation profile already settles every pair. For a GUI app with a command interpreter, high trust replays your one action on a hidden copy of the accepted head, then checks the copy's observation after a restore and resave. Strict mode does the same when the app's profile says the action commutes with every intervening one. Results stay in the browser that ran them. Only the signed step that follows enters the shared history.
 
@@ -76,7 +76,7 @@ The Desktop uses these comparisons in two places. **Compare orders** in a portab
 From the OS checkout and a sibling Tendriller checkout on Node 24, use the same test app and packages as the automated checks.
 
 ```sh
-node scripts/desktop-apps/control-app.mjs tests/fixtures/control-calculator.html /tmp/sum.json
+node scripts/desktop-apps/control-app.ts tests/fixtures/control-calculator.html /tmp/sum.json
 cd ../tendriller
 npm ci --ignore-scripts
 npm run build:artifacts

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Usage: node scripts/bench-shell.mjs [baseline.wasm]
+// Usage: node scripts/bench-shell.ts [baseline.wasm]
 // Alternate across independent OS descriptors on the same VFS and report
 // warm timings, retaining the deterministic fuel measurement.
 import assert from 'node:assert/strict'

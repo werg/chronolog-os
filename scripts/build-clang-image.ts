@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Pack the OS's C/C++ toolchain (packages/nix-autoport/clang) into the image package:
-//   node scripts/build-clang-image.mjs [--from <tree>] [--check]
+//   node scripts/build-clang-image.ts [--from <tree>] [--check]
 // <tree> is `nix build --print-out-paths .#autoport.clang.tree` (built when --from is not given):
 // bin/llvm.wasm (Clang, LLD and binutils as one program), bin/cc.wasm (the gcc-style driver) and
 // lib/ (wasi-sdk 34's sysroot, Clang's resource headers and builtins, libchronolog-posix). Writes
 // packages/nix-autoport/artifacts/clang/ and packages/nix-autoport/clang.json, which
-// clangImagePackages (packages/wasm-os/src/clang-image.mjs) turns into /pkg commands.
+// clangImagePackages (packages/wasm-os/src/clang-image.ts) turns into /pkg commands.
 // `--check` rebuilds the index from <tree> and fails on any difference from the committed files.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

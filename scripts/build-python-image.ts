@@ -3,14 +3,14 @@
 // The image's Python: /pkg/python3 and the pinned IPython libraries and pip, written to
 // packages/nix-autoport/artifacts/ with their index, python.json (pythonImagePackages reads it).
 //
-//   node scripts/build-python-image.mjs --from <dir>     an interpreter image (.#autoport.python.image.dynamic)
+//   node scripts/build-python-image.ts --from <dir>     an interpreter image (.#autoport.python.image.dynamic)
 //   ... --wheelhouse <dir>                               DX12's wheelhouse (.#autoport.python.wheelhouse; default <from>/wheels)
 //   ... --check                                          rebuild and compare with the committed files
 //   ... --no-builds                                      leave out the one-shot builds (below)
-//   node scripts/build-python-image.mjs --drivers [--sqlite3 <dir>]
+//   node scripts/build-python-image.ts --drivers [--sqlite3 <dir>]
 //                                                        only the Chronolog modules (and `_sqlite3`, from
 //                                                        .#autoport.python.sqlite3) into the committed image
-//   node scripts/build-python-image.mjs --builds         only the one-shot builds, anew from the image's own modules:
+//   node scripts/build-python-image.ts --builds         only the one-shot builds, anew from the image's own modules:
 //                                                        after a Chronolog that makes or names them another way
 //
 // The slot, artifacts/python3/, holds bin/python3.wasm, lib/python3.13/, include/python3.13/ and
@@ -34,8 +34,8 @@
 // the index next to the digest of their source (`builds.programs`), so the interpreter package pins
 // them (`tool.builds`) and a first start or `import numpy` on any device takes them instead of
 // lowering; a device that verifies builds rebuilds them and compares. The builds a Python job takes
-// of the extension modules (`jobBuilds`, scripts/build-python-job-builds.mjs) stay as they are here:
-// scripts/pack-os-image.mjs brings them up to date.
+// of the extension modules (`jobBuilds`, scripts/build-python-job-builds.ts) stay as they are here:
+// scripts/pack-os-image.ts brings them up to date.
 import { createHash } from 'node:crypto'
 import { WASI_PROC_V3_BUILDER, wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/materializer'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

@@ -1,4 +1,4 @@
-// What a process printed, followed from record to record (packages/wasm-os/src/run-output.mjs). A
+// What a process printed, followed from record to record (packages/wasm-os/src/run-output.ts). A
 // record holds all of it until that is too long, then the end of it and the whole length.
 import assert from 'node:assert/strict'
 import test from 'node:test'

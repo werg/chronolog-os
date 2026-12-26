@@ -108,12 +108,12 @@ You need Node 24, npm and Git. WASI builds need Nix with flakes; Rust packages n
 
 ```sh
 npm ci --ignore-scripts
-node scripts/fetch-os-image.mjs   # the OS image's files, about 110 MB, kept in ~/.cache
+node scripts/fetch-os-image.ts   # the OS image's files, about 110 MB, kept in ~/.cache
 npm test                          # same as npm run verify
 npm run test:rust                 # for Rust changes
 ```
 
-`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.mjs <test file>` or `--group <name>`.
+`npm test` type-checks every JavaScript file (`npm run typecheck`), fetches the OS image, checks the Chronolog packages, then runs the models, portable tests and VFS chaos suite. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.ts <test file>` or `--group <name>`.
 
 Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification guide](docs/VERIFICATION.md). They list what must stay identical across execution paths and which checks each kind of change needs.
 
@@ -129,7 +129,7 @@ The [flake](flake.nix) and [lock file](flake.lock) pin Nixpkgs and the Rust over
 
 ```sh
 nix build .#wasi.cmark
-node scripts/validate-wasi-abi.mjs --verify "$(readlink -f result)"
+node scripts/validate-wasi-abi.ts --verify "$(readlink -f result)"
 cat result/drv.json result/pkg.json
 ```
 
@@ -140,11 +140,11 @@ The recipe hash (`drvHash`) identifies what you asked for; the output hash (`out
 [`packages/nix-autoport`](packages/nix-autoport) checks whether a nixpkgs attribute can become a WASI command or a static RISC-V machine command. It builds the package unmodified, validates it, smoke-runs it and publishes it to a signed registry log that pages install from. Programs that use processes, pipes or terminals link against `libchronolog-posix` ([POSIX programs on Chronolog OS](docs/POSIX_ON_WASM.md)).
 
 ```sh
-node scripts/nix-autoport.mjs check gawk          # verdict and reasons, eval only
-node scripts/nix-autoport.mjs convert figlet      # build, validate, smoke-run, package
+node scripts/nix-autoport.ts check gawk          # verdict and reasons, eval only
+node scripts/nix-autoport.ts convert figlet      # build, validate, smoke-run, package
 ```
 
-The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.mjs`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
+The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.ts`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
 
 ## Repository layout
 

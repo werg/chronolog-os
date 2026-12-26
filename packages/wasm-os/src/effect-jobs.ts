@@ -32,7 +32,7 @@ export const NODE_JOBS = Object.freeze({
 })
 
 /**
- * The job programs of `@chronolog/wasm-os-tools` (`<program>.continuation.{wasm,json}`, scripts/build-tools-job.mjs)
+ * The job programs of `@chronolog/wasm-os-tools` (`<program>.continuation.{wasm,json}`, scripts/build-tools-job.ts)
  * and the commands each one is. `maxFuel` is what one input may use at most.
  */
 export const TOOL_JOBS = Object.freeze([

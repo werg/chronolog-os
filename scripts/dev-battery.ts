@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Runs the developer sessions of tests/dev-battery/cases.mjs in Chronolog OS and on this Linux machine, and says where
+// Runs the developer sessions of tests/dev-battery/cases.ts in Chronolog OS and on this Linux machine, and says where
 // the two differ and how long and how much fuel each step took.
-//   node scripts/dev-battery.mjs [--case name]... [--json out.json] [--show]
+//   node scripts/dev-battery.ts [--case name]... [--json out.json] [--show]
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

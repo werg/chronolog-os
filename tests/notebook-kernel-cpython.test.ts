@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The notebook kernel driver on the image's CPython 3.13 (the committed python.json), with all
 // requests on stdin at once. The JS side reads every reply with the same
-// parser the Desktop uses. Forks and stale runs: tests/notebook-kernel.test.mjs.
+// parser the Desktop uses. Forks and stale runs: tests/notebook-kernel.test.ts.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
@@ -182,7 +182,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   const third = await peerB.execute({ named: (cont.kernel as import('../packages/wasm-os/src/notebook-kernel.ts').KernelName), cell: 'c3', source: 'x + 8' })
   assert.equal(text(third.reply), '50', 'Peer B inherits Peer A heap state from the shared CPython checkpoint')
 
-  // A reply longer than a step's output (a plot) shows whole (notebook-long-reply.test.mjs)
+  // A reply longer than a step's output (a plot) shows whole (notebook-long-reply.test.ts)
   const plot = await peerB.execute({ named: third.kernel, cell: 'c4',
     source: "class Plot:\n    def _repr_html_(self): return 'x' * 150_000\nPlot()" })
   assert.equal(present(plot.reply).outputs[0].data?.['text/html'], 'x'.repeat(150_000))

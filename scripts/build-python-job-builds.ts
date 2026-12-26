@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Make the builds a Python job takes of the extension modules it loads (numpy's, OpenBLAS's, scipy's):
-//   node scripts/build-python-job-builds.mjs [--jobs <n>]
+//   node scripts/build-python-job-builds.ts [--jobs <n>]
 // A notebook kernel or a terminal's Python is a process that stops and resumes, so each module it
 // loads with dlopen is compiled for that as its interpreter is (Chronolog's compileWasmContinuationSide),
 // which is long work for a large one, inside the import. These builds are made
-// here, once, for the limits of the image's Python job program (build-job-programs.mjs, which goes first).
+// here, once, for the limits of the image's Python job program (build-job-programs.ts, which goes first).
 // Writes packages/nix-autoport/artifacts/python-job-builds/<key>.{wasm,json} and names them in
 // python.json (`jobBuilds`). The interpreter package pins them by key (`tool.builds`), a host stores
 // them (`storeOsImageBuilds`), and a device fetches the ones its imports take.
@@ -144,6 +144,6 @@ if (process.argv[1] === import.meta.filename) {
   else {
     const { values } = parseArgs({ options: { jobs: { type: 'string' } } })
     await refreshPythonJobBuilds({ jobs: compileJobs(values.jobs), log: line => console.log(line) })
-    console.log('next: node scripts/pack-os-image.mjs, publish the archive, and commit python.json with image-files.json')
+    console.log('next: node scripts/pack-os-image.ts, publish the archive, and commit python.json with image-files.json')
   }
 }

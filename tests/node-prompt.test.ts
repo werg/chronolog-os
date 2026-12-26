@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // `node` in a terminal: its prompt, and scripts that ask the person there. Both are the job program
-// js.continuation.wasm (scripts/build-tools-job.mjs).
+// js.continuation.wasm (scripts/build-tools-job.ts).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runOnOs } from '../packages/wasm-os/src/os.ts'
@@ -85,7 +85,7 @@ test('a program nests as deep at the prompt as in a run, and too deep is a Range
   const type = async (data: string) => present(await g.settle(pid, await g.send(pid, data)))
   await type("globalThis.require = require; require('/mnt/kinds.js'); 0\r")
   for (const name of Object.keys({ ...KINDS, ...MORE_KINDS })) {
-    // Thousands of levels, as in node-depth.test.mjs
+    // Thousands of levels, as in node-depth.test.ts
     if (Object.hasOwn(KINDS, name)) assert.match(plain((await type(`deep(${JSON.stringify(name)}, 2000)\r`)).stdoutDelta), /\n'ok' \n> $/u, name)
     const said = await type(`deep(${JSON.stringify(name)}, 100000)\r`)
     // Where the limit falls on a name or in a pattern, QuickJS calls it a SyntaxError; an async function goes on in turns
