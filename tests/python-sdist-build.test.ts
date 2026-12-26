@@ -22,12 +22,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createNodeReducerHostAt } from '@chronolog/peer-session/native'
-import { putWasiImage } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore, putWasiImage } from '@chronolog/peer-session/kernel'
 import { PREINSTALLED_DIR, preinstalledPackages } from '../packages/wasm-os/src/os.ts'
 import { PYTHON_FUEL, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { pythonJobs } from '../scripts/build-job-programs.ts'
-import { interpreterJobProgram, openJobOs } from './job-helpers.ts'
-import type { Cas } from '../packages/wasm-os/src/shapes.ts'
+import { interpreterJobProgram, openJobOs, sharedImageContent } from './job-helpers.ts'
 
 const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
 assert.ok(index.python.files['include/python3.13/Python.h'], 'the image\'s Python has no C headers: build it from the dynamic interpreter')
@@ -41,16 +40,16 @@ const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
 const BUILT = /Created wheel for mmh3: filename=mmh3-5\.3\.2-cp313-cp313-wasi_0_0_0_wasm32\.whl size=\d+ sha256=([0-9a-f]{64})/u
 
 async function buildOs(t: test.TestContext) {
-  const g = await openJobOs(t, async (cas: Cas) => {
-    const packages = await preinstalledPackages(cas)
-    assert.ok(packages.python3 && packages.cc && packages.pip && packages.wheels, Object.keys(packages).join(' '))
-    const wasm = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', index.python.dir, 'bin/python3.wasm')))
-    const program = await interpreterJobProgram(wasm)
-    const descriptor = await putJobProgram(cas, program, { image: await putWasiImage(cas, packages), maxFuel: PYTHON_FUEL })
-    const entries = pythonJobs('unused', 'unused') as Record<string, { argv: string[], env: Record<string, string>, maxFuel: number }>
-    const entry = (name: string) => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
-    return { python: entry('python'), pip: entry('pip') }
-  })
+  // The host holds the image, which the descriptor names and no write carries, for every device.
+  const store = new MemoryBytesStore(), cas = new ContentAddressedStore({ store })
+  const packages = await preinstalledPackages(cas)
+  assert.ok(packages.python3 && packages.cc && packages.pip && packages.wheels, Object.keys(packages).join(' '))
+  const wasm = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', index.python.dir, 'bin/python3.wasm')))
+  const program = await interpreterJobProgram(wasm)
+  const descriptor = await putJobProgram(cas, program, { image: await putWasiImage(cas, packages), maxFuel: PYTHON_FUEL })
+  const entries = pythonJobs('unused', 'unused') as Record<string, { argv: string[], env: Record<string, string>, maxFuel: number }>
+  const entry = (name: string) => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
+  const g = await openJobOs(t, () => ({ python: entry('python'), pip: entry('pip') }), { shared: await sharedImageContent(store, { descriptors: [descriptor] }) })
   const put = async (path: string, bytes: Uint8Array) => {
     const done = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64') } } }] })).materialized()
