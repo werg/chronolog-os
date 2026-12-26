@@ -24,6 +24,7 @@ import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.mjs'
 import { binaryOutputNote, isSealed, readRunOutput } from './run-output.mjs'
 import { notRecorded } from './stopped.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
+import { admitWasmProgram } from './wasm-admit.mjs'
 import { canonicalJson, resolveTopicDomain } from './internal/util.mjs'
 import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 
@@ -1219,14 +1220,16 @@ async function runCommand(app, {
     // It wrote after all: submitted as the same request
     tried = afterTrial(sim)
   }
-  const op = await submitOperation(app, { domain, operationId: id, ...tried, attest, updates, ...stoppable })
+  const op = await submitOperation(app, { domain: resolvedDomain, operationId: id, ...tried, attest, updates, ...stoppable })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {
     // The local fold can answer while catch-up continues publishing the execution claim.
-    // Surface delivery errors if they arrive before the result.
+    // Surface delivery errors if they arrive before the result without leaking unhandled rejections.
     const result = observeOperation(op)
-    const done = await Promise.race([result, observeOperation(op, 'caughtUp', () => app.caughtUp?.()).then(() => result)])
+    const caught = observeOperation(op, 'caughtUp', () => app.caughtUp?.()).then(() => result)
+    caught.catch(() => {})
+    const done = await Promise.race([result, caught])
     if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
   } else {
     const done = await observeOperation(op)
@@ -1412,6 +1415,7 @@ export async function installWasiToolPackage(app, {
 } = /** @type {InstallWasiToolPackageOptions} */ ({})) {
   const resolvedDomain = resolveTopicDomain(app, osTopic, domain)
   const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  admitWasmProgram(raw, { profile: 'posix' })
   const part = isSealed(app, resolvedDomain) ? 'private' : 'public'
   const entryPath = `bin/${name}.wasm`
   const { hash } = await putBlobDag(app.cas, raw, part)

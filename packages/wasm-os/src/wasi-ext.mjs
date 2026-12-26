@@ -25,7 +25,7 @@ export const runtimeProvides = name => DL_IMPORTS.has(name) || offersCall(name)
  * (packages/wasi-posix/CONTRACT.md): what an install, the converter and the build checks accept is what the runtime has.
  * @type {Pick<readonly string[], 'includes'>}
  */
-export const POSIX_IMPORTS = Object.freeze({ includes: name => name.startsWith('wasi_ext.') && offersCall(name) })
+export const POSIX_IMPORTS = Object.freeze({ includes: name => DL_IMPORTS.has(name) || (name.startsWith('wasi_ext.') && offersCall(name)) })
 
 /** What a list of packages says of one this runtime cannot start. */
 const NEEDS_NEWER = 'needs a newer page version'

@@ -39,8 +39,8 @@ Every program runs as a **process reducer**: a deterministic function that takes
 import { openSandbox } from '@chronolog/wasm-os'
 
 const box = await openSandbox(app, { name: 'dev' })
-await box.run('python3 -c "print(2**100)" > /mnt/out.txt')
-const trial = await box.fork({ label: 'experiment' }) // CoW branch sharing 4 KiB pages
+await box.exec('python3 -c "print(2**100)" > /mnt/out.txt')
+const trial = await box.fork() // CoW branch sharing 4 KiB pages
 ```
 
 - **Put the sandbox in your app.** Install [`@chronolog/wasm-os`](packages/wasm-os/README.md) and follow the [sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md) to create a computer on a Chronolog log and run commands in it.
@@ -92,22 +92,8 @@ Agreeing on a refusal is part of converging. A fork is how you keep two incompat
 | Layer | Responsibility |
 | --- | --- |
 | [Chronolog](https://github.com/werg/chronolog) | Replicates signed operations and content-addressed data. Programs pinned to a log interpret changes to files, SQLite, source trees and processes. Membership and evidence policies decide who can act and which results a replica accepts. |
-| **Chronolog OS** (this repo) | The shell, process scheduler, continuations, filesystem interface, compiler tools and Linux emulator. |
+| **Chronolog OS** (this repo) | The shell, process scheduler, continuations, filesystem interface, POSIX runtime, and compiler tools. |
 | [Tendriller](https://tendriller.dev/) | Publishes a Desktop as a shareable web page and connects its participants: sign-in, discovery, sync, windows and chat. Browsers run the apps and render their own views. |
-
-### Linux when you need it
-
-Most commands run directly as WASI programs. For full Linux compatibility, Chronolog OS emulates a RISC-V 64 or ARM64 machine running Linux 6.6 and Alpine 3.21, still inside a reducer. A `vm/<name>` checkpoint covers the devices, memory pages and 9P drive state. An administrator boots the image once. Each signed command restores the image or a named session, runs as its signer's Linux user, and commits the resulting drive and SQL writes together.
-
-```js
-import { createMachine, runOnMachine } from './packages/vm/src/machines.mjs'
-
-await createMachine(app, { name: 'commons', claimedAccounts: true })      // boots Linux in a derivation (~10 s)
-const r = await runOnMachine(app, { name: 'commons', cmd: 'uname -a; ls /mnt' })  // ~1-2 s
-r.result // { exitCode, stdout, stderr, user }
-```
-
-Thanks to the [Unkernel project](https://github.com/pithings/unkernel), which showed how far a real Linux kernel compiled to WebAssembly can take a browser computer. Unkernel focuses on running Linux efficiently inside Wasm. Chronolog OS asks a complementary question: how can two people share the history of a running program and disagree about what happens next?
 
 ## Build on each layer
 
@@ -118,7 +104,7 @@ Thanks to the [Unkernel project](https://github.com/pithings/unkernel), which sh
 
 ## Develop
 
-You need Node 24, npm and Git. WASI builds need Nix with flakes; Linux images need Docker; the emulator and Rust packages need a Rust toolchain.
+You need Node 24, npm and Git. WASI builds need Nix with flakes; Rust packages need a Rust toolchain.
 
 ```sh
 npm ci --ignore-scripts
@@ -160,19 +146,6 @@ node scripts/nix-autoport.mjs convert figlet      # build, validate, smoke-run, 
 
 The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) lists its packages and measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.mjs`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
 
-### Build the Linux machine
-
-```bash
-npm ci --ignore-scripts
-npm run build:builder-image        # once: cross toolchains (Docker)
-npm run build:linux:riscv64        # artifacts/linux/{fw_jump.bin,Image}
-npm run build:alpine:riscv64       # artifacts/linux/alpine-riscv64-initramfs.cpio
-npm run build:riscv                # the emulator reactor (wasm32)
-node scripts/test-strict.mjs tests/vm-derive.test.mjs tests/machine-host-sandbox.test.mjs
-```
-
-For ARM64, run `npm run build:linux:arm64 && npm run build:alpine:arm64`, then boot with `linuxBootBundle({ arch: 'arm64' })`. `npm run test:arm64` runs the A64 core's unit tests, and `npm run difftest:arm64` compares it with QEMU one instruction at a time.
-
 ## Repository layout
 
 | Package | What it does |
@@ -181,9 +154,6 @@ For ARM64, run `npm run build:linux:arm64 && npm run build:alpine:arm64`, then b
 | [`packages/wasm-os-tools`](packages/wasm-os-tools), [`packages/wasm-os-apps`](packages/wasm-os-apps) | Optional prebuilt WASI tools and resumable apps. |
 | [`packages/nix-autoport`](packages/nix-autoport) | `@chronolog/wasm-os-nixpkgs`: commands converted from nixpkgs, CPython, the C/C++ toolchain and terminal-program builds. |
 | [`packages/wasi-posix`](packages/wasi-posix) | `libchronolog-posix`, for programs that use processes, pipes or terminals. |
-| [`packages/riscv-core`](packages/riscv-core) | Deterministic RV64GC and ARMv8-A cores and devices, compiled to the emulator reactor (`reactor/`, wasm32), plus an optional native Cranelift jet (`jet/`). |
-| [`packages/vm`](packages/vm) | Shared Linux machines: the `vm/<name>` reducer, the device host (9P drive, `chronolog-execd`), the host API (`machines.mjs`) and SQL helpers (`db.mjs`). |
-| [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 and Alpine 3.21 builds, `chronolog-execd`, and the guest `chronolog` command (`sql`, `query`, `utc`, `nscd`). |
 
 ## Documentation
 

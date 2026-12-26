@@ -165,19 +165,27 @@ export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ 
   hashFileIfExists(hash, 'osTopic', osTopicPath)
   hashFileIfExists(hash, 'accounts', accountsPath)
   const srcDir = dirname(osTopicPath)
-  for (const name of ['os-browser.mjs', 'os.mjs', 'jobs.mjs', 'preinstalled.mjs', 'wasi-package.mjs', 'clang-image.mjs', 'effect-jobs.mjs', 'nix-catalogue.mjs', 'nix-catalogue.json', 'cpython.mjs',
+  for (const name of [
+    'os-browser.mjs', 'os.mjs', 'jobs.mjs', 'preinstalled.mjs', 'wasi-package.mjs', 'clang-image.mjs', 'effect-jobs.mjs',
+    'cpython.mjs', 'starter-packages.mjs', 'nix-catalogue.mjs', 'nix-catalogue.json',
     'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
     'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
   ]) {
     hashFileIfExists(hash, `src:${name}`, resolve(srcDir, name))
   }
   for (const name of Object.keys(STARTER_PACKAGES).sort()) {
-    const wasmPath = STARTER_PACKAGES[name]?.wasmPath
+    const spec = STARTER_PACKAGES[name]
+    const wasmPath = spec?.wasmPath
     if (wasmPath && existsSync(wasmPath)) {
       const st = statSync(wasmPath)
       hash.update(`starter:${name}:${st.size}:${Math.trunc(st.mtimeMs)}\0`)
     } else {
       hash.update(`starter:${name}:missing\0`)
+    }
+    const libZipPath = spec?.libZipPath
+    if (libZipPath && existsSync(libZipPath)) {
+      const st = statSync(libZipPath)
+      hash.update(`starter-lib:${name}:${st.size}:${Math.trunc(st.mtimeMs)}\0`)
     }
   }
   for (const { program } of TOOL_JOBS) {

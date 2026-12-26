@@ -417,6 +417,7 @@ export const ERROR_MESSAGES = Object.freeze(/** @type {Record<string, FailureEnt
   PKG_BUILD_PHONE: t('limit-memory', 'A phone has too little memory to build a package.', 'Build it on a computer. The package is here too once it is installed.'),
   PKG_BUILD_NEEDS_NIX: missing('Building a package takes the package nix.', 'Run pkg add nix first.'),
   PKG_BUILD_SOURCE_INVALID: invalid('That is no package, directory or address to build from.', 'Give a name of nixpkgs, a directory on /mnt or an https address of a tarball.'),
+  OS_INSTALL_REJECTED: invalid('The package could not be installed onto the OS.', 'Check that the program is a valid WASI package and that you have write permission.'),
   PKG_BUILD_STOPPED: unavailable('The build was stopped.', 'Start it again if you still want the package.'),
 }))
 
@@ -445,6 +446,7 @@ export const ERROR_FAMILIES = Object.freeze(/** @type {[prefix: string, entry: F
   ['OS_BUILD_', invalid('The build could not run.', 'Check the build files and try again.')],
   ['OS_', unavailable('The OS could not be set up here.', RELOAD)],
   ['PROC_TREE_', unavailable('The process list could not be set up here.', RELOAD)],
+  ['WASM_ADMIT_', invalid('This WebAssembly program could not be admitted by the OS.', 'Check its imports and WASI target, then rebuild it.')],
   ['WASM_CONTINUATION_', unavailable('This program could not be paused or resumed here.', RETRY)],
   ['REGISTRY_', invalid('The package registry could not do this.', 'Check the package name and version.')],
   ['RELEASE_', invalid('The package release is not valid.')],
