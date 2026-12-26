@@ -75,22 +75,24 @@ test('node alone is a prompt that keeps its state, waits for promises and timers
   } finally { await replica.close() }
 })
 
-test('however a program nests at the prompt, too deep is a RangeError and the prompt lives on', { timeout: 300_000 }, async t => {
+test('a program nests as deep at the prompt as in a run, and too deep is a RangeError the prompt lives on after', { timeout: 300_000 }, async t => {
   const g = await openNodeOs(t)
   await g.writeFile('/kinds.js', `${nest}
     globalThis.kinds = { ${Object.entries({ ...KINDS, ...MORE_KINDS }).map(([name, code]) => `${JSON.stringify(name)}: ${code}`).join(',\n')} }
-    globalThis.deep = name => { try { kinds[name](3000); return 'ok' } catch (e) { return e.name } }`)
+    globalThis.deep = (name, n) => { try { kinds[name](n); return 'ok' } catch (e) { return e.name } }`)
   const pid = 'deep'
   await g.settle(pid, await g.exec(['node'], pid))
   const type = async (/** @type {string} */ data) => present(await g.settle(pid, await g.send(pid, data)))
   await type("globalThis.require = require; require('/mnt/kinds.js'); 0\r")
   for (const name of Object.keys({ ...KINDS, ...MORE_KINDS })) {
-    const said = await type(`deep(${JSON.stringify(name)})\r`)
+    // Thousands of levels, as in node-depth.test.mjs
+    if (Object.hasOwn(KINDS, name)) assert.match(plain((await type(`deep(${JSON.stringify(name)}, 2000)\r`)).stdoutDelta), /\n'ok' \n> $/u, name)
+    const said = await type(`deep(${JSON.stringify(name)}, 100000)\r`)
     // Where the limit falls on a name or in a pattern, QuickJS calls it a SyntaxError; an async function goes on in turns
     assert.match(plain(said.stdoutDelta), name === 'async' ? /\n'(?:ok|RangeError)' \n> $/u : /\n'(?:RangeError|SyntaxError)' \n> $/u, name)
   }
   // Stopped between two slices at the depth of the limit, it goes on where it was
-  const depth = `var down = k => { try { return down(k + 1) } catch { let s = 0; for (let i = 0; i < 3e5; i++) s += i; return [k > 100, s] } }; down(0)\r`
+  const depth = `var down = k => { try { return down(k + 1) } catch { let s = 0; for (let i = 0; i < 3e5; i++) s += i; return [k > 2000, s] } }; down(0)\r`
   const slices = await g.send(pid, depth)
   assert.equal(slices.status, 'yielded')
   assert.match(plain(present(await g.settle(pid, slices)).stdoutDelta), /\n\[ true, 44999850000 \] \n> $/u)

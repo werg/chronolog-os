@@ -6,7 +6,6 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rea
 import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { compileDeepCalls } from '@chronolog/materializer'
-import { STACK_LIMIT, stackByDepth } from './stack-by-depth.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const QJS_VERSION = 'v0.18.0'
@@ -150,7 +149,6 @@ if (check) {
 }
 console.log(createHash('sha256').update(bytes).digest('hex') + '  js.wasm')
 
-// A program that pauses and goes on cannot have its frames in that memory. Its calls nest a few hundred deep.
-execFileSync(ZIG, [...args, `-DJOB_STACK=${STACK_LIMIT}`, '-o', tmp], { stdio: 'inherit' })
-writeFileSync(JOB_WASM, await stackByDepth(new Uint8Array(readFileSync(tmp))))
+// A program that pauses and goes on gets its frames out of the engine's stack by what makes it pausable.
+execFileSync(ZIG, [...args, '-DJOB', '-o', JOB_WASM], { stdio: 'inherit' })
 console.log(createHash('sha256').update(readFileSync(JOB_WASM)).digest('hex') + '  js-job.wasm')

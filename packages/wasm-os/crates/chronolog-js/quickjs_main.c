@@ -344,11 +344,12 @@ static uint8_t *bytes_of(JSContext *ctx, JSValueConst val, size_t *len) {
 
 #include "wasm.h"
 
-/* How much stack JavaScript may use. JOB_STACK says that this is the job program, which stops where it waits
- * and goes on later: its calls lie on the engine's own stack, and nest as deep as Chronolog lets them
- * (scripts/stack-by-depth.mjs). */
-#ifdef JOB_STACK
-#define STACK_LIMIT JOB_STACK
+/* How much of the stack in memory JavaScript may use: a program that nests its calls deeper gets a RangeError. JOB is
+ * the program that stops where it waits and goes on later. Chronolog counts the depth of its calls too, and ends it past
+ * PROCESS_MAX_CALL_DEPTH: this limit comes first however it nests (tests/node-prompt.test.mjs). With 3584 KB, a long
+ * chain of `?:` or `=` in the source did not. */
+#ifdef JOB
+#define STACK_LIMIT (2560 * 1024)
 #else
 #define STACK_LIMIT (3584 * 1024)
 #endif
@@ -357,7 +358,7 @@ static uint8_t *bytes_of(JSContext *ctx, JSValueConst val, size_t *len) {
 static volatile uint32_t signals_come;
 static uint32_t signals_taken;
 enum { INTERRUPT = 1 << 2 };
-#ifdef JOB_STACK
+#ifdef JOB
 /* Chronolog calls this for each signal, where the program waits or its time slice ends. */
 __attribute__((export_name("raise"))) int raise_signal(int number) {
     /* CHLD, CONT, the stops, URG and WINCH end no program */
