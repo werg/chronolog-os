@@ -740,7 +740,12 @@ const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 
 const NEEDS_TERMINAL = 65536
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
-'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'SUDO_USER', 'SUDO_UID'])
+'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'SUDO_USER', 'SUDO_UID'])
+
+const SHOWN_TOPIC = 'chronolog/shown'
+
+const MAX_SHOWN_CHARS = 65_536
+const MAX_WANTED = 64
 const isMount = (name ) => typeof name === 'string' && PKG_NAME_RE.test(name) &&
 name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = (v ) => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -942,6 +947,27 @@ return { ok: true, state: {
 
 
 
+
+function shownEnv(tx ) {
+if (!tx.shown || tx.shown.length === 0) return {}
+const text = JSON.stringify(tx.shown)
+return text.length > MAX_SHOWN_CHARS ? null : { CHRONOLOG_SHOWN: text }
+}
+
+const isStep = (step ) => typeof step === 'string' || Number.isSafeInteger(step) ||
+(isObject(step) && Object.keys(step).length === 1 && typeof step.hex === 'string' && /^(?:[0-9a-f]{2})*$/u.test(step.hex))
+
+function wantedRows(commands ) {
+const rows = new Map ()
+for (const { command, arguments: row } of commands) {
+if (command !== 'want' || !isObject(row) || Object.keys(row).length !== 2 || typeof row.domain !== 'string' ||
+!Array.isArray(row.path) || row.path.length === 0 || !row.path.every(isStep)) return null
+const wanted = { domain: row.domain, path: row.path }
+rows.set(JSON.stringify(wanted), wanted)
+}
+return rows.size > MAX_WANTED ? null : [...rows.values()]
+}
+
 function commandEnv(state , { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure } ) {
 const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
 
@@ -1056,7 +1082,9 @@ const { principal, accounts, nextUid, account } = (resolved )
 const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
 const pkgRefs = packageRefs(state)
 
-const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }) }
+const shown = shownEnv(tx)
+if (shown === null) return { ok: false, code: 'os:shown_too_large' }
+const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }), ...shown }
 
 
 
@@ -1122,7 +1150,9 @@ const pkgRefs = packageRefs(state)
 const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
 const pureMode = input.pure === true
 const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
-const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode })
+const shown = shownEnv(tx)
+if (shown === null) return { ok: false, code: 'os:shown_too_large' }
+const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode }), ...shown }
 if (terminal) env.CHRONOLOG_TERMINAL = '1'
 const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
 const ceiling = fuelCeiling(state, ctx, tx)
@@ -1137,7 +1167,7 @@ args,
 env,
 cwd,
 ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-writes: [...writes, ...(sudo !== null ? [self] : [])],
+writes: [...writes, ...(sudo !== null ? [self] : []), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
 ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
 ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
 
@@ -1155,6 +1185,12 @@ if (out.rejected !== undefined) return { ok: false, code: \`os:\${runnerCode(out
 if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 
 const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
+const wanted = Object.hasOwn(staged, SHOWN_TOPIC) ? staged[SHOWN_TOPIC] : undefined
+if (wanted !== undefined && !writes.includes(SHOWN_TOPIC)) {
+
+const wants = wantedRows(wanted)
+return wants === null ? { ok: false, code: 'os:invalid_want' } : { ok: true, keep: true, result: { opId: tx.opId, principal, user: account.user, wants, result: null } }
+}
 let packages = state.packages
 if (sudo !== null && self && Object.hasOwn(staged, self)) {
 const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)

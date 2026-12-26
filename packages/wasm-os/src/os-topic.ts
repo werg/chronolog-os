@@ -11,7 +11,7 @@
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`: each package is
 //!   `{ ref, description?, schema?, requiredBy? }`, the last why it is there (package-needs.ts)
-//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive?, terminal? }`
+//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive?, terminal?, asks? }`
 //! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
 //! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
@@ -88,7 +88,7 @@ import {
   sending,
 } from './accounts.ts'
 
-import type { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, SentCommands, StagedCommand, Tty } from './shapes.ts'
+import type { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, SentCommands, StagedCommand, Tty, WantedRow } from './shapes.ts'
 export type RunTx = import('./shapes.ts').OsTx<Record<string, unknown>>
 export type RunContext = import('./shapes.ts').OsContext<OsConfig | undefined>
 /**
@@ -134,7 +134,12 @@ const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 /** Beyond the 8 bits of an exit code (packages/wasm-os/crates/chronolog-js/quickjs_main.c). */
 const NEEDS_TERMINAL = 65536
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_PACKAGE_NEEDS', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
-  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'SUDO_USER', 'SUDO_UID'])
+  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_TERMINAL', 'CHRONOLOG_SHOWN', 'SUDO_USER', 'SUDO_UID'])
+/** Where a program asks for rows of another domain (shown-rows.ts). No topic: nothing can be written there. */
+const SHOWN_TOPIC = 'chronolog/shown'
+/** The rows of one command, as JSON in its environment, which each process it starts gets. */
+const MAX_SHOWN_CHARS = 65_536
+const MAX_WANTED = 64
 const isMount = (name: unknown): name is string => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -336,6 +341,27 @@ export interface CommandEnvOptions {
   self: string | null // this topic, for a root run
   pure: boolean // nothing of who runs it or when
 }
+/** The rows that came with a command, as its program reads them; null: more than an environment holds. */
+function shownEnv(tx: RunTx): Record<string, string> | null {
+  if (!tx.shown || tx.shown.length === 0) return {}
+  const text = JSON.stringify(tx.shown)
+  return text.length > MAX_SHOWN_CHARS ? null : { CHRONOLOG_SHOWN: text }
+}
+
+const isStep = (step: unknown): step is WantedRow['path'][number] => typeof step === 'string' || Number.isSafeInteger(step) ||
+  (isObject(step) && Object.keys(step).length === 1 && typeof step.hex === 'string' && /^(?:[0-9a-f]{2})*$/u.test(step.hex))
+/** The rows that a program asked for, once each; null: not asked as it should. */
+function wantedRows(commands: readonly StagedCommand[]): WantedRow[] | null {
+  const rows = new Map<string, WantedRow>()
+  for (const { command, arguments: row } of commands) {
+    if (command !== 'want' || !isObject(row) || Object.keys(row).length !== 2 || typeof row.domain !== 'string' ||
+        !Array.isArray(row.path) || row.path.length === 0 || !row.path.every(isStep)) return null
+    const wanted = { domain: row.domain, path: row.path }
+    rows.set(JSON.stringify(wanted), wanted)
+  }
+  return rows.size > MAX_WANTED ? null : [...rows.values()]
+}
+
 function commandEnv(state: OsState, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }: CommandEnvOptions) {
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
   // Why packages are there, for `pkg remove`; nothing for those only asked for
@@ -450,7 +476,9 @@ function execCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, 
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const pkgRefs = packageRefs(state)
   // The program's own environment (a launcher's PYTHONHOME, say), under the account's.
-  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }) }
+  const shown = shownEnv(tx)
+  if (shown === null) return { ok: false, code: 'os:shown_too_large' }
+  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }), ...shown }
   // A job runs in slices until it waits or exits. Each input gets the whole budget (per-transition):
   // past it the input is refused and the process stays at its last checkpoint. Between slices it
   // is yielded, the device's scheduler steps it, and a signal (Ctrl-C) lands at the boundary.
@@ -516,7 +544,9 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
   const pureMode = input.pure === true
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
-  const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode })
+  const shown = shownEnv(tx)
+  if (shown === null) return { ok: false, code: 'os:shown_too_large' }
+  const env = { ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode }), ...shown }
   if (terminal) env.CHRONOLOG_TERMINAL = '1'
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = fuelCeiling(state, ctx, tx)
@@ -531,7 +561,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       env,
       cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      writes: [...writes, ...(sudo !== null ? [self] : [])],
+      writes: [...writes, ...(sudo !== null ? [self] : []), ...(input.asks === true ? [SHOWN_TOPIC] : [])],
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
@@ -549,6 +579,12 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   if (terminal && out.exitCode === NEEDS_TERMINAL) return { ok: false, code: 'os:needs_terminal' }
 
   const staged: Record<string, readonly StagedCommand[]> = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
+  const wanted = Object.hasOwn(staged, SHOWN_TOPIC) ? staged[SHOWN_TOPIC] : undefined
+  if (wanted !== undefined && !writes.includes(SHOWN_TOPIC)) {
+    // Nothing of the run applies: what it did was without these rows
+    const wants = wantedRows(wanted)
+    return wants === null ? { ok: false, code: 'os:invalid_want' } : { ok: true, keep: true, result: { opId: tx.opId, principal, user: account.user, wants, result: null } }
+  }
   let packages = state.packages
   if (sudo !== null && self && Object.hasOwn(staged, self)) {
     const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)

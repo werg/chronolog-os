@@ -94,6 +94,7 @@ import {
 } from '@chronolog/materializer'
 import { casRef, parseCasRef, putBlobDag, readBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import type { ContentAddressedStore as KernelCas } from '@chronolog/peer-session/kernel'
 import { optionalArtifactPath } from './optional-artifacts.ts'
 import { answersOfRecord, outputRootOf, putBundleContent, readRunBundle, storeOfBundle, verdictOn, type RunCheck } from './run-record.ts'
 
@@ -198,15 +199,16 @@ export interface ProveProcessOptions extends Omit<RunSpec, 'allowSp1HostImports'
   workDir: string
   po2?: number
 }
+
 /**
  * What a proof says about a recorded run, without running it: `confirmed` when the proof is of this
  * record and its outcome is the claimed one. A proof of anything else throws. It takes the record,
  * its program and the drive entries the run looked up; no part of a drive's files.
  */
-export async function checkRunProof(value: unknown, proof: string | object, { known, ...trust }: VerifyProcessProofOptions & { known?: ContentAddressedStore } = {}): Promise<RunCheck> {
+export async function checkRunProof(value: unknown, proof: string | object, { known, ...trust }: VerifyProcessProofOptions & { known?: KernelCas } = {}): Promise<RunCheck> {
   const bundle = readRunBundle(value), { record } = bundle
-  const cas = await storeOfBundle(bundle, known) as unknown as ContentAddressedStore
-  const { cas: matCas, certificate } = await loadBundleBlobs<WasiProcessProof>(proof, ZK_PROOF_FORMAT, cas)
+  const cas = await storeOfBundle(bundle, known)
+  const { cas: matCas, certificate } = await loadBundleBlobs<WasiProcessProof>(proof, ZK_PROOF_FORMAT, cas as unknown as ContentAddressedStore)
   return verdictOn(bundle, async () => {
     const descriptor = await readWasiProcV3Descriptor(matCas, record.fn, 'any')
     const { output, observed } = await adoptWasiProcessProof(matCas, 'any', descriptor, record.inputs, certificate, trustedBy(trust))
@@ -216,7 +218,7 @@ export async function checkRunProof(value: unknown, proof: string | object, { kn
     answers.assertAnswered()
     if (!same) throw new Error('ZK_PROOF_OF_ANOTHER_RUN')
     answers.assertAllUsed()
-    return { output, outputRoot: await outputRootOf(cas as unknown as Parameters<typeof outputRootOf>[0], output) }
+    return { output, outputRoot: await outputRootOf(cas, output) }
   })
 }
 
@@ -246,7 +248,7 @@ export async function proveProcess({ jet = false, prover, workDir, po2, ...spec 
   const { cas, matCas } = createMaterializerCas()
   const recorded = await recordRun(cas, matCas, spec), { maxMemoryBytes, module } = recorded.statement
   // What the proof is about: of a program that throws or catches, the plain module the runtime runs in its place
-  const proved = spec.wasmBytes !== undefined ? wasiProcessProofModule(spec.wasmBytes).bytes : await readBlobDag(cas, parseCasRef(module))
+  const proved = spec.wasmBytes !== undefined ? wasiProcessProofModule(spec.wasmBytes).bytes : await readBlobDag(cas as unknown as KernelCas, parseCasRef(module))
   if (proved === null) throw new Error('ZK_PROVE_JET_UNAVAILABLE')
   await writeFile(join(dir, 'module.wasm'), proved)
   await writeFile(join(dir, 'request.json'), JSON.stringify(recorded.input))

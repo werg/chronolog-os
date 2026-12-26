@@ -47,7 +47,7 @@ export type OsLog = Partial<Pick<LogSession, 'authority' | 'identity' | 'domains
  */
 export type OsApp = TopicReader & { submit(submission: OsSubmission): Promise<Submitted> } &
    Partial<Pick<Session, 'sync' | 'caughtUp' | 'publicKeyHex' | 'logId' | 'applicationId' | 'genesis' | 'cas' | 'isReader' |
-     'members' | 'operations' | 'status' |
+     'members' | 'operations' | 'status' | 'show' |
      'onChange' | 'prefetch' | 'prefetchWasiDescriptor' | 'warmCompute'>> &
    { session?: OsLog, content?: Pick<Session['content'], 'get'> & Partial<Pick<Session['content'], 'visibilityFor'>>, simulate?: Session['simulate'] | LogBranch['simulate'],
      scopeOperationId?(operationId: string): string, stoppedCommands?(): Promise<readonly import('./stopped.ts').StoppedCommand[]> }
@@ -384,6 +384,8 @@ export type WriteResult<T> = Readonly<{ factId: string, operationId: string, aut
 export type OsContext<C = unknown> = Omit<ReducerContext, 'config' | 'topic' | 'query' | 'can' | 'results' | 'resultOf'> & { config: C,
    topic<T = unknown>(name: string): T | undefined, query<T = unknown>(topic: string, input?: unknown): T,
    can(capability: string, actor?: string): boolean, results<T = unknown>(): readonly WriteResult<T>[] | null, resultOf<T = unknown>(updateIndex: number): T | null }
+/** A row of another domain that a program asks for (shown-rows.ts). `domain` is as its caller names it, a bytes step of the path `{ hex }`. */
+export interface WantedRow { domain: string, path: readonly (string | number | { hex: string })[] }
 export type Refusal = { ok: false, code: string, detail?: string }
 export type TopicEvent = { type?: string, payload?: Record<string, unknown> }
 

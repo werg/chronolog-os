@@ -47,6 +47,28 @@ The money is in a [`chronolog-ledger`](https://github.com/werg/chronolog-ledger)
 | **Pay without being asked each time** | The program's device gets a right in the person's account: up to so much a day, or only to these. The ledger enforces it |
 | **Be paid for a result** | The checkers named in a contract run the record again and note what came out. The contract pays when enough of them noted the same |
 
+### How a program reads the ledger
+
+A program can't read outside its own domain, so it asks for the rows it needs and is started with them. In Python:
+
+```python
+import chronolog
+paid = chronolog.shown('ledger', 'tree', account, asset)      # what stands at this path; None where nothing does
+```
+
+In a shell script it is `chronolog shown ledger '["tree", …]'`. Whoever runs the program says which domains it may be shown, and does nothing else:
+
+```ts
+await runOnOs(app, { name: 'dev', cmd: 'python3 report.py', shows: ['ledger'] })
+```
+
+- The first run asks and ends, on this device alone: nothing it did applies and nothing goes into the log. The next one has the rows in `CHRONOLOG_SHOWN`, which nobody but the log can set. A program may ask up to eight times, each time by what it found.
+- Every device checks the rows before the program starts. Rows that no signer signed are refused, whatever the program would say (`shown:word`).
+- Without `shows` a program is shown nothing. **What it is shown stands in the OS's domain from then on**, so `shows` can make rows of a private ledger readable to whoever reads the OS.
+- `shows` can be a function `row => LogRef | null` instead, to show rows of another log.
+- A row that nobody signed yet can't be shown (`OS_ROWS_UNAVAILABLE`), and one that was shown says how things stood under that root. A payment that must see the last state is for the ledger to check.
+- A program in a terminal gets only the rows it was started with.
+
 **A payment and a change of the drive are two steps.** The ledger and the OS come to their decisions separately, and neither waits for the other. A request has an id that the ledger carries out once. The OS sees that it is paid when it is shown the mark the payment left, and goes on from there.
 
 ## 3. Where something comes from
@@ -76,7 +98,8 @@ Two things can't be run again: what a web server answered, and what an enclave c
 | Proofs of runs, of several together, of long runs' steps and of compilations | built ([ZK_PROCESSES.md](ZK_PROCESSES.md)) |
 | Run records: export, running one again, proving one and checking it by a proof | built (§1) |
 | Checking one by the signatures of checkers | §1: the ledger's `ResultChecker` records results; the OS doesn't hand it runs yet |
-| Ledger rows for a run, requests for payment | §2: not built |
+| Rows of a ledger, or of any other domain or log, for a command | built (§2); the helpers `chronolog.shown` and `chronolog shown` come with the next OS image |
+| Requests for payment | §2: not built |
 | Origins | §3: the last command of a file is known ([provenance.ts](../packages/wasm-os/src/provenance.ts)); the chain is not built |
 | Trees of steps | §4: not built |
 | Rules for agents | §5: accounts, permissions and the OS's policy are there; limits by amount are the ledger's |

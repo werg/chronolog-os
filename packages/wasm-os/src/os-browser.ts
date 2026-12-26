@@ -7,6 +7,7 @@
 import { observeOperation, submitOperation, operationError, refusalReason } from './operation.ts'
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
 import { afterTrial } from './trial.ts'
+import { allowedRows, SHOWN_ROUNDS, showRows, type ShowsOption } from './shown-rows.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import {
   casRef,
@@ -1060,6 +1061,7 @@ export interface RunOnOsOptions {
   ephemeral?: 'auto' | 'always' | 'never'
   attest?: boolean | 'deferred'
   wait?: boolean
+  shows?: ShowsOption | null // rows of other domains that the program may be shown when it asks for them (shown-rows.ts); it runs before it is recorded then
   signal?: AbortSignal // stops a command that runs before it is recorded: in a fork, as a simulation and with `attest: true`. Such a run leaves the page's thread for a worker, when the session has a run lane.
 }
 async function runCommand(app: OsApp, {
@@ -1088,6 +1090,7 @@ async function runCommand(app: OsApp, {
   // settlement window (offline, 'deferred' does the same).
   attest = 'deferred',
   wait = true,
+  shows = null,
   signal,
 }: RunOnOsOptions = ({} as RunOnOsOptions)): Promise<OsRun> {
   if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
@@ -1102,7 +1105,8 @@ async function runCommand(app: OsApp, {
     ...(accountName !== null ? { name: accountName } : {}),
   }
   const isBranch = typeof app.sync !== 'function'
-  const simulateFirst = !isBranch && typeof app.simulate === 'function' && (ephemeral === 'always' ||
+  if (shows !== null && (isBranch || typeof app.simulate !== 'function')) throw Object.assign(new Error('OS_ROWS_UNSUPPORTED: only a log can show rows'), { code: 'OS_ROWS_UNSUPPORTED' })
+  const simulateFirst = !isBranch && typeof app.simulate === 'function' && (ephemeral === 'always' || shows !== null ||
     (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
   const skipAccountCount = !simulateFirst || ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
   const [capability, before] = skipAccountCount
@@ -1117,12 +1121,14 @@ async function runCommand(app: OsApp, {
     ...(maxFuel !== null ? { maxFuel } : {}),
     ...(pure ? { pure: true } : {}),
     ...(terminal ? { terminal: true } : {}),
+    ...(shows !== null ? { asks: true } : {}),
   }
   // The run is the write's one signed part: the OS applies the drive and every topic the run
   // writes to right after it (derived applies), so its signed write set is exact.
   const updates = [{ topic, command: 'run', input: runInput }]
   const stoppable = signal === undefined ? {} : { signal }
   let tried: Partial<Pick<OsSubmission, 'operationId' | 'from'>> = {}
+  let shown: Pick<OsSubmission, 'shown'> = {}
   if (isBranch) {
     const preview = await submitOperation(app, { operationId: id, updates, ...stoppable })
     if (!preview.accepted) {
@@ -1133,8 +1139,20 @@ async function runCommand(app: OsApp, {
     return { operationId: id, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, (preview.outcomes?.[0] as RanOutcome | undefined)) }
   }
   if (simulateFirst && app.simulate) {
-    const sim = await app.simulate({ updates, operationId: id, ...stoppable })
-      .catch(async error => { throw await notRecorded(app, error, id) })
+    const simulate = app.simulate.bind(app)
+    const attempt = () => simulate({ updates, operationId: id, ...shown, ...stoppable }).catch(async error => { throw await notRecorded(app, error, id) })
+    let sim = await attempt()
+    const rows = new Map<string, WantedRow>()
+    for (let round = 0; shows !== null; round++) {
+      const wants = (sim.outcomes[0]?.result as { wants?: readonly WantedRow[] } | null | undefined)?.wants
+      if (wants === undefined) break
+      const known = rows.size
+      for (const row of wants) rows.set(JSON.stringify(row), row)
+      // Asked again for what it has: it would go on so for ever
+      if (rows.size === known || round === SHOWN_ROUNDS) return { operationId: id, result: null, code: 'os:wants_rows', ephemeral: true, modified: false }
+      shown = { shown: await showRows(app, allowedRows([...rows.values()], shows)) }
+      sim = await attempt()
+    }
     const simState = (sim.states?.[topic] as OsState | undefined), ran = (sim.outcomes?.[0]?.result as RunRecord | undefined)
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
     const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, sim.outcomes[0], before)
@@ -1149,7 +1167,7 @@ async function runCommand(app: OsApp, {
     // It wrote after all: submitted as the same request
     if (typeof sim.operationId === 'string' && typeof sim.authorTimeMs === 'number') tried = afterTrial({ ...sim, operationId: sim.operationId, authorTimeMs: sim.authorTimeMs })
   }
-  const op = await submitOperation(app, { domain: resolvedDomain, operationId: id, ...tried, attest, updates, ...stoppable })
+  const op = await submitOperation(app, { domain: resolvedDomain, operationId: id, ...tried, attest, updates, ...shown, ...stoppable })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {
