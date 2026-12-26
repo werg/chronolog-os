@@ -606,7 +606,8 @@ export type OsHost = import('./os-browser.ts').InstalledOsHost & { jobs: JobMap,
 // A descriptor pins at most 256 packages, `sh` among them. The preinstalled image alone has as many,
 // so a map with that and more goes into an image of its own, which the descriptor names. It doesn't
 // link it: the binding names it too (`config.packagesImage`), or no other device would get the packages.
-const ownPackages = async (cas: Cas, packages: PackageRefs) => Object.keys(packages).length < 256
+type OwnPackages = { packages?: PackageRefs, image?: CasRef }
+const ownPackages = async (cas: Cas, packages: PackageRefs): Promise<OwnPackages> => Object.keys(packages).length < 256
   ? { packages } : { image: await putWasiImage(cas, packages) as CasRef }
 
 /**
@@ -630,7 +631,7 @@ export async function installOsHost(cas: Cas, { packages, shellWasmBytes = null,
     }
     const bytes = shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const shellBuilds = await pinnedShellBuilds(installedToolBuilds(PREINSTALLED_DIR), bytes)
-    const own = root === null ? await ownPackages(cas, packages ?? {}) : {}
+    const own: OwnPackages = root === null ? await ownPackages(cas, packages ?? {}) : {}
     const [host] = await Promise.all([installOsHostFromBytes(cas, {
       shellWasmBytes: bytes,
       shellBuilds,
@@ -638,7 +639,7 @@ export async function installOsHost(cas: Cas, { packages, shellWasmBytes = null,
       maxFuel, maxMemoryBytes,
     }), storeShellBuild(cas, shellBuilds, PREINSTALLED_DIR)])
     return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref }
-      : { ...host, jobs: {}, ...('image' in own ? { packagesImage: own.image } : {}) }
+      : { ...host, jobs: {}, ...(own.image !== undefined ? { packagesImage: own.image } : {}) }
   })()
   if (useCache) installed.set(cas, promise)
   return promise
