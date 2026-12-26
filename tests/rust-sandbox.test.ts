@@ -254,6 +254,31 @@ test('rustc 1.90.0 compiles real Rust std to deterministic Wasm inside Chronolog
   assert.match(badType.stderr, /error/iu)
 })
 
+test('what a Rust constant evaluates to does not depend on the machine that runs the compiler', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+  // C++ leaves open which NaN arithmetic gives and what a float out of range converts to; Rust does not
+  // leave the second open, and a NaN the program states keeps its bits.
+  const consts = `
+use std::mem::transmute;
+const fn zero() -> f64 { 0.0 }
+const NAN64: u64 = unsafe { transmute(zero() / zero()) };
+const NAN32: u32 = unsafe { transmute(0.0f32 / 0.0f32) };
+const WIDENED: u64 = unsafe { transmute((0.0f32 / 0.0f32) as f64) };
+const STATED: u64 = unsafe { transmute(transmute::<u64, f64>(0xfff8_0000_0000_0001)) };
+const BIG: u8 = 300.0f32 as u8;
+const BELOW: u32 = -1.0f64 as u32;
+const NOT_A_NUMBER: i32 = (zero() / zero()) as i32;
+const LOW: i8 = -1000.0f64 as i8;
+const HUGE: u64 = 1.0e30f64 as u64;
+fn main() {
+    println!("{:x} {:x} {:x} {:x} {} {} {} {} {}", NAN64, NAN32, WIDENED, STATED, BIG, BELOW, NOT_A_NUMBER, LOW, HUGE);
+}
+`
+  const run = await sh('cd /mnt && rustc -O consts.rs -o consts && ./consts', { files: { '/mnt/consts.rs': consts } })
+  assert.equal(run.exitCode, 0, run.stderr)
+  assert.equal(run.stdout.trim(), '7ff8000000000000 7fc00000 7ff8000000000000 fff8000000000001 255 0 0 -128 18446744073709551615')
+})
+
 test('rustc 1.90.0 supports macro_rules!, dyn Trait, async fn/.await state machines, and borrow-check rejection', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
 
