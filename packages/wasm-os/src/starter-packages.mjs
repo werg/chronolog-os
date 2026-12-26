@@ -103,14 +103,16 @@ export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterP
   }),
   rustc: Object.freeze({
     name: 'rustc',
-    version: '1.85.0-chronolog',
+    version: '1.90.0',
     wasmPath: toolArtifact('rustc.wasm'),
-    description: 'Rust 2021 compiler to WebAssembly (compiles Rust via /pkg/cc or /pkg/wcc with std runtime and #[test] harness)',
+    limits: NODE_LIMITS,
+    description: 'Rust 1.90.0 compiler to WebAssembly (mrustc + real Rust 1.90.0 libcore/liballoc/libstd/libtest + borrow checker + /pkg/cc)',
   }),
   cargo: Object.freeze({
     name: 'cargo',
-    version: '1.85.0-chronolog',
+    version: '1.90.0',
     wasmPath: toolArtifact('rustc.wasm'),
-    description: 'Cargo package builder and test runner (new, init, check, build, run, test, clean) backed by rustc.wasm',
+    limits: NODE_LIMITS,
+    description: 'Cargo package builder, dependency resolver, and test runner (new, init, check, build, run, test, clean) backed by Rust 1.90.0',
   }),
 }))

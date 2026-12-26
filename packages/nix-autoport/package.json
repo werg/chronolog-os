@@ -16,6 +16,7 @@
     "./jobs.json": "./jobs.json",
     "./python.json": "./python.json",
     "./clang.json": "./clang.json",
+    "./rust.json": "./rust.json",
     "./tool-builds.json": "./tool-builds.json",
     "./artifacts/*": "./artifacts/*",
     "./jobs/*": "./jobs/*"
@@ -25,6 +26,7 @@
     "jobs.json",
     "python.json",
     "clang.json",
+    "rust.json",
     "tool-builds.json",
     "artifacts/",
     "jobs/"

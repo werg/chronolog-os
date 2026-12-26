@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Rust inside the Chronolog OS sandbox (`rustc` + `cargo` via `rustc.wasm` and `/pkg/cc`).
-// Compiles single-file Rust programs and multi-file Cargo packages to deterministic WebAssembly
-// executables inside `wasi-proc-v3`, runs them directly and via `cargo run` / `cargo test`, and
-// checks error diagnostics on rejected source and failing tests.
+// Real Rust 1.90.0 inside the Chronolog OS sandbox (`rustc` + `cargo` backed by `/pkg/mrustc`
+// with precompiled Rust 1.90.0 `libcore`/`liballoc`/`libstd`/`libtest`/`libpanic_unwind` sysroot
+// and `/pkg/cc`).
+// Exercises real Rust std (`BTreeMap`, `HashMap`, `HashSet`, `VecDeque`, `BufReader`, `PathBuf`,
+// `Display`, `Drop`, `Rc`, `RefCell`, `Ordering`), generics, associated types, traits, `dyn Trait`,
+// closures, `macro_rules!`, `async fn`/`.await` state machines, real `crates.io` crates compiled
+// from source via `cargo`, `cargo test` (passing, `#[should_panic]`, and failing exit 101),
+// borrow-check & type-error rejection, and bit-for-bit deterministic Wasm builds.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, relative } from 'node:path'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { contentInStore } from '@chronolog/peer-session/log-service'
@@ -18,17 +23,18 @@ assert.ok(
   existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
   'the image has no Clang: run scripts/fetch-os-image.mjs before running rust-sandbox tests',
 )
+assert.ok(
+  existsSync(join(PREINSTALLED_DIR, 'rust.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'rust', 'bin', 'mrustc.wasm')),
+  'the image has no Rust 1.90.0 toolchain: run scripts/build-rust-image.mjs before running rust-sandbox tests',
+)
 
-let image, sharedContent
+let image, sharedContent, sharedOs
 test.before(async () => {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
-  image = (await osImageRoot(cas)).ref
+  image = (await osImageRoot(cas, { imageCache: false })).ref
   const held = await cas.reachable([image.slice('cas:sha256-'.length)])
   sharedContent = contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
-}, { timeout: 300_000 })
-
-async function openOs(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content: [sharedContent] })
   const identity = createLogIdentity()
   const genesis = await createLog(host, {
@@ -41,7 +47,6 @@ async function openOs(t) {
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' }, attest: false },
   })
-  t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({
@@ -57,16 +62,68 @@ async function openOs(t) {
     assert.ok(run.result, run.code)
     return run.result
   }
-  return { app, sh }
+  sharedOs = { app, sh }
+}, { timeout: 300_000 })
+
+test.after(async () => {
+  if (sharedOs?.app) await sharedOs.app.close()
+})
+
+async function openOs(_t) {
+  return sharedOs
 }
 
-const HELLO_RS = `
-use std::collections::HashMap;
-
-trait Describe {
-    fn describe(&self) -> String;
+/** Read a real crates.io crate's Cargo.toml and src/ from local $CARGO_HOME/registry/src. */
+function loadRealCratesIoCrate(crateName) {
+  const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo')
+  const regSrc = join(cargoHome, 'registry', 'src')
+  assert.ok(existsSync(regSrc), `missing cargo registry cache at ${regSrc}`)
+  const prefix = `${crateName}-`
+  let foundDir = null
+  let foundVer = null
+  for (const idx of readdirSync(regSrc).sort()) {
+    const idxDir = join(regSrc, idx)
+    if (!statSync(idxDir).isDirectory()) continue
+    for (const entry of readdirSync(idxDir).sort()) {
+      if (entry.startsWith(prefix)) {
+        const cand = join(idxDir, entry)
+        if (existsSync(join(cand, 'Cargo.toml')) && existsSync(join(cand, 'src'))) {
+          foundDir = cand
+          foundVer = entry.slice(prefix.length)
+        }
+      }
+    }
+  }
+  assert.ok(foundDir && foundVer, `real crates.io crate ${crateName} not found in ${regSrc}`)
+  const files = {}
+  files[`/mnt/.cargo/registry/src/${crateName}-${foundVer}/Cargo.toml`] = readFileSync(join(foundDir, 'Cargo.toml'), 'utf8')
+  const walkSrc = dir => {
+    for (const name of readdirSync(dir).sort()) {
+      const full = join(dir, name)
+      if (statSync(full).isDirectory()) walkSrc(full)
+      else files[`/mnt/.cargo/registry/src/${crateName}-${foundVer}/${relative(foundDir, full)}`] = readFileSync(full, 'utf8')
+    }
+  }
+  walkSrc(join(foundDir, 'src'))
+  return { version: foundVer, files }
 }
 
+const REAL_STD_RS = `
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+trait Compute {
+    type Output: fmt::Display;
+    fn compute(&self) -> Self::Output;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Point {
     x: i64,
     y: i64,
@@ -74,108 +131,244 @@ struct Point {
 
 impl Point {
     fn new(x: i64, y: i64) -> Self {
-        Point { x, y }
+        Self { x, y }
     }
     fn norm2(&self) -> i64 {
         self.x * self.x + self.y * self.y
     }
 }
 
-impl Describe for Point {
-    fn describe(&self) -> String {
-        format!("({}, {})", self.x, self.y)
+impl fmt::Display for Point {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {})", self.x, self.y)
     }
 }
 
-enum Action {
-    Add(i64),
-    Scale(i64),
-}
-
-fn apply(v: i64, a: Action) -> i64 {
-    match a {
-        Action::Add(k) => v + k,
-        Action::Scale(k) => v * k,
+impl Compute for Point {
+    type Output = i64;
+    fn compute(&self) -> i64 {
+        self.norm2()
     }
 }
 
-fn identity<T>(x: T) -> T {
-    x
+struct DropGuard {
+    log: Rc<RefCell<Vec<&'static str>>>,
+    label: &'static str,
+}
+
+impl Drop for DropGuard {
+    fn drop(&mut self) {
+        self.log.borrow_mut().push(self.label);
+    }
+}
+
+fn describe_impl(c: &impl Compute) -> String {
+    format!("{}", c.compute())
 }
 
 fn checked_div(a: i64, b: i64) -> Result<i64, String> {
-    if b == 0 {
-        Err(String::from("div0"))
-    } else {
-        Ok(a / b)
-    }
-}
-
-fn compute() -> Result<i64, String> {
-    let q = checked_div(84, 2)?;
-    Ok(q)
+    if b == 0 { Err(String::from("div0")) } else { Ok(a / b) }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+
+    // RAII Drop order with Rc<RefCell<Vec<...>>>
+    let drop_log = Rc::new(RefCell::new(Vec::new()));
+    {
+        let _g1 = DropGuard { log: Rc::clone(&drop_log), label: "outer" };
+        let _g2 = DropGuard { log: Rc::clone(&drop_log), label: "inner" };
+    }
+
+    // Real std::collections: BTreeMap, HashMap, HashSet, VecDeque
+    let mut btree = BTreeMap::new();
+    btree.insert("c", 3);
+    btree.insert("a", 1);
+    btree.insert("b", 2);
+    let btree_keys: String = btree.keys().copied().collect::<Vec<_>>().join("");
+
+    let mut scores = HashMap::new();
+    scores.insert(String::from("rust"), 190i64);
+
+    let set: HashSet<i64> = [3, 1, 2, 1, 3].into_iter().collect();
+    let mut dq = VecDeque::from([10, 20, 30]);
+    let dq_front = dq.pop_front().unwrap();
+    dq.push_back(40);
+
+    // PathBuf + File + Write + BufReader::lines
+    let mut path = PathBuf::from("/mnt");
+    path.push("rust_std_io.txt");
+    {
+        let mut f = File::create(&path).unwrap();
+        writeln!(f, "line1={}", Point::new(3, 4)).unwrap();
+        writeln!(f, "line2={}", checked_div(84, 2).unwrap()).unwrap();
+    }
+    let lines: Vec<String> = BufReader::new(File::open(&path).unwrap())
+        .lines()
+        .map(|l| l.unwrap())
+        .collect();
+    let _ = fs::remove_file(&path);
+
+    // Closures with captures + Ordering
+    let factor = 3i64;
+    let mut nums = vec![5, 1, 4, 2];
+    nums.sort_by(|a, b| b.cmp(a));
+    let ord = nums[0].cmp(&nums[3]);
+    let scaled: i64 = (1..=4).filter(|x| x % 2 == 0).map(|x| x * factor).sum();
+
     let p = Point::new(3, 4);
-    let even_sq: i64 = (1..=6).filter(|x| x % 2 == 0).map(|x| x * x).sum();
-    let mut scores: HashMap<String, i64> = HashMap::new();
-    scores.insert(String::from("rust"), identity(42));
-    std::fs::write("/mnt/rust_out.txt", format!("pt={}", p.describe())).unwrap();
-    let saved = std::fs::read_to_string("/mnt/rust_out.txt").unwrap();
-    let val = apply(apply(5, Action::Add(2)), Action::Scale(3));
     println!(
-        "args={} norm2={} saved={} even_sq={} map={} val={} div={}",
+        "args={} drops={} btree={} hmap={} set={} dq={}+{} io={} impl={} ord={} scaled={}",
         args.len(),
-        p.norm2(),
-        saved,
-        even_sq,
-        scores.get("rust").unwrap(),
-        val,
-        compute().unwrap()
+        drop_log.borrow().join(","),
+        btree_keys,
+        scores["rust"],
+        set.len(),
+        dq_front,
+        dq.back().unwrap(),
+        lines.join("|"),
+        describe_impl(&p),
+        ord == Ordering::Greater,
+        scaled,
     );
 }
 `
 
-test('rustc compiles Rust 2021 to deterministic Wasm inside Chronolog OS and runs it', { timeout: 600_000 }, async t => {
+test('rustc 1.90.0 compiles real Rust std to deterministic Wasm inside Chronolog OS and runs it', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
 
-  const ver = await sh('rustc --version && cargo --version')
+  const ver = await sh('rustc --version && cargo --version && ls /pkg/mrustc/lib/libstd.rlib.hir')
   assert.equal(ver.exitCode, 0, ver.stderr)
-  assert.match(ver.stdout, /rustc 1\.85\.0-chronolog/u)
-  assert.match(ver.stdout, /cargo 1\.85\.0-chronolog/u)
+  assert.match(ver.stdout, /rustc 1\.90\.0/u)
+  assert.match(ver.stdout, /cargo 1\.90\.0/u)
 
-  const build1 = await sh('cd /mnt && rustc -O hello.rs -o hello && sha256sum hello && ./hello alpha beta', {
-    files: { '/mnt/hello.rs': HELLO_RS },
+  const build1 = await sh('cd /mnt && rustc -O real_std.rs -o real_std && sha256sum real_std && ./real_std alpha beta', {
+    files: { '/mnt/real_std.rs': REAL_STD_RS },
   })
   assert.equal(build1.exitCode, 0, build1.stderr)
   const [hashLine, outLine] = build1.stdout.trim().split('\n')
   const sha1 = hashLine.split(/\s+/u)[0]
   assert.match(sha1, /^[0-9a-f]{64}$/u)
-  assert.equal(outLine, 'args=3 norm2=25 saved=pt=(3, 4) even_sq=56 map=42 val=21 div=42')
+  assert.equal(
+    outLine,
+    'args=3 drops=inner,outer btree=abc hmap=190 set=3 dq=10+40 io=line1=(3, 4)|line2=42 impl=25 ord=true scaled=18',
+  )
 
   // Reproducible build: compiling the same source from another directory yields identical Wasm bytes.
-  const build2 = await sh('mkdir -p /mnt/other && cp /mnt/hello.rs /mnt/other/ && cd /mnt/other && rustc -O hello.rs -o hello && sha256sum hello')
+  const build2 = await sh('mkdir -p /mnt/other && cp /mnt/real_std.rs /mnt/other/ && cd /mnt/other && rustc -O real_std.rs -o real_std && sha256sum real_std')
   assert.equal(build2.exitCode, 0, build2.stderr)
   assert.equal(build2.stdout.trim().split(/\s+/u)[0], sha1)
 
-  // Nearest rejected path: syntax error exits non-zero with file:line:col diagnostic.
-  const bad = await sh('cd /mnt && rustc broken.rs -o broken', {
+  // Nearest rejected paths: syntax error and type error exit non-zero with diagnostics.
+  const badSyntax = await sh('cd /mnt && rustc broken.rs -o broken', {
     files: { '/mnt/broken.rs': 'fn main() {\n  let x = ;\n}\n' },
   })
-  assert.notEqual(bad.exitCode, 0, 'broken Rust source must fail compilation')
-  assert.match(bad.stderr, /broken\.rs:\d+:\d+: error:/u)
+  assert.notEqual(badSyntax.exitCode, 0, 'broken Rust syntax must fail compilation')
+  assert.match(badSyntax.stderr, /broken\.rs.*error/u)
+
+  const badType = await sh('cd /mnt && rustc badtype.rs -o badtype', {
+    files: { '/mnt/badtype.rs': 'fn main() {\n  let x: i32 = "not an int";\n  println!("{}", x);\n}\n' },
+  })
+  assert.notEqual(badType.exitCode, 0, 'type mismatch must fail compilation')
+  assert.match(badType.stderr, /error/iu)
 })
 
-test('cargo new, check, build --release, run, and multi-file cargo test work inside Chronolog OS', { timeout: 600_000 }, async t => {
+test('rustc 1.90.0 supports macro_rules!, dyn Trait, async fn/.await state machines, and borrow-check rejection', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
 
+  const advancedRs = `
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+
+macro_rules! sum_all {
+    ($($x:expr),* $(,)?) => {{
+        let mut _s: i64 = 0;
+        $( _s += $x; )*
+        _s
+    }};
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Vec2 { x: i64, y: i64 }
+
+trait Area { fn area(&self) -> i64; }
+struct Sq { s: i64 }
+struct Rect { w: i64, h: i64 }
+impl Area for Sq { fn area(&self) -> i64 { self.s * self.s } }
+impl Area for Rect { fn area(&self) -> i64 { self.w * self.h } }
+
+fn total_area(a: &dyn Area, b: Box<dyn Area>) -> i64 { a.area() + b.area() }
+
+// Real Rust async fn / .await state machine polled with a std::task::Waker
+fn block_on<F: Future>(fut: F) -> F::Output {
+    fn noop(_: *const ()) {}
+    fn clone(p: *const ()) -> RawWaker { RawWaker::new(p, &VTABLE) }
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+    let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = Box::pin(fut);
+    loop {
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(v) => return v,
+            Poll::Pending => {}
+        }
+    }
+}
+
+async fn double_async(x: i64) -> i64 { x * 2 }
+async fn add_one_async(x: i64) -> i64 { x + 1 }
+async fn run_async(n: i64) -> i64 {
+    let a = double_async(n).await;
+    let b = double_async(3).await;
+    let c = add_one_async(a).await;
+    b + c
+}
+
+fn main() {
+    let v0 = Vec2::default();
+    let v1 = Vec2 { x: 2, y: 5 };
+    let v2 = v1;
+    assert_eq!(v1, v2);
+    assert_ne!(v0, v1);
+    let sq = Sq { s: 4 };
+    let bx: Box<dyn Area> = Box::new(Rect { w: 3, h: 7 });
+    println!(
+        "mac={} dyn={} async={} dbg={:?}",
+        sum_all!(2, 4, 6),
+        total_area(&sq, bx),
+        block_on(run_async(10)),
+        v1,
+    );
+}
+`
+  const adv = await sh('cd /mnt && rustc -O adv.rs -o adv && ./adv', { files: { '/mnt/adv.rs': advancedRs } })
+  assert.equal(adv.exitCode, 0, adv.stderr)
+  assert.equal(adv.stdout.trim(), 'mac=12 dyn=37 async=27 dbg=Vec2 { x: 2, y: 5 }')
+
+  // Borrow checker rejections inside Chronolog OS: E0382 (use-after-move) and E0502 (conflicting borrows)
+  const movedErr = await sh('cd /mnt && rustc moved.rs -o moved', {
+    files: { '/mnt/moved.rs': 'fn drop_s(s: String) -> usize { s.len() }\nfn main() { let s = String::from("hi"); let _ = drop_s(s); println!("{}", s); }\n' },
+  })
+  assert.notEqual(movedErr.exitCode, 0)
+  assert.match(movedErr.stderr, /E0382/u)
+
+  const aliasErr = await sh('cd /mnt && rustc alias.rs -o alias', {
+    files: { '/mnt/alias.rs': 'fn main() { let mut x = 1; let r = &x; let m = &mut x; println!("{} {}", *r, *m); }\n' },
+  })
+  assert.notEqual(aliasErr.exitCode, 0)
+  assert.match(aliasErr.stderr, /E0502/u)
+})
+
+test('cargo builds real crates.io crates from source, runs real libtest cargo test (pass, should_panic, fail 101), build.rs, features, and workspaces', { timeout: 600_000 }, async t => {
+  const { sh } = await openOs(t)
+
+  // 1. cargo new, check, build --release, run
   const scaffold = await sh('cd /mnt && cargo new demo && cd /mnt/demo && cargo check && cargo build --release && cargo run')
   assert.equal(scaffold.exitCode, 0, scaffold.stderr)
   assert.match(scaffold.stdout, /Hello, world!/u)
 
-  // Multi-file package (src/lib.rs + mod util + src/main.rs) with #[test] and #[should_panic].
+  // 2. Multi-file package (src/lib.rs + mod util + src/main.rs) with real libtest #[test] and #[should_panic]
   const pkg = await sh('cd /mnt/demo && cargo run && cargo test', {
     files: {
       '/mnt/demo/src/util.rs': 'pub fn triple(n: i64) -> i64 { n * 3 }\n',
@@ -192,25 +385,25 @@ fn test_score() {
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "expected boom")]
 fn test_panics() {
     panic!("expected boom");
 }
 `,
       '/mnt/demo/src/main.rs': `
 fn main() {
-    println!("lib_score={}", score(10));
+    println!("lib_score={}", demo::score(10));
 }
 `,
     },
   })
   assert.equal(pkg.exitCode, 0, pkg.stderr)
   assert.match(pkg.stdout, /lib_score=31/u)
-  assert.match(pkg.stdout, /test demo::test_score \.\.\. ok/u)
-  assert.match(pkg.stdout, /test demo::test_panics \.\.\. ok/u)
+  assert.match(pkg.stdout, /test (?:::)?test_score \.\.\. ok/u)
+  assert.match(pkg.stdout, /test (?:::)?test_panics(?: - should panic)? \.\.\. ok/u)
   assert.match(pkg.stdout, /test result: ok\. 2 passed; 0 failed/u)
 
-  // Nearest rejected path: a failing unit test exits 101 and reports FAILED.
+  // 3. Nearest rejected path: a failing unit test exits 101 and reports FAILED
   const failTest = await sh('cd /mnt/demo && cargo test', {
     files: {
       '/mnt/demo/src/lib.rs': `
@@ -223,76 +416,18 @@ fn test_bad() {
 `,
     },
   })
-  assert.equal(failTest.exitCode, 101, 'failing cargo test must exit 101')
-  assert.match(failTest.stdout, /test demo::test_bad \.\.\. FAILED/u)
+  assert.equal(failTest.exitCode, 101, `failing cargo test must exit 101, got ${failTest.exitCode}; stdout=${failTest.stdout} stderr=${failTest.stderr}`)
+  assert.match(failTest.stdout, /test (?:::)?test_bad \.\.\. FAILED/u)
   assert.match(failTest.stdout, /test result: FAILED\. 0 passed; 1 failed/u)
-})
 
-test('rustc & cargo support macro_rules!, borrow checking, async/await, dyn Trait, derives, build.rs, features, and workspaces inside Chronolog OS', { timeout: 600_000 }, async t => {
-  const { sh } = await openOs(t)
-
-  // 1. macro_rules!, async/await + join! + block_on, &dyn Trait + Box<dyn Trait>, #[derive(Debug, Copy, PartialEq, Default)]
-  const advancedRs = `
-macro_rules! sum_all {
-    ($($x:expr),* $(,)?) => {{
-        let mut _s: i64 = 0;
-        $( _s += $x; )*
-        _s
-    }};
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Vec2 { x: i64, y: i64 }
-
-trait Area { fn area(&self) -> i64; }
-struct Sq { s: i64 }
-struct Box2 { w: i64, h: i64 }
-impl Area for Sq { fn area(&self) -> i64 { self.s * self.s } }
-impl Area for Box2 { fn area(&self) -> i64 { self.w * self.h } }
-
-fn total_area(a: &dyn Area, b: Box<dyn Area>) -> i64 { a.area() + b.area() }
-
-async fn double_async(x: i64) -> i64 { x * 2 }
-async fn run_async(n: i64) -> i64 {
-    let a = double_async(n).await;
-    let (u, v) = join!(double_async(3), async { a + 1 });
-    u + v
-}
-
-fn main() {
-    let v0 = Vec2::default();
-    let v1 = Vec2 { x: 2, y: 5 };
-    let v2 = v1;
-    assert_eq!(v1, v2);
-    assert_ne!(v0, v1);
-    let sq = Sq { s: 4 };
-    let bx: Box<dyn Area> = Box::new(Box2 { w: 3, h: 7 });
-    println!("mac={} dyn={} async={} dbg={}", sum_all!(2, 4, 6), total_area(&sq, bx), block_on(run_async(10)), v1);
-}
-`
-  const adv = await sh('cd /mnt && rustc -O adv.rs -o adv && ./adv', { files: { '/mnt/adv.rs': advancedRs } })
-  assert.equal(adv.exitCode, 0, adv.stderr)
-  assert.equal(adv.stdout.trim(), 'mac=12 dyn=37 async=27 dbg=Vec2 { x: 2, y: 5 }')
-
-  // 2. Borrow checker rejections inside Chronolog OS: E0382 (use-after-move) and E0502 (conflicting borrows)
-  const movedErr = await sh('cd /mnt && rustc moved.rs -o moved', {
-    files: { '/mnt/moved.rs': 'fn drop_s(s: String) -> usize { s.len() }\nfn main() { let s = String::from("hi"); let _ = drop_s(s); println!("{}", s); }\n' },
-  })
-  assert.notEqual(movedErr.exitCode, 0)
-  assert.match(movedErr.stderr, /E0382/u)
-
-  const aliasErr = await sh('cd /mnt && rustc alias.rs -o alias', {
-    files: { '/mnt/alias.rs': 'fn main() { let mut x = 1; let r = &x; let m = &mut x; println!("{} {}", *r, *m); }\n' },
-  })
-  assert.notEqual(aliasErr.exitCode, 0)
-  assert.match(aliasErr.stderr, /E0502/u)
-
-  // 3. Cargo workspace + build.rs (cargo:rustc-cfg) + [features] + registry cache + Cargo.lock
+  // 4. Real crates.io crate (`itoa` — verbatim crates.io source with #[no_std], unsafe, u128, MaybeUninit)
+  //    + workspace + build.rs (cargo:rustc-cfg) + [features] + Cargo.lock!
+  const itoa = loadRealCratesIoCrate('itoa')
   const ws = await sh('cd /mnt/ws && cargo test --features bonus && cd /mnt/ws/app && cargo run --features bonus && cat /mnt/ws/app/Cargo.lock', {
     files: {
+      ...itoa.files,
       '/mnt/ws/Cargo.toml': '[workspace]\nmembers = ["app"]\n',
-      '/mnt/.cargo/registry/src/tinymath-0.1.0/src/lib.rs': 'pub fn cube(n: i64) -> i64 { n * n * n }\n',
-      '/mnt/ws/app/Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\n\n[features]\ndefault = []\nbonus = []\n\n[dependencies]\ntinymath = "0.1.0"\n',
+      '/mnt/ws/app/Cargo.toml': `[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n[features]\ndefault = []\nbonus = []\n\n[dependencies]\nitoa = "^1.0"\n`,
       '/mnt/ws/app/build.rs': 'fn main() { println!("cargo:rustc-cfg=from_build_rs"); }\n',
       '/mnt/ws/app/src/main.rs': `
 #[cfg(from_build_rs)]
@@ -301,19 +436,25 @@ fn build_flag() -> i64 { 100 }
 #[cfg(feature = "bonus")]
 fn bonus_val() -> i64 { 7 }
 
+fn format_total() -> String {
+    let mut buf = itoa::Buffer::new();
+    let total: u128 = (build_flag() + bonus_val()) as u128 * 1_000_000_000_000u128 + 42u128;
+    buf.format(total).to_string()
+}
+
 #[test]
-fn test_ws_combo() {
-    assert_eq!(tinymath::cube(3) + build_flag() + bonus_val(), 134);
+fn test_itoa_and_ws() {
+    assert_eq!(format_total(), "107000000000042");
 }
 
 fn main() {
-    println!("ws={}", tinymath::cube(3) + build_flag() + bonus_val());
+    println!("itoa={}", format_total());
 }
 `,
     },
   })
   assert.equal(ws.exitCode, 0, ws.stderr)
-  assert.match(ws.stdout, /test test_ws_combo \.\.\. ok/u)
-  assert.match(ws.stdout, /ws=134/u)
-  assert.match(ws.stdout, /name = "tinymath"/u)
+  assert.match(ws.stdout, /test (?:::)?test_itoa_and_ws \.\.\. ok/u)
+  assert.match(ws.stdout, /itoa=107000000000042/u)
+  assert.match(ws.stdout, /name = "itoa"/u)
 })

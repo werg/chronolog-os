@@ -1,0 +1,29 @@
+Chronolog OS Rust 1.90.0 toolchain (/pkg/mrustc, /pkg/rustc, /pkg/cargo)
+========================================================================
+
+mrustc is built from thepowersgang/mrustc a183c7b4726bbc1af1a853172ee52cf107b6af63
+for wasm32-wasip1 using wasi-sdk 34 (LLVM 23) with mrustc-wasi.patch (adding the
+wasm32-wasip1 target spec, #[link(wasm_import_module = "...")] C codegen,
+#[thread_local] support, Wasm-compatible Diverge/setjmp unwinding, and direct
+posix_spawn invocation of /pkg/cc).
+
+The precompiled Rust 1.90.0 standard library sysroot (libcore, liballoc, libstd,
+libtest, libpanic_unwind, libpanic_abort, libcompiler_builtins, libwasi, liblibc,
+libhashbrown, libgetopts, libunicode_width, libcfg_if, librustc_demangle,
+libstd_detect, libunwind) is built from official rustc-1.90.0-src.tar.xz
+(dual-licensed under MIT and Apache-2.0) for wasm32-wasip1-threads.
+
+zlib 1.3.2 is statically linked into mrustc.wasm under the zlib license.
+libchronolog-posix and chronolog-rustc are maintained in werg/chronolog-os under
+the MIT license.
+
+Sources
+https://github.com/thepowersgang/mrustc/tree/a183c7b4726bbc1af1a853172ee52cf107b6af63
+https://static.rust-lang.org/dist/rustc-1.90.0-src.tar.xz
+https://zlib.net/zlib-1.3.2.tar.gz
+
+Licenses
+- mrustc: MIT License (Copyright (c) 2014-2025 John Hodge / thePowersGang)
+- Rust standard library (rustc 1.90.0): MIT OR Apache-2.0
+- zlib 1.3.2: zlib License (Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler)
+- chronolog-rustc / libchronolog-posix: MIT License

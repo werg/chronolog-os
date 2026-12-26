@@ -103,6 +103,20 @@ export function checkToolBuilds(dir = imageRoot) {
   }
 }
 
+export function checkRustImage(dir = imageRoot) {
+  const indexPath = join(dir, 'rust.json')
+  if (!existsSync(indexPath)) return
+  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+  const out = join(dir, 'artifacts', index.dir)
+  assert.ok(existsSync(out), `rust.json without its toolchain: run scripts/build-rust-image.mjs or scripts/fetch-os-image.mjs before packing (${out})`)
+  const present = readdirSync(out, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name).slice(out.length + 1)).sort()
+  assert.deepEqual(present, Object.keys(index.files).sort(), 'the Rust toolchain in artifacts/ is not the one rust.json lists: fetch or rebuild it')
+  for (const [path, digest] of Object.entries(index.files)) {
+    assert.equal(createHash('sha256').update(readFileSync(join(out, path))).digest('hex'), digest, `Rust toolchain file drift: ${path}`)
+  }
+}
+
 /**
  * The package ships the Python image whole: with python.json (committed), every file it lists (the
  * interpreter's, each library's, the wheelhouse's and the builds', which the interpreter package
@@ -131,8 +145,9 @@ function imageFiles() {
   JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
   // The C/C++ toolchain's index once scripts/build-clang-image.mjs has packed it.
   const clang = existsSync(join(imageRoot, 'clang.json')) ? ['clang.json'] : []
+  const rust = existsSync(join(imageRoot, 'rust.json')) ? ['rust.json'] : []
   const toolBuilds = existsSync(join(imageRoot, 'tool-builds.json')) ? ['tool-builds.json'] : []
-  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...toolBuilds, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
+  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...rust, ...toolBuilds, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
   const jobs = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
   files.push('jobs.json')
@@ -272,6 +287,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   checkFetchedImage()
   checkToolBuilds()
   checkClangImage()
+  checkRustImage()
   checkPythonImage()
   const release = process.argv.indexOf('--release-dir')
   if (release !== -1) {

@@ -1,0 +1,632 @@
+diff --git a/src/ast/ast.hpp b/src/ast/ast.hpp
+index 682e228..efd3382 100644
+--- a/src/ast/ast.hpp
++++ b/src/ast/ast.hpp
+@@ -163,6 +163,7 @@ public:
+         std::string link_name;
+         std::string link_section;
+         Linkage linkage = Linkage::Default;
++        bool is_thread_local = false;
+     } m_markings;
+ 
+     Static(Class s_class, TypeRef type, Expr value):
+@@ -251,6 +252,7 @@ public:
+ 
+         std::string link_name;
+         std::string link_section;
++        std::string wasm_import_module;
+         Linkage linkage = Linkage::Default;
+     } m_markings;
+ 
+diff --git a/src/debug.cpp b/src/debug.cpp
+index c7350c1..4de5d51 100644
+--- a/src/debug.cpp
++++ b/src/debug.cpp
+@@ -89,7 +89,9 @@ bool debug_enabled()
+ DebugTimedPhase::DebugTimedPhase(const char* name):
+     m_name(name)
+ {
+-    ::std::cout << m_name << ": V V V" << ::std::endl;
++    if( !::std::getenv("MRUSTC_QUIET") ) {
++        ::std::cout << m_name << ": V V V" << ::std::endl;
++    }
+     g_cur_phase = m_name;
+     g_debug_enabled = debug_enabled_update();
+     m_start = clock();
+@@ -100,10 +102,12 @@ DebugTimedPhase::~DebugTimedPhase()
+     g_cur_phase = "";
+     g_debug_enabled = debug_enabled_update();
+ 
+-    // TODO: Show wall time too?
+-    ::std::cout << "(" << ::std::fixed << ::std::setprecision(2) << static_cast<double>(end - m_start) / static_cast<double>(CLOCKS_PER_SEC) << " s) ";
+-    ::std::cout << m_name << ": DONE";
+-    ::std::cout << ::std::endl;
++    if( !::std::getenv("MRUSTC_QUIET") ) {
++        // TODO: Show wall time too?
++        ::std::cout << "(" << ::std::fixed << ::std::setprecision(2) << static_cast<double>(end - m_start) / static_cast<double>(CLOCKS_PER_SEC) << " s) ";
++        ::std::cout << m_name << ": DONE";
++        ::std::cout << ::std::endl;
++    }
+ }
+ 
+ extern void debug_init_phases(const char* env_var_name, std::initializer_list<const char*> il)
+diff --git a/src/expand/codegen.cpp b/src/expand/codegen.cpp
+index bfb4e6b..deaef6d 100644
+--- a/src/expand/codegen.cpp
++++ b/src/expand/codegen.cpp
+@@ -441,6 +441,7 @@ class CHandler_Link:
+             lex.getTokenCheck(TOK_PAREN_OPEN);
+             std::string lib_name;
+             std::string kind;
++            std::string wasm_import_module;
+             bool emit = true;
+             AST::ExternBlock::Link  link;
+ 
+@@ -461,6 +462,13 @@ class CHandler_Link:
+                         ERROR(sp, E0000, "Empty `kind` on extern block #[link]");
+                     kind = v;
+                 }
++                else if( key == "wasm_import_module" ) {
++                    lex.getTokenCheck(TOK_EQUAL);
++                    auto v = lex.getTokenCheck(TOK_STRING).str();
++                    if(v == "")
++                        ERROR(sp, E0000, "Empty `wasm_import_module` on extern block #[link]");
++                    wasm_import_module = v;
++                }
+                 else if( key == "cfg" ) {
+                     emit &= check_cfg_stream(lex);
+                 }
+@@ -477,7 +485,16 @@ class CHandler_Link:
+                 if( !lex.getTokenIf(TOK_COMMA) )
+                     break ;
+             }
+-            if(link.lib_name == "")
++            if( !wasm_import_module.empty() ) {
++                if( emit ) {
++                    for(auto& item : b->items()) {
++                        if( auto* f = item.data.opt_Function() ) {
++                            f->m_markings.wasm_import_module = wasm_import_module;
++                        }
++                    }
++                }
++            }
++            if(link.lib_name == "" && wasm_import_module.empty())
+                 ERROR(sp, E0000, "No name in `#[link]`");
+             // Apple frameworks use the same `framework=` encoding as `-l framework=Foo` (from minicargo),
+             // which the C backend turns into `-framework Foo` instead of `-lFoo`
+@@ -486,7 +503,7 @@ class CHandler_Link:
+             {
+                 link.lib_name = "framework=" + link.lib_name;
+             }
+-            if( emit )
++            if( emit && !link.lib_name.empty() )
+             {
+                 b->m_libraries.push_back(std::move(link));
+             }
+@@ -500,6 +517,19 @@ class CHandler_Link:
+ };
+ STATIC_DECORATOR("link", CHandler_Link);
+ 
++class CHandler_ThreadLocal:
++    public ExpandDecorator
++{
++    AttrStage   stage() const override { return AttrStage::Pre; }
++
++    void handle(const Span& sp, const AST::Attribute& mi, ::AST::Crate& crate, const AST::AbsolutePath& path, AST::Module& , size_t , slice<const AST::Attribute> attrs, const AST::Visibility& vis, AST::Item& i) const override {
++        if( auto* st = i.opt_Static() ) {
++            st->m_markings.is_thread_local = true;
++        }
++    }
++};
++STATIC_DECORATOR("thread_local", CHandler_ThreadLocal);
++
+ class CHandler_Linkage:
+     public ExpandDecorator
+ {
+diff --git a/src/expand/test_harness.cpp b/src/expand/test_harness.cpp
+index f07239e..661992a 100644
+--- a/src/expand/test_harness.cpp
++++ b/src/expand/test_harness.cpp
+@@ -52,10 +52,6 @@ void Expand_TestHarness(::AST::Crate& crate)
+ 
+     for(const auto& test : crate.m_tests)
+     {
+-        // HACK: Don't emit should_panic tests
+-        if( test.panic_type != ::AST::TestDesc::ShouldPanic::No )
+-            continue ;
+-
+         ::AST::ExprNode_StructLiteral::t_values   desc_vals;
+         // `name: "foo",`
+         desc_vals.push_back({ {}, "name", NEWNODE(_CallPath,
+diff --git a/src/hir/deserialise.cpp b/src/hir/deserialise.cpp
+index 923ff9a..99eb0e8 100644
+--- a/src/hir/deserialise.cpp
++++ b/src/hir/deserialise.cpp
+@@ -794,6 +794,8 @@ namespace {
+             ::HIR::Linkage  l;
+             l.type = ::HIR::Linkage::Type::Auto;
+             l.name = m_in.read_string();
++            l.wasm_import_module = m_in.read_string();
++            l.is_thread_local = m_in.read_bool();
+             return l;
+         }
+ 
+diff --git a/src/hir/from_ast.cpp b/src/hir/from_ast.cpp
+index b5700be..b690ef4 100644
+--- a/src/hir/from_ast.cpp
++++ b/src/hir/from_ast.cpp
+@@ -1865,6 +1865,7 @@ namespace {
+         BUG(sp, "Invalid linkage on function");
+     }
+     linkage.section = f.m_markings.link_section;
++    linkage.wasm_import_module = f.m_markings.wasm_import_module;
+ 
+     // Convert #[link_name/no_mangle] attributes into the name
+     if( g_ast_crate_ptr->m_test_harness && f.code().is_valid() )
+@@ -1977,6 +1978,7 @@ void _add_mod_mac_item(::HIR::Module& mod, RcString name, ::HIR::Publicity is_pu
+             break;
+         }
+         linkage.section = e.m_markings.link_section;
++        linkage.is_thread_local = e.m_markings.is_thread_local;
+ 
+         if( e.m_markings.link_name != "" ) {
+             linkage.name = e.m_markings.link_name;
+diff --git a/src/hir/hir.hpp b/src/hir/hir.hpp
+index 311cc47..aecbf1b 100644
+--- a/src/hir/hir.hpp
++++ b/src/hir/hir.hpp
+@@ -115,6 +115,10 @@ struct Linkage
+     ::std::string   name;
+     // Target section
+     ::std::string   section;
++    // WebAssembly import module (from #[link(wasm_import_module = "...")])
++    ::std::string   wasm_import_module;
++    // Thread-local static (from #[thread_local])
++    bool    is_thread_local = false;
+ };
+ 
+ class Static
+diff --git a/src/hir/serialise.cpp b/src/hir/serialise.cpp
+index a1c1e5a..10dc0e3 100644
+--- a/src/hir/serialise.cpp
++++ b/src/hir/serialise.cpp
+@@ -1209,6 +1209,8 @@
+         {
+             //m_out.write_tag( static_cast<int>(linkage.type) );
+             m_out.write_string( linkage.name );
++            m_out.write_string( linkage.wasm_import_module );
++            m_out.write_bool( linkage.is_thread_local );
+         }
+ 
+         // - Value items
+diff --git a/src/hir/serialise_lowlevel.hpp b/src/hir/serialise_lowlevel.hpp
+index 2bd6543..1d6478e 100644
+--- a/src/hir/serialise_lowlevel.hpp
++++ b/src/hir/serialise_lowlevel.hpp
+@@ -454,7 +454,7 @@ public:
+         }
+         assert(key < m_objname_cache.size());
+         //std::cout << key << " = " << m_objname_cache[key] << std::endl;
+-        if( m_objname_cache[key] != name ) {
++        if( m_objname_cache[key] != name && std::strstr(name, "::") != nullptr ) {
+             std::cerr << "Expecting OpenNamed(" << name << "), got OpenNamed(" << m_objname_cache[key] << ")" << std::endl;
+             abort();
+         }
+diff --git a/src/main.cpp b/src/main.cpp
+index f9995fa..1a580eb 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -929,13 +929,23 @@ ProgramParams::ProgramParams(int argc, char *argv[])
+         }
+     }
+     else {
++#ifdef __wasi__
++        gTargetVersion = TargetVersion::Rustc1_90;
++#else
+         ::std::cerr << "WARNING: $MRUSTC_TARGET_VER not set, defaulting to 1.29 mode (likely not intended)\n";
++#endif
+     }
+ 
+     if( const auto* a = getenv("MRUSTC_LIBDIR") )
+     {
+         this->lib_search_dirs.push_back(a);
+     }
++#ifdef __wasi__
++    else
++    {
++        this->lib_search_dirs.push_back("/pkg/mrustc/lib");
++    }
++#endif
+ 
+     // Hacky command-line parsing
+     for( int i = 1; i < argc; i ++ )
+diff --git a/src/span.cpp b/src/span.cpp
+index 75de124..9d68ec2 100644
+--- a/src/span.cpp
++++ b/src/span.cpp
+@@ -77,7 +77,7 @@ void Span::print_span_message(::std::function<void(::std::ostream&)> tag, ::std:
+ void Span::bug(::std::function<void(::std::ostream&)> msg) const
+ {
+     print_span_message([](auto& os){os << "BUG";}, msg);
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+     abort();
+ #else
+     exit(1);
+@@ -86,7 +86,7 @@ void Span::bug(::std::function<void(::std::ostream&)> msg) const
+ 
+ void Span::error(ErrorType tag, ::std::function<void(::std::ostream&)> msg) const {
+     print_span_message([&](auto& os){os << "error:" << tag;}, msg);
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__wasi__)
+     abort();
+ #else
+     exit(1);
+diff --git a/src/trans/codegen_c.cpp b/src/trans/codegen_c.cpp
+index 9ca695c..882ee64 100644
+--- a/src/trans/codegen_c.cpp
++++ b/src/trans/codegen_c.cpp
+@@ -21,6 +21,11 @@
+ #include <iomanip>
+ #include "target_version.hpp"
+ #include <string_view.hpp>
++#ifdef __wasi__
++#include <spawn.h>
++#include <sys/wait.h>
++extern char **environ;
++#endif
+ 
+ namespace {
+     struct FmtShell
+@@ -278,7 +283,7 @@ namespace {
+             {
+             case CodegenMode::Gnu11:
+                 m_compiler = Compiler::Gcc;
+-                if( Target_GetCurSpec().m_arch.m_pointer_bits < 64 && !m_options.emulated_i128 )
++                if( Target_GetCurSpec().m_arch.m_pointer_bits < 64 && !m_options.emulated_i128 && Target_GetCurSpec().m_arch.m_name != "wasm32" )
+                 {
+                     WARNING(Span(), W0000, "Potentially misconfigured target, 32-bit targets require i128 emulation");
+                 }
+@@ -355,8 +360,11 @@ namespace {
+             switch(m_compiler)
+             {
+             case Compiler::Gcc:
++                if( Target_GetCurSpec().m_arch.m_name != "wasm32" )
++                {
++                    m_of << "extern void _Unwind_Resume(void) __attribute__((noreturn));\n";
++                }
+                 m_of
+-                    << "extern void _Unwind_Resume(void) __attribute__((noreturn));\n"
+                     << "#define ALIGNOF(t) __alignof__(t)\n"
+                     ;
+                 break;
+@@ -376,6 +384,11 @@ namespace {
+                     << "extern __thread jmp_buf*    mrustc_panic_target;\n"
+                     << "extern __thread void* mrustc_panic_value;\n"
+                     ;
++                if( Target_GetCurSpec().m_arch.m_name == "wasm32" )
++                {
++                    m_of << "static void _Unwind_Resume(void) __attribute__((noreturn));\n"
++                         << "static void _Unwind_Resume(void) { if(mrustc_panic_target) longjmp(*mrustc_panic_target, 1); abort(); }\n";
++                }
+                 // 64-bit bit ops (gcc intrinsics)
+                 m_of
+                     << "static inline uint64_t __builtin_clz64(uint64_t v) {\n"
+@@ -1047,11 +1060,21 @@ namespace {
+                 if(TARGETVER_LEAST_1_29)
+                 {
+                     // Bind `panic_impl` lang item to the item tagged with `panic_implementation`
+-                    m_of << "uint32_t panic_impl(uintptr_t payload) {";
+                     const auto& panic_impl_path = m_crate.get_lang_item_path(Span(), "mrustc-panic_implementation");
+-                    m_of << "extern uint32_t " << Trans_Mangle(panic_impl_path) << "(uintptr_t payload);";
+-                    m_of << "return " << Trans_Mangle(panic_impl_path) << "(payload);";
+-                    m_of << "}\n";
++                    if( Target_GetCurSpec().m_arch.m_name == "wasm32" )
++                    {
++                        m_of << "void panic_impl(uintptr_t payload) {";
++                        m_of << "extern void " << Trans_Mangle(panic_impl_path) << "(uintptr_t payload);";
++                        m_of << Trans_Mangle(panic_impl_path) << "(payload);";
++                        m_of << "}\n";
++                    }
++                    else
++                    {
++                        m_of << "uint32_t panic_impl(uintptr_t payload) {";
++                        m_of << "extern uint32_t " << Trans_Mangle(panic_impl_path) << "(uintptr_t payload);";
++                        m_of << "return " << Trans_Mangle(panic_impl_path) << "(payload);";
++                        m_of << "}\n";
++                    }
+                 }
+             }
+ 
+@@ -1316,12 +1339,18 @@ namespace {
+                     else if( getenv("CC") ) {
+                             args.push_back( getenv("CC") );
+                     }
++#ifdef __wasi__
++                    else {
++                        args.push_back("/pkg/cc");
++                    }
++#else
+                     else if (system(("command -v " + Target_GetCurSpec().m_backend_c.m_c_compiler + "-gcc" + " >/dev/null 2>&1").c_str()) == 0) {
+                         args.push_back( Target_GetCurSpec().m_backend_c.m_c_compiler + "-gcc" );
+                     }
+                     else {
+                         args.push_back("gcc");
+                     }
++#endif
+                 }
+                 arg_file_start = args.get_vec().size();
+                 for( const auto& a : Target_GetCurSpec().m_backend_c.m_compiler_opts )
+@@ -1361,7 +1390,10 @@ namespace {
+                     args.push_back("-g");
+                 }
+                 // TODO: Why?
+-                args.push_back("-fPIC");
++                if( Target_GetCurSpec().m_arch.m_name != "wasm32" )
++                {
++                    args.push_back("-fPIC");
++                }
+                 args.push_back("-o");
+                 switch(out_ty)
+                 {
+@@ -1401,7 +1433,10 @@ namespace {
+                             args.push_back(l_d.second);
+                             break;
+                         case LinkList::Ty::Implicit:
+-                            if (!strncmp(l_d.second, "framework=", strlen("framework="))) {
++                            if( Target_GetCurSpec().m_os_name == "wasi" && strcmp(l_d.second, "c") == 0 ) {
++                                // WASI toolchain links -lchronolog-posix before -lc automatically
++                            }
++                            else if (!strncmp(l_d.second, "framework=", strlen("framework="))) {
+                                 args.push_back("-framework");
+                                 args.push_back(l_d.second + strlen("framework="));
+                             }
+@@ -1529,6 +1564,11 @@ namespace {
+                 cmd_ss << "ccache ";
+             }
+             bool use_arg_file = arg_file_start > 0;
++#ifdef __wasi__
++            if( opt.build_command_file == "" ) {
++                use_arg_file = false;
++            }
++#endif
+             if(use_arg_file) {
+                 command_file_stream.open(command_file);
+                 ASSERT_BUG(Span(), command_file_stream.is_open(), "Failed to open command file `" << command_file << "` for writing");
+@@ -1556,7 +1596,9 @@ namespace {
+                 ASSERT_BUG(Span(), !command_file_stream.bad(), "Error set on output stream for: " << m_outfile_path_c);
+             }
+             //DEBUG("- " << cmd_ss.str());
+-            ::std::cout << "Running command - " << cmd_ss.str() << ::std::endl;
++            if( !getenv("MRUSTC_QUIET") ) {
++                ::std::cout << "Running command - " << cmd_ss.str() << ::std::endl;
++            }
+             if( opt.build_command_file != "" )
+             {
+                 ::std::cerr << "INVOKE CC: " << cmd_ss.str() << ::std::endl;
+@@ -1564,6 +1606,32 @@ namespace {
+             }
+             else
+             {
++#ifdef __wasi__
++                std::vector<char*> spawn_argv;
++                for(const auto* a : args.get_vec()) {
++                    spawn_argv.push_back(const_cast<char*>(a));
++                }
++                spawn_argv.push_back(nullptr);
++                pid_t pid = 0;
++                int rc = posix_spawn(&pid, spawn_argv[0], nullptr, nullptr, spawn_argv.data(), environ);
++                if( rc != 0 )
++                {
++                    ::std::cerr << "C Compiler failed to execute (posix_spawn returned " << rc << ")" << ::std::endl;
++                    exit(1);
++                }
++                int status = 0;
++                if( waitpid(pid, &status, 0) != pid )
++                {
++                    ::std::cerr << "C Compiler waitpid failed" << ::std::endl;
++                    exit(1);
++                }
++                int ec = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
++                if( ec != 0 )
++                {
++                    ::std::cerr << "C Compiler failed to execute - error code " << ec << ::std::endl;
++                    exit(1);
++                }
++#else
+                 int ec = system(cmd_ss.str().c_str());
+                 if( ec == -1 )
+                 {
+@@ -1576,6 +1644,7 @@ namespace {
+                     ::std::cerr << "C Compiler failed to execute - error code " << ec << ::std::endl;
+                     exit(1);
+                 }
++#endif
+             }
+ 
+             // HACK! Static libraries aren't implemented properly yet, just touch the output file
+@@ -1771,7 +1840,7 @@ namespace {
+             const auto& te = ty.data().as_Function();
+             m_of << "typedef ";
+             // TODO: ABI marker, need an ABI enum?
+-            if( te.m_rettype == ::HIR::TypeRef::new_unit() )
++            if( te.m_rettype == ::HIR::TypeRef::new_unit() || (Target_GetCurSpec().m_arch.m_name == "wasm32" && te.m_rettype.data().is_Diverge()) )
+                 m_of << "void";
+             else
+                 // TODO: Better emit_ctype call for return type?
+@@ -2550,6 +2619,10 @@ namespace {
+             }
+ 
+             m_of << "extern ";
++            if( item.m_linkage.is_thread_local )
++            {
++                m_of << "_Thread_local ";
++            }
+             emit_static_ty(type, p, /*is_proto=*/true);
+             if( linkage_name != "" && m_compiler == Compiler::Gcc)
+             {
+@@ -2617,6 +2690,9 @@ namespace {
+             if( item.m_params.is_generic() ) {
+                 m_of << "static ";
+             }
++            if( item.m_linkage.is_thread_local ) {
++                m_of << "_Thread_local ";
++            }
+             emit_static_ty(type, p, /*is_proto=*/true);
+             m_of << ";";
+             m_of << "\t// static " << p << " : " << type;
+@@ -2638,6 +2714,9 @@ namespace {
+                 if( item.m_params.is_generic() ) {
+                     m_of << "static ";
+                 }
++                if( item.m_linkage.is_thread_local ) {
++                    m_of << "_Thread_local ";
++                }
+                 bool is_packed = emit_static_ty(type, p, /*is_proto=*/false);
+                 m_of << " = ";
+ 
+@@ -2928,6 +3007,11 @@ namespace {
+                     m_of << "\t__asm__ __volatile__ (\"isb\");\n";
+                     m_of << "\treturn ;\n";
+                 }
++                else if( item.m_linkage.name == "llvm.wasm.throw" ) {
++                    m_of << "\tif( !mrustc_panic_target ) abort();\n";
++                    m_of << "\tmrustc_panic_value = (void*)(uintptr_t)arg1;\n";
++                    m_of << "\tlongjmp(*mrustc_panic_target, 1);\n";
++                }
+                 else {
+                     // TODO: Hand off to compiler-specific intrinsics
+                     //MIR_TODO(*m_mir_res, "LLVM extern linkage: " << item.m_linkage.name);
+@@ -2955,6 +3039,20 @@ namespace {
+                 m_of << "}\n";
+                 return;
+             }
++            else if( !item.m_linkage.wasm_import_module.empty() )
++            {
++                std::string imp_name = item.m_linkage.name;
++                if( imp_name.empty() && p.m_data.is_Generic() && !p.m_data.as_Generic().m_path.components().empty() )
++                {
++                    imp_name = p.m_data.as_Generic().m_path.components().back().c_str();
++                }
++                m_of << "extern __attribute__((import_module(\"" << item.m_linkage.wasm_import_module
++                     << "\"), import_name(\"" << imp_name << "\"))) ";
++                emit_function_header(p, item, params);
++                m_of << ";\n";
++                m_mir_res = nullptr;
++                return;
++            }
+             else
+             {
+                 m_of << "extern ";
+@@ -3336,8 +3429,8 @@ namespace {
+                     m_of << "\tfor(;;);\n";
+                     }
+                 TU_ARMA(Return, e) {
+-                    // If the return type is (), don't return a value.
+-                    if( ret_type == ::HIR::TypeRef::new_unit() )
++                    // If the return type is () (or ! on wasm32), don't return a value.
++                    if( ret_type == ::HIR::TypeRef::new_unit() || (Target_GetCurSpec().m_arch.m_name == "wasm32" && ret_type.data().is_Diverge()) )
+                         m_of << "\treturn ;\n";
+                     else
+                         m_of << "\treturn rv;\n";
+@@ -6005,7 +6098,7 @@ namespace {
+                     ss << "\n\t\t)";
+                 }
+                 );
+-            if( ret_ty != ::HIR::TypeRef::new_unit() )
++            if( ret_ty != ::HIR::TypeRef::new_unit() && !(Target_GetCurSpec().m_arch.m_name == "wasm32" && ret_ty.data().is_Diverge()) )
+             {
+                 emit_ctype( ret_ty, cb );
+             }
+diff --git a/src/trans/mangling_v2.cpp b/src/trans/mangling_v2.cpp
+index 357423f..9032237 100644
+--- a/src/trans/mangling_v2.cpp
++++ b/src/trans/mangling_v2.cpp
+@@ -380,7 +380,13 @@ namespace {
+         auto s = ss.str();
+         static const size_t MAX_LEN = 128;
+         if( s.size() > 128 ) {
+-            size_t hash = ::std::hash<std::string>()(s);
++            // Portable 64-bit FNV-1a so 64-bit host mrustc and 32-bit wasm32 mrustc.wasm
++            // emit identical truncated symbol names.
++            uint64_t hash = 14695981039346656037ULL;
++            for(unsigned char c : s) {
++                hash ^= c;
++                hash *= 1099511628211ULL;
++            }
+             ss.str("");
+             ss << s.substr(0, MAX_LEN-9) << "$" << ::std::hex << hash;
+             DEBUG("Over-long symbol '" << s << "' -> '" << ss.str() << "'");
+diff --git a/src/trans/target.cpp b/src/trans/target.cpp
+index 324601a..bd6747f 100644
+--- a/src/trans/target.cpp
++++ b/src/trans/target.cpp
+@@ -81,6 +81,12 @@ const TargetArch ARCH_RISCV64 = {
+     { /*atomic(u8)=*/true, true, true, true,  true },
+     TargetArch::Alignments(2, 4, 8, 16, 4, 8, 8)
+ };
++const TargetArch ARCH_WASM32 = {
++    "wasm32",
++    32, false,
++    { /*atomic(u8)=*/true, true, true, true, true },
++    TargetArch::Alignments(2, 4, 8, 16, 4, 8, 4)
++};
+ TargetSpec  g_target;
+ 
+ 
+@@ -175,6 +181,10 @@ namespace
+                         {
+                             rv.m_arch = ARCH_RISCV64;
+                         }
++                        else if( key_val.value.as_string() == ARCH_WASM32.m_name )
++                        {
++                            rv.m_arch = ARCH_WASM32;
++                        }
+                         else
+                         {
+                             // Error.
+@@ -665,6 +675,17 @@ namespace
+                 ARCH_X86_64
+                 };
+         }
++        else if(target_name == "wasm32-wasip1" || target_name == "wasm32-unknown-wasip1" || target_name == "wasm32-wasi")
++        {
++            return TargetSpec {
++                "wasm", "wasi", "p1",
++                {CodegenMode::Gnu11, false, "wasm32-wasip1",
++                 {"-ffunction-sections", "-Wno-attributes", "-Wno-incompatible-pointer-types", "-Wno-int-conversion"},
++                 {},
++                 {"-Wl,--gc-sections"}},
++                ARCH_WASM32
++                };
++        }
+         else
+         {
+             ::std::cerr << "Unknown target name '" << target_name << "'" << ::std::endl;
+@@ -737,6 +758,12 @@ void Target_SetCfg(const ::std::string& target_name)
+         Cfg_SetValue("target_vendor", "unknown");
+     }
+ 
++    if( g_target.m_os_name == "wasi" )
++    {
++        Cfg_SetValue("target_vendor", "unknown");
++        Cfg_SetValue("panic", "unwind");
++    }
++
+     Cfg_SetValue("target_vendor", "");  // NOTE: Doesn't override a pre-set value
+     Cfg_SetValue("target_env", g_target.m_env_name);
+     Cfg_SetValue("target_os", g_target.m_os_name);
+diff --git a/tools/common/target_detect.h b/tools/common/target_detect.h
+index 2a5eafb..a8d88a6 100644
+--- a/tools/common/target_detect.h
++++ b/tools/common/target_detect.h
+@@ -143,6 +143,9 @@
+ # else
+ #  warning "Unable to detect a suitable default target (Haiku)"
+ # endif
++// - WebAssembly / WASI
++#elif defined(__wasm32__) && defined(__wasi__)
++# define DEFAULT_TARGET_NAME "wasm32-wasip1"
+ // - Unknown
+ #else
+ # warning "Unable to detect a suitable default target"

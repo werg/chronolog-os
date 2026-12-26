@@ -1,112 +1,304 @@
-//! `cargo` CLI subcommands (`new`, `init`, `check`, `build`, `run`, `test`, `clean`)
-//! with workspace members, `[features]`, `build.rs` build scripts, path dependencies,
-//! `crates.io` registry fetching over `/dev/chronolog` (`curl`), and `Cargo.lock`.
+//! Real Cargo package builder, dependency graph resolver, and test runner
+//! (`new`, `init`, `check`, `build`, `run`, `test`, `clean`) backed by Rust 1.90.0 (`/pkg/mrustc`).
+//!
+//! Features:
+//! - Full TOML `Cargo.toml` parsing (`[package]`, `[lib]`, `[[bin]]`, `[workspace]`,
+//!   `[workspace.dependencies]`, `[features]`, `[dependencies]`, `[dev-dependencies]`,
+//!   `[build-dependencies]`, `[target.'cfg(...)'.dependencies]`).
+//! - Real multi-crate separate compilation into `target/<profile>/deps/lib<crate>.rlib`
+//!   with recursive transitive dependency resolution and SemVer matching.
+//! - Real `crates.io` fetching (sparse index + `.crate` tarball over `/pkg/chronolog-tools` `curl`)
+//!   with offline cache lookup in `$CARGO_HOME/registry/src`.
+//! - Real `build.rs` compilation and execution with full `CARGO_*` environment variables.
+//! - Deterministic `Cargo.lock` generation.
 
-use crate::{compile_file, os, parse_cfg_flag, CompileOptions};
-use std::collections::BTreeMap;
+use crate::toml::{self, SemVer, Value};
+use crate::{compile_file, os, parse_cfg_flag, CompileOptions, RUSTC_VERSION};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
+struct DepSpec {
+    /// Key name in `[dependencies]` (alias used in Rust code).
+    alias: String,
+    /// Actual crate package name (`package = "..."` or `alias`).
+    package: String,
+    version: Option<String>,
+    path: Option<String>,
+    default_features: bool,
+    features: Vec<String>,
+    optional: bool,
+}
+
+#[derive(Clone, Debug, Default)]
 struct Manifest {
+    dir: PathBuf,
     name: String,
     version: String,
+    edition: String,
+    lib_name: Option<String>,
+    lib_path: Option<String>,
     bins: Vec<(String, String)>,
     has_lib: bool,
     has_build_rs: bool,
-    path_deps: Vec<(String, String)>,
-    registry_deps: Vec<(String, String)>,
+    build_rs_path: PathBuf,
+    deps: Vec<DepSpec>,
+    dev_deps: Vec<DepSpec>,
+    build_deps: Vec<DepSpec>,
     workspace_members: Vec<String>,
-    default_features: Vec<String>,
+    workspace_deps: BTreeMap<String, DepSpec>,
     features: BTreeMap<String, Vec<String>>,
 }
 
-fn parse_str_array(val: &str) -> Vec<String> {
-    let trimmed = val.trim().trim_start_matches('[').trim_end_matches(']');
-    trimmed
-        .split(',')
-        .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
+#[derive(Clone, Debug)]
+struct ResolvedPkg {
+    name: String,
+    version: String,
+    source: Option<String>,
+    dep_names: Vec<String>,
 }
 
-fn parse_manifest(path: &Path) -> Result<Manifest, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("error: failed to read `{}`: {e}", path.display()))?;
-    let mut m = Manifest::default();
-    let mut section = String::new();
-    let mut cur_bin_name = String::new();
-    let mut cur_bin_path = String::new();
+fn str_list(val: Option<&Value>) -> Vec<String> {
+    val.and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
-    let flush_bin = |m: &mut Manifest, bn: &mut String, bp: &mut String| {
-        if !bn.is_empty() && !bp.is_empty() {
-            m.bins.push((std::mem::take(bn), std::mem::take(bp)));
-        }
+fn parse_dep_entry(
+    alias: &str,
+    val: &Value,
+    ws_deps: &BTreeMap<String, DepSpec>,
+) -> DepSpec {
+    let mut d = DepSpec {
+        alias: alias.to_string(),
+        package: alias.to_string(),
+        default_features: true,
+        ..Default::default()
     };
+    match val {
+        Value::Str(ver) => {
+            d.version = Some(ver.clone());
+        }
+        Value::Table(t) => {
+            if t.get("workspace").and_then(Value::as_bool) == Some(true) {
+                if let Some(ws) = ws_deps.get(alias) {
+                    d = ws.clone();
+                    d.alias = alias.to_string();
+                }
+            }
+            if let Some(p) = t.get("package").and_then(Value::as_str) {
+                d.package = p.to_string();
+            }
+            if let Some(v) = t.get("version").and_then(Value::as_str) {
+                d.version = Some(v.to_string());
+            }
+            if let Some(p) = t.get("path").and_then(Value::as_str) {
+                d.path = Some(p.to_string());
+            }
+            if let Some(df) = t
+                .get("default-features")
+                .or_else(|| t.get("default_features"))
+                .and_then(Value::as_bool)
+            {
+                d.default_features = df;
+            }
+            if let Some(opt) = t.get("optional").and_then(Value::as_bool) {
+                d.optional = opt;
+            }
+            let extra = str_list(t.get("features"));
+            for f in extra {
+                if !d.features.contains(&f) {
+                    d.features.push(f);
+                }
+            }
+        }
+        _ => {}
+    }
+    d
+}
 
-    for raw_line in text.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
+/// Evaluate a `[target.'cfg(...)']` key for our `wasm32-wasip1` target.
+fn target_cfg_matches_wasi(key: &str) -> bool {
+    let k = key.trim();
+    if k == "wasm32-wasip1" || k == "wasm32-unknown-wasip1" || k == "wasm32-wasi" {
+        return true;
+    }
+    let Some(inner) = k.strip_prefix("cfg(").and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    eval_target_cfg(inner.trim())
+}
+
+fn eval_target_cfg(expr: &str) -> bool {
+    let e = expr.trim();
+    if let Some(rest) = e.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
+        return !eval_target_cfg(rest);
+    }
+    if let Some(rest) = e.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
+        return split_cfg_args(rest).into_iter().all(|a| eval_target_cfg(&a));
+    }
+    if let Some(rest) = e.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
+        return split_cfg_args(rest).into_iter().any(|a| eval_target_cfg(&a));
+    }
+    if let Some((lhs, rhs)) = e.split_once('=') {
+        let k = lhs.trim();
+        let v = rhs.trim().trim_matches('"').trim_matches('\'');
+        match k {
+            "target_arch" => v == "wasm32",
+            "target_os" => v == "wasi",
+            "target_env" => v == "p1",
+            "target_family" => v == "wasm",
+            "target_pointer_width" => v == "32",
+            "target_endian" => v == "little",
+            "target_vendor" => v == "unknown",
+            "panic" => v == "unwind",
+            _ => false,
         }
-        if line.starts_with('[') && line.ends_with(']') {
-            flush_bin(&mut m, &mut cur_bin_name, &mut cur_bin_path);
-            section = line.trim_matches(|c| c == '[' || c == ']').trim().to_string();
-            continue;
-        }
-        let Some((k, v)) = line.split_once('=') else { continue };
-        let key = k.trim();
-        let val = v.trim();
-        let unquote = |s: &str| s.trim_matches('"').trim_matches('\'').to_string();
-        match section.as_str() {
-            "package" => match key {
-                "name" => m.name = unquote(val),
-                "version" => m.version = unquote(val),
-                _ => {}
-            },
-            "workspace" => {
-                if key == "members" {
-                    m.workspace_members = parse_str_array(val);
-                }
-            }
-            "features" => {
-                let items = parse_str_array(val);
-                if key == "default" {
-                    m.default_features = items.clone();
-                }
-                m.features.insert(key.to_string(), items);
-            }
-            "bin" => match key {
-                "name" => cur_bin_name = unquote(val),
-                "path" => cur_bin_path = unquote(val),
-                _ => {}
-            },
-            "dependencies" => {
-                if let Some(pos) = val.find("path") {
-                    let rest = &val[pos + 4..];
-                    if let Some((_, rhs)) = rest.split_once('=') {
-                        let p = rhs.split(',').next().unwrap_or("").trim().trim_end_matches('}').trim();
-                        m.path_deps.push((key.to_string(), unquote(p)));
-                    }
-                } else if val.starts_with('"') || val.starts_with('\'') {
-                    m.registry_deps.push((key.to_string(), unquote(val)));
-                } else if let Some(pos) = val.find("version") {
-                    let rest = &val[pos + 7..];
-                    if let Some((_, rhs)) = rest.split_once('=') {
-                        let ver = rhs.split(',').next().unwrap_or("").trim().trim_end_matches('}').trim();
-                        m.registry_deps.push((key.to_string(), unquote(ver)));
-                    }
-                }
+    } else {
+        matches!(e, "wasm" | "wasi")
+    }
+}
+
+fn split_cfg_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim().to_string());
+                start = i + 1;
             }
             _ => {}
         }
     }
-    flush_bin(&mut m, &mut cur_bin_name, &mut cur_bin_path);
+    let tail = s[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail.to_string());
+    }
+    out
+}
+
+fn parse_manifest(path: &Path, ws_deps: &BTreeMap<String, DepSpec>) -> Result<Manifest, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("error: failed to read `{}`: {e}", path.display()))?;
+    let doc = toml::parse(&text)
+        .map_err(|e| format!("error: failed to parse `{}`: {e}", path.display()))?;
+    let dir = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+
+    let mut m = Manifest {
+        dir: dir.clone(),
+        edition: "2021".into(),
+        ..Default::default()
+    };
+
+    if let Some(ws) = doc.get("workspace").and_then(Value::as_table) {
+        m.workspace_members = str_list(ws.get("members"));
+        if let Some(wdeps) = ws.get("dependencies").and_then(Value::as_table) {
+            for (k, v) in wdeps {
+                m.workspace_deps.insert(k.clone(), parse_dep_entry(k, v, ws_deps));
+            }
+        }
+    }
+
+    let eff_ws = if m.workspace_deps.is_empty() {
+        ws_deps
+    } else {
+        &m.workspace_deps
+    };
+
+    if let Some(pkg) = doc.get("package").and_then(Value::as_table) {
+        m.name = pkg.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        m.version = pkg
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("0.1.0")
+            .to_string();
+        if let Some(ed) = pkg.get("edition").and_then(Value::as_str) {
+            m.edition = ed.to_string();
+        }
+        if let Some(b) = pkg.get("build").and_then(Value::as_str) {
+            m.build_rs_path = dir.join(b);
+            m.has_build_rs = m.build_rs_path.exists();
+        } else if pkg.get("build").and_then(Value::as_bool) != Some(false) {
+            let def = dir.join("build.rs");
+            if def.exists() {
+                m.build_rs_path = def;
+                m.has_build_rs = true;
+            }
+        }
+    }
+
+    if let Some(lib) = doc.get("lib").and_then(Value::as_table) {
+        m.lib_name = lib.get("name").and_then(Value::as_str).map(String::from);
+        m.lib_path = lib.get("path").and_then(Value::as_str).map(String::from);
+    }
+
+    if let Some(bins) = doc.get("bin").and_then(Value::as_array) {
+        for b in bins {
+            if let Some(bt) = b.as_table() {
+                let bname = bt
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&m.name)
+                    .to_string();
+                let bpath = bt
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("src/bin/{bname}.rs"));
+                m.bins.push((bname, bpath));
+            }
+        }
+    }
+
+    if let Some(feats) = doc.get("features").and_then(Value::as_table) {
+        for (k, v) in feats {
+            m.features.insert(k.clone(), str_list(Some(v)));
+        }
+    }
+
+    let collect_deps = |tbl: Option<&BTreeMap<String, Value>>, dst: &mut Vec<DepSpec>| {
+        if let Some(t) = tbl {
+            for (k, v) in t {
+                dst.push(parse_dep_entry(k, v, eff_ws));
+            }
+        }
+    };
+
+    collect_deps(doc.get("dependencies").and_then(Value::as_table), &mut m.deps);
+    collect_deps(doc.get("dev-dependencies").and_then(Value::as_table), &mut m.dev_deps);
+    collect_deps(doc.get("build-dependencies").and_then(Value::as_table), &mut m.build_deps);
+
+    if let Some(targets) = doc.get("target").and_then(Value::as_table) {
+        for (tkey, tval) in targets {
+            if target_cfg_matches_wasi(tkey) {
+                if let Some(tt) = tval.as_table() {
+                    collect_deps(tt.get("dependencies").and_then(Value::as_table), &mut m.deps);
+                    collect_deps(tt.get("dev-dependencies").and_then(Value::as_table), &mut m.dev_deps);
+                    collect_deps(tt.get("build-dependencies").and_then(Value::as_table), &mut m.build_deps);
+                }
+            }
+        }
+    }
+
     if m.name.is_empty() && m.workspace_members.is_empty() {
         return Err(format!("error: missing `package.name` in `{}`", path.display()));
     }
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    m.has_lib = dir.join("src/lib.rs").exists();
-    m.has_build_rs = dir.join("build.rs").exists();
+
+    let lib_file = m
+        .lib_path
+        .as_deref()
+        .map(|p| dir.join(p))
+        .unwrap_or_else(|| dir.join("src/lib.rs"));
+    m.has_lib = lib_file.exists();
     if m.bins.is_empty() && dir.join("src/main.rs").exists() {
         m.bins.push((m.name.clone(), "src/main.rs".into()));
     }
@@ -125,15 +317,32 @@ fn find_manifest_dir() -> Result<PathBuf, String> {
     }
 }
 
+fn find_workspace_deps(pkg_dir: &Path) -> BTreeMap<String, DepSpec> {
+    let mut cur = pkg_dir.to_path_buf();
+    while cur.pop() {
+        let toml_path = cur.join("Cargo.toml");
+        if toml_path.exists() {
+            if let Ok(m) = parse_manifest(&toml_path, &BTreeMap::new()) {
+                if !m.workspace_deps.is_empty() {
+                    return m.workspace_deps;
+                }
+            }
+        }
+    }
+    BTreeMap::new()
+}
+
 pub fn run_cargo(args: &[String]) -> Result<i32, String> {
     let cmd = args.first().map(String::as_str).unwrap_or("--help");
     match cmd {
         "-V" | "--version" | "version" => {
-            println!("cargo 1.85.0-chronolog (wasm32-wasip1)");
+            println!("cargo {RUSTC_VERSION} (chronolog wasm32-wasip1)");
             Ok(0)
         }
         "-h" | "--help" | "help" => {
-            println!("Chronolog OS Cargo (wasm32-wasip1)\n\nUsage: cargo <command> [options]\n\nCommands:\n  new <path> [--lib]   Create a new Rust package\n  init [--lib]         Create a new package in an existing directory\n  check                Analyze the current package without linking\n  build [--release]    Compile the current package to WebAssembly\n  run [--release]      Build and execute a binary of the package\n  test [--release]     Build and run #[test] unit tests\n  clean                Remove the target directory");
+            println!(
+                "Chronolog OS Cargo {RUSTC_VERSION} (wasm32-wasip1)\n\nUsage: cargo <command> [options]\n\nCommands:\n  new <path> [--lib]   Create a new Rust package\n  init [--lib]         Create a new package in an existing directory\n  check                Analyze the current package without linking\n  build [--release]    Compile the current package to WebAssembly\n  run [--release]      Build and execute a binary of the package\n  test [--release]     Build and run #[test] unit tests\n  clean                Remove the target directory"
+            );
             Ok(0)
         }
         "new" => cmd_new(&args[1..]),
@@ -164,7 +373,10 @@ fn cmd_new(args: &[String]) -> Result<i32, String> {
         .to_string();
     std::fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
     write_skeleton(&dir, &name, is_lib)?;
-    eprintln!("     Created {} `{name}` package", if is_lib { "library" } else { "binary (application)" });
+    eprintln!(
+        "     Created {} `{name}` package",
+        if is_lib { "library" } else { "binary (application)" }
+    );
     Ok(0)
 }
 
@@ -178,7 +390,10 @@ fn cmd_init(args: &[String]) -> Result<i32, String> {
         .to_string();
     std::fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
     write_skeleton(&dir, &name, is_lib)?;
-    eprintln!("     Created {} `{name}` package", if is_lib { "library" } else { "binary (application)" });
+    eprintln!(
+        "     Created {} `{name}` package",
+        if is_lib { "library" } else { "binary (application)" }
+    );
     Ok(0)
 }
 
@@ -197,101 +412,333 @@ fn write_skeleton(dir: &Path, name: &str, is_lib: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolve a `crates.io` dependency from `/mnt/.cargo/registry/src/<name>-<ver>` or
-/// fetch `https://static.crates.io/crates/<name>/<name>-<ver>.crate` via `/pkg/chronolog-tools/curl`.
-fn resolve_registry_crate(name: &str, ver_spec: &str) -> Result<PathBuf, String> {
-    let ver = ver_spec.trim_start_matches(['^', '~', '=']).trim();
-    let cache_root = std::env::var("CARGO_HOME")
+fn cargo_home() -> PathBuf {
+    std::env::var("CARGO_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/mnt/.cargo"));
-    let src_dir = cache_root.join("registry/src").join(format!("{name}-{ver}"));
-    let lib_rs = src_dir.join("src/lib.rs");
-    if lib_rs.exists() {
-        return Ok(lib_rs);
+        .unwrap_or_else(|_| PathBuf::from("/mnt/.cargo"))
+}
+
+/// Scan `$CARGO_HOME/registry/src` (and one level of index subdirectories like `index.crates.io-*`)
+/// for the highest cached version of `package` matching `ver_req`.
+fn find_cached_crate(package: &str, ver_req: &str) -> Option<(PathBuf, String)> {
+    let src_root = cargo_home().join("registry/src");
+    let prefix = format!("{package}-");
+    let mut candidates: Vec<(SemVer, String, PathBuf)> = Vec::new();
+
+    let mut scan_dir = |dir: &Path| {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else { continue };
+            if let Some(ver_str) = fname.strip_prefix(&prefix) {
+                if let Some(sv) = SemVer::parse(ver_str) {
+                    if toml::semver_matches(ver_req, sv) && (p.join("Cargo.toml").exists() || p.join("src/lib.rs").exists()) {
+                        candidates.push((sv, ver_str.to_string(), p));
+                    }
+                }
+            }
+        }
+    };
+
+    scan_dir(&src_root);
+    if let Ok(entries) = std::fs::read_dir(&src_root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && !p.join("Cargo.toml").exists() && !p.join("src/lib.rs").exists() {
+                scan_dir(&p);
+            }
+        }
     }
-    let dl_dir = cache_root.join("registry/cache");
-    std::fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(cache_root.join("registry/src")).map_err(|e| e.to_string())?;
-    let archive = dl_dir.join(format!("{name}-{ver}.crate"));
-    let url = format!("https://static.crates.io/crates/{name}/{name}-{ver}.crate");
-    let curl = if Path::new("/pkg/chronolog-tools").exists() {
+
+    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    candidates.pop().map(|(_, ver, path)| (path, ver))
+}
+
+fn sparse_index_url(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    match lower.len() {
+        1 => format!("https://index.crates.io/1/{lower}"),
+        2 => format!("https://index.crates.io/2/{lower}"),
+        3 => format!("https://index.crates.io/3/{}/{lower}", &lower[..1]),
+        _ => format!("https://index.crates.io/{}/{}/{lower}", &lower[..2], &lower[2..4]),
+    }
+}
+
+fn find_curl() -> &'static str {
+    if Path::new("/pkg/chronolog-tools").exists() {
         "/pkg/chronolog-tools"
     } else if Path::new("/pkg/curl").exists() {
         "/pkg/curl"
     } else {
         "curl"
-    };
-    eprintln!(" Downloading {name} v{ver} ({url})");
-    let curl_args = vec![
-        "curl".to_string(),
-        "-fsSL".into(),
-        "-o".into(),
-        archive.to_string_lossy().to_string(),
-        url,
-    ];
-    let rc = os::run(curl, &curl_args, &cache_root.to_string_lossy())?;
+    }
+}
+
+fn find_tar() -> &'static str {
+    if Path::new("/bin/tar").exists() {
+        "/bin/tar"
+    } else if Path::new("/pkg/tar").exists() {
+        "/pkg/tar"
+    } else {
+        "tar"
+    }
+}
+
+/// Resolve the exact version to download from `crates.io` sparse index if `ver_req` is a range.
+fn resolve_version_from_index(package: &str, ver_req: &str) -> Result<String, String> {
+    let cleaned = ver_req.trim().trim_start_matches(['^', '~', '=']).trim();
+    // If the user pinned an exact X.Y.Z version (with no range operators or commas), use it directly.
+    if !ver_req.contains(',')
+        && !ver_req.contains('>')
+        && !ver_req.contains('<')
+        && !ver_req.contains('*')
+        && cleaned.split('.').count() == 3
+        && SemVer::parse(cleaned).is_some()
+    {
+        return Ok(cleaned.to_string());
+    }
+
+    let cache_root = cargo_home();
+    let idx_dir = cache_root.join("registry/index");
+    std::fs::create_dir_all(&idx_dir).map_err(|e| e.to_string())?;
+    let idx_file = idx_dir.join(format!("{package}.ndjson"));
+    let url = sparse_index_url(package);
+    let curl = find_curl();
+    let rc = os::run(
+        curl,
+        &[
+            "curl".into(),
+            "-fsSL".into(),
+            "-o".into(),
+            idx_file.to_string_lossy().to_string(),
+            url.clone(),
+        ],
+        &cache_root.to_string_lossy(),
+    )?;
     if rc != 0 {
-        return Err(format!("error: failed to download crate `{name} {ver}` from crates.io (exit {rc}); pre-populate `{}` for offline builds", src_dir.display()));
+        return Err(format!(
+            "error: failed to query crates.io sparse index `{url}` (exit {rc}); pin an exact version or populate `{}`",
+            cache_root.join("registry/src").display()
+        ));
     }
-    let tar = if Path::new("/bin/tar").exists() { "/bin/tar" } else if Path::new("/pkg/tar").exists() { "/pkg/tar" } else { "tar" };
-    let tar_args = vec![
-        "tar".to_string(),
-        "-xzf".into(),
-        archive.to_string_lossy().to_string(),
-        "-C".into(),
-        cache_root.join("registry/src").to_string_lossy().to_string(),
-    ];
-    let trc = os::run(tar, &tar_args, &cache_root.to_string_lossy())?;
-    if trc != 0 || !lib_rs.exists() {
-        return Err(format!("error: failed to unpack crate `{name} {ver}` into `{}`", src_dir.display()));
+    let text = std::fs::read_to_string(&idx_file).map_err(|e| e.to_string())?;
+    let mut best: Option<(SemVer, String)> = None;
+    for line in text.lines() {
+        if line.contains("\"yanked\":true") {
+            continue;
+        }
+        if let Some(pos) = line.find("\"vers\":\"") {
+            let rest = &line[pos + 8..];
+            if let Some(end) = rest.find('"') {
+                let vstr = &rest[..end];
+                if let Some(sv) = SemVer::parse(vstr) {
+                    if toml::semver_matches(ver_req, sv) && best.as_ref().map_or(true, |(b, _)| sv > *b) {
+                        best = Some((sv, vstr.to_string()));
+                    }
+                }
+            }
+        }
     }
-    Ok(lib_rs)
+    best.map(|(_, v)| v).ok_or_else(|| {
+        format!("error: no non-yanked version of `{package}` matches `{ver_req}` in crates.io index")
+    })
 }
 
-fn write_lockfile(root: &Path, manifest: &Manifest) {
-    let mut lock = String::from("# This file is automatically @generated by Chronolog Cargo.\nversion = 3\n\n");
-    lock.push_str(&format!(
-        "[[package]]\nname = \"{}\"\nversion = \"{}\"\n",
-        manifest.name,
-        if manifest.version.is_empty() { "0.1.0" } else { &manifest.version }
-    ));
-    for (dep, ver) in &manifest.registry_deps {
-        lock.push_str(&format!("\n[[package]]\nname = \"{dep}\"\nversion = \"{}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n", ver.trim_start_matches(['^', '~', '='])));
+/// Resolve a `crates.io` dependency from `$CARGO_HOME/registry/src` or download + unpack it.
+fn resolve_registry_crate(package: &str, ver_req: &str) -> Result<(PathBuf, String), String> {
+    if let Some(found) = find_cached_crate(package, ver_req) {
+        return Ok(found);
     }
-    let _ = std::fs::write(root.join("Cargo.lock"), lock);
+    let ver = resolve_version_from_index(package, ver_req)?;
+    let cache_root = cargo_home();
+    let src_root = cache_root.join("registry/src");
+    let dl_dir = cache_root.join("registry/cache");
+    std::fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&src_root).map_err(|e| e.to_string())?;
+    let crate_dir = src_root.join(format!("{package}-{ver}"));
+    if crate_dir.join("Cargo.toml").exists() || crate_dir.join("src/lib.rs").exists() {
+        return Ok((crate_dir, ver));
+    }
+    let archive = dl_dir.join(format!("{package}-{ver}.crate"));
+    let url = format!("https://static.crates.io/crates/{package}/{package}-{ver}.crate");
+    eprintln!(" Downloading {package} v{ver} ({url})");
+    let rc = os::run(
+        find_curl(),
+        &[
+            "curl".into(),
+            "-fsSL".into(),
+            "-o".into(),
+            archive.to_string_lossy().to_string(),
+            url,
+        ],
+        &cache_root.to_string_lossy(),
+    )?;
+    if rc != 0 {
+        return Err(format!(
+            "error: failed to download crate `{package} {ver}` from crates.io (exit {rc}); pre-populate `{}` for offline builds",
+            crate_dir.display()
+        ));
+    }
+    let trc = os::run(
+        find_tar(),
+        &[
+            "tar".into(),
+            "-xzf".into(),
+            archive.to_string_lossy().to_string(),
+            "-C".into(),
+            src_root.to_string_lossy().to_string(),
+        ],
+        &cache_root.to_string_lossy(),
+    )?;
+    if trc != 0 || (!crate_dir.join("Cargo.toml").exists() && !crate_dir.join("src/lib.rs").exists()) {
+        return Err(format!(
+            "error: failed to unpack crate `{package} {ver}` into `{}`",
+            crate_dir.display()
+        ));
+    }
+    Ok((crate_dir, ver))
 }
 
-fn run_build_script(root: &Path, out_dir: &Path, cfgs: &mut BTreeMap<String, Option<String>>) -> Result<(), String> {
-    let build_rs = root.join("build.rs");
-    if !build_rs.exists() {
+/// Expand active features for a manifest, returning:
+/// - `active_features`: set of enabled feature names on this crate
+/// - `enabled_optional_deps`: set of optional dependency aliases enabled via `dep:foo` or `foo`
+/// - `dep_extra_features`: map from dep alias -> extra features enabled via `dep/feat` or `dep?/feat`
+fn resolve_features(
+    manifest: &Manifest,
+    use_default: bool,
+    requested: &[String],
+) -> (BTreeSet<String>, BTreeSet<String>, BTreeMap<String, Vec<String>>) {
+    let mut active: BTreeSet<String> = BTreeSet::new();
+    let mut enabled_opt: BTreeSet<String> = BTreeSet::new();
+    let mut dep_feats: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut queue: Vec<String> = Vec::new();
+
+    if use_default && manifest.features.contains_key("default") {
+        queue.push("default".into());
+    }
+    for f in requested {
+        queue.push(f.clone());
+    }
+
+    let opt_dep_names: BTreeSet<&str> = manifest
+        .deps
+        .iter()
+        .filter(|d| d.optional)
+        .map(|d| d.alias.as_str())
+        .collect();
+
+    while let Some(feat) = queue.pop() {
+        if let Some(dep) = feat.strip_prefix("dep:") {
+            enabled_opt.insert(dep.to_string());
+            continue;
+        }
+        if let Some((dep_part, sub_feat)) = feat.split_once('/') {
+            let (dep, weak) = dep_part
+                .strip_suffix('?')
+                .map(|d| (d, true))
+                .unwrap_or((dep_part, false));
+            if !weak && opt_dep_names.contains(dep) {
+                enabled_opt.insert(dep.to_string());
+            }
+            dep_feats
+                .entry(dep.to_string())
+                .or_default()
+                .push(sub_feat.to_string());
+            continue;
+        }
+        if opt_dep_names.contains(feat.as_str()) {
+            enabled_opt.insert(feat.clone());
+        }
+        if !active.insert(feat.clone()) {
+            continue;
+        }
+        if let Some(implied) = manifest.features.get(&feat) {
+            for imp in implied {
+                queue.push(imp.clone());
+            }
+        }
+    }
+    (active, enabled_opt, dep_feats)
+}
+
+fn run_build_script(
+    manifest: &Manifest,
+    deps_dir: &Path,
+    out_dir: &Path,
+    profile: &str,
+    opt_level: u8,
+    active_features: &BTreeSet<String>,
+    build_externs: &[(String, PathBuf)],
+    cfgs: &mut BTreeMap<String, Option<String>>,
+    extra_env: &mut Vec<(String, String)>,
+    link_libs: &mut Vec<String>,
+    lib_dirs: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if !manifest.has_build_rs {
         return Ok(());
     }
-    let build_bin = out_dir.join("build-script-build");
+    let pkg_out = out_dir.join("build").join(&manifest.name);
+    std::fs::create_dir_all(&pkg_out).map_err(|e| e.to_string())?;
+    let build_bin = pkg_out.join("build-script-build");
+
+    let mut script_env = package_env(manifest, &pkg_out, profile, opt_level, active_features);
     compile_file(&CompileOptions {
-        input: build_rs,
+        input: manifest.build_rs_path.clone(),
         output: build_bin.clone(),
-        emit_c_only: false,
-        check_only: false,
-        test_mode: false,
+        crate_name: Some("build_script_build".into()),
+        crate_type: "bin".into(),
+        edition: manifest.edition.clone(),
         opt_level: 0,
-        extra_libs: vec![],
-        cfgs: BTreeMap::new(),
+        lib_dirs: vec![deps_dir.to_path_buf()],
+        externs: build_externs.to_vec(),
+        extra_env: script_env.clone(),
+        run_borrowck: false,
+        ..Default::default()
     })?;
-    let cap_file = out_dir.join("build-script.out");
+
+    let cap_file = pkg_out.join("build-script.out");
     let sh = if Path::new("/bin/sh").exists() { "/bin/sh" } else { "sh" };
     let cmd_str = format!("'{}' > '{}'", build_bin.display(), cap_file.display());
-    let rc = os::run(sh, &["sh".into(), "-c".into(), cmd_str], &root.to_string_lossy())?;
+    script_env.push(("OUT_DIR".into(), pkg_out.to_string_lossy().to_string()));
+    let rc = os::run_with_env(
+        sh,
+        &["sh".into(), "-c".into(), cmd_str],
+        &manifest.dir.to_string_lossy(),
+        &script_env,
+    )?;
     if rc != 0 {
-        return Err(format!("error: build.rs exited with status {rc}"));
+        return Err(format!("error: build script for `{}` exited with status {rc}", manifest.name));
     }
+    extra_env.push(("OUT_DIR".into(), pkg_out.to_string_lossy().to_string()));
     if let Ok(output) = std::fs::read_to_string(&cap_file) {
         for line in output.lines() {
-            if let Some(cfg_spec) = line.strip_prefix("cargo:rustc-cfg=").or_else(|| line.strip_prefix("cargo::rustc-cfg=")) {
+            if let Some(cfg_spec) = line
+                .strip_prefix("cargo:rustc-cfg=")
+                .or_else(|| line.strip_prefix("cargo::rustc-cfg="))
+            {
                 parse_cfg_flag(cfg_spec, cfgs);
-            } else if let Some(kv) = line.strip_prefix("cargo:rustc-env=").or_else(|| line.strip_prefix("cargo::rustc-env=")) {
+            } else if let Some(kv) = line
+                .strip_prefix("cargo:rustc-env=")
+                .or_else(|| line.strip_prefix("cargo::rustc-env="))
+            {
                 if let Some((k, v)) = kv.split_once('=') {
-                    std::env::set_var(k.trim(), v.trim());
+                    extra_env.push((k.trim().to_string(), v.trim().to_string()));
                 }
+            } else if let Some(lib) = line
+                .strip_prefix("cargo:rustc-link-lib=")
+                .or_else(|| line.strip_prefix("cargo::rustc-link-lib="))
+            {
+                let clean = lib.split_once('=').map(|(_, l)| l).unwrap_or(lib);
+                link_libs.push(clean.trim().to_string());
+            } else if let Some(dir) = line
+                .strip_prefix("cargo:rustc-link-search=")
+                .or_else(|| line.strip_prefix("cargo::rustc-link-search="))
+            {
+                let clean = dir.split_once('=').map(|(_, d)| d).unwrap_or(dir);
+                lib_dirs.push(PathBuf::from(clean.trim()));
             }
         }
     }
@@ -299,16 +746,262 @@ fn run_build_script(root: &Path, out_dir: &Path, cfgs: &mut BTreeMap<String, Opt
     Ok(())
 }
 
+fn package_env(
+    m: &Manifest,
+    out_dir: &Path,
+    profile: &str,
+    opt_level: u8,
+    active_features: &BTreeSet<String>,
+) -> Vec<(String, String)> {
+    let ver = if m.version.is_empty() { "0.1.0" } else { &m.version };
+    let sv = SemVer::parse(ver).unwrap_or(SemVer { major: 0, minor: 1, patch: 0 });
+    let mut env = vec![
+        ("CARGO_MANIFEST_DIR".into(), m.dir.to_string_lossy().to_string()),
+        ("CARGO_PKG_NAME".into(), m.name.clone()),
+        ("CARGO_PKG_VERSION".into(), ver.to_string()),
+        ("CARGO_PKG_VERSION_MAJOR".into(), sv.major.to_string()),
+        ("CARGO_PKG_VERSION_MINOR".into(), sv.minor.to_string()),
+        ("CARGO_PKG_VERSION_PATCH".into(), sv.patch.to_string()),
+        ("CARGO_PKG_VERSION_PRE".into(), String::new()),
+        ("CARGO_CRATE_NAME".into(), m.name.replace('-', "_")),
+        ("OUT_DIR".into(), out_dir.to_string_lossy().to_string()),
+        ("TARGET".into(), "wasm32-wasip1".into()),
+        ("HOST".into(), "wasm32-wasip1".into()),
+        ("PROFILE".into(), profile.to_string()),
+        ("OPT_LEVEL".into(), opt_level.to_string()),
+        ("CARGO_CFG_TARGET_ARCH".into(), "wasm32".into()),
+        ("CARGO_CFG_TARGET_OS".into(), "wasi".into()),
+        ("CARGO_CFG_TARGET_ENV".into(), "p1".into()),
+        ("CARGO_CFG_TARGET_FAMILY".into(), "wasm".into()),
+        ("CARGO_CFG_TARGET_POINTER_WIDTH".into(), "32".into()),
+        ("CARGO_CFG_TARGET_ENDIAN".into(), "little".into()),
+        ("CARGO_CFG_TARGET_VENDOR".into(), "unknown".into()),
+        ("CARGO_CFG_PANIC".into(), "unwind".into()),
+    ];
+    for f in active_features {
+        let key = format!("CARGO_FEATURE_{}", f.to_ascii_uppercase().replace('-', "_"));
+        env.push((key, "1".into()));
+    }
+    env
+}
+
+struct BuildContext {
+    deps_dir: PathBuf,
+    out_dir: PathBuf,
+    profile: String,
+    opt_level: u8,
+    ws_deps: BTreeMap<String, DepSpec>,
+    /// Built dependency rlib paths keyed by canonical `(crate_dir, crate_name)`.
+    built_rlibs: BTreeMap<String, PathBuf>,
+    /// Lockfile records collected during dependency resolution.
+    locked: BTreeMap<String, ResolvedPkg>,
+    /// Whether real `/pkg/mrustc` is available (separate rlib compilation) vs legacy host fallback.
+    use_mrustc: bool,
+}
+
+impl BuildContext {
+    /// Recursively resolve and compile a dependency crate into `deps/lib<name>.rlib`.
+    fn build_dep(
+        &mut self,
+        parent_dir: &Path,
+        dep: &DepSpec,
+        extra_features: &[String],
+    ) -> Result<(String, PathBuf, String), String> {
+        let (dep_dir, resolved_ver, source) = if let Some(ref rel) = dep.path {
+            let d = parent_dir.join(rel);
+            let ver = if d.join("Cargo.toml").exists() {
+                parse_manifest(&d.join("Cargo.toml"), &self.ws_deps)
+                    .map(|m| m.version)
+                    .unwrap_or_else(|_| "0.1.0".into())
+            } else {
+                "0.1.0".into()
+            };
+            (d, ver, None)
+        } else {
+            let ver_req = dep.version.as_deref().unwrap_or("*");
+            let (d, v) = resolve_registry_crate(&dep.package, ver_req)?;
+            (
+                d,
+                v,
+                Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+            )
+        };
+
+        let manifest = if dep_dir.join("Cargo.toml").exists() {
+            parse_manifest(&dep_dir.join("Cargo.toml"), &self.ws_deps)?
+        } else {
+            // Minimal crate without Cargo.toml (just src/lib.rs in registry cache)
+            Manifest {
+                dir: dep_dir.clone(),
+                name: dep.package.clone(),
+                version: resolved_ver.clone(),
+                edition: "2021".into(),
+                has_lib: dep_dir.join("src/lib.rs").exists(),
+                ..Default::default()
+            }
+        };
+
+        let mut req_feats = dep.features.clone();
+        for f in extra_features {
+            if !req_feats.contains(f) {
+                req_feats.push(f.clone());
+            }
+        }
+        let (active_feats, enabled_opt, sub_dep_feats) =
+            resolve_features(&manifest, dep.default_features, &req_feats);
+
+        let crate_name = manifest
+            .lib_name
+            .clone()
+            .unwrap_or_else(|| manifest.name.replace('-', "_"));
+        let lib_rs = manifest
+            .lib_path
+            .as_deref()
+            .map(|p| manifest.dir.join(p))
+            .unwrap_or_else(|| manifest.dir.join("src/lib.rs"));
+
+        if !self.use_mrustc {
+            // Legacy host fallback returns source path directly
+            self.locked.entry(manifest.name.clone()).or_insert(ResolvedPkg {
+                name: manifest.name.clone(),
+                version: resolved_ver.clone(),
+                source,
+                dep_names: Vec::new(),
+            });
+            return Ok((dep.alias.replace('-', "_"), lib_rs, manifest.name));
+        }
+
+        let cache_key = format!("{}@{}", manifest.name, resolved_ver);
+        if let Some(rlib) = self.built_rlibs.get(&cache_key) {
+            return Ok((dep.alias.replace('-', "_"), rlib.clone(), manifest.name));
+        }
+
+        // Build transitive dependencies first
+        let mut child_externs: Vec<(String, PathBuf)> = Vec::new();
+        let mut child_names: Vec<String> = Vec::new();
+        for sub in &manifest.deps {
+            if sub.optional && !enabled_opt.contains(&sub.alias) {
+                continue;
+            }
+            let extra = sub_dep_feats.get(&sub.alias).map(Vec::as_slice).unwrap_or(&[]);
+            let (alias_ident, rlib, pkg_name) = self.build_dep(&manifest.dir, sub, extra)?;
+            child_externs.push((alias_ident, rlib));
+            child_names.push(pkg_name);
+        }
+
+        // Build any build-dependencies for this dep's build.rs
+        let mut build_externs: Vec<(String, PathBuf)> = Vec::new();
+        if manifest.has_build_rs {
+            for bd in &manifest.build_deps {
+                let (alias_ident, rlib, _) = self.build_dep(&manifest.dir, bd, &[])?;
+                build_externs.push((alias_ident, rlib));
+            }
+        }
+
+        let mut cfgs: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for f in &active_feats {
+            cfgs.insert(format!("feature={f}"), None);
+        }
+        let mut extra_env = package_env(&manifest, &self.out_dir, &self.profile, self.opt_level, &active_feats);
+        let mut link_libs = Vec::new();
+        let mut lib_dirs = vec![self.deps_dir.clone()];
+
+        if manifest.has_build_rs {
+            run_build_script(
+                &manifest,
+                &self.deps_dir,
+                &self.out_dir,
+                &self.profile,
+                self.opt_level,
+                &active_feats,
+                &build_externs,
+                &mut cfgs,
+                &mut extra_env,
+                &mut link_libs,
+                &mut lib_dirs,
+            )?;
+        }
+
+        let rlib_path = self.deps_dir.join(format!("lib{crate_name}.rlib"));
+        eprintln!(
+            "   Compiling {} v{} ({})",
+            manifest.name,
+            resolved_ver,
+            manifest.dir.display()
+        );
+        compile_file(&CompileOptions {
+            input: lib_rs,
+            output: rlib_path.clone(),
+            crate_name: Some(crate_name),
+            crate_type: "rlib".into(),
+            edition: manifest.edition.clone(),
+            opt_level: self.opt_level,
+            lib_dirs,
+            externs: child_externs,
+            link_libs,
+            cfgs,
+            extra_env,
+            run_borrowck: false,
+            ..Default::default()
+        })?;
+
+        self.built_rlibs.insert(cache_key, rlib_path.clone());
+        self.locked.entry(manifest.name.clone()).or_insert(ResolvedPkg {
+            name: manifest.name.clone(),
+            version: resolved_ver,
+            source,
+            dep_names: child_names,
+        });
+        Ok((dep.alias.replace('-', "_"), rlib_path, manifest.name))
+    }
+}
+
+fn write_lockfile(root: &Path, manifest: &Manifest, locked: &BTreeMap<String, ResolvedPkg>, root_deps: &[String]) {
+    let mut lock = String::from("# This file is automatically @generated by Chronolog Cargo.\nversion = 3\n\n");
+    lock.push_str(&format!(
+        "[[package]]\nname = \"{}\"\nversion = \"{}\"\n",
+        manifest.name,
+        if manifest.version.is_empty() { "0.1.0" } else { &manifest.version }
+    ));
+    if !root_deps.is_empty() {
+        lock.push_str("dependencies = [\n");
+        for d in root_deps {
+            lock.push_str(&format!(" \"{d}\",\n"));
+        }
+        lock.push_str("]\n");
+    }
+    for pkg in locked.values() {
+        if pkg.name == manifest.name {
+            continue;
+        }
+        lock.push_str(&format!(
+            "\n[[package]]\nname = \"{}\"\nversion = \"{}\"\n",
+            pkg.name, pkg.version
+        ));
+        if let Some(ref src) = pkg.source {
+            lock.push_str(&format!("source = \"{src}\"\n"));
+        }
+        if !pkg.dep_names.is_empty() {
+            lock.push_str("dependencies = [\n");
+            for d in &pkg.dep_names {
+                lock.push_str(&format!(" \"{d}\",\n"));
+            }
+            lock.push_str("]\n");
+        }
+    }
+    let _ = std::fs::write(root.join("Cargo.lock"), lock);
+}
+
 fn cmd_build_like(cmd: &str, args: &[String]) -> Result<i32, String> {
     let root = find_manifest_dir()?;
-    let manifest = parse_manifest(&root.join("Cargo.toml"))?;
+    let ws_deps = find_workspace_deps(&root);
+    let manifest = parse_manifest(&root.join("Cargo.toml"), &ws_deps)?;
 
-    // Workspace dispatch when root `Cargo.toml` defines `[workspace] members = [...]`
     if !manifest.workspace_members.is_empty() && manifest.name.is_empty() {
         for member in &manifest.workspace_members {
             let member_dir = root.join(member);
             if member_dir.join("Cargo.toml").exists() {
-                let code = build_package(&member_dir, cmd, args)?;
+                let code = build_package(&member_dir, &manifest.workspace_deps, cmd, args)?;
                 if code != 0 {
                     return Ok(code);
                 }
@@ -316,25 +1009,37 @@ fn cmd_build_like(cmd: &str, args: &[String]) -> Result<i32, String> {
         }
         return Ok(0);
     }
-    build_package(&root, cmd, args)
+    build_package(&root, &ws_deps, cmd, args)
 }
 
-fn build_package(root: &Path, cmd: &str, args: &[String]) -> Result<i32, String> {
-    let manifest = parse_manifest(&root.join("Cargo.toml"))?;
+fn build_package(
+    root: &Path,
+    ws_deps: &BTreeMap<String, DepSpec>,
+    cmd: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let manifest = parse_manifest(&root.join("Cargo.toml"), ws_deps)?;
     let mut release = false;
     let mut no_default_features = false;
+    let mut all_features = false;
     let mut extra_features: Vec<String> = Vec::new();
     let mut bin_filter: Option<String> = None;
     let mut passthrough: Vec<String> = Vec::new();
+
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--release" | "-r" => release = true,
             "--no-default-features" => no_default_features = true,
+            "--all-features" => all_features = true,
             "--features" | "-F" => {
                 i += 1;
                 if let Some(list) = args.get(i) {
-                    extra_features.extend(list.split([',', ' ']).filter(|s| !s.is_empty()).map(String::from));
+                    extra_features.extend(
+                        list.split([',', ' '])
+                            .filter(|s| !s.is_empty())
+                            .map(String::from),
+                    );
                 }
             }
             "--bin" => {
@@ -353,102 +1058,297 @@ fn build_package(root: &Path, cmd: &str, args: &[String]) -> Result<i32, String>
         i += 1;
     }
 
-    let profile = if release { "release" } else { "debug" };
-    let out_dir = root.join("target").join(profile);
-    if cmd != "check" || manifest.has_build_rs {
-        std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    if all_features {
+        extra_features.extend(manifest.features.keys().cloned());
     }
 
-    // Activate features into cfgs
-    let mut cfgs: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut active: Vec<String> = Vec::new();
-    if !no_default_features {
-        active.extend(manifest.default_features.clone());
+    let profile = if release { "release" } else { "debug" };
+    let opt_level = if release { 2 } else { 0 };
+    let out_dir = root.join("target").join(profile);
+    let deps_dir = out_dir.join("deps");
+    std::fs::create_dir_all(&deps_dir).map_err(|e| e.to_string())?;
+
+    let (active_feats, enabled_opt, dep_extra_feats) =
+        resolve_features(&manifest, !no_default_features, &extra_features);
+
+    let mut ctx = BuildContext {
+        deps_dir: deps_dir.clone(),
+        out_dir: out_dir.clone(),
+        profile: profile.to_string(),
+        opt_level,
+        ws_deps: ws_deps.clone(),
+        built_rlibs: BTreeMap::new(),
+        locked: BTreeMap::new(),
+        use_mrustc: os::find_mrustc().is_some(),
+    };
+
+    // Build all normal dependencies (and dev-dependencies when running `cargo test`)
+    let mut externs: Vec<(String, PathBuf)> = Vec::new();
+    let mut legacy_extra_libs: Vec<(String, PathBuf)> = Vec::new();
+    let mut root_dep_names: Vec<String> = Vec::new();
+
+    for dep in &manifest.deps {
+        if dep.optional && !enabled_opt.contains(&dep.alias) {
+            continue;
+        }
+        let extra = dep_extra_feats.get(&dep.alias).map(Vec::as_slice).unwrap_or(&[]);
+        let (alias_ident, path, pkg_name) = ctx.build_dep(root, dep, extra)?;
+        if ctx.use_mrustc {
+            externs.push((alias_ident, path));
+        } else {
+            legacy_extra_libs.push((alias_ident, path));
+        }
+        root_dep_names.push(pkg_name);
     }
-    active.extend(extra_features);
-    let mut idx = 0;
-    while idx < active.len() {
-        let f = active[idx].clone();
-        idx += 1;
-        cfgs.insert(format!("feature={f}"), None);
-        if let Some(implied) = manifest.features.get(&f) {
-            for imp in implied {
-                if !active.contains(imp) {
-                    active.push(imp.clone());
-                }
+
+    if cmd == "test" {
+        for dep in &manifest.dev_deps {
+            let (alias_ident, path, pkg_name) = ctx.build_dep(root, dep, &[])?;
+            if ctx.use_mrustc {
+                externs.push((alias_ident, path));
+            } else {
+                legacy_extra_libs.push((alias_ident, path));
+            }
+            if !root_dep_names.contains(&pkg_name) {
+                root_dep_names.push(pkg_name);
             }
         }
     }
 
-    // Run `build.rs` if present
-    if manifest.has_build_rs {
-        run_build_script(root, &out_dir, &mut cfgs)?;
+    if !root_dep_names.is_empty() {
+        write_lockfile(root, &manifest, &ctx.locked, &root_dep_names);
     }
 
-    // Collect path deps + registry deps + local `src/lib.rs`
-    let mut extra_libs: Vec<(String, PathBuf)> = Vec::new();
-    for (dep_name, dep_rel) in &manifest.path_deps {
-        let dep_lib = root.join(dep_rel).join("src/lib.rs");
-        if dep_lib.exists() {
-            extra_libs.push((dep_name.replace('-', "_"), dep_lib));
+    // Build build-dependencies and run `build.rs`
+    let mut build_externs: Vec<(String, PathBuf)> = Vec::new();
+    if manifest.has_build_rs {
+        for bd in &manifest.build_deps {
+            let (alias_ident, path, _) = ctx.build_dep(root, bd, &[])?;
+            if ctx.use_mrustc {
+                build_externs.push((alias_ident, path));
+            }
         }
     }
-    for (dep_name, dep_ver) in &manifest.registry_deps {
-        let dep_lib = resolve_registry_crate(dep_name, dep_ver)?;
-        extra_libs.push((dep_name.replace('-', "_"), dep_lib));
+
+    let mut cfgs: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for f in &active_feats {
+        cfgs.insert(format!("feature={f}"), None);
     }
-    if manifest.has_lib {
-        extra_libs.push((manifest.name.replace('-', "_"), root.join("src/lib.rs")));
-    }
-    if !manifest.registry_deps.is_empty() || !manifest.path_deps.is_empty() {
-        write_lockfile(root, &manifest);
+    let mut extra_env = package_env(&manifest, &out_dir, profile, opt_level, &active_feats);
+    let mut link_libs: Vec<String> = Vec::new();
+    let mut lib_dirs: Vec<PathBuf> = vec![deps_dir.clone()];
+
+    if manifest.has_build_rs {
+        run_build_script(
+            &manifest,
+            &deps_dir,
+            &out_dir,
+            profile,
+            opt_level,
+            &active_feats,
+            &build_externs,
+            &mut cfgs,
+            &mut extra_env,
+            &mut link_libs,
+            &mut lib_dirs,
+        )?;
     }
 
-    let (target_name, entry_rel) = if cmd == "test" && manifest.bins.is_empty() && manifest.has_lib {
-        (manifest.name.clone(), "src/lib.rs".to_string())
-    } else if let Some(ref wanted) = bin_filter {
-        manifest
+    let lib_crate_name = manifest
+        .lib_name
+        .clone()
+        .unwrap_or_else(|| manifest.name.replace('-', "_"));
+    let lib_entry = manifest
+        .lib_path
+        .as_deref()
+        .map(|p| root.join(p))
+        .unwrap_or_else(|| root.join("src/lib.rs"));
+
+    // For `cargo test` with real `mrustc`, test the library crate (if present) and/or binary crate(s).
+    if cmd == "test" && ctx.use_mrustc {
+        let mut ran_any = false;
+        if manifest.has_lib {
+            // Also compile lib rlib if bins exist so bin tests can use `lib_crate_name`
+            if !manifest.bins.is_empty() {
+                let lib_rlib = deps_dir.join(format!("lib{lib_crate_name}.rlib"));
+                compile_file(&CompileOptions {
+                    input: lib_entry.clone(),
+                    output: lib_rlib.clone(),
+                    crate_name: Some(lib_crate_name.clone()),
+                    crate_type: "rlib".into(),
+                    edition: manifest.edition.clone(),
+                    opt_level,
+                    lib_dirs: lib_dirs.clone(),
+                    externs: externs.clone(),
+                    link_libs: link_libs.clone(),
+                    cfgs: cfgs.clone(),
+                    extra_env: extra_env.clone(),
+                    ..Default::default()
+                })?;
+                externs.push((lib_crate_name.clone(), lib_rlib));
+            }
+            let lib_src = std::fs::read_to_string(&lib_entry).unwrap_or_default();
+            if lib_src.contains("#[test]") || manifest.bins.is_empty() {
+                let test_bin = out_dir.join(format!("{}-lib-test", manifest.name));
+                eprintln!(
+                    "   Compiling {} v{} ({})",
+                    manifest.name, manifest.version, root.display()
+                );
+                compile_file(&CompileOptions {
+                    input: lib_entry.clone(),
+                    output: test_bin.clone(),
+                    crate_name: Some(lib_crate_name.clone()),
+                    crate_type: "bin".into(),
+                    edition: manifest.edition.clone(),
+                    test_mode: true,
+                    opt_level,
+                    lib_dirs: lib_dirs.clone(),
+                    externs: externs.clone(),
+                    link_libs: link_libs.clone(),
+                    cfgs: cfgs.clone(),
+                    extra_env: extra_env.clone(),
+                    ..Default::default()
+                })?;
+                eprintln!("    Finished `{profile}` target(s)");
+                let bin_str = test_bin.to_string_lossy().to_string();
+                let mut run_args = vec![bin_str.clone()];
+                run_args.extend(passthrough.iter().cloned());
+                eprintln!("     Running `{bin_str}`");
+                let rc = os::run(&bin_str, &run_args, &os::current_dir().to_string_lossy())?;
+                if rc != 0 {
+                    return Ok(rc);
+                }
+                ran_any = true;
+            }
+        }
+        for (bname, brel) in &manifest.bins {
+            if let Some(ref wanted) = bin_filter {
+                if bname != wanted {
+                    continue;
+                }
+            }
+            let bpath = root.join(brel);
+            let bsrc = std::fs::read_to_string(&bpath).unwrap_or_default();
+            if !bsrc.contains("#[test]") && ran_any {
+                continue;
+            }
+            let test_bin = out_dir.join(format!("{bname}-test"));
+            eprintln!(
+                "   Compiling {} v{} ({})",
+                manifest.name, manifest.version, root.display()
+            );
+            compile_file(&CompileOptions {
+                input: bpath,
+                output: test_bin.clone(),
+                crate_name: Some(bname.replace('-', "_")),
+                crate_type: "bin".into(),
+                edition: manifest.edition.clone(),
+                test_mode: true,
+                opt_level,
+                lib_dirs: lib_dirs.clone(),
+                externs: externs.clone(),
+                link_libs: link_libs.clone(),
+                cfgs: cfgs.clone(),
+                extra_env: extra_env.clone(),
+                ..Default::default()
+            })?;
+            eprintln!("    Finished `{profile}` target(s)");
+            let bin_str = test_bin.to_string_lossy().to_string();
+            let mut run_args = vec![bin_str.clone()];
+            run_args.extend(passthrough.iter().cloned());
+            eprintln!("     Running `{bin_str}`");
+            let rc = os::run(&bin_str, &run_args, &os::current_dir().to_string_lossy())?;
+            if rc != 0 {
+                return Ok(rc);
+            }
+            ran_any = true;
+        }
+        if !ran_any {
+            return Err("error: no `src/main.rs` or `src/lib.rs` found".into());
+        }
+        return Ok(0);
+    }
+
+    // If package has both `src/lib.rs` and binary target(s), compile `src/lib.rs` as an rlib first!
+    if manifest.has_lib && !manifest.bins.is_empty() {
+        if ctx.use_mrustc {
+            let lib_rlib = deps_dir.join(format!("lib{lib_crate_name}.rlib"));
+            eprintln!(
+                "   Compiling {} v{} ({})",
+                manifest.name, manifest.version, root.display()
+            );
+            compile_file(&CompileOptions {
+                input: lib_entry.clone(),
+                output: lib_rlib.clone(),
+                crate_name: Some(lib_crate_name.clone()),
+                crate_type: "rlib".into(),
+                edition: manifest.edition.clone(),
+                check_only: cmd == "check",
+                opt_level,
+                lib_dirs: lib_dirs.clone(),
+                externs: externs.clone(),
+                link_libs: link_libs.clone(),
+                cfgs: cfgs.clone(),
+                extra_env: extra_env.clone(),
+                ..Default::default()
+            })?;
+            externs.push((lib_crate_name.clone(), lib_rlib));
+        } else {
+            legacy_extra_libs.push((lib_crate_name.clone(), lib_entry.clone()));
+        }
+    }
+
+    let (target_name, entry_path, crate_type) = if let Some(ref wanted) = bin_filter {
+        let (n, rel) = manifest
             .bins
             .iter()
             .find(|(n, _)| n == wanted)
             .cloned()
-            .ok_or_else(|| format!("error: no bin target named `{wanted}`"))?
-    } else if let Some(first) = manifest.bins.first() {
-        first.clone()
+            .ok_or_else(|| format!("error: no bin target named `{wanted}`"))?;
+        (n, root.join(rel), "bin")
+    } else if let Some((n, rel)) = manifest.bins.first() {
+        (n.clone(), root.join(rel), "bin")
     } else if manifest.has_lib {
-        (manifest.name.clone(), "src/lib.rs".to_string())
+        (lib_crate_name.clone(), lib_entry.clone(), "rlib")
     } else {
         return Err("error: no `src/main.rs` or `src/lib.rs` found".into());
     };
 
-    let entry_path = root.join(&entry_rel);
-    let out_bin = out_dir.join(if cmd == "test" {
-        format!("{target_name}-test")
+    let out_bin = if crate_type == "rlib" && cmd != "test" {
+        out_dir.join(format!("lib{target_name}.rlib"))
+    } else if cmd == "test" {
+        out_dir.join(format!("{target_name}-test"))
     } else {
-        target_name.clone()
-    });
-    let opts = CompileOptions {
-        input: entry_path.clone(),
-        output: out_bin.clone(),
-        emit_c_only: false,
-        check_only: cmd == "check",
-        test_mode: cmd == "test",
-        opt_level: if release { 2 } else { 0 },
-        extra_libs: extra_libs
-            .into_iter()
-            .filter(|(_, p)| p != &entry_path)
-            .collect(),
-        cfgs,
+        out_dir.join(&target_name)
     };
 
     eprintln!(
         "   {} {} v{} ({})",
         if cmd == "check" { "Checking" } else { "Compiling" },
         manifest.name,
-        if manifest.version.is_empty() { "0.1.0" } else { &manifest.version },
+        manifest.version,
         root.display()
     );
-    compile_file(&opts)?;
+    compile_file(&CompileOptions {
+        input: entry_path.clone(),
+        output: out_bin.clone(),
+        crate_name: Some(target_name.replace('-', "_")),
+        crate_type: if cmd == "test" { "bin".into() } else { crate_type.into() },
+        edition: manifest.edition.clone(),
+        check_only: cmd == "check",
+        test_mode: cmd == "test",
+        opt_level,
+        lib_dirs,
+        externs,
+        link_libs,
+        extra_libs: legacy_extra_libs
+            .into_iter()
+            .filter(|(_, p)| p != &entry_path)
+            .collect(),
+        cfgs,
+        extra_env,
+        ..Default::default()
+    })?;
     eprintln!("    Finished `{profile}` target(s)");
 
     if cmd == "run" || cmd == "test" {

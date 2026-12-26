@@ -462,4 +462,7 @@ in lib.genAttrs targets lazy // {
   # The OS's C/C++ toolchain (clang/default.nix): autoport.clang.tree for build-clang-image.mjs,
   # autoport.clang.llvm (Clang + LLD from source, the heavy part), autoport.clang.sysroot.
   clang = import ./clang { inherit native; };
+  # The OS's Rust 1.90.0 toolchain (rust-toolchain/default.nix): autoport.rust.tree for
+  # build-rust-image.mjs (mrustc.wasm + precompiled Rust 1.90.0 wasm32-wasip1 stdlib sysroot).
+  rust = import ./rust-toolchain { inherit native; };
 }
