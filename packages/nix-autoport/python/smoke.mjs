@@ -55,10 +55,7 @@ export const CASES = {
       "    subprocess.run(['nosuchcmd'])",
       'except FileNotFoundError as e:',
       "    print('missing', e.errno == errno.ENOENT, e.filename)",
-      'try:',
-      "    subprocess.run(['sh', '-c', 'true'], start_new_session=True)",
-      'except OSError as e:',
-      "    print('unsupported', e.errno == errno.ENOTSUP, e.strerror)",
+      "print('session', subprocess.run(['sh', '-c', 'exit 4'], start_new_session=True).returncode)",
       'r, w = os.pipe()',
       "os.write(w, b'x')",
       'os.close(w)',
@@ -71,8 +68,7 @@ export const CASES = {
       "print(got, os.system('exit 7') >> 8)",
     ].join('\n'),
     expect: "3 b'hi\\n'\n0 b'PIPED\\n'\nb'3\\n' 0 0\nb'shell\\n'\nmissing True nosuchcmd\n" +
-      "unsupported True start_new_session needs fork(), which this platform does not have\n" +
-      "b'x' b''\n5\n[10] 7\n",
+      "session 4\nb'x' b''\n5\n[10] 7\n",
   },
 }
 
