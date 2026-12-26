@@ -4,13 +4,11 @@ chronolog_hot: finds the functions and hot loops that are worth compiling and ha
 compile them. It is loaded with every Python, so it is small and imports only what is built in; the compiler is
 loaded only with the first hot function or hot loop.
 
-- `PY_START` reports the first call of every non-library function. Both numeric/array functions
-  (Tier 1: `chronolog_kernels`) and general dynamic functions using dicts, strings, objects,
-  attributes, lists, tuples, closures, and method/function calls (Tier 2: `chronolog_jit`) are
-  compiled once hot (after 2 calls if looping/recursive, or `CALLS` calls for straight-line).
-- `JUMP` tracks deterministic backward jumps per `(id(code), dst)`. When a single-call function or
-  top-level `<module>` loop reaches `OSR_THRESHOLD` iterations, `chronolog_jit.osr_loop` compiles
-  and runs the remaining iterations natively in Wasm (On-Stack Replacement).
+- `PY_START` reports the first call of every function that isn't a library's. One that only calculates, by the names it
+  uses, is compiled with its second call where it loops or calls itself, and after `CALLS` calls otherwise. Other functions
+  stay in the interpreter: compiled, they have no frame, so that log lines, warnings and stacks named their caller, and loading
+  the compiler for them took longer than they saved. `chronolog_jit.jit` compiles them for whoever asks.
+- `JUMP` counts the rounds of each loop. One that calculates is compiled in its round `OSR_THRESHOLD`, and the rest of it runs so.
 """
 
 import gc
@@ -27,7 +25,7 @@ _mon = sys.monitoring
 _LIBRARY = ('/pkg/', '<frozen ')
 _NAMES = frozenset(('range', 'len', 'int', 'float', 'bool', 'abs', 'min', 'max', 'math', 'sin', 'cos', 'exp', 'log', 'sqrt', 'fabs', 'floor',
                     'ceil', 'trunc', 'pow', 'pi', 'e', 'tau', 'inf', 'nan'))
-_FRAME_USERS = frozenset(('locals', 'globals', 'vars', 'dir', 'eval', 'exec', 'super', 'breakpoint', '__import__', '_getframe', 'currentframe', 'stack'))
+FOR_ITER, EXTENDED_ARG, LOAD_ATTR, LOAD_GLOBAL, LOAD_NAME = 72, 71, 82, 91, 92
 JUMP_BACKWARD = 77
 JUMP_BACKWARD_NO_INTERRUPT = 78
 _MAX_BACKEDGES = 4096
@@ -45,19 +43,40 @@ def _is_numeric(code, names):
 
 def candidate(code, names):
     """After how many calls `code` is to be compiled, given its global `names`. 0: never."""
-    # Generators, coroutines and async generators stay in the interpreter
-    if code.co_flags & 0x3A0:
+    if not _is_numeric(code, names):
         return 0
-    for name in code.co_names:
-        if name in _FRAME_USERS:
-            return 0
     opcodes = code.co_code[::2]
-    loops = JUMP_BACKWARD in opcodes or JUMP_BACKWARD_NO_INTERRUPT in opcodes
-    if _is_numeric(code, names):
-        return 2 if loops or code.co_name in code.co_names else CALLS
-    # General dynamic functions (dicts, strings, objects, attributes, lists, tuples, calls,
-    # closures, *args/**kwargs, try/except): tier up after 2 calls if looping/recursive, else CALLS.
-    return 2 if loops or code.co_name in code.co_names else CALLS
+    return 2 if JUMP_BACKWARD in opcodes or JUMP_BACKWARD_NO_INTERRUPT in opcodes or code.co_name in code.co_names else CALLS
+
+
+def _numbers(value):
+    """Whether the compiler takes an argument like this: a number, None, or a sequence of numbers."""
+    kind = type(value)
+    if kind is list:
+        return len(value) > 0 and type(value[0]) in (int, float)
+    return value is None or kind in (int, float, bool, bytes, bytearray, memoryview) or kind.__name__ == 'array'
+
+
+def _calculates(code, names, start, end):
+    """Whether the loop between these offsets may be one that calculates, given the global `names`: seen at a glance, since
+    loading the compiler, which knows, takes longer than most loops."""
+    if code.co_exceptiontable or code.co_freevars or code.co_cellvars:
+        return False
+    ops, high, math = code.co_code, 0, sys.modules.get('math')
+    if ops[start] == FOR_ITER and 'range' not in code.co_names:
+        return False
+    for at in range(start, end, 2):
+        op, arg = ops[at], high | ops[at + 1]
+        high = arg << 8 if op == EXTENDED_ARG else 0
+        if op == LOAD_ATTR:
+            if not hasattr(math, code.co_names[arg >> 1]):
+                return False
+        elif op == LOAD_GLOBAL or op == LOAD_NAME:
+            name = code.co_names[arg >> 1 if op == LOAD_GLOBAL else arg]
+            value = names.get(name)
+            if name not in _NAMES and (callable(value) or type(value) in (str, bytes, dict, set, tuple)):
+                return False
+    return True
 
 
 _loaded = {}
@@ -113,6 +132,10 @@ def enable(threshold=None):
         found[1] -= 1
         if found[1] > 0:
             return None
+        given = sys._getframe(1).f_locals
+        if not all(_numbers(given.get(name)) for name in code.co_varnames[:code.co_argcount]):
+            del waiting[id(code)]
+            return done
         busy = True
         try:
             compiler = _compiler()
@@ -148,6 +171,9 @@ def enable(threshold=None):
         entry[1] += 1
         if entry[1] < OSR_THRESHOLD:
             return None
+        if not _calculates(code, sys._getframe(1).f_globals, destination_offset, instruction_offset):
+            backedges.pop(key, None)
+            return done
         busy = True
         ok = False
         try:
