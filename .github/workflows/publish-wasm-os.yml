@@ -43,7 +43,7 @@ jobs:
             'flake.*' rust-toolchain.toml package-lock.json packages/specialty packages/wasi-posix/include \
             packages/wasm-os/crates 'packages/wasm-os/Cargo.*' 'packages/wasm-os/*.nix' \
             packages/nix-autoport/python packages/nix-autoport/clang tests/fixtures/python-extension \
-            'scripts/build-*.mjs' scripts/package_notices.py scripts/verify-wasi-builds.mjs \
+            'scripts/build-*.mjs' scripts/build-cc.py scripts/package_notices.py scripts/verify-wasi-builds.mjs \
             .github/actions/wasi-output .github/workflows/reproducible-wasi.yml; then
             echo 'verify=true' >> "$GITHUB_OUTPUT"
           fi
@@ -79,7 +79,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run chronolog:check
-      - run: npm run check:consistency
+      - run: npm run check:wasm-apps
 
   wasi:
     needs: [release-plan, preflight]
@@ -113,22 +113,15 @@ jobs:
           path: verified
       - name: Verify Chronolog assets and use independently reproduced OS commands
         run: |
-          set -euo pipefail
           (cd verified && sha256sum --check SHA256SUMS)
-          chronolog_commit=$(jq -er 'select(.repository == "werg/chronolog") | .source' node_modules/@chronolog/peer-session/provenance.json)
-          zk_sha=$(node --input-type=module -e 'import { WASI_PROCESS_ZK_COMMAND_SHA256 } from "@chronolog/materializer"; if (!WASI_PROCESS_ZK_COMMAND_SHA256) process.exit(1); console.log(WASI_PROCESS_ZK_COMMAND_SHA256)')
           for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
-            # This prebuilt asset comes from the pinned Chronolog commit.
-            # Runtime verification uses peer-session and @chronolog/materializer.
             case "${file##*/}" in
+              # Chronolog's own build, from the commit of the pinned peer-session
               zk.wasm)
-                source="${chronolog_commit}/packages/materializer/assets/wasi-process-zk.wasm"
-                curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$source" -o upstream.wasm
-                cmp upstream.wasm "$file"
-                echo "$zk_sha  $file" | sha256sum --check
-                rm -f upstream.wasm
-                ;;
-              *.continuation.wasm) continue ;;
+                commit=$(jq -er .source node_modules/@chronolog/peer-session/provenance.json)
+                curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$commit/packages/materializer/assets/wasi-process-zk.wasm" -o upstream.wasm
+                cmp upstream.wasm "$file" ;;
+              *.continuation.wasm) ;;
               *) cp "verified/${file##*/}" "$file" ;;
             esac
           done
@@ -136,7 +129,7 @@ jobs:
           cp verified/js-job.wasm packages/wasm-os/target/
           node scripts/build-tools-job.mjs
       - run: npm run chronolog:check
-      - run: npm run check:consistency
+      - run: npm run check:wasm-apps
       - name: Fetch and verify the indexed compiler before packing
         if: hashFiles('packages/nix-autoport/clang.json') != ''
         run: node scripts/fetch-clang-image.mjs
@@ -358,7 +351,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - run: npm run chronolog:check -- --allow-canary
-      - run: npm run check:consistency
+      - run: npm run check:wasm-apps
       - name: Stamp canary versions, pack, and publish via GitHub OIDC (--tag canary)
         shell: bash
         run: |

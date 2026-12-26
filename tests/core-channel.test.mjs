@@ -10,6 +10,7 @@ import { presets, publishCore } from '../packages/core/publish.mjs'
 import { putWasiToolPackage, createPackageRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { resolveCoreLock, verifyCoreLock } from '../packages/wasm-os/src/core.mjs'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
+import { osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { tempDir } from './temp-dir.mjs'
 
@@ -109,4 +110,31 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
     openSession: () => ({ app, core }),
   }), /REVOKED|NOT_FOUND/)
   await assert.rejects(resolveCoreLock(locks.web, { ...core, cas }), /REVOKED|NOT_FOUND/)
+})
+
+test('Core publishes a full release: every one of 44 packages stays here and is confirmed', { timeout: 90000 }, async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity()
+  // A notary that votes at once closes the time of writes still on their way, as it does for a release's large packages
+  const genesis = await createLog(host, { finality: osSettlement(host.info(), { quietMs: 0, intervalMs: 1 }), creator: identity, creatorAccountId: 'core',
+    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }] })
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  t.after(() => app.close())
+  await app.sync()
+  await createPackageRegistry(app)
+  const releases = /** @type {Record<string, { ref: string, version: string }>} */ ({})
+  const wasmBytes = await readFile(new URL('../packages/wasm-os-tools/artifacts/jq.wasm', import.meta.url))
+  for (const name of [...presets.web, ...Array.from({ length: 44 - presets.web.length }, (_, i) => `extra-${i}`)]) {
+    const { ref } = await putWasiToolPackage(app.cas, { name, version: '1.0.0', wasmBytes })
+    releases[name] = { ref, version: '1.0.0' }
+  }
+  const { locks, settlement } = await publishCore(app, { releases, selected: ['web'] })
+  assert.deepEqual(Object.keys(locks.web.lock.packages).sort(), [...presets.web].sort())
+  await app.sync()
+  const missing = []
+  for (const name of Object.keys(releases)) {
+    if (!await app.query('packages', { query: 'resolve', arguments: { name, version: '1.0.0' } })) missing.push(name)
+  }
+  assert.deepEqual(missing, [])
+  assert.deepEqual((await settlement).filter(result => result.status !== 'confirmed'), [])
 })
