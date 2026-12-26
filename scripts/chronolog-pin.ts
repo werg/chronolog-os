@@ -119,7 +119,7 @@ export function check({ allowDirty = false, allowCanary = false } = {}) {
   const problems: string[] = []
   const pkgJson = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
   const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'))
-  const versions = new Set()
+  const versions = new Set<string>()
   const sources = new Set()
   let dirty = false
 
