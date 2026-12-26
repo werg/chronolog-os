@@ -27,7 +27,7 @@ jobs:
       - name: Fetch the image's Clang (scripts/fetch-clang-image.mjs)
         run: if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.mjs; fi
       - run: node scripts/check-wasm-os-package.mjs
-      - run: npm run check:wasm-apps
+      - run: npm run check:consistency
       - run: node scripts/test-strict.mjs --group portable
       - name: Re-run engine moves with the pinned Stockfish build the Desktop Chess app ships
         env:
@@ -42,7 +42,7 @@ jobs:
 
   bench-os:
     # Its own job, so a failure elsewhere never skips the performance budgets. OS flows run on
-    # canonical Wasm (portable counters); the hot loops run on reactor.wasm, the interpreter and the JIT.
+    # canonical Wasm (portable counters).
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -54,12 +54,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - run: node scripts/fetch-clang-image.mjs
-      - name: Build the Wasm reactor and the Cranelift native addon
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml
-          bash scripts/build-riscv-addon.sh
-      - name: Require the OS and RISC-V hot-loop budgets (finality waits 0, the JIT retires its loops)
+      - name: Require the OS performance budgets (finality waits 0)
         shell: bash
         run: npm run bench:os:check 2>&1 | tee bench-os.log
       - uses: actions/upload-artifact@v7

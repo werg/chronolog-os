@@ -18,8 +18,8 @@ import { osTopic } from './os-browser.mjs'
 import { principalOf } from './principal.mjs'
 import { putConvertedPackage } from './preinstalled.mjs'
 import { openSandbox } from './sandbox.mjs'
-import { validateWasiAbi } from './wasi-abi.mjs'
-import { extensionImports, loweredProgram, POSIX_IMPORTS } from './wasi-ext.mjs'
+import { admitWasmProgram } from './wasm-admit.mjs'
+import { resolveTopicDomain, sha256Hex } from './internal/util.mjs'
 
 /** @import { CasRef, Session, VfsEntry } from './shapes.mjs' */
 /** @import { ApproveHttp, HttpRelay } from './http.mjs' */
@@ -46,7 +46,7 @@ const ARCHIVE_ENDINGS = new Map([['zstd', 'nar.zst'], ['xz', 'nar.xz'], ['none',
  * @typedef {EvaluatedSource | { plan: string }} BuildSource
  */
 /** @typedef {{ name: string, aliasOf?: string }} BuiltCommand */
-/** @typedef {{ format: string, name: string, pname: string, version: string, commands: BuiltCommand[], data: string[], dev: string[], leftOut: { name: string, reason: string }[] }} BuiltPackage what pkg-build writes */
+/** @typedef {{ format: string, name: string, pname: string, version: string, commands: BuiltCommand[], data: string[], dev: string[], libraries: { pname: string, version: string, dev: string[] }[], leftOut: { name: string, reason: string }[] }} BuiltPackage what pkg-build writes */
 /**
  * @typedef {object} PackageBuild
  * @property {string} derivation
@@ -84,9 +84,7 @@ const contentOf = built => [built.ref, ...Object.values(built.commands)].map(ref
 
 /** @param {string} code @param {string} message @param {Record<string, unknown>} [more] */
 const failure = (code, message, more = {}) => Object.assign(new Error(message), { code, ...more })
-const hex = (/** @type {ArrayBuffer} */ bytes) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
-const sha256 = async (/** @type {Uint8Array | string} */ data) => hex(await globalThis.crypto.subtle.digest('SHA-256',
-  /** @type {Uint8Array<ArrayBuffer>} never shared memory */ (typeof data === 'string' ? new TextEncoder().encode(data) : data)))
+const sha256 = sha256Hex
 
 /** A string in the Nix language. */
 export const nixString = (/** @type {string} */ text) => `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('${', '\\${').replaceAll('\n', '\\n').replaceAll('\r', '\\r').replaceAll('\t', '\\t')}"`
@@ -137,13 +135,14 @@ export function buildSource(/** @type {string} */ text, cwd = '/mnt') {
 /**
  * The spec of a build (Chronolog's `buildKey` makes its key): the derivation, the OS image, whose
  * programs the build ran, and the installed packages that take the place of one of them. Installed libraries
- * are named too: a recipe's compiler does not look in `/usr`, but nothing keeps a build from doing so.
- * @param {{ derivation: string, uses: readonly string[], image: string, packages: Readonly<Record<string, string>> }} build
+ * are named too: a recipe's compiler does not look in `/usr`, but nothing keeps a build from doing so. One whose own
+ * tests ran is another build.
+ * @param {{ derivation: string, uses: readonly string[], image: string, packages: Readonly<Record<string, string>>, check?: boolean }} build
  */
-export async function nixBuildSpec({ derivation, uses, image, packages }) {
+export async function nixBuildSpec({ derivation, uses, image, packages, check = false }) {
   const libraries = Object.keys(packages).filter(name => name.endsWith(DEV_PACKAGE))
   const own = [...new Set([...uses, 'pkg-build', ...libraries])].filter(name => Object.hasOwn(packages, name)).sort().map(name => [name, packages[name]])
-  return { format: NIX_BUILD_FORMAT, source: await sha256(JSON.stringify([NIX_BUILD_FORMAT, derivation, image, own])), profile: { builder: 'pkg-build' }, limits: {} }
+  return { format: NIX_BUILD_FORMAT, source: await sha256(JSON.stringify([NIX_BUILD_FORMAT, derivation, image, own, ...(check ? ['check'] : [])])), profile: { builder: 'pkg-build' }, limits: {} }
 }
 
 /** The sources of large programs are over 100 MB. */
@@ -161,13 +160,14 @@ const isPhone = device => device?.userAgentData?.mobile ?? /Mobi/u.test(device?.
  * @param {PackageBuildOptions} options
  */
 export async function createPackageBuilder(app, {
-  name = 'dev', domain = 'os', approve, relay = null, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {},
+  name = 'dev', domain, approve, relay = null, fetchFn = globalThis.fetch, maxFuel = PKG_BUILD_FUEL, onProgress = () => {},
   device = /** @type {Device | undefined} */ (globalThis.navigator),
 }) {
+  const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   // A build runs minutes: with a signal its commands leave the page's thread, and `close()` stops it
   const stop = new AbortController()
-  const sandbox = await openSandbox(app, { name, domain })
-  const topic = osTopic(name)
+  const sandbox = await openSandbox(app, { name, domain: resolvedDomain })
   /** The fork of the build that runs. @type {ForkedSandbox} */
   let fork
   /** What was downloaded, by its place on a fork's drive. @type {Map<string, { ref: CasRef, size: number }>} */
@@ -256,16 +256,18 @@ export async function createPackageBuilder(app, {
   }
 
   /**
+   * With `check` the package's own tests run too, as its recipe has them: they may take many times as long as the build.
    * @param {BuildSource} source
+   * @param {{ check?: boolean }} [options]
    * @returns {Promise<PackageBuild>}
    */
-  async function build(source) {
+  async function build(source, { check = false } = {}) {
     fork = await sandbox.fork({ follow: false })
     fuel = 0
     try {
       await fork.fs.mkdir(`${DIR}/downloads`, { parents: true })
       for (const [path, blob] of downloads) await fork.fs.write(path, blob)
-      return await buildIn(source)
+      return await buildIn(source, check)
     } catch (error) {
       if (error instanceof Error) Object.assign(error, { fuel })
       throw error
@@ -276,9 +278,10 @@ export async function createPackageBuilder(app, {
 
   /**
    * @param {BuildSource} source
+   * @param {boolean} check
    * @returns {Promise<PackageBuild>}
    */
-  async function buildIn(source) {
+  async function buildIn(source, check) {
     const started = performance.now()
     if (isPhone(device)) throw failure('PKG_BUILD_PHONE', 'a build takes up to 2 GB of memory, more than a phone gives a page; build it on a computer, and the package is here too once it is installed')
     const { packages: installed, image } = await fork.inspect({ repoMap: false })
@@ -295,9 +298,9 @@ export async function createPackageBuilder(app, {
     const described = await must(['pkg-build', '--plan', plan, '--describe'], 'PKG_BUILD_IMPOSSIBLE')
     /** @type {{ derivation: string, uses: string[] }} */
     const { derivation, uses } = JSON.parse(described.stdout)
-    const spec = await nixBuildSpec({ derivation, uses, image: JSON.stringify(image), packages })
+    const spec = await nixBuildSpec({ derivation, uses, image: JSON.stringify(image), packages, check })
     const key = buildKey(spec)
-    const builds = await app.session.programBuilds({ domain, topic })
+    const builds = await app.session.programBuilds({ domain: resolvedDomain, topic })
     const known = await builds.find(key)
     const taken = known && await stored(known)
     if (taken) {
@@ -309,7 +312,7 @@ export async function createPackageBuilder(app, {
     const brought = new Set()
     for (;;) {
       onProgress(`building ${derivation.replace(/^.*?-|\.drv$/gu, '')}`)
-      ran = await run(['pkg-build', '--plan', plan, '--keep', DIR, '--fuel', `${Math.floor(maxFuel * 0.99)}`])
+      ran = await run(['pkg-build', '--plan', plan, '--keep', DIR, ...(check ? ['--check'] : []), '--fuel', `${Math.floor(maxFuel * 0.99)}`])
       if (ran.exitCode !== DOWNLOAD_FIRST) break
       /** @type {{ name: string, store?: string, urls?: string[] }[]} */
       const wanted = JSON.parse(await fork.fs.read(`${DIR}/wanted.json`) ?? '[]')
@@ -329,17 +332,19 @@ export async function createPackageBuilder(app, {
       const bytes = await fork.fs.readBytes(`${DIR}/package/${path}`)
       if (!bytes) throw failure('PKG_BUILD_FAILED', `the package has no ${path}`)
       if (!path.startsWith('bin/')) return bytes
-      validateWasiAbi(loweredProgram(bytes), POSIX_IMPORTS)
+      admitWasmProgram(bytes, { profile: 'posix' })
       return bytes
     }
     const { commands } = await putConvertedPackage(app.cas, { attr: 'attr' in source ? source.attr : made.pname, ...made }, read)
-    if (made.dev.length) {
-      const name = made.pname + DEV_PACKAGE
+    // A library, and those that a program with it needs too
+    for (const { pname, version, dev, from } of [{ ...made, from: 'dev' }, ...(made.libraries ?? []).map(library => ({ ...library, from: `libraries/${library.pname}` }))]) {
+      if (!dev?.length) continue
+      const name = pname + DEV_PACKAGE
       /** @type {Record<string, Uint8Array>} */
       const files = {}
-      for (const path of made.dev) files[path] = await read(`dev/${path}`)
-      commands[name] = (await putPackageDag(app.cas, { name, version: made.version, runtime: 'wasi-proc-v3', files,
-        tool: { description: `Headers and libraries of ${made.pname} ${made.version}` } }, 'public')).ref
+      for (const path of dev) files[path] = await read(`${from}/${path}`)
+      commands[name] = (await putPackageDag(app.cas, { name, version, runtime: 'wasi-proc-v3', files,
+        tool: { description: `Headers and libraries of ${pname} ${version}` } }, 'public')).ref
     }
     const { hash, ref } = await putPackageDag(app.cas, { name: made.name, version: made.version, runtime: 'wasi-proc-v3', fileRefs: commands }, 'public')
     await builds.built(key, ref, spec.format)
@@ -363,10 +368,12 @@ export async function createPackageBuilder(app, {
  * @param {PackageBuild} built
  * @param {{ name?: string, domain?: string, operationId?: string }} [options]
  */
-export async function installPackageBuild(app, built, { name = 'dev', domain = 'os', operationId } = {}) {
+export async function installPackageBuild(app, built, { name = 'dev', domain, operationId } = {}) {
+  const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const refs = Object.entries(built.commands)
-  const op = await submitOperation(app, { domain, operationId, content: contentOf(built),
-    updates: refs.map(([command, ref]) => ({ topic: osTopic(name), command: 'installPackage', input: { name: command, ref, description: `${built.name} ${built.version}` } })) })
+  const op = await submitOperation(app, { domain: resolvedDomain, operationId, content: contentOf(built),
+    updates: refs.map(([command, ref]) => ({ topic, command: 'installPackage', input: { name: command, ref, description: `${built.name} ${built.version}` } })) })
   const { outcome, rejectionCode } = await observeOperation(op)
   return { outcome, code: rejectionCode ?? null }
 }
@@ -375,12 +382,12 @@ export async function installPackageBuild(app, built, { name = 'dev', domain = '
  * `pkg build`: builds `source` and installs it.
  * @param {Session} app
  * @param {BuildSource | string} source
- * @param {PackageBuildOptions} options
+ * @param {PackageBuildOptions & { check?: boolean }} options `check` as for the builder's `build`
  */
 export async function buildPackage(app, source, options) {
   const builder = await createPackageBuilder(app, options)
   try {
-    const built = await builder.build(typeof source === 'string' ? buildSource(source) : source)
+    const built = await builder.build(typeof source === 'string' ? buildSource(source) : source, { check: options.check })
     return { ...built, installed: await installPackageBuild(app, built, options) }
   } finally {
     await builder.close()
@@ -398,7 +405,8 @@ export const PKG_BUILD_RESULT_FORMAT = 'chronolog-pkg-build-result/v1'
  * @param {PackageBuildOptions & { drive?: string, onError?: (error: unknown) => void }} options
  */
 export function servePackageBuilds(app, { drive = 'vfs', onError = error => console.warn('pkg build failed', error), ...options }) {
-  const { name = 'dev', domain = 'os' } = options
+  const { name = 'dev', domain } = options
+  const resolvedDomain = resolveTopicDomain(app, osTopic(name), domain)
   /** @type {Awaited<ReturnType<typeof createPackageBuilder>> | null} */
   let builder = null
   /** Requests this page has taken; what is not answered when it closes, it takes again when it opens. @type {Set<string>} */
@@ -411,8 +419,8 @@ export function servePackageBuilds(app, { drive = 'vfs', onError = error => cons
 
   /** @param {string} id */
   async function serve(id) {
-    const sandbox = await openSandbox(app, { name, domain })
-    /** @type {{ source?: unknown, cwd?: unknown } | null} */
+    const sandbox = await openSandbox(app, { name, domain: resolvedDomain })
+    /** @type {{ source?: unknown, cwd?: unknown, check?: unknown } | null} */
     const request = JSON.parse(await sandbox.fs.read(`/mnt${BUILDS}/${id}.json`) ?? 'null')
     if (typeof request?.source !== 'string') return
     /** @type {Record<string, unknown>} */
@@ -422,7 +430,7 @@ export function servePackageBuilds(app, { drive = 'vfs', onError = error => cons
     let content = []
     try {
       builder ??= await createPackageBuilder(app, options)
-      const built = await builder.build(buildSource(request.source, typeof request.cwd === 'string' ? request.cwd : '/mnt'))
+      const built = await builder.build(buildSource(request.source, typeof request.cwd === 'string' ? request.cwd : '/mnt'), { check: request.check === true })
       const { log: said, ...rest } = built
       log = said
       content = contentOf(built)
@@ -435,7 +443,7 @@ export function servePackageBuilds(app, { drive = 'vfs', onError = error => cons
       result = { format: PKG_BUILD_RESULT_FORMAT, ok: false, code, message }
     }
     const write = (/** @type {string} */ path, /** @type {string} */ text) => ({ topic: drive, command: 'writeFile', input: { command: 'writeFile', arguments: { path: `${BUILDS}/${id}/${path}`, text } } })
-    await observeOperation(await submitOperation(app, { domain, operationId: `pkg-build.${id}`, content: [...content], updates: [
+    await observeOperation(await submitOperation(app, { domain: resolvedDomain, operationId: `pkg-build.${id}`, content: [...content], updates: [
       { topic: drive, command: 'mkdir', input: { command: 'mkdir', arguments: { path: `${BUILDS}/${id}` } } }, write('log.txt', log), write('result.json', JSON.stringify(result, null, 2) + '\n')] }))
     if (result.ok) await sandbox.exec(['sudo', ...(/** @type {string[]} */ (result.install))])
   }

@@ -422,9 +422,59 @@ static int gone(void) {
   return 0;
 }
 
+/* Pass both a pipe fd and a regular file fd over AF_UNIX via SCM_RIGHTS. */
+static int rights(void) {
+  int sv[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0) return 1;
+  pid_t c = fork();
+  if (c == 0) {
+    close(sv[0]);
+    char tag = 0;
+    struct iovec iov = { .iov_base = &tag, .iov_len = 1 };
+    char cbuf[CMSG_SPACE(2 * sizeof(int))];
+    struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof cbuf };
+    if (recvmsg(sv[1], &msg, 0) != 1 || tag != 'R') _exit(2);
+    struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+    if (!cm || cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS) _exit(3);
+    int fds[2];
+    memcpy(fds, CMSG_DATA(cm), sizeof fds);
+    char b1[32] = {0}, b2[32] = {0};
+    ssize_t n1 = read(fds[0], b1, sizeof b1 - 1);
+    ssize_t n2 = read(fds[1], b2, sizeof b2 - 1);
+    printf("%.*s:%.*s\n", (int)n1, b1, (int)n2, b2);
+    close(fds[0]); close(fds[1]); close(sv[1]);
+    _exit(0);
+  }
+  close(sv[1]);
+  int p[2];
+  if (pipe(p) < 0) return 4;
+  (void)write(p[1], "pipe", 4);
+  close(p[1]);
+  int f = open("/tmp/rights.txt", O_CREAT | O_RDWR | O_TRUNC, 0644);
+  if (f < 0) return 5;
+  (void)write(f, "file", 4);
+  lseek(f, 0, SEEK_SET);
+  char tag = 'R';
+  struct iovec iov = { .iov_base = &tag, .iov_len = 1 };
+  char cbuf[CMSG_SPACE(2 * sizeof(int))];
+  memset(cbuf, 0, sizeof cbuf);
+  struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof cbuf };
+  struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+  cm->cmsg_level = SOL_SOCKET;
+  cm->cmsg_type = SCM_RIGHTS;
+  cm->cmsg_len = CMSG_LEN(2 * sizeof(int));
+  int out[2] = { p[0], f };
+  memcpy(CMSG_DATA(cm), out, sizeof out);
+  if (sendmsg(sv[0], &msg, 0) != 1) return 6;
+  close(p[0]); close(f); close(sv[0]);
+  int st = 0;
+  waitpid(c, &st, 0);
+  return WIFEXITED(st) ? WEXITSTATUS(st) : 7;
+}
+
 int main(int argc, char **argv) {
   static const struct { const char *name; int (*run)(void); } cases[] = {
-    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}};
+    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}, {"rights", rights}};
   for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
   return 64;
 }

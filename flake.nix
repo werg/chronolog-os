@@ -90,8 +90,7 @@
     in {
       lib.mkWasiChronologPkg = import ./lib/mkWasiChronologPkg.nix;
       legacyPackages = forEach (system: {
-        wasi = import ./packages/wasi-ports { pkgs = forSystem system; };
-        # nix build .#autoport.wasi.hello / .#autoport.rv64.jq (see docs/NIX_DERIVATION_ARCHITECTURE.md)
+        # nix build .#autoport.wasi.hello (see docs/NIX_DERIVATION_ARCHITECTURE.md)
         autoport = let
           pkgs = forSystem system;
           # The compiler version nixpkgs builds its crates with, prebuilt with the WASI target.
@@ -107,7 +106,6 @@
         default = build system;
         specialty = import ./packages/specialty { pkgs = forSystem system; };
         c-tools = import ./packages/wasm-os/zig.nix { pkgs = forSystem system; };
-        cc = import ./packages/specialty/cc { pkgs = forSystem system; };
         duckdb = import ./packages/specialty/duckdb { pkgs = forSystem system; };
         wcc = import ./packages/specialty/wcc.nix { pkgs = forSystem system; };
         wasi-posix = import ./packages/wasi-posix { pkgs = forSystem system; };
@@ -124,14 +122,9 @@
         # The sandbox's `nix`, a program of its own under LGPL-2.1-or-later: packages/nix-eval/README.md.
         nix-eval = import ./packages/nix-eval { pkgs = forSystem system; };
         wasm-tools = self.packages.${system}.default;
-        wasi-ports-manifest = (forSystem system).writeText "wasi-ports.json" (builtins.toJSON
-          (lib.mapAttrs (name: port: {
-            inherit (port) version buildSystem;
-            installable = ".#wasi.${name}";
-          }) self.legacyPackages.${system}.wasi));
       });
       checks = forEach (system: {
-        inherit (self.packages.${system}) c-tools specialty dot cc wcc wasi-posix wasi-posix-ncurses wasi-posix-tests;
+        inherit (self.packages.${system}) c-tools specialty dot wcc wasi-posix wasi-posix-ncurses wasi-posix-tests;
         commands = self.packages.${system}.default;
       });
       devShells = forEach (system:

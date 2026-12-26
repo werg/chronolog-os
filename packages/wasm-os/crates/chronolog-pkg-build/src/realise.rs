@@ -47,6 +47,8 @@ pub struct Builder {
     /// Where finished outputs stay between runs, each as an archive under its name in the store, and the downloads
     /// (`downloads/`, see main.rs).
     pub kept: PathBuf,
+    /// Whether the package's own tests run too, where its recipe has them run.
+    pub check: bool,
 }
 
 fn told(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
@@ -144,8 +146,11 @@ fn placed(drv: &Derivation, text: &str) -> String {
     drv.outputs.iter().fold(text.to_owned(), |text, o| text.replace(&placeholder(&o.name), &o.path))
 }
 
-/// A builder's environment, and the files it finds in its directory `dir`.
-fn environment(drv: &Derivation, dir: &str) -> Result<(BTreeMap<String, String>, Vec<(String, String)>), String> {
+/// What tells stdenv to run a package's tests.
+const TESTS: [&str; 2] = ["doCheck", "doInstallCheck"];
+
+/// A builder's environment, and the files it finds in its directory `dir`. Without `check` the recipe's tests are off.
+fn environment(drv: &Derivation, dir: &str, check: bool) -> Result<(BTreeMap<String, String>, Vec<(String, String)>), String> {
     let mut env: BTreeMap<String, String> = [
         ("PATH", "/path-not-set"), ("HOME", "/homeless-shelter"), ("NIX_STORE", STORE), ("NIX_BUILD_CORES", "1"), ("TERM", "xterm-256color"),
         ("NIX_BUILD_TOP", dir), ("TMPDIR", dir), ("TEMPDIR", dir), ("TMP", dir), ("TEMP", dir), ("PWD", dir),
@@ -155,6 +160,9 @@ fn environment(drv: &Derivation, dir: &str) -> Result<(BTreeMap<String, String>,
     let mut files = Vec::new();
     if let Some(attrs) = drv.env.get("__json") {
         let mut attrs: Map<String, Value> = serde_json::from_str(&placed(drv, attrs)).map_err(|e| format!("structured attributes are no JSON: {e}"))?;
+        for test in TESTS.iter().filter(|_| !check) {
+            attrs.get_mut(*test).map(|on| *on = false.into());
+        }
         attrs.insert("outputs".into(), drv.outputs.iter().map(|o| (o.name.clone(), json!(o.path))).collect::<Map<_, _>>().into());
         env.insert("NIX_ATTRS_SH_FILE".into(), format!("{dir}/.attrs.sh"));
         env.insert("NIX_ATTRS_JSON_FILE".into(), format!("{dir}/.attrs.json"));
@@ -167,7 +175,8 @@ fn environment(drv: &Derivation, dir: &str) -> Result<(BTreeMap<String, String>,
                 env.insert(format!("{key}Path"), format!("{dir}/.attr-{key}"));
                 files.push((format!(".attr-{key}"), placed(drv, value)));
             } else {
-                env.insert(key.clone(), placed(drv, value));
+                let off = !check && TESTS.contains(&key.as_str());
+                env.insert(key.clone(), if off { String::new() } else { placed(drv, value) });
             }
         }
     }
@@ -340,12 +349,12 @@ impl Builder {
         let name = name_of(path);
         let dir = format!("{WORK}/{name}");
         make_dir(Path::new(&dir))?;
-        let (env, files) = environment(drv, &dir)?;
+        let quiet = !self.plan.roots.iter().any(|root| root == path);
+        let (env, files) = environment(drv, &dir, self.check && !quiet)?;
         for (file, text) in files {
             write(&Path::new(&dir).join(file), text)?;
         }
         let log = PathBuf::from(format!("{WORK}/{name}.log"));
-        let quiet = !self.plan.roots.iter().any(|root| root == path);
         let output = if quiet { Some(File::create(&log).map_err(told(&log))?) } else { None };
         let args: Vec<String> = drv.args.iter().map(|arg| placed(drv, arg)).collect();
         let status = os::run(&drv.builder, &args, &env, &dir, output.as_ref())?;
@@ -529,14 +538,27 @@ mod tests {
     #[test]
     fn gives_a_builder_its_environment_or_files() {
         let drv = Derivation::parse(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("big","text"),("k","v"),("out","/nix/store/a-x"),("passAsFile","big")])"#).unwrap();
-        let (env, files) = environment(&drv, "/tmp/build/x").unwrap();
+        let (env, files) = environment(&drv, "/tmp/build/x", true).unwrap();
         assert_eq!((env["k"].as_str(), env["out"].as_str(), env["bigPath"].as_str()), ("v", "/nix/store/a-x", "/tmp/build/x/.attr-big"));
         assert!(!env.contains_key("big"));
         assert_eq!(files, [(".attr-big".to_owned(), "text".to_owned())]);
         let drv = Derivation::parse(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("__json","{\"k\":\"v\"}")])"#).unwrap();
-        let (env, files) = environment(&drv, "/d").unwrap();
+        let (env, files) = environment(&drv, "/d", true).unwrap();
         assert!(!env.contains_key("k") && env["NIX_ATTRS_SH_FILE"] == "/d/.attrs.sh");
         assert!(files[0].1.contains("declare -A outputs=(['out']='/nix/store/a-x' )"));
+    }
+
+    #[test]
+    fn leaves_a_recipes_tests_out_unless_they_are_asked_for() {
+        let plain = Derivation::parse(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("doCheck","1"),("doInstallCheck","1")])"#).unwrap();
+        let whole = Derivation::parse(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("__json","{\"doCheck\":true}")])"#).unwrap();
+        for (check, word, shell) in [(false, "", "declare doCheck=''"), (true, "1", "declare doCheck=1")] {
+            let (env, _) = environment(&plain, "/d", check).unwrap();
+            assert_eq!((env["doCheck"].as_str(), env["doInstallCheck"].as_str()), (word, word));
+            let (_, files) = environment(&whole, "/d", check).unwrap();
+            assert!(files[0].1.contains(shell), "{}", files[0].1);
+            assert!(!files[0].1.contains("doInstallCheck"));
+        }
     }
 
     #[test]
@@ -546,11 +568,11 @@ mod tests {
         assert_eq!(placeholder("out"), out);
         let other = placeholder("dev");
         let drv = Derivation::parse(&format!(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("big","{out}/big"),("k","{out}/bin {other}"),("passAsFile","big")])"#)).unwrap();
-        let (env, files) = environment(&drv, "/d").unwrap();
+        let (env, files) = environment(&drv, "/d", true).unwrap();
         assert_eq!(env["k"], format!("/nix/store/a-x/bin {other}"));
         assert_eq!(files, [(".attr-big".to_owned(), "/nix/store/a-x/big".to_owned())]);
         let drv = Derivation::parse(&format!(r#"Derive([("out","/nix/store/a-x","","")],[],[],"","/bin/sh",[],[("__json","{{\"k\":\"{out}\"}}")])"#)).unwrap();
-        assert!(environment(&drv, "/d").unwrap().1[0].1.contains("declare k='/nix/store/a-x'"));
+        assert!(environment(&drv, "/d", true).unwrap().1[0].1.contains("declare k='/nix/store/a-x'"));
     }
 
     #[test]

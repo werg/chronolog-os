@@ -80,9 +80,9 @@ const REQUESTS = '/.chronolog/requests'
 const RESPONSES = '/.chronolog/responses'
 const encoder = new TextEncoder()
 
-const hex = (/** @type {ArrayBuffer} */ bytes) => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
-export const sha256Hex = async (/** @type {Uint8Array} */ bytes) =>
-  hex(await crypto.subtle.digest('SHA-256', /** @type {Uint8Array<ArrayBuffer>} */ (bytes))) // never a SharedArrayBuffer view
+import { sha256Hex } from './internal/util.mjs'
+
+export { sha256Hex }
 
 
 /** The digest a receipt binds: SHA-256 of `chronolog/http/request/v2:` and the canonical request. */

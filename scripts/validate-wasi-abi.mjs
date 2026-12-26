@@ -5,7 +5,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { computeCasHash, putPackageDag, putTreeDag } from '@chronolog/records'
-import { validateWasiAbi, WASI_ABI as abi } from '../packages/wasm-os/src/wasi-abi.mjs'
+import { admitWasmProgram, validateWasiAbi, WASI_ABI as abi } from '../packages/wasm-os/src/wasm-admit.mjs'
 
 export { validateWasiAbi }
 
@@ -43,7 +43,7 @@ export async function wasiPackageFiles(bytes, /** @type {WasiPackageFilesOptions
       typeof version !== 'string' || !version || typeof recipe !== 'string' || !recipe) {
     throw new Error('Expected --name, --version and --recipe (pinned build identity)')
   }
-  validateWasiAbi(bytes, allow)
+  admitWasmProgram(bytes, { allow })
   const entry = `bin/${name}.wasm`
   /** @type {Record<string, Buffer<ArrayBuffer>>} */
   const files = { [entry]: bytes }
@@ -85,7 +85,7 @@ if (import.meta.main) {
   } else {
     if (positionals.length !== 1) throw new Error('Expected one .wasm file')
     const bytes = readFileSync(positionals[0])
-    if (!values.emit) validateWasiAbi(bytes, values.allow)
+    if (!values.emit) admitWasmProgram(bytes, { allow: values.allow })
     else {
       const libFiles = values['lib-root'] ? filesUnder(values['lib-root']) : {}
       const files = await wasiPackageFiles(bytes, { ...values, libFiles })

@@ -183,7 +183,7 @@ function sha256Hex(/** @type {Uint8Array} */ bytes) {
  */
 /** The locked `executionBackend` policy: where the environment's commands may execute. */
 export function executionPolicy(value = 'auto') {
-  if (!['auto', 'wasm-only', 'linux-rv64', 'linux-arm64'].includes(value)) {
+  if (!['auto', 'wasm-only'].includes(value)) {
     throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' })
   }
   return value

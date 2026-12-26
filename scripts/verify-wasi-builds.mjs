@@ -5,14 +5,13 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { validateWasiAbi } from '../packages/wasm-os/src/wasi-abi.mjs'
-import { loweredProgram, runtimeProvides } from '../packages/wasm-os/src/wasi-ext.mjs'
+import { admitWasmProgram } from '../packages/wasm-os/src/wasm-admit.mjs'
 
 export const starter = ['chronolog-shell', 'chronolog-tools', 'pkg-build', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
-export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'cc', 'llvm', 'wcc', 'typst']
+export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']
 /** What scripts/build-tools-job.mjs makes a job program of: no command itself. */
 export const jobSources = ['js-job']
-export const expectedFiles = [...starter, ...specialty, ...jobSources].map(name => name + '.wasm').concat('cc.lib.zip', 'dot.lib.zip', 'llvm.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
+export const expectedFiles = [...starter, ...specialty, ...jobSources].map(name => name + '.wasm').concat('dot.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
 
 /** @param {string} dir @param {string} filename */
 function inspect(dir, filename) {
@@ -20,7 +19,7 @@ function inspect(dir, filename) {
   if (!lstatSync(path).isFile()) throw new Error('Expected a regular file ' + filename)
   const bytes = readFileSync(path)
   if (filename.endsWith('.wasm')) {
-    try { validateWasiAbi(loweredProgram(bytes), { includes: runtimeProvides }) } catch (cause) { throw new Error('Unexpected command ABI in ' + filename, { cause }) }
+    try { admitWasmProgram(bytes, { profile: 'runtime' }) } catch (cause) { throw new Error('Unexpected command ABI in ' + filename, { cause }) }
   }
   return { bytes, hash: createHash('sha256').update(bytes).digest('hex') }
 }

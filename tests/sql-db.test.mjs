@@ -1,9 +1,8 @@
-//! The host's SQL helpers over a `chronolog/sql` topic (`vm/src/db.mjs`). A shared machine's
-//! own `chronolog sql` is answered inside its run (`vm/src/machine-host/log-port.mjs`, `vm-derive`).
+//! The host's SQL helpers over a `chronolog/sql` topic (`wasm-os/src/sql.mjs`).
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { sqlExec, sqlQuery } from '../packages/vm/src/db.mjs'
+import { sqlExec, sqlQuery } from '../packages/wasm-os/src/sql.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
 test('SQL reads the rest of the log: topic state, topic queries and the topic list, in reads and writes', async () => {

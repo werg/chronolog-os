@@ -8,19 +8,17 @@
 //   node scripts/build-reducers.mjs           write the generated modules
 //   node scripts/build-reducers.mjs --check   fail when one is not what its sources give
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const root = resolve(import.meta.dirname, '..')
 const WASM_OS = 'packages/wasm-os/src'
-const MACHINE_HOST = 'packages/vm/src/machine-host'
 
 /** Each generated module, and the authored modules whose text it holds (by file name). @type {Readonly<Record<string, readonly string[]>>} */
 export const REDUCER_MODULES = {
   [`${WASM_OS}/reducers.generated.mjs`]: ['accounts', 'kernel-runs', 'os-services-topic', 'os-topic', 'proc-tree-topic', 'staged-topic'].map(name => `${WASM_OS}/${name}.mjs`),
-  'packages/vm/src/reducers.generated.mjs': readdirSync(resolve(root, MACHINE_HOST)).filter(name => name.endsWith('.mjs')).sort().map(name => `${MACHINE_HOST}/${name}`),
 }
 
 const parse = (/** @type {string} */ text, /** @type {string} */ name) => {

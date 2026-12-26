@@ -5,10 +5,10 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { instrumentWasmModule, casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { putConvertedPackage } from '../preinstalled.mjs'
-import { validateWasiAbi } from '../wasi-abi.mjs'
-import { extensionImports, loweredProgram, POSIX_IMPORTS } from '../wasi-ext.mjs'
+import { admitWasmProgram } from '../wasm-admit.mjs'
+import { extensionImports } from '../wasi-ext.mjs'
 import { elfInfo, fileKind } from './binary.mjs'
 import { assertAttr, nix, nixErrorLine } from './nix.mjs'
 /** @import { Cas } from '../shapes.mjs' */
@@ -202,13 +202,16 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
     if (!entry) b.errors.push('BIN_NOT_RECORDED')
     else if (entry.sha256 !== sha256(bytes)) b.errors.push('BIN_DIGEST_MISMATCH')
     if (!b.errors.length && want === 'wasm') {
-      try { validateWasiAbi(loweredProgram(bytes), posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${/** @type {Error} */ (error).message}`) }
-      // Checked as it runs: a program with exceptions or threads is lowered to plain Wasm first (wasi-proc-v3)
       try {
-        instrumentWasmModule(loweredProgram(bytes), { allowWasiImports: true, allowProcImports: posix, memoryMaxBytes: limits.memoryBytes })
+        admitWasmProgram(bytes, {
+          profile: posix ? 'posix' : 'wasi',
+          limits: { maxMemoryBytes: limits.memoryBytes },
+          instrument: true,
+        })
       } catch (e) {
         const error = /** @type {{ message?: string, code?: string }} */ (e)
-        b.errors.push(`ADMISSION:${error.message ?? error.code}`)
+        const prefix = error.code === 'WASM_ADMIT_ABI_INVALID' ? 'ABI' : 'ADMISSION'
+        b.errors.push(`${prefix}:${error.message ?? error.code}`)
       }
     }
     if (!b.errors.length && want === 'elf') {

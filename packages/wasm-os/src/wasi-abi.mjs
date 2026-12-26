@@ -27,4 +27,5 @@ export function validateWasiAbi(bytes, allow = []) {
       ((module === 'chronolog_proc' || module === 'wasi_ext') && allow.includes(`${module}.${name}`))
     if (kind !== 'function' || !permitted) throw new Error(`Forbidden host import: ${module}.${name}`)
   }
+  return mod
 }

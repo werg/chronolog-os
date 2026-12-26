@@ -169,6 +169,16 @@ fn local_time() {
 }
 
 #[test]
+fn the_last_word_of_the_command_before() {
+    table(&[
+        // What bash 5.2 prints; nixpkgs' zstd does the last one
+        (": a b; echo \"[$_]\"; x=1; echo \"[$_]\"; f() { echo \"in [$_]\"; : z; }; f p q; echo \"[$_]\"", 0, "[b]\n[]\nin [[]]\n[q]\n"),
+        (": k; (echo sub; echo \"[$_]\"); echo \"[$_]\"; : m | cat; echo \"[$_]\"", 0, "sub\n[sub]\n[k]\n[[k]]\n"),
+        ("mkdir -p a_ && cd $_ && basename \"$PWD\"; : 1 2; if [ -n x ]; then echo \"[$_] ${_:-no}\"; fi", 0, "a_\n[]] ]\n"),
+    ]);
+}
+
+#[test]
 fn a_reader_of_yes() {
     table(&[
         // One that closes: nothing is said, and `yes` ends as by SIGPIPE

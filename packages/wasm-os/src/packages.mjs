@@ -3,22 +3,21 @@
 //! Each package is a standalone `wasm32-wasip1` binary with direct `chronolog_proc` bindings,
 //! hot-installable into any live `os/<name>` topic in ONE fact (zero reboots, zero rebinds).
 
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { installOsPackage, starterContinuation } from './os.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 import { requireOptionalArtifact } from './optional-artifacts.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
+import { osTopic } from './os-browser.mjs'
 
 export { STARTER_PACKAGES }
 
-/** Read a starter Wasm module. Unknown tools (and the checkout-only filter) return null. */
+/** Read a starter Wasm module. Unknown tools return null. */
 export function readStarterPackageBytes(/** @type {string} */ pkgName) {
   if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) return null
   const { wasmPath } = STARTER_PACKAGES[pkgName]
-  const path = pkgName === 'filter'
-    ? (existsSync(wasmPath) ? wasmPath : null)
-    : requireOptionalArtifact(wasmPath, 'wasm-os-tools')
-  if (path === null) return null
+  const path = requireOptionalArtifact(wasmPath, 'wasm-os-tools')
   const buf = readFileSync(path)
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
@@ -33,8 +32,9 @@ export function readStarterPackageBytes(/** @type {string} */ pkgName) {
 export async function installStarterPackages(app, {
   name,
   packages = ['js', 'jq', 'tendril-build'],
-  domain = 'os',
+  domain,
 } = /** @type {{ name: string, packages?: string[], domain?: string }} */ ({})) {
+  const resolvedDomain = resolveTopicDomain(app, name ? osTopic(name) : undefined, domain)
   const specs = packages.map(pkgName => {
     if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
     return { pkgName, spec: STARTER_PACKAGES[pkgName] }
@@ -65,7 +65,7 @@ export async function installStarterPackages(app, {
       pkgName,
       ref: storedList[i].ref,
       description: spec.description,
-      domain,
+      domain: resolvedDomain,
     })
     installed.push(res)
   }

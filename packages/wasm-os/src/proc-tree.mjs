@@ -6,6 +6,7 @@
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
 import { observeOperation, submitOperation, refusalReason } from './operation.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { COMMAND_SENDERS, processTreeTopic, RUN_CLOCK } from './jobs.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -28,7 +29,7 @@ import {
 /** @import { CasRef, LogSession, OsApp, ProcCapabilities, ProcHalt, ProcPermissions, ProcRecord, ProcTreeState, Session, Tty } from './shapes.mjs' */
 /** @import { WasmContinuationProgram } from '@chronolog/peer-session/kernel' */
 /** @typedef {boolean | 'deferred'} Attest whether the device signs what it derived with the write, or after it */
-/** @typedef {Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic'> }} BindApp */
+/** @typedef {Pick<Session, 'cas' | 'sync'> & { session: Pick<LogSession, 'bindTopic'> & Partial<Pick<LogSession, 'domainOfTopic' | 'domains'>> }} BindApp */
 /**
  * What every process call takes besides its own arguments.
  * @typedef {object} ProcCallOptions
@@ -120,7 +121,7 @@ const DEFAULT_PROC_MEMORY_BYTES = 16 * 1024 * 1024
 export async function bindProcTree(app, {
   rootPid,
   topic = rootPid === undefined ? 'procs' : processTreeTopic(rootPid),
-  domain = 'os',
+  domain: rawDomain,
   wasmBytes = null,
   compiledProgram = null,
   programs = null,
@@ -135,6 +136,7 @@ export async function bindProcTree(app, {
   descriptors: extraDescriptors = [],
 } = {}) {
   if (rootPid !== undefined && topic !== processTreeTopic(rootPid)) throw new TypeError('proc:wrong_tree')
+  const domain = resolveTopicDomain(app, topic, rawDomain)
   const specs = Array.isArray(programs) && programs.length > 0
     ? programs
     : wasmBytes === null && compiledProgram === null && extraDescriptors.length > 0
@@ -211,7 +213,8 @@ function submissionError(refused, reason, operationId) {
  * @param {SubmitProcActionOptions} options
  * @returns {Promise<ProcActionDone>}
  */
-async function submitProcAction(app, { topic = 'procs', domain = 'os', input, attest = true, operationId }) {
+async function submitProcAction(app, { topic = 'procs', domain: rawDomain, input, attest = true, operationId }) {
+  const domain = resolveTopicDomain(app, topic, rawDomain)
   const submission = { updates: [{ topic, input }], ...(operationId ? { operationId } : {}) }
   if (typeof app.sync !== 'function') {
     const preview = await submitOperation(app, submission)
@@ -271,7 +274,7 @@ function readback(app, topic, pid, operationId) {
  */
 export async function spawnProc(app, {
   topic = 'procs',
-  domain = 'os',
+  domain,
   pid,
   programRef = null,
   descriptorRef = null,
@@ -342,7 +345,7 @@ export async function spawnProc(app, {
  */
 export async function deliverToProc(app, {
   topic = 'procs',
-  domain = 'os',
+  domain,
   pid,
   kind = 'message',
   data,
@@ -427,7 +430,7 @@ async function deliverLongInput(app, { topic, pid, data, operationId, signal, on
  */
 export async function resizeProc(app, {
   topic = 'procs',
-  domain = 'os',
+  domain,
   pid,
   cols,
   rows,
@@ -453,7 +456,7 @@ export async function resizeProc(app, {
  */
 export async function signalProc(app, {
   topic = 'procs',
-  domain = 'os',
+  domain,
   pid,
   signal,
   step = false,
@@ -477,7 +480,7 @@ export async function signalProc(app, {
  */
 export async function forkProc(app, {
   topic = 'procs',
-  domain = 'os',
+  domain,
   pid,
   childPid,
   capabilities,
@@ -510,7 +513,7 @@ export async function forkProc(app, {
  */
 export async function stepProc(app, {
   topic = 'procs',
-  domain = 'os',
+  domain,
   pid,
   proc = null,
   quantumFuel = null,
@@ -724,7 +727,7 @@ async function runQuantum(app, {
  */
 export function createProcTreeDriver(app, {
   topic = 'procs',
-  domain = 'os',
+  domain: rawDomain,
   drive = 'vfs',
   watches = [],
   attest = 'deferred',
@@ -732,6 +735,7 @@ export function createProcTreeDriver(app, {
   onStep = null,
   onError = null,
 } = {}) {
+  const domain = resolveTopicDomain(app, topic, rawDomain)
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer
   /** @type {(() => void) | null | undefined} */

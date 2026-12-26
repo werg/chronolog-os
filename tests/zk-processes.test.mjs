@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
-// Chronolog's provers: `cxx` (a small C++ program) on the pinned SP1 reference guest, which is
-// accepted, `notes.jet` on a jet of a Chronolog test program (not of this image), accepted when its
-// image is trusted, and `pipeline` on an earlier guest, which is refused.
+// Chronolog's provers: `base64` (from the preinstalled image) on the pinned SP1 reference guest,
+// which is accepted, `notes.jet` on a jet of a Chronolog test program (not of this image), accepted
+// when its image is trusted, and `pipeline` on an earlier guest, which is refused.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import {
   verifyProcessProof, verifyProcessProofInProcess, ZK_PROOF_FORMAT,
 } from '../packages/wasm-os/src/zk.mjs'
+import { ownedTempDir } from './temp-dir.mjs'
 
 const fixture = name => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.url), 'utf8')
 const path = name => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
@@ -63,4 +66,30 @@ test('a proof by an earlier guest is refused', async () => {
   await assert.rejects(verifyProcessProof(earlier), /ZK_PROOF_INVALID: WASI_PROCESS_PROOF_FORMAT/u)
   await assert.rejects(verifyProcessProofInProcess(earlier), /ZK_PROOF_INVALID: zk: receipt does not verify/u)
   await assert.rejects(runCli(['zk', 'verify', path('pipeline.reference.bundle.json')]), /WASI_PROCESS_PROOF_FORMAT/u)
+})
+
+test('chronolog zk prove forwards --po2 to the prover when set and omits it otherwise', async t => {
+  const dir = ownedTempDir('chronolog-zk-cli-')
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const argvLog = join(dir, 'argv.json')
+  const fakeProver = join(dir, 'fake-prover.mjs')
+  await writeFile(fakeProver, [
+    '#!/usr/bin/env node',
+    'import { writeFileSync } from "node:fs"',
+    `writeFileSync(${JSON.stringify(argvLog)}, JSON.stringify(process.argv.slice(2)))`,
+    'process.exit(42)',
+    '',
+  ].join('\n'))
+  await chmod(fakeProver, 0o755)
+  const wasm = path('base64.wasm')
+  const work = join(dir, 'work')
+  await assert.rejects(runCli(['zk', 'prove', '--prover', fakeProver, '--work', work, '--po2', '18', '--', wasm]))
+  const withPo2 = JSON.parse(await readFile(argvLog, 'utf8'))
+  const idx = withPo2.indexOf('--po2')
+  assert.notEqual(idx, -1, `expected --po2 in prover argv: ${JSON.stringify(withPo2)}`)
+  assert.equal(withPo2[idx + 1], '18')
+
+  await assert.rejects(runCli(['zk', 'prove', '--prover', fakeProver, '--work', work, '--', wasm]))
+  const withoutPo2 = JSON.parse(await readFile(argvLog, 'utf8'))
+  assert.equal(withoutPo2.includes('--po2'), false, `unexpected --po2 in prover argv: ${JSON.stringify(withoutPo2)}`)
 })

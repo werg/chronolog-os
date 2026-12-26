@@ -4,6 +4,7 @@
 #define CHRONOLOG_POSIX_PTHREAD_H
 #include <sched.h>
 #include <signal.h>
+#include <time.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -11,6 +12,7 @@ extern "C" {
 _Noreturn void pthread_exit(void *);
 int pthread_cancel(pthread_t);
 int pthread_kill(pthread_t, int);
+int pthread_getcpuclockid(pthread_t, clockid_t *);
 int pthread_atfork(void (*)(void), void (*)(void), void (*)(void));
 int pthread_getschedparam(pthread_t, int *__restrict, struct sched_param *__restrict);
 int pthread_setschedparam(pthread_t, int, const struct sched_param *);

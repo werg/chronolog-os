@@ -2,11 +2,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { ENV_MANIFEST_FORMAT as format, lockEnv, importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
+import { nixInstalled } from '../packages/wasm-os/src/nix/nix.mjs'
 import { ownedTempDir } from './temp-dir.mjs'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -16,10 +17,11 @@ test('CLI init never overwrites a manifest, and its execution policy reaches the
   t.after(() => rm(dir, { force: true, recursive: true }))
   const args = ['--manifest', join(dir, 'manifest'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
   const init = ['env', 'init', '--preset', 'minimal', ...args]
-  await runCli([...init, '--execution-policy', 'linux-arm64'])
+  await assert.rejects(runCli([...init, '--execution-policy', 'linux-arm64']), /EINVAL/)
+  await runCli([...init, '--execution-policy', 'wasm-only'])
   await assert.rejects(runCli(init), /EEXIST/)
   const lock = /** @type {any} the printed lock */ (await runCli(['env', 'lock', ...args]))
-  assert.equal(lock.policy.env.CHRONOLOG_EXECUTION_BACKEND, 'linux-arm64')
+  assert.equal(lock.policy.env.CHRONOLOG_EXECUTION_BACKEND, 'wasm-only')
 })
 
 test('resolve unrevoked range with provenance and count each trusted auditor once', async () => {
@@ -134,4 +136,19 @@ test('OCI command with a library rejects a modified or duplicate sysroot', async
       : url.endsWith(bin.digest) ? wasm : archive),
   })
   await assert.rejects(request(), /OCI_LIBRARY_DIGEST_MISMATCH/)
+})
+
+test('CLI help lists zk prove --po2 and invalid session modules throw ENV_SESSION_INVALID consistently', async t => {
+  const dir = ownedTempDir('chronolog-cli-session-')
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const helpText = await runCli(['--help'])
+  assert.match(String(helpText), /chronolog zk prove[\s\S]*\[--po2 N\]/u)
+  const badSession = join(dir, 'bad-session.mjs')
+  await writeFile(badSession, 'export const openSession = null\n')
+  await assert.rejects(runCli(['env', 'diff', '--session', badSession]), /ENV_SESSION_INVALID/u)
+  const expectedPkgError = (await nixInstalled()) ? /ENV_SESSION_INVALID/u : /NIX_REQUIRED/u
+  await assert.rejects(
+    runCli(['pkg', 'attest', 'hello', '--channel', 'core', '--session', badSession]),
+    expectedPkgError,
+  )
 })

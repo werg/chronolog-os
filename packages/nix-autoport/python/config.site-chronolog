@@ -21,6 +21,11 @@ ac_cv_func_mmap=no
 
 # Sockets reach the job's own processes. Upstream's answer is that WASI's cannot be Unix ones.
 ac_cv_header_sys_un_h=yes
+# Signals, timers and clocks provided by libchronolog-posix (packages/wasi-posix).
+ac_cv_func_sigwaitinfo=yes
+ac_cv_func_sigtimedwait=yes
+ac_cv_func_tzset=yes
+ac_cv_func_pthread_getcpuclockid=yes
 
 for name in \
   bind_textdomain_codeset chown chroot fchown fchownat futimes getgrouplist getgroups getloadavg getlogin_r \

@@ -7,7 +7,8 @@
 
 import { ContentAddressedStore, MemoryBytesStore, readBlobDag } from '@chronolog/peer-session/kernel'
 import { readDriveRange } from './drive-read.mjs'
-import { base64ToUtf8, runOnOs } from './os-browser.mjs'
+import { base64ToUtf8, osTopic, runOnOs } from './os-browser.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { queryOptionalTopic } from './operation.mjs'
 import { diffMachines } from './timeline.mjs'
 
@@ -129,7 +130,7 @@ async function walkVfsEntries(target, drive) {
  * @param {ForkComputerOptions} [options]
  */
 export async function forkComputer(app, {
-  domain = 'os',
+  domain: rawDomain,
   osName = 'dev',
   drive = 'vfs',
   procTopic = 'procs',
@@ -137,6 +138,7 @@ export async function forkComputer(app, {
   follow = true,
   at = null,
 } = {}) {
+  const domain = resolveTopicDomain(app, osTopic(osName), rawDomain)
   if (at !== null && typeof app.readViewAt !== 'function') {
     throw Object.assign(new Error('This version of Chronolog cannot fork the machine at an earlier moment.'), { code: 'TIME_TRAVEL_UNAVAILABLE' })
   }

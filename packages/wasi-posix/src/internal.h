@@ -60,6 +60,9 @@ int32_t __chronolog_ext_sock_name(int32_t fd, int32_t peer, char *address, size_
 /* Flags: 1 leaves what it reads, 2 does not wait. `got`: the bytes, the length of the address and of the whole datagram. */
 int32_t __chronolog_ext_sock_send(int32_t fd, const void *data, size_t len, int32_t flags, const char *address, size_t address_len, uint32_t *sent) CHRONOLOG_EXT(sock_send);
 int32_t __chronolog_ext_sock_recv(int32_t fd, void *data, size_t len, int32_t flags, char *address, size_t cap, uint32_t got[3]) CHRONOLOG_EXT(sock_recv);
+/* Atomic AF_UNIX payload + SCM_RIGHTS descriptor passing (`msg.c`). `got`: `[bytes, nfds]`. */
+int32_t __chronolog_ext_sock_send_fds(int32_t fd, const void *data, size_t len, int32_t flags, const int32_t *fds, size_t nfds, uint32_t *sent) CHRONOLOG_EXT(sock_send_fds);
+int32_t __chronolog_ext_sock_recv_fds(int32_t fd, void *data, size_t len, int32_t flags, int32_t *fds, size_t cap, uint32_t got[2]) CHRONOLOG_EXT(sock_recv_fds);
 /* Memory at `at` that this program shares with an open file, or for -1 with the processes it forks. */
 int32_t __chronolog_ext_map_shared(void *at, size_t len, int32_t prot, int32_t fd, int64_t offset) CHRONOLOG_EXT(map_shared);
 int32_t __chronolog_ext_map_move(void *at, void *to, size_t len) CHRONOLOG_EXT(map_move);

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: the `chronolog-pkg/v1` form of one WASI command.
-import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3Build, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3BuildKey, wasiProcV3BuildSource } from '@chronolog/peer-session/kernel'
+import { sha256Hex } from './internal/util.mjs'
+import { admitWasmProgram, wasmImportNames } from './wasm-admit.mjs'
+
+export { wasmImportNames }
 
 /** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
 /** @typedef {import('@chronolog/peer-session/kernel').ChronologPackageNode['tool']} PackageTool */
@@ -11,11 +15,6 @@ import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3Build, wasiPro
 
 /** @type {Map<string, { key: string, builtBytes: Uint8Array }>} */
 const prebuildMemo = new Map()
-
-async function sha256Hex(/** @type {Uint8Array} */ bytes) {
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', /** @type {Uint8Array<ArrayBuffer>} */ (bytes)) // never a SharedArrayBuffer view
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
-}
 
 /**
  * The form tools are built in: it stops where the tool waits for another process, which one that others start has to, and
@@ -50,8 +49,14 @@ export async function prebuildWasiToolBuilds(cas, wasmBytes, {
     let builtBytes
     // A build the run would make the same way: a failure here is the program failing to run, so
     // it surfaces now instead of leaving the package's pins to depend on where it was built.
-    try { builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering: TOOL_LOWERING }) }
-    catch (cause) {
+    try {
+      builtBytes = /** @type {Uint8Array} */ (admitWasmProgram(wasmBytes, {
+        profile: 'runtime',
+        limits: { maxMemoryBytes },
+        prebuild: true,
+        lowering: TOOL_LOWERING,
+      }).built)
+    } catch (cause) {
       throw new Error(`WASI_PREBUILD_FAILED:${sourceHash}: ${/** @type {{ message?: string } | null} */ (cause)?.message ?? cause}`, { cause })
     }
     entry = { key: toolBuildKey(wasmBytes, maxMemoryBytes), builtBytes }
@@ -119,43 +124,6 @@ export function toolLimits(limits) {
     throw new Error('WASI_TOOL_LIMITS_INVALID')
   }
   return { ...(maxFuel !== undefined ? { maxFuel } : {}), ...(maxMemoryBytes !== undefined ? { maxMemoryBytes } : {}) }
-}
-
-/** The `module.name` of every import of a Wasm module, read from its import section alone. */
-export function wasmImportNames(/** @type {Uint8Array} */ bytes) {
-  const leb = (/** @type {{ i: number }} */ at) => {
-    let value = 0, shift = 0, byte
-    do { byte = bytes[at.i++]; value += (byte & 0x7f) * 2 ** shift; shift += 7 } while (byte & 0x80)
-    return value
-  }
-  const text = (/** @type {Uint8Array} */ part) => new TextDecoder().decode(part)
-  const at = { i: 8 }
-  while (at.i < bytes.length) {
-    const id = bytes[at.i++]
-    const size = leb(at)
-    const end = at.i + size
-    if (id === 2) {
-      /** @type {string[]} */
-      const names = []
-      for (let n = leb(at); n > 0; n--) {
-        const moduleLength = leb(at)
-        const module = text(bytes.subarray(at.i, at.i += moduleLength))
-        const nameLength = leb(at)
-        const name = text(bytes.subarray(at.i, at.i += nameLength))
-        const kind = bytes[at.i++]
-        if (kind === 0) leb(at)
-        else if (kind === 1) { at.i++; const flags = leb(at); leb(at); if (flags & 1) leb(at) }
-        else if (kind === 2) { const flags = leb(at); leb(at); if (flags & 1) leb(at) }
-        else if (kind === 3) at.i += 2
-        else if (kind === 4) { at.i++; leb(at) }
-        else throw new Error('WASM_MODULE_REJECTED') // an import kind this parser does not know
-        names.push(`${module}.${name}`)
-      }
-      return names
-    }
-    at.i = end
-  }
-  return []
 }
 
 /**

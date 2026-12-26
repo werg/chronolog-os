@@ -6,7 +6,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 
 | Package | Contents |
 |---|---|
-| `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
+| `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 3.8 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
 | `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.mjs`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` or an image root (below) |
@@ -29,6 +29,25 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
+
+### Unreleased (after 0.14.0)
+
+Targets Chronolog `0.6.0` (`peerDependencies` `@chronolog/peer-session: "0.6.0"`).
+
+- **Full single-job POSIX layer:** threads (`wasm32-wasip1-threads`, lowered to plain Wasm by the
+  runtime), local sockets (`AF_UNIX` and `127.0.0.1` TCP/UDP within a job), shared memory maps
+  (`mmap`/`MAP_SHARED`, `mremap`, `msync`, `shm_open`, `memfd_create`), `fchdir`, `flock`, `kill`,
+  `exec*`, and CPython `os.fork()`.
+- **Faster allocator, compiler, and image:** faster guest allocator, multi-file `cc`/`c++` builds,
+  and an expanded preinstalled nixpkgs image (54 packages, 104 commands, including `pkgconf`,
+  `gnumake`, and `perl`).
+- **Live SQL mirroring & Tendriller env CLI:** `sqlite3 /db/main.sqlite` mirrors committed
+  transactions directly to `chronolog/sql`, and Tendriller-connected pages can manage packages with
+  `tendril os env add`.
+- **Libraries from source:** `pkg build` installs libraries too, and `cc`, `pkg-config` and CMake find
+  them in `/usr`.
+- **`node` at a prompt** nests calls, JSON and source text thousands deep, as in a run.
+- Large programs start in Node 24 and 25 without running out of the engine's memory.
 
 ### From 0.13.4 to 0.14.0
 
@@ -207,14 +226,17 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 
 ## Wasm runtimes and tools
 
-- **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
-- **`js.wasm`** (1.2 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and `chronolog.*` for the log. `js.continuation.wasm` is the same as a job program, for a terminal.
-- **`jq.wasm`** (949 KiB): Full `jq` JSON processor (`jaq`).
-- **`rg.wasm`** (551 KiB) & **`fd.wasm`** (530 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
-- **`tendril-build.wasm`** (2.3 MiB): Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner.
-- **`sqlite3.wasm`** (956 KiB): SQLite 3.55 batch CLI (JSON, CSV, FTS5, RTree) over `/mnt`.
+- **`chronolog-shell.wasm`** (~3.8 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
+- **`js.wasm`** (3.4 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and `chronolog.*` for the log. `js.continuation.wasm` (3.8 MiB) is the same as a job program, for a terminal.
+- **`jq.wasm`** (997 KiB): Full `jq` JSON processor (`jaq`).
+- **`rg.wasm`** (626 KiB) & **`fd.wasm`** (537 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
+- **`tendril-build.wasm`** (2.1 MiB): Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner.
+- **`sqlite3.wasm`** (1.4 MiB): SQLite 3.55 batch CLI (JSON, CSV, FTS5, RTree) over `/mnt` and live-mirrored `/db/main.sqlite`.
 - **`tree-sitter.wasm`** (4.2 MiB): Multi-language parser, outliner, and query engine (TS/JS, Python, Rust, Go, C, JSON).
-- **`wasm-tools.wasm`** (1.3 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
+- **`wasm-tools.wasm`** (1.1 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
+- **`wcc.wasm`** (341 KiB + `wcc.lib.zip` 142 KiB): Self-hosted XCC C compiler and bundled libc for small Wasm builds.
+- **`zk.wasm`** (1.5 MiB): In-OS zero-knowledge process proof verifier (`zk verify`, `zk image`).
+- **`chronolog-tools.wasm`** (441 KiB, continuation 1.3 MiB) & **`pkg-build.wasm`** (315 KiB): External-effect CLI tools (`curl`, `wget`, `npm`, `git-https`) and Nix recipe builder (`pkg build`).
 - **Python**: not a starter tool. The image ships CPython 3.13, built from source (`packages/nix-autoport/python`, [Python wheels](../../docs/PYTHON_WHEELS.md#the-interpreter)), at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries and pip; its `chronolog` module reaches SQL, log queries and the owner's HTTP egress through `/dev/chronolog`.
 - **pip**: the real pip (`pip`, `pip3`, `python -m pip`, `%pip` in IPython and notebooks) installs into the shared drive's user site, `/mnt/shared/.venv` (`PYTHONUSERBASE`), which every run, job and kernel imports from. It installs wheels only: first from the image's wheelhouse at `/pkg/wheels` (offline, wasm32-wasi builds tagged `cp313-cp313-wasi_0_0_0_wasm32`), then pure-Python wheels from PyPI, fetched through the owner's HTTP approval and replayed from the receipts (8 MiB per response). Binary wheels for other platforms and source-only projects are refused with a message naming what the image has. A fetch needs a job (the terminal's `pip`, a notebook cell); a one-shot `python -m pip` installs from the wheelhouse only.
 
@@ -367,29 +389,51 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 
 | Export | Purpose |
 |---|---|
-| `@chronolog/wasm-os` | Node host API |
-| `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of signed rebuild attestations |
-| `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages` and `pythonImagePackages`: the preinstalled nixpkgs commands and Python from served artifacts |
-| `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram` |
-| `@chronolog/wasm-os/notebook-outputs` | Browser-safe notebook output files: plots stored on the shared drive by sha256 and read back when shown |
-| `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
+| `@chronolog/wasm-os` | Node host API (`createOs`, `upgradeOs`, `runOnOs`, `createSandbox`, `bindOsServices`, `osImageRoot`) |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
+| `@chronolog/wasm-os/sandbox` | Browser-safe high-level Agentic P2P Coding Sandbox SDK (`openSandbox`, VFS helpers, speculative forks, `agentTools`) |
+| `@chronolog/wasm-os/read-only-commands` | Plain data list of shell programs classified as read-only for `ephemeral: 'auto'` |
+| `@chronolog/wasm-os/accounts` | Account principal helpers, `sudoView`, and fuel/limit constants (`MEMBER_MAX_FUEL`, etc.) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, nixpkgs/OCI/PyPI/npm importers |
+| `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
+| `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
+| `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages` and `pythonImagePackages`: the preinstalled nixpkgs commands and Python from served artifacts |
 | `@chronolog/wasm-os/nix-catalogue` | Browser-safe: search the catalogue of converted nixpkgs packages and lock some for a log whose host holds it (`lockNixCatalogue`) |
 | `@chronolog/wasm-os/nix-catalogue-node` | Load the catalogue, fetch single packages, or store it whole on a host (`storeNixCatalogue`) |
 | `@chronolog/wasm-os/root-run` | Browser-safe: perform the root run a passed `sudo` vote allows (`runApproved`) |
 | `@chronolog/wasm-os/pkg-build` | Browser-safe: build a package from its Nix recipe in the OS and install it (`buildPackage`), or serve the terminal's `pkg build` (`servePackageBuilds`) |
-| `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
-| `@chronolog/wasm-os/continuation-file` | A job program as the packages ship it: `readContinuationFile(manifest, wasm)` for `<name>.continuation.{json,wasm}`, and the writer |
-| `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
+| `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive (`installOsPackageFromVfs`) |
+| `@chronolog/wasm-os/build-claims` | Browser-safe `chronolog-build/cc/v1` compile claim helpers (`ccBuildSpec`, `buildOutputRef`) |
+| `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of signed rebuild attestations |
+| `@chronolog/wasm-os/verify` | Browser-safe cohesive verification entrypoint re-exporting `build-claims`, `release-trust`, `provenance`, `timeline`, `fork`, `friendly-errors`, `preview`, and `operation` |
+| `@chronolog/wasm-os/provenance` | Browser-safe file and run provenance queries (`runProvenance`, `pathProvenance`, `fileHistory`) |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
-| `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons |
+| `@chronolog/wasm-os/procs` | Cohesive process-tree entrypoint re-exporting `proc-tree`, `proc-templates`, `proc-coprocessor`, `proc-interactions`, `jobs`, `effect-jobs`, `typed-input`, `continuation-file`, `run-output`, `stopped`, `step-refusals`, `http`, `interaction`, `control-surface`, and `persistent-surface` |
+| `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost resident daemons and process-tree driver (`createProcTreeDriver`) |
+| `@chronolog/wasm-os/proc-templates` | Browser-safe zygote / fork template pool helpers for fast interactive launches |
+| `@chronolog/wasm-os/proc-coprocessor` | Browser-safe cross-peer coprocessor & live process activity tracking (`createProcessCoprocessor`) |
+| `@chronolog/wasm-os/proc-interactions` | Browser-safe process interaction protocol: basis guards, checked multi-step `interact`, file guards (`fileGuard`, `guardSave`) |
+| `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram` |
+| `@chronolog/wasm-os/effect-jobs` | Browser-safe external-effect job classification (`classifyEffectCommand`, `effectsForJob`, `TOOL_JOBS`) |
+| `@chronolog/wasm-os/typed-input` | Browser-safe chunked terminal input / paste delivery (`createTypedInput`) |
+| `@chronolog/wasm-os/continuation-file` | A job program as the packages ship it: `readContinuationFile(manifest, wasm)` for `<name>.continuation.{json,wasm}`, and the writer |
+| `@chronolog/wasm-os/run-output` | Browser-safe streaming/truncated process output readers (`followOutput`, `stepOutputReader`, `readRunOutput`) |
+| `@chronolog/wasm-os/stopped` | Browser-safe inspection and moderation for commands that stopped a fold (`stoppedCommands`, `whenFolded`, `takeBackCommand`) |
+| `@chronolog/wasm-os/step-refusals` | Browser-safe backoff and retry classification for refused process steps (`stepRefusals`, `failsAlways`, `overBudget`) |
+| `@chronolog/wasm-os/notebook` | Browser-safe cohesive notebook entrypoint re-exporting `notebook-kernel` and `notebook-outputs` |
+| `@chronolog/wasm-os/notebook-kernel` | Browser-safe shared CPython notebook kernel protocol and lifecycle helpers |
+| `@chronolog/wasm-os/notebook-outputs` | Browser-safe notebook output files: plots stored on the shared drive by sha256 and read back when shown |
+| `@chronolog/wasm-os/operation` | Portable `chronolog/operation/v1` planning and reconciliation (`operation`, `planOperations`, `invalidated`, `mergeFields`) |
+| `@chronolog/wasm-os/interaction` | Local disposable-interpreter interaction experiments and commutation checks (`reconcileInteractions`, `compareSuccessors`) |
+| `@chronolog/wasm-os/control-surface` | Browser-safe control-driven document surface adapter (`createControlSurface`) |
+| `@chronolog/wasm-os/persistent-surface` | Browser-safe persistent surface observation, diffing, and reconciliation (`observePaths`, `observeRows`, `reconcileSurface`) |
 | `@chronolog/wasm-os/http` | Portable owner-approved HTTPS egress (direct fetch, relay fallback) with recorded receipts |
-| `@chronolog/wasm-os/jets` | Zero-config `enableAutoJets()` & `createAutoJetRegistry()` |
-| `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive |
-| `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree |
+| `@chronolog/wasm-os/jets` | Compatibility stubs for optional operator-configured jet registries (`createAutoJetRegistry`, `enableAutoJets`, `jetStatus`) |
+| `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree (`readPreviewTree`) |
+| `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
+| `@chronolog/wasm-os/shapes` | Shared JSDoc/TypeScript type definitions only (no runtime exports) |
 
 See the [sandbox guide](../../docs/AGENTIC_SANDBOX_GUIDE.md) for CPython,
 mediated HTTP and preview publication. The [specialty

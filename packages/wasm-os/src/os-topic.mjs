@@ -27,15 +27,10 @@
 //! program turns to its input: then nothing of it applies (`os:needs_terminal`) and it starts again as
 //! a job. The program says so by the exit code NEEDS_TERMINAL, which no command ends with by itself.
 //!
-//! `run { terminal: true }` is a program somebody starts in a terminal without knowing whether it will
-//! ask them something. A run is faster than a job and its calls nest deeper, so it is one until the
-//! program turns to its input: then nothing of it applies (`os:needs_terminal`) and it starts again as
-//! a job. The program says so by the exit code NEEDS_TERMINAL, which no command ends with by itself.
-//!
 //! A run's fuel is the OS's ceiling (the policy's, or `config.maxFuel`; without either 1,000 G for a
 //! member and 100 G for a visitor) unless the run asks for less, and its memory the descriptor's. Within them each program has its package's own limits
-//! (`tool.limits`, pinned by the package ref), wherever it starts: the C/C++ toolchain's 256 MiB
-//! and 20 G fuel apply to `cc` run by the shell, by make or by pip alike.
+//! (`tool.limits`, pinned by the package ref), wherever it starts: the C/C++ toolchain's 2 GiB
+//! and 1,000 G fuel (`CLANG_LIMITS`) apply to `cc` run by the shell, by make or by pip alike.
 //!
 //! The image (this reducer, its descriptor and job builds) is the binding's, not
 //! the state's: an upgrade binds the topic again (`upgradeOs` in os.mjs, the log's `bind` right),

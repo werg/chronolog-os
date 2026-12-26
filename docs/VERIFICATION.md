@@ -4,7 +4,7 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The tests need no Python, Nix or C compiler on the host: they run the image's CPython, and the `clang` group compiles with the image's Clang. `npm test` type-checks, validates the vendored packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
+Use Node 24, npm and Git. The tests need no Python, Nix or C compiler on the host: they run the image's CPython, and the `clang` group compiles with the image's Clang. `npm test` type-checks, validates the npm-pinned `@chronolog/*` packages, checks the Wasm app and distributable package, explores the models, and runs the portable tests and the VFS chaos suite.
 
 ```sh
 npm ci --ignore-scripts
@@ -34,7 +34,7 @@ Every run compares the two command sets, exercises the Python image and checks t
 | Area | Required evidence |
 | --- | --- |
 | Process scheduling and effects | Run `npm run test:models`. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
-| Checkpoint format and metering | Run `npm run test:native-checkpoints` and the two source-built Linux workflows. Compare retained and cold successors, bytes, charges and historical cuts. Include a real guest in addition to the small Asyncify fixture. |
+| Checkpoint format and metering | Run `npm run test:native-checkpoints` and the two source-built Linux workflows. Compare retained and cold successors, bytes, charges and historical cuts. Include a real guest in addition to the small resumable-job continuation fixture. |
 | Signed transactions | Run the `portable` group. [Atomic rollback](../tests/atomic-rollback.test.mjs) fails a late SQL constraint after a drive write and an earlier SQL insert. Both normal and deferred commands must leave the drive, database and command result unchanged on a new replica. |
 | Replication | Run the `chaos` group. Verify the full tree on a late peer and compare settled operation IDs after restart. Include an ambiguous reply after commit and a competing rejected batch. |
 | Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It runs the host tests of the CLI, shell, WAT, tools and CPU core. |
@@ -133,7 +133,7 @@ The comparison copies tracked OS files into a temporary directory, builds upstre
 
 ## Type check, reducers and temporary files
 
-Every JavaScript file is type-checked before anything runs: `npm run typecheck` (the first step of `npm test`, and a required PR step) builds [tsconfig.json](../tsconfig.json) for the Node-side files and [tsconfig.browser.json](../tsconfig.browser.json) for the desktop apps' in-page sources, which see the DOM and no Node globals. It is incremental (`.cache/typecheck/`, which is not committed) and needs no built artifacts. The checker finds a misspelt member, a wrong import or arity, a write to a read-only property and a call that passes the wrong kind of argument. Give a module boundary a JSDoc type instead of silencing the error: `@ts-nocheck` and `@ts-ignore` are not used, and a `@ts-expect-error` states its reason in one line. `strictNullChecks` and `noImplicitAny` are off for now.
+Every JavaScript file is type-checked before anything runs: `npm run typecheck` (the first step of `npm test`, and a required PR step) builds [tsconfig.json](../tsconfig.json) for the Node-side files, [tsconfig.browser.json](../tsconfig.browser.json) for the desktop apps' in-page sources (which see the DOM and no Node globals), and [tsconfig.strict.json](../tsconfig.strict.json) for package sources (`packages/*/src`, `packages/wasi-jet/*.mjs`, `packages/nix-autoport/*.mjs`, `packages/nix-eval/*.mjs`, and `packages/core`). It is incremental (`.cache/typecheck/`, which is not committed) and needs no built artifacts. The checker finds a misspelt member, a wrong import or arity, a write to a read-only property and a call that passes the wrong kind of argument. Give a module boundary a JSDoc type instead of silencing the error: `@ts-nocheck` and `@ts-ignore` are not used, and a `@ts-expect-error` states its reason in one line. `tsconfig.base.json` enables `strict: true` (including `strictNullChecks`) with `noImplicitAny: false` repo-wide, while `tsconfig.strict.json` enforces `noImplicitAny: true` across the package sources.
 
 A page stores its programs as source text. After changing a reducer (the `*-topic.mjs` files, `accounts.mjs` and `kernel-runs.mjs` in `packages/wasm-os/src`, or `packages/vm/src/machine-host`), run `npm run build:reducers` and commit `reducers.generated.mjs`: the same modules without comments, line for line, which Node and browsers both store. Types and comments there cost pages nothing. `npm run check:reducers` and the package check fail on a stale copy ([the generator](../scripts/build-reducers.mjs)).
 

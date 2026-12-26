@@ -6,6 +6,7 @@ import { parseCasRef, readWasiProcV3Descriptor, wasiProcV3Packages } from '@chro
 import { observeOperation, submitOperation } from './operation.mjs'
 import { NIX_CATALOGUE_MOUNT, readNixCatalogueNeeds } from './nix-catalogue.mjs'
 import { osTopic } from './os-browser.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { assertRuntimeProvides } from './wasi-ext.mjs'
 
 /** @import { CasRef, OsApp, OsConfig } from './shapes.mjs' */
@@ -48,8 +49,9 @@ async function assertStarts(app, ref, installs) {
  * @param {OsApp} app the requester's session
  * @param {RunApprovedOptions} options
  */
-export async function runApproved(app, { id, name = 'dev', domain = 'os', sudo, provide = null, operationId = `root.${id}${provide ? '.provided' : ''}` }) {
+export async function runApproved(app, { id, name = 'dev', domain: rawDomain, sudo, provide = null, operationId = `root.${id}${provide ? '.provided' : ''}` }) {
   const topic = osTopic(name)
+  const domain = resolveTopicDomain(app, topic, rawDomain)
   const config = /** @type {OsConfig | null | undefined} */ (app.session?.authority?.latest()?.registers?.bindings?.get(topic)?.config)
   const votes = sudo ?? config?.sudo ?? 'sudo'
   const read = async () => /** @type {{ argv: string[], cwd: string, status: string } | null} */ (await app.query(votes, { query: 'get', arguments: { id } }))

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Editing an environment manifest by package name: what `chronolog env add|remove|search|list` do.
 import { createHash } from 'node:crypto'
+import { canonicalJson } from './internal/util.mjs'
 import { ENV_MANIFEST_FORMAT, ENV_PRESETS } from './env.mjs'
 import { findNixPackage, nixSpecAttr, searchNixPackages, unavailable } from './nix-catalogue.mjs'
 import { loadNixCatalogue } from './nix-catalogue-node.mjs'
@@ -13,10 +14,8 @@ import { STARTER_PACKAGES } from './starter-packages.mjs'
  *   `mounts`: where the lock puts it, `/pkg/<name>`. `requiredBy`: the packages it came with, unless somebody asked for it too.
  *   `unavailable`: why this version of Chronolog OS cannot run it */
 
-const canonical = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
-  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 /** The digest a lock keeps of the manifest it was made from. @param {unknown} manifest */
-export const envDigest = manifest => createHash('sha256').update(canonical(manifest)).digest('hex')
+export const envDigest = manifest => createHash('sha256').update(canonicalJson(manifest)).digest('hex')
 
 /** The packages a manifest asks for: its presets', then its own over them. @param {EnvManifest} manifest @returns {Record<string, string>} */
 function askedPackages(manifest) {

@@ -177,9 +177,11 @@ sha256sum /mnt/hello.wasm
 ```
 
 To install a reviewed output from a public drive, pass the approved
-digest to the host. The helper checks the settled bytes and ABI, then
-submits one installation fact. It rejects private environments, changed
-files and imports outside WASI Preview 1.
+digest to the host. The helper lowers Wasm exceptions and threads
+(`loweredProgram`), validates against WASI Preview 1 plus the runtime's
+`POSIX_IMPORTS` (`allowProcImports: true`, 64 MiB memory cap), and submits
+one installation fact. It rejects private environments, changed files, and
+any forbidden imports.
 
 ```js
 import { installOsPackageFromVfs } from '@chronolog/wasm-os/install-built'

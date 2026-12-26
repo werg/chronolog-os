@@ -305,44 +305,11 @@ ssize_t recvfrom(int fd, void *restrict data, size_t len, int flags, struct sock
 }
 ssize_t recv(int fd, void *data, size_t len, int flags) { return receive(fd, data, len, flags, NULL, NULL, NULL); }
 
-static size_t total(const struct msghdr *m) {
-  size_t n = 0;
-  for (int i = 0; i < m->msg_iovlen; i++) n += m->msg_iov[i].iov_len;
-  return n;
-}
-/* Descriptors and credentials are not passed on. */
-ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
-  if (m->msg_control && m->msg_controllen) return fail(EOPNOTSUPP);
-  if (m->msg_iovlen == 1) return sendto(fd, m->msg_iov->iov_base, m->msg_iov->iov_len, flags, m->msg_name, m->msg_name ? m->msg_namelen : 0);
-  size_t len = total(m), at = 0;
-  char *all = malloc(len + 1);
-  if (!all) return fail(ENOBUFS);
-  for (int i = 0; i < m->msg_iovlen; at += m->msg_iov[i++].iov_len) memcpy(all + at, m->msg_iov[i].iov_base, m->msg_iov[i].iov_len);
-  ssize_t rc = sendto(fd, all, len, flags, m->msg_name, m->msg_name ? m->msg_namelen : 0);
-  int error = errno;
-  free(all);
-  errno = error;
-  return rc;
-}
-ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
-  size_t len = total(m), at = 0;
-  char *all = m->msg_iovlen == 1 ? m->msg_iov->iov_base : malloc(len + 1);
-  uint32_t whole = 0;
-  if (!all && m->msg_iovlen != 1) return fail(ENOBUFS);
-  ssize_t got = receive(fd, all, len, flags, m->msg_name, m->msg_name ? &m->msg_namelen : NULL, &whole);
-  int error = errno;
-  if (m->msg_iovlen != 1) {
-    for (int i = 0; i < m->msg_iovlen && (ssize_t)at < got; i++) {
-      size_t part = (size_t)got - at < m->msg_iov[i].iov_len ? (size_t)got - at : m->msg_iov[i].iov_len;
-      memcpy(m->msg_iov[i].iov_base, all + at, part);
-      at += part;
-    }
-    free(all);
-  }
-  m->msg_controllen = 0;
-  m->msg_flags = got >= 0 && whole > (size_t)got ? MSG_TRUNC : 0;
-  errno = error;
-  return got;
+/* Shared helper for msg.c (sendmsg/recvmsg kept in a separate object so programs that never call
+ * sendmsg/recvmsg do not import wasi_ext.sock_send_fds / sock_recv_fds). */
+int __chronolog_sock_again(int fd, int32_t rc, int no_wait) { return again(fd, rc, no_wait); }
+ssize_t __chronolog_sock_receive(int fd, void *data, size_t len, int flags, struct sockaddr *at, socklen_t *at_len, uint32_t *whole) {
+  return receive(fd, data, len, flags, at, at_len, whole);
 }
 
 int setsockopt(int fd, int level, int option, const void *value, socklen_t len) {

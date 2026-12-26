@@ -60,14 +60,15 @@ function archive(file) {
 
 /** A plan as `nix build --plan` writes it: a package that installs a program it fetches. @param {string} script @param {string} [seed] tells its derivation from another plan's */
 function planOf(script, seed = '2') {
-  const [fetched, out] = [storePath('show.wasm', '1'), storePath('show-2.0', seed)]
+  const [fetched, word, out] = [storePath('show.wasm', '1'), storePath('word-1.0', '8'), storePath('show-2.0', seed)]
   const text = (/** @type {string} */ value) => JSON.stringify(value)
   /** @param {string} path @param {string} hash @param {string} inputs @param {string} builder @param {string[]} args @param {Record<string, string>} env */
   const derive = (path, hash, inputs, builder, args, env) => `Derive([("out",${text(path)},"${hash && 'sha256'}","${hash}")],[${inputs}],[],"x86_64-linux",${text(builder)},[${args.map(text).join(',')}],[${
     Object.entries({ ...env, out: path }).map(([key, value]) => `(${text(key)},${text(value)})`).join(',')}])`
   return JSON.stringify({ format: 'chronolog-nix-plan/v1', roots: [`${out}.drv`], packages: {}, sources: {}, derivations: {
     [`${fetched}.drv`]: derive(fetched, sha256(PROGRAM), '', 'builtin:fetchurl', [], { url: ADDRESS, executable: '1' }),
-    [`${out}.drv`]: derive(out, '', `("${fetched}.drv",["out"])`, '/bin/sh', ['-ec', script], { fetched, pname: 'show', version: '2.0' }),
+    [`${out}.drv`]: derive(out, '', `("${fetched}.drv",["out"]),("${word}.drv",["out"])`, '/bin/sh', ['-ec', script], { fetched, word, pname: 'show', version: '2.0' }),
+    [`${word}.drv`]: derive(word, '', '', '/bin/sh', ['-ec', 'mkdir -p $out/include; echo "#define WORD \\"hello\\"" > $out/include/word.h'], { pname: 'word', version: '1.0' }),
   } })
 }
 const INSTALLS = 'echo building; mkdir -p $out/bin; cp $fetched $out/bin/show'
@@ -108,8 +109,8 @@ test('a package is built from its derivation in a private fork, installed, and n
 })
 
 const LIBRARY = [
-  'mkdir -p $out/include/greet $out/lib/pkgconfig; cd $out',
-  "printf 'const char *greeting(void);\\n' > include/greet/greet.h",
+  'mkdir -p $out/include/greet $out/lib/pkgconfig $out/nix-support; cd $out; echo $word > nix-support/propagated-build-inputs',
+  "printf '#include <word.h>\\nconst char *greeting(void);\\n' > include/greet/greet.h",
   "printf 'const char *greeting(void) { return \"hello from a library\"; }\\n' > greet.c",
   '/bin/cc -O1 -c greet.c -o greet.o; /bin/ar rcs lib/libgreet.a greet.o; rm greet.c greet.o',
   "printf 'prefix=%s\\nName: greet\\nDescription: greets\\nVersion: 2.0\\nLibs: -L${prefix}/lib -lgreet\\nCflags: -I${prefix}/include\\n' $out > lib/pkgconfig/greet.pc",
@@ -119,16 +120,16 @@ test('a library is installed for the programs that are built with it, and a reci
   const { app, sandbox } = await openOs({ library: planOf(LIBRARY, '7').replaceAll('show', 'greet') })
   const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: web })
   t.after(() => builder.close())
-  await sandbox.fs.write('/mnt/use.c', '#include <greet/greet.h>\n#include <stdio.h>\nint main(void) { puts(greeting()); }\n')
+  await sandbox.fs.write('/mnt/use.c', '#include <greet/greet.h>\n#include <stdio.h>\nint main(void) { puts(greeting()); puts(WORD); }\n')
   const before = await sandbox.exec('cd /mnt && cc use.c -lgreet -o use')
   assert.equal(before.exitCode, 1)
   assert.match(before.stderr, /pkg build <library>/u)
 
   const built = await builder.build({ plan: '/mnt/library.json' })
-  assert.deepEqual([built.built, built.name, Object.keys(built.commands)], [true, 'greet', ['greet-dev']])
+  assert.deepEqual([built.built, built.name, Object.keys(built.commands)], [true, 'greet', ['greet-dev', 'word-dev']], 'with the library that its header names')
   assert.equal((await installPackageBuild(app, built)).outcome, 'accepted')
   const sh = async (/** @type {string} */ command) => { const { stdout, stderr, exitCode } = await sandbox.exec(command); return exitCode ? stderr : stdout }
-  assert.equal(await sh('cd /mnt && cc use.c -lgreet -o use && ./use'), 'hello from a library\n')
+  assert.equal(await sh('cd /mnt && cc use.c -lgreet -o use && ./use'), 'hello from a library\nhello\n')
   assert.equal(await sh('cat /usr/lib/pkgconfig/greet.pc | head -1; pkg-config --modversion greet; pkg-config --libs greet'), 'prefix=/usr\n2.0\n-lgreet\n')
   // What a recipe does not name it does not find
   assert.match(await sh('cd /mnt && NIX_BUILD_TOP=/tmp cc use.c -lgreet -o use'), /greet\.h' file not found/u)

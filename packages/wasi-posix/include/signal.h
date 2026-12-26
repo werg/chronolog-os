@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <sys/types.h>
 #define __NEED_sigset_t
+#define __NEED_struct_timespec
 #include <bits/alltypes.h>
 #ifdef __cplusplus
 extern "C" {
@@ -66,6 +67,20 @@ typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
 
 union sigval { int sival_int; void *sival_ptr; };
 
+#ifndef SIGEV_SIGNAL
+#define SIGEV_SIGNAL 0
+#define SIGEV_NONE 1
+#define SIGEV_THREAD 2
+#endif
+
+struct sigevent {
+  union sigval sigev_value;
+  int sigev_signo;
+  int sigev_notify;
+  void (*sigev_notify_function)(union sigval);
+  void *sigev_notify_attributes;
+};
+
 typedef struct {
   int si_signo, si_errno, si_code;
   pid_t si_pid;
@@ -101,6 +116,8 @@ int killpg(pid_t, int);
 int siginterrupt(int, int);
 int sigsuspend(const sigset_t *);
 int sigwait(const sigset_t *__restrict, int *__restrict);
+int sigwaitinfo(const sigset_t *__restrict, siginfo_t *__restrict);
+int sigtimedwait(const sigset_t *__restrict, siginfo_t *__restrict, const struct timespec *__restrict);
 int sigpause(int);
 int sighold(int);
 int sigrelse(int);

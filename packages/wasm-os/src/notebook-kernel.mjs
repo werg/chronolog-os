@@ -9,6 +9,7 @@
 // that state; a rewind forks the retained state a document names.
 
 import { afterTrial } from './trial.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { observeOperation, queryOptionalTopic, refusalReason, writeAndWatch } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import { stepOutputReader } from './run-output.mjs'
@@ -1033,7 +1034,8 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
  * @param {((input: { updates: KernelUpdate[], signal?: AbortSignal }) => unknown) | null} [options.simulate]
  * @returns {KernelTransport}
  */
-export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null } = {}) {
+export function procTreeKernelTransport(app, { topic = 'procs', domain: rawDomain, attest = true, simulate = null } = {}) {
+  const domain = resolveTopicDomain(app, topic, rawDomain)
   const whole = stepOutputReader(app, { domain })
   const query = async (/** @type {string} */ pid) => whole(/** @type {KernelProc | null | undefined} */ (await app.query(topic, { query: 'get', arguments: { pid } })))
   /** The processes `updates` address or make. @param {KernelUpdate[]} updates */
@@ -1172,12 +1174,13 @@ export function createKernelCoprocessor(/** @type {CreateKernelCoprocessorOption
  */
 export async function ensureWarmNotebookKernel(/** @type {OsApp} */ app, /** @type {{ domain?: string, wmTopic?: string, osTopic?: string, descriptorRef?: CasRef | null, permissions?: object | null, parent?: Pick<OsApp, 'session'> | null }} */ {
   parent = null,
-  domain = 'os',
+  domain: rawDomain,
   wmTopic = 'wm',
   osTopic = 'os/desktop',
   descriptorRef = null,
   permissions = null,
 } = {}) {
+  const domain = resolveTopicDomain(parent ?? app, osTopic, rawDomain)
   let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
   if (resolved === null && wmTopic) {
     const wm = /** @type {{ apps?: Record<string, { descriptorRef?: CasRef } | undefined> } | null | undefined} */ (await queryOptionalTopic(app, wmTopic, null))

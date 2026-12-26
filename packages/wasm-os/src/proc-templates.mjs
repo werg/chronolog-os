@@ -9,6 +9,7 @@
 // (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
 
 import { observeOperation, queryOptionalTopic, writeAndWatch } from './operation.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 export const TEMPLATE_PREFIX = 'tpl-'
@@ -792,7 +793,8 @@ export function createProcessTemplatePool({
  * @param {{ topic?: string, domain?: string, attest?: boolean }} [options]
  * @returns {Required<TemplateTransport>}
  */
-export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os', attest = true } = {}) {
+export function procTreeTemplateTransport(app, { topic = 'procs', domain: rawDomain, attest = true } = {}) {
+  const domain = resolveTopicDomain(app, topic, rawDomain)
   const get = (/** @type {string} */ pid) => /** @type {Promise<ProcRecord | null>} */ (app.query(topic, { query: 'get', arguments: { pid } }))
   return {
     get,
@@ -866,7 +868,7 @@ export function reconciledTemplate(proc, isClean, permissions) {
  * @returns {Promise<WarmTemplate>}
  */
 export async function ensureWarmProcessTemplate(app, {
-  domain = 'os',
+  domain: rawDomain,
   osTopic = 'os/desktop',
   jobName = null,
   descriptorRef = null,
@@ -886,6 +888,7 @@ export async function ensureWarmProcessTemplate(app, {
   operationPrefix = 'proc.prewarm',
   prefetchContent = true,
 } = {}) {
+  const domain = resolveTopicDomain(parent ?? app, osTopic, rawDomain)
   const bindingJobs = boundJobs((parent ?? app).session, osTopic)
   const boundJob = typeof jobName === 'string' && record(bindingJobs) ? bindingJobs[jobName] : null
   const jobSpec = typeof boundJob === 'string' ? null : boundJob
@@ -978,7 +981,7 @@ export async function ensureWarmProcessTemplate(app, {
  * @returns {Promise<WarmTemplate>}
  */
 export async function ensureWarmPythonRepl(app, {
-  domain = 'os',
+  domain,
   osTopic = 'os/desktop',
   descriptorRef = null,
   cwd = '/mnt/shared',
@@ -1024,13 +1027,14 @@ export async function ensureWarmPythonRepl(app, {
  */
 export async function ensureWarmProgramTemplates(app, {
   jobs = ['python3'],
-  domain = 'os',
+  domain: rawDomain,
   osTopic = 'os/desktop',
   cwd = '/mnt/shared',
   permissions = null,
   parent = null,
   onError = null,
 } = {}) {
+  const domain = resolveTopicDomain(parent ?? app, osTopic, rawDomain)
   const bindingJobs = boundJobs((parent ?? app).session, osTopic)
   if (record(bindingJobs) && typeof app.session?.fetchContent === 'function') {
     /** @type {Set<string>} */

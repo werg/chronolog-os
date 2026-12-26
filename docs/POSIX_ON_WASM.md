@@ -5,15 +5,16 @@ ordinary `wasm32-wasip1` command. There is one stack, from the program down:
 
 1. **wasi-libc** supplies files, stdio, clocks and the rest of Preview 1.
 2. **libchronolog-posix** ([`packages/wasi-posix`](../packages/wasi-posix/CONTRACT.md)) adds what
-   wasi-libc leaves out: `pipe`, `dup*`, `posix_spawn`, `waitpid`, `popen`, `system`, `exec*`,
-   signals, `getpid`, termios, `ioctl` terminal requests and `isatty`/`ttyname`. It keeps no
-   process or terminal state of its own beyond signal dispositions; it binds each call to the
-   runtime.
+   wasi-libc leaves out: `pipe`, `dup*`, `posix_spawn`, `fork`, `waitpid`, `popen`, `system`, `exec*`,
+   signals, `kill`, `flock`/`fcntl` locks, `fchdir`, `mmap`/`MAP_SHARED`, threads (`wasm32-wasip1-threads`),
+   local sockets (`AF_UNIX` and loopback TCP/UDP), `getpid`, termios, `ioctl` terminal requests and
+   `isatty`/`ttyname`. It keeps no process or terminal state of its own beyond signal dispositions;
+   it binds each call to the runtime.
 3. **`wasi_ext`** in Chronolog's `wasi-proc-v3` runtime owns the state: the descriptor table with
-   pipes and local sockets, the child table and exit statuses, the terminal mode and line
-   discipline, and pending signals. All of it is part of the process checkpoint, so a suspended
-   process resumes with its pipes, children and terminal mode intact. The ABI is in Chronolog's
-   `docs/WASI_PROCESSES.md`.
+   pipes and local sockets, shared memory maps, threads, the child table and exit statuses, the
+   terminal mode and line discipline, and pending signals. All of it is part of the process
+   checkpoint, so a suspended process resumes with its pipes, children and terminal mode intact.
+   The ABI is in Chronolog's `docs/WASI_PROCESSES.md`.
 
 Nothing on this path runs in a JavaScript host adapter or outside the derivation: a batch command
 is a deterministic `wasi-proc-v3` derivation, and an interactive program is a `chronolog/proc-tree`
@@ -40,9 +41,8 @@ its ends wait as on Linux, so `yes | head -1` and a long pipeline need no room f
 `popen` starts `/pkg/sh -c cmd` at once. A long-running program and all it starts are one row of the
 process table, whose `processes` lists them. `exec*` runs the new program and exits with its status.
 
-`fork` works in both, in a command by the `processes: 'posix-processes-v1'` that an OS's descriptor has. The child is a copy of its parent. In a program that opens libraries
-or changes its table, as `python3` does, it fails with `ENOSYS`. In a command `/bin` lists the OS's commands,
-files have modes and times, `/tmp`, `/nix` and the drive take symbolic links, and `/dev/fd/<n>` opens
+`fork` works in both, in a command by the `processes: 'posix-processes-v1'` that an OS's descriptor has. The child is a copy of its parent and its calling thread — including dynamically linked programs that load side modules, such as `python3` (`os.fork()` is verified in `tests/python-processes.test.mjs`). In a command `/bin` lists the OS's commands,
+files have modes and times, `/tmp`, `/nix` and the drive take symbolic links, `fchdir` resolves open directory descriptors, `mmap`/`MAP_SHARED` shares memory across processes of a job, local sockets connect processes of the same job, and `/dev/fd/<n>` opens
 a descriptor again. That is what `configure` scripts and `make` rely on; [`pkg
 build`](NIX_DERIVATION_ARCHITECTURE.md#building-a-package) builds on it. Named pipes are not provided. See Chronolog's docs/WASI_PROCESSES.md, "Processes
 as POSIX programs expect".

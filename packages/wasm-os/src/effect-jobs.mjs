@@ -5,7 +5,7 @@
 //   - `oneshot` (`os/<name> run`): runs start-to-finish inside a single atomic fact.
 //     Zero checkpoint overhead, ideal for pure/local commands, but cannot suspend for
 //     interactive TTY input or owner-approved HTTP egress (`http:unavailable`).
-//   - `job` (`os/<name> exec` -> `procs` Asyncify continuation): a pausable, checkpointed
+//   - `job` (`os/<name> exec` -> `procs` resumable continuation): a pausable, checkpointed
 //     process that suspends cleanly when awaiting external effects (`tty`, `http`, or
 //     multi-quantum `compute`) and resumes deterministically across every replica.
 

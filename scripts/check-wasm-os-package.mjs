@@ -6,8 +6,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { validateWasiAbi } from './validate-wasi-abi.mjs'
-import { loweredProgram, runtimeProvides } from '../packages/wasm-os/src/wasi-ext.mjs'
+import { admitWasmProgram } from '../packages/wasm-os/src/wasm-admit.mjs'
 import { isImageFile } from './fetch-os-image.mjs'
 import { ownedTempDir } from './owned-temp-dir.mjs'
 import { buildTypes } from './build-types.mjs'
@@ -33,7 +32,7 @@ export function assertCleanWasm(bytes, artifact) {
   if (buildEnv.test(text) || credential.test(text)) throw new Error(`PACKAGED_WASM_BUILD_ENV_OR_CREDENTIAL:${artifact}`)
   if (!artifact.endsWith('.continuation.wasm') && (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact))) {
     // A program may ask for what the pinned Chronolog has; anything else would fail when it starts
-    validateWasiAbi(loweredProgram(bytes), { includes: runtimeProvides })
+    admitWasmProgram(bytes, { profile: 'runtime' })
   }
 }
 

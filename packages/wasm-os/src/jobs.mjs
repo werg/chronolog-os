@@ -7,6 +7,7 @@
 // One small static import: a terminal page loads `foregroundArgv` alone.
 import { readContinuationFile } from './continuation-file.mjs'
 import { OS_PATH } from './accounts.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 const kernel = () => import('@chronolog/peer-session/kernel')
 
 // A tree address is stable across retries and independent of window ownership.
@@ -434,11 +435,12 @@ export async function imageJobs(/** @type {import('./shapes.mjs').Cas} */ cas, /
  * @returns {Promise<import('./shapes.mjs').ProcView | null>}
  */
 export async function execOnOs(app, {
-  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain = 'os',
+  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain: rawDomain,
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
 }) {
   if (procs === PROCESS_TREE_PREFIX) procs = processTreeTopic(pid)
   const topic = `os/${name}`
+  const domain = resolveTopicDomain(app, topic, rawDomain)
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
     pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}), ...(writes ? { writes } : {}),

@@ -10,6 +10,7 @@
 //! `/pkg/<name>/`, where a reducer machine runs them (`runMachineCommand`).
 
 import { observeOperation, submitOperation } from './operation.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { principalOf } from './principal.mjs'
 import { createHash } from 'node:crypto'
 import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
@@ -281,10 +282,11 @@ export async function installFromRegistry(/** @type {Session} */ targetApp, /** 
   pkgName,
   version = null,
   targetPkgName = null,
-  domain = 'os',
+  domain: rawDomain,
   verifyPublisher = null,
   trust = null,
 } = /** @type {InstallFromRegistryOptions} */ ({})) {
+  const domain = resolveTopicDomain(targetApp, osName ? `os/${osName}` : 'vfs', rawDomain)
   await registryApp.caughtUp()
   const entry = /** @type {RegistryEntry | null} */ (await registryApp.query(registryTopic, {
     query: 'resolve',
@@ -416,7 +418,8 @@ export async function readTreePackage(/** @type {ContentAddressedStore} */ cas, 
  * `lib/...` 0644), one signed drive fact per 30 KB part. A machine sees it at `/mnt/pkg/<name>/`.
  * Drive files are ordinary member writes, not a change to the OS image.
  */
-export async function installMachineCommand(/** @type {Session} */ app, /** @type {{ name: string, ref: string, drive?: string, domain?: string }} */ { name, ref, drive = 'vfs', domain = 'os' }) {
+export async function installMachineCommand(/** @type {Session} */ app, /** @type {{ name: string, ref: string, drive?: string, domain?: string }} */ { name, ref, drive = 'vfs', domain: rawDomain }) {
+  const domain = resolveTopicDomain(app, drive, rawDomain)
   assertMount(name)
   const entries = await readTreePackage(app.cas, ref)
   const bin = `bin/${name}`
@@ -459,7 +462,8 @@ export async function installMachineCommand(/** @type {Session} */ app, /** @typ
  * a static rv64 ELF, read from `drive`. The machine runs it from its own drive. Extra options go to
  * runOnMachine.
  */
-export async function runMachineCommand(/** @type {Session} */ app, /** @type {RunMachineCommandOptions & Record<string, unknown>} */ { machine, name, args = [], runOnMachine, drive = 'vfs', domain = 'os', ...options }) {
+export async function runMachineCommand(/** @type {Session} */ app, /** @type {RunMachineCommandOptions & Record<string, unknown>} */ { machine, name, args = [], runOnMachine, drive = 'vfs', domain: rawDomain, ...options }) {
+  const domain = resolveTopicDomain(app, drive, rawDomain)
   assertMount(name)
   const path = `${MACHINE_PACKAGE_ROOT}/${name}/bin/${name}`
   const head = await readDriveRange(app, (topic, input) => app.query(topic, input), drive, { path, offset: 0, length: 258 })

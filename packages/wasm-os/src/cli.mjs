@@ -19,7 +19,7 @@ import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.mjs'
 /** @typedef {import('./env.mjs').EnvManifest & { corePreset?: string, requireCore?: boolean }} CoreManifest a manifest that asks for a signed Core preset */
 
 const help = `chronolog env init [--preset web|python|coding|data|systems|full|minimal] [--channel core]
-  [--execution-policy auto|wasm-only|linux-rv64|linux-arm64]
+  [--execution-policy auto|wasm-only]
 chronolog env search [word...]                     what can be added: converted nixpkgs packages and built-in tools
 chronolog env add <package...> [--apply --session host.mjs]
   figlet or nixpkgs:figlet, pypi:rich, npm:nanoid, starter:rg, oci://...; writes the manifest and the lock
@@ -30,13 +30,13 @@ chronolog env diff --session host.mjs [--os dev] [--prune]    (what apply would 
 chronolog env lock [--session host.mjs] [--precompile]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
 chronolog pkg publish --name starterMount --channel core --session host.mjs
-chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix|rv64] [--channel core --session host.mjs]   (needs Nix)
+chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix] [--channel core --session host.mjs]   (needs Nix)
 chronolog pkg check <nixpkgs attr>...                    (a guess without a build; needs Nix and a Chronolog OS checkout)
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
 chronolog os stopped --session host.mjs                  the commands the page stands still at, and who may take them back
 chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
 chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
-  [--work dir] [--prover path] -- <module.wasm|starter-package> [args...]
+  [--work dir] [--prover path] [--po2 N] -- <module.wasm|starter-package> [args...]
 chronolog zk verify <proof.json> [--jet-image hex]   (a chronolog-wasi-process-proof/v2 bundle
   by the pinned Chronolog's proof guest: docs/ZK_PROCESSES.md)
 Options: --manifest path --lock path --store path`
@@ -72,7 +72,8 @@ async function runZk(/** @type {string[]} */ args) {
     wasmBytes, args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env,
     stdin: values.stdin ? new Uint8Array(await readFile(values.stdin)) : new Uint8Array(0),
     maxFuel: Number(values.fuel), maxMemoryBytes: Number(values.memory), jet: values.jet === true,
-    prover: values.prover, workDir: /** @type {string} */ (values.work), // has a default po2: values.po2 === undefined ? undefined : Number(values.po2),
+    prover: values.prover, workDir: /** @type {string} */ (values.work), // has a default
+    po2: values.po2 === undefined ? undefined : Number(values.po2),
   })
   const text = JSON.stringify(bundle) + '\n'
   await writeFile(/** @type {string} */ (values.out), text) // has a default
@@ -345,7 +346,7 @@ async function nixPackage(action, attrs, options, openSession) {
   const converter = converterFlake((await loadNixCatalogue()).catalogue.converter)
   const [attr] = attrs
   const attrOnly = nixSpecAttr(attr) ?? attr
-  if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
+  openSession = await sessionOpener(values.session, openSession)
   /** @param {CliOwner | undefined} owner */
   const channelOf = owner => {
     const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
@@ -371,8 +372,7 @@ async function nixPackage(action, attrs, options, openSession) {
   const owner = values.channel ? await openSession?.() : undefined
   try {
     const channel = values.channel ? channelOf(owner) : null
-    if (row.target === 'rv64') await (await load('smoke-rv64.mjs')).smokeRv64Rows([row])
-    else await smokeRows([row])
+    if (row.target !== 'rv64') await smokeRows([row])
     const { built } = row
     if (!channel || !built) return { ...row, built: undefined }
     const registryApp = channel.app ?? channel

@@ -8,7 +8,7 @@ import { createLog, createLogIdentity, LogApplicationSession, LogService } from 
 import { contentInStore } from '@chronolog/peer-session/log-service'
 import { MemoryBytesStore } from '@chronolog/records'
 import { ContentAddressedStore, parseCasRef, readWasiProcV3Descriptor } from '@chronolog/peer-session/kernel'
-import { osBuiltins } from '../packages/vm/src/db.mjs'
+import { osBuiltins } from '../packages/wasm-os/src/sql.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython, requireImageFiles } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'

@@ -8,10 +8,12 @@ use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUILDS: &str = "/mnt/.chronolog/builds";
-const USAGE: &str = "usage: pkg build <package of nixpkgs | directory | https://…tar.gz[#sha256=<hex>]>";
+const USAGE: &str = "usage: pkg build [--check] <package of nixpkgs | directory | https://…tar.gz[#sha256=<hex>]>";
 
 pub fn request(args: &[&str], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let [source] = args else {
+    let check = args.contains(&"--check");
+    let args: Vec<&str> = args.iter().copied().filter(|arg| *arg != "--check").collect();
+    let [source] = args[..] else {
         let _ = writeln!(stderr, "{USAGE}");
         return 2;
     };
@@ -21,7 +23,7 @@ pub fn request(args: &[&str], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let id = &chronolog_proc_sdk::sha256_hex(format!("{source}\0{cwd}\0{now}").as_bytes())[..16];
-    let request = json!({ "format": "chronolog-pkg-build-request/v1", "source": source, "cwd": cwd });
+    let request = json!({ "format": "chronolog-pkg-build-request/v1", "source": source, "cwd": cwd, "check": check });
     let filed = fs::create_dir_all(BUILDS).and_then(|()| fs::write(format!("{BUILDS}/{id}.json"), request.to_string()));
     if let Err(error) = filed {
         let _ = writeln!(stderr, "pkg build: {error}");

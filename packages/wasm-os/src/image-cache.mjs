@@ -169,7 +169,6 @@ export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ 
     hashFileIfExists(hash, `src:${name}`, resolve(srcDir, name))
   }
   for (const name of Object.keys(STARTER_PACKAGES).sort()) {
-    if (name === 'filter') continue
     const wasmPath = STARTER_PACKAGES[name]?.wasmPath
     if (wasmPath && existsSync(wasmPath)) {
       const st = statSync(wasmPath)

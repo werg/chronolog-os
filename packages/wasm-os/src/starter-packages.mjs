@@ -1,11 +1,8 @@
-//! The starter `/pkg/<name>` Wasm tools and where their modules are: no other imports, so the
-//! jet registry (`jets.mjs`) can list them while the Node host API is still loading.
+//! The starter `/pkg/<name>` Wasm tools and where their modules live in `@chronolog/wasm-os-tools`.
 
-import { resolve } from 'node:path'
 import { optionalArtifactPath } from './optional-artifacts.mjs'
 
 const toolArtifact = (/** @type {string} */ file) => optionalArtifactPath('wasm-os-tools', file)
-const FILTER_WASM_PATH = resolve(import.meta.dirname, '..', '..', 'wasm-apps', 'artifacts', 'chronolog-filter.wasm')
 
 /** TypeScript needs over 100 MiB for the smallest program. What a program does not use costs nothing. */
 const NODE_LIMITS = Object.freeze({ maxMemoryBytes: 2 * 1024 ** 3 })
@@ -20,7 +17,7 @@ export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterP
     wasmPath: toolArtifact('js.wasm'),
     limits: NODE_LIMITS,
     job: 'js',
-    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~1.2 MiB) with Node-compat modules and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
+    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0) with Node-compat modules and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
   }),
   node: Object.freeze({
     name: 'node',
@@ -103,10 +100,5 @@ export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterP
     version: '0.1.0',
     wasmPath: toolArtifact('pkg-build.wasm'),
     description: 'Builds a package from the plan `nix build --plan` writes, with the programs of this OS (pkg build)',
-  }),
-  filter: Object.freeze({
-    name: 'filter',
-    wasmPath: FILTER_WASM_PATH,
-    description: 'Deterministic WASI text filter (uppercase/lowercase/reverse)',
   }),
 }))

@@ -16,7 +16,7 @@ For shared machines whose writers trust each other, set `derive: 'submitters'` i
 
 ## Metered builds
 
-Build from code with `compileAppInSandbox` in `@tendriller/kit/helpers/wasm-builder`, then install the result with `publishCompiledRoomApp`. The Desktop has no build window. WAT needs `/pkg/wasm-tools`. C also needs `/pkg/wcc` and its libc archive installed on the room. A local artifact directory can supply those files to provisioning. The OS shipping inventory currently omits wcc.
+Build from code with `compileAppInSandbox` in `@tendriller/kit/helpers/wasm-builder`, then install the result with `publishCompiledRoomApp`. The Desktop has no build window. WAT needs `/pkg/wasm-tools`. C also needs `/pkg/wcc` and its libc archive installed on the room, both of which ship in `@chronolog/wasm-os-tools` (`wcc.wasm` and `wcc.lib.zip`, or from a local artifact directory during provisioning).
 
 The kit hashes a canonical `tendriller/build-recipe/v2` and uses `/shared/builds/<digest>/` for outputs. A single intent runs the compiler and validator, applies the drive changes and records the result. The reducer reconstructs the exact command and checks installed package references, operation, status, source SHA-256, output SHA-256 and metered usage. A rejected consumer rolls back the OS result and the drive update. Callers retry an interrupted submission with the same operation ID.
 
@@ -120,6 +120,7 @@ A derivation with a fixed output (`outputHash`) is a download; the builder may f
 
 ```sh
 pkg build ed                                     # an attribute of nixpkgs
+pkg build --check expat                          # with the package's own tests, which may take many times as long
 pkg build ./my-program                           # a directory with a default.nix, or one that configure and make build
 pkg build https://example.org/a-1.0.tar.gz       # such a source as a tarball; #sha256=<hex> says which bytes are meant
 ```
@@ -155,7 +156,7 @@ cc $(pkg-config --cflags --libs zlib) main.c      # pkg-config reads /usr/lib/pk
 cmake .                                           # find_package and find_library look in /usr too
 ```
 
-In texts (`.pc`, CMake's files, headers) each path of the store is replaced by `/usr`. A library that needs another one needs its package too: `pkg build libpng` and `pkg build zlib`.
+In texts (`.pc`, CMake's files, headers) each path of the store is replaced by `/usr`. The libraries that nixpkgs propagates with one come with it, from the same build: `pkg build libpng` installs `libpng-dev` and `zlib-dev`.
 
 A build of a recipe uses what the recipe names: where `NIX_BUILD_TOP` is set, `cc` and CMake do not look in `/usr`, and the recipe's `pkg-config` looks only at its dependencies. As a script could still look there by itself, the installed libraries are part of the build's name.
 
@@ -203,12 +204,12 @@ The overlay (`packages/nix-autoport/default.nix`) replaces the cross stdenv once
 - gnulib configure cache answers (`gt_cv_locale_fake`, `fu_cv_sys_mounted_getmntent1`), exported from the compiler's setup hook so structured-attrs derivations see them, and `--disable-nls`, no threads, no tests.
 - Build-time interpreters (bash, perl, python3, coreutils, gnused, gawk, tzdata) come from the build platform. Only scripts would have needed them at run time, and scripts are dropped.
 - The `wasi-posix` target puts `packages/wasi-posix`'s headers ahead of wasi-libc's and links libchronolog-posix first (processes, pipes, signals, termios over the runtime's `wasi_ext` imports; see its `CONTRACT.md`). It drops the emulated getpid and signal declarations, which the library replaces, uses a copy of compat without `wrap/signal.h` and without compat's no-op signal-mask stubs, and keeps setjmp over exnref. Validation grants the library's `wasi_ext` imports and reports any the runtime refuses.
-- `posix-overrides.nix` holds that target's remaining build choices. ncurses compiles in its terminfo entries, because the runtime has no `/usr/share`; that applies to every package linking it. The rest are per package, each with its reason beside it. The target follows the pinned Chronolog: before 0.3.8 the library linked is `libchronolog-posix-basic`, where `fork` answers `ENOSYS`, configure is told that there is none, and gawk takes its popen path. Rules that apply to every package live in `default.nix`: threads and NLS are off through `enable_threads=no` and `enable_nls=no`, readline's configure is told the platform has POSIX signals, and gnulib keeps the library's `posix_spawnp`. `configure-answers.json` holds what gnulib's tests answer when run in the runtime, where that differs from the guess it makes when cross-compiling. `configure-hook.sh` leaves out the flags nixpkgs adds that a hand-written configure script would refuse.
+- `posix-overrides.nix` holds that target's remaining build choices. ncurses compiles in its terminfo entries, because the runtime has no `/usr/share`; that applies to every package linking it. The rest are per package, each with its reason beside it. Rules that apply to every package live in `default.nix`: threads and NLS are off through `enable_threads=no` and `enable_nls=no`, readline's configure is told the platform has POSIX signals, and gnulib keeps the library's `posix_spawnp`. `configure-answers.json` holds what gnulib's tests answer when run in the runtime, where that differs from the guess it makes when cross-compiling. `configure-hook.sh` leaves out the flags nixpkgs adds that a hand-written configure script would refuse.
 - A command gets 1 GiB of memory unless `commandMemory` gives its package another limit (xz, zstd and brotli: 768 MiB). With that, readline and m4 build, and less (with pcre2) and lua (with readline) need no override; Track G's hand ports needed one for each.
 
 After the build, `postprocess.mjs` (inside Nix) keeps only executables of the target format in `bin/`, drops scripts with their interpreter, runs `wasm-opt -Oz` with exactly the features the runtime admits (adding exception handling only for modules with a tag section) or strips the ELF, copies `share/` data (no man, info, doc or locale), and rewrites the package's own store paths to `/pkg/<name>/lib/share/...` (`/mnt/pkg/...` for rv64) at equal length. Paths it cannot carry are listed as unresolved. It writes `autoport.json` with every binary's digest, exception profile and the compat symbols it links.
 
-`validateOutput` then checks, outside Nix: every `bin/` file is of the target format and recorded with a matching digest, the size caps hold (16 MiB per binary, 48 MiB per package), the module passes `validateWasiAbi` and the kernel's own `instrumentWasmModule` admission with its recorded exception profile (no SIMD, threads, shared memory or legacy try/catch), and an rv64 ELF is `EM_RISCV` with no interpreter and no `DT_NEEDED`. A smoke run follows: `--version`, then `--help`, under the OS runtime (WASI) or as an ephemeral command in a reducer machine (rv64). A pass means the program started and exited without a trap; `ENOSYS` text in the output is recorded. Whether it works is what its real uses show (below).
+`validateOutput` then checks, outside Nix: every `bin/` file is of the target format and recorded with a matching digest, the size caps hold (16 MiB per binary, 48 MiB per package), the module lowers Wasm exceptions and threads (`loweredProgram`) before passing `validateWasiAbi` and the kernel's own `instrumentWasmModule` admission (which admits fixed-width SIMD and rejects relaxed SIMD, legacy try/catch, or other unsupported features), and an rv64 ELF is `EM_RISCV` with no interpreter and no `DT_NEEDED`. A smoke run follows: `--version`, then `--help`, under the OS runtime (WASI) or as an ephemeral command in a reducer machine (rv64). A pass means the program started and exited without a trap; `ENOSYS` text in the output is recorded. Whether it works is what its real uses show (below).
 
 ### package, publish, install
 
@@ -249,14 +250,14 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | zstd | 1.5.7 | `zstd` | 626 KiB |
 | gzip | 1.15 | `gzip` `gunzip` `zcat` | 115 KiB |
 | lzop | 1.04 | `lzop` | 106 KiB |
-| ncompress | 5.0 | `compress` `uncompress-ncompress` | 94 KiB |
+| ncompress | 5.0 | `compress` `uncompress-ncompress` | 93 KiB |
 | cabextract | 1.11 | `cabextract` | 250 KiB |
 | dos2unix | 7.5.5 | `dos2unix` `mac2unix` `unix2dos` `unix2mac` | 153 KiB |
 | which | 2.25 | `which` | 46 KiB |
 | xxd | 1.3.17 | `xxd` | 60 KiB |
 | figlet | 2.2.5 | `figlet` `chkfont` | 5941 KiB |
 | getopt | 1.1.6 | `getopt` | 42 KiB |
-| duktape | 2.7.0 | `duk`* | 334 KiB |
+| duktape | 2.7.0 | `duk`* | 333 KiB |
 | jq | 1.8.2 | `jq` | 948 KiB |
 | mawk | 1.3.4-20240819 | `mawk`* | 213 KiB |
 | byacc | 20260126 | `byacc` `yacc` | 166 KiB |
@@ -267,30 +268,33 @@ Each package in `preinstalled.json` records its own `overlaySha256` from its con
 | xxHash | 0.8.3 | `xxhsum` | 114 KiB |
 | cksfv | 1.3.15 | `cksfv` | 51 KiB |
 | basez | 1.6.2 | `basez` `base16` `base32` `base32hex` `base32plain` `base64` `base64mime` `base64pem` `base64plain` `base64url` `hex` `unhex` | 56 KiB |
-| gawk | 5.4.1 | `gawk`* `awk`* | 789 KiB |
-| gnused | 4.10 | `sed` | 214 KiB |
-| diffutils | 3.12 | `cmp` `diff`* `diff3` `sdiff` | 456 KiB |
-| ed | 1.22.6 | `ed`* | 137 KiB |
-| less | 710 | `less`* | 594 KiB |
-| bc | 1.08.2 | `bc`* `dc`* | 653 KiB |
-| xz | 5.8.4 | `xz` `lzcat` `lzma` `lzmadec` `lzmainfo` `unlzma` `unxz` `xzcat` `xzdec` | 445 KiB |
-| lua5_4 | 5.4.9 | `lua`* `luac`* | 472 KiB |
-| sqlite | 3.54.0 | `sqlite3` | 1925 KiB |
-| nano | 9.3 | `nano` `rnano` | 757 KiB |
-| gnum4 | 1.4.21 | `m4` | 424 KiB |
-| flex | 2.6.4 | `flex` | 376 KiB |
-| bison | 3.8.2 | `bison` | 641 KiB |
-| gnugrep | 3.12 | `grep` | 549 KiB |
-| gnupatch | 2.8.1 | `patch` | 167 KiB |
-| zip | 3.0 | `zip` `zipcloak` `zipnote` `zipsplit` | 563 KiB |
-| unzip | 6.0 | `unzip` `funzip` | 252 KiB |
-| gifsicle | 1.98 | `gifsicle` `gifdiff` | 348 KiB |
-| mpg123 | 1.33.7 | `mpg123` `mpg123-id3dump` `mpg123-strip` `out123` | 1198 KiB |
-| lua5_1 | 5.1.5 | `lua`* `luac`* | 356 KiB |
-| lua5_2 | 5.2.4 | `lua`* `luac`* | 367 KiB |
-| lua5_3 | 5.3.6 | `lua`* `luac`* | 399 KiB |
+| pkgconf | 3.0.8 | `pkgconf` `pkg-config` | 488 KiB |
+| gawk | 5.4.1 | `gawk`* `awk`* | 804 KiB |
+| gnused | 4.10 | `sed` | 221 KiB |
+| diffutils | 3.12 | `cmp` `diff`* `diff3` `sdiff` | 465 KiB |
+| ed | 1.22.6 | `ed`* | 143 KiB |
+| less | 710 | `less`* | 599 KiB |
+| bc | 1.08.2 | `bc`* `dc`* | 662 KiB |
+| xz | 5.8.4 | `xz` `lzcat` `lzma` `lzmadec` `lzmainfo` `unlzma` `unxz` `xzcat` `xzdec` | 473 KiB |
+| lua5_4 | 5.4.9 | `lua`* `luac`* | 486 KiB |
+| sqlite | 3.54.0 | `sqlite3` | 1929 KiB |
+| nano | 9.3 | `nano` `rnano` | 805 KiB |
+| gnum4 | 1.4.21 | `m4` | 429 KiB |
+| gnumake | 4.4.1 | `make` | 247 KiB |
+| gnugrep | 3.12 | `grep` | 555 KiB |
+| gnupatch | 2.8.1 | `patch` | 173 KiB |
+| zip | 3.0 | `zip` `zipcloak` `zipnote` `zipsplit` | 590 KiB |
+| unzip | 6.0 | `unzip` `funzip` | 371 KiB |
+| flex | 2.6.4 | `flex`* | 382 KiB |
+| bison | 3.8.2 | `bison` | 1439 KiB |
+| gifsicle | 1.98 | `gifsicle` `gifdiff` | 360 KiB |
+| mpg123 | 1.33.7 | `mpg123` `mpg123-id3dump` `mpg123-strip` `out123` | 1230 KiB |
+| lua5_1 | 5.1.5 | `lua`* `luac`* | 368 KiB |
+| lua5_2 | 5.2.4 | `lua`* `luac`* | 380 KiB |
+| lua5_3 | 5.3.6 | `lua`* `luac`* | 412 KiB |
+| perl | 5.42.3 | `perl`* | 43247 KiB |
 
-52 packages, 101 commands, 27.1 MiB. `*` uses Wasm exceptions (setjmp/longjmp). An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
+54 packages, 104 commands, 70.1 MiB. `*` uses Wasm exceptions (setjmp/longjmp). An OS names its image by one root, and a run fetches the program it starts, so a larger image costs a page nothing; it does cost the npm package and the archive a checkout fetches.
 
 ### Measured coverage
 

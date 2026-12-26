@@ -395,6 +395,7 @@ impl Shell {
             "PPID" => one(own_ids()[1].to_string()),
             "!" => Value::One(self.background.last().map(|job| job.pid.to_string())),
             "-" => one(self.flags()),
+            "_" => one(self.last_word.clone()),
             "0" => one(self.arg0.clone()),
             "PWD" => one(self.cwd.clone()),
             _ if name.starts_with(|c: char| c.is_ascii_digit()) =>

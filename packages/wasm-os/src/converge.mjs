@@ -3,6 +3,7 @@
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
 import { observeOperation, submitOperation, mergeFields, operation } from './operation.mjs'
 import { bindOsTopic, osTopic } from './os-browser.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { joinRequiredBy, planRemoval, removalRefusal } from './package-needs.mjs'
 import { assertRuntimeProvides } from './wasi-ext.mjs'
 
@@ -316,7 +317,8 @@ export async function ensurePackages(cas, refs, sourceCas) {
  */
 export async function applyEnv(app, options = /** @type {ApplyEnvOptions} */ ({})) {
   options.signal?.throwIfAborted()
-  const { domain = 'os', sourceCas = null, lock, onProgress = null } = options
+  const { domain: rawDomain, sourceCas = null, lock, onProgress = null } = options
+  const domain = resolveTopicDomain(app, osTopic(options.osName ?? 'dev'), rawDomain)
   if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
     onProgress?.({ phase: 'topics', topics: lock.topics })
     const { seedStandardModules } = await import('@chronolog/peer-session/kernel')

@@ -88,10 +88,16 @@ from test import support
 support.use_resources = []
 support.verbose = 0
 # CPython's tests skip much on WASI without trying it: no subprocesses, no /dev/null. This system
-# has its own process layer, so unless --as-wasi, those guards are answered as on Unix.
+# has its own process layer, threads, and local sockets, so unless --as-wasi, those guards are answered as on Unix.
 if os.environ.get('CPYTEST_AS_WASI') != '1':
     support.is_wasi = support.is_emscripten = False
     support.has_subprocess_support = True
+    support.has_socket_support = True
+    try:
+        from test.support import threading_helper
+        threading_helper.can_start_thread = True
+    except Exception:
+        pass
 
 class Result(unittest.TextTestResult):
     def record(self, test, status, detail=''):

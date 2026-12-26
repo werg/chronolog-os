@@ -5,7 +5,10 @@
 // registry reducer verifies before recording it. verifyRelease decides from that settled state:
 // it does no cryptography of its own and trusts nothing a cache or the caller asserts.
 
+import { canonicalJson } from './internal/util.mjs'
 import { principalOf } from './principal.mjs'
+
+export { canonicalJson }
 
 export const ATTESTATION_FORMAT = 'chronolog-attestation/v1'
 /** A trust list names a key or its id. */
@@ -31,19 +34,6 @@ const KEY_OR_ID = /^(?:[0-9a-f]{64}|[0-9a-f]{3904})$/u
  */
 /** Whom `verifyRelease` trusts. @typedef {{ publishers?: string[], builders?: string[], quorum?: number }} ReleaseTrust */
 /** @typedef {{ ok: boolean, reason: string | null, builders: string[] }} ReleaseVerdict */
-
-/**
- * JSON with sorted object keys, as the reducer's `canonicalJson` writes it.
- * @param {unknown} value
- * @returns {string}
- */
-export function canonicalJson(value) {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  const fields = /** @type {Record<string, unknown>} */ (value)
-  return `{${Object.keys(fields).filter(k => fields[k] !== undefined).sort()
-    .map(k => `${JSON.stringify(k)}:${canonicalJson(fields[k])}`).join(',')}}`
-}
 
 /** The signed bytes of an attestation payload (the reducer's `chronolog/attestation/v1:` domain). */
 /** @param {unknown} payload */

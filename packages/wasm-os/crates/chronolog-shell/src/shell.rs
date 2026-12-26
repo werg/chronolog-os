@@ -81,6 +81,8 @@ pub struct Shell {
     /// The functions and sourced files that run, the innermost last, and first the script itself.
     frames: Rc<Vec<Frame>>,
     pub last_status: i32,
+    /// `$_`: the last word of the command that ran before.
+    last_word: String,
     pub errexit: bool,
     pub pipefail: bool,
     pub arg0: String,
@@ -211,6 +213,7 @@ impl Shell {
             local_scopes: Vec::new(),
             frames: Rc::default(),
             last_status: 0,
+            last_word: String::new(),
             errexit: false,
             pipefail: false,
             arg0: "sh".into(),
@@ -278,6 +281,7 @@ impl Shell {
             local_scopes: Vec::new(),
             frames: Rc::default(),
             last_status: 0,
+            last_word: String::new(),
             errexit: false,
             pipefail: false,
             arg0,
@@ -958,7 +962,10 @@ impl Shell {
                 return 1;
             }
         }
-        if pure { return self.substitution_status.take().unwrap_or(0); }
+        if pure {
+            self.last_word.clear();
+            return self.substitution_status.take().unwrap_or(0);
+        }
 
         // Expand command & arguments
         let mut argv: Vec<String> = Vec::with_capacity(raw_words.len() - cmd_start);
@@ -1044,7 +1051,9 @@ impl Shell {
                 _ => 2,
             }
         } else {
-            self.dispatch(&argv[0], &argv[1..], &effective_in, out, err)
+            let rc = self.dispatch(&argv[0], &argv[1..], &effective_in, out, err);
+            self.last_word = argv.pop().unwrap_or_default();
+            rc
         };
         if redirected { self.own_input = own_input; }
         if !direct {

@@ -1,6 +1,7 @@
 //! What of a derivation's outputs becomes packages of this OS: its programs as commands with the data
 //! files they read, and what other programs are built with, its headers and libraries.
-//! `<keep>/package` holds `bin/<command>`, `share/…`, `dev/{include,lib,share}/…` and `package.json`.
+//! `<keep>/package` holds `bin/<command>`, `share/…`, `dev/{include,lib,share}/…` and `package.json`, and in
+//! `libraries/<name>/` what `dev` has, of each library that a program with this one needs too.
 
 use crate::aterm::Derivation;
 use serde_json::{json, Map, Value};
@@ -121,6 +122,34 @@ fn for_builds(outputs: &[&Path], to: &Path) -> Result<Vec<String>, String> {
     Ok(found.into_keys().collect())
 }
 
+/// The libraries that whoever uses these outputs needs too, as nixpkgs propagates them, and theirs: each with
+/// the files for builds, in `to/<name>`. `made_by` knows the derivation of an output.
+fn needed<'d>(drv: &'d Derivation, made_by: &dyn Fn(&str) -> Option<&'d Derivation>, to: &Path) -> Result<Vec<Value>, String> {
+    let (mut seen, mut next, mut libraries) = (vec![drv], vec![drv], BTreeMap::new());
+    while let Some(drv) = next.pop() {
+        for output in &drv.outputs {
+            let list = fs::read_to_string(Path::new(&output.path).join("nix-support/propagated-build-inputs")).unwrap_or_default();
+            for other in list.split_whitespace().filter_map(made_by) {
+                if seen.iter().any(|one| std::ptr::eq(*one, other)) {
+                    continue;
+                }
+                seen.push(other);
+                next.push(other);
+                let (pname, version, _) = described(other);
+                if !is_command_name(&pname) || libraries.contains_key(&pname) {
+                    continue;
+                }
+                let outputs: Vec<&Path> = other.outputs.iter().map(|o| Path::new(&o.path)).collect();
+                let files = for_builds(&outputs, &to.join(&pname))?;
+                if !files.is_empty() {
+                    libraries.insert(pname, (version, files));
+                }
+            }
+        }
+    }
+    Ok(libraries.into_iter().map(|(pname, (version, dev))| json!({ "pname": pname, "version": version, "dev": dev })).collect())
+}
+
 /// The files below `dir`, links followed.
 fn files_below(dir: &Path, name: &str, out: &mut Vec<String>) {
     for entry in names(&dir.join(name)) {
@@ -147,8 +176,8 @@ fn described(drv: &Derivation) -> (String, String, Option<String>) {
         get("version").unwrap_or_else(|| version_at.map_or("0", |i| &name[i + 1..]).to_owned()), get("NIX_MAIN_PROGRAM"))
 }
 
-/// Makes the package of `drv`, whose outputs are in place, in `to`.
-pub fn make(drv: &Derivation, to: &Path) -> Result<Value, String> {
+/// Makes the package of `drv`, whose outputs are in place, in `to`. `made_by` knows the derivation of an output.
+pub fn make<'d>(drv: &'d Derivation, made_by: &dyn Fn(&str) -> Option<&'d Derivation>, to: &Path) -> Result<Value, String> {
     let _ = fs::remove_dir_all(to);
     fs::create_dir_all(to.join("bin")).map_err(told(to))?;
     let outputs: Vec<&Path> = drv.outputs.iter().map(|o| Path::new(&o.path)).collect();
@@ -187,6 +216,7 @@ pub fn make(drv: &Derivation, to: &Path) -> Result<Value, String> {
     let primary = [main.as_deref(), Some(&*pname)].into_iter().flatten().find(|name| programs.contains_key(*name)).map(str::to_owned)
         .or_else(|| programs.keys().next().cloned());
     let dev = for_builds(&outputs, &to.join("dev"))?;
+    let libraries = if dev.is_empty() { Vec::new() } else { needed(drv, made_by, &to.join("libraries"))? };
     let primary = match primary {
         Some(name) => name,
         None if !dev.is_empty() && is_command_name(&pname) => pname.clone(),
@@ -207,7 +237,7 @@ pub fn make(drv: &Derivation, to: &Path) -> Result<Value, String> {
     }
     data.sort();
     data.dedup();
-    let package = json!({ "format": FORMAT, "name": primary, "pname": pname, "version": version, "commands": commands, "data": data, "dev": dev, "leftOut": left_out });
+    let package = json!({ "format": FORMAT, "name": primary, "pname": pname, "version": version, "commands": commands, "data": data, "dev": dev, "libraries": libraries, "leftOut": left_out });
     fs::write(to.join("package.json"), package.to_string()).map_err(told(to))?;
     Ok(package)
 }
@@ -250,7 +280,8 @@ mod tests {
         fs::write(out.join("bin/alias"), b"\0asm program").unwrap();
         fs::write(out.join("bin/script"), "#!/bin/sh\n").unwrap();
         let text = format!(r#"Derive([("out","{}","","")],[],[],"","/bin/sh",[],[("name","show-2.0"),("pname","show"),("version","2.0")])"#, out.display());
-        let made = make(&Derivation::parse(&text).unwrap(), &root.join("package")).unwrap();
+        let drv = Derivation::parse(&text).unwrap();
+        let made = make(&drv, &|_| None, &root.join("package")).unwrap();
         let program = fs::read(root.join("package/bin/alias")).unwrap();
         let start = |status: i32| start_each(&Derivation::parse(&text).unwrap(), &made, &|program, flag| {
             Ok(if program.ends_with("/bin/alias") && flag == "--version" { status } else { status + 2 })
@@ -259,10 +290,10 @@ mod tests {
         let font = fs::read(root.join("package/share/fonts/a/x")).unwrap();
         fs::remove_file(out.join("bin/show")).unwrap();
         fs::remove_file(out.join("bin/alias")).unwrap();
-        let none = make(&Derivation::parse(&text).unwrap(), &root.join("package"));
+        let none = make(&drv, &|_| None, &root.join("package"));
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(made, json!({ "format": FORMAT, "name": "show", "pname": "show", "version": "2.0", "commands": [{ "name": "alias" }, { "name": "show", "aliasOf": "alias" }],
-            "data": ["share/fonts/a/x"], "dev": [], "leftOut": [{ "name": "script", "reason": "script" }] }));
+            "data": ["share/fonts/a/x"], "dev": [], "libraries": [], "leftOut": [{ "name": "script", "reason": "script" }] }));
         assert_eq!(started, [Ok(()), Ok(()), Err("alias was built, but it does not run (status 136)".to_owned())]);
         assert_eq!((program.as_slice(), font.as_slice()), (&b"\0asm program"[..], &b"x"[..]));
         assert_eq!(none.unwrap_err(), "show has no program or library to install");
@@ -282,12 +313,27 @@ mod tests {
         fs::write(dev.join("include/z/z.h"), "int z;").unwrap();
         fs::write(out.join("share/man/m"), "m").unwrap();
         let text = format!(r#"Derive([("dev","{}","",""),("out","{}","","")],[],[],"","/bin/sh",[],[("name","z-1.3")])"#, dev.display(), out.display());
-        let made = make(&Derivation::parse(&text).unwrap(), &root.join("package")).unwrap();
+        // It needs y, which needs x and it again; the list also names a path that nothing here made
+        let place = |name: &str| root.join(name).display().to_string();
+        let other = |name: &str| Derivation::parse(&format!(r#"Derive([("out","{}","","")],[],[],"","/bin/sh",[],[("name","{name}-1")])"#, place(name))).unwrap();
+        for (of, needs) in [("dev", vec!["y", "gone"]), ("y", vec!["x", "dev"])] {
+            fs::create_dir_all(root.join(of).join("nix-support")).unwrap();
+            fs::write(root.join(of).join("nix-support/propagated-build-inputs"), needs.into_iter().map(place).collect::<Vec<_>>().join(" ")).unwrap();
+        }
+        for name in ["x", "y"] {
+            fs::create_dir_all(root.join(name).join("include")).unwrap();
+            fs::write(root.join(name).join(format!("include/{name}.h")), "").unwrap();
+        }
+        let all = [Derivation::parse(&text).unwrap(), other("x"), other("y")];
+        let made_by = |path: &str| all.iter().find(|drv| drv.outputs.iter().any(|o| o.path == path));
+        let made = make(&all[0], &made_by, &root.join("package")).unwrap();
         let read = |file: &str| fs::read_to_string(root.join("package/dev").join(file)).unwrap();
         let (pc, archive, header) = (read("lib/pkgconfig/z.pc"), read("lib/libz.a"), read("include/z/z.h"));
+        assert!(root.join("package/libraries/x/include/x.h").exists());
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(made, json!({ "format": FORMAT, "name": "z", "pname": "z", "version": "1.3", "commands": [], "data": [],
-            "dev": ["include/z/z.h", "lib/libz.a", "lib/pkgconfig/z.pc"], "leftOut": [] }));
+            "dev": ["include/z/z.h", "lib/libz.a", "lib/pkgconfig/z.pc"], "leftOut": [],
+            "libraries": [{ "pname": "x", "version": "1", "dev": ["include/x.h"] }, { "pname": "y", "version": "1", "dev": ["include/y.h"] }] }));
         assert_eq!(pc, "prefix=/usr\nincludedir=/usr/include\nLibs: -L/usr/lib -lz\n");
         assert_eq!((archive, header.as_str()), (format!("!<arch>\n\0{store}"), "int z;"));
     }

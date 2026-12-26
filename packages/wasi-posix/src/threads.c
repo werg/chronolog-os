@@ -10,7 +10,9 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+#include <wasi/api.h>
 #include "threads.h"
 
 /* A new thread has 2 MiB of stack, as Rust gives one. glibc's 8 would count against the limit on memory. */
@@ -72,6 +74,17 @@ _Noreturn void pthread_exit(void *result) {
   __chronolog_ext_futex_wake((int *)&__thread_list_lock, 1);
   __chronolog_ext_thread_exit();
   __builtin_unreachable();
+}
+
+struct __clockid { __wasi_clockid_t id; };
+static _Thread_local struct __clockid thread_cpu_clock = { __WASI_CLOCKID_THREAD_CPUTIME_ID };
+
+int pthread_getcpuclockid(pthread_t t, clockid_t *clock_id) {
+  if (!((struct chronolog_thread *)t)->tid) return ESRCH;
+  struct __clockid *c = THREADS_OWN(t, thread_cpu_clock);
+  c->id = __WASI_CLOCKID_THREAD_CPUTIME_ID;
+  *clock_id = c;
+  return 0;
 }
 
 int pthread_kill(pthread_t t, int sig) {

@@ -23,6 +23,8 @@
 // command could have changed. The output is one file, claimed as `cas:sha256-<its sha256>`.
 import { CC_COMMANDS, CLANG_LIMITS } from './clang-image.mjs'
 
+import { sha256Hex } from './internal/util.mjs'
+
 export const CC_BUILD_FORMAT = 'chronolog-build/cc/v1'
 // What packages/nix-autoport/clang/driver.c adds before the caller's arguments (paths into its
 // own lib tree and the working directory aside), and to a program's link.
@@ -31,9 +33,6 @@ export const CC_DRIVER_DEFAULTS = Object.freeze([
   '-mllvm', '-wasm-use-legacy-eh=false', '-ffile-prefix-map=<cwd>=.', '-Qunused-arguments',
   '-Wl,-z,stack-size=8388608', '-lchronolog-posix', '-lsetjmp',
 ])
-
-const hex = (/** @type {ArrayBuffer} */ bytes) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
-const sha256Hex = async (/** @type {string} */ text) => hex(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
 
 /** `path` (absolute) relative to `cwd` when it is `cwd` (`.`) or below it (`./x`), else as it is. */
 /** @param {string} cwd @param {string} path */

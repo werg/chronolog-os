@@ -82,7 +82,6 @@ one. It is known to differ here:
 
 | The program | Runtime | Guest, with a valid receipt |
 | --- | --- | --- |
-| imports `wasi_ext.fd_stat` or `path_stat` | runs it | `module_rejected` |
 | links dynamically (`env.dlopen`) | runs it | `module_rejected` |
 | is over the compile budget | refuses it (`wasi:module_too_complex`) | an exit |
 | queries the log and looks at its files (`/src`, `/db`, ...) | finds them | does not find them |
@@ -111,13 +110,16 @@ commands read files stored by reference like any other.
 The `posix/v1` profile: arguments, environment, working directory, time, the deterministic random
 stream, stdin, stdout, stderr; the `/mnt` drive entries, listings and files the run read (bound by
 digest to the drive) and the drive commands it staged; `/tmp`, `/dev` and `/pkg`; pipes,
-`posix_spawn`/`waitpid` and `chronolog_proc.spawn` children within the run; recorded log, SQL and
-account reads and staged topic writes; the exit code, `fuel_exhausted` or `stack_exhausted`; and the
-fuel used. Output and fuel equal the runtime's except in the [known cases](#what-verified-means). A
-receipt can also say `trapped` or `module_rejected`; those are not covered, because the runtime may
-answer otherwise. CAS reads and writes, sockets, `poll_oneoff`, compression calls, `zk_verify`
-itself, steps of resident programs and dynamically linked programs (the image's `python3`) are refused by the
-prover rather than proved differently.
+`AF_UNIX` and loopback `AF_INET` sockets (stream, datagram, and `SCM_RIGHTS` descriptor passing),
+anonymous and file-backed `MAP_SHARED` memory with cross-process futexes, `fork`,
+`posix_spawn`/`proc_exec`/`waitpid`, `chronolog_proc.spawn` children, `poll_oneoff`, and
+`posix-processes-v1` signals (`proc_kill`/`sig_catch`/`sig_next`) and file modes (`chmod`/`stat`);
+recorded log, SQL and account reads and staged topic writes; the exit code, `fuel_exhausted` or
+`stack_exhausted`; and the fuel used. Output and fuel equal the runtime's except in the
+[known cases](#what-verified-means). A receipt can also say `trapped` or `module_rejected`; those
+are not covered, because the runtime may answer otherwise. CAS reads and writes, compression calls,
+`zk_verify` itself, steps of resident programs and dynamically linked programs (the image's `python3`)
+are refused by the prover rather than proved differently.
 
 A program that throws or catches (the image's `less`, `lua` and `gawk`) is proved as the plain Wasm
 the runtime runs in its place, and the statement names that module: Chronolog's
@@ -142,6 +144,8 @@ process.
 
 ## Verification
 
-`tests/zk-processes.test.mjs` checks that Chronolog's committed proofs, sound ones on the reference
-guest and on jets, are refused on the host and inside a process, that a changed output, read set or
-journal and an untrusted jet image are refused for that reason, and the in-OS and host error paths.
+`tests/zk-processes.test.mjs` checks that sound proofs — on the pinned reference guest (`base64`)
+and on a jet (`notes.jet`) when its image is trusted — are accepted on the host, inside a process
+(`zk verify`), and via `chronolog zk verify`, while proofs from an earlier guest (`pipeline`),
+untrusted jet images, or a changed output, read set, journal, module, or stdout are refused, along
+with the in-OS and host error paths.

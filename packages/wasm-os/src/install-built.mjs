@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Host review boundary between guest build products and immutable public tools.
 import { createHash } from 'node:crypto'
-import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
 import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { putWasiToolPackage } from './registry.mjs'
-import { validateWasiAbi } from './wasi-abi.mjs'
-import { loweredProgram, POSIX_IMPORTS } from './wasi-ext.mjs'
+import { admitWasmProgram } from './wasm-admit.mjs'
 
 /** @typedef {import('./shapes.mjs').Session} Session */
 /**
@@ -51,15 +49,9 @@ export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @t
   // A program with exceptions or threads runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
   // checked the way it will run.
   try {
-    const program = loweredProgram(bytes)
-    validateWasiAbi(program, POSIX_IMPORTS)
-    instrumentWasmModule(program, {
-      allowWasiImports: true,
-      allowProcImports: true,
-      memoryMaxBytes: 64 * 1024 * 1024,
-    })
-  } catch {
-    throw new Error('OS_BUILD_ABI_INVALID')
+    admitWasmProgram(bytes, { profile: 'posix', instrument: true })
+  } catch (cause) {
+    throw new Error('OS_BUILD_ABI_INVALID', { cause })
   }
   const { ref } = await putWasiToolPackage(app.cas, { name: pkgName, version, wasmBytes: bytes })
   return installOsPackage(app, { name, pkgName, ref, domain })

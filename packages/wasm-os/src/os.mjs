@@ -22,6 +22,7 @@ import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex, toolLimits } from './wasi-package.mjs'
+import { canonicalJson, resolveTopicDomain } from './internal/util.mjs'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.mjs'
 import {
   base64ToBytes,
@@ -95,11 +96,7 @@ export {
   upgradeOsServicesFromBytes,
 }
 
-import { ensureDefaultJets } from './jets.mjs'
-export { createDefaultJetRegistry, ensureDefaultJets } from './jets.mjs'
-// Every session opened after this module loads runs machines on the native RV64 jet when it is built
-// (opt out with CHRONOLOG_JETS=0, or per session with `jetRegistry: null`; see jets.mjs)
-await ensureDefaultJets()
+export { createDefaultJetRegistry, ensureDefaultJets, jetStatus } from './jets.mjs'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'
 export {
   execOnOs,
@@ -274,7 +271,7 @@ function installedToolBuilds(dir) {
   return toolBuildsIndex(index)
 }
 
-export const PREBUILT_NIX_TOOLS = Object.freeze(['nano', 'sqlite3', 'bc', 'jq', 'git', 'lua'])
+export const PREBUILT_NIX_TOOLS = Object.freeze(['nano', 'sqlite3', 'bc', 'jq', 'lua'])
 
 /**
  * The programs whose builds the image pins, as the pack step builds them: `{ name, bytes,
@@ -676,7 +673,7 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, maxF
  */
 export async function createOs(app, {
   name,
-  domain = 'os',
+  domain,
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
@@ -691,18 +688,19 @@ export async function createOs(app, {
   procs = 'procs',
   alsoBind = null,
 } = /** @type {CreateOsOptions} */ ({})) {
+  const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   if (image !== null) {
     if (packages !== undefined || shellWasmBytes !== null) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
-    return createOsFromImage(app, { name, image, domain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
+    return createOsFromImage(app, { name, image, domain: resolvedDomain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
       maxFuel, maxMemoryBytes, sudoTopic, jobs, procs, alsoBind,
       imageDigest: osImageDigest({ image, maxFuel, maxMemoryBytes, jobs }) })
   }
-  const topic = osTopic(name)
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
   const allJobs = /** @type {JobMap} */ (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
   const digest = osImageDigest({ packages, shellWasmBytes, maxFuel, maxMemoryBytes, jobs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, alsoBind,
+  return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
     config: { ...config, ...(host.osImage !== undefined ? { osImage: host.osImage } : {}), image: digest } })
 }
 
@@ -711,8 +709,6 @@ export async function createOs(app, {
 // replaced, so an upgrade drops it); every other config key is a setting of the log (owners,
 // accounts, anonymous names, sudo, process tree, fuel ceiling) that an upgrade keeps.
 const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage', 'results'])
-const canonical = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
-  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 
 const sha256 = (/** @type {string | Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
 // The OS sources that turn an image into packages, descriptors and a reducer (a reducer's as stored,
@@ -761,7 +757,7 @@ function imageIndexes() {
  * @param {OsImageDigestOptions} [options]
  */
 export function osImageDigest({ packages, shellWasmBytes = null, image = null, maxFuel, maxMemoryBytes, jobs = {} } = {}) {
-  return sha256(canonical({
+  return sha256(canonicalJson({
     format: 'chronolog-os-image/v1',
     chronolog: chronologVersion(),
     sources: Object.fromEntries(IMAGE_SOURCES.map(file => [file, sha256(REDUCERS[/** @type {keyof typeof REDUCERS} */ (file)] ?? readFileSync(resolve(import.meta.dirname, file)))])),
@@ -792,7 +788,7 @@ export function osImageDigest({ packages, shellWasmBytes = null, image = null, m
  */
 export async function upgradeOs(app, {
   name,
-  domain = 'os',
+  domain,
   packages,
   shellWasmBytes = null,
   image: root = null,
@@ -801,6 +797,7 @@ export async function upgradeOs(app, {
 } = /** @type {UpgradeOsOptions} */ ({})) {
   if (root !== null && (packages !== undefined || shellWasmBytes !== null)) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
   const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const bindings = () => app.session.authority?.latest().registers.bindings
   const bound = bindings()?.get(topic)
   if (!bound) throw new Error(`OS_NOT_BOUND:${topic}`)
@@ -809,7 +806,7 @@ export async function upgradeOs(app, {
   const image = osImageDigest({ packages, shellWasmBytes, image: root, maxFuel, maxMemoryBytes, jobs })
   /** @param {string} target @param {TopicBinding} binding @param {{ module: string, imports?: Readonly<Record<string, string>>, config: unknown }} next */
   const rebind = async (target, binding, next) => {
-    const done = await app.session.bindTopic({ domain: binding.domain ?? domain, topic: target, module: next.module,
+    const done = await app.session.bindTopic({ domain: binding.domain ?? resolvedDomain, topic: target, module: next.module,
       exportName: binding.exportName ?? 'default', imports: next.imports, builtins: binding.builtins ?? {},
       initialState: binding.initialState ?? null, config: next.config })
     if (done.ok === false) throw new Error(`OS_UPGRADE_REFUSED:${target}:${done.code ?? 'refused'}`)
@@ -882,15 +879,17 @@ async function isProcTreeBinding(app, binding) {
  * @param {OsBindApp} app
  * @param {{ name: string, rootPid: string, domain?: string }} options
  */
-export async function bindJobTree(app, { name, rootPid, domain = 'os' }) {
+export async function bindJobTree(app, { name, rootPid, domain }) {
   const { bindProcTree } = await import('./proc-tree.mjs')
   const topic = processTreeTopic(rootPid)
+  const osName = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, osName, domain)
   const bindings = app.session.authority?.latest().registers.bindings
-  const os = bindings?.get(osTopic(name))
+  const os = bindings?.get(osName)
   const config = /** @type {OsConfig | null | undefined} */ (os?.config)
-  if (!bindings || os?.domain !== domain || config?.procs !== PROCESS_TREE_PREFIX) throw new Error('OS_TREE_ROUTE_REQUIRED')
+  if (!bindings || os?.domain !== resolvedDomain || config?.procs !== PROCESS_TREE_PREFIX) throw new Error('OS_TREE_ROUTE_REQUIRED')
   if (bindings.has(topic)) throw new Error('OS_TREE_ALREADY_BOUND')
-  return bindProcTree(app, { domain, rootPid, descriptors: jobDescriptors(config) })
+  return bindProcTree(app, { domain: resolvedDomain, rootPid, descriptors: jobDescriptors(config) })
 }
 
 /** The descriptors a process tree must list to run an OS's jobs (its binding config's `jobs`). @param {{ jobs?: JobMap } | null | undefined} config */
@@ -940,9 +939,10 @@ export async function installOsPackage(app, {
   ref = null,
   description = null,
   schema = null,
-  domain = 'os',
+  domain,
 } = /** @type {InstallOsPackageOptions} */ ({})) {
   const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   let pkgRef = ref
   if (pkgRef === null) {
     if (!(wasmBytes instanceof Uint8Array)) throw new Error('OS_PACKAGE_BYTES_OR_REF_REQUIRED')
@@ -951,7 +951,7 @@ export async function installOsPackage(app, {
   }
   const hash = pkgRef.slice('cas:sha256-'.length)
   const op = await submitOperation(app, {
-    domain, operationId,
+    domain: resolvedDomain, operationId,
     updates: [{
       topic,
       command: 'installPackage',
@@ -991,7 +991,7 @@ export async function describeOs(app, { name }) {
  */
 export async function createSandbox(app, {
   name = 'dev',
-  domain = 'os',
+  domain,
   drive = 'vfs',
   procs = 'procs',
   preset = null,
@@ -1001,19 +1001,20 @@ export async function createSandbox(app, {
   ...osOptions
 } = {}) {
   const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const bindings = app?.session?.authority?.latest?.()?.registers?.bindings
   const bound = bindings instanceof Map ? bindings.has(topic) : false
   if (!bound) {
-    await createOs(app, { name, domain, drive, procs, ...osOptions })
+    await createOs(app, { name, domain: resolvedDomain, drive, procs, ...osOptions })
   }
   if (preset !== null && preset !== undefined) {
     const manifest = typeof preset === 'string' ? /** @type {Record<string, import('./env.mjs').EnvManifest | undefined>} */ (ENV_PRESETS)[preset] : preset
     if (!manifest) {
       throw Object.assign(new Error(`Unknown sandbox preset: ${String(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })
     }
-    await applyEnv(app, { manifest, osName: name, ...envOptions })
+    await applyEnv(app, { manifest, osName: name, domain: resolvedDomain, ...envOptions })
   }
-  return openSandbox(app, { name, domain, drive, caughtUp, latency })
+  return openSandbox(app, { name, domain: resolvedDomain, drive, caughtUp, latency })
 }
 
 /** @type {Readonly<Record<string, string>>} */

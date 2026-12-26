@@ -11,7 +11,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+#include <wasi/api.h>
 #include "internal.h"
 #include "threads.h"
 
@@ -192,10 +194,10 @@ void __chronolog_signals_direct(pthread_t t, int sig) {
   }
 }
 void __chronolog_signals_apart(void) { blocked = ~0ull; apart = 1; tell(); }
-void __chronolog_signals_timer(void) {
+void __chronolog_signals_timer(int sig) {
   /* As the runtime does with another process's: one that nobody takes ends a process that computes, too */
   tell();
-  __chronolog_ext_kill(getpid(), SIGALRM);
+  __chronolog_ext_kill(getpid(), sig);
 }
 #else
 static void offer(void) {}
@@ -205,6 +207,9 @@ int __chronolog_signals_dispatch(void) {
   volatile char frame = 0;
   forget_left_handlers(&frame);
   if (depth > 8) return 0;
+#ifdef _REENTRANT
+  if (!apart && __chronolog_timers_check) __chronolog_timers_check();
+#endif
   for (;;) {
     int32_t sig = 0;
     if (__chronolog_ext_sig_next(&sig) || sig <= 0) break;
@@ -329,14 +334,40 @@ int sigsuspend(const sigset_t *mask) {
   return fail(ran ? EINTR : EDEADLK);
 }
 
-/* Take one signal of the set without running its handler; EDEADLK as for sigsuspend. */
-int sigwait(const sigset_t *restrict set, int *restrict sig) {
+/* Wait for a signal of `set` without running its handler, optionally up to `timeout`. */
+int sigtimedwait(const sigset_t *restrict set, siginfo_t *restrict info, const struct timespec *restrict timeout) {
+  if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)) return fail(EINVAL);
   unsigned long long mask = to_mask(set), saved = blocked, was = awaited;
+  unsigned long before = handled;
   blocked |= mask;
   tell();
   awaited = mask;
   __chronolog_signals_dispatch();
-  if (!((pending | directed) & mask)) poll(NULL, 0, INT_MAX);
+  int timed_out = 0;
+  if (!((pending | directed) & mask)) {
+    if (timeout) {
+      if (timeout->tv_sec == 0 && timeout->tv_nsec == 0) {
+        timed_out = 1;
+      } else {
+        __wasi_timestamp_t now = 0, dur = 0;
+        (void)__wasi_clock_time_get(__WASI_CLOCKID_MONOTONIC, 1, &now);
+        if (__builtin_mul_overflow((__wasi_timestamp_t)timeout->tv_sec, 1000000000ull, &dur) ||
+            __builtin_add_overflow(dur, (__wasi_timestamp_t)timeout->tv_nsec, &dur) ||
+            __builtin_add_overflow(dur, now, &dur)) dur = ~(__wasi_timestamp_t)0;
+        __wasi_subscription_t sub = {
+          .u.tag = __WASI_EVENTTYPE_CLOCK,
+          .u.u.clock = { .id = __WASI_CLOCKID_MONOTONIC, .timeout = dur, .flags = __WASI_SUBCLOCKFLAGS_SUBSCRIPTION_CLOCK_ABSTIME },
+        };
+        __wasi_event_t ev;
+        __wasi_size_t nev = 0;
+        int rc = __wasi_poll_oneoff(&sub, &ev, 1, &nev);
+        if (rc == 0) timed_out = 1;
+      }
+    } else {
+      poll(NULL, 0, INT_MAX);
+    }
+    __chronolog_signals_dispatch();
+  }
   awaited = was;
   blocked = saved;
   tell();
@@ -344,10 +375,30 @@ int sigwait(const sigset_t *restrict set, int *restrict sig) {
     if (!((pending | directed) & mask & BIT(s))) continue;
     if (directed & BIT(s)) directed &= ~BIT(s);
     else pending &= ~BIT(s);
-    *sig = s;
-    return 0;
+    if (info) {
+      memset(info, 0, sizeof *info);
+      info->si_signo = s;
+      info->si_code = SI_USER;
+      info->si_pid = getpid();
+      info->si_uid = __chronolog_uid();
+    }
+    return s;
   }
-  return EDEADLK;
+  if (handled != before) return fail(EINTR);
+  return fail(timed_out ? EAGAIN : EDEADLK);
+}
+
+int sigwaitinfo(const sigset_t *restrict set, siginfo_t *restrict info) {
+  return sigtimedwait(set, info, NULL);
+}
+
+/* Take one signal of the set without running its handler; EDEADLK as for sigsuspend. */
+int sigwait(const sigset_t *restrict set, int *restrict sig) {
+  siginfo_t info;
+  int s = sigtimedwait(set, &info, NULL);
+  if (s < 0) return errno;
+  *sig = s;
+  return 0;
 }
 
 int pause(void) {

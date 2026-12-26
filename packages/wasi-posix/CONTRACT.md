@@ -41,8 +41,9 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
 - The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
   `poll_oneoff` by defining `__imported_wasi_snapshot_preview1_*`. Link it as an archive so the
   linker takes these definitions; a program that defines them itself must not use this library.
-- Programs with `setjmp` that run as proc-tree processes must be built without Wasm exception
-  handling (`-mllvm -wasm-enable-sjlj` emits it), because resumable quanta reject it.
+- Wasm exception handling (`-mllvm -wasm-enable-sjlj` for `setjmp`/`longjmp`, and C++ exceptions)
+  is lowered to plain Wasm by the runtime for main programs, dynamically loaded side modules, and
+  resumable proc-tree jobs alike.
 - `wasi-ports` and the auto-porter add the two flags through the cross compiler's
   `extra-libs`/include hook; nothing else is needed per package.
 
@@ -56,6 +57,7 @@ A module that uses the library imports these functions, which the package's ABI 
 | `wasi_ext.pipe`, `wasi_ext.dup2` | `pipe`, `pipe2`, `dup`, `dup2`, `dup3`, `fcntl(F_DUPFD)` |
 | `wasi_ext.posix_spawn`, `wasi_ext.waitpid` | `posix_spawn*`, `wait*`, `popen`, `system` |
 | `wasi_ext.proc_exec` | `exec*` |
+| `wasi_ext.fork` | `fork`, `vfork` |
 | `wasi_ext.fd_stat`, `wasi_ext.path_stat` | `fstat`, `stat`, `lstat`, `fstatat`, `access`, `faccessat` |
 | `wasi_ext.path_chmod`, `wasi_ext.fd_chmod` | `chmod`, `fchmod`, `fchmodat` |
 | `wasi_ext.fd_lock` | `flock`, `lockf`, `fcntl` |
@@ -63,9 +65,14 @@ A module that uses the library imports these functions, which the package's ABI 
 | `wasi_ext.sig_next` | the read and poll hooks (signal delivery), so nearly every program |
 | `wasi_ext.proc_kill`, `wasi_ext.sig_catch` | the same, `kill`, `raise`, `sigaction`, `sigprocmask` |
 | `wasi_ext.tty_get`, `wasi_ext.tty_set` | `tcgetattr`, `tcsetattr`, `ioctl`, `ttyname` |
+| `wasi_ext.map_shared`, `wasi_ext.map_move`, `wasi_ext.munmap`, `wasi_ext.mprotect`, `wasi_ext.msync` | `mmap` (`MAP_SHARED`), `mremap`, `munmap`, `mprotect`, `msync`, `shm_open`, `memfd_create` |
+| `wasi_ext.futex_wait`, `wasi_ext.futex_wake`, `wasi_ext.thread_exit`, `wasi_ext.thread_interrupt` | `pthread_*`, mutexes, condition variables, semaphores (`wasm32-wasip1-threads`) |
+| `wasi_ext.sock_open`, `wasi_ext.sock_pair`, `wasi_ext.sock_bind`, `wasi_ext.sock_connect`, `wasi_ext.sock_listen`, `wasi_ext.sock_accept`, `wasi_ext.sock_shutdown`, `wasi_ext.sock_name`, `wasi_ext.sock_send`, `wasi_ext.sock_recv`, `wasi_ext.sock_send_fds`, `wasi_ext.sock_recv_fds` | `socket`, `socketpair`, `bind`, `connect`, `listen`, `accept`, `shutdown`, `getsockname`, `getpeername`, `send*`, `recv*`, `sendmsg`/`recvmsg` (`SCM_RIGHTS`) |
 
 The linker keeps only the objects a program uses, so a program grants only what it imports.
-Preview 1 `poll_oneoff` and `clock_time_get` come with the read hook.
+Preview 1 `poll_oneoff` and `clock_time_get` come with the read hook. Programs compiled for
+`wasm32-wasip1-threads` have their thread primitives lowered by the runtime (`loweredProgram`) before
+admission.
 
 ## Runtime requirements
 
@@ -146,10 +153,8 @@ Dispositions, masks and pending sets are per process and live in its memory.
   `siginterrupt` work on the process's own state. `sigsuspend`, `sigpause` and `pause` return once a
   handler has run, and `sigwait` takes a signal without its handler; with no signal pending and no terminal to send one they fail with `EDEADLK` instead of
   waiting for ever. There are no real-time signal queues.
-- `alarm`, `ualarm` and `setitimer(ITIMER_REAL)` send `SIGALRM` by the run's clock, from a thread of the library that is there while a
-  timer runs. With the default action it ends the process, even while it computes; a handler runs at the next wait. `fork`'s child has no
-  timer, and unlike on Linux neither has the program that `exec` starts. The timers that count computing time are `ENOSYS`, as all
-  are in a library built without threads, where `alarm` never fires.
+- `alarm`, `ualarm`, `setitimer` (`ITIMER_REAL`, `ITIMER_VIRTUAL`, `ITIMER_PROF`) and POSIX per-process timers (`timer_create`, `timer_settime`, `timer_gettime`, `timer_delete`, `timer_getoverrun`) run on the library's detached timer thread (and check CPU timers synchronously on timer/signal queries). `ITIMER_REAL` uses `CLOCK_MONOTONIC`; `ITIMER_VIRTUAL` and `ITIMER_PROF` use `CLOCK_PROCESS_CPUTIME_ID`. `sigwaitinfo` and `sigtimedwait` wait for signals with optional nanosecond timeouts. `fork`'s child has no timers.
+- `CLOCK_PROCESS_CPUTIME_ID`, `CLOCK_THREAD_CPUTIME_ID`, `clock_getcpuclockid`, and `pthread_getcpuclockid` report deterministic CPU work time (excluding sleeps); `getrusage(RUSAGE_SELF)` uses `CLOCK_PROCESS_CPUTIME_ID`.
 - `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero, and a
   handler left by `siglongjmp` counts as ended (host signals keep arriving however often a
   handler jumps back to a prompt). A handler left by a plain `longjmp` counts as ended once
@@ -215,7 +220,7 @@ that too). `AF_INET6` is `EAFNOSUPPORT`, another address `ENETUNREACH`, or `EADD
   reading (`POLLERR`), which is how event loops notice that a child ended.
 - `MSG_PEEK`, `MSG_DONTWAIT`, `MSG_WAITALL` and `MSG_NOSIGNAL` work. `SO_ERROR` and `SO_TYPE` say how it is. The options that only tune a network
   are accepted, and those that are on or off read back; a time limit (`SO_RCVTIMEO`, `SO_SNDTIMEO`) is `ENOPROTOOPT`, as `poll` has one.
-- `sendmsg` passes no descriptors or credentials (`EOPNOTSUPP`), though `struct cmsghdr` and its macros are there, and `recvmsg` never has any. There are no `SOCK_SEQPACKET` and no raw sockets.
+- `sendmsg` and `recvmsg` pass up to 253 open descriptors (`SOL_SOCKET`/`SCM_RIGHTS`, both files and pipe/socket descriptors) over connected `AF_UNIX` sockets; `SCM_CREDENTIALS` is `EOPNOTSUPP`. There are no `SOCK_SEQPACKET` and no raw sockets.
 
 ## File locks
 

@@ -5,6 +5,7 @@
 // new OS pins them as `/pkg/<command>` unless its creator passes its own `packages` map. Node reads
 // the files from the repository (os.mjs); a page serves the same files and passes its own reader.
 import { casRef, encodeTreeNode, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { withCasBatch } from './internal/util.mjs'
 import { PYTHON_LIMITS, pythonEnv } from './jobs.mjs'
 import { pinnedWasiToolBuilds, putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.mjs'
 
@@ -65,36 +66,6 @@ async function mapBounded(items, limit, fn) {
     }
   }))
   return out
-}
-
-/**
- * Stage CAS writes inside a single `beginBatch()`/`flushBatch()` transaction when `cas` supports
- * batching, avoiding per-blob persistence round trips while keeping identical CAS hashes.
- */
-/**
- * @template R
- * @param {ContentAddressedStore} cas
- * @param {(store: ContentAddressedStore) => Promise<R>} fn
- * @returns {Promise<R>}
- */
-async function withCasBatch(cas, fn) {
-  if (typeof cas?.beginBatch !== 'function' || typeof cas?.flushBatch !== 'function') return fn(cas)
-  const batch = cas.beginBatch()
-  const staged = new Proxy(cas, {
-    get(target, prop) {
-      if (prop === 'put') return (/** @type {Parameters<ContentAddressedStore['put']>} */ ...[bytes, links = [], partition = 'public', opts = {}]) => target.put(bytes, links, partition, { ...opts, staged: true })
-      const value = Reflect.get(target, prop, target)
-      return typeof value === 'function' ? value.bind(target) : value
-    },
-  })
-  try {
-    const result = await fn(staged)
-    await cas.flushBatch(batch)
-    return result
-  } catch (error) {
-    cas.rollbackBatch?.(batch)
-    throw error
-  }
 }
 
 /**

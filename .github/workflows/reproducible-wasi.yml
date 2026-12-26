@@ -26,7 +26,6 @@ on:
       - 'scripts/tar.mjs'
       - 'packages/nix-autoport/image-files.json'
       - '.github/actions/os-image/**'
-      - 'scripts/build-cc.py'
       - 'scripts/package_notices.py'
       - 'tests/specialty*.test.mjs'
       - 'tests/core-*.test.mjs'
@@ -73,9 +72,6 @@ jobs:
       - uses: ./.github/actions/wasi-output
         with:
           package: dot
-      - uses: ./.github/actions/wasi-output
-        with:
-          package: cc
       - uses: ./.github/actions/wasi-output
         with:
           package: wcc
@@ -162,14 +158,11 @@ jobs:
           node scripts/build-tools-job.mjs
           node scripts/fetch-clang-image.mjs
           node scripts/check-wasm-os-package.mjs --artifacts-only
-          cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,llvm.lib.zip,dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
+          cp verified/{dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
           unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
           node scripts/test-strict.mjs --group specialty
           node packages/specialty/duckdb/build.mjs --test-native
-          DUCKDB_SDK_SHA256=$(sha256sum verified/cc.lib.zip | cut -d' ' -f1) \
-            node packages/specialty/duckdb/build.mjs --object
-          echo '64bae1456eebe4adbebb426f2b0504a62d2021c4e4b26fa7d529b8a5e3403217  packages/specialty/artifacts/duckdb-cli.o' | sha256sum -c -
           # The same bytes as in the commit: the workflow "Wasm apps and OS performance" runs these tests on it.
           if ! git diff --stat --exit-code -- packages/wasm-os/artifacts packages/wasm-os-tools/artifacts; then
             node scripts/test-strict.mjs --group portable

@@ -42,9 +42,10 @@ __attribute__((weak)) int __chronolog_thread_wakes(pthread_t t);
 unsigned long long __chronolog_signals_blocked(void);
 void __chronolog_signals_begin(unsigned long long blocked);
 void __chronolog_signals_direct(pthread_t t, int sig);
-/* The timer's thread takes no signal, and gives the process SIGALRM. */
+/* The timer's thread takes no signal, and gives the process a timer signal (SIGALRM, SIGVTALRM, SIGPROF, or custom). */
 void __chronolog_signals_apart(void);
-void __chronolog_signals_timer(void);
+void __chronolog_signals_timer(int sig);
+__attribute__((weak)) void __chronolog_timers_check(void);
 
 #endif
 #endif

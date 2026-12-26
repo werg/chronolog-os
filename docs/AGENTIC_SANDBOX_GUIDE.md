@@ -41,7 +41,8 @@ no log receipt.
 ## Set up the environment
 
 In a project that depends on `@chronolog/wasm-os` (in this repository, write
-`npm run chronolog --` for `npx chronolog`):
+`npm run chronolog --` for `npx chronolog`; on a Tendriller-connected page you
+can also use `tendril os env add <pkg>`):
 
 ```sh
 npx chronolog env add figlet pypi:rich --apply --session ./host.mjs
@@ -256,7 +257,12 @@ The shell also supports `patch -p1`, `git apply --check`, `git apply --3way`,
 `cmp`, `comm`, `realpath`, `tar`, `gzip` and `zstd`. See the
 [shell examples](../tests/linux-shell.test.mjs) and
 [Tree-sitter examples](../tests/linux-tree-sitter.test.mjs).
-`flock` keeps a lock only inside one run: separate runs don't see each other's locks.
+Programs compiled with `cc`/`c++` (including multi-file builds) and the image's
+CPython 3.13 share a full single-job POSIX layer backed by a faster allocator:
+`fork`, `exec*`, `kill`, `flock` (between processes of one run; separate runs do
+not see each other's locks), `fchdir`, `mmap`/`MAP_SHARED`, POSIX/C11/C++
+threads (`wasm32-wasip1-threads`), and local sockets (`AF_UNIX` and loopback
+TCP/UDP within the job). See [POSIX programs on Chronolog OS](POSIX_ON_WASM.md).
 
 For a signed channel, supply `channels` in the host session and use
 `env lock --session ./host.mjs`. Declare channels in lookup order with
@@ -264,7 +270,7 @@ For a signed channel, supply `channels` in the host session and use
 A spec like `core:tool@^1` selects the highest compatible unrevoked WASI
 release from `core`. A bare `tool@^1` searches the declared channels in
 order. Range queries require a registry with `packages.versions`. Check
-the [registry upgrade instructions](https://github.com/werg/chronolog/blob/6c2c20f49f82633cdd9bc72c3db921ca3e865525/docs/PACKAGES_AND_DERIVATIONS.md#selecting-and-mounting-a-wasi-tool)
+the [registry upgrade instructions](https://github.com/werg/chronolog/blob/main/docs/PACKAGES_AND_DERIVATIONS.md#selecting-and-mounting-a-wasi-tool)
 before upgrading an existing log.
 
 Remote imports run during locking. `npm:name@range` verifies the tarball
@@ -712,7 +718,8 @@ and identical metering across two warmups and eleven timed calls per binary.
 | Base `2157aec7` | 97,656,603 | 63.0 | 62.2 |
 | PR `f18a68b2` | 2,001,158 | 48.0 | 36.4 |
 
-These are two local runs on Node 24.22.3 with the vendored `ae61b210` runtime.
+These are two local runs on Node 24.22.3 (measured on an earlier Chronolog pin;
+the repository now pins `@chronolog/*` directly from npm in `package.json`).
 The timings include ephemeral host simulation and vary with machine load.
 The operation counts apply to this pipeline workload. Each JSON line includes
 the SHA-256 of the shell bytes used in that run.
@@ -744,10 +751,11 @@ await app.presence?.set('who', { label: 'Antigravity', kind: 'agent' })
 await app.presence?.set('activity', { phase: 'ready', summary: 'Listening in Room Chat' })
 
 let cursor = Date.now()
+const selfId = app.identity?.id ?? app.id
 const unsubscribe = app.onChange?.(async (change) => {
   if (Array.isArray(change?.changedTopics) && !change.changedTopics.includes('agent/message')) return
   const feed = await app.query('agent/message', { query: 'agentFeed', arguments: null })
-  const fresh = (feed?.messages ?? []).filter(m => Number(m.atMs || 0) > cursor && m.author !== app.identity?.publicKey)
+  const fresh = (feed?.messages ?? []).filter(m => Number(m.atMs || 0) > cursor && m.author !== selfId)
   if (!fresh.length) return
   cursor = Math.max(cursor, ...fresh.map(m => Number(m.atMs || 0)))
   // Handle incoming messages and reply via agentMessage

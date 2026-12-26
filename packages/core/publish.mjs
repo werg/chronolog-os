@@ -15,7 +15,7 @@ export const presets = {
   web: ['js', 'jq', 'rg', 'fd', 'tendril-build', 'oxc', 'ast', 'biome'],
   python: ['cpython', ...pythonLibraries, 'tree-sitter', 'jq', 'ast', 'ruff'],
   data: ['duckdb', 'sqlite3', 'typst', 'resvg', 'dot', 'jq'],
-  systems: ['cc', 'llvm', 'wasm-tools', 'tree-sitter', 'jq', 'ast'],
+  systems: ['wasm-tools', 'tree-sitter', 'jq', 'ast'],
 }
 
 // Traverse public links only. Send bounded batches, sharing a visited set

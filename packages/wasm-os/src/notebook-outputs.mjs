@@ -42,10 +42,9 @@ function toBase64(/** @type {Uint8Array} */ bytes) {
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(text)
 }
-export async function sha256Hex(/** @type {Uint8Array} */ bytes) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', /** @type {Uint8Array<ArrayBuffer>} */ (bytes))) // never a SharedArrayBuffer view
-  return Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')
-}
+import { sha256Hex } from './internal/util.mjs'
+
+export { sha256Hex }
 
 /**
  * Move each output representation larger than `limit` out of `outputs` into a file. Returns

@@ -101,7 +101,7 @@ Tendriller separates live previews, prepared attempts, signed operations and set
 
 ## Terminals
 
-The terminal screen is an observation. Process identity also includes the incarnation, step, checkpoint and state roots. Pi groups an editable prompt through Enter. Ctrl+C discards a pending prompt, or interrupts the process when there is no draft. Raw programs receive ordered bursts. An explicit submission ID, author time and topic assumptions follow the exact batch from simulation through commit. If the guest stages files, the second simulation includes the drive update in the same fact. Pi's file-writing test compares state, RAM, fuel and its HTTP receipt on executing and trusting replicas.
+The terminal screen is an observation. Process identity also includes the incarnation, step, checkpoint and state roots. Pi groups an editable prompt through Enter. Ctrl+C discards a pending prompt, or interrupts the process when there is no draft. Raw programs receive ordered bursts. An explicit submission ID, session-dated write, `expects` guards and `from` simulation provenance follow the exact batch from simulation through commit. If the guest stages files, the second simulation includes the drive update in the same fact. Pi's file-writing test compares state, RAM, fuel and its HTTP receipt on executing and trusting replicas.
 
 This does not infer a shell language from ANSI escape sequences. Unsigned keystrokes remain local. An outbox in tab storage cannot recover a lost device. A process topic assumption can cause a conservative refusal after unrelated process activity.
 
@@ -117,7 +117,7 @@ The kit's room build (`wasm-builder.mjs`) hashes the recipe including the source
 
 Multi-file build systems still need a complete dependency capture before sharing intermediate compilation results.
 
-`mergeLocks` reconciles whole package records by mount. Policy, migrations, daemon grants and other settings move as a unit. Resolve every conflict before calling `applyEnv`. The returned diff names one guarded operation across OS, drive, database and process updates. Installation requires a finalized receipt. Retrying an interrupted session starts with the original operation ID.
+`mergeLocks` reconciles whole package records by mount. Policy, migrations, daemon grants and other settings move as a unit. Resolve every conflict before calling `applyEnv`. The returned diff names one guarded operation across OS, drive, database and process updates. `applyEnv` acts on the local fold without waiting for finality. Retrying an interrupted session starts with the original operation ID.
 
 ## Further verification
 
@@ -140,7 +140,7 @@ The Desktop spans three repositories. Chronolog owns signed history, admission, 
 | Every subscriber paying for high-rate signals | A signal group per shared window, reaching only the devices that have it open | An unrelated reader sees no game input packets. |
 | One notion of activity | Separate five-minute presence, membership and short control expiry | Dropping a tab releases movement long before the tab disappears from presence. |
 
-The Desktop uses `gui-runtime.mjs` for GUI commands and `simulation-runtime.mjs` for deterministic play. An app adapter supplies its assets, input schema, initialization, step, rendering and state comparison. The process scheduler uses `dispatchLatest` to coalesce wakeups. These boundaries let an application choose what may be superseded and what must replay in order. Desktop guest processes have no outbound HTTP; a process waiting on `await_http` stays pending. For builds, see [native jets and publication authority](NIX_DERIVATION_ARCHITECTURE.md).
+The Desktop uses `gui-runtime.mjs` for GUI commands and `simulation-runtime.mjs` for deterministic play. An app adapter supplies its assets, input schema, initialization, step, rendering and state comparison. The process scheduler uses `dispatchLatest` to coalesce wakeups. These boundaries let an application choose what may be superseded and what must replay in order. Desktop runs the owner egress gateway for `await_http` (`pip`, notebooks, `chronolog fetch`): a process waiting on `await_http` stays pending until its owner approves and their browser delivers the signed receipt. For builds, see [native jets and publication authority](NIX_DERIVATION_ARCHITECTURE.md).
 
 ## One shared world, independent players
 

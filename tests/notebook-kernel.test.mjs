@@ -275,7 +275,7 @@ test('the process tree transport previews first and signs only an accepted run',
   assert.equal(abandoned?.code, 'kernel:interrupted', 'an interrupted run is not signed')
   assert.equal(submitted.length, 0)
   await transport.apply(updates, { check() {}, expected: kernelBasis(proc, 'k') })
-  assert.deepEqual(submitted.map(op => [op.domain, op.attest, op.updates[0].command]), [['os', true, 'deliver']])
+  assert.deepEqual(submitted.map(op => [op.domain, op.attest, op.updates[0].command]), [['app', true, 'deliver']])
 })
 
 test('a cell that waits for its owner\'s HTTP receipt is committed, and the delivery\'s step answers it', async () => {

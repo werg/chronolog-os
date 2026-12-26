@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createLog, createLogIdentity, LogApplicationSession, LogService, notaryPolicy } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
-import { osBuiltins } from '../packages/vm/src/db.mjs'
+import { osBuiltins } from '../packages/wasm-os/src/sql.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 
 /** The `derive` option of `LogApplicationSession.open`: how a replica treats derivation claims (`policy`, `attest`). */

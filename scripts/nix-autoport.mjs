@@ -14,7 +14,6 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session
 import { check, checkMany, VERDICTS } from '../packages/nix-autoport/check.mjs'
 import { REAL_USES } from '../packages/nix-autoport/real-uses.mjs'
 import { provenCommands } from '../packages/nix-autoport/run-real-uses.mjs'
-import { smokeRv64Rows } from '../packages/nix-autoport/smoke-rv64.mjs'
 import { dataFiles, packageOutput } from '../packages/wasm-os/src/nix/convert.mjs'
 import { convertOne, pool, smokeRows } from '../packages/wasm-os/src/nix/pipeline.mjs'
 
@@ -86,13 +85,11 @@ async function main(argv) {
     const rv64Rows = rows.filter(r => r.validation?.ok && r.target === 'rv64')
     if (wasmRows.length && !values['no-smoke']) await smokeRows(wasmRows)
     if (rv64Rows.length) {
-      if (values['no-smoke']) {
-        const memCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-        for (const row of rv64Rows) {
-          if (!row.build?.ok) throw new Error(`AUTOPORT_ROW_UNBUILT:${row.attr}`)
-          row.pkg = await packageOutput(memCas, row.build.outPath, { build: row.built, validation: row.validation })
-        }
-      } else await smokeRv64Rows(rv64Rows)
+      const memCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+      for (const row of rv64Rows) {
+        if (!row.build?.ok) throw new Error(`AUTOPORT_ROW_UNBUILT:${row.attr}`)
+        row.pkg = await packageOutput(memCas, row.build.outPath, { build: row.built, validation: row.validation })
+      }
     }
     for (const row of rows) delete row.built
     process.stdout.write(json(rows.length === 1 ? rows[0] : rows))

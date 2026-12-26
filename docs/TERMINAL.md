@@ -89,7 +89,7 @@ Use `tendril shell --timings --wait observed` to connect one independent reader 
 | `finalized` | The final outcome has been checked and accepted. |
 | `observed` | A fresh guest on the public page has read the same operation, fact and complete OS result. This measures one independent replica. It cannot tell when a person saw the update. |
 
-Pending means the writer still sees a provisional operation. A reader can already see that result. Unconfirmed means inspection provided no publication evidence. Signer acceptance and finality depend on the page settlement window and can take minutes. Their default timeout is 360 seconds. For the self-signed loopback fixture use `--local` with observation through an explicit workspace. Managed projects select this automatically.
+Pending means the writer still sees a provisional operation. A reader can already see that result. Unconfirmed means inspection provided no publication evidence. Signer acceptance and finality normally settle in about a second (the old two-minute `OS_SETTLEMENT_WINDOW_MS` window was removed in 0.14.0); the CLI default timeout stays at 360 seconds to accommodate offline or owner-quorum pages. For the self-signed loopback fixture use `--local` with observation through an explicit workspace. Managed projects select this automatically.
 
 After an interruption, check `tendril inspect --operation ID` or `tendril operation ID` in the original workspace. If retry is needed, `tendril retry ID` reuses the saved signed operation. Never substitute a new ID for an uncertain write.
 

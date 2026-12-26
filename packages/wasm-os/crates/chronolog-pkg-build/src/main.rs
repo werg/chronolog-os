@@ -2,7 +2,8 @@
 //! build uses, or why it cannot be built here.
 //!
 //! `pkg-build --plan FILE --keep DIR`: builds a package from its derivation, as `nix build --plan`
-//! writes it, with the programs of this OS. `pkg build` runs it (src/pkg-build.mjs).
+//! writes it, with the programs of this OS, and with `--check` runs its own tests too. `pkg build` runs it
+//! (src/pkg-build.mjs).
 //!
 //! Exit status 0: DIR/package holds the package, and DIR the outputs. 75: DIR/wanted.json names files to
 //! download to DIR/downloads first: `store`, an output that nixpkgs' cache may have (`<store hash>.nar.zst`,
@@ -21,15 +22,20 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: pkg-build --plan <file of nix build --plan> (--describe | --keep <directory> [--fuel <most to use>])";
+const USAGE: &str = "usage: pkg-build --plan <file of nix build --plan> (--describe | --keep <directory> [--check] [--fuel <most to use>])";
 const EX_TEMPFAIL: u8 = 75;
 
 fn run() -> Result<ExitCode, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let check = args.contains(&"--check");
+    let args: Vec<&str> = args.into_iter().filter(|arg| *arg != "--check").collect();
     let (file, keep) = match args[..] {
         ["--plan", file, "--describe"] => (file, None),
-        ["--plan", file, "--keep", keep, "--fuel", fuel] => return within(fuel.parse().map_err(|_| USAGE)?, &["--plan", file, "--keep", keep]),
+        ["--plan", file, "--keep", keep, "--fuel", fuel] => {
+            let same: &[&str] = &["--plan", file, "--keep", keep, "--check"];
+            return within(fuel.parse().map_err(|_| USAGE)?, if check { same } else { &same[..4] });
+        }
         ["--plan", file, "--keep", keep] if keep.starts_with('/') => (file, Some(keep)),
         _ => return Err(USAGE.into()),
     };
@@ -41,10 +47,11 @@ fn run() -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     };
     let kept = PathBuf::from(keep);
-    let builder = Builder { plan, kept: kept.clone() };
+    let builder = Builder { plan, kept: kept.clone(), check };
     match builder.run()? {
         Done::Built(drv) => {
-            let made = package::make(drv, &kept.join("package"))?;
+            let made_by = |path: &str| builder.plan.derivations.values().find(|drv| drv.outputs.iter().any(|o| o.path == path));
+            let made = package::make(drv, &made_by, &kept.join("package"))?;
             package::start_each(drv, &made, &|program, flag| os::run(program, &[flag.into()], &Default::default(), "/", None))?;
             Ok(ExitCode::SUCCESS)
         }

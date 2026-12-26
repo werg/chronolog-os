@@ -11,9 +11,6 @@ const tests = (...names) => names.map(name => 'tests/' + name + '.test.mjs')
 // `portable` is every other test file.
 const special = {
   chaos: tests('vfs-crdt-chaos'),
-  replay: tests('reactor-resume', 'vm-drive-owners', 'vm-log-port', 'vm-topic-access', 'riscv-checkpoint-parity'),
-  linux: tests('machine-host-sandbox', 'nix-autoport-rv64', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
-  jet: tests('wasi-jet', 'jet-workers', 'jet-differential'),
   'chess-engine': tests('desktop-chess-engine'),
   // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
   clang: tests('clang', 'libffi-wasi', 'pkg-build-repeat'),
@@ -27,13 +24,13 @@ const special = {
   'core-python': tests('core-oci', 'core-python'),
   // The sandbox's nix and nixpkgs: needs packages/nix-eval/artifacts (scripts/build-nix-eval.mjs).
   'nix-eval': tests('nix-eval'),
-  specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
+  specialty: ['packages/specialty/test.mjs', ...tests('specialty')],
 }
 const root = resolve(import.meta.dirname, '..')
 const elsewhere = new Set(Object.values(special).flat())
 export const groups = {
   ...special,
-  portable: globSync(['tests/*.test.mjs', 'packages/wasm-apps/tests/*.test.mjs'], { cwd: root })
+  portable: globSync(['tests/*.test.mjs'], { cwd: root })
     .filter(file => !elsewhere.has(file)).sort(),
 }
 
@@ -43,12 +40,7 @@ export async function checkTests(paths, /** @type {{ testNamePatterns?: any, cwd
   const seen = new Set()
   const failures = []
   let summary
-  const serial = [...groups.linux, ...groups.specialty].map(f => resolve(cwd, f))
-  // Native jets are on by default (packages/wasm-os/src/jets.mjs). Evidence outside the jet group
-  // comes from the canonical engines, whatever this machine has built; the jet group checks the jets.
-  const jetFiles = groups.jet.map(f => resolve(cwd, f))
-  const priorJets = process.env.CHRONOLOG_JETS
-  if (priorJets === undefined && !files.some(f => jetFiles.includes(f))) process.env.CHRONOLOG_JETS = '0'
+  const serial = [...groups.specialty].map(f => resolve(cwd, f))
   const stream = run({ files, concurrency: files.some(f => serial.includes(f)) ? 1 : 2, testNamePatterns })
   for await (const { type, data } of stream) {
     if (!quiet && (type === 'test:stdout' || type === 'test:stderr')) process.stderr.write(data.message)
@@ -71,7 +63,6 @@ export async function checkTests(paths, /** @type {{ testNamePatterns?: any, cwd
   const empty = files.filter(file => !seen.has(file))
   if (!quiet && empty.length) console.error('No passing tests in', ...empty)
   if (!quiet) console.log('Test totals', JSON.stringify(summary.counts))
-  if (priorJets === undefined) delete process.env.CHRONOLOG_JETS
   return { failures, empty, summary, ok: summary.success && !failures.length && !empty.length }
 }
 

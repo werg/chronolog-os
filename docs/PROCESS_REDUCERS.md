@@ -8,13 +8,13 @@ Rather than forcing every shell command, Git push, or developer tool into a 256 
 
 | Tier | Topic / Profile | Cold Setup | Warm Command | Memory / Footprint | Best For |
 |---|---|---|---|---|---|
-| **1. Svelte Wasm OS** | `os/<name>` (`wasi-proc-v3`) | ~200 ms (zero boot) | ~15–150 ms | ~1.4 MiB `.wasm` | Default shell, coreutils, SQL, CAS-native Git, `/pkg/<name>` pipelines, agents, Tendriller Commons/Desktop |
+| **1. Svelte Wasm OS** | `os/<name>` (`wasi-proc-v3`) | ~200 ms (zero boot) | ~15–150 ms | ~3.8 MiB `.wasm` | Default shell, coreutils, SQL, CAS-native Git, `/pkg/<name>` pipelines, agents, Tendriller Commons/Desktop |
 | **2. Resumable Wasm Process Trees** | `procs` (`chronolog/proc-tree`, `wasi-proc-v3`) | Instant | Bounded quanta | 4 KiB `MerklePageFile` CoW pages | Long-running daemons, interactive TUIs/Canvas/View apps, O(1) CoW `fork`, reactive watches, fenced durable continuations |
 | **3. Emulated Linux Compatibility VM** | `vm/<name>` (`chronolog-machine-v1` + Cranelift RV64 jet) | ~6.4 s boot | ~330–1,100 ms | 256 MiB Merkle RAM | Unmodified ELF binaries, C/C++ toolchains, legacy Linux packages |
 
 ## Tier 1: Svelte Wasm OS (`packages/wasm-os/`)
 
-`os/<name>` runs `chronolog-shell.wasm` (~1.4 MiB `wasm32-wasip1` Rust binary) directly under `wasi-proc-v3`:
+`os/<name>` runs `chronolog-shell.wasm` (~3.8 MiB `wasm32-wasip1` Rust binary) directly under `wasi-proc-v3`:
 - **Demand-paged `/mnt`**: mounted directly over `chronolog/vfs` Prolly + 4 KiB `MerklePageFile`, tracking fine-grained path and directory read digests so concurrent edits to unrelated files never invalidate claims.
 - **Read-only CAS `/pkg/<name>`**: immutable Wasm packages hot-installed in 1 fact (`installOsPackage`) with zero reboots and zero checkpoint bloat.
 - **Direct `chronolog_proc` imports**: `log_query`, `sql_query`, `sql_exec`, `source_query`, `source_push`, `cas_get`, `cas_put`, `sha256`, `sha1`, `deflate_raw`, `inflate_raw`, `spawn`.

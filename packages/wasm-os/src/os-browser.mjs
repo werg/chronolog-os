@@ -24,6 +24,7 @@ import { COMMAND_SENDERS, RUN_CLOCK } from './jobs.mjs'
 import { binaryOutputNote, isSealed, readRunOutput } from './run-output.mjs'
 import { notRecorded } from './stopped.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
+import { canonicalJson, resolveTopicDomain } from './internal/util.mjs'
 import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 
 /** @import { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.mjs' */
@@ -209,7 +210,7 @@ async function holdsDag(cas, hash, seen = new Set()) {
 
 /**
  * Store `bytes` as a public blob DAG unless `cas` already holds all of it. A reopened session's
- * CAS index does not list the store's earlier nodes, so storing the 1.26 MB shell again would
+ * CAS index does not list the store's earlier nodes, so storing the shell binary again would
  * compress and write every chunk again; hashing it and reading the nodes back is much cheaper.
  * @param {Cas} cas
  * @param {Uint8Array} bytes
@@ -372,9 +373,10 @@ export function osVfsPolicy(accountsTopic, { homePrefix = '/home', adminPaths = 
  * @property {boolean} [sync]
  */
 /** Bind a drive with native path policy. Use only for a new drive, not to migrate a live binding. @param {OsBindApp} app @param {BindOsVfsOptions} options */
-export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain = 'os', policy, imports, sync = true } = /** @type {BindOsVfsOptions} */ ({})) {
+export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain, policy, imports, sync = true } = /** @type {BindOsVfsOptions} */ ({})) {
+  const resolvedDomain = resolveTopicDomain(app, drive, domain)
   imports ??= await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic(osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }))
+  const bound = await app.session.bindTopic(osVfsBinding(app, { accountsTopic, drive, domain: resolvedDomain, policy, imports }))
   if (bound.ok === false) throw new Error(`OS_VFS_BIND_REFUSED:${drive}:${bound.code ?? 'refused'}`)
   if (sync) await app.sync()
   return drive
@@ -411,15 +413,16 @@ function osTopicModule(topic) {
  * @param {string} topic
  * @param {{ accountsTopic: string, domain?: string, imports?: Record<string, string>, sync?: boolean }} options
  */
-export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', imports, sync = true } = /** @type {{ accountsTopic: string, domain?: string, imports?: Record<string, string>, sync?: boolean }} */ ({})) {
+export async function bindOsTopic(app, topic, { accountsTopic, domain, imports, sync = true } = /** @type {{ accountsTopic: string, domain?: string, imports?: Record<string, string>, sync?: boolean }} */ ({})) {
   const module = osTopicModule(topic)
   if (module === null) return false
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   imports ??= await seedStandardModules(app.cas)
   if (module === 'chronolog/vfs') {
-    await bindOsVfs(app, { accountsTopic, drive: topic, domain, imports, sync })
+    await bindOsVfs(app, { accountsTopic, drive: topic, domain: resolvedDomain, imports, sync })
     return true
   }
-  const bound = await app.session.bindTopic({ domain, topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK },
+  const bound = await app.session.bindTopic({ domain: resolvedDomain, topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK },
     ...(module === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}) })
   if (bound.ok === false) throw new Error(`OS_TOPIC_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   if (sync) await app.sync()
@@ -464,19 +467,20 @@ export async function bindOsServicesFromBytes(app, options = /** @type {OsServic
  * @returns {Promise<BindTopicParams[]>}
  */
 export async function prepareOsServiceBindingsFromBytes(app, {
-  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
+  accountsTopic, domain, mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
 } = /** @type {PrepareOsServiceBindingsFromBytesOptions} */ ({})) {
   checkSudoRules({ minQuorum, voters })
   const topics = /** @type {[string, string][]} */ ([['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null))
+  const resolvedDomain = resolveTopicDomain(app, topics[0]?.[1] ?? accountsTopic, domain)
   const accountsDomain = app.session.domainOfTopic(accountsTopic)
   if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
-      (accountsDomain !== domain && !(pendingAccounts && accountsDomain === undefined)) || topics.some(([, topic]) =>
-        topic === accountsTopic || app.session.domainOfTopic(topic) !== domain || app.session.authority?.latest().registers.bindings.has(topic))) {
+      (accountsDomain !== resolvedDomain && !(pendingAccounts && accountsDomain === undefined)) || topics.some(([, topic]) =>
+        topic === accountsTopic || app.session.domainOfTopic(topic) !== resolvedDomain || app.session.authority?.latest().registers.bindings.has(topic))) {
     throw new Error('OS_SERVICE_TOPICS_INVALID')
   }
   const { module, imports } = await putOsServices(app)
   return topics.map(([exportName, topic]) =>
-    ({ domain, topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) }))
+    ({ domain: resolvedDomain, topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) }))
 }
 
 /**
@@ -539,9 +543,6 @@ function checkSudoRules(/** @type {{ minQuorum: number, voters: string }} */ { m
 const osServiceConfig = (/** @type {string} */ exportName, /** @type {{ accountsTopic: string, minQuorum: number, voters: string }} */ { accountsTopic, minQuorum, voters }) => exportName === 'sudo'
   ? { accountsTopic, takesFrom: [accountsTopic], ...RUN_CLOCK, ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
   : { accountsTopic, takesFrom: [accountsTopic], ...RUN_CLOCK }
-
-const canonicalJson = (/** @type {unknown} */ value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
-  ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v)
 
 /** @param {Pick<OsBindApp, 'cas'>} app */
 async function putOsServices(app) {
@@ -622,7 +623,7 @@ export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, 
 export async function createOsFromBytes(app, {
   name,
   shellWasmBytes,
-  domain = 'os',
+  domain,
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
@@ -633,10 +634,11 @@ export async function createOsFromBytes(app, {
   sudoTopic = null,
 } = /** @type {CreateOsFromBytesOptions} */ ({})) {
   const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const host = await installOsHostFromBytes(app.cas, {
     shellWasmBytes, packages, maxFuel, maxMemoryBytes,
   })
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
+  return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy,
     config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
 }
 
@@ -659,7 +661,7 @@ export async function createOsFromBytes(app, {
 export async function createOsFromImage(app, {
   name,
   image,
-  domain = 'os',
+  domain,
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
@@ -673,10 +675,11 @@ export async function createOsFromImage(app, {
   alsoBind = null,
 } = /** @type {CreateOsFromImageOptions} */ ({})) {
   const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
   const allJobs = /** @type {JobMap} */ (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, alsoBind,
+  return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
     config: { ...config, osImage: image, ...(imageDigest !== null ? { image: imageDigest } : {}) } })
 }
 
@@ -1032,14 +1035,15 @@ const STANDARD_WRITES = new RegExp(READ_ONLY_COMMANDS.standardWrites, 'u')
  * credential its write carries, so the fold alone decides it.
  */
 /** @param {OsApp} app @param {string} topic @param {string} [domain] @param {readonly string[] | null} [writes] */
-export async function osWriteCapability(app, topic, domain = 'os', writes = null) {
+export async function osWriteCapability(app, topic, domain = undefined, writes = null) {
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const authority = app.session?.authority
   const me = app.publicKeyHex ?? app.session?.identity?.publicKeyHex
   const joined = typeof app.isReader === 'function' && app.isReader()
   const mayWrite = (/** @type {string} */ t) => !joined || typeof authority?.can !== 'function' || typeof me !== 'string' ||
     authority.can(me, 'write', t, Number.MAX_SAFE_INTEGER)
   if (writes !== null) return [...new Set(writes.map(String))].filter(mayWrite).sort()
-  const topics = app.genesis?.domains?.find?.(d => d.domain === domain)?.topics ?? []
+  const topics = app.genesis?.domains?.find?.(d => d.domain === resolvedDomain)?.topics ?? []
   const environment = /** @type {Pick<OsState, 'policy'> | null} */ (await app.query(topic, { query: 'environment' }).catch(() => null))
   const policy = Array.isArray(environment?.policy?.writes) ? new Set(environment.policy.writes) : null
   return topics.filter(t => (policy !== null ? policy.has(t) : STANDARD_WRITES.test(t)) && mayWrite(t)).sort()
@@ -1051,10 +1055,11 @@ export async function osWriteCapability(app, topic, domain = 'os', writes = null
  * @param {{ name: string, accountName?: string, operationId?: string, domain?: string }} options
  * @returns {Promise<OsSummary>}
  */
-export async function claimOsAccount(app, { name, accountName, operationId, domain = 'os' } = /** @type {{ name: string, accountName?: string, operationId?: string, domain?: string }} */ ({})) {
+export async function claimOsAccount(app, { name, accountName, operationId, domain } = /** @type {{ name: string, accountName?: string, operationId?: string, domain?: string }} */ ({})) {
   const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const op = await submitOperation(app, {
-    domain, operationId,
+    domain: resolvedDomain, operationId,
     updates: [{ topic, command: 'account', input: { name: accountName } }],
   })
   const settled = await observeOperation(op)
@@ -1141,7 +1146,7 @@ async function runCommand(app, {
   maxFuel = null,
   pure = false,
   terminal = false,
-  domain = 'os',
+  domain,
   operationId = null,
   // `auto`: a read-only command (`likelyReadOnlyShellCommand`) runs as a simulation and is
   // submitted only if it wrote; any other is submitted at once (submit-first) and its local fold
@@ -1157,6 +1162,7 @@ async function runCommand(app, {
 } = /** @type {RunOnOsOptions} */ ({})) {
   if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
   const topic = osTopic(name)
+  const resolvedDomain = resolveTopicDomain(app, topic, domain)
   const id = operationId ?? `os.${globalThis.crypto.randomUUID()}`
   const command = {
     ...(argv !== null ? { argv: argv.map(String) } : { cmd: String(cmd ?? '') }),
@@ -1170,9 +1176,9 @@ async function runCommand(app, {
     (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
   const skipAccountCount = !simulateFirst || ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
   const [capability, before] = skipAccountCount
-    ? [await osWriteCapability(app, topic, domain, writes), null]
+    ? [await osWriteCapability(app, topic, resolvedDomain, writes), null]
     : await Promise.all([
-      osWriteCapability(app, topic, domain, writes),
+      osWriteCapability(app, topic, resolvedDomain, writes),
       /** @type {Promise<{ count: number } | null>} */ (app.query(topic, { query: 'accountCount' })),
     ])
   const runInput = {
@@ -1401,11 +1407,12 @@ export async function installWasiToolPackage(app, {
   bytes,
   description = '',
   osTopic = 'os/desktop',
-  domain = 'os',
+  domain,
   operationId = `os.installPkg.${globalThis.crypto.randomUUID()}`,
 } = /** @type {InstallWasiToolPackageOptions} */ ({})) {
+  const resolvedDomain = resolveTopicDomain(app, osTopic, domain)
   const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  const part = isSealed(app, domain) ? 'private' : 'public'
+  const part = isSealed(app, resolvedDomain) ? 'private' : 'public'
   const entryPath = `bin/${name}.wasm`
   const { hash } = await putBlobDag(app.cas, raw, part)
   const wasmRef = casRef(hash)
@@ -1421,7 +1428,7 @@ export async function installWasiToolPackage(app, {
     },
   }, part)
   const op = await submitOperation(app, {
-    domain,
+    domain: resolvedDomain,
     operationId,
     updates: [{
       topic: osTopic,

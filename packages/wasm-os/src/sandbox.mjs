@@ -25,6 +25,7 @@ import { forkComputer, snapshotVfsEntries } from './fork.mjs'
 import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.mjs'
 import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.mjs'
 import { binaryOutputNote, osTopic, runOnOs } from './os-browser.mjs'
+import { resolveTopicDomain } from './internal/util.mjs'
 import { isSealed } from './run-output.mjs'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.mjs'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.mjs'
@@ -669,7 +670,7 @@ const EXT_TO_LANG = Object.freeze(/** @type {Record<string, string>} */ ({
 function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOptions} */ {
   rootApp = target,
   name = 'dev',
-  domain = 'os',
+  domain: rawDomain,
   drive = 'vfs',
   dbTopic = 'db',
   sourceTopic = 'source',
@@ -683,6 +684,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
   timings = latency ? new Map() : null,
 } = {}) {
   const topic = osTopic(name)
+  const domain = resolveTopicDomain(rootApp, topic, rawDomain)
   // What reads files stored by reference and long output: a fork has a store of its own
   const stored = target.content ? target : rootApp
   // Fixed labels only. No path, payload, command text or per-request samples.
