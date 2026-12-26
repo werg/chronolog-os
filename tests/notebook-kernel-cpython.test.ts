@@ -147,7 +147,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   const pyJob = present(osCfg.jobs).python
   const descriptorRef = typeof pyJob === 'string' ? pyJob : pyJob.descriptor
   const makeKernel = (app: OsApp, win: string) => createKernelSession({
-    transport: procTreeKernelTransport(app, { simulate: input => present(app.simulate)(input) }),
+    transport: procTreeKernelTransport(app, { simulate: input => app.simulate!(input) }),
     window: win, descriptorRef, cellFuel: PYTHON_FUEL, quantumFuel: QUANTUM_FUEL,
   })
   const text = (reply: KernelReply | null | undefined) => (reply?.outputs ?? []).map(out => {

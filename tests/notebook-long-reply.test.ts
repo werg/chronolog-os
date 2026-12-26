@@ -82,7 +82,7 @@ async function page(t: test.TestContext, visibility: 'public' | 'private') {
 }
 const plot = (reply: KernelReply | null | undefined) => present(present(reply).outputs[0].data)['image/png']
 const kernelOf = (app: OsApp, descriptorRef: string) => createKernelSession({ window: 'nb', descriptorRef, cellFuel: 40_000_000,
-  transport: procTreeKernelTransport(app, { simulate: input => present(app.simulate)(input) }) })
+  transport: procTreeKernelTransport(app, { simulate: input => app.simulate!(input) }) })
 
 test('plots of 100 KB and 200 KB show, for who ran the cell and for another member', { timeout: 120_000 }, async t => {
   const { app, bob, descriptorRef } = await page(t, 'public')

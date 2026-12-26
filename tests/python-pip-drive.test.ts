@@ -97,7 +97,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   await g.app.sync()
   const descriptorRef = (present(osDevConfig(g.app).jobs).python as JobSpec).descriptor
   const kernel = (app: OsApp, window: string) => createKernelSession({
-    transport: procTreeKernelTransport(app, { simulate: input => present(app.simulate)(input) }), window, descriptorRef, cellFuel: CELL_FUEL,
+    transport: procTreeKernelTransport(app, { simulate: input => app.simulate!(input) }), window, descriptorRef, cellFuel: CELL_FUEL,
   })
 
   // Nearest refusal: before the install, numpy is nowhere on the path.
