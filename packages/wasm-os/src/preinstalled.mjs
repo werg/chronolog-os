@@ -6,10 +6,10 @@
 // the files from the repository (os.mjs); a page serves the same files and passes its own reader.
 import { casRef, encodeTreeNode, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { PYTHON_LIMITS, pythonEnv } from './jobs.mjs'
-import { putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.mjs'
+import { pinnedWasiToolBuilds, putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.mjs'
 
 /** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
-/** @import { ProgramLimits } from './wasi-package.mjs' */
+/** @import { ProgramLimits, ToolBuildsIndex } from './wasi-package.mjs' */
 /** @typedef {(path: string) => Uint8Array | Promise<Uint8Array>} ImageReader the bytes of a path below the artifacts directory */
 /** @typedef {((deflated: Uint8Array, size: number) => Uint8Array | ArrayBuffer) | null} InflateRaw */
 /** @typedef {{ name: string, aliasOf?: string, limits?: ProgramLimits }} PreinstalledCommand */
@@ -107,9 +107,10 @@ async function withCasBatch(cas, fn) {
  * @param {PreinstalledPackage} pkg
  * @param {ImageReader} read
  * @param {(command: PreinstalledCommand) => boolean} [include]
+ * @param {{ toolBuilds?: ToolBuildsIndex | null }} [options]
  * @returns {Promise<{ commands: Record<string, string>, libRoot: string | null }>} the ref of each command
  */
-export async function putConvertedPackage(cas, pkg, read, include = () => true) {
+export async function putConvertedPackage(cas, pkg, read, include = () => true, { toolBuilds = null } = {}) {
   const wanted = pkg.commands.filter(include)
   /** @type {Record<string, string>} */
   const commands = {}
@@ -120,19 +121,24 @@ export async function putConvertedPackage(cas, pkg, read, include = () => true) 
     const loaded = await mapBounded(pkg.data, PAGE_CONCURRENCY, async path => /** @type {const} */ ([path, await read(path)]))
     libRoot = (await putTreeDag(cas, Object.fromEntries(loaded), 'public')).ref
   }
-  /** @type {Map<string, { ref: string, limits: ProgramLimits }>} */
+  /** @type {Map<string, { ref: string, bytes: Uint8Array, limits: ProgramLimits }>} */
   const programs = new Map()
   for (const command of wanted) {
     const file = command.aliasOf ?? command.name
     if (!programs.has(file)) {
       const bytes = await read(`bin/${file}`)
-      programs.set(file, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
+      programs.set(file, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), bytes, limits: commandLimits(bytes) })
     }
-    const { ref, limits } = /** @type {{ ref: string, limits: ProgramLimits }} */ (programs.get(file)) // set above
+    const { ref, bytes, limits } = /** @type {{ ref: string, bytes: Uint8Array, limits: ProgramLimits }} */ (programs.get(file)) // set above
+    const finalLimits = command.limits !== undefined ? toolLimits(command.limits) : limits
+    const builds = toolBuilds && typeof finalLimits.maxMemoryBytes === 'number'
+      ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: finalLimits.maxMemoryBytes })
+      : null
     commands[command.name] = (await putWasiToolPackage(cas, {
       name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot,
       description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
-      limits: command.limits !== undefined ? toolLimits(command.limits) : limits,
+      limits: finalLimits,
+      builds,
     })).ref
   }
   return { commands, libRoot }
@@ -143,10 +149,10 @@ export async function putConvertedPackage(cas, pkg, read, include = () => true) 
  * bytes of `<attr>/<path>` below the artifacts directory. The first package in the index to claim a
  * command name keeps it.
  * @param {ContentAddressedStore} cas
- * @param {{ index: PreinstalledIndex, readFile: ImageReader }} options
+ * @param {{ index: PreinstalledIndex, readFile: ImageReader, toolBuilds?: ToolBuildsIndex | null }} options
  * @returns {Promise<Record<string, string>>}
  */
-export async function imagePackages(cas, { index, readFile } = /** @type {{ index: PreinstalledIndex, readFile: ImageReader }} */ ({})) {
+export async function imagePackages(cas, { index, readFile, toolBuilds = null } = /** @type {{ index: PreinstalledIndex, readFile: ImageReader, toolBuilds?: ToolBuildsIndex | null }} */ ({})) {
   if (index?.format !== PREINSTALLED_FORMAT || !Array.isArray(index.packages)) throw new Error('PREINSTALLED_INDEX_INVALID')
   return withCasBatch(cas, async store => {
     /** @type {Record<string, string>} */
@@ -157,7 +163,7 @@ export async function imagePackages(cas, { index, readFile } = /** @type {{ inde
         if (!(bytes instanceof Uint8Array)) throw new Error(`PREINSTALLED_FILE_MISSING:${pkg.attr}/${path}`)
         return bytes
       }
-      const stored = await putConvertedPackage(store, pkg, read, command => !Object.hasOwn(map, command.name))
+      const stored = await putConvertedPackage(store, pkg, read, command => !Object.hasOwn(map, command.name), { toolBuilds })
       Object.assign(map, stored.commands)
     }
     return map

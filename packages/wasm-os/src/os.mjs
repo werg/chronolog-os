@@ -21,7 +21,7 @@ import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages,
 import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_LIMITS, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
-import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex } from './wasi-package.mjs'
+import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex, toolLimits } from './wasi-package.mjs'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.mjs'
 import {
   base64ToBytes,
@@ -274,11 +274,15 @@ function installedToolBuilds(dir) {
   return toolBuildsIndex(index)
 }
 
+export const PREBUILT_NIX_TOOLS = Object.freeze(['nano', 'sqlite3', 'bc', 'jq', 'git', 'lua'])
+
 /**
  * The programs whose builds the image pins, as the pack step builds them: `{ name, bytes,
- * maxMemoryBytes }` for the shell and every coding tool of TOOL_BUILD_MIN_BYTES or more.
+ * maxMemoryBytes }` for the shell, every coding tool of TOOL_BUILD_MIN_BYTES or more, and the top
+ * interactive nixpkgs tools present in `preinstalled.json`.
+ * @param {ImageDir} [options]
  */
-export function imageToolBuildSources() {
+export function imageToolBuildSources({ dir = PREINSTALLED_DIR } = {}) {
   /** @type {{ name: string, bytes: Uint8Array, maxMemoryBytes: number | undefined }[]} */
   const out = []
   const seen = new Set()
@@ -290,6 +294,26 @@ export function imageToolBuildSources() {
     const bytes = new Uint8Array(readFileSync(path))
     if (bytes.byteLength < TOOL_BUILD_MIN_BYTES) continue
     out.push({ name, bytes, maxMemoryBytes: { ...commandLimits(bytes), ...spec.limits }.maxMemoryBytes })
+  }
+  const indexPath = resolve(dir, 'preinstalled.json')
+  if (existsSync(indexPath)) {
+    const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+    const wanted = new Set(PREBUILT_NIX_TOOLS)
+    const claimed = new Set()
+    for (const pkg of index?.packages ?? []) {
+      for (const command of pkg.commands ?? []) {
+        if (!wanted.has(command.name) || claimed.has(command.name)) continue
+        claimed.add(command.name)
+        const file = command.aliasOf ?? command.name
+        const binPath = resolve(dir, 'artifacts', pkg.attr, 'bin', file)
+        if (!existsSync(binPath) || seen.has(binPath)) continue
+        seen.add(binPath)
+        const bytes = new Uint8Array(readFileSync(binPath))
+        if (bytes.byteLength < TOOL_BUILD_MIN_BYTES) continue
+        const limits = command.limits !== undefined ? toolLimits(command.limits) : commandLimits(bytes)
+        out.push({ name: command.name, bytes, maxMemoryBytes: limits.maxMemoryBytes })
+      }
+    }
   }
   return out
 }
@@ -366,7 +390,7 @@ export function preinstalledPackages(cas, { dir = PREINSTALLED_DIR, includeCodin
       includeCodingTools ? defaultCodingPackages(cas, { toolBuilds }) : Promise.resolve({}),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       existsSync(resolve(dir, 'python.json')) ? preinstalledPython(cas, { dir }).then(python => python.packages) : Promise.resolve({}),
-      imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile }),
+      imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), readFile, toolBuilds }),
     ])
     const image = { ...codingPkgs, ...clangPkgs, ...pythonPkgs, ...commands }
     if (!includeCodingTools) return image

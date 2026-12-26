@@ -303,6 +303,7 @@ test('a link reads only what it needs of the libraries, so an empty program cost
   const compiled = await sh('cd /mnt && cc -c e.c', { files }), linked = await sh('cd /mnt && cc e.o -o e && wc -c < e')
   assert.deepEqual([compiled.exitCode, linked.exitCode], [0, 0], linked.stderr)
   assert.ok(Number(linked.stdout) < 60_000, linked.stdout)
+  assert.ok(linked.usage && compiled.usage)
   assert.ok(linked.usage.wasmOps < 4 * compiled.usage.wasmOps, `${linked.usage.wasmOps} to link, ${compiled.usage.wasmOps} to compile`)
 })
 

@@ -63,7 +63,9 @@ test('the image\'s base64 runs for a proof as it is, with the same outcome', asy
   requireImageFiles()
   const { run, program, module } = await recorded({ ...BASE64, file: join(PREINSTALLED_DIR, 'artifacts/basez/bin/basez') })
   assert.equal(module, program)
-  assert.deepEqual([run.output.stdout, run.output.exitCode, run.statement.module], ['cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n', 0, program])
+  const output = /** @type {{ stdout?: string, exitCode?: number } | null} */ (run.output)
+  assert.ok(output && typeof output === 'object')
+  assert.deepEqual([output.stdout, output.exitCode, run.statement.module], ['cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n', 0, program])
 })
 
 test('a run of a program that throws and catches is proved as the module the runtime makes of it', async () => {
