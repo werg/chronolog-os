@@ -138,7 +138,8 @@ export function nixCatalogueObjects(source: NixCatalogueSource, refs: readonly C
           if (nodes.has(hash) || next >= packages.length) return
           const own = packages.findIndex((p, i) => i >= next && p.commands.some(c => parseCasRef(c.ref) === hash))
           if (own > next) packages.splice(next, 0, ...packages.splice(own, 1))
-          for (const item of await packageObjects(source, packages[next], options)) nodes.set(item.hash, item.bytes)
+          const pkg = packages[next]
+          if (pkg) for (const item of await packageObjects(source, pkg, options)) nodes.set(item.hash, item.bytes)
           next++
         })
         await loading

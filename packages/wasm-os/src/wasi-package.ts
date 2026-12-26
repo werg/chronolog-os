@@ -32,11 +32,12 @@ export function toolLowering(bytes: Uint8Array): 'main' | 'stopping' {
     let size = 0, shift = 0, byte
     do { byte = bytes[at++] ?? 0; size += (byte & 127) * 2 ** shift; shift += 7 } while (byte & 128)
     if (id === 2) {
-      for (let from = at; (from = bytes.indexOf(DLOPEN[0], from)) !== -1 && from < at + size; from++) {
+      const dlopen0 = DLOPEN[0]!
+      for (let from = at; (from = bytes.indexOf(dlopen0, from)) !== -1 && from < at + size; from++) {
         if (DLOPEN.every((b, i) => bytes[from + i] === b)) return 'main'
       }
     }
-    if (id >= 2) break
+    if (id !== undefined && id >= 2) break
     at += size
   }
   return TOOL_LOWERING
@@ -113,7 +114,8 @@ export async function pinnedWasiToolBuilds(value: unknown, wasmBytes: Uint8Array
   const index = toolBuildsIndex(value)
   if (index === null) return null
   const key = toolBuildKey(wasmBytes, maxMemoryBytes)
-  return Object.hasOwn(index.programs, key) ? { [key]: casRef(index.programs[key].root) } : null
+  const program = Object.hasOwn(index.programs, key) ? index.programs[key] : undefined
+  return program !== undefined ? { [key]: casRef(program.root) } : null
 }
 
 const PAGE = 65536

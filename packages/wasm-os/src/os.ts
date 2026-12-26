@@ -459,7 +459,9 @@ async function pythonContinuation(cas: Cas, dir: string, { python }: PythonImage
  */
 export async function preinstalledPythonRelease(cas: Cas, { name = 'cpython', dir = PREINSTALLED_DIR } = {}) {
   const { index, readFile, packages, continuation } = await preinstalledPython(cas, { dir })
-  const version = `${index.python.version}-image.${packages.python3.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
+  const pyRef = packages.python3
+  if (!pyRef) throw new Error('PREINSTALLED_PYTHON_MISSING')
+  const version = `${index.python.version}-image.${pyRef.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
   return { ref: await pythonInterpreterPackage(cas, { index, readFile, name, version, continuation }), version }
 }
 
@@ -847,7 +849,7 @@ const PROC_TREE_PROGRAM = 'chronolog/proc-tree'
 /** Whether `binding`'s module is the OS's process-tree reducer package (`putProcTreeProgram`), of any version. */
 async function isProcTreeBinding(app: OsBindApp, binding: Pick<TopicBinding, 'module'> | undefined) {
   const match = typeof binding?.module === 'string' ? /^cas:sha256-([0-9a-f]{64})$/u.exec(binding.module) : null
-  if (match === null) return false
+  if (match === null || match[1] === undefined) return false
   let node = await app.cas.get(match[1], 'public')
   if (node === null) {
     await fetchNodeAlone(app)(match[1])
@@ -1062,7 +1064,7 @@ export async function serveOsPreview(app: OsApp, {
   const server = createServer(async (req, res) => {
     try {
       const fullUrl = req.url || '/'
-      const rawUrl = fullUrl.split('?', 1)[0]
+      const rawUrl = fullUrl.split('?', 1)[0] ?? '/'
       const decoded = decodeURIComponent(rawUrl)
       if (decoded.includes('\0') || decoded.split('/').includes('..')) {
         res.writeHead(400, { 'content-type': 'text/plain' }); res.end('Bad Request'); return

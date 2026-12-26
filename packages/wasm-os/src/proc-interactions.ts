@@ -152,7 +152,9 @@ export function checkedInteraction(pid: string, proc: ProcView | null | undefine
     throw processRefusal('proc:prompt_changed')
   }
   const guarded = guardProcessInput(updates, { pid, proc, topic })
-  const { steps } = updates[0].input.arguments
+  const first = updates[0]
+  if (!first) throw processRefusal('proc:prompt_changed')
+  const { steps } = first.input.arguments
   if (!Array.isArray(steps) || !steps.at(-1)?.expect) throw processRefusal('proc:prompt_changed')
   const { write } = steps.at(-1).expect
   if (write !== undefined) {
@@ -349,10 +351,12 @@ export function roomTemplatePermissions(guests: GuestPolicy | null | undefined, 
 // environment and drive. Launch needs no extra describe request.
 /** The arguments of the `start` that follows an `exec` of `argv`. */
 export function terminalJobStart(argv: readonly string[], pid: string, cwd?: string): { pid: string, protectFile?: string, useTemplate?: boolean } {
-  if (argv.length === 2 && ['nano', 'rnano'].includes(argv[0].split('/').pop() ?? '') &&
-      typeof cwd === 'string' && !/^[-+]/u.test(argv[1]) && /^[\w./-]+$/u.test(argv[1])) {
+  const a0 = argv[0]
+  const a1 = argv[1]
+  if (argv.length === 2 && a0 !== undefined && a1 !== undefined && ['nano', 'rnano'].includes(a0.split('/').pop() ?? '') &&
+      typeof cwd === 'string' && !/^[-+]/u.test(a1) && /^[\w./-]+$/u.test(a1)) {
     const parts: string[] = []
-    for (const part of (argv[1].startsWith('/') ? argv[1] : `${cwd}/${argv[1]}`).split('/')) {
+    for (const part of (a1.startsWith('/') ? a1 : `${cwd}/${a1}`).split('/')) {
       if (part === '..') parts.pop()
       else if (part && part !== '.') parts.push(part)
     }
@@ -493,6 +497,7 @@ export function slimProcessTree<P extends ProcView>(procs: Record<string, P> | n
   for (const pid in procs) {
     if (!Object.hasOwn(procs, pid)) continue
     const proc = procs[pid]
+    if (proc === undefined) continue
     const slim = slimProcessRecord(proc)
     if (slim !== proc) {
       out ??= { ...procs }

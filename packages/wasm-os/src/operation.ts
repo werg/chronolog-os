@@ -324,7 +324,9 @@ export async function observeOperation(op: Submitted | { operationId?: string },
   try {
     if (read) return await read()
     if (from && phase === 'materialized') return await whenFolded(from.app, (op as LogOperation), from.topic)
-    return await ((op as unknown) as Record<string, () => unknown>)[phase]()
+    const fn = ((op as unknown) as Record<string, (() => unknown) | undefined>)[phase]
+    if (typeof fn !== 'function') throw new TypeError(`Operation has no phase '${phase}'`)
+    return await fn.call(op)
   } catch (error) { throw operationError(error, from?.operationId ?? op?.operationId, phase) }
 }
 

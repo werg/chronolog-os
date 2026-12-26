@@ -74,28 +74,28 @@ export function symbolCategory(name: string) {
 export function buildFailure(text: unknown, attr: string | null = null): BuildFailure {
   const s = String(text)
   const dep = [...s.matchAll(/builder for '\/nix\/store\/[0-9a-z]{32}-([^']+?)\.drv' failed/gu)].map(m => m[1])
-    .find(name => !name.startsWith('chronolog-autoport-'))
+    .find((name): name is string => name !== undefined && !name.startsWith('chronolog-autoport-'))
   const pkg = dep?.replace(/-static-wasm32-unknown-wasip1|-static-riscv64-unknown-linux-musl|-riscv64-unknown-linux-musl/u, '') ?? null
   const base = { dependency: pkg && attr && !pkg.startsWith(attr + '-') ? pkg : null }
   let m
-  if ((m = /AUTOPORT_NO_EXECUTABLES (\[.*\])/u.exec(s))) {
+  if ((m = /AUTOPORT_NO_EXECUTABLES (\[.*\])/u.exec(s)) && m[1] !== undefined) {
     const dropped: { name: string, reason: string }[] = JSON.parse(m[1])
     const scripts = dropped.filter(d => d.reason === 'script')
     return { ...base, kind: scripts.length && scripts.length === dropped.length ? 'script-only' : 'no-executables', category: scripts.length ? 'script-only' : 'no-executables', detail: dropped.map(d => `${d.name}: ${d.reason}`).join('; ').slice(0, 300) }
   }
   if (/error: timed out/u.test(s)) return { ...base, kind: 'timeout', category: 'timeout', detail: 'build exceeded the time limit' }
-  if ((m = /platform lacks an? (\w+) function/u.exec(s))) return { ...base, kind: 'gnulib-missing', category: symbolCategory(m[1]), detail: m[1] }
-  if ((m = /Please port gnulib (\S+)/u.exec(s))) return { ...base, kind: 'gnulib-port', category: 'posix-gap', detail: m[1] }
+  if ((m = /platform lacks an? (\w+) function/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'gnulib-missing', category: symbolCategory(m[1]), detail: m[1] }
+  if ((m = /Please port gnulib (\S+)/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'gnulib-port', category: 'posix-gap', detail: m[1] }
   if ((m = /No termio\/termios\/sgtty found|termios\.h' file not found/u.exec(s))) return { ...base, kind: 'missing-header', category: 'termios', detail: m[0] }
-  if ((m = /fatal error: '([^']+)' file not found/u.exec(s))) return { ...base, kind: 'missing-header', category: symbolCategory(m[1]), detail: m[1] }
-  if ((m = /(?:undeclared identifier|undeclared function|undeclared library function) '(\w+)'/u.exec(s))) return { ...base, kind: 'undeclared', category: symbolCategory(m[1]), detail: m[1] }
-  if ((m = /undefined symbol: (\w+)/u.exec(s))) return { ...base, kind: 'link', category: symbolCategory(m[1]), detail: m[1] }
-  if ((m = /incomplete (?:definition of )?type '(struct \w+)'/u.exec(s))) return { ...base, kind: 'incomplete-type', category: symbolCategory(m[1]), detail: m[1] }
-  if ((m = /configure: error: ([^\n]+)/u.exec(s))) return { ...base, kind: 'configure', category: /wait\.h|fork/u.test(m[1]) ? 'processes' : 'configure', detail: m[1].slice(0, 200) }
+  if ((m = /fatal error: '([^']+)' file not found/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'missing-header', category: symbolCategory(m[1]), detail: m[1] }
+  if ((m = /(?:undeclared identifier|undeclared function|undeclared library function) '(\w+)'/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'undeclared', category: symbolCategory(m[1]), detail: m[1] }
+  if ((m = /undefined symbol: (\w+)/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'link', category: symbolCategory(m[1]), detail: m[1] }
+  if ((m = /incomplete (?:definition of )?type '(struct \w+)'/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'incomplete-type', category: symbolCategory(m[1]), detail: m[1] }
+  if ((m = /configure: error: ([^\n]+)/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'configure', category: /wait\.h|fork/u.test(m[1]) ? 'processes' : 'configure', detail: m[1].slice(0, 200) }
   if (/Exec format error/u.test(s)) return { ...base, kind: 'runs-host-programs', category: 'build-system', detail: 'the build executes programs it compiled for the target' }
-  if ((m = /(cargo|rustc|go build|ghc)[^\n]*error/u.exec(s))) return { ...base, kind: 'toolchain', category: m[1], detail: m[0].slice(0, 200) }
+  if ((m = /(cargo|rustc|go build|ghc)[^\n]*error/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'toolchain', category: m[1], detail: m[0].slice(0, 200) }
   if (/Refusing to evaluate|is marked as broken|not supported on|unsupported/u.test(s)) return { ...base, kind: 'eval', category: 'eval', detail: nixErrorLine(s) }
-  if ((m = /error: ([^\n]+)/u.exec(s))) return { ...base, kind: 'compile', category: 'other', detail: m[1].slice(0, 200) }
+  if ((m = /error: ([^\n]+)/u.exec(s)) && m[1] !== undefined) return { ...base, kind: 'compile', category: 'other', detail: m[1].slice(0, 200) }
   return { ...base, kind: 'unknown', category: 'other', detail: nixErrorLine(s) }
 }
 
@@ -105,7 +105,7 @@ export function failedDrvPath(text: unknown) {
   const logHint = /nix log\s+(\/nix\/store\/[0-9a-z]{32}-[^\s'"]+\.drv)/u.exec(s)
   if (logHint) return logHint[1]
   const matches = [...s.matchAll(/builder for '(\/nix\/store\/[0-9a-z]{32}-[^']+?\.drv)' failed/gu)]
-  return matches.map(m => m[1]).find(p => !p.includes('chronolog-autoport-')) ?? matches[0]?.[1] ?? null
+  return matches.map(m => m[1]).find((p): p is string => p !== undefined && !p.includes('chronolog-autoport-')) ?? matches[0]?.[1] ?? null
 }
 
 /** `nix build` an autoport output; `rebuild` repeats the build and fails if the bytes differ. */
@@ -244,8 +244,10 @@ export async function packageOutput(cas: Cas, dir: string, { build: built = null
   }
   const commands: PackagedCommand[] = manifest.binaries.map(b => {
     const { file, sha256: digest, bytes } = programOf(b)
+    const pkgRef = refs[b.name]
+    if (pkgRef === undefined) throw new Error('AUTOPORT_COMMAND_REF_MISSING:' + b.name)
     const imports = formatOf(manifest.target) === 'wasm' ? extensionImports((read(file) as Uint8Array<ArrayBuffer>)) : []
-    return { name: b.name, pkgRef: refs[b.name], sha256: digest, bytes, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(b.limits ? { limits: b.limits } : {}), ...(imports.length ? { imports } : {}) }
+    return { name: b.name, pkgRef, sha256: digest, bytes, ...(b.aliasOf ? { aliasOf: b.aliasOf } : {}), ...(b.limits ? { limits: b.limits } : {}), ...(imports.length ? { imports } : {}) }
   })
   const description = `${manifest.pname} ${manifest.version} (nixpkgs ${manifest.attr})`
   const pkg: PackageManifest = {

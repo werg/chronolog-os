@@ -60,9 +60,9 @@ async function interpret({ args, dirs, interpreter: { home, wasm }, stderr }: Py
     return error
   }
   const posix = {
-    fd_stat: (fd: number, out: number) => withMode(preview1.fd_filestat_get(fd, out), out),
+    fd_stat: (fd: number, out: number) => withMode(preview1.fd_filestat_get!(fd, out), out),
     path_stat: (fd: number, follow: number, path: number, length: number, out: number) =>
-      withMode(preview1.path_filestat_get(fd, follow, path, length, out), out),
+      withMode(preview1.path_filestat_get!(fd, follow, path, length, out), out),
   }
   // No library is loaded here, and of the interpreter's own functions it needs to know nothing (255)
   const paramCounts = (from: number, count: number, out: number) => {

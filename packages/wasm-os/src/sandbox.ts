@@ -358,13 +358,13 @@ export function parseUnifiedPatch(patchText: string): PatchFile[] {
   const files: PatchFile[] = []
   let i = 0
   const stripPrefix = (raw: string) => {
-    const clean = raw.split('\t')[0].trim()
+    const clean = (raw.split('\t')[0] ?? '').trim()
     if (clean === '/dev/null') return null
     const stripped = clean.replace(/^[ab]\//u, '')
     return stripped.startsWith('/') ? stripped : '/' + stripped
   }
   while (i < lines.length) {
-    const line = lines[i]
+    const line = lines[i]!
     if (!line.startsWith('--- ')) { i += 1; continue }
     const oldRaw = line.slice(4)
     const next = lines[i + 1]
@@ -376,8 +376,8 @@ export function parseUnifiedPatch(patchText: string): PatchFile[] {
     if (!oldPath && !newPath) throw sandboxError('SANDBOX_PATCH_FAILED', 'Patch file entry has neither old nor new path.')
     i += 2
     const hunks: PatchHunk[] = []
-    while (i < lines.length && !lines[i].startsWith('--- ') && !lines[i].startsWith('diff --git ')) {
-      const hdr = lines[i]
+    while (i < lines.length && !lines[i]!.startsWith('--- ') && !lines[i]!.startsWith('diff --git ')) {
+      const hdr = lines[i]!
       if (!hdr.startsWith('@@ ')) { i += 1; continue }
       const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u.exec(hdr)
       if (!m) throw sandboxError('SANDBOX_PATCH_FAILED', `Malformed hunk header: ${hdr}`)
@@ -390,7 +390,7 @@ export function parseUnifiedPatch(patchText: string): PatchFile[] {
       let seenOld = 0
       let seenNew = 0
       while (i < lines.length && (seenOld < oldCount || seenNew < newCount)) {
-        const hl = lines[i]
+        const hl = lines[i]!
         if (hl === '\\ No newline at end of file') { i += 1; continue }
         const tag = hl[0]
         if (tag === ' ') { hunkLines.push({ tag: ' ', text: hl.slice(1) }); seenOld += 1; seenNew += 1 }
@@ -422,13 +422,13 @@ function applyHunksToText(beforeText: string, hunks: PatchHunk[], pathLabel: str
     if (startIdx < cursor || startIdx > origLines.length) {
       throw sandboxError('SANDBOX_PATCH_FAILED', `Hunk out of range at line ${hunk.oldStart} in ${pathLabel}`)
     }
-    while (cursor < startIdx) out.push(origLines[cursor++])
+    while (cursor < startIdx) out.push(origLines[cursor++]!)
     for (const hl of hunk.lines) {
       if (hl.tag === ' ') {
         if (origLines[cursor] !== hl.text) {
           throw sandboxError('SANDBOX_PATCH_FAILED', `Patch context mismatch at line ${cursor + 1} in ${pathLabel}`)
         }
-        out.push(origLines[cursor++])
+        out.push(origLines[cursor++]!)
       } else if (hl.tag === '-') {
         if (origLines[cursor] !== hl.text) {
           throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch at line ${cursor + 1} in ${pathLabel}`)
@@ -439,7 +439,7 @@ function applyHunksToText(beforeText: string, hunks: PatchHunk[], pathLabel: str
       }
     }
   }
-  while (cursor < origLines.length) out.push(origLines[cursor++])
+  while (cursor < origLines.length) out.push(origLines[cursor++]!)
   return out.length === 0 ? '' : out.join('\n') + '\n'
 }
 
@@ -467,36 +467,36 @@ export function extractSymbols(source: string | null | undefined, path = '') {
   const symbols: CodeSymbol[] = []
   const push = (kind: string, name: string, line: number, signature: string) => symbols.push({ name, kind, line, signature: signature.trim().slice(0, 140) })
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
+    const line = lines[i]!
     const n = i + 1
     if (ext === 'py') {
       const cls = /^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b/u.exec(line)
-      if (cls) { push('class', cls[2], n, line); continue }
+      if (cls) { push('class', cls[2]!, n, line); continue }
       const fn = /^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/u.exec(line)
-      if (fn) { push(fn[1].length > 0 ? 'method' : 'function', fn[2], n, line); continue }
+      if (fn) { push(fn[1]!.length > 0 ? 'method' : 'function', fn[2]!, n, line); continue }
     } else if (ext === 'rs') {
       const m = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait|mod|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b/u.exec(line)
-      if (m) { push(m[1] === 'fn' ? 'function' : m[1], m[2], n, line); continue }
+      if (m) { push(m[1] === 'fn' ? 'function' : m[1]!, m[2]!, n, line); continue }
     } else if (ext === 'go') {
       const fn = /^func\s+(?:\([^)]+\)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/u.exec(line)
-      if (fn) { push('function', fn[1], n, line); continue }
+      if (fn) { push('function', fn[1]!, n, line); continue }
       const ty = /^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(struct|interface)\b/u.exec(line)
-      if (ty) { push(ty[2], ty[1], n, line); continue }
+      if (ty) { push(ty[2]!, ty[1]!, n, line); continue }
     } else if (['c', 'h', 'cc', 'cpp', 'hpp'].includes(ext)) {
       const ty = /^(?:typedef\s+)?(struct|enum|union|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b/u.exec(line)
-      if (ty) { push(ty[1], ty[2], n, line); continue }
+      if (ty) { push(ty[1]!, ty[2]!, n, line); continue }
       const fn = /^[A-Za-z_][A-Za-z0-9_\s*]+?\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*\{/u.exec(line)
-      if (fn && !['if', 'for', 'while', 'switch', 'return'].includes(fn[1])) { push('function', fn[1], n, line); continue }
+      if (fn && !['if', 'for', 'while', 'switch', 'return'].includes(fn[1]!)) { push('function', fn[1]!, n, line); continue }
     } else {
       // JS / TS / MJS / TSX default
       const cls = /^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/u.exec(line)
-      if (cls) { push('class', cls[1], n, line); continue }
+      if (cls) { push('class', cls[1]!, n, line); continue }
       const fn = /^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/u.exec(line)
-      if (fn) { push('function', fn[1], n, line); continue }
+      if (fn) { push('function', fn[1]!, n, line); continue }
       const arrow = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/u.exec(line)
-      if (arrow) { push('function', arrow[1], n, line); continue }
+      if (arrow) { push('function', arrow[1]!, n, line); continue }
       const iface = /^\s*(?:export\s+)?(interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/u.exec(line)
-      if (iface) { push(iface[1], iface[2], n, line); continue }
+      if (iface) { push(iface[1]!, iface[2]!, n, line); continue }
     }
   }
   return symbols
@@ -602,28 +602,28 @@ export function parseDiagnostics(output: string | null | undefined) {
   const lines = text.split('\n')
   const summary = lines.findIndex(line => line.trim() === '✖ failing tests:')
   for (let at = Math.max(summary, 0); summary >= 0 && at < lines.length; at++) {
-    const m = /^✖ (.+) \([\d.]+ms\)$/u.exec(lines[at].trim())
-    if (m) failedTests.push({ name: m[1], message: (lines[at + 1] ?? '').trim(), runner: 'node:test' })
+    const m = /^✖ (.+) \([\d.]+ms\)$/u.exec(lines[at]!.trim())
+    if (m) failedTests.push({ name: m[1]!, message: (lines[at + 1] ?? '').trim(), runner: 'node:test' })
   }
   for (const line of lines) {
     const t = line.trim()
     if (!t) continue
     let m
     if ((m = /^not ok\s*-\s*([^:]+)(?::\s*(.*))?$/u.exec(t))) {
-      failedTests.push({ name: m[1].trim(), message: (m[2] ?? '').trim(), runner: 'node:test' })
+      failedTests.push({ name: m[1]!.trim(), message: (m[2] ?? '').trim(), runner: 'node:test' })
     } else if ((m = /^FAILED\s+([^\s]+)(?:\s*-\s*(.*))?$/u.exec(t))) {
-      failedTests.push({ name: m[1].trim(), message: (m[2] ?? '').trim(), runner: 'pytest' })
+      failedTests.push({ name: m[1]!.trim(), message: (m[2] ?? '').trim(), runner: 'pytest' })
     } else if ((m = /^([^\s:][^:]*\.[a-zA-Z0-9]+):(\d+)(?::(\d+))?:\s*(error|warning|note)?\s*:?\s*(.+)$/u.exec(t))) {
       const key = `${m[1]}:${m[2]}:${m[5]}`
       if (!seenDiag.has(key)) {
         seenDiag.add(key)
-        diagnostics.push({ file: m[1], line: Number(m[2]), col: m[3] ? Number(m[3]) : null, severity: m[4] ?? 'error', message: m[5].trim() })
+        diagnostics.push({ file: m[1]!, line: Number(m[2]), col: m[3] ? Number(m[3]) : null, severity: m[4] ?? 'error', message: m[5]!.trim() })
       }
     } else if ((m = /^File "([^"]+)", line (\d+)(?:, in (.+))?$/u.exec(t))) {
       const key = `${m[1]}:${m[2]}`
       if (!seenDiag.has(key)) {
         seenDiag.add(key)
-        diagnostics.push({ file: m[1], line: Number(m[2]), col: null, severity: 'error', message: m[3] ? `in ${m[3]}` : 'traceback' })
+        diagnostics.push({ file: m[1]!, line: Number(m[2]), col: null, severity: 'error', message: m[3] ? `in ${m[3]}` : 'traceback' })
       }
     }
   }
@@ -1069,7 +1069,7 @@ function buildSandbox(target: SandboxApp, {
       for (const line of run.stdout.split('\n')) {
         if (!line) continue
         const m = /^([^:]+):(\d+):(.*)$/u.exec(line)
-        if (m) matches.push({ path: m[1], line: Number(m[2]), text: m[3] })
+        if (m) matches.push({ path: m[1] ?? null, line: Number(m[2]), text: m[3] ?? '' })
         else matches.push({ path: null, line: null, text: line })
         if (matches.length >= maxResults) break
       }
@@ -1130,7 +1130,7 @@ function buildSandbox(target: SandboxApp, {
     if (makeText) {
       for (const line of makeText.split('\n')) {
         const m = /^([A-Za-z0-9_.-]+)\s*:/u.exec(line)
-        if (m && !m[1].startsWith('.')) makeTargets.push(m[1])
+        if (m?.[1] !== undefined && !m[1].startsWith('.')) makeTargets.push(m[1])
       }
     }
     let gitInfo: { hasRepo: boolean, branch: string | null } = { hasRepo: false, branch: null }
@@ -1154,7 +1154,10 @@ function buildSandbox(target: SandboxApp, {
 
   if (timings) {
     const methods = ((fsApi as unknown) as Record<string, Function>)
-    for (const key of Object.keys(methods)) methods[key] = timed('fs.' + key, methods[key])
+    for (const key of Object.keys(methods)) {
+      const fn = methods[key]
+      if (fn !== undefined) methods[key] = timed('fs.' + key, fn)
+    }
   }
 
   const inspect = timed('inspect', inspectSandbox)
@@ -1563,7 +1566,8 @@ function buildSandbox(target: SandboxApp, {
       const now = Date.now()
       const conflicts = await leases.checkConflicts(norm, { agent, now })
       if (conflicts.length > 0 && !force) {
-        throw sandboxError('SANDBOX_LEASE_CONFLICT', `Path lease conflict with ${conflicts[0].agent} on ${conflicts[0].paths.join(', ')}`, { conflicts })
+        const first = conflicts[0]!
+        throw sandboxError('SANDBOX_LEASE_CONFLICT', `Path lease conflict with ${first.agent} on ${first.paths.join(', ')}`, { conflicts })
       }
       const id = globalThis.crypto.randomUUID().slice(0, 12)
       const record = { format: ('chronolog-lease/v1' as const), id, agent, paths: norm, intent, createdAt: now, expiresAt: now + ttlMs }
@@ -2118,7 +2122,7 @@ function buildSandbox(target: SandboxApp, {
         env: { PATH: OS_PATH, ...(isPython ? pythonEnv() : {}), ...(entry?.env ?? {}), ...(overrides.env ?? {}) },
         cwd: overrides.cwd ?? '/mnt',
         tty: overrides.tty ?? { cols: 80, rows: 24, raw: program === 'pi' },
-        maxFuel: overrides.maxFuel ?? (Number.isSafeInteger(entry?.maxFuel) ? entry.maxFuel : isPython ? PYTHON_FUEL : undefined),
+        maxFuel: overrides.maxFuel ?? (Number.isSafeInteger(entry?.maxFuel) ? entry!.maxFuel : isPython ? PYTHON_FUEL : undefined),
         ...overrides,
       }
     }

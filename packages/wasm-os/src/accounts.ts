@@ -95,7 +95,7 @@ export function isUserName(name: unknown, systemNames: ReadonlySet<string>, { al
 
 export function userTaken(accounts: OsAccounts, name: string) {
   for (const k in accounts) {
-    if (Object.prototype.hasOwnProperty.call(accounts, k) && accounts[k].user === name) return true
+    if (Object.prototype.hasOwnProperty.call(accounts, k) && accounts[k]?.user === name) return true
   }
   return false
 }
@@ -108,7 +108,8 @@ export function friendlyAnonName(accounts: OsAccounts, principal: string, sha256
   if (!userTaken(accounts, base)) return base
   const taken = new Set<string>()
   for (const k in accounts) {
-    if (Object.prototype.hasOwnProperty.call(accounts, k)) taken.add(accounts[k].user)
+    const account = Object.prototype.hasOwnProperty.call(accounts, k) ? accounts[k] : undefined
+    if (account) taken.add(account.user)
   }
   for (let n = 2; ; n++) {
     const suffix = String(n)
@@ -122,7 +123,8 @@ export function freeName(accounts: OsAccounts, suggested: unknown, systemNames: 
   if (!userTaken(accounts, base)) return base
   const taken = new Set<string>()
   for (const k in accounts) {
-    if (Object.prototype.hasOwnProperty.call(accounts, k)) taken.add(accounts[k].user)
+    const account = Object.prototype.hasOwnProperty.call(accounts, k) ? accounts[k] : undefined
+    if (account) taken.add(account.user)
   }
   for (let n = 2; ; n++) {
     const suffix = String(n)
@@ -237,7 +239,10 @@ export function sudoExecution(tx: Pick<AccountTx, 'updates'> | null | undefined,
 export function sending(drive: string, driveCommands: readonly import('./shapes.ts').StagedCommand[], writes: Readonly<Record<string, readonly import('./shapes.ts').StagedCommand[]>> = {}): { applies?: import('./shapes.ts').SentCommands[] } {
   const applies = [
     ...(driveCommands.length > 0 ? [{ topic: drive, commands: driveCommands }] : []),
-    ...Object.keys(writes).filter(t => Array.isArray(writes[t]) && writes[t].length > 0).sort().map(topic => ({ topic, commands: writes[topic] })),
+    ...Object.keys(writes).sort().flatMap(topic => {
+      const commands = writes[topic]
+      return Array.isArray(commands) && commands.length > 0 ? [{ topic, commands }] : []
+    }),
   ]
   return applies.length > 0 ? { applies } : {}
 }

@@ -46,16 +46,18 @@ export async function createPackageRegistry(app: Session, {
   domain = 'registry',
 } = {}) {
   const std = await seedStandardModules(app.cas)
+  const regModule = std['chronolog/registry']
+  if (!regModule) throw new Error(`REGISTRY_BIND_REFUSED:${topic}:missing_module`)
   const bound = await app.session.bindTopic({
     domain,
     topic,
-    module: std['chronolog/registry'],
+    module: regModule,
     exportName: 'packageRegistry',
     imports: std,
   })
   if (bound.ok === false) throw new Error(`REGISTRY_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   await app.sync()
-  return { topic, domain, module: std['chronolog/registry'] }
+  return { topic, domain, module: regModule }
 }
 
 export type ToolPackageOptions = import('./wasi-package.ts').PutWasiToolPackageOptions
@@ -304,8 +306,8 @@ export async function installFromRegistry(targetApp: Session, {
   const backend = backendForRuntime(entry.runtime)
   if (backend !== 'wasi-proc-v3') {
     await copyDags(targetApp.cas, [entry.pkgRef], registryApp.cas)
-    const installed = await installMachineCommand(targetApp, { name: targetPkgName ?? pkgName, ref: entry.pkgRef, domain })
-    return { ...installed, backend, entry: normalized }
+    const installed = await installMachineCommand(targetApp, { name: targetPkgName ?? pkgName ?? '', ref: entry.pkgRef, domain })
+    return { ...installed, backend: backend ?? '', entry: normalized }
   }
   await ensurePackages(targetApp.cas, [entry.pkgRef], registryApp.cas)
   const installed = await installOsPackage(targetApp, {
@@ -390,7 +392,7 @@ export function backendForRuntime(runtime: string) {
 /** A machine command must be a 64-bit little-endian RISC-V ELF. */
 function assertRv64Elf(bytes: Uint8Array, what: string) {
   const elf = bytes.length >= 20 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46
-  if (!elf || bytes[4] !== 2 || bytes[5] !== 1 || (bytes[18] | bytes[19] << 8) !== 0xf3) throw new Error(`MACHINE_BINARY_NOT_RV64:${what}`)
+  if (!elf || bytes[4] !== 2 || bytes[5] !== 1 || ((bytes[18] ?? 0) | ((bytes[19] ?? 0) << 8)) !== 0xf3) throw new Error(`MACHINE_BINARY_NOT_RV64:${what}`)
 }
 const DRIVE_PART_BYTES = 30 * 1024
 
@@ -425,7 +427,9 @@ export async function installMachineCommand(app: Session, { name, ref, drive = '
   const root = `${MACHINE_PACKAGE_ROOT}/${name}`
   for (const path of paths.sort()) {
     // A package's blobs are in the store: it was read from it above
-    const bytes = (await readBlobDag(app.cas, parseCasRef(entries[path])) as Uint8Array)
+    const entryRef = entries[path]
+    if (entryRef === undefined) throw new Error(`MACHINE_PACKAGE_MISSING:${path}`)
+    const bytes = (await readBlobDag(app.cas, parseCasRef(entryRef)) as Uint8Array)
     if (path === bin) assertRv64Elf(bytes, path)
     const target = `${root}/${path}`
     for (let offset = 0; offset === 0 || offset < bytes.length; offset += DRIVE_PART_BYTES) {

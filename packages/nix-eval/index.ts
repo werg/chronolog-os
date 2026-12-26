@@ -58,7 +58,9 @@ async function joinLeaves(cas: ContentAddressedStore, leaves: readonly { hash: s
     }
     level = above
   }
-  return casRef(level[0].hash)
+  const root = level[0]
+  if (!root) throw new Error('NIX_JOIN_LEAVES_EMPTY')
+  return casRef(root.hash)
 }
 
 /**
@@ -69,7 +71,9 @@ async function joinLeaves(cas: ContentAddressedStore, leaves: readonly { hash: s
  * more. They lie side by side, since a run that opens one loads the roots of 64 files beside it.
  */
 export async function putSourceTree(cas: ContentAddressedStore, name: string, files: Readonly<Record<string, Uint8Array>>, program?: CasRef): Promise<CasRef> {
-  const source = JSON.parse(new TextDecoder().decode(files['source.json']))
+  const sourceJson = files['source.json']
+  if (!sourceJson) throw new Error('NIX_SOURCE_FORMAT_INVALID')
+  const source = JSON.parse(new TextDecoder().decode(sourceJson))
   if (source.format !== SOURCE_FORMAT) throw new Error('NIX_SOURCE_FORMAT_INVALID')
   const fileRefs: Record<string, CasRef> = {}
   for (const area of [0, 1]) {
@@ -92,7 +96,7 @@ export async function putSourceTree(cas: ContentAddressedStore, name: string, fi
   const libRoot = (await putTreeDag(cas, lib, 'public')).ref
   const entry = `bin/${name}.wasm`
   if (program) fileRefs[entry] = program
-  return (await putPackageDag(cas, { name, version: source.rev ?? '0', runtime: 'wasi-proc-v3', files: { 'source.json': files['source.json'] }, fileRefs,
+  return (await putPackageDag(cas, { name, version: source.rev ?? '0', runtime: 'wasi-proc-v3', files: { 'source.json': sourceJson }, fileRefs,
     ...(program ? { wasm: { entry, abi: 'wasi-proc-v3' } } : {}),
     tool: { libRoot, ...(program ? { bin: { [name]: entry }, limits: toolLimits(NIX_LIMITS) } : {}) } }, 'public')).ref
 }
@@ -143,8 +147,12 @@ export async function nixCataloguePackage(cas: ContentAddressedStore, artifacts:
     description: "Evaluate Nix expressions and nixpkgs, and run converted packages: nix eval, run, shell, build --dry-run (this OS's own, over the evaluator brix)",
     homepage: 'https://github.com/j-baker/brix', license: ['LGPL-2.1-or-later', 'MIT'], imports: extensionImports(new Uint8Array(wasm)),
     commands: [
-      ...NIX_COMMANDS.map(name => ({ name, ref: packages[name], sha256: sha256(wasm), bytes: wasm.length, ...(name !== 'nix' ? { aliasOf: 'nix' } : {}) })),
-      { name: 'nixpkgs', ref: packages.nixpkgs, sha256: sha256(index), bytes: index.length, tree: true },
+      ...NIX_COMMANDS.map(name => {
+        const ref = packages[name]
+        if (!ref) throw new Error('NIX_COMMAND_MISSING:' + name)
+        return { name, ref, sha256: sha256(wasm), bytes: wasm.length, ...(name !== 'nix' ? { aliasOf: 'nix' } : {}) }
+      }),
+      { name: 'nixpkgs', ref: packages.nixpkgs ?? (() => { throw new Error('NIX_COMMAND_MISSING:nixpkgs') })(), sha256: sha256(index), bytes: index.length, tree: true },
     ],
   }
   return { pkg, tag, release }

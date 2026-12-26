@@ -16,7 +16,9 @@ export { STARTER_PACKAGES }
 /** Read a starter Wasm module. Unknown tools return null. */
 export function readStarterPackageBytes(pkgName: string) {
   if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) return null
-  const { wasmPath } = STARTER_PACKAGES[pkgName]
+  const pkg = STARTER_PACKAGES[pkgName]
+  if (!pkg) return null
+  const { wasmPath } = pkg
   const path = requireOptionalArtifact(wasmPath, 'wasm-os-tools')
   const buf = readFileSync(path)
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
@@ -34,8 +36,9 @@ export async function installStarterPackages(app: import('./shapes.ts').Session,
 }: { name: string, packages?: string[], domain?: string } = ({} as { name: string, packages?: string[], domain?: string })) {
   const resolvedDomain = resolveTopicDomain(app, name ? osTopic(name) : undefined, domain)
   const specs = packages.map(pkgName => {
-    if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
-    return { pkgName, spec: STARTER_PACKAGES[pkgName] }
+    const spec = Object.hasOwn(STARTER_PACKAGES, pkgName) ? STARTER_PACKAGES[pkgName] : undefined
+    if (!spec) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
+    return { pkgName, spec }
   })
   const bytesByPath = new Map<string, Uint8Array>()
   for (const { pkgName, spec } of specs) {
@@ -56,11 +59,14 @@ export async function installStarterPackages(app: import('./shapes.ts').Session,
   })))
   const installed: Awaited<ReturnType<typeof installOsPackage>>[] = []
   for (let i = 0; i < specs.length; i++) {
-    const { pkgName, spec } = specs[i]
+    const entry = specs[i]
+    const stored = storedList[i]
+    if (!entry || !stored) continue
+    const { pkgName, spec } = entry
     const res = await installOsPackage(app, {
       name,
       pkgName,
-      ref: storedList[i].ref,
+      ref: stored.ref,
       description: spec.description,
       domain: resolvedDomain,
     })

@@ -102,7 +102,7 @@ export function packSourceTree(root: string, { name = 'source', rev, lastModifie
   const hotFiles = [...early].sort(([a, i], [b, j]) => i - j || a - b).map(([file]) => file)
   const rest = files.map((_, i) => i).filter(i => !early.has(i))
   // Expressions apart from what they build from: an evaluation that needs one needs more of them.
-  const isNix = (i: number) => files[i].path.endsWith('.nix')
+  const isNix = (i: number) => files[i]?.path.endsWith('.nix') ?? false
   const areas = [rest.filter(isNix), rest.filter(i => !isNix(i))]
 
   const out: Record<string, Uint8Array> = {}
@@ -128,7 +128,9 @@ export function packSourceTree(root: string, { name = 'source', rev, lastModifie
       size = 0
     }
     for (const i of list) {
-      const contents = readFileSync(join(root, files[i].path))
+      const file = files[i]
+      if (!file) throw new Error('NIX_SOURCE_FILE_INDEX_OUT_OF_RANGE:' + i)
+      const contents = readFileSync(join(root, file.path))
       if (size + contents.length > BLOCK_BYTES) close()
       for (const [k, value] of [blocks.length, size, contents.length].entries()) fileTable.writeUInt32LE(value, i * 12 + k * 4)
       held.push(contents)
@@ -191,7 +193,9 @@ export function packSourceTree(root: string, { name = 'source', rev, lastModifie
     length.writeBigUInt64LE(BigInt(size))
     return Buffer.concat([hash, length])
   }))
-  const narHash = `sha256-${narHashes[0].hash.toString('base64')}`
+  const rootHash = narHashes[0]
+  if (!rootHash) throw new Error('NIX_SOURCE_ROOT_MISSING')
+  const narHash = `sha256-${rootHash.hash.toString('base64')}`
   out['source.json'] = Buffer.from(JSON.stringify({ format: SOURCE_FORMAT, name, narHash,
     ...(rev !== undefined ? { rev } : {}), ...(lastModified !== undefined ? { lastModified } : {}) }) + '\n')
   return { files: out, narHash }

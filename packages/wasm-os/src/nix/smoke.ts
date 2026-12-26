@@ -21,7 +21,7 @@ const ENOSYS = /function not implemented|not supported|ENOSYS|Operation not perm
 export function judgeRun(result: SmokeRun['result'], code: string | null = null): Judged {
   if (!result) return { pass: false, reason: code ?? 'no result' }
   const out = `${result.stdout ?? ''}${result.stderr ?? ''}`
-  if (TRAP.test(result.stderr ?? '') || result.exitCode === 134) return { pass: false, reason: 'trap', firstLine: out.split('\n')[0].slice(0, 160) }
+  if (TRAP.test(result.stderr ?? '') || result.exitCode === 134) return { pass: false, reason: 'trap', firstLine: (out.split('\n')[0] ?? '').slice(0, 160) }
   const firstLine = out.split('\n').find(l => l.trim())?.slice(0, 160) ?? ''
   // 126 and up are what a shell says of a program that did not start or was killed; 255 is C's exit(-1)
   const status = result.exitCode ?? 0
@@ -40,7 +40,7 @@ export async function openScratchLog(topics: string[] = ['vfs', 'os/smoke', 'os/
     prefetch: false, derive: { policy: { mode: 'execute' }, attest: false } })
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } })
+  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: (imports['chronolog/vfs'] as string), imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } })
   if (!bound.ok) throw new Error('SMOKE_VFS_BIND_REFUSED')
   await app.sync()
   return { app, host, genesis, identity }

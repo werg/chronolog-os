@@ -55,10 +55,10 @@ export async function addPackages(before: EditableManifest | null, specs: readon
   for (const arg of specs) {
     const spec = fullSpec(arg, catalogue)
     const attr = nixSpecAttr(spec)
-    if (attr !== null) { add(attr.replaceAll('.', '-').slice(0, 64), spec); continue }
+    if (attr !== null && attr !== undefined) { add(attr.replaceAll('.', '-').slice(0, 64), spec); continue }
     if (spec.startsWith('pypi:')) {
       const match = /^pypi:([A-Za-z0-9][A-Za-z0-9._-]*)\s*((?:===|~=|==|!=|<=|>=|<|>).+)?$/u.exec(spec)
-      if (!match) throw new Error(`ENV_PKG_SPEC_INVALID:${arg}: write pypi:<name> or pypi:<name>==<version>`)
+      if (!match || match[1] === undefined) throw new Error(`ENV_PKG_SPEC_INVALID:${arg}: write pypi:<name> or pypi:<name>==<version>`)
       python.push({ name: match[1], specifiers: match[2] ?? '' })
       continue
     }
@@ -85,7 +85,7 @@ export async function addPackages(before: EditableManifest | null, specs: readon
   const replaced: Record<string, string> = {}
   const mounts = (key: string, spec: string) => {
     const attr = nixSpecAttr(spec)
-    return attr === null ? [key] : findNixPackage(catalogue, attr)?.commands.map(c => c.name) ?? []
+    return attr === null || attr === undefined ? [key] : findNixPackage(catalogue, attr)?.commands.map(c => c.name) ?? []
   }
   const taken = new Set(Object.entries(added).flatMap(([key, spec]) => mounts(key, spec)))
   for (const [key, spec] of Object.entries(packages)) {
@@ -146,7 +146,11 @@ export function removePackages(before: EditableManifest | null, names: readonly 
   const refusal = removalRefusal(removal)
   if (refusal) throw new Error(`ENV_PACKAGE_NEEDED:${refusal}`)
   const removed: Record<string, string> = {}
-  for (const key of removal.remove) { removed[key] = packages[key]; delete packages[key] }
+  for (const key of removal.remove) {
+    const spec = packages[key]
+    if (spec !== undefined) removed[key] = spec
+    delete packages[key]
+  }
   const note = removalNote(removal)
   return { manifest: withRecords({ ...kept, packages }, Object.fromEntries(Object.entries(kept.requiredBy ?? {}).filter(([key]) => Object.hasOwn(packages, key)))), removed, ...(note ? { note } : {}) }
 }

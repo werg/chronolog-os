@@ -101,7 +101,7 @@ export function describeMoment(command: { parts?: readonly MomentPart[] } | null
     const files = parts.filter(p => p.topic === 'vfs').length
     if (files > 1) label = 'Changed ' + files + ' files'
   }
-  return { label: label ?? (parts.length ? 'Changed ' + parts[0].topic : 'A change'), kind, paths: [...new Set(paths)] }
+  return { label: label ?? (parts[0] !== undefined ? 'Changed ' + parts[0].topic : 'A change'), kind, paths: [...new Set(paths)] }
 }
 
 /**
@@ -465,8 +465,11 @@ export async function diffMachines(left: TopicReader, right: TopicReader, { driv
     const now = windowsOf(rWm)
     const head = (w: WindowState) => w?.points?.at?.(-1)?.id ?? null
     for (const id of Object.keys(now)) {
-      if (!Object.hasOwn(was, id)) windows.opened.push(id)
-      else if (head(was[id]) !== head(now[id]) || was[id].title !== now[id].title || was[id].pid !== now[id].pid) windows.changed.push(id)
+      const n = now[id]
+      if (n === undefined) continue
+      const w = Object.hasOwn(was, id) ? was[id] : undefined
+      if (w === undefined) windows.opened.push(id)
+      else if (head(w) !== head(n) || w.title !== n.title || w.pid !== n.pid) windows.changed.push(id)
     }
     for (const id of Object.keys(was)) if (!Object.hasOwn(now, id)) windows.closed.push(id)
     for (const list of Object.values(windows)) list.sort()

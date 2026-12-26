@@ -56,7 +56,7 @@ async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (next < items.length) {
       const i = next++
-      out[i] = await fn(items[i], i)
+      out[i] = await fn(items[i]!, i)
     }
   }))
   return out
@@ -277,7 +277,7 @@ export async function wheelFilesTree(cas: ContentAddressedStore, wheels: Record<
   for (const [file, bytes] of Object.entries(wheels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (file.includes('/') || !file.endsWith('.whl')) continue
     const members = zipMembers(bytes)
-    if (members === null || members.some(m => m.name.split('/')[0].endsWith('.data'))) continue
+    if (members === null || members.some(m => (m.name.split('/')[0] ?? '').endsWith('.data'))) continue
     const kept: ZipMember[] = []
     for (const member of members) {
       if (/^[^/]+\.dist-info\/RECORD$/u.test(member.name)) continue
@@ -288,6 +288,7 @@ export async function wheelFilesTree(cas: ContentAddressedStore, wheels: Record<
     if (typeof inflateRaw === 'function') {
       for (let i = 0; i < kept.length; i++) {
         const member = kept[i]
+        if (member === undefined) continue
         const data = await zipMemberBytes(bytes, member, inflateRaw)
         if (data === null) { whole = false; break }
         refs[i] = [`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)]

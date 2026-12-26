@@ -41,7 +41,7 @@ const denied = (action: string): Refusal => ({ ok: false, code: `proc:${action}_
 const signalNames = new Set(['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGKILL', 'SIGUSR1', 'SIGUSR2', 'SIGTERM', 'SIGWINCH'])
 const hex = /^[a-f0-9]{64}$/u
 const anyObj = { type: 'object', properties: {}, additionalProperties: true }
-const own = <T>(map: Record<string, T> | null | undefined, key: string | null | undefined): T | null => map && key != null && Object.hasOwn(map, key) ? map[key] : null
+const own = <T>(map: Record<string, T> | null | undefined, key: string | null | undefined): T | null => map && key != null && Object.hasOwn(map, key) ? map[key] ?? null : null
 const procOf = (state: { procs?: Record<string, ProcRecord> } | null | undefined, pid: unknown) => typeof pid === 'string' ? own(state?.procs, pid) : null
 const liveProc = (proc: ProcRecord | null): proc is ProcRecord => proc !== null && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = (code: string): Refusal => ({ ok: false, code: 'proc:' + code })
@@ -148,7 +148,7 @@ function reduceProc(state: TreeState, tx: ProcTx, ctx: ProcContext, virtualRecei
   // Use the signed target on both direct and staged spawns. Descendants
   // are admitted by the component only when their parent is in this tree.
   if (rootSpawn) {
-    const target = tx.updates[tx.updateIndex].topic
+    const target = tx.updates[tx.updateIndex]?.topic ?? ''
     if (target.startsWith('proc-tree/') && (typeof pid !== 'string' || target !== 'proc-tree/' + pid)) return refuse('wrong_tree')
   }
   const templateSpawn = rootSpawn && typeof pid === 'string' && pid.startsWith(TEMPLATE_PID_PREFIX)
@@ -276,7 +276,7 @@ function applyJob(state: TreeState, tx: ProcTx, ctx: ProcContext, source: string
   }
 
   const result = cold()
-  const target = tx.updates[tx.updateIndex].topic
+  const target = tx.updates[tx.updateIndex]?.topic ?? ''
   // Per-PID process tree topics (`proc-tree/<prog>-<uuid>`) never host later independent
   // launches; creating a local `tpl-*` child there leaks an unusable orphan template.
   if (!result.ok || result.applies ||
@@ -369,9 +369,10 @@ function checkedDelivery(state: TreeState, tx: ProcTx, ctx: ProcContext, pid: un
       result.applies?.some(({ topic }) => topic !== (state.drive ?? 'vfs')) || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
         : after.status !== 'waiting' || after.waitReason !== 'stdin')) return refuse('prompt_changed')
   const writes = result.applies?.[0]?.commands ?? []
+  const firstWrite = writes[0]
   if (expect.write === undefined ? writes.length !== 0 :
-    typeof expect.write !== 'string' || writes.length !== 1 || writes[0].command !== 'writeFile' ||
-    writes[0].arguments.path !== expect.write) return refuse('prompt_changed')
+    typeof expect.write !== 'string' || writes.length !== 1 || firstWrite?.command !== 'writeFile' ||
+    firstWrite.arguments.path !== expect.write) return refuse('prompt_changed')
   if (expect.lines !== undefined || expect.tail !== undefined) {
     const prior = before.deltaFact === tx.factId ? before.stdoutDelta : ''
     if (after.deltaFact !== tx.factId || !after.stdoutDelta?.startsWith(prior)) return refuse('prompt_changed')

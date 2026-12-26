@@ -13,6 +13,7 @@ export function stripCustomSections(wasm: Buffer) {
     for (let shift = 0; ; shift += 7) {
       if (shift > 28 || pos === wasm.length) throw new Error('CPYTHON_WASM_SECTION')
       const b = wasm[pos++]
+      if (b === undefined) throw new Error('CPYTHON_WASM_SECTION')
       size += (b & 127) * 2 ** shift
       if ((b & 128) === 0) break
     }
@@ -30,6 +31,7 @@ const leb = (bytes: Uint8Array, pos: number): [value: number, next: number] => {
   for (let shift = 0; ; shift += 7) {
     if (shift > 28 || pos >= bytes.length) throw new Error('CPYTHON_WASM_SECTION')
     const b = bytes[pos++]
+    if (b === undefined) throw new Error('CPYTHON_WASM_SECTION')
     value += (b & 127) * 2 ** shift
     if ((b & 128) === 0) return [value, pos]
   }
@@ -47,6 +49,7 @@ export function exportNamedFunction(wasm: Buffer, name: string, exportName = nam
   for (let pos = 8; pos < wasm.length;) {
     const start = pos
     const id = wasm[pos++]
+    if (id === undefined) throw new Error('CPYTHON_WASM_SECTION')
     const [size, body] = leb(wasm, pos)
     pos = body + size
     if (pos > wasm.length) throw new Error('CPYTHON_WASM_SECTION')

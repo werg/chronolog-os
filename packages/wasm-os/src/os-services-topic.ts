@@ -55,7 +55,8 @@ function accountOf(tx: ServiceTx, ctx: ServiceContext): Signer | null {
 const VOTER_KINDS: Record<string, string[]> = { members: ['member'], 'signed-in': ['member', 'signed-in'], anyone: ['member', 'signed-in', 'anonymous'] }
 function mayVote(voter: Signer, ctx: ServiceContext) {
   const policy = ctx.config?.voters ?? 'signed-in'
-  return Object.hasOwn(VOTER_KINDS, policy) && VOTER_KINDS[policy].includes(voter.identity)
+  const allowed = Object.hasOwn(VOTER_KINDS, policy) ? VOTER_KINDS[policy] : undefined
+  return allowed !== undefined && allowed.includes(voter.identity)
 }
 
 function sendMail(state: MailState, input: unknown, tx: ServiceTx, ctx: ServiceContext): StagedOutcome<MailState> {
@@ -98,7 +99,7 @@ function requestSudo(state: SudoState, input: unknown, tx: ServiceTx, ctx: Servi
   return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
 }
 
-const requestOf = (state: SudoState, id: unknown) => typeof id === 'string' && Object.hasOwn(state.requests, id) ? state.requests[id] : null
+const requestOf = (state: SudoState, id: unknown) => typeof id === 'string' && Object.hasOwn(state.requests, id) ? state.requests[id] ?? null : null
 
 function voteSudo(state: SudoState, input: unknown, tx: ServiceTx, ctx: ServiceContext): StagedOutcome<SudoState> {
   if (!fieldsMatch(input, ['id', 'approve']) || typeof input.approve !== 'boolean') return fail('sudo', 'invalid_vote')

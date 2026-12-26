@@ -301,6 +301,7 @@ export async function importOciWasmToCas(cas: ContentAddressedStore, {
   const match = ociImage.exec(imageRef)
   if (!match) throw new Error('OCI_REF_INVALID:' + imageRef)
   const [, registry, repository, tag, pinned] = match
+  if (!registry || !repository) throw new Error('OCI_REF_INVALID:' + imageRef)
   const { base, fetchFn: request } = ociSource(registry, repository, ociMirrors, fetchFn)
   const { download } = await import('./imports.ts')
   const bytes = await download(base + '/manifests/' + (pinned ?? tag ?? 'latest'), (url, init) =>
@@ -312,7 +313,7 @@ export async function importOciWasmToCas(cas: ContentAddressedStore, {
   const layers = Array.isArray(manifest.layers) ? allLayers.filter(l =>
     ['application/vnd.wasm.content.layer.v1+wasm', 'application/wasm', 'application/vnd.module.wasm.content.layer.v1+wasm'].includes(l.mediaType)) : []
   const [layer] = layers
-  if (manifest.schemaVersion !== 2 || layers.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
+  if (manifest.schemaVersion !== 2 || layers.length !== 1 || !layer || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
       !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 96 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
   const expectedSha = layer.digest.slice('sha256:'.length)
   const wasmBytes = await download(base + '/blobs/' + layer.digest, request, layer.size)
@@ -328,7 +329,7 @@ export async function importOciWasmToCas(cas: ContentAddressedStore, {
   let libFiles: Record<string, Uint8Array> | null = null
   if (libs.length) {
     const [lib] = libs
-    if (libs.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(lib.digest) ||
+    if (libs.length !== 1 || !lib || !/^sha256:[a-f0-9]{64}$/u.test(lib.digest) ||
         !Number.isSafeInteger(lib.size) || lib.size < 1 || lib.size > 64 * 1024 * 1024) throw new Error('OCI_LIBRARY_INVALID')
     const zip = await download(base + '/blobs/' + lib.digest, request, lib.size)
     if (zip.length !== lib.size || 'sha256:' + sha256Hex(zip) !== lib.digest) throw new Error('OCI_LIBRARY_DIGEST_MISMATCH')
@@ -458,7 +459,7 @@ export async function lockEnv(manifest: EnvManifest, {
   const packages: Record<string, string> = {}
   for (const key of manifest.presets ?? []) {
     if (!Object.hasOwn(ENV_PRESETS, key)) throw new Error('ENV_PRESET_INVALID:' + key)
-    Object.assign(packages, (ENV_PRESETS as Record<string, EnvManifest>)[key].packages)
+    Object.assign(packages, (ENV_PRESETS as Record<string, EnvManifest>)[key]?.packages)
   }
   const specs = { ...packages, ...manifest.packages }
   function libraryMount(name: string) {
@@ -531,7 +532,9 @@ export async function lockEnv(manifest: EnvManifest, {
     // A Python library at /pkg/<mount>/lib: the lock names it in CHRONOLOG_PYTHON_LIBDIRS, which
     // the image's Python appends to its path (sitecustomize); no PYTHONPATH.
     if (spec.startsWith('python-lib:')) {
-      lockedPackages[mountName] = pythonLibraries[mountName]
+      const lib = pythonLibraries[mountName]
+      if (!lib) throw new Error('ENV_PYTHON_LIBRARY_MISSING:' + mountName)
+      lockedPackages[mountName] = lib
       continue
     }
     // The image's Python (python.json), the one the OS runs: the same /pkg/python3 package.
@@ -539,7 +542,9 @@ export async function lockEnv(manifest: EnvManifest, {
       if (spec !== 'image:python3' || !['python3', 'python', 'py'].includes(mountName)) throw new Error('ENV_IMAGE_SPEC_INVALID:' + spec)
       const { preinstalledPython } = await import('./os.ts')
       const { index, packages: image } = await preinstalledPython(cas)
-      lockedPackages[mountName] = { ref: image.python3, source: spec, version: index.python.version }
+      const pythonRef = image.python3
+      if (!pythonRef) throw new Error('ENV_IMAGE_MISSING_PYTHON')
+      lockedPackages[mountName] = { ref: pythonRef, source: spec, version: index.python.version }
       continue
     }
     if (spec.startsWith('cas:sha256-')) {
@@ -578,7 +583,7 @@ export async function lockEnv(manifest: EnvManifest, {
       lockedPackages[mountName] = { ref: pkg.ref, source: spec, digest: pkg.digest, manifestDigest: pkg.manifestDigest, version: pkg.manifest.version }
     } else if (spec.startsWith('pypi:')) {
       const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
-      if (!match) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
+      if (!match || !match[1] || !match[2]) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
       const kept = previous?.packages?.[mountName]
       if (kept?.source === spec && !precompile && await cas.get(parseCasRef(kept.ref), 'public') !== null) {
         lockedPackages[mountName] = kept
@@ -587,8 +592,9 @@ export async function lockEnv(manifest: EnvManifest, {
       const { resolveWheel } = await import('./imports.ts')
       const wheel = await resolveWheel(match[1], match[2], fetchFn)
       const pkg = await importPyPiWheelToCas(cas, wheel)
+      const wasmExtensions = pkg.wasmExtensions?.flatMap(ext => ext.ref ? [{ path: ext.path, ref: ext.ref, sha256: ext.sha256 }] : [])
       lockedPackages[mountName] = { ref: pkg.ref, source: spec, url: wheel.url, sha256: pkg.sha256, version: wheel.version,
-        ...(pkg.wasmExtensions && { wasmExtensions: pkg.wasmExtensions }) }
+        ...(wasmExtensions && wasmExtensions.length ? { wasmExtensions } : {}) }
     } else if (spec.startsWith('npm:')) {
       const name = spec.slice(4, spec.lastIndexOf('@'))
       const item = (graph.get(name) as import('./imports.ts').NpmRelease) // every npm spec is in the graph
@@ -616,7 +622,8 @@ export async function lockEnv(manifest: EnvManifest, {
   }
   for (const [mount, by] of why) {
     const requiredBy = joinRequiredBy([...by], [...by])
-    if (requiredBy?.length && Object.hasOwn(lockedPackages, mount)) lockedPackages[mount] = { ...lockedPackages[mount], requiredBy }
+    const existing = Object.hasOwn(lockedPackages, mount) ? lockedPackages[mount] : undefined
+    if (requiredBy?.length && existing) lockedPackages[mount] = { ...existing, requiredBy }
   }
   // Egress is the requesting owner's per-origin decision (`http.ts`), not an environment allowlist.
   if (manifest.egress !== undefined || manifest.policy?.egress !== undefined) throw new Error('ENV_EGRESS_REMOVED')

@@ -44,11 +44,12 @@ export function catalogueEntry(pkg: ConvertedPackage, meta: NixMeta, include: (n
   if (!pkg.output.narHash) throw new Error('NIX_CATALOGUE_NAR_HASH_MISSING:' + pkg.attr)
   const commands = pkg.commands.filter(c => include(c.name)).map(c => ({ name: c.name, ref: c.pkgRef, sha256: c.sha256, bytes: c.bytes,
     ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) }))
-  if (!commands.length) throw new Error('NIX_CATALOGUE_NO_COMMANDS:' + pkg.attr)
+  const firstCommand = commands[0]
+  if (!firstCommand) throw new Error('NIX_CATALOGUE_NO_COMMANDS:' + pkg.attr)
   const imports = [...new Set(pkg.commands.filter(c => include(c.name)).flatMap(c => c.imports ?? []))].sort()
   return { attr: pkg.attr, pname: pkg.pname, version: pkg.version, description: meta.description,
     ...(meta.homepage ? { homepage: meta.homepage } : {}), license: meta.license, target: pkg.target,
-    primary: commands.some(c => c.name === pkg.name) ? (pkg.name as string) : commands[0].name,
+    primary: commands.some(c => c.name === pkg.name) ? (pkg.name as string) : firstCommand.name,
     program: meta.program, nixpkgsRev: pkg.recipe.nixpkgsRev, drvPath: meta.drvPath, overlaySha256: pkg.recipe.overlaySha256, narHash: pkg.output.narHash,
     ...(imports.length ? { imports } : {}),
     data: pkg.libRoot ? { ref: pkg.libRoot, files: pkg.data?.files ?? 0, bytes: pkg.data?.bytes ?? 0 } : null, commands }

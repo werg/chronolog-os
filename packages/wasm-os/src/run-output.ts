@@ -104,14 +104,14 @@ function overlap(before: string, after: string) {
   let k = 0
   for (let i = 1; i < len; i++) {
     const code = after.charCodeAt(i)
-    while (k > 0 && after.charCodeAt(k) !== code) k = back[k - 1]
+    while (k > 0 && after.charCodeAt(k) !== code) k = back[k - 1] ?? 0
     if (after.charCodeAt(k) === code) k++
     back[i] = k
   }
   k = 0
   for (let i = Math.max(0, before.length - len); i < before.length; i++) {
     const code = before.charCodeAt(i)
-    while (k > 0 && (k === len || after.charCodeAt(k) !== code)) k = back[k - 1]
+    while (k > 0 && (k === len || after.charCodeAt(k) !== code)) k = back[k - 1] ?? 0
     if (after.charCodeAt(k) === code) k++
   }
   return k

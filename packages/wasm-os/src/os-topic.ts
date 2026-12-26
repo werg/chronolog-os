@@ -185,7 +185,7 @@ function runReads(readSet: { entries?: ReadSet | null } | null | undefined): { r
   if (entries === null) return { readsOver: true }
   const paths = Object.keys(entries).filter(p => p.startsWith('/')).sort()
   if (paths.length > READS_KEPT) return { readsOver: paths.length }
-  const found = (e: ReadSet[string]): DriveRead | null => (e === null || typeof e !== 'object' ? null : {
+  const found = (e: ReadSet[string] | undefined): DriveRead | null => (e === null || e === undefined || typeof e !== 'object' ? null : {
     kind: String(e.kind), contentRef: typeof e.contentRef === 'string' ? e.contentRef : null, size: Number.isSafeInteger(e.size) ? Number(e.size) : 0,
     ...(typeof e.target === 'string' ? { target: e.target } : {}),
   })
@@ -505,7 +505,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       return { ok: false, code: 'os:sudo_execute_outside_run' }
     }
     const requests = (ctx.topic((ctx.config?.sudo as string)) as import('./os-services-topic.ts').SudoState | undefined)?.requests
-    const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] : null
+    const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] ?? null : null
     // Refused before it runs when its time is over. That it isn't is for `execute` to say, the last part of
     // this write: the deadline is the sudo topic's.
     const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, timeMs => tx.authorTimestampMs < timeMs)
@@ -516,7 +516,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
   const pureMode = input.pure === true
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
-  const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
+  const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode })
   if (terminal) env.CHRONOLOG_TERMINAL = '1'
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = fuelCeiling(state, ctx, tx)

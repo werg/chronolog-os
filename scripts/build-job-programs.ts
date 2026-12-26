@@ -85,6 +85,7 @@ export function buildJobProgramIsolated(path: string, { maxMemoryBytes = JOB_MEM
 
 /** The child of `buildJobProgramIsolated`: builds one program and writes `<out>.wasm` and `<out>.json`. */
 async function buildOne([path, memory, out]: string[]) {
+  if (!path || !out) throw new Error('usage: build-job-programs --one <path> <memory> <out>')
   const source = new Uint8Array(readFileSync(path))
   assertCompileBudget(source, 'JOBS_PROGRAM_TOO_COMPLEX', path)
   const program = await buildJobProgram(source, { maxMemoryBytes: Number(memory) })

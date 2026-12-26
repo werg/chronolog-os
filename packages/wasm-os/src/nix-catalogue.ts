@@ -161,7 +161,8 @@ export function lockNixCatalogue(catalogue: CatalogueList & Pick<NixCatalogue, '
     const pkg = findNixPackage(catalogue, attr)
     if (!pkg) throw new Error('NIX_PACKAGE_UNKNOWN:' + attr)
     for (const [mount, entry] of Object.entries(nixCatalogueEntries(catalogue, pkg))) {
-      if (Object.hasOwn(packages, mount) && packages[mount].ref !== entry.ref) throw new Error('ENV_DUPLICATE_MOUNT:' + mount)
+      const existing = Object.hasOwn(packages, mount) ? packages[mount] : undefined
+      if (existing && existing.ref !== entry.ref) throw new Error('ENV_DUPLICATE_MOUNT:' + mount)
       packages[mount] = entry
     }
   }
@@ -210,7 +211,9 @@ export async function putNixCatalogueMount(cas: Cas, catalogue: NixCatalogue, { 
 export async function readNixCatalogueNeeds(cas: Cas, mount: CasRef): Promise<Map<CasRef, { attr: string, imports: string[] }>> {
   const tree = await cas.get(parseCasRef(mount), 'public')
   if (tree === null) return new Map()
-  const text = await readBlobDag(cas, parseCasRef(decodeTreeNode(tree.bytes).entries['packages.json']), 'public')
+  const entry = decodeTreeNode(tree.bytes).entries['packages.json']
+  if (entry === undefined) return new Map()
+  const text = await readBlobDag(cas, parseCasRef(entry), 'public')
   if (text === null) return new Map()
   const list = (
     JSON.parse(new TextDecoder().decode(text)) as { packages: { attr: string, imports?: string[], commands: { ref: CasRef }[] }[] })

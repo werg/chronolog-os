@@ -322,8 +322,10 @@ async function performAll(urls: readonly URL[], fetchOne: (url: URL) => ReturnTy
   await Promise.all(Array.from({ length: Math.min(FETCHES, urls.length) }, async () => {
     while (next < urls.length && fetched < HTTP_LIMITS.allBytes) {
       const at = next++
+      const url = urls[at]
+      if (!url) continue
       try {
-        const answer = answers[at] = await fetchOne(urls[at])
+        const answer = answers[at] = await fetchOne(url)
         fetched += answer.bytes.length
       } catch (error) {
         if (!(error instanceof HttpFailure)) throw error

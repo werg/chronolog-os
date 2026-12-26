@@ -47,7 +47,10 @@ const GIT_NETWORK_SUBCMDS = new Set(['clone', 'fetch', 'push'])
 /** Declared external effects for a registered job command name. */
 export function effectsForJob(program: unknown): readonly string[] {
   const name = String(program ?? '').replace(/^\/pkg\//u, '')
-  if (Object.hasOwn(EXTERNAL_EFFECT_TOOL_JOBS, name)) return (EXTERNAL_EFFECT_TOOL_JOBS as Record<string, { effects: readonly string[] }>)[name].effects
+  if (Object.hasOwn(EXTERNAL_EFFECT_TOOL_JOBS, name)) {
+    const entry = (EXTERNAL_EFFECT_TOOL_JOBS as Record<string, { effects: readonly string[] }>)[name]
+    if (entry) return entry.effects
+  }
   if (name === 'pip' || name === 'pip3') return Object.freeze(['http', 'compute'])
   if (name === 'python' || name === 'python3' || name === 'ipython') return Object.freeze(['tty', 'http', 'compute'])
   if (name === 'pytest') return Object.freeze(['compute'])
@@ -73,13 +76,14 @@ export interface EffectCommand {
 }
 export function classifyEffectCommand(line: string, availableJobs: Set<string> | readonly string[] | Record<string, unknown> | null = [], { parseArgv = foregroundArgv }: { parseArgv?: (line: string) => string[] | null } = {}): EffectCommand {
   const argv = parseArgv(line)
-  if (!argv || argv.length === 0) {
+  const first = argv?.[0]
+  if (!argv || first === undefined) {
     return { mode: 'oneshot', effects: [], program: null, argv: null, reason: null }
   }
   const jobs = availableJobs instanceof Set
     ? availableJobs
     : new Set(Array.isArray(availableJobs) ? availableJobs : Object.keys(availableJobs ?? {}))
-  const prog = argv[0].replace(/^\/pkg\//u, '')
+  const prog = first.replace(/^\/pkg\//u, '')
   const rest = argv.slice(1)
   const isHelpOnly = rest.length > 0 && rest.every(arg => HELP_FLAGS.has(arg))
 

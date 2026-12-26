@@ -222,8 +222,10 @@ export function isCleanKernelTemplate(proc: KernelProc | null | undefined, descr
 
 /** The argv, env and cwd a kernel spawned by `kernelUpdates.spawn` with `env` starts with. */
 export function kernelTemplateProfile(env: Record<string, string> = {}) {
+  const first = kernelUpdates.spawn({ pid: KERNEL_TEMPLATE_PID, descriptorRef: 'cas:sha256-', env })[0]
+  if (!first) throw new Error('KERNEL_TEMPLATE_UPDATE_MISSING')
   const { argv, env: bootEnv, cwd } = (
-    kernelUpdates.spawn({ pid: KERNEL_TEMPLATE_PID, descriptorRef: 'cas:sha256-', env })[0].input.arguments as { argv: string[], env: Record<string, string>, cwd: string })
+    first.input.arguments as { argv: string[], env: Record<string, string>, cwd: string })
   return { argv, env: bootEnv, cwd }
 }
 
@@ -325,7 +327,7 @@ export function summarizeProgress(events: readonly KernelEvent[]): KernelFetches
   const fetched = events.filter(event => event.event === 'fetched')
   const fetchEvents = events.filter(event => event.event !== 'stream')
   const streams = coalesceStreams(events)
-  const name = (url: unknown) => decodeURIComponent(String(url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? (url as string))
+  const name = (url: unknown) => decodeURIComponent((String(url).split(/[?#]/u)[0] ?? '').split('/').filter(Boolean).at(-1) ?? (url as string))
   return {
     requests: fetchEvents.filter(event => event.event === 'fetch').length,
     wheels: fetched.filter(event => /\.whl$/u.test(name(event.url))).map(event => ({ file: name(event.url), bytes: event.bytes ?? 0 })),
@@ -375,7 +377,7 @@ export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKe
     const lastFetch = frames
       .findLast(frame => frame.type === 'progress' && frame.event === 'fetch' && typeof frame.url === 'string')
     if (lastFetch) {
-      waiting = decodeURIComponent(String(lastFetch.url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? (lastFetch.url as string))
+      waiting = decodeURIComponent((String(lastFetch.url).split(/[?#]/u)[0] ?? '').split('/').filter(Boolean).at(-1) ?? (lastFetch.url as string))
     }
   }
   let liveStreams: KernelStream[] = []
@@ -383,7 +385,8 @@ export function kernelLiveStatus(proc: KernelProc | null | undefined, { deviceKe
   if (isYielded || isHttp) {
     let lastTerminal = -1
     for (let i = frames.length - 1; i >= 0; i--) {
-      if (frames[i].type === 'ready' || frames[i].type === 'execute_reply' || frames[i].type === 'refused') {
+      const type = frames[i]?.type
+      if (type === 'ready' || type === 'execute_reply' || type === 'refused') {
         lastTerminal = i
         break
       }

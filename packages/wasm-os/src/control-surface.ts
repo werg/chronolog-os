@@ -219,13 +219,14 @@ export function createControlSurface({ root = document, onAction, settleMs = 80 
       if (!active || muted || captured !== revision) return;
       const actions = pending.splice(0);
       baseline = new Map([...getRecords({ attach: true })].map(([address, { value }]) => [address, value]));
-      if (!actions.length) return;
-      const proposed: ControlCommand = actions.length === 1 ? actions[0].command :
+      const first = actions[0];
+      if (!first) return;
+      const proposed: ControlCommand = actions.length === 1 ? first.command :
         ['sequence', JSON.stringify(actions.map(action => action.command))];
       const command = !overflowing && encoder.encode(JSON.stringify(proposed)).byteLength <= commandBytes
         ? Object.freeze(proposed) : null;
       overflowing = false;
-      const action = detail = Object.freeze({ summary: actions.length === 1 ? actions[0].summary : 'Update controls', scope: 'Controls', command });
+      const action = detail = Object.freeze({ summary: actions.length === 1 ? first.summary : 'Update controls', scope: 'Controls', command });
       onAction?.(action);
     } catch {
       if (captured === revision) {
@@ -374,7 +375,7 @@ export function createControlSurface({ root = document, onAction, settleMs = 80 
       }
       for (const [i, entry] of saved.controls.entries()) {
         const target = expected[i];
-        if (!entry || Object.keys(entry).length !== 3 || entry.kind !== target.kind ||
+        if (!target || !entry || Object.keys(entry).length !== 3 || entry.kind !== target.kind ||
             entry.address !== target.address || !validValue((records.get(target.address) as ControlRecord), entry.value)) {
           throw Error('Invalid control checkpoint entry.');
         }
@@ -417,8 +418,9 @@ export function createControlSurface({ root = document, onAction, settleMs = 80 
           await Promise.resolve();
         }
       });
-      if (plan.length === 1 && plan[0].verb === 'set') {
-        const { address, kind, value } = plan[0];
+      const only = plan.length === 1 ? plan[0] : undefined;
+      if (only && only.verb === 'set') {
+        const { address, kind, value } = only;
         const target = getRecords().get(address);
         if (!target || target.kind !== kind || !same(target.value, value)) throw Error('Control action did not settle at the requested value.');
       }

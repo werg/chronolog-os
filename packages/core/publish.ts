@@ -29,7 +29,8 @@ export async function mirrorPackages(cas: Pick<Cas, 'get' | 'getRaw'>, mirror: M
   let batch: { hash: string, bytes: Uint8Array }[] = []
   let size = 0
   async function flush() {
-    if (batch.length && !await mirror.pushSubgraph(batch[0].hash, batch)) throw new Error('CORE_MIRROR_REFUSED')
+    const first = batch[0]
+    if (first && !await mirror.pushSubgraph(first.hash, batch)) throw new Error('CORE_MIRROR_REFUSED')
     // An accepted upload is insufficient evidence that a reader can
     // retrieve every descendant. Bound concurrent reads and retain only
     // one batch until its bytes have been checked.
@@ -66,10 +67,15 @@ export async function publishCore(app: Session, { releases, mirror, topic = 'pac
     if (!Object.hasOwn(presets, preset)) throw new Error('CORE_PRESET_INVALID')
     const versions: Record<string, { name: string, version: string }> = {}
     for (const name of presets[(preset as keyof typeof presets)]) {
-      if (!Object.hasOwn(releases, name)) throw new Error('CORE_PACKAGE_MISSING:' + name)
-      versions[name] = { name, version: releases[name].version }
+      const release = Object.hasOwn(releases, name) ? releases[name] : undefined
+      if (!release) throw new Error('CORE_PACKAGE_MISSING:' + name)
+      versions[name] = { name, version: release.version }
     }
-    if (preset === 'python') versions.python3 = versions.cpython
+    if (preset === 'python') {
+      const cpython = versions.cpython
+      if (!cpython) throw new Error('CORE_PACKAGE_MISSING:cpython')
+      versions.python3 = cpython
+    }
     plans.set(preset, versions)
   }
   await app.sync()

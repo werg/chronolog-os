@@ -482,7 +482,8 @@ export const ERROR_FAMILIES = Object.freeze(([
 const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|proc:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
 
 function lookup(code: string): { entry: FailureEntry, exact: boolean } | null {
-  if (Object.hasOwn(ERROR_MESSAGES, code)) return { entry: ERROR_MESSAGES[code], exact: true }
+  const entry = Object.hasOwn(ERROR_MESSAGES, code) ? ERROR_MESSAGES[code] : undefined
+  if (entry) return { entry, exact: true }
   if (code.startsWith('os:wasi:')) return lookup(code.slice(3))
   if (code.startsWith('proc:wasi:')) return lookup(code.slice(5))
   for (const [prefix, entry] of ERROR_FAMILIES) if (entry && code.startsWith(prefix)) return { entry, exact: false }
@@ -564,7 +565,8 @@ export function explainFailure(failure: unknown, { stderr, status }: { stderr?: 
   const said = typeof failure === 'string' ? failure : fields?.message ?? ''
   if ((fields?.reason === 'host-fault' || said.startsWith('FOLD_INTERRUPTED: host fault')) && !fields?.stopped && fields?.code !== 'OS_RUN_FAULT' &&
       !passesByItself({ reason: 'host-fault', message: said })) {
-    return { code: 'FOLD_STOPPED', codes: failureCodes(said), ...ERROR_MESSAGES.FOLD_STOPPED, details: said.slice(0, 300) }
+    const foldStopped = ERROR_MESSAGES.FOLD_STOPPED ?? internal('Fold stopped.')
+    return { code: 'FOLD_STOPPED', codes: failureCodes(said), ...foldStopped, details: said.slice(0, 300) }
   }
   const limit = explainLimit({ status: status ?? fields?.status ?? fields?.exitCode, stderr: stderr ?? fields?.stderr })
   if (limit) return limit
@@ -622,15 +624,20 @@ export function wheelhouseNames(index?: { wheels?: (string | { name?: string, fi
 }
 
 // Edit distance where swapping two neighbours counts once (pyhton -> python). Names are short.
-function distance(a: string, b: string) {
+function distance(a: string, b: string): number {
   const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)))
   for (let i = 1; i <= a.length; i++) {
+    const row = d[i]
+    const prev = d[i - 1]
+    const prev2 = d[i - 2]
+    if (!row || !prev) continue
     for (let j = 1; j <= b.length; j++) {
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+      let cost = Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (i > 1 && j > 1 && prev2 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cost = Math.min(cost, (prev2[j - 2] ?? 0) + 1)
+      row[j] = cost
     }
   }
-  return d[a.length][b.length]
+  return d[a.length]?.[b.length] ?? Math.max(a.length, b.length)
 }
 
 /** The command a `sh: <cmd>: command not found` line names, or null. */
@@ -696,8 +703,8 @@ export const COMMON_COMMAND_HINTS = Object.freeze({
 export type Suggestion = { kind: 'hint' | 'typo' | 'pkg' | 'pip', text: string, run?: string }
 export type CommandHint = Readonly<{ packageManager?: boolean, requires?: string[], text?: string, run?: string, fallbackText?: string }>
 function resolveCommandHint(command: string, installed: Set<string>): Suggestion | null {
-  if (!Object.hasOwn(COMMON_COMMAND_HINTS, command)) return null
-  const spec = (COMMON_COMMAND_HINTS as Record<string, CommandHint>)[command]
+  const spec = Object.hasOwn(COMMON_COMMAND_HINTS, command) ? (COMMON_COMMAND_HINTS as Record<string, CommandHint>)[command] : undefined
+  if (!spec) return null
   if (spec.packageManager) {
     const tools: string[] = []
     if (installed.has('npm')) tools.push('npm install <pkg>')
@@ -736,7 +743,7 @@ export function explainMissingCommand(stderr: string, { commands = [], wheels = 
   const close = [...installed].filter(name => name !== command)
     .filter(name => Math.abs(name.length - command.length) <= max)
     .map(name => ([name, distance(command, name)] as const))
-    .filter(([, d]) => d <= max)
+    .filter((entry): entry is readonly [string, number] => entry[1] <= max)
     .sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .slice(0, 3)
   if (!hint) {
@@ -762,7 +769,7 @@ export function explainMissingModule(text: string, { wheels = [], notebook = fal
   if (!module) return null
   const have = new Set(wheels.map(normalizeDist))
   const dist = [Object.hasOwn(IMPORT_TO_DIST, module) ? (IMPORT_TO_DIST as Record<string, string>)[module] : null, normalizeDist(module)]
-    .find(name => name !== null && have.has(name))
+    .find((name): name is string => typeof name === 'string' && have.has(name))
   if (!dist) return null
   const run = `${notebook ? '%' : ''}pip install ${dist}`
   return { module, dist, title: `${module} is not installed yet.`, suggestions: [{ kind: 'pip', text: `Install it: ${run}`, run }] }
@@ -784,7 +791,7 @@ export const HTTP_EGRESS_PRESETS = Object.freeze({
 export function suggestRecovery(failure: unknown, { stderr = '', code = null, missingCommand: missing = null }: { stderr?: string, code?: string | null, missingCommand?: { suggestions?: Suggestion[] } | null } = {}) {
   const errCode = String(code ?? (failure as FailureLike | null | undefined)?.code ?? '')
   const text = String(stderr ?? '')
-  if (missing && Array.isArray(missing.suggestions) && missing.suggestions.length > 0) {
+  if (missing && Array.isArray(missing.suggestions) && missing.suggestions[0]) {
     return {
       code: 'COMMAND_NOT_FOUND',
       retryable: true,

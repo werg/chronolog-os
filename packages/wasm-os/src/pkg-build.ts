@@ -123,7 +123,7 @@ export function nixArguments(source: EvaluatedSource, { recipe = false }: { reci
 export function buildSource(text: string, cwd = '/mnt'): BuildSource {
   if (/^https?:\/\//u.test(text)) {
     const [url, sum] = text.split('#sha256=')
-    return { url, ...(sum ? { sha256: sum } : {}) }
+    return { url: url ?? text, ...(sum ? { sha256: sum } : {}) }
   }
   if (!/^(?:\/|\.\.?(?:\/|$))/u.test(text)) return { attr: text.replace(/^nixpkgs#/u, '') }
   const parts: string[] = []
@@ -141,14 +141,14 @@ const recordField = (record: string, name: string) => new RegExp(`^${name}: (.*)
  * hash, its size and what it refers to. The address and the packing are not signed, and need not be.
  */
 async function isSigned(record: string, path: string, keys: Readonly<Record<string, string>>) {
-  const [hash, size, references] = ['NarHash', 'NarSize', 'References'].map(name => recordField(record, name) ?? '')
+  const [hash = '', size = '', references = ''] = ['NarHash', 'NarSize', 'References'].map(name => recordField(record, name) ?? '')
   if (recordField(record, 'StorePath') !== path || !hash) return false
   const said = new TextEncoder().encode(['1', path, hash, size, references.split(' ').filter(Boolean).map(name => `/nix/store/${name}`).join(',')].join(';'))
   const bytes = (base64: string) => Uint8Array.from(atob(base64), c => c.charCodeAt(0))
   for (const [, name, signature] of record.matchAll(/^Sig: ([^:\n]+):([0-9A-Za-z+/=]+)$/gmu)) {
-    if (!Object.hasOwn(keys, name)) continue
+    if (name === undefined || signature === undefined || !Object.hasOwn(keys, name)) continue
     try {
-      const key = await crypto.subtle.importKey('raw', bytes(keys[name]), 'Ed25519', false, ['verify'])
+      const key = await crypto.subtle.importKey('raw', bytes(keys[name]!), 'Ed25519', false, ['verify'])
       if (await crypto.subtle.verify('Ed25519', key, bytes(signature), said)) return true
     } catch {
       continue

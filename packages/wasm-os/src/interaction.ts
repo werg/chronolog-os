@@ -303,7 +303,7 @@ export function classifyAction(classes: readonly ActionClass[], command: unknown
 // Atoms compare the arguments of a pair's two classes, lower class index
 // first. An index names one argument or a tuple. An unknown atom never holds.
 const pick = (args: ActionArgs, i: ArgPick): JsonValue | JsonValue[] | undefined => Array.isArray(i)
-  ? (i.every(k => Number.isInteger(k) && k >= 0 && k < args.length) ? i.map(k => args[k]) : undefined)
+  ? (i.every(k => Number.isInteger(k) && k >= 0 && k < args.length) ? i.map(k => args[k] as JsonValue) : undefined)
   : args[i]
 function atomHolds(atom: Atom, a: ActionArgs, b: ActionArgs) {
   if (!Array.isArray(atom)) return false
@@ -338,7 +338,10 @@ export function commutationDecision(profile: CommutationProfile | null | undefin
   if (!x || !y) return { decision:'experiment', reason:'unclassified input' }
   const [lo, hi] = x.index <= y.index ? [x, y] : [y, x]
   const row = profile.pairs.find(r => r?.a === lo.index && r.b === hi.index)
-  const pair: [string, string] = [profile.classes[lo.index].name, profile.classes[hi.index].name]
+  const loClass = profile.classes[lo.index]
+  const hiClass = profile.classes[hi.index]
+  if (!loClass || !hiClass) return { decision:'experiment', reason:'unclassified input' }
+  const pair: [string, string] = [loClass.name, hiClass.name]
   if (row?.outcome === 'never') return { decision:'review', reason:'never', pair, counterexample:row.counterexample ?? null }
   if (row?.outcome === 'always') return { decision:'skip', reason:'always', pair }
   if (row?.outcome === 'conditional' && rowHolds(row.when, lo.index === hi.index, lo.args, hi.args))
@@ -401,8 +404,11 @@ export interface PairSamples {
   counterexample: CommutationCounterexample | null
 }
 function learnCondition(row: PairSamples, classes: readonly ActionClass[], minSamples: number): Atom[] | null {
-  const na = classes[row.a].when.filter(v => v === null).length
-  const nb = classes[row.b].when.filter(v => v === null).length
+  const clsA = classes[row.a]
+  const clsB = classes[row.b]
+  if (!clsA || !clsB) return null
+  const na = clsA.when.filter(v => v === null).length
+  const nb = clsB.when.filter(v => v === null).length
   const same = row.a === row.b
   const atoms: Map<string, Atom> = new Map()
   const add = (atom: Atom) => atoms.size < 64 && atoms.set(text(atom), atom)
@@ -451,7 +457,7 @@ function verdict(row: PairSamples, classes: readonly ActionClass[], minSamples: 
   const samples = { same:row.same.length, different:row.differ.length, identical:row.identical, skipped:row.skipped }
   const base = { a:row.a, b:row.b, samples }
   const evidence = samples.same + samples.different
-  const constant = !classes[row.a].when.includes(null)
+  const constant = !(classes[row.a]?.when.includes(null) ?? false)
   // Repeating an input with no arguments is the only possible same-class pair.
   if (!evidence) return { ...base, outcome:row.a === row.b && constant && row.identical ? 'always' : 'unknown' }
   const counterexample = row.counterexample ? { counterexample:row.counterexample } : {}
@@ -569,7 +575,10 @@ export interface ReportCardOptions {
 export function reportCard({ build, profile, rewind = false, fork = false, merge = false, verify = false }: ReportCardOptions) {
   const usable = profile?.format === commutationFormat && profile.build === build &&
     validClasses(profile.classes) && Array.isArray(profile.pairs) ? profile : null
-  const groups: Record<string, string[]> = { commute:[], depends:[], order:[], unknown:[] }
+  const commute: string[] = []
+  const depends: string[] = []
+  const order: string[] = []
+  const unknown: string[] = []
   let merges = merge
   for (const row of usable?.pairs ?? []) {
     const a = usable?.classes[row?.a], b = usable?.classes[row?.b]
@@ -577,17 +586,17 @@ export function reportCard({ build, profile, rewind = false, fork = false, merge
     const pair = a.name + ' + ' + b.name
     // Two different inputs that commute can both be kept, in either order.
     if (row.outcome === 'always' || row.outcome === 'conditional') merges ||= row.a !== row.b || row.samples?.same > 0
-    if (row.outcome === 'always') groups.commute.push(pair)
-    else if (row.outcome === 'never') groups.order.push(pair)
+    if (row.outcome === 'always') commute.push(pair)
+    else if (row.outcome === 'never') order.push(pair)
     else if (row.outcome === 'conditional' && Array.isArray(row.when))
-      groups.depends.push(pair + ' when ' + describeCondition(row.when, a, b))
-    else groups.unknown.push(pair)
+      depends.push(pair + ' when ' + describeCondition(row.when, a, b))
+    else unknown.push(pair)
   }
   const commutation = !usable ? 'No profile for this build. Desktop compares orders live.' : [
-    groups.commute.length && 'Commute: ' + groups.commute.join(', '),
-    groups.depends.length && 'Depends: ' + groups.depends.join(', '),
-    groups.order.length && 'Order matters: ' + groups.order.join(', '),
-    groups.unknown.length && 'Untested: ' + groups.unknown.join(', '),
+    commute.length && 'Commute: ' + commute.join(', '),
+    depends.length && 'Depends: ' + depends.join(', '),
+    order.length && 'Order matters: ' + order.join(', '),
+    unknown.length && 'Untested: ' + unknown.join(', '),
   ].filter(Boolean).join('. ') + '.'
   return {
     rows:[['Rewind', rewind], ['Fork', fork], ['Merge disjoint edits', !!merges], ['Verified replay', verify]],

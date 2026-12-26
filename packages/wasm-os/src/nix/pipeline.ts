@@ -58,7 +58,8 @@ export async function pool<T, R>(items: readonly T[], jobs: number, fn: (item: T
   await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, async () => {
     while (next < items.length) {
       const i = next++
-      results[i] = await fn(items[i], i)
+      const item = items[i]
+      if (item !== undefined) results[i] = await fn(item, i)
     }
   }))
   return results

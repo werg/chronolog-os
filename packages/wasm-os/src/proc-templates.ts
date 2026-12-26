@@ -126,7 +126,7 @@ export function templateProfileKey({ program = 'proc', descriptorRef = '', argv 
  */
 export function templatePidFor(spec: TemplateProfile = {}) {
   const match = CAS_REF_RE.exec(spec.descriptorRef ?? '')
-  if (!match) throw templateError('invalid_descriptor', 'Template requires a valid cas:sha256-... descriptorRef.')
+  if (!match || match[1] === undefined) throw templateError('invalid_descriptor', 'Template requires a valid cas:sha256-... descriptorRef.')
   const prog = String(spec.program ?? 'proc').toLowerCase().replace(/[^a-z0-9._-]/gu, '').slice(0, 16) || 'proc'
   const desc12 = match[1].slice(0, 12)
   const prof8 = fnv32Hex(templateProfileKey(spec))
@@ -348,7 +348,7 @@ export function collectJobContentHashes(jobSpec: CasRef | JobSpec | null | undef
   const hashes: Set<string> = new Set()
   const add = (ref: unknown) => {
     const m = typeof ref === 'string' ? /^(?:cas:sha256-)?([0-9a-f]{64})$/u.exec(ref) : null
-    if (m) hashes.add(m[1])
+    if (m?.[1] !== undefined) hashes.add(m[1])
   }
   if (typeof jobSpec === 'string') add(jobSpec)
   else if (record(jobSpec)) {

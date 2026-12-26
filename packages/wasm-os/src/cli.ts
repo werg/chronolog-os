@@ -56,12 +56,12 @@ async function runZk(args: string[]) {
     },
   })
   const [action, ...rest] = positionals
-  if (action === 'verify' && rest.length === 1) {
+  if (action === 'verify' && rest.length === 1 && rest[0] !== undefined) {
     const { statement } = await verifyProcessProof(await readFile(rest[0], 'utf8'), { trustedJetImage: values['jet-image'] })
     return statement
   }
-  if (action !== 'prove' || rest.length === 0) throw new Error(help)
   const [command, ...commandArgs] = rest
+  if (action !== 'prove' || command === undefined) throw new Error(help)
   const wasmBytes = command.endsWith('.wasm') ? new Uint8Array(await readFile(command)) : readStarterPackageBytes(command)
   if (!wasmBytes) throw new Error(`ZK_COMMAND_UNKNOWN:${command}`)
   const env = Object.fromEntries((values.env ?? []).map(kv => {
@@ -85,7 +85,9 @@ async function runZk(args: string[]) {
   try {
     const { putBlobDag } = await import('@chronolog/peer-session/kernel')
     const { hash } = await putBlobDag(new ContentAddressedStore({ store }), new TextEncoder().encode(text), 'public')
-    const journal = Buffer.from(bundle.blobs[bundle.certificate.proof.journalRef], 'base64').toString('utf8')
+    const journalData = bundle.blobs[bundle.certificate.proof.journalRef]
+    if (journalData === undefined) throw new Error('ZK_JOURNAL_MISSING')
+    const journal = Buffer.from(journalData, 'base64').toString('utf8')
     return { out: values.out, ref: `cas:sha256-${hash}`, statement: JSON.parse(journal), stats }
   } finally {
     await store.close()
@@ -119,6 +121,7 @@ async function runOs(args: string[], openSession?: OpenSession) {
     const { app } = owner
     await app.caughtUp()
     if (action === 'stopped') return stoppedCommands(app).map(stopSummary)
+    if (!factId) throw new Error(help)
     const { stopped, ...taken } = await takeBackCommand(app, factId, { confirmed: values.yes === true }).catch(error => {
       if (error.code === 'OS_TAKE_BACK_UNCONFIRMED') throw new Error(`${error.stopped.takeBack.confirm} Add --yes to do it.`, { cause: error })
       throw error
@@ -161,6 +164,7 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
   if (group === 'env' && positionals.length === 2 && action === 'init') {
     if (!Object.hasOwn(ENV_PRESETS, values.preset)) throw new Error('ENV_PRESET_INVALID')
     const starter = (ENV_PRESETS as Record<string, import('./env.ts').EnvManifest>)[values.preset]
+    if (!starter) throw new Error('ENV_PRESET_INVALID')
     const curated = ['web', 'python', 'data', 'systems'].includes(values.preset)
     if (values.channel && (!curated || values.channel !== 'core')) throw new Error('CORE_PRESET_INVALID')
     // Keep the starter available offline. A configured host can resolve the
@@ -173,13 +177,13 @@ export async function runCli(args: string[], { openSession }: { openSession?: Op
     return { manifest: manifestPath }
   }
   if (values['execution-policy'] !== undefined) throw new Error(help)
-  if (group === 'pkg' && ['check', 'convert', 'attest'].includes(action) && positionals.length >= 3) {
+  if (group === 'pkg' && action !== undefined && ['check', 'convert', 'attest'].includes(action) && positionals.length >= 3) {
     return nixPackage(action, positionals.slice(2), values, openSession)
   }
   const importing = group === 'pkg' && action === 'import' && values.name && spec && positionals.length === 3
   const publishing = group === 'pkg' && action === 'publish' && values.name && values.channel && positionals.length === 2
   const editing = group === 'env' && (action === 'add' || action === 'remove')
-  if (!importing && !publishing && !(editing && spec) && !(group === 'env' && (action === 'search' || (positionals.length === 2 && ['lock', 'diff', 'apply', 'list'].includes(action))))) throw new Error(help)
+  if (!importing && !publishing && !(editing && spec) && !(group === 'env' && (action === 'search' || (positionals.length === 2 && action !== undefined && ['lock', 'diff', 'apply', 'list'].includes(action))))) throw new Error(help)
   if (values.apply && !editing) throw new Error(help)
   if (action === 'search') return searchPackages(positionals.slice(2).join(' '))
   const lockPath = (values.lock as string) // has a default
@@ -333,6 +337,7 @@ async function nixPackage(action: string, attrs: string[], options: Record<strin
   const { loadNixCatalogue } = await import('./nix-catalogue-node.ts')
   const converter = converterFlake((await loadNixCatalogue()).catalogue.converter)
   const [attr] = attrs
+  if (attr === undefined) throw new Error(help)
   const attrOnly = nixSpecAttr(attr) ?? attr
   openSession = await sessionOpener(values.session, openSession)
   const channelOf = (owner: CliOwner | undefined) => {

@@ -252,7 +252,10 @@ export async function checkMany(attrs: string[], { flake = '.', cwd, scan = true
   let recipe = batch?.recipe ?? null
   const perAttr: Map<string, { wasi: TargetFacts, rv64: TargetFacts }> = new Map()
   if (batch?.items) {
-    for (const attr of attrs) perAttr.set(attr, batch.items[attr])
+    for (const attr of attrs) {
+      const item = batch.items[attr]
+      if (item !== undefined) perAttr.set(attr, item)
+    }
   } else {
     recipe = await nix(['eval', '--json', `${flake}#autoport.recipe`], opts).then(r => r.ok ? JSON.parse(r.stdout) : null)
     for (const attr of attrs) {

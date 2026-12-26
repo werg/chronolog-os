@@ -73,11 +73,17 @@ export async function buildPython(cas: Cas, dir: string) {
   const packages: Record<string, { version: string, ref: string }> = { cpython: await preinstalledPythonRelease(cas, { name: 'cpython' }) }
   for (const name of pythonLibraries) {
     const files = extractZipEntries(await readFile(join(dir, name + '.lib.zip')))
-    const { version } = pins[name]
+    const pin = pins[name]
+    if (!pin) throw new Error('CORE_PYTHON_PIN_MISSING:' + name)
+    const { version } = pin
     const { ref } = await importLibraryTreeToCas(cas, { name, version, files, description: 'Python library ' + name })
     packages[name] = { ref, version }
   }
   return packages
 }
 
-if (import.meta.main) await preparePython(process.argv[2])
+if (import.meta.main) {
+  const dir = process.argv[2]
+  if (!dir) throw new Error('usage: prepare-python <dir>')
+  await preparePython(dir)
+}

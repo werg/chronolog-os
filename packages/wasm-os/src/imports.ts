@@ -60,8 +60,9 @@ export async function importNpmTarballToCas(cas: ContentAddressedStore, { name, 
     for await (const chunk of entry) chunks.push((chunk as Buffer))
     files[key] = Buffer.concat(chunks)
   }
-  const pkg = JSON.parse(files['package.json']?.toString() ?? 'null')
-  if (pkg?.name !== name || pkg.version !== version) throw new Error('NPM_PACKAGE_MISMATCH')
+  const pkgJson = files['package.json']
+  const pkg = JSON.parse(pkgJson?.toString() ?? 'null')
+  if (!pkgJson || pkg?.name !== name || pkg.version !== version) throw new Error('NPM_PACKAGE_MISMATCH')
   // Trust dependency declarations only from the integrity-checked package.json.
   // An optional dependency overrides a regular declaration of the same name.
   const declared = pkg.dependencies ?? {}
@@ -71,7 +72,7 @@ export async function importNpmTarballToCas(cas: ContentAddressedStore, { name, 
     .map(dep => [dep, declared[dep]]))
   const tree = await putTreeDag(cas, files, 'public')
   const stored = await putPackageDag(cas, {
-    name, version, runtime: 'wasi-proc-v3', files: { 'package.json': files['package.json'] },
+    name, version, runtime: 'wasi-proc-v3', files: { 'package.json': pkgJson },
     tool: { libRoot: tree.ref, description: 'npm library ' + name + '@' + version },
   }, 'public')
   // Prefer explicit import/default exports. Preserve CJS-only packages as data.
@@ -138,8 +139,10 @@ export async function resolveNpmGraph(cas: ContentAddressedStore, requests: read
     if (!candidates.length) conflict = name
     for (const version of candidates) {
       if (++attempts > maxNpmAttempts) throw new Error('NPM_GRAPH_LIMIT')
+      const dist = versions[version]
+      if (!dist) continue
       const key = name + '@' + version
-      if (!releases.has(key)) releases.set(key, await fetchRelease(cas, name, version, versions[version], fetchFn))
+      if (!releases.has(key)) releases.set(key, await fetchRelease(cas, name, version, dist, fetchFn))
       const item = (releases.get(key) as NpmRelease)
       const next = new Map(selected).set(name, item)
       const required = new Map(constraints)

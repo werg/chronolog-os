@@ -40,7 +40,7 @@ async function storeWheel(cas: ContentAddressedStore, { name, version, files, sh
   const tree = await putTreeDag(cas, files, 'public')
   // Use the canonical blob references already linked from the wheel tree.
   const extensions = paths.length ? { wasmExtensions: paths.map(path => ({
-    path, ref: tree.tree.entries[path], sha256: createHash('sha256').update(files[path]).digest('hex'),
+    path, ref: tree.tree.entries[path], sha256: createHash('sha256').update(files[path] ?? '').digest('hex'),
   })) } : {}
   const metadata = { format: 'chronolog-pypi-wheel/v1', name, version, sha256, ...extensions }
   const kind = paths.length ? 'Wasm PIC' : 'Pure-Python'
@@ -88,7 +88,11 @@ export async function pythonBytecode(packages: Record<string, Record<string, Uin
     Object.entries(sources).map(([path, source]) => ({ name, path, source, mounted: '/pkg/' + name + '/lib/' + path })))
   const made = await compilePython(Object.fromEntries(wanted.map(item => [item.mounted, item.source])), interpreter)
   const files: Record<string, FileBytes> = Object.fromEntries(Object.keys(packages).map(name => [name, {}]))
-  for (const { name, path, mounted } of wanted) files[name][cached(path)] = made[mounted]
+  for (const { name, path, mounted } of wanted) {
+    const dir = files[name]
+    const compiled = made[mounted]
+    if (dir && compiled !== undefined) dir[cached(path)] = compiled
+  }
   return files
 }
 
@@ -116,7 +120,9 @@ async function sourceFiles(name: string, spec: string, fetchFn: typeof fetch) {
   // width to compute LONG_MAX in this module. Keep the upstream digest above.
   if (name === 'sympy') {
     const path = 'sympy/external/gmpy.py'
-    const source = files[path].toString()
+    const raw = files[path]
+    if (raw === undefined) throw new Error('SYMPY_WASI_PATCH_MISMATCH')
+    const source = raw.toString()
     if (!source.includes('from ctypes import c_long, sizeof') || !source.includes('sizeof(c_long)')) {
       throw new Error('SYMPY_WASI_PATCH_MISMATCH')
     }

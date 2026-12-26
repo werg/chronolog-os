@@ -28,7 +28,7 @@ const COMMAND = /\/bin\/([\w.+-]*\w)/gu
 /** The commands a use needs: those it names, and those they start. */
 export function commandsOf(use: RealUse): string[] {
   const scripts = 'sh' in use ? [use.sh] : [use.before ?? '', '/bin/' + use.argv[0], use.after ?? '']
-  return [...new Set([...scripts.flatMap(script => [...script.matchAll(COMMAND)].map(m => m[1])), ...'needs' in use ? use.needs ?? [] : []])]
+  return [...new Set([...scripts.flatMap(script => [...script.matchAll(COMMAND)].map(m => m[1]).filter((s): s is string => s !== undefined)), ...'needs' in use ? use.needs ?? [] : []])]
 }
 
 /** A script with its commands under `bin` and the files it names beside it. */
@@ -40,7 +40,7 @@ export function scriptFor(script: string, bin: string) {
 /** The module of a command. */
 async function moduleOf(cas: Cas, ref: CasRef) {
   const { files, wasm } = kernel.decodePackageNode(present(await cas.get(kernel.parseCasRef(ref), 'public')).bytes)
-  return present(await kernel.readBlobDag(cas, kernel.parseCasRef(files[present(wasm).entry])))
+  return present(await kernel.readBlobDag(cas, kernel.parseCasRef(present(files[present(wasm).entry]))))
 }
 
 /**
@@ -90,14 +90,22 @@ export async function provenCommands(cas: Cas, packages: readonly { attr: string
 /** Run the uses of the package `attr` in an OS that has the commands they name and no others. */
 export async function runRealUses(cas: Cas, attr: string, commands: Record<string, CasRef>): Promise<UseResult[]> {
   const uses = (REAL_USES[attr] ?? []).map(use => ({ use, missing: commandsOf(use).filter(name => !(name in commands)) }))
-  const packages = Object.fromEntries(uses.flatMap(({ use }) => commandsOf(use)).filter(name => name in commands).map(name => [name, commands[name]]))
+  const packages: Record<string, CasRef> = Object.fromEntries(uses.flatMap(({ use }) => commandsOf(use)).flatMap(name => {
+    const ref = commands[name]
+    return ref !== undefined ? [[name, ref] as const] : []
+  }))
   const closing: (() => Promise<unknown> | void)[] = []
   try {
     const os = await openJobOs({ after: (close: () => Promise<unknown>) => closing.push(close) }, async (own: Cas) => {
       await copyDags(own, Object.values(packages), cas)
       const jobs: Record<string, CasRef> = {}
       for (const { use, missing } of uses) {
-        if ('argv' in use && !missing.length) jobs[use.argv[0]] ??= await putJobProgram(own, await terminalProgram(await moduleOf(own, packages[use.argv[0]])), { packages })
+        if ('argv' in use && !missing.length) {
+          const cmd = use.argv[0]
+          if (cmd !== undefined) {
+            jobs[cmd] ??= await putJobProgram(own, await terminalProgram(await moduleOf(own, present(packages[cmd]))), { packages })
+          }
+        }
       }
       return jobs
     }, { os: { packages } })

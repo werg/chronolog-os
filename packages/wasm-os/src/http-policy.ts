@@ -22,7 +22,7 @@ const withinBytes = (value: unknown, max: number) => {
  */
 export function httpRequestOrigin(url: unknown) {
   const m = typeof url === 'string' ? /^https:\/\/([^/?#\\]+)/u.exec(url) : null
-  return m ? 'https://' + m[1].toLowerCase() : null
+  return m?.[1] ? 'https://' + m[1].toLowerCase() : null
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -60,9 +60,11 @@ export function checkHttpRequest(request: unknown) {
       (payload.also !== undefined && (method !== 'GET' || payload.secret !== undefined || !Array.isArray(payload.also) ||
         payload.also.length < 1 || payload.also.length >= MAX_ADDRESSES)) || !withinBytes(payload, 8192)) throw new Error('HTTP_INVALID')
   const urls = [payload.url, ...payload.also ?? []].map(address)
-  const origin = urls[0].origin
+  const first = urls[0]
+  if (!first) throw new Error('HTTP_INVALID')
+  const origin = first.origin
   if (urls.some(url => url.origin !== origin)) throw new Error('HTTP_INVALID')
-  return { url: urls[0], urls, method, origin }
+  return { url: first, urls, method, origin }
 }
 
 function address(text: unknown) {

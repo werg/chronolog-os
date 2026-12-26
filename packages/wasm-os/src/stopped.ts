@@ -78,14 +78,14 @@ const sentence = (names: readonly string[]) => names.length < 2 ? names.join('')
 
 function describe(app: OsApp, { domain, factId, message }: Interruption): StoppedCommand {
   const words = ERROR_MESSAGES.FOLD_STOPPED
-  const base = { code: 'FOLD_STOPPED', codes: ['FOLD_STOPPED'], kind: words.kind, details: message.slice(0, 300), domain }
+  const base = { code: 'FOLD_STOPPED', codes: ['FOLD_STOPPED'], kind: words?.kind ?? 'error', details: message.slice(0, 300), domain }
   if (factId === undefined) {
     return { ...base, title: 'This page stopped: this device cannot load one of its programs.', next: 'An update of the page may fix it. Reload the page to get the current version.',
       factId: null, what: null, topics: [], author: null, atMs: null, takeBack: { allowed: false, confirm: '', by: [] } }
   }
   const fact = app.session?.knownFact?.(domain, factId)
   const commands = fact?.commands ?? []
-  const what = commands.length ? asked(commands[0]) : null
+  const what = commands[0] !== undefined ? asked(commands[0]) : null
   const authorHex = fact?.by ?? null
   const author = authorHex === null ? null : { principalHex: authorHex, name: nameOf(app, authorHex), you: app.publicKeyHex !== undefined && authorHex === principalOf(app.publicKeyHex) }
   const atMs = fact?.head.at ?? null
@@ -143,7 +143,9 @@ export const stopSummary = ({ factId, what, title, next, author, atMs, takeBack,
 })
 
 function failure(code: string, said?: string, fields: { stopped?: StoppedCommand, sent?: boolean } = {}): StoppedError {
-  const { title, next } = ERROR_MESSAGES[code]
+  const entry = ERROR_MESSAGES[code]
+  const title = entry?.title ?? code
+  const next = entry?.next ?? ''
   return Object.assign(new Error(`${code}: ${said ?? `${title} ${next}`}`), { code, ...fields })
 }
 
@@ -167,7 +169,8 @@ async function lastingStop(app: OsApp, domain?: string) {
 export async function assertGoesOn(app: OsApp, { operationId, updates }: { operationId: string, updates: readonly { topic: string }[] }) {
   if (typeof app.sync !== 'function' || !lasting(app).length) return
   const topics = new Set(updates.map(update => update.topic))
-  const stop = await lastingStop(app, app.session?.domainOfTopic?.(updates[0]?.topic))
+  const firstTopic = updates[0]?.topic
+  const stop = await lastingStop(app, firstTopic !== undefined ? app.session?.domainOfTopic?.(firstTopic) : undefined)
   if (!stop) return
   const at = await described(app, stop)
   if (at.topics.some(topic => topics.has(topic)) && !await app.operations?.get(operationId)) throw stoppedError(at, { sent: false, own: false })
@@ -238,7 +241,7 @@ export async function takeBackCommand(app: OsApp & Partial<Pick<import('./shapes
     throw failure('OS_TAKE_BACK_NOT_STOPPED')
   }
   if (!at.takeBack.allowed || !app.withdraw) {
-    throw failure('OS_TAKE_BACK_DENIED', `${ERROR_MESSAGES.OS_TAKE_BACK_DENIED.title} ${at.next}`, { stopped: at })
+    throw failure('OS_TAKE_BACK_DENIED', `${ERROR_MESSAGES.OS_TAKE_BACK_DENIED?.title ?? 'OS_TAKE_BACK_DENIED'} ${at.next}`, { stopped: at })
   }
   if (confirmed !== true) throw failure('OS_TAKE_BACK_UNCONFIRMED', at.takeBack.confirm, { stopped: at })
   await app.withdraw([factId])

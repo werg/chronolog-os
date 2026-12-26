@@ -41,10 +41,13 @@ async function fromImage(cas: Cas, attr: string, catalogue: NixCatalogue): Promi
   const listed = findNixPackage(catalogue, attr)
   const same = listed !== null && listed.commands.every(c => commands[c.name] === c.ref) && listed.commands.length === Object.keys(commands).length
   if (same) return { attr, from: 'image', primary: listed.primary, packages: nixCatalogueEntries(catalogue, listed) }
-  return { attr, from: 'image', primary: pkg.primary, packages: Object.fromEntries(pkg.commands.map(c => [c.name, {
-    ref: commands[c.name], source: 'nixpkgs:' + attr, version: pkg.version, description: `${pkg.pname} ${pkg.version}`,
-    nix: { nixpkgsRev: image.index.nixpkgsRev, target: pkg.target, overlaySha256: pkg.overlaySha256, narHash: pkg.narHash },
-  }])) }
+  return { attr, from: 'image', primary: pkg.primary, packages: Object.fromEntries(pkg.commands.flatMap(c => {
+    const ref = commands[c.name]
+    return ref !== undefined ? [[c.name, {
+      ref, source: 'nixpkgs:' + attr, version: pkg.version, description: `${pkg.pname} ${pkg.version}`,
+      nix: { nixpkgsRev: image.index.nixpkgsRev, target: pkg.target, overlaySha256: pkg.overlaySha256, narHash: pkg.narHash },
+    }] as const] : []
+  })) }
 }
 
 /** Why a conversion gave no usable package, in one line. */
@@ -68,7 +71,9 @@ async function convertHere(cas: Cas, attr: string, catalogue: NixCatalogue, log:
   }
   const pkg = await packageOutput(cas, built.outPath, { build: built, validation: row.validation, smoke })
   const ran = pkg.commands.filter(c => smoke.commands[c.name]?.pass)
-  return { attr, from: 'converted', primary: ran.some(c => c.name === pkg.name) ? String(pkg.name) : ran[0].name, packages: Object.fromEntries(ran.map(c => [c.name, {
+  const firstRan = ran[0]
+  if (!firstRan) throw new Error(`NIX_CONVERT_FAILED:${attr}: none of its commands ran (--version, --help). Look for another package with: chronolog env search <word>`)
+  return { attr, from: 'converted', primary: ran.some(c => c.name === pkg.name) ? String(pkg.name) : firstRan.name, packages: Object.fromEntries(ran.map(c => [c.name, {
     ref: c.pkgRef, source: 'nixpkgs:' + attr, version: pkg.version, description: `${pkg.pname} ${pkg.version}`, sha256: c.sha256,
     nix: { nixpkgsRev: pkg.recipe.nixpkgsRev, target: pkg.target, overlaySha256: pkg.recipe.overlaySha256, narHash: String(built.narHash) },
   }])) }

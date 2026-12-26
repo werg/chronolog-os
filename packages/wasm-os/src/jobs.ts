@@ -207,7 +207,10 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
 /** Resolve the interactive profile for an OS program name or path (defaults to a generic cooked line REPL). */
 export function describeOsProgram(name: unknown): Readonly<ProgramInteractionProfile> {
   const base = String(name ?? '').split('/').at(-1)?.toLowerCase() ?? ''
-  if (Object.hasOwn(PROGRAM_INTERACTION_PROFILES, base)) return (PROGRAM_INTERACTION_PROFILES as Record<string, Readonly<ProgramInteractionProfile>>)[base]
+  if (Object.hasOwn(PROGRAM_INTERACTION_PROFILES, base)) {
+    const profile = (PROGRAM_INTERACTION_PROFILES as Record<string, Readonly<ProgramInteractionProfile>>)[base]
+    if (profile) return profile
+  }
   if (base === 'rnano') return (PROGRAM_INTERACTION_PROFILES.nano as Readonly<ProgramInteractionProfile>)
   return Object.freeze({
     id: base || 'process',
@@ -296,6 +299,7 @@ export function foregroundArgv(line: unknown) {
     let quoted = false
     while (i < text.length && text[i] !== ' ' && text[i] !== '\t') {
       const c = text[i]
+      if (c === undefined) break
       if (c === "'" || c === '"') {
         const end = text.indexOf(c, i + 1)
         if (end < 0) return null
@@ -314,7 +318,8 @@ export function foregroundArgv(line: unknown) {
     if (!quoted && argv.length === 0 && word.includes('=')) return null // an assignment prefix
     argv.push(word)
   }
-  return argv.length > 0 && /^[A-Za-z0-9._/-]{1,80}$/u.test(argv[0]) ? argv : null
+  const head = argv[0]
+  return head !== undefined && /^[A-Za-z0-9._/-]{1,80}$/u.test(head) ? argv : null
 }
 
 /**

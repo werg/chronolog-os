@@ -85,8 +85,9 @@ async function walkVfsEntries(target: TopicReader, drive: string) {
     const subdirs: string[] = []
     for (let i = 0; i < items.length; i++) {
       const st = stats[i]
-      if (!st) continue
-      const full = items[i].full
+      const item = items[i]
+      if (!st || !item) continue
+      const full = item.full
       out.set(full, vfsInfo(st))
       if (st.kind === 'dir') subdirs.push(full)
     }

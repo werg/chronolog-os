@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { DL_IMPORTS, exportNames } from '../python/image.mjs'
 
 const [nm, out, ...archives] = process.argv.slice(2)
+if (!nm || !out) throw new Error('usage: program-names <llvm-nm> <out dir> <c archives>... -- <c++ archives>...')
 const cut = archives.indexOf('--'), c = archives.slice(0, cut), cxx = archives.slice(cut + 1)
 const defined = (files: readonly string[]) => files.flatMap(file => execFileSync(nm, ['-A', '--defined-only', '-g', file],
   { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n'))

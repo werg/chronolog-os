@@ -94,7 +94,7 @@ export function mergeLocks(base: EnvLock, mine: EnvLock, theirs: EnvLock): { con
   const { value, conflicts } = mergeFields(project(base), project(mine), project(theirs))
   return { conflicts, value: {
     ...JSON.parse(value.settings),
-    packages: Object.fromEntries(keys(value.packages).map(k => [k, JSON.parse(value.packages[k])])),
+    packages: Object.fromEntries(keys(value.packages).map(k => [k, JSON.parse(value.packages[k] ?? 'null')])),
   } }
 }
 
@@ -131,13 +131,18 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
   const refusal = prune ? null : removalRefusal(removal)
   if (refusal) throw new Error(`ENV_PACKAGE_NEEDED:${refusal}`)
   const remove = (prune ? keys(existing) : removal.remove).filter(k => !Object.hasOwn(lock.packages, k))
-  for (const name of remove) expected[name] = existing[name].ref
+  for (const name of remove) {
+    const prev = existing[name]
+    if (prev) expected[name] = prev.ref
+  }
   for (const name of keys(lock.packages)) {
-    const { ref, description, schema } = lock.packages[name]
+    const item = lock.packages[name]
+    if (!item) continue
+    const { ref, description, schema } = item
     const prev = existing[name]
     // Without `prune` the lock adds to what the OS has, also why
     const requiredBy = current.keepsRequiredBy !== true ? undefined
-      : prev && !prune ? joinRequiredBy(prev.requiredBy, lock.packages[name].requiredBy) : lock.packages[name].requiredBy
+      : prev && !prune ? joinRequiredBy(prev.requiredBy, item.requiredBy) : item.requiredBy
     if (prev?.ref === ref && normalize(prev.requiredBy ?? null) === normalize(requiredBy ?? null) && (prev.description ?? null) === (description ?? null) &&
       normalize(prev.schema ?? null) === normalize(schema ?? null)) continue
     expected[name] = prev?.ref ?? null
@@ -163,7 +168,9 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
   const daemonPids = keys(daemons)
   for (const pid of daemonPids) {
     assertMount(pid)
-    parseCasRef(daemons[pid].descriptorRef)
+    const descriptorRef = daemons[pid]?.descriptorRef
+    if (typeof descriptorRef !== 'string') throw new Error('ENV_DAEMON_INVALID:' + pid)
+    parseCasRef(descriptorRef)
   }
   const [seedStats, daemonProcs, sqlMigId] = await Promise.all([
     (Promise.all(seedPaths.map(path => app.query(current.drive, { query: 'stat', arguments: { path: path.slice(4) } }))) as Promise<(VfsEntry | null)[]>),
@@ -173,9 +180,11 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
   const seeds: Record<string, string> = {}
   for (let i = 0; i < seedPaths.length; i++) {
     const path = seedPaths[i]
+    if (path === undefined) continue
     const stat = seedStats[i]
-    if (!stat) seeds[path] = lockSeeds[path]
-    else if (stat.kind !== 'file') throw new Error('ENV_SEED_NOT_FILE:' + path)
+    const value = lockSeeds[path]
+    if (!stat && value !== undefined) seeds[path] = value
+    else if (stat && stat.kind !== 'file') throw new Error('ENV_SEED_NOT_FILE:' + path)
   }
   if (keys(seeds).length) input.seeds = seeds
   const updates: EnvUpdate[] = [{ topic, command: 'applyEnv', input }]
@@ -186,7 +195,9 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
   }
   for (let i = 0; i < daemonPids.length; i++) {
     const pid = daemonPids[i]
+    if (pid === undefined) continue
     const spec = daemons[pid]
+    if (!spec) continue
     const proc = daemonProcs[i]
     if (proc) {
       if (proc.descriptorRef !== spec.descriptorRef || proc.lifecycle !== 'resident' ||
@@ -206,7 +217,7 @@ export async function diffEnv(app: Pick<OsApp, 'query' | 'applicationId'>, { loc
   const task = changed ? operation({
     scope: app.applicationId ?? topic, id: operationId, basis: current.envRevision,
     intent: { updates }, reads: { [topic]: String(current.envRevision),
-      ...Object.fromEntries(keys(expected).map(name => [topic + '/pkg/' + name, expected[name]])),
+      ...Object.fromEntries(keys(expected).map(name => [topic + '/pkg/' + name, expected[name] ?? null])),
       ...Object.fromEntries(keys(seeds).map(path => [current.drive + ':' + path.slice(4), null])),
     },
     // The drive takes the seeds from this topic, in the same write
@@ -247,17 +258,21 @@ export async function copyDags(cas: DagStore, refs: readonly CasRef[], sourceCas
       if (asyncHashes.length) {
         const nodes = await Promise.all(asyncHashes.map(hash => cas.get(hash, 'public', { cache: false })))
         for (let i = 0; i < asyncHashes.length; i++) {
+          const hash = asyncHashes[i]
+          if (hash === undefined) continue
           const node = nodes[i]
           if (node) visit(node)
-          else missing.push(asyncHashes[i])
+          else missing.push(hash)
         }
       }
     } else {
       const nodes = await Promise.all(slice.map(hash => cas.get(hash, 'public', { cache: false })))
       for (let i = 0; i < slice.length; i++) {
+        const hash = slice[i]
+        if (hash === undefined) continue
         const node = nodes[i]
         if (node) visit(node)
-        else missing.push(slice[i])
+        else missing.push(hash)
       }
     }
     if (!missing.length) continue
@@ -311,11 +326,17 @@ export async function applyEnv(app: EnvApp, options: ApplyEnvOptions = ({} as Ap
   }
   onProgress?.({ phase: 'diff', osName: options.osName ?? 'dev' })
   const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
-  const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))
-  assertRuntimeProvides(Object.fromEntries(installed.map(({ name }) => [name, lock.packages[name]])))
+  const installed = keys(packages).flatMap(name => {
+    const pkg = packages[name]
+    return pkg ? [{ name, ref: pkg.ref }] : []
+  })
+  assertRuntimeProvides(Object.fromEntries(installed.flatMap(({ name }) => {
+    const pkg = lock.packages[name]
+    return pkg ? [[name, pkg] as const] : []
+  })))
   if (changed) {
     const held = new Set(options.hostRoots)
-    const refs = [...new Set(installed.map(item => item.ref).filter((_, i) => !held.has(lock.packages[installed[i].name].catalogue ?? '')))]
+    const refs = [...new Set(installed.filter(item => !held.has(lock.packages[item.name]?.catalogue ?? '')).map(item => item.ref))]
     onProgress?.({ phase: 'transfer', count: refs.length })
     await ensurePackages(app.cas, refs, sourceCas)
     options.signal?.throwIfAborted()

@@ -118,7 +118,7 @@ export function restoreSurface(stored: unknown): Surface {
 function compatible(...values: unknown[]): ComparedSurface[] {
   const snapshots = values.map(restoreSurface)
   const [first] = snapshots
-  if (snapshots.some(other => other.kind !== first.kind || other.scope !== first.scope || other.resource !== first.resource)) {
+  if (!first || snapshots.some(other => other.kind !== first.kind || other.scope !== first.scope || other.resource !== first.resource)) {
     fail('cannot combine different surfaces')
   }
   return ((snapshots as unknown[]) as ComparedSurface[])
@@ -140,8 +140,8 @@ function textTokenEdits(before: readonly string[], after: readonly string[], fal
     for (let b = cols - 2; b >= 0; b--) {
       const at = a * cols + b
       lengths[at] = before[first + a] === after[first + b]
-        ? lengths[at + cols + 1] + 1
-        : Math.max(lengths[at + cols], lengths[at + 1])
+        ? (lengths[at + cols + 1] ?? 0) + 1
+        : Math.max(lengths[at + cols] ?? 0, lengths[at + 1] ?? 0)
     }
   }
   const edits: TextEdit[] = []
@@ -153,8 +153,8 @@ function textTokenEdits(before: readonly string[], after: readonly string[], fal
     const inserted: string[] = []
     while (a < rows - 1 || b < cols - 1) {
       if (a < rows - 1 && b < cols - 1 && before[first + a] === after[first + b]) break
-      if (a < rows - 1 && (b === cols - 1 || lengths[(a + 1) * cols + b] >= lengths[a * cols + b + 1])) a++
-      else inserted.push(after[first + b++])
+      if (a < rows - 1 && (b === cols - 1 || (lengths[(a + 1) * cols + b] ?? 0) >= (lengths[a * cols + b + 1] ?? 0))) a++
+      else inserted.push(after[first + b++] ?? '')
     }
     edits.push({ start: first + start, end: first + a, text: inserted.join('') })
   }
@@ -172,8 +172,8 @@ function textEdits(before: string, after: string): TextEdit[] {
   const byLine = textTokenEdits(baseLines, lines(after))
   if (!byLine) return (textTokenEdits(a, b, true) as TextEdit[]) // the fallback always answers
   const offsets = [0]
-  for (const line of baseLines) offsets.push(offsets[offsets.length - 1] + Array.from(line).length)
-  return byLine.map(edit => ({ ...edit, start: offsets[edit.start], end: offsets[edit.end] }))
+  for (const line of baseLines) offsets.push((offsets[offsets.length - 1] ?? 0) + Array.from(line).length)
+  return byLine.map(edit => ({ ...edit, start: offsets[edit.start] ?? 0, end: offsets[edit.end] ?? 0 }))
 }
 
 function touches(a: TextEdit, b: TextEdit) {
@@ -208,7 +208,7 @@ const rowKey = (kind: SurfaceKind, key: string): EntryKey => kind === 'rows' ? J
 
 /** Report entry changes, an explicit schema transition, or text splices in Unicode code-point offsets. */
 export function diffSurface(before: unknown, after: unknown): SurfaceDiff {
-  const [a, b] = compatible(before, after)
+  const [a, b] = compatible(before, after) as [ComparedSurface, ComparedSurface]
   if (a.kind === 'text') return { changes: textEdits(a.text, b.text), schema: null }
   if (a.kind === 'rows' && !equal(rowSchema(a), rowSchema(b))) return { changes: [], schema: { before: rowSchema(a), after: rowSchema(b) } }
   return { schema: null, changes: keys(a.entries, b.entries).flatMap(key => {
@@ -240,7 +240,7 @@ function ancestorChanges(base: SurfaceEntries, one: SurfaceEntries, other: Surfa
 
 /** Reconcile observations from one common ancestor. Conflicts preserve both choices; the candidate keeps the remote value at that location. */
 export function reconcileSurface(base: unknown, mine: unknown, theirs: unknown): SurfaceReconciliation {
-  const [a, m, t] = compatible(base, mine, theirs)
+  const [a, m, t] = compatible(base, mine, theirs) as [ComparedSurface, ComparedSurface, ComparedSurface]
   const conflicts: SurfaceConflict[] = []
   let data
   if (a.kind === 'text') {
@@ -265,7 +265,7 @@ export function reconcileSurface(base: unknown, mine: unknown, theirs: unknown):
         conflicts.push({ kind: 'ancestor', key: id, parent, base: prior, mine: local, theirs: remote })
         selected = remote
       } else if (a.kind === 'rows' && prior.present && local.present && remote.present) {
-        const [was, ours, others] = ([prior.value, local.value, remote.value] as unknown[][])
+        const [was, ours, others] = ([prior.value, local.value, remote.value] as [unknown[], unknown[], unknown[]])
         selected = { present: true, value: a.columns.map((column, i) => choose(was[i], ours[i], others[i], () => {
           conflicts.push({ kind: 'field', key: id, column, base: was[i], mine: ours[i], theirs: others[i] })
         })) }
@@ -298,7 +298,7 @@ export async function planSurfaceChange({ id, before, after, dependsOn = [] }: {
     if (!equal(current, restoreSurface(merged.basis))) fail('reconciliation basis changed')
     target = merged.value
   }
-  const [a, b] = compatible(current, target)
+  const [a, b] = compatible(current, target) as [ComparedSurface, ComparedSurface]
   const diff = diffSurface(a, b)
   const qualify = (...parts: unknown[]) => JSON.stringify([a.resource, a.kind, ...parts])
   const reads: Map<string, string | null> = new Map()

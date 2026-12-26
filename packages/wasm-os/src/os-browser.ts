@@ -301,7 +301,7 @@ function validOsImageRoot(input: unknown): OsImageRoot {
   }
   return value
 }
-const rootLinks = (root: OsImageRoot) => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => (CAS_REF.exec(r) as RegExpExecArray)[1]))].sort()
+const rootLinks = (root: OsImageRoot) => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => (CAS_REF.exec(r) as RegExpExecArray)[1]!))].sort()
 
 /** Store an OS image root (`OS_IMAGE_ROOT_FORMAT`); returns its ref. */
 export async function putOsImageRoot(cas: Cas, { image, shell, descriptor, jobs = {} }: Omit<OsImageRoot, 'format' | 'jobs'> & { jobs?: JobMap }): Promise<CasRef> {
@@ -369,9 +369,14 @@ function osVfsBinding(app: OsBindApp, { accountsTopic, drive, domain, policy, im
   if (app.session.domainOfTopic(drive) !== domain || app.session.domainOfTopic(accountsTopic) !== domain) {
     throw new Error('OS_VFS_DOMAIN_MISMATCH')
   }
-  const builtins = Object.fromEntries(['chronolog:crypto', 'chronolog:pages', 'chronolog:prolly', 'chronolog:blob']
-    .map(name => [name, DEFAULT_PROGRAM_BUILTINS[name]]))
-  return { domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } }
+  const builtins: Record<string, string> = {}
+  for (const name of ['chronolog:crypto', 'chronolog:pages', 'chronolog:prolly', 'chronolog:blob']) {
+    const ref = DEFAULT_PROGRAM_BUILTINS[name]
+    if (ref !== undefined) builtins[name] = ref
+  }
+  const vfsModule = imports['chronolog/vfs']
+  if (vfsModule === undefined) throw new Error('OS_VFS_MODULE_MISSING')
+  return { domain, topic: drive, module: vfsModule, imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } }
 }
 
 /** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. */
@@ -396,7 +401,9 @@ export async function bindOsTopic(app: OsBindApp, topic: string, { accountsTopic
     await bindOsVfs(app, { accountsTopic, drive: topic, domain: resolvedDomain, imports, sync })
     return true
   }
-  const bound = await app.session.bindTopic({ domain: resolvedDomain, topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK },
+  const topicMod = imports[module]
+  if (topicMod === undefined) throw new Error(`OS_TOPIC_MODULE_MISSING:${module}`)
+  const bound = await app.session.bindTopic({ domain: resolvedDomain, topic, module: topicMod, imports, config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK },
     ...(module === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}) })
   if (bound.ok === false) throw new Error(`OS_TOPIC_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   if (sync) await app.sync()
@@ -415,7 +422,7 @@ export async function bindOsServicesFromBytes(app: OsBindApp, options: OsService
   const bindings = await prepareOsServiceBindingsFromBytes(app, { ...options, pendingAccounts: false })
   const results = await app.session.bindTopics(bindings)
   for (const [i, bound] of results.entries()) {
-    if (bound.ok === false) throw new Error(`OS_SERVICE_BIND_REFUSED:${bindings[i].topic}:${bound.code ?? 'refused'}`)
+    if (bound.ok === false) throw new Error(`OS_SERVICE_BIND_REFUSED:${bindings[i]?.topic}:${bound.code ?? 'refused'}`)
   }
   await app.sync()
   return { mail, sudo }
@@ -546,7 +553,7 @@ export async function bindInstalledOs(app: OsBindApp, { topic, drive, domain, dr
   const drives = extra.filter(params => params.topic === drive)
   if (drives.length) {
     if (drivePolicy !== undefined || drives.length > 1) throw new Error('OS_VFS_POLICY_CONFLICT')
-    if (drives[0].domain !== domain || app.session.domainOfTopic(drive) !== domain) throw new Error('OS_VFS_DOMAIN_MISMATCH')
+    if (drives[0]!.domain !== domain || app.session.domainOfTopic(drive) !== domain) throw new Error('OS_VFS_DOMAIN_MISMATCH')
     if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error('OS_VFS_ALREADY_BOUND')
   } else if (app.session.domainOfTopic(drive) === domain && !app.session.authority?.latest().registers.bindings.has(drive)) {
     binds.push({ code: 'OS_VFS_BIND_REFUSED', params: osVfsBinding(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports }) })
@@ -554,7 +561,10 @@ export async function bindInstalledOs(app: OsBindApp, { topic, drive, domain, dr
   for (const params of extra) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
   const results = await app.session.bindTopics(binds.map(b => b.params))
   for (const [i, bound] of results.entries()) {
-    if (bound.ok === false) throw new Error(`${binds[i].code}:${binds[i].params.topic}:${bound.code ?? 'refused'}`)
+    if (bound.ok === false) {
+      const entry = binds[i]
+      throw new Error(`${entry?.code}:${entry?.params.topic}:${bound.code ?? 'refused'}`)
+    }
   }
   await app.caughtUp()
   return { topic, descriptor, shellRef, state: (await app.query(topic, null) as OsSummary) }
@@ -701,12 +711,13 @@ function isReadOnlyGitBranch(args: readonly string[]) {
   let listing = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
-    if (arg === '--') return listing
+    if (arg === undefined || arg === '--') return listing
     if (arg === '-l' || arg === '--list') { listing = true; continue }
     if (GIT_BRANCH_PREFIX_RE.test(arg)) continue
     if (GIT_BRANCH_VALUE_FLAGS.has(arg)) {
       // `--merged [commit]` / `--contains [commit]` optionally take a commit ref; consume it if non-flag
-      if (i + 1 < args.length && !args[i + 1].startsWith('-')) i++
+      const next = args[i + 1]
+      if (next !== undefined && !next.startsWith('-')) i++
       continue
     }
     if (GIT_BRANCH_BOOL_FLAGS.has(arg)) continue
@@ -722,11 +733,13 @@ function isReadOnlyGitTag(args: readonly string[]) {
   let listing = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
+    if (arg === undefined) return false
     if (arg === '-l' || arg === '--list') { listing = true; continue }
     if (arg === '-n' || /^-(?:n[0-9]*|i)$/u.test(arg) || arg === '--ignore-case' || arg === '--color' || arg === '--no-color' ||
         /^--(?:sort|format|color|contains|no-contains|merged|no-merged|points-at)=/u.test(arg)) continue
     if (arg === '--contains' || arg === '--no-contains' || arg === '--merged' || arg === '--no-merged' || arg === '--points-at' || arg === '--sort' || arg === '--format') {
-      if (i + 1 < args.length && !args[i + 1].startsWith('-')) i++
+      const next = args[i + 1]
+      if (next !== undefined && !next.startsWith('-')) i++
       continue
     }
     if (arg.startsWith('-')) return false
@@ -895,7 +908,7 @@ export function likelyReadOnlyShellCommand(cmd: string | null = null, argv: read
     if (bin === 'sort' || bin === 'shuf') return !tokens.some(t => /^(?:-[a-z]*o|--o)/iu.test(t))
     if (bin === 'uniq') {
       let pos = 0
-      for (let i = 1; i < tokens.length; i++) if (!tokens[i].startsWith('-')) pos++
+      for (let i = 1; i < tokens.length; i++) if (!tokens[i]?.startsWith('-')) pos++
       return pos < 2
     }
     if (bin === 'sed') {
@@ -909,19 +922,20 @@ export function likelyReadOnlyShellCommand(cmd: string | null = null, argv: read
       let i = 1
       while (i < tokens.length) {
         const t = tokens[i]
+        if (t === undefined) return false
         if (t === '--version' || t === '-v' || t === '--help') return i === tokens.length - 1
         if (GIT_GLOBAL_BOOL_FLAGS.has(t) || /^--(?:git-dir|work-tree|namespace|config-env)=/u.test(t)) { i++; continue }
         if (GIT_GLOBAL_VALUE_FLAGS.has(t) && i + 1 < tokens.length) { i += 2; continue }
         break
       }
       if (i >= tokens.length) return false
-      const subcmd = tokens[i]
+      const subcmd = tokens[i]!
       const rest = tokens.slice(i + 1)
       if (rest.some(t => t === '--output' || t.startsWith('--output='))) return false
       if (subcmd === 'branch') return isReadOnlyGitBranch(rest)
       if (subcmd === 'tag') return isReadOnlyGitTag(rest)
       if (subcmd === 'remote') return isReadOnlyGitRemote(rest)
-      if (subcmd === 'reflog') return rest.length === 0 || rest[0] === 'show' || rest[0].startsWith('-')
+      if (subcmd === 'reflog') return rest.length === 0 || rest[0] === 'show' || (rest[0]?.startsWith('-') ?? false)
       return index.subcommands.get('git')?.has(subcmd) === true
     }
     const sub = index.subcommands.get(bin)
@@ -934,7 +948,7 @@ export function likelyReadOnlyShellCommand(cmd: string | null = null, argv: read
     if (segments === null) return false
     for (const tokens of segments) {
       let i = 0
-      while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[i])) i++
+      while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[i]!)) i++
       if (i >= tokens.length) return false
       if (!readOnly(tokens.slice(i))) return false
     }
@@ -942,9 +956,9 @@ export function likelyReadOnlyShellCommand(cmd: string | null = null, argv: read
   }
   if (Array.isArray(argv) && argv.length > 0) {
     const tokens = argv.map(String)
-    const bin = tokens[0].split('/').at(-1)
+    const bin = tokens[0]!.split('/').at(-1)
     if ((bin === 'sh' || bin === 'bash') && tokens[1] === '-c' && tokens.length >= 3) {
-      if (tokens.length >= 5 && tokens[2].includes('eval "$1"')) return checkCmd(tokens[4])
+      if (tokens.length >= 5 && tokens[2]!.includes('eval "$1"')) return checkCmd(tokens[4])
       if (tokens.length === 3) return checkCmd(tokens[2])
     }
     return readOnly(tokens)

@@ -26,7 +26,7 @@ export const normalizePypiName = (name: string) => name.toLowerCase().replace(/[
 /** A final or post release as numbers, or null (pre-releases and local versions are never chosen). */
 function parseVersion(version: string) {
   const match = /^v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:\.?post(\d+))?$/u.exec(version.trim())
-  return match ? { epoch: Number(match[1] ?? 0), release: match[2].split('.').map(Number), post: match[3] === undefined ? -1 : Number(match[3]) } : null
+  return match && match[2] !== undefined ? { epoch: Number(match[1] ?? 0), release: match[2].split('.').map(Number), post: match[3] === undefined ? -1 : Number(match[3]) } : null
 }
 
 function compareVersions(a: string, b: string) {
@@ -46,6 +46,7 @@ export function meetsSpecifiers(version: string, specifiers: string) {
     const match = /^(===|~=|==|!=|<=|>=|<|>)\s*(.+)$/u.exec(specifier)
     if (!match) throw new Error('PYPI_SPECIFIER_INVALID:' + specifier)
     const [, op, wanted] = match
+    if (op === undefined || wanted === undefined) throw new Error('PYPI_SPECIFIER_INVALID:' + specifier)
     const within = (prefix: string) => {
       const parts = prefix.split('.').map(Number), own = parseVersion(version)?.release ?? []
       return parts.every((part, i) => part === (own[i] ?? 0))
@@ -79,16 +80,19 @@ export function markerHolds(marker: string) {
     const left = value()
     let op = tokens[at++]
     if (op === 'not') { at++; op = 'not in' }
+    if (op === undefined) throw new Error('PYPI_MARKER_INVALID:' + marker)
     const right = value()
-    if (op === 'in' || op === 'not in') return right.text.split(/[\s,]+/u).includes(left.text) || right.text.includes(left.text) ? op === 'in' : op === 'not in'
+    const lt = left.text ?? ''
+    const rt = right.text ?? ''
+    if (op === 'in' || op === 'not in') return rt.split(/[\s,]+/u).includes(lt) || rt.includes(lt) ? op === 'in' : op === 'not in'
     if (left.version || right.version) {
       // `'3.8' <= python_version` reads the other way round
       const flipped = ({ '<': '>', '>': '<', '<=': '>=', '>=': '<=' } as Record<string, string>)
-      return left.version ? meetsSpecifiers(left.text, op + right.text) : meetsSpecifiers(right.text, (flipped[op] ?? op) + left.text)
+      return left.version ? meetsSpecifiers(lt, op + rt) : meetsSpecifiers(rt, (flipped[op] ?? op) + lt)
     }
-    if (op === '==' || op === '===') return left.text === right.text
-    if (op === '!=') return left.text !== right.text
-    return op === '<' ? left.text < right.text : op === '>' ? left.text > right.text : op === '<=' ? left.text <= right.text : left.text >= right.text
+    if (op === '==' || op === '===') return lt === rt
+    if (op === '!=') return lt !== rt
+    return op === '<' ? lt < rt : op === '>' ? lt > rt : op === '<=' ? lt <= rt : lt >= rt
   }
   const all = () => { let held = comparison(); while (tokens[at] === 'and') { at++; held = comparison() && held } return held }
   const any = () => { let held = all(); while (tokens[at] === 'or') { at++; held = all() || held } return held }
@@ -99,14 +103,14 @@ export function markerHolds(marker: string) {
 
 /** A `requires_dist` line that applies here, or null. */
 export function parseRequirement(line: string): { name: string, specifiers: string } | null {
-  const [head, ...marker] = line.split(';')
+  const [head = '', ...marker] = line.split(';')
   const match = /^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*\(?([^()]*)\)?\s*$/u.exec(head)
-  if (!match || head.includes('@')) throw new Error('PYPI_REQUIREMENT_UNSUPPORTED:' + line)
+  if (!match || match[1] === undefined || match[2] === undefined || head.includes('@')) throw new Error('PYPI_REQUIREMENT_UNSUPPORTED:' + line)
   return marker.length && !markerHolds(marker.join(';')) ? null : { name: normalizePypiName(match[1]), specifiers: match[2].trim() }
 }
 
 const pure = (file: PypiFile) => !file.yanked && /-(?:py2\.)?py3-none-any\.whl$/u.test(file.filename) &&
-  (!file.requires_python || meetsSpecifiers(MARKER_ENV.python_full_version, file.requires_python))
+  (!file.requires_python || meetsSpecifiers(MARKER_ENV.python_full_version ?? '', file.requires_python))
 
 /** The releases that provide `wanted`, each the newest whose requirements all agree. */
 export async function resolvePypi(wanted: readonly { name: string, specifiers?: string }[], { fetchFn, present = new Set() }: { fetchFn: typeof fetch, present?: ReadonlySet<string> }): Promise<PypiChoice[]> {

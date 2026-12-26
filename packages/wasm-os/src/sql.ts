@@ -82,9 +82,9 @@ export function renderRows(columns: readonly string[], rows: readonly (readonly 
     }
     case 'table': {
       const cells = rows.map(r => r.map(cellText))
-      const widths = columns.map((c, i) => Math.max(c.length, ...cells.map(r => r[i].length)))
+      const widths = columns.map((c, i) => Math.max(c.length, ...cells.map(r => r[i]?.length ?? 0)))
       const numeric = columns.map((_c, i) => rows.length > 0 && rows.every(r => r[i] === null || typeof r[i] === 'number'))
-      const line = (values: readonly string[]) => values.map((v, i) => (numeric[i] ? v.padStart(widths[i]) : v.padEnd(widths[i]))).join('  ').trimEnd()
+      const line = (values: readonly string[]) => values.map((v, i) => (numeric[i] ? v.padStart(widths[i] ?? 0) : v.padEnd(widths[i] ?? 0))).join('  ').trimEnd()
       return [line(columns), widths.map(w => '-'.repeat(w)).join('  '), ...cells.map(line)].join('\n') + '\n'
     }
     default:
