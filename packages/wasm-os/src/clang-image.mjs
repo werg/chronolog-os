@@ -8,7 +8,6 @@
 //                  (which the driver runs), wasm-ld, ar, ranlib, nm, objdump, objcopy, strip, size
 //                  and readelf.
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
-import { withCasBatch } from './internal/util.mjs'
 import { toolLimits } from './wasi-package.mjs'
 
 /** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
@@ -93,5 +92,21 @@ export async function clangImagePackages(cas, { index, readFile } = /** @type {{
     ])
     return { ...ccPkgs, ...llvmPkgs }
   }
-  return withCasBatch(cas, run)
+  if (typeof cas?.beginBatch !== 'function' || typeof cas?.flushBatch !== 'function') return run(cas)
+  const batch = cas.beginBatch()
+  const staged = new Proxy(cas, {
+    get(target, prop) {
+      if (prop === 'put') return (/** @type {Parameters<ContentAddressedStore['put']>} */ ...[bytes, links = [], partition = 'public', opts = {}]) => target.put(bytes, links, partition, { ...opts, staged: true })
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  try {
+    const result = await run(staged)
+    await cas.flushBatch(batch)
+    return result
+  } catch (error) {
+    cas.rollbackBatch?.(batch)
+    throw error
+  }
 }
