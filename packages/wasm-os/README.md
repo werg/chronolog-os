@@ -30,6 +30,15 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
+### From 0.16.0 to 0.16.1
+
+0.16.1 goes with `@chronolog/wasm-os-nixpkgs` 0.7.1. Take both together.
+
+- Only Python functions and loops that calculate are compiled by themselves. In 0.16.0 others were too, once hot, and log lines,
+  warnings and stack traces then named their caller. Scripts that work on objects are as fast as with `CHRONOLOG_JIT=0` again.
+- `createOs` takes the preinstalled packages together with more of your own. 0.16.0 refused more than 255.
+- `nix shell nixpkgs#gnused` and other packages that the image has run at once again: the catalogue holds the image's builds.
+
 ### From 0.15.0 to 0.16.0
 
 0.16.0 needs Chronolog 0.7.0 or a later 0.x, and goes with `@chronolog/wasm-os-tools` 0.12.0, `@chronolog/wasm-os-apps` 0.9.0 and
@@ -261,7 +270,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 
 ### Compiled Python
 
-A Python function that calculates with numbers and with sequences of numbers (`list`, `bytearray`, `bytes`, `array.array`, `memoryview`) is compiled to WebAssembly once it is hot: one that loops or calls itself with its second call, another one after 2,000. Loops then run 10 to 50 times faster. Compiling takes 20 to 80 ms per function. `chronolog_hot` finds these functions and `chronolog_kernels` compiles them, for the types they are called with.
+A Python function that calculates with numbers and with sequences of numbers (`list`, `bytearray`, `bytes`, `array.array`, `memoryview`) is compiled to WebAssembly once it is hot: one that loops or calls itself with its second call, another one after 2,000. A loop over a `range` or a `while` loop that calculates is compiled in its 64th round, also at the top of a script. Loops then run 10 to 50 times faster. Compiling takes 20 to 80 ms per function. `chronolog_hot` finds these functions and `chronolog_kernels` compiles them, for the types they are called with.
 
 A compiled function does what the interpreter does. It is the same object, uses globals and builtins as they are at the time, and gives the same exceptions. Where a call meets something it was not compiled for (another type, an integer over 64 bits, an index out of range), its stores are taken back and the interpreter runs that call from its start. A function to which this happens often, or that is traced or profiled, goes back to the interpreter for good.
 
@@ -275,7 +284,8 @@ A compiled function does what the interpreter does. It is the same object, uses 
 
 - A function that calculates with numbers and typed arrays gets fast code after about 4,000 rounds of its loops or calls of itself, or 16,000 other calls. Its loops then run 5 to 7 times faster. Where a call meets something else (another type, an index out of range), its stores are taken back and the interpreter runs that call from its start.
 - A function that works with objects, strings and arrays gets general code after 16,000 rounds. It needs 2 to 8 times less fuel; its time changes little, from 12 percent more to 50 percent less.
-- A loop in a function that is called only once stays in the interpreter. So does everything after a program has replaced built-in functions that the compiler uses.
+- A long loop is compiled while it runs, also in a function that is called only once and at the top of a script.
+- After a program has replaced built-in functions that the compiler uses, all stays in the interpreter.
 
 `CHRONOLOG_JIT=0` or `node --no-jit` leaves everything to the interpreter. `chronolog.jit` (`node:jit`) has `stats()`, which says what was compiled, and `compile(fn, types)`, which compiles at once or throws. At a prompt only general code runs, because Ctrl-C can stop it. A process compiles up to 512 functions by itself, and Python likewise.
 
