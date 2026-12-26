@@ -174,7 +174,7 @@ test('JavaScript loops compile by themselves and take less than a tenth of the f
   // `small` has not run often enough to be worth it
   assert.deepEqual(compiled.compiled, ['sum 1', 'dot 1', 'fib 1', 'names 2'])
   assert.deepEqual(interpreted.compiled, [])
-  assert.ok(present(off.usage).wasmOps > 10 * present(on.usage).wasmOps, `${present(on.usage).wasmOps} compiled, ${present(off.usage).wasmOps} interpreted`)
+  assert.ok(present(off.usage?.wasmOps) > 10 * present(on.usage?.wasmOps), `${present(on.usage?.wasmOps)} compiled, ${present(off.usage?.wasmOps)} interpreted`)
 })
 
 test('a JavaScript program with more hot functions than a process loads libraries runs to its end', { timeout: 120_000 }, async () => {
@@ -304,8 +304,8 @@ print(json.dumps({"out": out, "stats": jit and jit.stats()}))
   assert.equal(interpreted.stats, null, 'CHRONOLOG_JIT=0 loads no compiler')
   assert.deepEqual(Object.keys(compiled.stats.functions).sort(), ['Tally.triangle', 'fib', 'total'], 'wave is called too seldom, and boom never returns')
   assert.ok(compiled.stats.runs >= 4, `calls that ran compiled to their end: ${compiled.stats.runs}`)
-  const ratio = present(off.usage).wasmOps / present(on.usage).wasmOps
-  assert.ok(ratio > 10, `${present(off.usage).wasmOps} instructions interpreted, ${present(on.usage).wasmOps} compiled (${ratio.toFixed(1)}x)`)
+  const ratio = present(off.usage?.wasmOps) / present(on.usage?.wasmOps)
+  assert.ok(ratio > 10, `${present(off.usage?.wasmOps)} instructions interpreted, ${present(on.usage?.wasmOps)} compiled (${ratio.toFixed(1)}x)`)
 })
 
 // Every function runs once interpreted and three times compiled, with every combination of its arguments: value and type of the result or
@@ -489,9 +489,9 @@ test('a Python prompt compiles a hot function; the next inputs, a reopened proce
   }
 })
 
-test('general dynamic Python functions auto-compile via Tier 2 with interpreter parity and identity preserved', { timeout: 180_000 }, async () => {
+test('general Python functions compiled on request do what the interpreter does, and stay the same objects', { timeout: 180_000 }, async () => {
   const program = `
-import json, sys
+import json, os, sys
 
 class Ledger:
     def __init__(self, prefix):
@@ -532,6 +532,9 @@ orig_transform = transform_records
 orig_method = Ledger.record_batch
 counter = make_counter(3)
 orig_counter = counter
+if os.environ.get("CHRONOLOG_JIT") != "0":
+    from chronolog_jit import jit
+    for f in (transform_records, Ledger.record_batch, counter): jit(f)
 
 rows = [{"kind": "Alpha", "val": 3}, {"kind": "Beta", "val": 5}, {"kind": "Alpha", "val": 7}]
 results = []
@@ -622,8 +625,8 @@ print(json.dumps({"s": s, "i": i, "w": w, "k": k, "osr": st and st["osr"], "osr_
   )
   assert.ok(topCompiled.osr >= 2 && topCompiled.osr_runs >= 2, `expected top-level OSR: ${topOn.stdout}`)
   assert.equal(topInterp.osr, null)
-  const topRatio = present(topOff.usage).wasmOps / present(topOn.usage).wasmOps
-  assert.ok(topRatio > 5, `Python top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${present(topOn.usage).wasmOps} vs ${present(topOff.usage).wasmOps})`)
+  const topRatio = present(topOff.usage?.wasmOps) / present(topOn.usage?.wasmOps)
+  assert.ok(topRatio > 5, `Python top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${present(topOn.usage?.wasmOps)} vs ${present(topOff.usage?.wasmOps)})`)
 
   const singleCallScript = `
 import json, sys
@@ -649,8 +652,8 @@ print(json.dumps({"res": list(res), "osr": st and st["osr"], "osr_runs": st and 
   const fnCompiled = JSON.parse(fnOn.stdout ?? ''), fnInterp = JSON.parse(fnOff.stdout ?? '')
   assert.deepEqual(fnCompiled.res, fnInterp.res)
   assert.ok(fnCompiled.osr >= 2 && fnCompiled.osr_runs >= 2, `expected 1-call function OSR: ${fnOn.stdout}`)
-  const fnRatio = present(fnOff.usage).wasmOps / present(fnOn.usage).wasmOps
-  assert.ok(fnRatio > 5, `Python 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${present(fnOn.usage).wasmOps} vs ${present(fnOff.usage).wasmOps})`)
+  const fnRatio = present(fnOff.usage?.wasmOps) / present(fnOn.usage?.wasmOps)
+  assert.ok(fnRatio > 5, `Python 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${present(fnOn.usage?.wasmOps)} vs ${present(fnOff.usage?.wasmOps)})`)
 })
 
 // A loop that is compiled while it runs shares its variables with the rest of the program
@@ -792,6 +795,43 @@ try: work(300); work(300); work(300)
 except Stop: stopped = True
 print(stopped == chronolog_hot.is_enabled())` },
 }
+test('hot Python functions that work on objects are seen by whoever asks for the caller, and loading the compiler is left to what calculates', { timeout: 120_000 }, async () => {
+  const program = `
+import logging, sys, traceback, warnings
+logging.basicConfig(stream=sys.stdout, format="%(funcName)s:%(lineno)d %(message)s", level=logging.INFO)
+warnings.simplefilter("always")
+warnings.showwarning = lambda m, c, f, line, *a: print("warned at", line)
+def names(): return [f.name for f in traceback.extract_stack()][:-1]
+def old(): warnings.warn("old", stacklevel=2)
+def work(items):
+    n = 0
+    for x in items:
+        n += len(x)
+    logging.info("sum %d", n)
+    old()
+    return names()
+def fails(items):
+    last = None
+    for x in items: last = x.y
+    return last
+for _ in range(5): print(work(["a", "bc"]))
+for k in range(5):
+    try: fails([k])
+    except AttributeError as e: print(sorted(e.__traceback__.tb_next.tb_frame.f_locals))
+seen = {}
+for k in range(300): seen[str(k)] = work
+print(len(seen), "chronolog_jit" in sys.modules)
+def letters(words):
+    n = 0
+    for w in words: n += len(w)
+    return n
+print([letters(["a", "bc"]) for _ in range(5)], "chronolog_jit" in sys.modules)
+exec("s = 0\\nfor k in range(300): s += k")
+print(s, "chronolog_jit" in sys.modules)`
+  const lines = [...Array(5).fill(["work:12 sum 3", 'warned at 13', "['<module>', 'work']"]).flat(), ...Array(5).fill("['items', 'last', 'x']"), '300 False', '[3, 3, 3, 3, 3] False', '44850 True']
+  assert.deepEqual(present((await runPyProc(program)).stdout).trim().split('\n'), lines)
+})
+
 for (const [name, { source, says }] of Object.entries(PY_LOOPS)) {
   test(`Python loops compiled while they run: ${name}`, { timeout: 120_000 }, async () => {
     for (const env of [{ HOME: '/tmp' }, { HOME: '/tmp', CHRONOLOG_JIT: '0' }] as Record<string, string>[]) assert.equal(present((await runPyProc(source, { env })).stdout).trim(), says, JSON.stringify(env))
@@ -835,8 +875,8 @@ test('JavaScript OSR accelerates a single top-level loop and a 1-call function l
   assert.deepEqual([topCompiled.s, topCompiled.w, topCompiled.k], [topInterp.s, topInterp.w, topInterp.k])
   assert.ok(topCompiled.osr >= 2, `expected JS top-level OSR: ${topOn.stdout}`)
   assert.equal(topInterp.osr, 0)
-  const topRatio = present(topOff.usage).wasmOps / present(topOn.usage).wasmOps
-  assert.ok(topRatio > 5, `JS top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${present(topOn.usage).wasmOps} vs ${present(topOff.usage).wasmOps})`)
+  const topRatio = present(topOff.usage?.wasmOps) / present(topOn.usage?.wasmOps)
+  assert.ok(topRatio > 5, `JS top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${present(topOn.usage?.wasmOps)} vs ${present(topOff.usage?.wasmOps)})`)
 
   const singleCallScript = `
     function computeOnce(n) {
@@ -858,8 +898,8 @@ test('JavaScript OSR accelerates a single top-level loop and a 1-call function l
   assert.deepEqual(fnCompiled.res, fnInterp.res)
   assert.ok(fnCompiled.osr >= 2, `expected JS 1-call function OSR: ${fnOn.stdout}`)
   assert.equal(fnInterp.osr, 0)
-  const fnRatio = present(fnOff.usage).wasmOps / present(fnOn.usage).wasmOps
-  assert.ok(fnRatio > 5, `JS 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${present(fnOn.usage).wasmOps} vs ${present(fnOff.usage).wasmOps})`)
+  const fnRatio = present(fnOff.usage?.wasmOps) / present(fnOn.usage?.wasmOps)
+  assert.ok(fnRatio > 5, `JS 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${present(fnOn.usage?.wasmOps)} vs ${present(fnOff.usage?.wasmOps)})`)
 })
 
 test('CHRONOLOG_PROVING=1 disables JIT and runs both Python and JS cleanly without dlopen or warnings', { timeout: 120_000 }, async () => {
