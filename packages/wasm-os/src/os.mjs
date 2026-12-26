@@ -725,7 +725,10 @@ const sha256 = (/** @type {string | Uint8Array} */ bytes) => createHash('sha256'
 // The OS sources that turn an image into packages, descriptors and a reducer (a reducer's as stored,
 // so a comment in it changes no digest).
 const IMAGE_SOURCES = Object.freeze(['os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'preinstalled.mjs',
-  'clang-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs'])
+  'clang-image.mjs', 'jobs.mjs', 'nix-catalogue.mjs', 'wasi-package.mjs', 'cpython.mjs',
+  'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
+  'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
+])
 /** @type {string | undefined} */
 let kernelVersion
 const chronologVersion = () => kernelVersion ??= JSON.parse(readFileSync(resolve(dirname(fileURLToPath(

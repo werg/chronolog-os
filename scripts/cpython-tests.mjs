@@ -12,6 +12,7 @@
 // a time, and a refused class one test at a time, to name the tests that do it.
 //
 // --as-wasi       leave CPython's own "not on WASI" skips in place
+// --compile       compile every function that can be (chronolog_hot) at its first call, the standard library's too
 // --python DIR    another build of the interpreter, in place of the image's: bin/python3.wasm and lib/
 // --lib-test DIR  the Lib/ directory holding test/ (else the source is downloaded and checked)
 // --json FILE     every result, with tracebacks
@@ -21,11 +22,10 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { readBlobDag } from '@chronolog/records'
-import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
@@ -36,9 +36,12 @@ const SOURCES = { '3.13.18': 'abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538c
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: {
-  'lib-test': { type: 'string' }, 'as-wasi': { type: 'boolean' }, python: { type: 'string' }, json: { type: 'string' }, fuel: { type: 'string' }, seconds: { type: 'string', default: '300' },
+  'lib-test': { type: 'string' }, 'as-wasi': { type: 'boolean' }, compile: { type: 'boolean' }, python: { type: 'string' }, materializer: { type: 'string' }, json: { type: 'string' }, fuel: { type: 'string' }, seconds: { type: 'string', default: '300' },
 } })
-if (positionals.length === 0) throw new Error('usage: node scripts/cpython-tests.mjs [--lib-test DIR] [--json FILE] [--fuel N] module...')
+if (positionals.length === 0) throw new Error('usage: node scripts/cpython-tests.mjs [--lib-test DIR] [--python DIR] [--materializer FILE] [--json FILE] [--fuel N] module...')
+const { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } = options.materializer
+  ? await import(pathToFileURL(resolve(options.materializer)).href)
+  : await import('@chronolog/materializer')
 
 /** The directory holding test/, from the source of the image's own version. */
 async function libTest(/** @type {string} */ version) {
@@ -99,6 +102,11 @@ if os.environ.get('CPYTEST_AS_WASI') != '1':
     except Exception:
         pass
 
+if os.environ.get('CPYTEST_COMPILE') == '1':
+    import chronolog_hot
+    chronolog_hot._LIBRARY = ('<frozen ', '/pkg/python3/lib/python3.13/chronolog_', '/pkg/python3/lib/python3.13/dis.py')
+    chronolog_hot.enable(1)
+
 class Result(unittest.TextTestResult):
     def record(self, test, status, detail=''):
         emit(status, test.id(), str(detail)[-3000:])
@@ -154,6 +162,9 @@ if mode == 'list':
 else:
     runner = unittest.TextTestRunner(stream=sys.stderr, resultclass=Result, verbosity=0, buffer=False)
     runner.run(unittest.TestSuite(tests))
+    jit = sys.modules.get('chronolog_jit')
+    if jit is not None:
+        emit('compiled', ' '.join(jit.stats()['functions']), jit.stats()['runs'])
 emit('done')
 `
 
@@ -181,6 +192,7 @@ packages.cpytest = (await putPackageDag(cas, {
 const env = { ...pythonEnv(), UID: '1000', USER: 'alice', LOGNAME: 'alice', HOME: '/tmp/home' }
 env.PYTHONPATH += ':/pkg/cpytest/lib'
 if (options['as-wasi']) Object.assign(env, { CPYTEST_AS_WASI: '1' })
+if (options.compile) Object.assign(env, { CPYTEST_COMPILE: '1' })
 const fuel = Number(options.fuel ?? PYTHON_FUEL)
 
 /** One sandboxed process: its records, or why the runtime refused it. */
@@ -247,6 +259,9 @@ const all = []
 for (const spec of positionals) {
   const out = await module(spec)
   all.push(out)
+  const compiled = out.results.filter(r => r[0] === 'compiled')
+  out.results = out.results.filter(r => r[0] !== 'compiled')
+  for (const [, names, runs] of compiled) console.log(`  compiled: ${names.slice(0, 400)}; ${runs} calls ran compiled`)
   const count = (/** @type {string} */ status) => out.results.filter(r => r[0] === status).length
   const skips = out.results.filter(r => r[0] === 'skip')
   console.log(`${out.name}: run ${out.results.length - skips.length - count('notrun')} passed ${count('pass')} failed ${count('fail')} errors ${count('error')}`

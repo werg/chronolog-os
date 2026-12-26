@@ -165,7 +165,10 @@ export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ 
   hashFileIfExists(hash, 'osTopic', osTopicPath)
   hashFileIfExists(hash, 'accounts', accountsPath)
   const srcDir = dirname(osTopicPath)
-  for (const name of ['os-browser.mjs', 'os.mjs', 'jobs.mjs', 'preinstalled.mjs', 'wasi-package.mjs', 'clang-image.mjs', 'effect-jobs.mjs', 'nix-catalogue.mjs', 'nix-catalogue.json', 'chronolog_pytest.py', 'chronolog_jit.py']) {
+  for (const name of ['os-browser.mjs', 'os.mjs', 'jobs.mjs', 'preinstalled.mjs', 'wasi-package.mjs', 'clang-image.mjs', 'effect-jobs.mjs', 'nix-catalogue.mjs', 'nix-catalogue.json', 'cpython.mjs',
+    'chronolog.py', 'chronolog_ipython.py', 'chronolog_kernel.py', 'chronolog_pip.py',
+    'sitecustomize.py', 'chronolog_pytest.py', 'chronolog_hot.py', 'chronolog_jit.py', 'chronolog_kernels.py', 'chronolog_adapt.py',
+  ]) {
     hashFileIfExists(hash, `src:${name}`, resolve(srcDir, name))
   }
   for (const name of Object.keys(STARTER_PACKAGES).sort()) {

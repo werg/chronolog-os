@@ -1,5 +1,6 @@
 """Chronolog OS's site hook, which Python imports at start: what WASI leaves out that common
-tools expect, and pip's network. Kept small, since every Python process runs it.
+tools expect, pip's network, and lazy PEP 669 auto-JIT tier-up. Kept small, since every Python
+process runs it.
 """
 import os
 import sys
@@ -40,6 +41,7 @@ class _Hook:
 
 sys.meta_path.insert(0, _Hook)
 
-if os.environ.get('CHRONOLOG_JIT', '').lower() in ('1', 'true', 'on', 'auto'):
-    import chronolog_jit
-    chronolog_jit.enable()
+# Functions that calculate are compiled to WebAssembly once they are hot; CHRONOLOG_JIT=0 leaves everything to the interpreter
+if os.environ.get('CHRONOLOG_JIT', '').lower() not in ('0', 'false', 'off', 'no'):
+    import chronolog_hot
+    chronolog_hot.enable()

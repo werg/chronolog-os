@@ -17,7 +17,7 @@ import { imagePackages, imageToolBuildSources, installOsHost, PREINSTALLED_DIR, 
 import { COMMAND_MEMORY_BYTES } from '../packages/wasm-os/src/preinstalled.mjs'
 import { SHELL_LIMITS } from '../packages/wasm-os/src/os-browser.mjs'
 import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
-import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildKey, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
+import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildKey, toolBuildsIndex, toolLowering } from '../packages/wasm-os/src/wasi-package.mjs'
 import { tempDir } from './temp-dir.mjs'
 import { present } from './present.mjs'
 
@@ -174,4 +174,15 @@ test('imagePackages pins prebuilt tool builds on converted nixpkgs commands when
   const otherIndex = await buildToolBuilds({ dir: image('nix-other'), sources: SOURCES, build: stand().build })
   const unpinnedWithOther = await imagePackages(casOther, { index, readFile, toolBuilds: otherIndex })
   assert.equal(unpinnedWithOther.nano, unpinned.nano)
+})
+
+test('a tool that loads libraries is built in the form its runs take, any other in the one that stops for its children', () => {
+  const module = (/** @type {number[]} */ ...imports) => new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 0x60, 2, 0x7f, 0x7f, 0, ...imports])
+  const entry = (/** @type {string} */ from, /** @type {string} */ name) => [from.length, ...utf8(from), name.length, ...utf8(name), 0, 0]
+  const importing = (/** @type {number[][]} */ ...entries) => module(2, entries.flat().length + 1, entries.length, ...entries.flat())
+  assert.equal(toolLowering(importing(entry('env', 'fork'), entry('env', 'dlopen'))), 'main')
+  assert.equal(toolLowering(importing(entry('env', 'fork'), entry('ENV', 'dlopen'))), 'stopping')
+  assert.equal(toolLowering(module()), 'stopping')
+  const js = new Uint8Array(readFileSync(new URL('../packages/wasm-os-tools/artifacts/js.wasm', import.meta.url)))
+  assert.equal(toolLowering(js), 'main', '`node` loads what it compiled')
 })

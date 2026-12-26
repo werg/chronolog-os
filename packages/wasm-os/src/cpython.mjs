@@ -112,7 +112,9 @@ export const PYTHON_DRIVERS = Object.freeze({
   'python3.13/chronolog.py': bridge, 'python3.13/chronolog_ipython.py': ipythonDriver, 'python3.13/chronolog_kernel.py': kernelDriver,
   'python3.13/chronolog_pip.py': source('./chronolog_pip.py'), 'python3.13/sitecustomize.py': source('./sitecustomize.py'),
   'python3.13/chronolog_pytest.py': source('./chronolog_pytest.py'),
+  'python3.13/chronolog_hot.py': source('./chronolog_hot.py'),
   'python3.13/chronolog_jit.py': source('./chronolog_jit.py'),
+  'python3.13/chronolog_kernels.py': source('./chronolog_kernels.py'),
   'python3.13/chronolog_adapt.py': source('./chronolog_adapt.py'),
 })
 
