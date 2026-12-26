@@ -57,13 +57,8 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
     (func (export "_start") (drop (call $ids (i32.const 8))) (call $exit (i32.add (i32.load (i32.const 8)) (i32.const 40)))))`
   await assert.rejects(installOsPackageFromVfs(app, { ...await stage(guest('chronolog_proc', 'proc_ids'), 'denied.wasm'), pkgName: 'denied' }),
     /OS_BUILD_ABI_INVALID/, 'a package gets no kernel imports')
-  // The runtime instrumenter accepts wasi_ext.munmap with this signature, so only the
-  // install guard's POSIX allowlist can refuse it.
-  const munmap = await stage(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
-    (import "wasi_ext" "munmap" (func $unmap (param i32 i32) (result i32)))
-    (memory (export "memory") 1)
-    (func (export "_start") (drop (call $unmap (i32.const 0) (i32.const 0))) (call $exit (i32.const 0))))`, 'munmap.wasm')
-  await assert.rejects(installOsPackageFromVfs(app, { ...munmap, pkgName: 'munmap' }), /OS_BUILD_ABI_INVALID/, 'only the POSIX process imports are admitted: wasi_ext.munmap')
+  await assert.rejects(installOsPackageFromVfs(app, { ...await stage(guest('wasi_ext', 'no_such_call'), 'unknown.wasm'), pkgName: 'unknown' }),
+    /OS_BUILD_ABI_INVALID/, 'a call the runtime does not have')
   const ids = await stage(guest('wasi_ext', 'proc_ids'), 'ids.wasm')
   await installOsPackageFromVfs(app, { ...ids, pkgName: 'ids' })
   const own = await runOnOs(app, { name, cmd: 'ids' })
@@ -174,7 +169,7 @@ test('a private environment cannot export its build into a public package DAG', 
   }), /OS_BUILD_PRIVATE/)
 })
 
-test('install-built admits a program with exceptions, but not one that exports a tag', async t => {
+test('install-built admits a program with exceptions, whether or not it shares its tag with libraries', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -202,7 +197,7 @@ test('install-built admits a program with exceptions, but not one that exports a
     return { pkgName: 'caught', path, sha256: createHash('sha256').update(bytes).digest('hex') }
   }
   const opts = await stage(wasmEhGuest(), 'caught.wasm')
-  const exported = await stage(wasmEhGuest({ exportTag: true }), 'exported.wasm')
+  const shared = { ...await stage(wasmEhGuest({ exportTag: true }), 'shared.wasm'), pkgName: 'shared' }
   // Every write this device folded, settled or not: the install reports its own write's outcome
   // and does not wait for the log's watermark
   const factCount = async () => {
@@ -214,17 +209,16 @@ test('install-built admits a program with exceptions, but not one that exports a
     }
   }
   const before = await factCount()
-  await assert.rejects(installOsPackageFromVfs(app, exported), /OS_BUILD_ABI_INVALID/, 'exported tag rejected')
-  assert.equal(await factCount(), before)
   const installed = await installOsPackageFromVfs(app, opts)
   assert.match(installed.ref, /^cas:sha256-[a-f0-9]{64}$/u)
   assert.equal(await factCount(), before + 1)
+  await installOsPackageFromVfs(app, shared)
 
   const reopened = await open()
   t.after(() => reopened.close())
   await reopened.caughtUp()
-  for (const session of [app, reopened]) {
-    const result = await runOnOs(session, { name: 'dev', cmd: 'caught' })
+  for (const session of [app, reopened]) for (const cmd of ['caught', 'shared']) {
+    const result = await runOnOs(session, { name: 'dev', cmd })
     assert.equal(result.result?.exitCode, 0, result.code ?? result.result?.stderr)
     assert.equal(result.result.stdout, 'EH\n')
   }

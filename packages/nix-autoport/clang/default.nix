@@ -57,10 +57,10 @@ let
     find $out/sysroot -name llvm-lto -prune -exec rm -rf {} +
     ${sdk}/bin/clang --target=wasm32-wasip1-threads -pthread -O2 -c ${./require-main.c} -o require-main.o
     cp ${import ./library.nix { inherit native sdk; }}/lib/libchronolog-library.a $out/sysroot/lib/wasm32-wasip1-threads/
-    for f in ${../python/image.mjs} ${../python/collect.mjs} ${../python/pyext-object.mjs} ${./program-names.mjs}; do
-      cp $f "$(basename $f | cut -d- -f2-)"
-    done
-    (cd $out/sysroot/lib/wasm32-wasip1-threads && ${native.nodejs_24}/bin/node $OLDPWD/program-names.mjs ${sdk}/bin/llvm-nm $out/program \
+    mkdir clang python
+    for f in ${../python/image.mjs} ${../python/collect.mjs} ${../python/pyext-object.mjs}; do cp $f "python/$(basename $f | cut -d- -f2-)"; done
+    cp ${./program-names.mjs} clang/program-names.mjs
+    (cd $out/sysroot/lib/wasm32-wasip1-threads && ${native.nodejs_24}/bin/node $OLDPWD/clang/program-names.mjs ${sdk}/bin/llvm-nm $out/program \
       libc.a libsetjmp.a libwasi-emulated-signal.a libwasi-emulated-process-clocks.a \
       ${resource}/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a ${posix}/lib/libchronolog-posix-base.a \
       -- eh/libc++.a eh/libc++abi.a eh/libunwind.a)

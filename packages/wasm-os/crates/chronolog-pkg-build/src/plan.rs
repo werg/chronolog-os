@@ -343,7 +343,7 @@ mod tests {
     fn stands_nothing_in_for_glibcs_locales_and_refuses_glibc_and_every_cmake() {
         let at = |name: &str| format!("/nix/store/{HASH}-{name}");
         let p = plan(&[("x-1.0", &["glibc-locales-2.42"], &at("glibc-locales-2.42")), ("glibc-locales-2.42", &["glibc-2.44"], ""), ("glibc-2.44", &[], "")]);
-        let tasks = tasks(&p, &|_| Have::Nothing).unwrap();
+        let tasks = tasks(&p, &|_| Have::Nothing, &|_| true).unwrap();
         assert_eq!(tasks.iter().map(|t| (name_of(&t.path), t.step)).collect::<Vec<_>>(),
             [("glibc-locales-2.42", Step::Tool(Tool::Commands(&[]))), ("x-1.0", Step::Run)]);
         for name in ["glibc-2.44", "cmake-minimal-4.1.2"] {
@@ -353,7 +353,7 @@ mod tests {
     }
 
     fn tasks_error(plan: &Plan) -> String {
-        tasks(plan, &|_| Have::Nothing).err().unwrap()
+        tasks(plan, &|_| Have::Nothing, &|_| true).err().unwrap()
     }
 
     #[test]

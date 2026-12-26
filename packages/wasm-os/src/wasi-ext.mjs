@@ -3,14 +3,6 @@
 import { lowerWasmExceptions, lowerWasmThreads, offersCall } from '@chronolog/peer-session/kernel'
 
 /**
- * POSIX process, thread, terminal and filesystem imports granted to libchronolog-posix guests
- * (packages/wasi-posix/CONTRACT.md): what an install, the converter and the build checks accept.
- */
-export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
-  ['dup2', 'fd_chmod', 'fd_lock', 'fd_stat', 'fork', 'futex_wait', 'futex_wake', 'map_move', 'map_shared', 'mprotect', 'msync', 'munmap', 'path_chmod', 'path_stat', 'pipe', 'posix_spawn', 'proc_exec', 'proc_ids', 'proc_kill', 'sig_catch', 'sig_next',
-    'sock_accept', 'sock_bind', 'sock_connect', 'sock_listen', 'sock_name', 'sock_open', 'sock_pair', 'sock_recv', 'sock_send', 'sock_shutdown', 'thread_exit', 'thread_interrupt', 'thread_start', 'tty_get', 'tty_set', 'waitpid'])
-
-/**
  * The module as the runtime runs it: exceptions and threads lowered to plain Wasm. A program with threads
  * then has its own memory and imports functions only, so what checks programs looks at this form.
  * @param {Uint8Array} bytes @returns {Uint8Array<ArrayBuffer>}
@@ -25,6 +17,13 @@ export function extensionImports(bytes) {
 
 /** Whether the Chronolog this runs on has the function `name` (`module.name`). @param {string} name @returns {boolean} */
 export const runtimeProvides = name => offersCall(name)
+
+/**
+ * The process, thread, socket, terminal and file calls (`wasi_ext`) that programs with libchronolog-posix may import
+ * (packages/wasi-posix/CONTRACT.md): what an install, the converter and the build checks accept is what the runtime has.
+ * @type {Pick<readonly string[], 'includes'>}
+ */
+export const POSIX_IMPORTS = Object.freeze({ includes: name => name.startsWith('wasi_ext.') && offersCall(name) })
 
 /** What a list of packages says of one this runtime cannot start. */
 const NEEDS_NEWER = 'needs a newer page version'

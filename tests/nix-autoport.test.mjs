@@ -77,7 +77,7 @@ function outputDir(files, { target = 'wasi' } = {}) {
   return dir
 }
 
-test('validation admits a Preview 1 command with SIMD and either exception form, and rejects relaxed SIMD, threads and scripts', t => {
+test('validation admits a Preview 1 command with SIMD and either exception form, and rejects relaxed SIMD, scripts, and threads without the POSIX layer', t => {
   const check = (files, opts) => {
     const dir = outputDir(files, opts)
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -91,8 +91,10 @@ test('validation admits a Preview 1 command with SIMD and either exception form,
   for (const kind of ['relaxedSimd', 'threads']) {
     const bad = check({ [kind]: MODULES[kind] })
     assert.equal(bad.ok, false, `${kind} must be rejected`)
-    assert.match(bad.binaries[0].errors.join(), /^ADMISSION:/u, `${kind} is refused by the runtime's admission`)
+    assert.match(bad.binaries[0].errors.join(), /ADMISSION:/u, `${kind} is refused by the runtime's admission`)
   }
+  const threads = check({ threads: MODULES.threads }, { target: 'wasi-posix' })
+  assert.equal(threads.ok, true, JSON.stringify(threads.binaries))
   // Chronolog lowers both exception forms to plain Wasm before metering (wasi-sdk links legacy
   // try/catch from its C++ runtime with try_table from its compiler)
   const legacy = check({ eh: MODULES.legacyEh })

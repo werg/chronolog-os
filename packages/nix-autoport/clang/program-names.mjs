@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DL_IMPORTS, exportNames } from './image.mjs'
+import { DL_IMPORTS, exportNames } from '../python/image.mjs'
 
 const [nm, out, ...archives] = process.argv.slice(2)
 const cut = archives.indexOf('--'), c = archives.slice(0, cut), cxx = archives.slice(cut + 1)

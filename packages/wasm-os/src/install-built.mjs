@@ -6,7 +6,8 @@ import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { putWasiToolPackage } from './registry.mjs'
-import { loweredProgram, POSIX_WASI_EXT_IMPORTS } from './wasi-ext.mjs'
+import { validateWasiAbi } from './wasi-abi.mjs'
+import { loweredProgram, POSIX_IMPORTS } from './wasi-ext.mjs'
 
 /** @typedef {import('./shapes.mjs').Session} Session */
 /**
@@ -49,18 +50,9 @@ export async function installOsPackageFromVfs(/** @type {Session} */ app, /** @t
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('OS_BUILD_DIGEST_MISMATCH')
   // A program with exceptions or threads runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
   // checked the way it will run.
-  let program
-  try { program = loweredProgram(bytes) } catch { throw new Error('OS_BUILD_ABI_INVALID') }
-  const mod = new WebAssembly.Module(program)
-  const exports = WebAssembly.Module.exports(mod)
-  if (!exports.some(e => e.name === '_start' && e.kind === 'function') ||
-      !exports.some(e => e.name === 'memory' && e.kind === 'memory') ||
-      exports.some(e => /** @type {string} */ (e.kind) === 'tag') ||
-      WebAssembly.Module.imports(mod).some(i => i.kind !== 'function' || (i.module !== 'wasi_snapshot_preview1' &&
-        !(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))))) {
-    throw new Error('OS_BUILD_ABI_INVALID')
-  }
   try {
+    const program = loweredProgram(bytes)
+    validateWasiAbi(program, POSIX_IMPORTS)
     instrumentWasmModule(program, {
       allowWasiImports: true,
       allowProcImports: true,

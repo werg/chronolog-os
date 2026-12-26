@@ -234,7 +234,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
   const exceptions = hasTagSection(wasmBytes) ? 'wasm-eh-v1' : null
   if (expected && !exceptions) throw new Error('IMAGE_EXCEPTIONS_EXPECTED')
   let exportCount = null
-  if (dynamic) {
+  if (exported) {
     const module = new WebAssembly.Module(wasmBytes)
     const names = WebAssembly.Module.exports(module).map(e => e.name).sort()
     const problems = dynamicMainProblems(WebAssembly.Module.imports(module), names)
@@ -290,7 +290,7 @@ export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts
     format: IMAGE_FORMAT, name, python: v.VERSION, prefix: GUEST_PREFIX, exceptions,
     // Where it comes from: the nix recipe's pins (default.nix mkImage), as given.
     ...(provenance !== null ? { source: JSON.parse(readFileSync(provenance, 'utf8')) } : {}),
-    linking: dynamic ? { mode: 'dynamic', exports: exportCount, droppedMembers: exported.dropped } : { mode: 'static' },
+    linking: exported ? { mode: 'dynamic', exports: exportCount, droppedMembers: exported.dropped } : { mode: 'static' },
     wasm: { bytes: wasmBytes.length, sha256: sha256(wasmBytes), optimized: optimize, entry: entry ? 'custom' : 'python.o' },
     lib: { files, bytes },
     packages: pyexts.map(p => ({ attr: p.attr, pname: p.pname, version: p.version, modules: p.modules.length,

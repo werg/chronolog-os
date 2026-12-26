@@ -13,7 +13,7 @@ const preview1 = new Set(`args_get args_sizes_get environ_get environ_sizes_get 
  * Check a program's exports and imports against the `wasi-proc-v3` ABI. Inspects only:
  * instantiating an untrusted module could execute a start section.
  * @param {BufferSource} bytes
- * @param {readonly string[]} [allow] `module.name` of the extension imports this program may use
+ * @param {Pick<readonly string[], 'includes'>} [allow] `module.name` of the extension imports this program may use
  */
 export function validateWasiAbi(bytes, allow = []) {
   const mod = new WebAssembly.Module(bytes)

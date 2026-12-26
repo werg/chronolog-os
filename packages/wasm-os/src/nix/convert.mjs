@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { instrumentWasmModule, casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { putConvertedPackage } from '../preinstalled.mjs'
 import { validateWasiAbi } from '../wasi-abi.mjs'
-import { extensionImports, loweredProgram, POSIX_WASI_EXT_IMPORTS } from '../wasi-ext.mjs'
+import { extensionImports, loweredProgram, POSIX_IMPORTS } from '../wasi-ext.mjs'
 import { elfInfo, fileKind } from './binary.mjs'
 import { assertAttr, nix, nixErrorLine } from './nix.mjs'
 /** @import { Cas } from '../shapes.mjs' */
@@ -52,8 +52,6 @@ export const PACKAGE_FORMAT = 'chronolog-autoport-package/v1'
 export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', 'wasi-posix': 'wasi-proc-v3', rv64: 'linux-rv64-static' })
 /** Executable format of a target's outputs. */
 export const formatOf = (/** @type {string} */ target) => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
-/** The wasi_ext imports libchronolog-posix may pull in (packages/wasi-posix/CONTRACT.md). */
-export const POSIX_IMPORTS = Object.freeze(POSIX_WASI_EXT_IMPORTS.map(name => `wasi_ext.${name}`))
 export const LIMITS = Object.freeze({ binaryBytes: 16 * 1024 * 1024, packageBytes: 48 * 1024 * 1024, memoryBytes: 64 * 1024 * 1024 })
 const sha256 = (/** @type {Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex')
 

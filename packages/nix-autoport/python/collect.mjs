@@ -110,6 +110,7 @@ export function collect(root, out, /** @type {{ pname?: any, version?: any, attr
 if (import.meta.main) {
   const { values } = parseArgs({ options: { wheel: { type: 'string' }, out: { type: 'string' }, work: { type: 'string' },
     attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' } } })
+  if (!values.wheel || !values.out || !values.work) throw new Error('usage: collect.mjs --wheel <file> --out <dir> --work <dir> [--attr <name>] [--pname <name>] [--version <version>]')
   const root = join(values.work, 'wheel')
   rmSync(root, { recursive: true, force: true })
   execFileSync('python3', ['-I', '-m', 'zipfile', '-e', values.wheel, root], { stdio: 'inherit' })

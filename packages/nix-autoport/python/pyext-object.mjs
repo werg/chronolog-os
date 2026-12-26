@@ -173,7 +173,7 @@ export function exceptionProfile(bytes) {
 export function rewriteObject(bytes, /** @type {{ localize?: (sym: any) => boolean, rename?: Map<string, string> }} */ { localize = () => false, rename = new Map() } = {}) {
   const { section, version, subsections } = readLinking(bytes)
   const symtab = subsections.find(s => s.type === SYMTAB)
-  if (!symtab) throw new Error('PYEXT_NO_SYMTAB')
+  if (!symtab?.symbols) throw new Error('PYEXT_NO_SYMTAB')
   const renamed = new Set()
   let localized = 0
   for (const sym of symtab.symbols) {
