@@ -82,6 +82,22 @@ test('interactions and saves guard process basis, file protection, and reject st
   )
 })
 
+test('an input goes out as the trial it follows, so its program does not run again; a trial on a branch is not the log\'s', async () => {
+  const proc = /** @type {import('../packages/wasm-os/src/shapes.mjs').ProcRecord} */ (/** @type {unknown} */ ({ incarnation: 'inc-1', step: 1, checkpointRoot: 'cp', stateRoot: 'st', status: 'waiting', waitReason: 'stdin' }))
+  const updates = [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'p1', kind: 'stdin', data: 'x' } } }]
+  /** @param {{ operationId?: string, authorTimeMs?: number }} named */
+  const planned = named => planProcOperation({ id: 'op-1', scope: 'log-1', pid: 'p1', updates, read: async () => ({ proc }),
+    simulate: async submission => {
+      assert.equal('from' in submission, false)
+      return { outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { p1: proc } } }, ...named }
+    } })
+  const task = await planned({ operationId: 'op-1', authorTimeMs: 5 })
+  assert.deepEqual(task.intent.submission.from, { operationId: 'op-1', authorTimeMs: 5 })
+  assert.equal(validProcSubmission(task, 'procs'), true)
+  assert.equal(validProcSubmission({ ...task, intent: { ...task.intent, submission: { ...task.intent.submission, from: { operationId: 'op-2', authorTimeMs: 5 } } } }, 'procs'), false)
+  for (const other of [{}, { operationId: 'sim.1', authorTimeMs: 5 }]) assert.equal((await planned(other)).intent.submission.from, undefined)
+})
+
 test('only a refused template fork can trigger a cold notebook launch', async () => {
   const descriptorRef = 'cas:sha256-' + 'a'.repeat(64)
   const templatePid = 'tpl-python-kernel-aaaaaaaaaaaa'

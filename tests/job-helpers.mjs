@@ -132,7 +132,7 @@ export async function openJobOs(/** @type {{ after(run: () => unknown): void }} 
   const submitStep = async (/** @type {string} */ pid, /** @type {any[]} open JSON commands */ updates, /** @type {string} */ operationId) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
-    const done = await (await app.submit({ operationId, attest: true, updates })).materialized()
+    const done = await (await app.submit({ operationId, attest: true, updates, from: preview })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await app.sync()
     return proc(pid)

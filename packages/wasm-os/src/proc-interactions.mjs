@@ -14,13 +14,14 @@ import { shouldUseTemplate } from './proc-templates.mjs'
 /** @typedef {Pick<VfsEntry, 'version'> & Partial<VfsEntry>} GuardedEntry */
 /** @typedef {Record<string, GuardedEntry | null | undefined>} DriveReads what the drive has at a path; null or absent: nothing */
 /** @typedef {{ version: number, opId?: string, pageRoot?: string }} FileGuard */
-/** @typedef {{ outcomes?: readonly { outcome?: string, reason?: string | null, applies?: readonly SentCommands[] }[], states?: Readonly<Record<string, unknown>> }} Simulated */
+/** @typedef {{ outcomes?: readonly { outcome?: string, reason?: string | null, applies?: readonly SentCommands[] }[], states?: Readonly<Record<string, unknown>>, operationId?: string, authorTimeMs?: number }} Simulated */
 /**
  * A process write ready to sign.
  * @typedef {object} ProcessSubmission
  * @property {readonly CommandUpdate[]} updates
  * @property {string} [operationId]
  * @property {never[]} expects
+ * @property {{ operationId: string, authorTimeMs: number }} [from] the trial it follows (`trial.mjs`): what that ran does not run again
  */
 /** @typedef {(submission: ProcessSubmission & { selectProcess?: { topic: string, pid: string } }) => Promise<Simulated>} SimulateProcess */
 
@@ -222,6 +223,9 @@ export async function prepareProcessSubmission({
         throw processRefusal('vfs:stale_read')
       }
     }
+    // A trial of this request; one on a branch has no id, and says nothing of the log
+    const { operationId: tried, authorTimeMs } = preview
+    if (operationId !== undefined && tried === operationId && authorTimeMs !== undefined) submission.from = { operationId, authorTimeMs }
     const state = stateIn(preview)
     next = state?.procs?.[pid] ?? null
     displayable = sentIn(preview).length === 0 && !next?.httpRequest && !next?.frame?.request
@@ -290,6 +294,7 @@ export async function planProcOperation({
 export function validProcSubmission(task, processTopic) {
   const { pid, submission } = task.intent
   if (submission?.operationId !== task.id ||
+      (submission.from !== undefined && (submission.from.operationId !== task.id || !Number.isSafeInteger(submission.from.authorTimeMs))) ||
       !Array.isArray(submission.updates) || submission.updates.length === 0 ||
       !Array.isArray(submission.expects)) return false
   /** @type {readonly CommandUpdate[]} */
