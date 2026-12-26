@@ -200,14 +200,20 @@ async function holdsDag(cas: Cas, hash: string, seen: Set<string> = new Set()): 
   return (await Promise.all(node.links.map(link => holdsDag(cas, link, seen)))).every(Boolean)
 }
 
+/** The length of a stored blob's chunks. */
+const CHUNK_BYTES = 65_536
+
 /**
  * Store `bytes` as a public blob DAG unless `cas` already holds all of it. A reopened session's
  * CAS index does not list the store's earlier nodes, so storing the shell binary again would
  * compress and write every chunk again; hashing it and reading the nodes back is much cheaper.
  */
 async function putBlobOnce(cas: Cas, bytes: Uint8Array) {
-  const hash = computeBlobDagHash(bytes)
-  if (await holdsDag(cas, hash)) return { hash, bytes: bytes.byteLength }
+  // A store without the first chunk lacks the blob, and nothing more is hashed twice: a page hashes the shell in some 40 ms
+  if (await cas.ensureLoaded(computeBlobDagHash(bytes.subarray(0, CHUNK_BYTES)), 'public')) {
+    const hash = computeBlobDagHash(bytes)
+    if (await holdsDag(cas, hash)) return { hash, bytes: bytes.byteLength }
+  }
   return putBlobDag(cas, bytes, 'public')
 }
 
