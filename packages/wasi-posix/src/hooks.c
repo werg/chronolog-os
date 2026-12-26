@@ -42,7 +42,12 @@ static int interrupted(int fd, int32_t rc) {
   return rc == __WASI_ERRNO_AGAIN && !__wasi_fd_fdstat_get(fd, &st) && !(st.fs_flags & __WASI_FDFLAGS_NONBLOCK);
 }
 
+/* Sockets with SO_RCVTIMEO or SO_SNDTIMEO, in programs that have sockets. */
+__attribute__((weak)) int __chronolog_sock_timed(int fd, int sending);
+__attribute__((weak)) int32_t __chronolog_sock_transfer(int fd, int sending, const __wasi_ciovec_t *v, int count, uint32_t *done);
+
 int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int32_t count, int32_t nread) {
+  if (__chronolog_sock_timed && __chronolog_sock_timed(fd, 0)) return __chronolog_sock_transfer(fd, 0, (const void *)iovs, count, (void *)nread);
   for (;;) {
     CHRONOLOG_CANCELLATION_POINT();
     int32_t rc = __chronolog_real_fd_read(fd, iovs, count, nread);
@@ -52,6 +57,7 @@ int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int3
 }
 
 int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int32_t count, int32_t nwritten) {
+  if (__chronolog_sock_timed && __chronolog_sock_timed(fd, 1)) return __chronolog_sock_transfer(fd, 1, (const void *)iovs, count, (void *)nwritten);
   rlim_t fsize = __chronolog_rlimit_cur ? __chronolog_rlimit_cur(RLIMIT_FSIZE) : RLIM_INFINITY;
   if (fsize != RLIM_INFINITY && count > 0) {
     __wasi_fdstat_t st;

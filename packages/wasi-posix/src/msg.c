@@ -42,16 +42,22 @@ ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
   else if (flags & MSG_OOB) errno = EOPNOTSUPP;
   else {
     char name[NAME];
-    int n = __chronolog_sock_named(fd, m->msg_name, m->msg_name ? m->msg_namelen : 0, name), no_wait = flags & MSG_DONTWAIT;
+    int n = __chronolog_sock_named(fd, m->msg_name, m->msg_name ? m->msg_namelen : 0, name);
+    struct chronolog_sock_wait wait = __chronolog_sock_wait(fd, 1, flags);
     uint32_t went = 0;
     int32_t rc = 0;
     if (n >= 0) {
       do {
         CHRONOLOG_CANCELLATION_POINT();
-        rc = __chronolog_ext_sock_send_fds(fd, data, len, no_wait ? DONT_WAIT : 0, name, n, fds, nfds, &went);
-      } while (rc && __chronolog_sock_again(fd, rc, no_wait));
+        rc = __chronolog_ext_sock_send_fds(fd, data, len, wait.no_wait || wait.timed ? DONT_WAIT : 0, name, n, fds, nfds, &went);
+      } while (rc && __chronolog_sock_again(&wait, rc));
       if (rc == EPIPE && !(flags & MSG_NOSIGNAL)) { raise(SIGPIPE); errno = EPIPE; }
       if (!rc) sent = went;
+      /* The descriptors went with the first part */
+      if (!rc && wait.timed && went < len) {
+        ssize_t more = sendto(fd, data + went, len - went, flags, NULL, 0);
+        if (more > 0) sent += more;
+      }
     }
   }
   int error = errno;
@@ -66,15 +72,16 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
   uint32_t got[4] = {0};
   size_t len, done = 0, at = 0, nfds = 0;
   __wasi_fdstat_t st;
-  int rc = __wasi_fd_fdstat_get(fd, &st), no_wait = flags & MSG_DONTWAIT;
+  int rc = __wasi_fd_fdstat_get(fd, &st);
   if (rc) return fail(rc);
   if (flags & MSG_OOB) return fail(EINVAL);
   if (!(data = whole(m, &len, &made)) && len) return fail(ENOBUFS);
+  struct chronolog_sock_wait wait = __chronolog_sock_wait(fd, 0, flags);
   for (;;) {
     do {
       CHRONOLOG_CANCELLATION_POINT();
-      rc = __chronolog_ext_sock_recv_fds(fd, data + done, len - done, (flags & MSG_PEEK ? PEEK : 0) | (no_wait ? DONT_WAIT : 0), name, sizeof name, fds, MAX_RIGHTS, got);
-    } while (rc && __chronolog_sock_again(fd, rc, no_wait));
+      rc = __chronolog_ext_sock_recv_fds(fd, data + done, len - done, (flags & MSG_PEEK ? PEEK : 0) | (wait.no_wait || wait.timed ? DONT_WAIT : 0), name, sizeof name, fds, MAX_RIGHTS, got);
+    } while (rc && __chronolog_sock_again(&wait, rc));
     if (rc) break;
     done += got[0];
     nfds = got[3];

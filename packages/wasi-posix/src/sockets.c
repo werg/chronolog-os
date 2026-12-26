@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -14,7 +15,9 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 #include <wasi/api.h>
 #include "internal.h"
@@ -47,6 +50,8 @@ static int waits(int fd) {
 /* The options that are on. They change nothing here, but are read back. */
 enum { DESCRIPTORS = 1024 };
 static unsigned char options[DESCRIPTORS];
+/* SO_RCVTIMEO and SO_SNDTIMEO in microseconds, one more than given: 0 is none. */
+static int64_t timeouts[DESCRIPTORS][2];
 static int option_bit(int level, int option) {
   if (level == IPPROTO_TCP) return option == TCP_NODELAY ? 1 : 0;
   if (level != SOL_SOCKET) return 0;
@@ -64,7 +69,7 @@ static int option_bit(int level, int option) {
 
 /* A socket that has just been made. */
 static int with_flags(int fd, int type) {
-  if (fd < DESCRIPTORS) options[fd] = 0;
+  if (fd < DESCRIPTORS) options[fd] = 0, timeouts[fd][0] = timeouts[fd][1] = 0;
   if (type & SOCK_NONBLOCK) fcntl(fd, F_SETFL, O_RDWR | O_NONBLOCK);
   if (type & SOCK_CLOEXEC) __chronolog_cloexec_set(fd, 1);
   return fd;
@@ -188,15 +193,31 @@ int bind(int fd, const struct sockaddr *at, socklen_t len) {
   return result(rc);
 }
 
+static int64_t now(void) {
+  __wasi_timestamp_t ns = 0;
+  return __wasi_clock_time_get(__WASI_CLOCKID_MONOTONIC, 1, &ns) ? 0 : (int64_t)ns;
+}
+static int64_t left(const struct chronolog_sock_wait *wait) { return wait->due - now(); }
+/* A call that begins, and how long it may wait. */
+struct chronolog_sock_wait __chronolog_sock_wait(int fd, int sending, int flags) {
+  struct chronolog_sock_wait wait = {.fd = fd, .sending = sending, .no_wait = flags & MSG_DONTWAIT || !waits(fd)};
+  int64_t us = fd < DESCRIPTORS ? timeouts[fd][sending] : 0;
+  if (us && !wait.no_wait) {
+    wait.timed = 1;
+    if (__builtin_mul_overflow(us - 1, (int64_t)1000, &wait.due) || __builtin_add_overflow(wait.due, now(), &wait.due)) wait.due = INT64_MAX;
+  }
+  return wait;
+}
 int connect(int fd, const struct sockaddr *at, socklen_t len) {
   char name[NAME];
   if (kind(fd) < 0 || same_family(fd, at)) return -1;
   int n = named(at, len, name, 0);
   if (n < 0) return -1;
+  struct chronolog_sock_wait wait = __chronolog_sock_wait(fd, 1, 0);
   for (;;) {
     int32_t rc = __chronolog_ext_sock_connect(fd, name, n);
     /* As many wait there as may */
-    if (rc != EAGAIN || !waits(fd)) return result(rc == EAGAIN && at->sa_family == AF_INET ? ECONNREFUSED : rc);
+    if (rc != EAGAIN || !waits(fd) || (wait.timed && left(&wait) <= 0)) return result(rc == EAGAIN && at->sa_family == AF_INET ? ECONNREFUSED : rc);
     if (usleep(1000)) return -1;
   }
 }
@@ -241,9 +262,18 @@ static int name_of(int fd, int peer, struct sockaddr *restrict out, socklen_t *r
 int getsockname(int fd, struct sockaddr *restrict at, socklen_t *restrict len) { return name_of(fd, 0, at, len); }
 int getpeername(int fd, struct sockaddr *restrict at, socklen_t *restrict len) { return name_of(fd, 1, at, len); }
 
-/* Whether a call that waits is to be made again: a signal ended it, and its handler restarts calls. Else errno is set. */
-static int again(int fd, int32_t rc, int no_wait) {
-  if (rc != EAGAIN || no_wait || !waits(fd)) { errno = rc; return 0; }
+/* Whether a call that waits is to be made again: a signal ended it, and its handler restarts calls. Else errno is set.
+ * One with a time limit does not wait in the runtime: there is something to do now, or no time left. As on Linux no
+ * signal's handler restarts it. */
+int __chronolog_sock_again(const struct chronolog_sock_wait *wait, int32_t rc) {
+  if (rc != EAGAIN || wait->no_wait) { errno = rc; return 0; }
+  if (wait->timed) {
+    int64_t ns = left(wait);
+    struct pollfd at = {.fd = wait->fd, .events = wait->sending ? POLLOUT : POLLIN};
+    int ready = ns > 0 ? ppoll(&at, 1, &(struct timespec){.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000}, NULL) : 0;
+    if (!ready) errno = EAGAIN;
+    return ready > 0;
+  }
   if (__chronolog_signals_dispatch()) { errno = EINTR; return 0; }
   return 1;
 }
@@ -251,15 +281,24 @@ static int again(int fd, int32_t rc, int no_wait) {
 int accept4(int fd, struct sockaddr *restrict at, socklen_t *restrict len, int flags) {
   int32_t accepted, rc;
   if (kind(fd) < 0) return -1;
+  struct chronolog_sock_wait wait = __chronolog_sock_wait(fd, 0, 0);
+  __wasi_fdstat_t st;
+  if (wait.timed && (rc = __wasi_fd_fdstat_get(fd, &st))) return fail(rc);
   do {
     CHRONOLOG_CANCELLATION_POINT();
+    /* The runtime's call has no flag for it */
+    if (wait.timed && (rc = __wasi_fd_fdstat_set_flags(fd, st.fs_flags | __WASI_FDFLAGS_NONBLOCK))) return fail(rc);
     rc = __chronolog_ext_sock_accept(fd, &accepted);
-  } while (rc && again(fd, rc, 0));
+    if (wait.timed) (void)!__wasi_fd_fdstat_set_flags(fd, st.fs_flags);
+  } while (rc && __chronolog_sock_again(&wait, rc));
   if (rc) return -1;
   if (over_nofile(accepted)) { close(accepted); return fail(EMFILE); }
   if (at) getpeername(accepted, at, len);
   with_flags(accepted, flags);
-  if (fd < DESCRIPTORS && accepted < DESCRIPTORS) options[accepted] = options[fd];
+  if (fd < DESCRIPTORS && accepted < DESCRIPTORS) {
+    options[accepted] = options[fd];
+    memcpy(timeouts[accepted], timeouts[fd], sizeof timeouts[fd]);
+  }
   return accepted;
 }
 int accept(int fd, struct sockaddr *restrict at, socklen_t *restrict len) { return accept4(fd, at, len, 0); }
@@ -275,15 +314,20 @@ int __chronolog_sock_named(int fd, const struct sockaddr *at, socklen_t at_len, 
 }
 ssize_t sendto(int fd, const void *data, size_t len, int flags, const struct sockaddr *at, socklen_t at_len) {
   char name[NAME];
-  int n = __chronolog_sock_named(fd, at, at_len, name), no_wait = flags & MSG_DONTWAIT;
+  int n = __chronolog_sock_named(fd, at, at_len, name);
   if (n < 0) return -1;
   if (flags & MSG_OOB) return fail(EOPNOTSUPP);
-  uint32_t sent;
+  struct chronolog_sock_wait wait = __chronolog_sock_wait(fd, 1, flags);
+  uint32_t went;
+  size_t sent = 0;
   int32_t rc;
   do {
     CHRONOLOG_CANCELLATION_POINT();
-    rc = __chronolog_ext_sock_send(fd, data, len, no_wait ? DONT_WAIT : 0, name, n, &sent);
-  } while (rc && again(fd, rc, no_wait));
+    rc = __chronolog_ext_sock_send(fd, (const char *)data + sent, len - sent, wait.no_wait || wait.timed ? DONT_WAIT : 0, name, n, &went);
+    if (!rc) sent += went;
+    /* What waits sends all of it, or what it could before its time was up */
+  } while (rc ? __chronolog_sock_again(&wait, rc) : wait.timed && sent < len);
+  if (rc && sent) return sent;
   /* A network loses what is for nobody, and only who is connected hears of it */
   if (rc == ECONNREFUSED && n && at->sa_family == AF_INET) return len;
   if (rc == EPIPE && !(flags & MSG_NOSIGNAL)) { raise(SIGPIPE); errno = EPIPE; }
@@ -301,16 +345,17 @@ void __chronolog_sock_from(int fd, const char *name, size_t len, struct sockaddr
 ssize_t recvfrom(int fd, void *restrict data, size_t len, int flags, struct sockaddr *restrict at, socklen_t *restrict at_len) {
   char name[NAME];
   uint32_t got[3];
-  int type = kind(fd), no_wait = flags & MSG_DONTWAIT;
+  int type = kind(fd);
   size_t done = 0;
   if (type < 0) return -1;
   if (flags & MSG_OOB) return fail(EINVAL);
+  struct chronolog_sock_wait wait = __chronolog_sock_wait(fd, 0, flags);
   for (;;) {
     int32_t rc;
     do {
       CHRONOLOG_CANCELLATION_POINT();
-      rc = __chronolog_ext_sock_recv(fd, (char *)data + done, len - done, (flags & MSG_PEEK ? PEEK : 0) | (no_wait ? DONT_WAIT : 0), name, sizeof name, got);
-    } while (rc && again(fd, rc, no_wait));
+      rc = __chronolog_ext_sock_recv(fd, (char *)data + done, len - done, (flags & MSG_PEEK ? PEEK : 0) | (wait.no_wait || wait.timed ? DONT_WAIT : 0), name, sizeof name, got);
+    } while (rc && __chronolog_sock_again(&wait, rc));
     if (rc) return done ? (ssize_t)done : -1;
     done += got[0];
     if (type == SOCK_DGRAM || !(flags & MSG_WAITALL) || flags & MSG_PEEK || done == len || !got[0]) break;
@@ -323,7 +368,25 @@ ssize_t recvfrom(int fd, void *restrict data, size_t len, int flags, struct sock
 }
 ssize_t recv(int fd, void *data, size_t len, int flags) { return recvfrom(fd, data, len, flags, NULL, NULL); }
 
-int __chronolog_sock_again(int fd, int32_t rc, int no_wait) { return again(fd, rc, no_wait); }
+int __chronolog_sock_timed(int fd, int sending) { return fd >= 0 && fd < DESCRIPTORS && timeouts[fd][sending] && kind(fd) >= 0; }
+int32_t __chronolog_sock_transfer(int fd, int sending, const __wasi_ciovec_t *v, int count, uint32_t *done) {
+  size_t len = 0, at = 0;
+  for (int i = 0; i < count; i++) len += v[i].buf_len;
+  char *all = count == 1 ? (char *)v->buf : malloc(len + 1);
+  if (!all) return ENOBUFS;
+  if (sending && count != 1) for (int i = 0; i < count; at += v[i++].buf_len) memcpy(all + at, v[i].buf, v[i].buf_len);
+  ssize_t n = sending ? send(fd, all, len, 0) : recv(fd, all, len, 0);
+  int32_t error = n < 0 ? errno : 0;
+  if (!sending && count != 1) for (int i = 0; i < count && (ssize_t)at < n; i++) {
+    size_t part = (size_t)n - at < v[i].buf_len ? (size_t)n - at : v[i].buf_len;
+    memcpy((void *)v[i].buf, all + at, part);
+    at += part;
+  }
+  if (count != 1) free(all);
+  if (!error) *done = n;
+  return error;
+}
+
 /* A descriptor that somebody sent has a number of this process, which may have been another's. */
 void __chronolog_sock_came(int fd, int cloexec) { with_flags(fd, cloexec ? SOCK_CLOEXEC : 0); }
 
@@ -340,8 +403,14 @@ int setsockopt(int fd, int level, int option, const void *value, socklen_t len) 
   switch (option) {
   case SO_SNDBUF: case SO_RCVBUF: case SO_LINGER: return 0;
   case SO_RCVTIMEO: case SO_SNDTIMEO: {
-    const struct timeval *t = value;
-    return len >= sizeof *t && !t->tv_sec && !t->tv_usec ? 0 : fail(ENOPROTOOPT);
+    struct timeval t;
+    if (len < sizeof t) return fail(EINVAL);
+    memcpy(&t, value, sizeof t);
+    if (t.tv_usec < 0 || t.tv_usec >= 1000000) return fail(EDOM);
+    if (fd >= DESCRIPTORS) return fail(ENOPROTOOPT);
+    /* Zero is no limit, and less than zero no time at all */
+    timeouts[fd][option == SO_SNDTIMEO] = t.tv_sec < 0 ? 1 : !t.tv_sec && !t.tv_usec ? 0 : t.tv_sec > INT64_MAX / 2000000 ? INT64_MAX / 2 : t.tv_sec * 1000000 + t.tv_usec + 1;
+    return 0;
   }
   default: return fail(ENOPROTOOPT);
   }
@@ -361,9 +430,16 @@ int getsockopt(int fd, int level, int option, void *restrict value, socklen_t *r
       is = option == SO_DOMAIN ? its[1] == UNIX ? AF_UNIX : AF_INET : its[1] == UNIX ? 0 : type == SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP;
       break;
     case SO_ERROR: break;
-    case SO_LINGER: case SO_RCVTIMEO: case SO_SNDTIMEO:
+    case SO_LINGER:
       memset(value, 0, *len);
       return 0;
+    case SO_RCVTIMEO: case SO_SNDTIMEO: {
+      int64_t us = fd < DESCRIPTORS && timeouts[fd][option == SO_SNDTIMEO] ? timeouts[fd][option == SO_SNDTIMEO] - 1 : 0;
+      struct timeval t = {.tv_sec = us / 1000000, .tv_usec = us % 1000000};
+      if (*len > sizeof t) *len = sizeof t;
+      memcpy(value, &t, *len);
+      return 0;
+    }
     default: return fail(ENOPROTOOPT);
     }
   } else if (level != IPPROTO_TCP && level != IPPROTO_IP) return fail(ENOPROTOOPT);

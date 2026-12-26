@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <wasi/api.h>
 
 #define CHRONOLOG_EXT(name) __attribute__((import_module("wasi_ext"), import_name(#name)))
 
@@ -65,7 +66,12 @@ int32_t __chronolog_ext_sock_send_fds(int32_t fd, const void *data, size_t len, 
 int32_t __chronolog_ext_sock_recv_fds(int32_t fd, void *data, size_t len, int32_t flags, char *address, size_t cap, int32_t *fds, size_t fds_cap, uint32_t got[4]) CHRONOLOG_EXT(sock_recv_fds);
 struct sockaddr;
 /* What `msg.c` needs of `sockets.c`. `named`: the address that a datagram goes to, and its length, 0 for none and -1 with errno. */
-int __chronolog_sock_again(int fd, int32_t rc, int no_wait);
+struct chronolog_sock_wait { int64_t due; int fd; unsigned char sending, no_wait, timed; };
+struct chronolog_sock_wait __chronolog_sock_wait(int fd, int sending, int flags);
+int __chronolog_sock_again(const struct chronolog_sock_wait *wait, int32_t rc);
+/* Whether `read` (0) or `write` (1) of this descriptor has a time limit, and the call that keeps it: 0 or the errno. */
+int __chronolog_sock_timed(int fd, int sending);
+int32_t __chronolog_sock_transfer(int fd, int sending, const __wasi_ciovec_t *v, int count, uint32_t *done);
 int __chronolog_sock_named(int fd, const struct sockaddr *at, unsigned at_len, char name[CHRONOLOG_SOCKET_NAME]);
 void __chronolog_sock_from(int fd, const char *name, size_t len, struct sockaddr *at, unsigned *at_len);
 void __chronolog_sock_came(int fd, int cloexec);

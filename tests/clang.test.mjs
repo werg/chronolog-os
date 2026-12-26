@@ -178,6 +178,7 @@ const SOCKETS = {
   pair: '0 0 IBM 0 1 137\n2 on 1 0 three 1 1 1 1\n0',
   udp: '5 ping 1 1 agai\n0',
   waits: '1 1 0 1 1 0 1 1 1 0 1 1 1 1 1 1 1\n0',
+  limits: '0 0 0 1 0 1 1\n1 1 1 1 abc de\n1 1 1 1 1 1 3 \n0',
   names: '0 127.0.0.1 80 1 0 localhost 80 0.0.0.0 1 443 0 127\n0',
   told: '0 1 0 1 0 0.0.0.0 0 127.0.0.1 127.0.0.1\n0 0 4 0 4 peer 1\n0',
   child: '3 0 1 1 1 1 5 1 1 0 1 7\n0',

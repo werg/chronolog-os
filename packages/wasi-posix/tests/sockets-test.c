@@ -20,6 +20,7 @@
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static struct sockaddr_in at(int port) { return (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; }
@@ -255,6 +256,73 @@ static int waits(void) {
   printf("%d ", bind(s, A(a)) < 0 && errno == EADDRNOTAVAIL);
   printf("%d ", socket(77, SOCK_STREAM, 0) < 0 && errno == EAFNOSUPPORT);
   printf("%d\n", bind(s, (struct sockaddr *)&(struct sockaddr_un){.sun_family = AF_UNIX}, 3) < 0);
+  return 0;
+}
+
+/* SO_RCVTIMEO and SO_SNDTIMEO */
+static long ms_since(struct timespec from) {
+  struct timespec to;
+  clock_gettime(CLOCK_MONOTONIC, &to);
+  return (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000;
+}
+#define LATE(call) (clock_gettime(CLOCK_MONOTONIC, &from), (call) < 0 && errno == EAGAIN && ms_since(from) >= 29)
+static void *later(void *arg) {
+  usleep(10000);
+  write(*(int *)arg, "abc", 3);
+  return NULL;
+}
+static int limits(void) {
+  static char big[1 << 20];
+  struct sockaddr_in a = at(0);
+  struct timeval t = {0, 30000}, is, none = {0, 0}, odd = {0, 1000000};
+  struct timespec from;
+  socklen_t len = sizeof is;
+  char text[8];
+  int s[2], l = socket(AF_INET, SOCK_STREAM, 0), c = socket(AF_INET, SOCK_STREAM, 0);
+  pthread_t thread;
+  socketpair(AF_UNIX, SOCK_STREAM, 0, s);
+  P(setsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t));
+  P(getsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &is, &len));
+  printf("%d %d ", (int)is.tv_sec, is.tv_usec >= 30000 && is.tv_usec < 40000);
+  P(getsockopt(s[0], SOL_SOCKET, SO_SNDTIMEO, &is, &len) || is.tv_sec || is.tv_usec);
+  printf("%d ", setsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &odd, sizeof odd) < 0 && errno == EDOM);
+  printf("%d\n", setsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &t, 1) < 0 && errno == EINVAL);
+  /* Nothing comes, by each call; and what comes in time does */
+  struct iovec v[2] = {{text, 1}, {text + 1, 2}};
+  struct msghdr m = {.msg_iov = v, .msg_iovlen = 2};
+  P(LATE(read(s[0], text, 1)));
+  P(LATE(readv(s[0], v, 2)));
+  P(LATE(recv(s[0], text, 1, 0)));
+  P(LATE(recvmsg(s[0], &m, 0)));
+  pthread_create(&thread, NULL, later, &s[1]);
+  ssize_t n = readv(s[0], v, 2);
+  printf("%.*s ", (int)n, text);
+  pthread_join(thread, NULL);
+  /* All that came before the time was up */
+  write(s[1], "de", 2);
+  n = recv(s[0], text, 5, MSG_WAITALL);
+  printf("%.*s\n", (int)n, text);
+  /* Nobody reads: as much as there is room for, and then nothing */
+  setsockopt(s[0], SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+  n = write(s[0], big, sizeof big);
+  printf("%d ", n > 0 && n < (ssize_t)sizeof big);
+  P(LATE(write(s[0], big, sizeof big)));
+  P(LATE(send(s[0], big, sizeof big, 0)));
+  /* Nobody connects; one that is accepted waits as long as it is told to */
+  bind(l, A(a));
+  listen(l, 1);
+  a = at(port_of(l));
+  setsockopt(l, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+  P(LATE(accept(l, NULL, NULL)));
+  P((fcntl(l, F_GETFL) & O_NONBLOCK) == 0);
+  connect(c, A(a));
+  int p = accept(l, NULL, NULL);
+  P(p >= 0);
+  setsockopt(p, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
+  pthread_create(&thread, NULL, later, &c);
+  P(read(p, text, sizeof text));
+  pthread_join(thread, NULL);
+  printf("\n");
   return 0;
 }
 
@@ -543,7 +611,7 @@ static int passing(void) {
 
 int main(int argc, char **argv) {
   static const struct { const char *name; int (*run)(void); } cases[] = {
-    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}, {"rights", rights}, {"passing", passing}};
+    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"limits", limits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}, {"rights", rights}, {"passing", passing}};
   for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
   return 64;
 }
