@@ -35,7 +35,11 @@ function watch(store) {
     const load = prototype[method]
     if (watched.has(load)) continue
     prototype[method] = function (wanted, ...rest) {
-      if (hydrated) for (const root of roots(wanted)) hydrated.set(root, (hydrated.get(root) ?? 0) + 1)
+      if (hydrated) for (const root of roots(wanted)) {
+        const ways = hydrated.get(root) ?? {}
+        ways[method] = (ways[method] ?? 0) + 1
+        hydrated.set(root, ways)
+      }
       return load.call(this, wanted, ...rest)
     }
     watched.add(prototype[method])
@@ -68,7 +72,11 @@ async function imageOs(t) {
   return { app, names: await (ownership ??= packagesByNode(hostCas, root.image)) }
 }
 
-/** What `run` loaded of the image's packages: per load, the packages it belongs to and how often it was asked for. */
+/**
+ * What `run` loaded of the image's packages: per load, the packages it belongs to and how often it was asked for in one
+ * way. A node read alone and its tree loaded after it are two ways, and in each the device asks its own store first and
+ * again when the log has given it: so 2 is once.
+ */
 async function packagesHydrated(names, run) {
   const seen = hydrated = new Map()
   try {
@@ -76,7 +84,7 @@ async function packagesHydrated(names, run) {
   } finally {
     hydrated = null
   }
-  return [...seen].filter(([node]) => names.has(node)).map(([node, count]) => ({ packages: names.get(node), count }))
+  return [...seen].filter(([node]) => names.has(node)).map(([node, ways]) => ({ packages: names.get(node), count: Math.max(...Object.values(ways)) }))
 }
 
 const gate = { timeout: 600_000 }
@@ -119,7 +127,7 @@ test('a Python job starts on the image\'s python3 and the library its lock names
   assert.equal(p.stdout.replace(/\r/gu, ''), '42 /pkg/demo/lib\n', p.stderr)
   assert.deepEqual(others(touched, imageLibraries()), [], 'image packages off the path: ' + JSON.stringify(touched))
   assert.ok(ofPython(touched).length > 0, 'the start loads python3: ' + JSON.stringify(touched))
-  assert.ok(touched.every(load => load.count <= 2), 'nothing of the image is loaded more than twice: ' + JSON.stringify(touched))
+  assert.ok(touched.every(load => load.count <= 2), 'nothing of the image is loaded again: ' + JSON.stringify(touched))
 })
 
 test('a shell run of python3 touches only the shell and what is on its path', gate, async t => {
