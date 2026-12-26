@@ -77,7 +77,7 @@ It leaves a request in the topic `requests` (`bindOsServices(app, { requests: 'r
 chronolog.topic_write('requests', 'request', {'kind': 'ledger.pay', 'body': {…}})
 ```
 
-A page reads `openRequests(app, { kind })`, makes a transaction of it, and shows its person the ledger's own review of that transaction. Then it records `sent` or `declined` with `answerRequest`. A program can leave requests and never answer them. The transaction carries `onceOfRequest({ logId, id })`, so a ledger carries out one request once at most, whoever sends it and however often. `sent` says that somebody signed it. That it went through is the ledger's to show, by that id's mark.
+A page reads `openRequests(app, { kind })`, makes a transaction of it, and shows its person the ledger's own review of that transaction. Then it records `sent` or `declined` with `answerRequest`. A program can leave requests and never answer them. The transaction carries the request's `once`, so a ledger carries out one request once at most, whoever sends it and however often, and none more than 14 days after it was made. Two equal requests are two. `sent` says that somebody signed it. That it went through is the ledger's to show, by that id's mark.
 
 ### How a contract relies on a run
 

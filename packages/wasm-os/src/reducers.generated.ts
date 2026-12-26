@@ -619,11 +619,26 @@ apply: applySudo,
 
 
 
+
+
+
 const REQUEST_CHARS = 16_384
 
 const MAX_OPEN = 32, KEPT_ANSWERED = 256
 const byTime = (a , b ) => a.timeMs - b.timeMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 const fits = (value ) => JSON.stringify(value).length <= REQUEST_CHARS
+
+
+const REQUEST_MINUTES = 14 * 24 * 60
+
+
+
+
+
+
+function onceOf(ctx , id , untilMinute ) {
+return untilMinute.toString(16).padStart(8, '0') + sha256(['chronolog-request/v1', ctx.logId, ctx.config.accountsTopic, id].join('\\0')).slice(8)
+}
 
 function openRequest(state , input , tx , ctx , index ) {
 if (!fieldsMatch(input, ['kind', 'body']) || typeof input.kind !== 'string' || !/^[a-z][a-z0-9.-]{0,63}$/u.test(input.kind) || !fits(input.body)) return fail('requests', 'invalid_request')
@@ -633,7 +648,8 @@ const open = Object.values(state.requests).filter(r => r.status === 'open' && r.
 if (open.length >= MAX_OPEN) return fail('requests', 'too_many_open')
 const id = \`\${tx.opId}:\${tx.updateIndex ?? 0}:\${index}\`
 if (Object.hasOwn(state.requests, id)) return fail('requests', 'duplicate_request')
-const request = { id, kind: input.kind, body: input.body, requestedBy, timeMs: tx.authorTimestampMs, status: 'open', answer: null }
+const timeMs = tx.authorTimestampMs, untilMinute = Math.floor(timeMs / 60_000) + REQUEST_MINUTES
+const request = { id, kind: input.kind, body: input.body, requestedBy, timeMs, once: onceOf(ctx, id, untilMinute), untilMs: untilMinute * 60_000, status: 'open', answer: null }
 return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
 }
 

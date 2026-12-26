@@ -204,6 +204,9 @@ export interface OsRequest {
   body: unknown
   requestedBy: Signer
   timeMs: number
+  /** Under which whoever carries it out does so once at most (`onceOf`), and only until `untilMs`. */
+  once: string
+  untilMs: number
   status: 'open' | 'declined' | 'sent'
   /** `sent` says that somebody signed it, not that it went through. That is for the domain it went to to show (shown-rows.ts) */
   answer: { by: Signer, timeMs: number, note: unknown } | null
@@ -215,6 +218,18 @@ const MAX_OPEN = 32, KEPT_ANSWERED = 256
 const byTime = (a: OsRequest, b: OsRequest) => a.timeMs - b.timeMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 const fits = (value: unknown) => JSON.stringify(value).length <= REQUEST_CHARS
 
+/** How long after it was made a request can be carried out. */
+const REQUEST_MINUTES = 14 * 24 * 60
+
+/**
+ * The id under which a ledger carries a request out once at most, whoever sends it and however often, as
+ * hex: the minute it lapses (4 bytes, as chronolog-ledger's `onceId` has it), then 28 bytes of this
+ * request's own. Two requests for the same are two, since each has an id of its own.
+ */
+function onceOf(ctx: ServiceContext, id: string, untilMinute: number): string {
+  return untilMinute.toString(16).padStart(8, '0') + sha256(['chronolog-request/v1', ctx.logId, ctx.config.accountsTopic, id].join('\0')).slice(8)
+}
+
 function openRequest(state: RequestsState, input: unknown, tx: ServiceTx, ctx: ServiceContext, index: number): StagedOutcome<RequestsState> {
   if (!fieldsMatch(input, ['kind', 'body']) || typeof input.kind !== 'string' || !/^[a-z][a-z0-9.-]{0,63}$/u.test(input.kind) || !fits(input.body)) return fail('requests', 'invalid_request')
   const requestedBy = accountOf(tx, ctx)
@@ -223,7 +238,8 @@ function openRequest(state: RequestsState, input: unknown, tx: ServiceTx, ctx: S
   if (open.length >= MAX_OPEN) return fail('requests', 'too_many_open')
   const id = `${tx.opId}:${tx.updateIndex ?? 0}:${index}`
   if (Object.hasOwn(state.requests, id)) return fail('requests', 'duplicate_request')
-  const request: OsRequest = { id, kind: input.kind, body: input.body, requestedBy, timeMs: tx.authorTimestampMs, status: 'open', answer: null }
+  const timeMs = tx.authorTimestampMs, untilMinute = Math.floor(timeMs / 60_000) + REQUEST_MINUTES
+  const request: OsRequest = { id, kind: input.kind, body: input.body, requestedBy, timeMs, once: onceOf(ctx, id, untilMinute), untilMs: untilMinute * 60_000, status: 'open', answer: null }
   return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
 }
 

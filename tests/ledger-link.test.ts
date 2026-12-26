@@ -7,7 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
-import { answerRequest, onceOfRequest, openRequests } from '../packages/wasm-os/src/requests.ts'
+import { answerRequest, openRequests } from '../packages/wasm-os/src/requests.ts'
 import { bindOsServices, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { checkRun, evaluateRuns, exportRun, recordsOf } from '../packages/wasm-os/src/run-record.ts'
 import { promptly, quickSettlement } from './helpers.ts'
@@ -52,8 +52,10 @@ async function openRoom() {
 }
 
 let room: ReturnType<typeof openRoom>
+// The host is in this process, so no connection keeps it alive while a write waits for its signers
+const alive = setInterval(() => {}, 1000)
 test.before(async () => { room = openRoom(); await room })
-test.after(async () => { await (await room).close() })
+test.after(async () => { clearInterval(alive); await (await room).close() })
 
 test('a program is shown the rows it asks for, where its caller allows them, and its record holds them', async () => {
   const app = await room
@@ -110,11 +112,17 @@ test('a program asks for a payment, and only a person answers', async () => {
   const answer = await asks(`{"id": "${id}", "status": "sent", "note": None}`, 'answer')
   assert.match(answer.code ?? '', /^requests:invalid_staged_write/u)
 
-  const once = onceOfRequest({ logId: app.logId, id })
+  // The id says until when it holds, as a ledger reads it, and an equal request has another
+  const { once, timeMs, untilMs } = present(request)
   assert.match(once, /^[0-9a-f]{64}$/u)
-  assert.notEqual(once, onceOfRequest({ logId: app.logId, id: id + '0' }))
+  assert.equal(parseInt(once.slice(0, 8), 16) * 60_000, untilMs)
+  assert.equal(Math.floor(timeMs / 60_000) * 60_000 + 14 * 86_400_000, untilMs)
   const sent = await answerRequest(app, { id, status: 'sent', note: { once } })
   assert.deepEqual([sent.status, sent.answer?.by.user, sent.answer?.note], ['sent', 'ada', { once }])
   assert.deepEqual(await openRequests(app), [])
+  assert.equal((await asks(JSON.stringify({ kind: 'ledger.pay', body: pay }))).result?.exitCode, 0)
+  const [equal] = await openRequests(app)
+  assert.deepEqual(equal?.body, pay)
+  assert.notEqual(equal?.once, once)
   await assert.rejects(answerRequest(app, { id, status: 'declined', operationId: 'again' }), { code: 'requests:answered' })
 })
