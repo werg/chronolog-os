@@ -31,6 +31,7 @@
     "artifacts/chronolog-tools.continuation.wasm",
     "artifacts/chronolog-tools.continuation.json",
     "artifacts/wcc.wasm",
+    "artifacts/rustc.wasm",
     "artifacts/zk.wasm",
     "artifacts/wcc.lib.zip"
   ]

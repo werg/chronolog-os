@@ -39,3 +39,7 @@ class _Hook:
 
 
 sys.meta_path.insert(0, _Hook)
+
+if os.environ.get('CHRONOLOG_JIT', '').lower() in ('1', 'true', 'on', 'auto'):
+    import chronolog_jit
+    chronolog_jit.enable()

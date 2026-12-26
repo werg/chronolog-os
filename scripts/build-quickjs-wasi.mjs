@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
-import { compileDeepCalls } from '@chronolog/materializer'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const QJS_VERSION = 'v0.18.0'
@@ -81,7 +80,7 @@ counts('static JSValue json_parse_value(JSParseState *s, JSONParseRecord *pr)\n{
 counts('static JSValue internalize_json_property(JSContext *ctx, JSValueConst holder,\n                                         JSAtom name, JSValueConst reviver,\n                                         const char *text_str, JSONParseRecord *pr)\n{\n', 512)
 counts('                          JSValueConst holder, JSValue val,\n                          JSValueConst indent)\n{\n', 512)
 counts('                                   JSValueConst mapperFunction,\n                                   JSValueConst thisArg)\n{\n', 256)
-counts('static __exception int js_parse_unary(JSParseState *s, int parse_flags)\n{\n', 256)
+counts('static __exception int js_parse_unary(JSParseState *s, int parse_flags)\n{\n', 768)
 writeFileSync(engine, text)
 const sources = [...['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c'].map(f => join(CACHE_DIR, f)),
   ...['adler32.c', 'crc32.c', 'deflate.c', 'inffast.c', 'inflate.c', 'inftrees.c', 'trees.c', 'zutil.c'].map(f => join(ZLIB_DIR, f))]
@@ -135,10 +134,43 @@ if (at !== bytecode.length) throw new Error('QuickJS bytecode mismatch')
 header(modules.join('') + 'static const struct { const char *name; const uint8_t *code; size_t length; } NODE_LIB[] = {\n' +
   lib.map((f, i) => `  {"${f.slice(0, -3)}", NODE_LIB_${i}, sizeof NODE_LIB_${i}},\n`).join('') + '};\n')
 
-execFileSync(ZIG, [...args, '-o', tmp], { stdio: 'inherit' })
-// A program nests thousands of calls, as in Node: their frames go to memory when the engine's stack is
-// full. 16 MB is enough for each kind of nesting to reach JS_SetMaxStackSize first (tests/node-depth.test.mjs)
-const bytes = (await compileDeepCalls(new Uint8Array(readFileSync(tmp)), { frameMemoryBytes: 16 << 20 })).bytes
+/** Ensure exported `__indirect_function_table` has no fixed maximum (growable for `dlopen`). */
+function makeTableGrowable(bytes) {
+  let pos = 8
+  const readU32 = () => { let v = 0, s = 0, b; do { b = bytes[pos++]; v |= (b & 0x7f) << s; s += 7 } while (b & 0x80); return v }
+  const encU32 = n => { const o = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b) } while (n); return o }
+  const out = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
+  while (pos < bytes.length) {
+    const id = bytes[pos++], size = readU32(), start = pos, end = pos + size
+    if (id === 4) {
+      const count = readU32(), body = [...encU32(count)]
+      for (let i = 0; i < count; i++) {
+        const reftype = bytes[pos++], flags = bytes[pos++], min = readU32()
+        if (flags & 1) readU32() // drop fixed max so table can grow on dlopen
+        body.push(reftype, flags & ~1, ...encU32(min))
+      }
+      out.push(id, ...encU32(body.length), ...body)
+    } else {
+      out.push(id, ...encU32(size))
+      for (let k = start; k < end; k++) out.push(bytes[k])
+    }
+    pos = end
+  }
+  return new Uint8Array(out)
+}
+
+const dynLinkArgs = [
+  '-Wl,--export-table',
+  '-Wl,--export=__stack_pointer',
+  '-Wl,--export=__heap_base',
+  '-Wl,--export=aligned_alloc',
+]
+
+execFileSync(ZIG, [...args, ...dynLinkArgs, '-o', tmp], { stdio: 'inherit' })
+// Dynamic main (`env.dlopen` for `chronolog.jit`): Chronolog's `wasi-proc-v3` compiles it with
+// `main` lowering (`compileWasmPausing`), which moves deep call frames off the engine stack
+// and supports deterministic Wasm side modules loaded via `dlopen`.
+const bytes = makeTableGrowable(new Uint8Array(readFileSync(tmp)))
 if (!WebAssembly.validate(bytes)) throw new Error('Invalid QuickJS artifact')
 if (check) {
   if (!existsSync(OUT_WASM) || !readFileSync(OUT_WASM).equals(bytes)) throw new Error('QuickJS artifact mismatch')
@@ -150,5 +182,6 @@ if (check) {
 console.log(createHash('sha256').update(bytes).digest('hex') + '  js.wasm')
 
 // A program that pauses and goes on gets its frames out of the engine's stack by what makes it pausable.
-execFileSync(ZIG, [...args, '-DJOB', '-o', JOB_WASM], { stdio: 'inherit' })
+execFileSync(ZIG, [...args, ...dynLinkArgs, '-DJOB', '-o', JOB_WASM], { stdio: 'inherit' })
+writeFileSync(JOB_WASM, makeTableGrowable(new Uint8Array(readFileSync(JOB_WASM))))
 console.log(createHash('sha256').update(readFileSync(JOB_WASM)).digest('hex') + '  js-job.wasm')

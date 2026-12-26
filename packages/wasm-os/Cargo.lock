@@ -173,6 +173,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronolog-rustc"
+version = "0.1.0"
+dependencies = [
+ "chronolog-heap",
+]
+
+[[package]]
 name = "chronolog-search"
 version = "0.1.0"
 dependencies = [

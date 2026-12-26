@@ -340,6 +340,7 @@
     }
   }
   global.global = global
+  if (global.chronolog) Object.defineProperty(global.chronolog, 'jit', { configurable: true, enumerable: true, get: () => load('jit') })
   /** How long until a timer or an immediate wants to run. */
   const idle = () => queue.reduce((ms, h) => (h._done ? ms : Math.min(ms, h instanceof Timeout ? Math.max(0, h._due - now()) : 0)), Infinity)
   Object.assign(internal, { now, idle, watch, signalled, uncaught, setMain: promise => { main = promise } })

@@ -9,7 +9,7 @@ const BUILTINS = {
   cluster: () => load('net').cluster, console: () => load('extras').console, constants: () => load('constants'), dgram: () => load('net').dgram, diagnostics_channel: () => load('diagnostics_channel'),
   dns: () => load('net').dns, 'dns/promises': () => load('net').dnsPromises, http2: () => load('net').http2, inspector: () => load('net').inspector, 'inspector/promises': () => load('net').inspectorPromises,
   net: () => load('net').net, 'path/win32': () => path.win32, punycode: () => load('punycode'), repl: () => load('repl'), 'stream/web': () => load('webstreams'), sys: () => load('util'), tls: () => load('net').tls,
-  trace_events: () => load('net').trace_events, vm: () => load('vm'), wasi: () => load('net').wasi, worker_threads: () => load('worker_threads'), zlib: () => load('zlib'),
+  trace_events: () => load('net').trace_events, vm: () => load('vm'), wasi: () => load('net').wasi, worker_threads: () => load('worker_threads'), zlib: () => load('zlib'), jit: () => load('jit'),
   child_process: () => load('child_process'), crypto: () => load('crypto'), events: () => load('events').EventEmitter,
   fs: () => fs, 'fs/promises': () => fs.promises, http: () => load('http').http, https: () => load('http').https,
   module: () => Module, os: () => load('os'), path: () => path, 'path/posix': () => path, process: () => process,
@@ -164,7 +164,9 @@ Object.assign(Module.prototype, {
     this.loaded = true
   },
   _compile(source, file) {
-    const wrapped = Module.wrapper[0] + (source.startsWith('#!') ? '//' + source : source) + Module.wrapper[1]
+    const body = source.startsWith('#!') ? '//' + source : source
+    const src = load('jit').isEnabled() ? load('jit').transformSource(body) : body
+    const wrapped = Module.wrapper[0] + src + Module.wrapper[1]
     native.compile(wrapped, file).call(this.exports, this.exports, makeRequire(file, this), this, file, path.dirname(file))
   },
   isPreloading: false,
@@ -280,7 +282,7 @@ function moduleSource(name) {
   let source
   try { source = fs.readFileSync(name, 'utf8') } catch { throw unknown(name, null, 'ERR_MODULE_NOT_FOUND') }
   const kind = kindOf(name, source)
-  if (kind === 'module') return source
+  if (kind === 'module') return load('jit').isEnabled() ? load('jit').transformSource(source) : source
   if (kind === 'json') return 'export default ' + JSON.stringify(JSON.parse(source))
   return wrapper(name, loadFile(name, null))
 }

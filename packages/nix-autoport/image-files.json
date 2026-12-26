@@ -1,10 +1,10 @@
 {
  "format": "chronolog-os-image-files/v1",
  "archive": {
-  "name": "os-image-7eb488d82bd3.tar.zst",
-  "url": "https://github.com/werg/chronolog-os/releases/download/os-image-7eb488d82bd3/os-image-7eb488d82bd3.tar.zst",
-  "sha256": "7eb488d82bd34bad323ec9944750237f00842a2b33717ca99068f12c342a812a",
-  "bytes": 185168897
+  "name": "os-image-ee81673fe635.tar.zst",
+  "url": "https://github.com/werg/chronolog-os/releases/download/os-image-ee81673fe635/os-image-ee81673fe635.tar.zst",
+  "sha256": "ee81673fe635dc2ff797e58ae05a2654fe4fd75e41e47aa6d115307dc3a7fdd5",
+  "bytes": 184393514
  },
  "files": {
   "artifacts/basez/autoport.json": "7ca301535514cfdd9dc17e3ee39fad9d6562a83a843c9953b77e2d3abe2e8dbe",
@@ -5952,6 +5952,7 @@
   "artifacts/python3/lib/python3.13/__pycache__/chronolog.cpython-313.pyc": "c59ae5a1767f0a408ab49a07b1e78d0dc6a94af3f7f779cb2f4851f8f0c2e3ab",
   "artifacts/python3/lib/python3.13/__pycache__/chronolog_adapt.cpython-313.pyc": "eed6e609c07a4fcbe7626fd9e8f97cf4d1e1d3bf88ae1d2bcefe0839c0db600e",
   "artifacts/python3/lib/python3.13/__pycache__/chronolog_ipython.cpython-313.pyc": "a14bf12745020bb8f078c7c2d806491e18a6c8d7eb1b3c001fcaa455177dc136",
+  "artifacts/python3/lib/python3.13/__pycache__/chronolog_jit.cpython-313.pyc": "1245afe1ba9a0cc18f2e24e12982d0d82db669162e535c8ae4bf4a2b267bab75",
   "artifacts/python3/lib/python3.13/__pycache__/chronolog_kernel.cpython-313.pyc": "dc799bcbe2a5a69be4ffb58496d7bfbec454d7f996b2c9298eb03ea049160274",
   "artifacts/python3/lib/python3.13/__pycache__/chronolog_pip.cpython-313.pyc": "ab8512ba0d4edf283c3b4e957d863beda0c4ee000dc36d7365bb818cec8715b6",
   "artifacts/python3/lib/python3.13/__pycache__/chronolog_pytest.cpython-313.pyc": "95e787c0a35b1aae1ac4ef9fb86b9920bf9ca9722f9786d1504b56b578edd7af",
@@ -6038,7 +6039,7 @@
   "artifacts/python3/lib/python3.13/__pycache__/shutil.cpython-313.pyc": "a34242d276d7505ab39fdb22b96fb23774cd0ca03f58186dac4d1b9417a9f69a",
   "artifacts/python3/lib/python3.13/__pycache__/signal.cpython-313.pyc": "bedc5bbecb5a757ce9e327c0d8560b3883790b47be512242282712700571634d",
   "artifacts/python3/lib/python3.13/__pycache__/site.cpython-313.pyc": "008629494ba508bd8934df7ea28f9bc9233da07b3057903af887451fd81c6f9a",
-  "artifacts/python3/lib/python3.13/__pycache__/sitecustomize.cpython-313.pyc": "57122aa1cc7f00b578438eea4de950d6b7923fd6830a179c337ac2fecebe1fc7",
+  "artifacts/python3/lib/python3.13/__pycache__/sitecustomize.cpython-313.pyc": "bb4ef1b4ae234b5fcb19e449c354b895ef79c28ffb2eb0dd951984605ca062f5",
   "artifacts/python3/lib/python3.13/__pycache__/smtplib.cpython-313.pyc": "8196a2fa6ad4e44ecaf06391fb14f228c008000545dc66b4954bb3f737a27873",
   "artifacts/python3/lib/python3.13/__pycache__/socket.cpython-313.pyc": "a3f65bf261fad124f32ecb90a47a6263a695d727332dd43f2e419369abf56a76",
   "artifacts/python3/lib/python3.13/__pycache__/socketserver.cpython-313.pyc": "c7034b31ec839239337a42d83009b4949f6a015febe2ee44fa3e1c0daf9d177f",
@@ -6226,6 +6227,7 @@
   "artifacts/python3/lib/python3.13/chronolog.py": "a801d98ab89eb21d01229b5448771897d28b436d5e4c1efd2b9f7e3f10ca7083",
   "artifacts/python3/lib/python3.13/chronolog_adapt.py": "c2b96afb4ca3055bb6631baa79124c49b325e2aaef493d95e00683d82b5a7938",
   "artifacts/python3/lib/python3.13/chronolog_ipython.py": "4d541b8fb7c5f9bc561708e6ba25a44d41c4a58bf84899da205f900ddb92c4a6",
+  "artifacts/python3/lib/python3.13/chronolog_jit.py": "cec4b811892c8c056651092fab2e8026ad145aeb502d536a59c80211a198b761",
   "artifacts/python3/lib/python3.13/chronolog_kernel.py": "5116b4ad6f0f53d2f0aa833c857a5b0de72b8970a3c83cf43f11886e9ff10a8c",
   "artifacts/python3/lib/python3.13/chronolog_pip.py": "9dfc4a89835696b873b229c822a02b8058b6d4b713f41fe2dc65944dc6a4fc58",
   "artifacts/python3/lib/python3.13/chronolog_pytest.py": "61f3e11fbaf00985de8683c925d04be83d0b063409bba2c502fc2bc72e4db670",
@@ -6822,7 +6824,7 @@
   "artifacts/python3/lib/python3.13/site-packages/README.txt": "cba8fece8f62c36306ba27a128f124a257710e41fc619301ee97be93586917cb",
   "artifacts/python3/lib/python3.13/site-packages/chronolog-image.pth": "fa786a560ab2712b4cbe51ff8fe91f78fc082c31fb0c054f1a8768c16c310fa5",
   "artifacts/python3/lib/python3.13/site.py": "ea80b1f9fd676ec6d0c3ce8219d1ecfd103992e93e927c5d0a95a18443059f66",
-  "artifacts/python3/lib/python3.13/sitecustomize.py": "6ed40c8691f2ae4f449a1f543586848a3ca1353c771d7a8739bc76fbdf3488a4",
+  "artifacts/python3/lib/python3.13/sitecustomize.py": "cd1a825fa76e6d4b1c82d9da64fa11185a4f1dd39a224dbe98cc6c2243d5faa4",
   "artifacts/python3/lib/python3.13/smtplib.py": "629af7be4bc592da4a7de91ded5d62fb7c98c7838cb77c865493aad4bf8bd948",
   "artifacts/python3/lib/python3.13/socket.py": "31752b3779d9fb78ee2f59264c989da6d838eb1342ec466d2dc526d580a36e7e",
   "artifacts/python3/lib/python3.13/socketserver.py": "ecbbe1a633801460399a8f10b39007aa0e13cdbdad507e39414000f097b769b5",

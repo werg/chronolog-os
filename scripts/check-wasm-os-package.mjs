@@ -13,7 +13,7 @@ import { buildTypes } from './build-types.mjs'
 import { staleReducers } from './build-reducers.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'pkg-build', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
+const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'pkg-build', 'rg', 'rustc', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
 const toolContinuations = ['chronolog-tools', 'js']
 const apps = ['pi']
 const packageArtifacts = {

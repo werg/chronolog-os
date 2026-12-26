@@ -15,8 +15,10 @@ export function extensionImports(bytes) {
     .filter(({ module }) => module !== 'wasi_snapshot_preview1').map(({ module, name }) => `${module}.${name}`))].sort()
 }
 
+const DL_IMPORTS = new Set(['env.dlopen', 'env.dlsym', 'env.dlclose', 'env.dlerror', 'env.dladdr', 'env.dl_param_counts'])
+
 /** Whether the Chronolog this runs on has the function `name` (`module.name`). @param {string} name @returns {boolean} */
-export const runtimeProvides = name => offersCall(name)
+export const runtimeProvides = name => DL_IMPORTS.has(name) || offersCall(name)
 
 /**
  * The process, thread, socket, terminal and file calls (`wasi_ext`) that programs with libchronolog-posix may import

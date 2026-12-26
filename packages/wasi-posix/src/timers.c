@@ -34,6 +34,24 @@ W int clock_getcpuclockid(pid_t pid, clockid_t *clock_id) {
 }
 
 #ifdef _REENTRANT
+static int any_active(void);
+void __chronolog_timers_check(void);
+#endif
+
+W int clock_gettime(clockid_t clock_id, struct timespec *tp) {
+  if (!clock_id || !tp) return fail(EINVAL);
+  __wasi_timestamp_t ns = 0;
+  __wasi_errno_t err = __wasi_clock_time_get(clock_id->id, 1, &ns);
+  if (err != 0) return fail(err == __WASI_ERRNO_INVAL ? EINVAL : err);
+  tp->tv_sec = (time_t)(ns / SECOND);
+  tp->tv_nsec = (long)(ns % SECOND);
+#ifdef _REENTRANT
+  if (any_active()) __chronolog_timers_check();
+#endif
+  return 0;
+}
+
+#ifdef _REENTRANT
 static int64_t clock_now(__wasi_clockid_t id) {
   __wasi_timestamp_t ns = 0;
   if (__wasi_clock_time_get(id, 1, &ns) != 0) return 0;

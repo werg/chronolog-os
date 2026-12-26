@@ -28,7 +28,7 @@
     "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs",
     "test:models": "node scripts/private-tmp.mjs node scripts/verify-models.mjs",
     "test:portable": "node scripts/private-tmp.mjs node scripts/test-strict.mjs --group portable",
-    "test:rust": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.mjs sh -c 'cargo test --locked --manifest-path packages/wasm-os/Cargo.toml -p chronolog-heap -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-tools -p chronolog-build -p chronolog-pkg-build'",
+    "test:rust": "PATH=$HOME/.cargo/bin:$PATH node scripts/private-tmp.mjs sh -c 'cargo test --locked --manifest-path packages/wasm-os/Cargo.toml -p chronolog-heap -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-tools -p chronolog-build -p chronolog-pkg-build -p chronolog-rustc'",
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.browser.json && node node_modules/typescript/bin/tsc -p tsconfig.strict.json",
     "check:consistency": "node scripts/check-image-consistency.mjs",
     "verify": "npm run typecheck && node scripts/fetch-os-image.mjs && npm run chronolog:check && npm run check:consistency && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos",

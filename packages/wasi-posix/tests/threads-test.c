@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <threads.h>
@@ -580,10 +581,74 @@ static int heap(void) {
   return 0;
 }
 
+static volatile sig_atomic_t vt_hits, prof_hits, pt_hits;
+static void on_vt(int sig) { (void)sig; vt_hits++; }
+static void on_prof(int sig) { (void)sig; prof_hits++; }
+static void on_pt(int sig) { (void)sig; pt_hits++; }
+
+static int posix_timers(void) {
+  struct rusage ru0, ru1;
+  if (getrusage(RUSAGE_SELF, &ru0) != 0) return 1;
+  usleep(20000);
+  if (getrusage(RUSAGE_SELF, &ru1) != 0) return 2;
+  long long dt_us = (long long)(ru1.ru_utime.tv_sec - ru0.ru_utime.tv_sec) * 1000000LL
+                  + (long long)(ru1.ru_utime.tv_usec - ru0.ru_utime.tv_usec);
+
+  struct timespec pc, tc, pc2;
+  clockid_t cid;
+  int clk_ok = clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &pc) == 0
+            && clock_gettime(CLOCK_THREAD_CPUTIME_ID, &tc) == 0
+            && pthread_getcpuclockid(pthread_self(), &cid) == 0
+            && clock_gettime(cid, &pc2) == 0;
+
+  signal(SIGVTALRM, on_vt);
+  signal(SIGPROF, on_prof);
+  struct itimerval it = {{0, 0}, {0, 1000}};
+  setitimer(ITIMER_VIRTUAL, &it, NULL);
+  setitimer(ITIMER_PROF, &it, NULL);
+  for (volatile unsigned i = 0; i < 5000000 && (vt_hits == 0 || prof_hits == 0); i++);
+  struct itimerval off = {{0, 0}, {0, 0}};
+  setitimer(ITIMER_VIRTUAL, &off, NULL);
+  setitimer(ITIMER_PROF, &off, NULL);
+
+  signal(SIGUSR2, on_pt);
+  timer_t tid;
+  struct sigevent sev;
+  memset(&sev, 0, sizeof sev);
+  sev.sigev_notify = SIGEV_SIGNAL;
+  sev.sigev_signo = SIGUSR2;
+  int pt_ok = timer_create(CLOCK_MONOTONIC, &sev, &tid) == 0;
+  if (pt_ok) {
+    struct itimerspec its = {{0, 0}, {0, 10000000}};
+    pt_ok = timer_settime(tid, 0, &its, NULL) == 0;
+    struct itimerspec cur;
+    pt_ok = pt_ok && timer_gettime(tid, &cur) == 0 && timer_getoverrun(tid) >= 0;
+    while (pt_ok && !pt_hits) pause();
+    pt_ok = pt_ok && timer_delete(tid) == 0;
+  }
+
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGUSR1);
+  sigprocmask(SIG_BLOCK, &set, NULL);
+  siginfo_t si;
+  struct timespec short_ts = {0, 5000000};
+  int tmo_ok = sigtimedwait(&set, &si, &short_ts) == -1 && errno == EAGAIN;
+  raise(SIGUSR1);
+  int wi_sig = sigwaitinfo(&set, &si);
+  int wi_ok = wi_sig == SIGUSR1 && si.si_signo == SIGUSR1;
+  sigprocmask(SIG_UNBLOCK, &set, NULL);
+
+  printf("sleep_low=%d clk=%d vt=%d prof=%d pt=%d tmo=%d wi=%d\n",
+         dt_us < 15000, clk_ok, vt_hits > 0, prof_hits > 0, pt_ok && pt_hits > 0, tmo_ok, wi_ok);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   static const struct { const char *name; int (*run)(void); } cases[] = {
     {"join", join}, {"reads", reads}, {"waits", waits}, {"leave", leave}, {"cancel", cancel},
-    {"signals", signals}, {"fork", fork_}, {"c11", c11}, {"attributes", attributes}, {"timers", timers}, {"shared", shared}, {"named", named}, {"heap", heap}};
+    {"signals", signals}, {"fork", fork_}, {"c11", c11}, {"attributes", attributes}, {"timers", timers},
+    {"posix_timers", posix_timers}, {"shared", shared}, {"named", named}, {"heap", heap}};
   for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
   return 64;
 }

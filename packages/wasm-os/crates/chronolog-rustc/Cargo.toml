@@ -1,0 +1,12 @@
+[package]
+name = "chronolog-rustc"
+version = "0.1.0"
+edition = "2021"
+description = "Self-contained Rust compiler and Cargo driver for Chronolog OS (wasm32-wasip1)"
+
+[dependencies]
+chronolog-heap = { path = "../chronolog-heap" }
+
+[[bin]]
+name = "rustc"
+path = "src/main.rs"

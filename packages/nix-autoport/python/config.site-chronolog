@@ -25,6 +25,7 @@ ac_cv_header_sys_un_h=yes
 ac_cv_func_sigwaitinfo=yes
 ac_cv_func_sigtimedwait=yes
 ac_cv_func_tzset=yes
+ac_cv_working_tzset=yes
 ac_cv_func_pthread_getcpuclockid=yes
 
 for name in \

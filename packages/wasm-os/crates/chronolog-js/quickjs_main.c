@@ -343,16 +343,13 @@ static uint8_t *bytes_of(JSContext *ctx, JSValueConst val, size_t *len) {
 }
 
 #include "wasm.h"
+#include "jit_runtime.h"
 
-/* How much of the stack in memory JavaScript may use: a program that nests its calls deeper gets a RangeError. JOB is
- * the program that stops where it waits and goes on later. Chronolog counts the depth of its calls too, and ends it past
- * PROCESS_MAX_CALL_DEPTH: this limit comes first however it nests (tests/node-prompt.test.mjs). With 3584 KB, a long
- * chain of `?:` or `=` in the source did not. */
-#ifdef JOB
+/* How much of the stack in memory JavaScript may use: a program that nests its calls deeper gets a
+ * RangeError before Chronolog's call-depth / frame-memory ceiling (tests/node-depth.test.mjs and
+ * tests/node-prompt.test.mjs). Both one-shot (`js.wasm`, dynamic main) and job (`js-job.wasm`) run
+ * under Chronolog's pausing lowering, so both use the 2048 KB JS stack cap. */
 #define STACK_LIMIT (2560 * 1024)
-#else
-#define STACK_LIMIT (3584 * 1024)
-#endif
 
 /* Signals, one bit for each number: those that came, and those the program takes itself (`watch`). */
 static volatile uint32_t signals_come;
@@ -1189,6 +1186,7 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
         {"checkScript", js_check_script, 2}, {"wasm", js_wasm, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},
         {"context", js_async_context, 0}, {"realm", js_realm, 0}, {"evalIn", js_eval_in, 3},
         {"flateOpen", js_flate_open, 6}, {"flateRun", js_flate_run, 3}, {"flateReset", js_flate_reset, 1}, {"flateClose", js_flate_close, 1}, {"crc32", js_crc32, 2},
+        {"jitBind", js_jit_bind, 4},
     };
     for (size_t i = 0; i < sizeof natives / sizeof *natives; i++)
         JS_SetPropertyStr(ctx, host, natives[i].name, JS_NewCFunction(ctx, natives[i].fn, natives[i].name, natives[i].length));

@@ -228,7 +228,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 ## Wasm runtimes and tools
 
 - **`chronolog-shell.wasm`** (~3.8 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
-- **`js.wasm`** (3.4 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`) and `chronolog.*` for the log. `js.continuation.wasm` (3.8 MiB) is the same as a job program, for a terminal.
+- **`js.wasm`** (3.4 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`), deterministic JS-to-Wasm compilation (`chronolog.jit` / `node:jit`, `node --jit`, `CHRONOLOG_JIT=1`), and `chronolog.*` for the log. `js.continuation.wasm` (3.8 MiB) is the same as a job program, for a terminal.
 - **`jq.wasm`** (997 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (626 KiB) & **`fd.wasm`** (537 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
 - **`tendril-build.wasm`** (2.1 MiB): Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner.
@@ -236,9 +236,10 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 - **`tree-sitter.wasm`** (4.2 MiB): Multi-language parser, outliner, and query engine (TS/JS, Python, Rust, Go, C, JSON).
 - **`wasm-tools.wasm`** (1.1 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
 - **`wcc.wasm`** (341 KiB + `wcc.lib.zip` 142 KiB): Self-hosted XCC C compiler and bundled libc for small Wasm builds.
+- **`rustc.wasm`** (~430 KiB): Multi-call Rust 2021 compiler (`rustc`) and package builder (`cargo`) compiling via `/pkg/cc` (or `/pkg/wcc`) with ownership/borrow checking, `macro_rules!`, `#[derive]`, `async`/`await`, `dyn Trait` vtables, `build.rs`, `[features]`, workspaces, `crates.io` registry fetching, and `#[test]` harness.
 - **`zk.wasm`** (1.5 MiB): In-OS zero-knowledge process proof verifier (`zk verify`, `zk image`).
 - **`chronolog-tools.wasm`** (441 KiB, continuation 1.3 MiB) & **`pkg-build.wasm`** (315 KiB): External-effect CLI tools (`curl`, `wget`, `npm`, `git-https`) and Nix recipe builder (`pkg build`).
-- **Python**: not a starter tool. The image ships CPython 3.13, built from source (`packages/nix-autoport/python`, [Python wheels](../../docs/PYTHON_WHEELS.md#the-interpreter)), at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries and pip; its `chronolog` module reaches SQL, log queries and the owner's HTTP egress through `/dev/chronolog`.
+- **Python**: not a starter tool. The image ships CPython 3.13, built from source (`packages/nix-autoport/python`, [Python wheels](../../docs/PYTHON_WHEELS.md#the-interpreter)), at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries, `chronolog_jit` (deterministic Python-to-Wasm compiler via `import chronolog_jit`, `python3 -m chronolog_jit`, or `CHRONOLOG_JIT=1`), and pip; its `chronolog` module reaches SQL, log queries and the owner's HTTP egress through `/dev/chronolog`.
 - **pip**: the real pip (`pip`, `pip3`, `python -m pip`, `%pip` in IPython and notebooks) installs into the shared drive's user site, `/mnt/shared/.venv` (`PYTHONUSERBASE`), which every run, job and kernel imports from. It installs wheels only: first from the image's wheelhouse at `/pkg/wheels` (offline, wasm32-wasi builds tagged `cp313-cp313-wasi_0_0_0_wasm32`), then pure-Python wheels from PyPI, fetched through the owner's HTTP approval and replayed from the receipts (8 MiB per response). Binary wheels for other platforms and source-only projects are refused with a message naming what the image has. A fetch needs a job (the terminal's `pip`, a notebook cell); a one-shot `python -m pip` installs from the wheelhouse only.
 
 The host needs the matching `@chronolog/peer-session` runtime. In this

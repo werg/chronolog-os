@@ -212,7 +212,7 @@ function installedClangIndex(dir) {
 const inflateWheelMember = (/** @type {Uint8Array} */ raw, /** @type {number} */ size) => inflateRawSync(raw, { maxOutputLength: Math.max(1, size) })
 
 const DEFAULT_CODING_STARTERS = Object.freeze([
-  'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools', 'pkg-build',
+  'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'rustc', 'cargo', 'zk', 'chronolog-tools', 'pkg-build',
 ])
 
 /** @param {Uint8Array} zipBytes */
@@ -254,7 +254,7 @@ function extractZipEntries(zipBytes) {
 // are made once, when the image is packed (scripts/build-tool-builds.mjs), never at image
 // preparation. tool-builds.json (committed) names each by its build key with its root; its
 // files (artifacts/tool-builds/<root>.wasm) travel with the image's other files. Preparation only pins them
-// (`tool.builds`), so it neither lowers nor stores a build. A host stores them
+// (`tool.builds`), so it neither lowers nor stores a build, but for the shell's, which every OS runs. A host stores them
 // (`storeOsImageBuilds`) and serves them as roots of their own (`osImageRoot` `builds`), and a
 // device's first run of a tool fetches the build it takes instead of making it; it builds one
 // itself only when no one serves it (or the index lacks its key). Clang has none: its build is
@@ -317,6 +317,17 @@ export function imageToolBuildSources({ dir = PREINSTALLED_DIR } = {}) {
 
 /** The shell's pin, as the coding tools have theirs: a page's first command takes the build instead of making it. @param {ToolBuildsIndex | null} toolBuilds @param {Uint8Array} shellBytes */
 const pinnedShellBuilds = (toolBuilds, shellBytes) => pinnedWasiToolBuilds(toolBuilds, shellBytes, { maxMemoryBytes: SHELL_LIMITS.maxMemoryBytes })
+
+/**
+ * Store the shell's finished build where its file is at hand. Every OS runs its shell, and a first command that
+ * makes the build takes a second longer than one that finds it. The other builds are only pinned (`storeOsImageBuilds`).
+ * @param {Cas} cas @param {Record<string, string> | null} shellBuilds @param {string} dir
+ */
+async function storeShellBuild(cas, shellBuilds, dir) {
+  const files = installedToolBuilds(dir)?.dir
+  const roots = Object.values(shellBuilds ?? {}).map(ref => ref.slice('cas:sha256-'.length))
+  if (files !== undefined) await storeImageBuilds(cas, roots.filter(root => existsSync(resolve(dir, 'artifacts', files, `${root}.wasm`))), { dir })
+}
 
 /**
  * The stored program of a starter package that stops where it waits (`job` in starter-packages.mjs), or null.
@@ -509,7 +520,7 @@ export function preinstalledJobs(cas, { dir = PREINSTALLED_DIR } = {}) {
  * `builds` lists the roots of the builds its packages pin (`tool.builds`: the Python image's
  * one-shot builds and its job builds, and the coding tools' from tool-builds.json): lazy references
  * outside the root's closure, which a host must hold too (as whole roots of their own) for devices
- * to fetch them. Python's job builds and the tool builds are pinned, not stored: a host stores them
+ * to fetch them. Python's job builds and the tool builds but the shell's are pinned, not stored: a host stores them
  * with `storeOsImageBuilds`. `dir` is the image's directory (PREINSTALLED_DIR).
  * @param {Cas} cas
  * @param {ImageDir & ImageCacheOptions} [options]
@@ -534,7 +545,7 @@ export function osImageRoot(cas, { dir = PREINSTALLED_DIR, imageCache: useDiskCa
     const [image, jobs] = await Promise.all([preinstalledImage(cas, { dir }), preinstalledJobs(cas, { dir })])
     const shellBytes = new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const shellBuilds = await pinnedShellBuilds(installedToolBuilds(dir), shellBytes)
-    const host = await installOsHostFromBytes(cas, { shellWasmBytes: shellBytes, shellBuilds, image })
+    const [host] = await Promise.all([installOsHostFromBytes(cas, { shellWasmBytes: shellBytes, shellBuilds, image }), storeShellBuild(cas, shellBuilds, dir)])
     const root = { image, shell: host.shell, descriptor: host.descriptor, jobs }
     const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image, host.shell) }
     if (cacheKey) await saveImageCasPack(cas, cacheKey, built, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
@@ -636,12 +647,12 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, maxF
     }
     const bytes = shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const shellBuilds = await pinnedShellBuilds(installedToolBuilds(PREINSTALLED_DIR), bytes)
-    const host = await installOsHostFromBytes(cas, {
+    const [host] = await Promise.all([installOsHostFromBytes(cas, {
       shellWasmBytes: bytes,
       shellBuilds,
       ...(root !== null ? { image: root.image } : { packages }),
       maxFuel, maxMemoryBytes,
-    })
+    }), storeShellBuild(cas, shellBuilds, PREINSTALLED_DIR)])
     return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref } : { ...host, jobs: {} }
   })()
   if (useCache) installed.set(cas, promise)

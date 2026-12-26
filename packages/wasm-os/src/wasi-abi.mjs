@@ -8,6 +8,7 @@ const preview1 = new Set(`args_get args_sizes_get environ_get environ_sizes_get 
   path_filestat_get path_filestat_set_times path_link path_open path_readlink path_remove_directory
   path_rename path_symlink path_unlink_file poll_oneoff proc_exit proc_raise sched_yield random_get
   sock_accept sock_recv sock_send sock_shutdown`.split(/\s+/u))
+const dlopenAbi = new Set(['dlopen', 'dlsym', 'dlclose', 'dlerror', 'dladdr', 'dl_param_counts'])
 
 /**
  * Check a program's exports and imports against the `wasi-proc-v3` ABI. Inspects only:
@@ -24,7 +25,7 @@ export function validateWasiAbi(bytes, allow = []) {
   }
   for (const { module, name, kind } of WebAssembly.Module.imports(mod)) {
     const permitted = (module === 'wasi_snapshot_preview1' && preview1.has(name)) ||
-      ((module === 'chronolog_proc' || module === 'wasi_ext') && allow.includes(`${module}.${name}`))
+      ((module === 'chronolog_proc' || module === 'wasi_ext' || (module === 'env' && dlopenAbi.has(name))) && allow.includes(`${module}.${name}`))
     if (kind !== 'function' || !permitted) throw new Error(`Forbidden host import: ${module}.${name}`)
   }
   return mod

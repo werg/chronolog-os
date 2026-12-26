@@ -135,7 +135,7 @@ import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
  * @property {number} envRevision
  * @property {object} policy
  * @property {{ vfs: boolean, db: boolean, source: boolean, procs: boolean }} topics
- * @property {{ shell: string, python: boolean, javascript: boolean, c: boolean, sqlite: boolean, git: boolean }} runtimes
+ * @property {{ shell: string, python: boolean, javascript: boolean, c: boolean, rust: boolean, sqlite: boolean, git: boolean }} runtimes
  * @property {string[]} builtins
  * @property {{ name: string, ref: CasRef, description: string | null }[]} packages
  * @property {SandboxJob[]} jobs
@@ -1256,6 +1256,7 @@ function buildSandbox(/** @type {SandboxApp} */ target, /** @type {SandboxOption
         python: commandSet.has('python3') || commandSet.has('python'),
         javascript: commandSet.has('js') || commandSet.has('node'),
         c: commandSet.has('cc') || commandSet.has('clang') || commandSet.has('wcc'),
+        rust: commandSet.has('rustc') || commandSet.has('cargo'),
         sqlite: commandSet.has('sqlite3') || hasDb,
         git: commandSet.has('git'),
       },

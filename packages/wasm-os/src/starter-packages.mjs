@@ -101,4 +101,16 @@ export const STARTER_PACKAGES = Object.freeze(/** @type {Record<string, StarterP
     wasmPath: toolArtifact('pkg-build.wasm'),
     description: 'Builds a package from the plan `nix build --plan` writes, with the programs of this OS (pkg build)',
   }),
+  rustc: Object.freeze({
+    name: 'rustc',
+    version: '1.85.0-chronolog',
+    wasmPath: toolArtifact('rustc.wasm'),
+    description: 'Rust 2021 compiler to WebAssembly (compiles Rust via /pkg/cc or /pkg/wcc with std runtime and #[test] harness)',
+  }),
+  cargo: Object.freeze({
+    name: 'cargo',
+    version: '1.85.0-chronolog',
+    wasmPath: toolArtifact('rustc.wasm'),
+    description: 'Cargo package builder and test runner (new, init, check, build, run, test, clean) backed by rustc.wasm',
+  }),
 }))

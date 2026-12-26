@@ -25,11 +25,12 @@ function globals(name) {
 function evaluate(code, print, asModule) {
   const at = process.cwd() + '/[eval]'
   globals('[eval]')
+  const src = load('jit').isEnabled() ? load('jit').transformSource(code) : code
   if (asModule || (!print && native.isModule(code))) {
-    internal.setMain(native.runModule(code, at))
+    internal.setMain(native.runModule(src, at))
     return true
   }
-  const value = native.compile(code, at)
+  const value = native.compile(src, at)
   if (print) native.write(1, (typeof value === 'string' ? value : load('inspect').inspect(value)) + '\n')
   return false
 }
@@ -44,7 +45,8 @@ function run(file) {
   const fs = load('fs')
   const source = fs.readFileSync(found, 'utf8')
   if (modules.kindOf(found, source) === 'module') {
-    internal.setMain(native.runModule(source, found))
+    const src = load('jit').isEnabled() ? load('jit').transformSource(source) : source
+    internal.setMain(native.runModule(src, found))
     return true
   }
   modules.loadFile(found)
@@ -91,6 +93,7 @@ function main(args) {
     }
     if (arg === '-v' || arg === '--version') { native.write(1, process.version + '\n'); return false }
     if (arg === '--test') testing = true
+    else if (arg === '--jit') load('jit').enable()
     else if (arg === '-i' || arg === '--interactive') prompt = true
     else if (arg === '-c' || arg === '--check') check = true
     else if (arg === '-r' || arg === '--require' || arg === '--import') preload.push(args[++i])
