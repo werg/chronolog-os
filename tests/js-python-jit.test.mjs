@@ -603,7 +603,9 @@ print(*out)` },
 }
 for (const [name, { source, says }] of Object.entries(PY_LOOPS)) {
   test(`Python loops compiled while they run: ${name}`, { timeout: 120_000 }, async () => {
-    for (const env of [{ HOME: '/tmp' }, { HOME: '/tmp', CHRONOLOG_JIT: '0' }]) assert.equal((await runPyProc(source, { env })).stdout.trim(), says, JSON.stringify(env))
+    /** @type {Record<string, string>[]} */
+    const envs = [{ HOME: '/tmp' }, { HOME: '/tmp', CHRONOLOG_JIT: '0' }]
+    for (const env of envs) assert.equal((await runPyProc(source, { env })).stdout.trim(), says, JSON.stringify(env))
   })
 }
 

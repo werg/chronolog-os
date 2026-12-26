@@ -42,6 +42,13 @@ function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', ...opts })
 }
 
+export function peerRangeFor(version) {
+  assert(EXACT_VERSION.test(version), `INVALID_VERSION:${version}`)
+  if (!RELEASE_VERSION.test(version)) return version
+  const [major] = version.split('.').map(Number)
+  return major === 0 ? `>=${version} <1.0.0` : `^${version}`
+}
+
 export function pinFromNpm(version) {
   assert(EXACT_VERSION.test(version), `INVALID_VERSION:${version}`)
   const pkgPath = join(ROOT, 'package.json')
@@ -53,8 +60,9 @@ export function pinFromNpm(version) {
   writeFileSync(pkgPath, `${JSON.stringify(pkgJson, null, 2)}\n`)
 
   const os = JSON.parse(readFileSync(OS_PACKAGE, 'utf8'))
+  const peerRange = peerRangeFor(version)
   for (const name of Object.keys(PACKAGES)) {
-    if (os.peerDependencies?.[name]) os.peerDependencies[name] = version
+    if (os.peerDependencies?.[name]) os.peerDependencies[name] = peerRange
   }
   writeFileSync(OS_PACKAGE, `${JSON.stringify(os, null, 2)}\n`)
 
@@ -152,9 +160,10 @@ export function check({ allowDirty = false, allowCanary = false } = {}) {
   if (!expectedVersion) problems.push(`@chronolog/* packages are not all pinned to one version (${[...versions].join(', ')})`)
 
   const { peerDependencies = {} } = JSON.parse(readFileSync(OS_PACKAGE, 'utf8'))
+  const expectedPeerRange = expectedVersion ? peerRangeFor(expectedVersion) : null
   for (const [name, range] of Object.entries(peerDependencies)) {
-    if (name in PACKAGES && expectedVersion && range !== expectedVersion) {
-      problems.push(`${name}: packages/wasm-os asks for ${range}, package.json pins ${expectedVersion}`)
+    if (name in PACKAGES && expectedVersion && range !== expectedPeerRange && range !== expectedVersion) {
+      problems.push(`${name}: packages/wasm-os asks for ${range}, expected ${expectedPeerRange} (package.json pins ${expectedVersion})`)
     }
   }
   for (const name of Object.keys(pkgJson.dependencies ?? {})) {

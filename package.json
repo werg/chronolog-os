@@ -38,14 +38,14 @@
     "bench:os:check": "node scripts/private-tmp.mjs node scripts/bench-os.mjs --check default"
   },
   "dependencies": {
-    "@chronolog/crypto": "0.6.0",
-    "@chronolog/datalog": "0.6.0",
-    "@chronolog/derivations": "0.6.0",
-    "@chronolog/kernel": "0.6.0",
-    "@chronolog/materializer": "0.6.0",
-    "@chronolog/peer-session": "0.6.0",
-    "@chronolog/protocol": "0.6.0",
-    "@chronolog/records": "0.6.0",
+    "@chronolog/crypto": "0.7.0",
+    "@chronolog/datalog": "0.7.0",
+    "@chronolog/derivations": "0.7.0",
+    "@chronolog/kernel": "0.7.0",
+    "@chronolog/materializer": "0.7.0",
+    "@chronolog/peer-session": "0.7.0",
+    "@chronolog/protocol": "0.7.0",
+    "@chronolog/records": "0.7.0",
     "semver": "7.8.6",
     "tar-stream": "3.3.0"
   },
