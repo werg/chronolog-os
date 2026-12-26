@@ -27,6 +27,8 @@ let
     cp -r ${mrustcUpstream} $out
     chmod -R u+w $out
     cd $out && patch -p1 < ${./mrustc-wasi.patch}
+    # The compiler names the time it was built, in itself and in each .hir: the same one for every build
+    grep -q 'date -u +' Makefile && sed -i 's/date -u +/date -u -d @1 +/' Makefile
   '';
 
   rustcSrcTarball = native.fetchurl {
