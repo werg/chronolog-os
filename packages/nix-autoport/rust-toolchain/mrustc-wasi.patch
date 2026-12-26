@@ -123,6 +123,224 @@ index bfb4e6b..deaef6d 100644
  class CHandler_Linkage:
      public ExpandDecorator
  {
+diff --git a/src/expand/proc_macro.cpp b/src/expand/proc_macro.cpp
+--- a/src/expand/proc_macro.cpp
++++ b/src/expand/proc_macro.cpp
+@@ -28,9 +28,17 @@
+ # include <unistd.h>    // read/write/pipe
+ # include <spawn.h>
+ # include <sys/wait.h>
++# ifdef __wasi__
++#  include <fcntl.h>
++#  include <cstdio>
++#  include <cstring>
++#  include <fstream>
++#  include <iterator>
++#  include <vector>
++# endif
+ #endif
+ 
+-#if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__APPLE__)
++#if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__APPLE__) || defined(__wasi__)
+ extern char **environ;
+ #endif
+ 
+@@ -255,6 +263,13 @@
+         HANDLE  child_handle;
+         HANDLE  child_stdin;
+         HANDLE  child_stdout;
++#elif defined(__wasi__)
++        ::std::string   executable;
++        ::std::string   macro_name;
++        ::std::vector<uint8_t> send_buf;
++        ::std::vector<uint8_t> recv_buf;
++        size_t          recv_pos = 0;
++        bool            executed = false;
+ #else
+         // POSIX
+         pid_t   child_pid;  // Questionably needed
+@@ -406,6 +421,9 @@
+ 
+     uint8_t recv_u8();
+     ::std::string recv_bytes();
++#ifdef __wasi__
++    void ensure_executed_wasi();
++#endif
+     void recv_bytes_raw(void* out_void, size_t len);
+     uint64_t recv_v128u();
+     U128 recv_v128u_u128();
+@@ -1791,6 +1809,9 @@
+     CloseHandle(stdin_read);
+     CloseHandle(stdout_write);
+     CloseHandle(piProcInfo.hThread);
++#elif defined(__wasi__)
++    this->handles.executable = executable;
++    this->handles.macro_name = proc_macro_desc.name.c_str();
+ #else
+      int    stdin_pipes[2];
+     if( pipe(stdin_pipes) != 0 )
+@@ -1837,6 +1858,13 @@
+     child_handle(x.child_handle),
+     child_stdin(x.child_stdin),
+     child_stdout(x.child_stdout)
++#elif defined(__wasi__)
++    executable(mv$(x.executable)),
++    macro_name(mv$(x.macro_name)),
++    send_buf(mv$(x.send_buf)),
++    recv_buf(mv$(x.recv_buf)),
++    recv_pos(x.recv_pos),
++    executed(x.executed)
+ #else
+     child_pid(x.child_pid),
+     child_stdin(x.child_stdin),
+@@ -1847,6 +1875,9 @@
+     x.child_handle = INVALID_HANDLE_VALUE;
+     x.child_stdin = INVALID_HANDLE_VALUE;
+     x.child_stdout = INVALID_HANDLE_VALUE;
++#elif defined(__wasi__)
++    x.recv_pos = 0;
++    x.executed = true;
+ #else
+     x.child_pid = 0;
+     x.child_stdin = -1;
+@@ -1886,6 +1917,8 @@
+         CloseHandle(this->handles.child_stdin);
+         CloseHandle(this->handles.child_handle);
+     }
++#elif defined(__wasi__)
++    // Synchronous execution already waited on child during ensure_executed_wasi().
+ #else
+     if( this->handles.child_pid != 0 )
+     {
+@@ -1899,6 +1932,9 @@
+ }
+ bool ProcMacroInv::check_good()
+ {
++#ifdef __wasi__
++    return true;
++#else
+     char    v;
+ #ifdef _WIN32
+     DWORD rv = 0;
+@@ -1926,6 +1962,7 @@
+     if( v != 0 )
+         return false;
+     return true;
++#endif
+ }
+ void ProcMacroInv::send_u8(uint8_t v)
+ {
+@@ -1944,6 +1981,9 @@
+     DWORD bytesWritten = 0;
+     if( !WriteFile(this->handles.child_stdin, val, size, &bytesWritten, nullptr) || bytesWritten != size )
+         BUG(m_parent_span, "Error writing to child, " << GetLastError());
++#elif defined(__wasi__)
++    const uint8_t* p = reinterpret_cast<const uint8_t*>(val);
++    this->handles.send_buf.insert(this->handles.send_buf.end(), p, p + size);
+ #else
+     if( write(this->handles.child_stdin, val, size) != static_cast<ssize_t>(size) )
+         BUG(m_parent_span, "Error writing to child, " << strerror(errno));
+@@ -1982,8 +2022,92 @@
+ 
+     return val;
+ }
++#ifdef __wasi__
++void ProcMacroInv::ensure_executed_wasi()
++{
++    if( this->handles.executed )
++        return;
++    this->handles.executed = true;
++
++    static unsigned long pm_seq = 0;
++    unsigned long seq = pm_seq++;
++    ::std::string in_path = FMT("/tmp/mrustc_pm_in_" << seq << ".bin");
++    ::std::string out_path = FMT("/tmp/mrustc_pm_out_" << seq << ".bin");
++
++    {
++        ::std::ofstream ofs(in_path, ::std::ios::out | ::std::ios::binary | ::std::ios::trunc);
++        if( !ofs.is_open() )
++            BUG(this->m_parent_span, "Cannot open temp proc-macro input file `" << in_path << "`");
++        if( !this->handles.send_buf.empty() )
++            ofs.write(reinterpret_cast<const char*>(this->handles.send_buf.data()), this->handles.send_buf.size());
++        ofs.close();
++        if( ofs.bad() )
++            BUG(this->m_parent_span, "Failed writing temp proc-macro input file `" << in_path << "`");
++    }
++
++    posix_spawn_file_actions_t file_actions;
++    posix_spawn_file_actions_init(&file_actions);
++    posix_spawn_file_actions_addopen(&file_actions, 0, in_path.c_str(), O_RDONLY, 0);
++    posix_spawn_file_actions_addopen(&file_actions, 1, out_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
++
++    char* argv[3] = {
++        const_cast<char*>(this->handles.executable.c_str()),
++        const_cast<char*>(this->handles.macro_name.c_str()),
++        nullptr
++    };
++    pid_t pid = 0;
++    int rv = posix_spawn(&pid, this->handles.executable.c_str(), &file_actions, nullptr, argv, environ);
++    posix_spawn_file_actions_destroy(&file_actions);
++    if( rv != 0 )
++    {
++        ::std::remove(in_path.c_str());
++        ::std::remove(out_path.c_str());
++        BUG(this->m_parent_span, "Error in posix_spawn - " << rv << " - can't start `" << this->handles.executable << "`");
++    }
++    int status = 0;
++    if( waitpid(pid, &status, 0) != pid )
++    {
++        ::std::remove(in_path.c_str());
++        ::std::remove(out_path.c_str());
++        BUG(this->m_parent_span, "waitpid failed for proc-macro `" << this->handles.executable << "`");
++    }
++    ::std::remove(in_path.c_str());
++
++    int ec = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
++    {
++        ::std::ifstream ifs(out_path, ::std::ios::in | ::std::ios::binary);
++        if( ifs.is_open() )
++        {
++            this->handles.recv_buf.assign(
++                ::std::istreambuf_iterator<char>(ifs),
++                ::std::istreambuf_iterator<char>()
++            );
++        }
++    }
++    ::std::remove(out_path.c_str());
++
++    if( ec != 0 )
++    {
++        ERROR(this->m_parent_span, E0000, "Proc-macro `" << this->handles.macro_name << "` (`" << this->handles.executable << "`) exited with status " << ec);
++    }
++    if( this->handles.recv_buf.empty() || this->handles.recv_buf[0] != 0 )
++    {
++        ERROR(this->m_parent_span, E0000, "Proc-macro `" << this->handles.macro_name << "` failed handshake");
++    }
++    this->handles.recv_pos = 1;
++}
++#endif
+ void ProcMacroInv::recv_bytes_raw(void* out_void, size_t len)
+ {
++#ifdef __wasi__
++    this->ensure_executed_wasi();
++    if( this->handles.recv_pos + len > this->handles.recv_buf.size() )
++    {
++        BUG(this->m_this_span, "Unexpected EOF while reading from child process");
++    }
++    ::std::memcpy(out_void, this->handles.recv_buf.data() + this->handles.recv_pos, len);
++    this->handles.recv_pos += len;
++#else
+     uint8_t* val = reinterpret_cast<uint8_t*>(out_void);
+     size_t  ofs = 0, rem = len;
+     while( rem > 0 )
+@@ -2004,6 +2128,7 @@
+         ofs += n;
+         rem -= n;
+     }
++#endif
+ 
+     if( m_dump_file_res.is_open() ) {
+         m_dump_file_res.write( reinterpret_cast<const char*>(out_void), len );
 diff --git a/src/expand/test_harness.cpp b/src/expand/test_harness.cpp
 index f07239e..661992a 100644
 --- a/src/expand/test_harness.cpp
@@ -369,7 +587,22 @@ index 9ca695c..882ee64 100644
                  args.push_back("-o");
                  switch(out_ty)
                  {
-@@ -1401,7 +1433,10 @@ namespace {
+@@ -1381,7 +1413,13 @@ namespace {
+                     }
+                     for(const auto& c : ext_crates)
+                     {
+-                        args.push_back(std::string(c) + ".o");
++                        std::string a_path = std::string(c) + ".a";
++                        if( std::ifstream(a_path).is_open() ) {
++                            args.push_back(a_path);
++                        }
++                        else {
++                            args.push_back(std::string(c) + ".o");
++                        }
+                     }
+                     for(const auto& c : ext_crates_dylib)
+                     {
+@@ -1401,7 +1439,10 @@ namespace {
                              args.push_back(l_d.second);
                              break;
                          case LinkList::Ty::Implicit:
@@ -594,7 +827,7 @@ index 324601a..bd6747f 100644
 +            return TargetSpec {
 +                "wasm", "wasi", "p1",
 +                {CodegenMode::Gnu11, false, "wasm32-wasip1",
-+                 {"-ffunction-sections", "-Wno-attributes", "-Wno-incompatible-pointer-types", "-Wno-int-conversion"},
++                 {"-ffunction-sections", "-fdata-sections", "-Wno-attributes", "-Wno-incompatible-pointer-types", "-Wno-int-conversion"},
 +                 {},
 +                 {"-Wl,--gc-sections"}},
 +                ARCH_WASM32

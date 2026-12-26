@@ -1,19 +1,18 @@
 //! `rustc` and `cargo` multi-call WebAssembly toolchain driver for Chronolog OS.
 //!
 //! Drives the real Rust 1.90.0 compiler (`/pkg/mrustc` + precompiled Rust 1.90.0
-//! `libcore`/`liballoc`/`libstd`/`libtest`/`libpanic_unwind` sysroot at `/pkg/mrustc/lib`
-//! + `/pkg/cc` Clang 23 / LLD / `libchronolog-posix`), with a fast borrow-checking pre-pass
-//! (`E0382`, `E0384`, `E0596`, `E0499`, `E0502`) and full Cargo package/dependency orchestration.
+//! `libcore`/`liballoc`/`libstd`/`libtest`/`libproc_macro`/`libpanic_unwind` sysroot at
+//! `/pkg/mrustc/lib` + `/pkg/cc` Clang 23 / LLD / `libchronolog-posix`), with a CFG/NLL
+//! borrow-checking pre-pass (`E0382`, `E0384`, `E0499`, `E0502`, `E0505`, `E0506`, `E0515`,
+//! `E0596`, `E0597`) and full Cargo package, `proc-macro`, and dependency orchestration.
 
 mod ast;
 mod borrowck;
 mod cargo;
-mod codegen;
 mod lexer;
 mod macros;
 mod os;
 mod parser;
-mod runtime_c;
 mod toml;
 
 use std::collections::BTreeMap;
@@ -43,7 +42,6 @@ pub struct CompileOptions {
     pub lib_dirs: Vec<PathBuf>,
     pub externs: Vec<(String, PathBuf)>,
     pub link_libs: Vec<String>,
-    pub extra_libs: Vec<(String, PathBuf)>,
     pub cfgs: BTreeMap<String, Option<String>>,
     pub extra_env: Vec<(String, String)>,
     pub run_borrowck: bool,
@@ -65,7 +63,6 @@ impl Default for CompileOptions {
             lib_dirs: Vec::new(),
             externs: Vec::new(),
             link_libs: Vec::new(),
-            extra_libs: Vec::new(),
             cfgs: BTreeMap::new(),
             extra_env: Vec::new(),
             run_borrowck: true,
@@ -92,9 +89,9 @@ fn sanitize_crate_name(raw: &str) -> String {
     }
 }
 
-/// Fast AST borrow-check pre-pass (`E0382`, `E0384`, `E0596`, `E0499`, `E0502`).
-/// Only rejects when our lightweight parser understands the file cleanly; advanced Rust 1.90
-/// constructs fall through to `mrustc` so valid Rust code is never false-rejected.
+/// Fast CFG/NLL borrow-check pre-pass (`E0382`, `E0384`, `E0499`, `E0502`, `E0505`, `E0506`,
+/// `E0515`, `E0596`, `E0597`). Resiliently parses per item so every understood function is
+/// checked while advanced Rust 1.90 constructs fall through to `mrustc`.
 fn run_borrowck_prepass(opts: &CompileOptions) -> Result<(), String> {
     if !opts.run_borrowck {
         return Ok(());
@@ -176,7 +173,9 @@ fn compile_with_mrustc(mrustc_bin: &str, sysroot_lib: &str, opts: &CompileOption
     if opts.opt_level >= 1 {
         args.push("-O".into());
     }
-    if !opts.panic_mode.is_empty() && (opts.crate_type == "bin" || opts.test_mode) {
+    if !opts.panic_mode.is_empty()
+        && (opts.crate_type == "bin" || opts.crate_type == "proc-macro" || opts.test_mode)
+    {
         args.push("-C".into());
         args.push(format!("panic={}", opts.panic_mode));
     }
@@ -248,82 +247,20 @@ fn compile_with_mrustc(mrustc_bin: &str, sysroot_lib: &str, opts: &CompileOption
     Ok(())
 }
 
-/// Legacy host fallback compiler used only when `/pkg/mrustc` is absent (e.g. host `cargo test`).
-fn compile_fallback(opts: &CompileOptions) -> Result<(), String> {
-    let mut cfgs = parser::default_cfgs(opts.test_mode);
-    for (k, v) in &opts.cfgs {
-        cfgs.insert(k.clone(), v.clone());
-    }
-    let mut crates = Vec::new();
-    for (lib_name, lib_path) in &opts.extra_libs {
-        let cr = parser::parse_file_with_cfgs(lib_path, &cfgs)?;
-        crates.push((lib_name.as_str(), cr));
-    }
-    let root = parser::parse_file_with_cfgs(&opts.input, &cfgs)?;
-    crates.push(("", root));
-
-    borrowck::BorrowChecker::check(&crates)?;
-
-    let c_source = codegen::Codegen::generate(&crates, opts.test_mode)?;
-    if opts.check_only {
-        return Ok(());
-    }
-    if opts.emit_c_only {
-        std::fs::write(&opts.output, c_source)
-            .map_err(|e| format!("error: cannot write `{}`: {e}", opts.output.display()))?;
-        return Ok(());
-    }
-
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let c_tmp = PathBuf::from(format!("/tmp/chronolog_rustc_{}_{}.c", std::process::id(), seq));
-    std::fs::write(&c_tmp, &c_source)
-        .map_err(|e| format!("error: cannot write temporary C file: {e}"))?;
-
-    let (cc_path, is_cc) = os::find_c_compiler().ok_or_else(|| {
-        "error: no C/Wasm backend compiler found (install `/pkg/cc` or `/pkg/wcc`)".to_string()
-    })?;
-
-    let out_str = opts.output.to_string_lossy().to_string();
-    let c_str = c_tmp.to_string_lossy().to_string();
-    let mut args = vec![cc_path.to_string()];
-    if is_cc {
-        if opts.opt_level >= 2 {
-            args.push("-O2".into());
-        } else {
-            args.push("-O1".into());
-        }
-        args.push("-Wno-unused-function".into());
-        args.push("-Wno-unused-variable".into());
-        args.push("-Wno-unused-parameter".into());
-    }
-    args.push(c_str);
-    args.push("-o".into());
-    args.push(out_str);
-    if is_cc {
-        args.push("-lm".into());
-    }
-
-    let cwd = os::current_dir().to_string_lossy().to_string();
-    let rc = os::run(cc_path, &args, &cwd);
-    let _ = std::fs::remove_file(&c_tmp);
-    match rc? {
-        0 => Ok(()),
-        code => Err(format!("error: backend `{cc_path}` exited with status {code}")),
-    }
-}
-
 pub fn compile_file(opts: &CompileOptions) -> Result<(), String> {
     if let Some((mrustc_bin, sysroot_lib)) = os::find_mrustc() {
         compile_with_mrustc(&mrustc_bin, &sysroot_lib, opts)
+    } else if opts.check_only {
+        run_borrowck_prepass(opts)
     } else {
-        compile_fallback(opts)
+        Err("error: `/pkg/mrustc` backend not found (install the Rust 1.90.0 image or set CHRONOLOG_MRUSTC and CHRONOLOG_MRUSTC_LIBDIR)".into())
     }
 }
 
 fn run_rustc(args: &[String]) -> Result<i32, String> {
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "Chronolog OS rustc {RUSTC_VERSION} (wasm32-wasip1)\n\nUsage: rustc [options] <input.rs>\n\nOptions:\n  -o <file>              Write output to <file>\n  --out-dir <dir>        Write output to <dir>\n  --edition <year>       Rust edition (2015, 2018, 2021, 2024)\n  --crate-name <name>    Set crate name\n  --crate-type <type>    bin, lib, rlib\n  --extern <name>=<path> Link external crate\n  -L <dir>               Add library search path\n  -l <lib>               Link native library\n  --cfg <spec>           Configure conditional compilation\n  --test                 Build a #[test] harness with libtest\n  -O, -C opt-level=N     Optimize output\n  --emit=c               Emit generated C11 instead of linking Wasm\n  --check                Parse, borrow-check, and type-check without linking\n  --print <kind>         Print sysroot, target-libdir, or cfg\n  -V, --version          Print version info"
+            "Chronolog OS rustc {RUSTC_VERSION} (wasm32-wasip1)\n\nUsage: rustc [options] <input.rs>\n\nOptions:\n  -o <file>              Write output to <file>\n  --out-dir <dir>        Write output to <dir>\n  --edition <year>       Rust edition (2015, 2018, 2021, 2024)\n  --crate-name <name>    Set crate name\n  --crate-type <type>    bin, lib, rlib, proc-macro\n  --extern <name>=<path> Link external crate\n  -L <dir>               Add library search path\n  -l <lib>               Link native library\n  --cfg <spec>           Configure conditional compilation\n  --test                 Build a #[test] harness with libtest\n  -O, -C opt-level=N     Optimize output\n  --emit=c               Emit generated C11 instead of linking Wasm\n  --check                Parse, borrow-check, and type-check without linking\n  --print <kind>         Print sysroot, target-libdir, or cfg\n  -V, --version          Print version info"
         );
         return Ok(0);
     }
@@ -456,6 +393,8 @@ fn run_rustc(args: &[String]) -> Result<i32, String> {
         .unwrap_or_else(|| "a.out".into());
     let default_name = if opts.emit_c_only {
         format!("{stem}.c")
+    } else if opts.crate_type == "proc-macro" {
+        format!("lib{}-plugin", sanitize_crate_name(&stem))
     } else if opts.crate_type == "rlib" || opts.crate_type == "lib" {
         format!("lib{}.rlib", sanitize_crate_name(&stem))
     } else {
@@ -553,48 +492,14 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    fn compile_and_run_host(src: &str, test_mode: bool) -> (i32, String) {
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "chronolog_rustc_test_{}_{}_{}",
-            std::process::id(),
-            seq,
-            test_mode
-        ));
-        let _ = std::fs::create_dir_all(&dir);
-        let rs = dir.join("main.rs");
-        let bin = dir.join("main_bin");
-        std::fs::write(&rs, src).unwrap();
-        compile_file(&CompileOptions {
-            input: rs,
-            output: bin.clone(),
-            test_mode,
-            opt_level: 1,
-            ..Default::default()
-        })
-        .expect("compile_file failed");
-        let out = std::process::Command::new(&bin).output().expect("run failed");
-        let _ = std::fs::remove_dir_all(&dir);
-        (
-            out.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-        )
-    }
-
-    fn check_only_err(src: &str) -> Result<(), String> {
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("chronolog_rustc_chk_{}_{}", std::process::id(), seq));
-        let _ = std::fs::create_dir_all(&dir);
-        let rs = dir.join("main.rs");
-        std::fs::write(&rs, src).unwrap();
-        let res = compile_file(&CompileOptions {
-            input: rs,
-            output: dir.join("out"),
-            check_only: true,
-            ..Default::default()
-        });
-        let _ = std::fs::remove_dir_all(&dir);
-        res
+    fn check_src(src: &str) -> Result<(), String> {
+        let cr = parser::parse_str_with_cfgs(
+            src,
+            "test.rs",
+            PathBuf::from("."),
+            &parser::default_cfgs(false),
+        )?;
+        borrowck::BorrowChecker::check(&[("", cr)])
     }
 
     #[test]
@@ -636,89 +541,9 @@ path = "src/cli.rs"
     }
 
     #[test]
-    fn compiles_structs_enums_traits_generics_iterators_and_hashmap() {
-        let src = r#"
-use std::collections::HashMap;
-
-trait Area {
-    fn area(&self) -> f64;
-}
-
-struct Rect { w: f64, h: f64 }
-impl Rect { fn new(w: f64, h: f64) -> Self { Self { w, h } } }
-impl Area for Rect { fn area(&self) -> f64 { self.w * self.h } }
-
-enum Expr {
-    Num(i64),
-    Add(Box<Expr>, Box<Expr>),
-    Mul(Box<Expr>, Box<Expr>),
-}
-
-fn eval(e: &Expr) -> i64 {
-    match e {
-        Expr::Num(n) => n,
-        Expr::Add(a, b) => eval(&*a) + eval(&*b),
-        Expr::Mul(a, b) => eval(&*a) * eval(&*b),
-    }
-}
-
-fn max_of<T>(a: T, b: T) -> T { if a > b { a } else { b } }
-
-fn parse_sum(s: &str) -> Result<i64, String> {
-    let mut total: i64 = 0;
-    for part in s.split(",") {
-        let n = part.trim().parse::<i64>()?;
-        total += n;
-    }
-    Ok(total)
-}
-
-fn main() {
-    let r = Rect::new(3.0, 4.0);
-    let expr = Expr::Mul(
-        Box::new(Expr::Add(Box::new(Expr::Num(2)), Box::new(Expr::Num(3)))),
-        Box::new(Expr::Num(7)),
-    );
-    let evens_sum: i64 = (1..=10).filter(|x| x % 2 == 0).map(|x| x * x).sum();
-    let mut scores: HashMap<String, i64> = HashMap::new();
-    scores.insert(String::from("alice"), 42);
-    let alice = scores.get("alice").unwrap_or(0);
-    let parsed = parse_sum("10, 20, 12").unwrap();
-    println!(
-        "area={:.1} expr={} evens={} max={} alice={} parsed={}",
-        r.area(), eval(&expr), evens_sum, max_of(17, 29), alice, parsed
-    );
-}
-"#;
-        let (code, stdout) = compile_and_run_host(src, false);
-        assert_eq!(code, 0);
-        assert_eq!(stdout.trim(), "area=12.0 expr=35 evens=220 max=29 alice=42 parsed=42");
-    }
-
-    #[test]
-    fn runs_unit_test_harness_including_should_panic() {
-        let src = r#"
-fn add(a: i64, b: i64) -> i64 { a + b }
-
-#[test]
-fn test_add() { assert_eq!(add(2, 3), 5); }
-
-#[test]
-#[should_panic]
-fn test_oob_panics() {
-    let v = vec![1, 2, 3];
-    let _ = v[10];
-}
-"#;
-        let (code, stdout) = compile_and_run_host(src, true);
-        assert_eq!(code, 0, "stdout: {stdout}");
-        assert!(stdout.contains("running 2 tests"), "stdout: {stdout}");
-        assert!(stdout.contains("2 passed; 0 failed"), "stdout: {stdout}");
-    }
-
-    #[test]
-    fn borrow_checker_rejects_moves_immut_assign_and_aliasing() {
-        let e382 = check_only_err(r#"
+    fn borrowck_rejects_all_error_codes() {
+        // E0382: use after move
+        let e382 = check_src(r#"
 fn take(s: String) -> usize { s.len() }
 fn main() {
     let s = String::from("hello");
@@ -728,7 +553,31 @@ fn main() {
 "#).unwrap_err();
         assert!(e382.contains("E0382"), "expected E0382, got: {e382}");
 
-        let e384 = check_only_err(r#"
+        // E0382 across loop iterations
+        let e382_loop = check_src(r#"
+fn take(s: String) -> usize { s.len() }
+fn main() {
+    let s = String::from("hello");
+    for _ in 0..3 {
+        let _ = take(s);
+    }
+}
+"#).unwrap_err();
+        assert!(e382_loop.contains("E0382"), "expected E0382 in loop, got: {e382_loop}");
+
+        // E0382 conditional move without diverging branch
+        let e382_branch = check_src(r#"
+fn take(s: String) -> usize { s.len() }
+fn f(cond: bool) {
+    let s = String::from("hello");
+    if cond { let _ = take(s); }
+    println!("{}", s);
+}
+"#).unwrap_err();
+        assert!(e382_branch.contains("E0382"), "expected E0382 after conditional move, got: {e382_branch}");
+
+        // E0384: assign twice to immutable variable
+        let e384 = check_src(r#"
 fn main() {
     let x = 1;
     x = 2;
@@ -736,24 +585,28 @@ fn main() {
 "#).unwrap_err();
         assert!(e384.contains("E0384"), "expected E0384, got: {e384}");
 
-        let e596 = check_only_err(r#"
-fn main() {
-    let v = vec![1, 2];
-    v.push(3);
-}
-"#).unwrap_err();
-        assert!(e596.contains("E0596"), "expected E0596, got: {e596}");
-
-        let e499 = check_only_err(r#"
+        // E0499: simultaneous mutable borrows in call and via NLL
+        let e499_call = check_src(r#"
 fn bump(a: &mut i64, b: &mut i64) { *a += 1; *b += 1; }
 fn main() {
     let mut x = 1;
     bump(&mut x, &mut x);
 }
 "#).unwrap_err();
-        assert!(e499.contains("E0499"), "expected E0499, got: {e499}");
+        assert!(e499_call.contains("E0499"), "expected E0499, got: {e499_call}");
 
-        let e502 = check_only_err(r#"
+        let e499_nll = check_src(r#"
+fn main() {
+    let mut x = 1;
+    let a = &mut x;
+    let b = &mut x;
+    println!("{} {}", *a, *b);
+}
+"#).unwrap_err();
+        assert!(e499_nll.contains("E0499"), "expected E0499 via NLL, got: {e499_nll}");
+
+        // E0502: conflicting mutable + immutable borrows (NLL active)
+        let e502 = check_src(r#"
 fn main() {
     let mut x = 1;
     let r = &x;
@@ -762,5 +615,333 @@ fn main() {
 }
 "#).unwrap_err();
         assert!(e502.contains("E0502"), "expected E0502, got: {e502}");
+
+        // E0505: move out of borrowed value while borrow is live
+        let e505 = check_src(r#"
+fn take(s: String) -> usize { s.len() }
+fn main() {
+    let s = String::from("hello");
+    let r = &s;
+    let _ = take(s);
+    println!("{}", r);
+}
+"#).unwrap_err();
+        assert!(e505.contains("E0505"), "expected E0505, got: {e505}");
+
+        // E0506: assign to borrowed value while borrow is live
+        let e506 = check_src(r#"
+fn main() {
+    let mut x = 1;
+    let r = &x;
+    x = 2;
+    println!("{}", *r);
+}
+"#).unwrap_err();
+        assert!(e506.contains("E0506"), "expected E0506, got: {e506}");
+
+        // E0515: returning reference to local variable (direct & indirect)
+        let e515_direct = check_src(r#"
+fn bad<'a>() -> &'a i32 {
+    let x = 1;
+    &x
+}
+"#).unwrap_err();
+        assert!(e515_direct.contains("E0515"), "expected E0515 direct, got: {e515_direct}");
+
+        let e515_indirect = check_src(r#"
+fn bad_indirect<'a>() -> &'a i32 {
+    let x = 1;
+    let r = &x;
+    return r;
+}
+"#).unwrap_err();
+        assert!(e515_indirect.contains("E0515"), "expected E0515 indirect, got: {e515_indirect}");
+
+        let e515_param = check_src(r#"
+fn bad_param(x: i32) -> &i32 {
+    &x
+}
+"#).unwrap_err();
+        assert!(e515_param.contains("E0515"), "expected E0515 param, got: {e515_param}");
+
+        // E0596: mutable borrow / mutating method on immutable binding
+        let e596_method = check_src(r#"
+fn main() {
+    let v = vec![1, 2];
+    v.push(3);
+}
+"#).unwrap_err();
+        assert!(e596_method.contains("E0596"), "expected E0596, got: {e596_method}");
+
+        let e596_ref = check_src(r#"
+fn main() {
+    let x = 1;
+    let r = &mut x;
+    *r = 2;
+}
+"#).unwrap_err();
+        assert!(e596_ref.contains("E0596"), "expected E0596, got: {e596_ref}");
+
+        // E0597: local variable dropped while still borrowed by outer ref
+        let e597 = check_src(r#"
+fn main() {
+    let r;
+    {
+        let x = 1;
+        r = &x;
+    }
+    println!("{}", *r);
+}
+"#).unwrap_err();
+        assert!(e597.contains("E0597"), "expected E0597, got: {e597}");
+    }
+
+    #[test]
+    fn nll_and_cfg_allow_valid_rust_patterns() {
+        // NLL: borrow ends right after its last use, allowing mutation & move & new &mut borrow
+        check_src(r#"
+fn take(s: String) -> usize { s.len() }
+fn main() {
+    let mut x = 1;
+    let r = &x;
+    let v = *r;
+    x = 2;
+    let m = &mut x;
+    *m += v;
+    x = 10;
+    println!("{}", x);
+
+    let s = String::from("ok");
+    let sr = &s;
+    let n = sr.len();
+    let _ = take(s);
+    println!("{}", n);
+}
+"#).expect("NLL positive cases must be allowed");
+
+        // CFG branches: diverging branch, dual-branch init, loop move + break, loop move + reinit
+        check_src(r#"
+fn take(s: String) -> usize { s.len() }
+
+fn diverging_if(cond: bool) {
+    let s = String::from("hi");
+    if cond {
+        let _ = take(s);
+        return;
+    }
+    println!("{}", s);
+}
+
+fn dual_init(cond: bool) {
+    let s: String;
+    if cond {
+        s = String::from("a");
+    } else {
+        s = String::from("b");
+    }
+    println!("{}", s);
+}
+
+fn loop_break() {
+    let s = String::from("once");
+    loop {
+        let _ = take(s);
+        break;
+    }
+}
+
+fn loop_reinit() {
+    let mut s = String::from("init");
+    for _ in 0..3 {
+        let _ = take(s);
+        s = String::from("next");
+    }
+    println!("{}", s);
+}
+
+struct Pair { a: i32, b: i32 }
+fn ok_ref_param<'a>(x: &'a i32) -> &'a i32 { x }
+fn ok_field_ref<'a>(p: &'a Pair) -> &'a i32 { &p.a }
+fn ok_slice_ref<'a>(s: &'a [i32]) -> &'a i32 { &s[0] }
+"#).expect("CFG branch/loop/lifetime positive cases must be allowed");
+    }
+
+    #[test]
+    fn parser_handles_rust_190_syntax_and_recovers_per_item() {
+        // Advanced Rust 1.90 syntax: lifetimes, where clauses, async/await, impl/dyn Trait,
+        // closures, if let / while let / let ... else, match guards, turbofish, raw/byte strings,
+        // unsafe, extern "C", inner/outer attributes, nested use trees — PLUS a borrow error
+        // in a later function MUST still be caught!
+        let src = r##"
+#![allow(dead_code)]
+use ::std::collections::{self, HashMap as Map, BTreeMap};
+
+extern "C" {
+    fn ext_fn(x: *const u8) -> i32;
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Holder<'a, T: Copy + 'a> where T: Sized {
+    data: &'a T,
+}
+
+async fn compute<'a>(input: &'a str, f: impl Fn(i32) -> i32 + 'a) -> i32
+where
+    'a: 'a,
+{
+    let raw = r#"hello "world""#;
+    let bytes = b"abc\x41";
+    let raw_bytes = br#"xyz"#;
+    let _ = (raw, bytes, raw_bytes);
+    let opt = Some(42i32);
+    let Some(val) = opt else {
+        return 0;
+    };
+    let clo = move |x: i32| -> i32 { f(x) + val };
+    let parsed = input.parse::<i32>().unwrap_or(0);
+    let mut acc = match parsed {
+        n if n > 0 => clo(n),
+        _ => 0,
+    };
+    'outer: loop {
+        unsafe {
+            acc += ext_fn(std::ptr::null());
+        }
+        break 'outer;
+    }
+    let fut = async move { acc };
+    fut.await
+}
+
+fn bad_after_advanced() {
+    let mut x = 1;
+    let r = &x;
+    x = 2;
+    println!("{}", *r);
+}
+"##;
+        let err = check_src(src).unwrap_err();
+        assert!(err.contains("E0506"), "expected E0506 after advanced Rust 1.90 items, got: {err}");
+
+        // Resilient recovery: even if an exotic macro or syntax item appears first,
+        // a later function in the SAME file still gets borrow-checked!
+        let resilient_src = r#"
+weird_dsl_macro! { foo => bar baz @@@ }
+
+fn good_fn(x: &dyn std::fmt::Display) -> String {
+    format!("{}", x)
+}
+
+fn bad_fn_after_exotic() {
+    let s = String::from("boom");
+    let t = s;
+    println!("{} {}", s, t);
+}
+"#;
+        let err2 = check_src(resilient_src).unwrap_err();
+        assert!(err2.contains("E0382"), "expected E0382 after resilient recovery, got: {err2}");
+    }
+
+    #[test]
+    fn real_world_std_async_and_proc_macro_pass_without_false_positives() {
+        let std_and_async = r#"
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::future::Future;
+use std::rc::Rc;
+use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Point { x: i64, y: i64 }
+
+impl fmt::Display for Point {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {})", self.x, self.y)
+    }
+}
+
+struct DropGuard {
+    log: Rc<RefCell<Vec<&'static str>>>,
+    label: &'static str,
+}
+impl Drop for DropGuard {
+    fn drop(&mut self) { self.log.borrow_mut().push(self.label); }
+}
+
+fn block_on<F: Future>(fut: F) -> F::Output {
+    fn noop(_: *const ()) {}
+    fn clone(p: *const ()) -> RawWaker { RawWaker::new(p, &VTABLE) }
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+    let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = Box::pin(fut);
+    loop {
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(v) => return v,
+            Poll::Pending => {}
+        }
+    }
+}
+
+async fn run_async(n: i64) -> i64 { n + 1 }
+
+fn main() {
+    let drop_log = Rc::new(RefCell::new(Vec::new()));
+    {
+        let _g1 = DropGuard { log: Rc::clone(&drop_log), label: "outer" };
+        let _g2 = DropGuard { log: Rc::clone(&drop_log), label: "inner" };
+    }
+    let mut btree = BTreeMap::new();
+    btree.insert("a", 1);
+    let mut scores = HashMap::new();
+    scores.insert(String::from("rust"), 190i64);
+    let set: HashSet<i64> = [3, 1, 2].into_iter().collect();
+    let mut dq = VecDeque::from([10, 20]);
+    let _ = dq.pop_front();
+    dq.push_back(30);
+    let p = Point { x: 3, y: 4 };
+    println!("{} {} {} {}", p, set.len(), scores["rust"], block_on(run_async(41)));
+}
+"#;
+        check_src(std_and_async).expect("real std + async code must pass borrowck cleanly");
+
+        let proc_macro_src = r#"
+extern crate proc_macro;
+use proc_macro::{TokenStream, TokenTree};
+use std::str::FromStr;
+
+#[proc_macro_derive(Greet)]
+pub fn derive_greet(input: TokenStream) -> TokenStream {
+    let mut iter = input.into_iter();
+    let mut name = String::new();
+    while let Some(tt) = iter.next() {
+        if let TokenTree::Ident(id) = tt {
+            if id.to_string() == "struct" {
+                if let Some(TokenTree::Ident(n)) = iter.next() {
+                    name = n.to_string();
+                    break;
+                }
+            }
+        }
+    }
+    let code = format!("impl {name} {{ pub fn greet(&self) -> &'static str {{ \"hello from {name}\" }} }}");
+    TokenStream::from_str(&code).unwrap()
+}
+
+#[proc_macro]
+pub fn make_const(input: TokenStream) -> TokenStream {
+    let mut parts = Vec::new();
+    for tt in input {
+        match tt {
+            TokenTree::Punct(_) => {}
+            other => parts.push(other.to_string()),
+        }
+    }
+    let code = format!("const {}: i64 = {};", parts[0], parts[1]);
+    TokenStream::from_str(&code).unwrap()
+}
+"#;
+        check_src(proc_macro_src).expect("real proc_macro crate must pass borrowck cleanly");
     }
 }

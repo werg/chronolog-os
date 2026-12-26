@@ -5,7 +5,8 @@
 #define CHRONOLOG_POSIX_SYS_SOCKET_H
 #include <sys/types.h>
 #include <sys/uio.h>
-/* wasi-libc has its file types here. Programs have come to rely on Linux's numbers: Python asks for `type & SOCK_STREAM`. */
+/* wasi-libc has its own numbers here (AF_INET=1, AF_INET6=2, AF_UNIX=3, SOCK_DGRAM=5, SOCK_STREAM=6).
+ * Programs and tests rely on Linux's numbers: Python asks for `type & SOCK_STREAM` and `cli.family == 2`. */
 #undef SOCK_STREAM
 #undef SOCK_DGRAM
 #define SOCK_STREAM 1
@@ -13,13 +14,26 @@
 #define SOCK_RAW 3
 #define SOCK_RDM 4
 #define SOCK_SEQPACKET 5
-#ifndef PF_UNIX
-#define PF_UNIX AF_UNIX
-#endif
-#ifndef PF_LOCAL
-#define PF_LOCAL PF_UNIX
-#define AF_LOCAL AF_UNIX
-#endif
+#undef PF_LOCAL
+#undef PF_UNIX
+#undef PF_FILE
+#undef PF_INET
+#undef PF_INET6
+#undef AF_LOCAL
+#undef AF_UNIX
+#undef AF_FILE
+#undef AF_INET
+#undef AF_INET6
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_FILE PF_LOCAL
+#define PF_INET 2
+#define PF_INET6 10
+#define AF_LOCAL PF_LOCAL
+#define AF_UNIX PF_LOCAL
+#define AF_FILE PF_LOCAL
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
 #ifndef SOL_IP
 #define SOL_IP 0
 #define SOL_IPV6 41

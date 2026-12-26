@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # The OS's Rust 1.90.0 toolchain: mrustc (wasm32-wasip1) and the precompiled Rust 1.90.0
-# standard library sysroot (libcore, liballoc, libstd, libtest, libpanic_unwind, libpanic_abort,
-# libcompiler_builtins, libwasi, liblibc, libhashbrown, libgetopts) for wasm32-wasip1.
+# standard library sysroot (libcore, liballoc, libstd, libtest, libproc_macro, libpanic_unwind,
+# libpanic_abort, libcompiler_builtins, libwasi, liblibc, libhashbrown, libgetopts) for wasm32-wasip1.
 #
 #   rust.mrustcHost  host mrustc + minicargo (used to build the wasm32-wasip1 sysroot)
 #   rust.mrustcWasi  mrustc cross-compiled to wasm32-wasip1 with wasi-sdk 34 + zlib + libchronolog-posix
-#   rust.sysroot     precompiled Rust 1.90.0 wasm32-wasip1 stdlib (*.rlib, *.rlib.hir, *.rlib.o)
+#   rust.sysroot     precompiled Rust 1.90.0 wasm32-wasip1 stdlib (*.rlib, *.rlib.hir, indexed *.rlib.a)
 #   rust.tree        bin/mrustc.wasm, lib/ and rust.json: what scripts/build-rust-image.mjs packs
 #
 # Compiled with the same wasi-sdk 34 and wasm32-wasip1-threads flags as packages/nix-autoport/clang
@@ -168,7 +168,8 @@ let
         -mexception-handling -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
         -ffile-prefix-map=$PWD=/build \
         -Wno-psabi -Wno-attributes -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-unused-value \
-        "$@"
+        "$@" \
+        -ffunction-sections -fdata-sections -Os
       EOF
       chmod +x cc-wasm32-wasip1
 
@@ -184,13 +185,35 @@ let
         --output-dir $PWD/sysroot \
         -j ''${NIX_BUILD_CORES:-1} \
         $PWD/src/mrustc-stdlib
+
+      # Precompile mrustc's libproc_macro into the sysroot so `[lib] proc-macro = true` crates work in-sandbox
+      cp -r ${mrustcSrc}/lib/libproc_macro src/libproc_macro
+      chmod -R u+w src/libproc_macro
+      sed -i '/^\[\[bin\]\]/,$d' src/libproc_macro/Cargo.toml
+
+      MRUSTC_TARGET_VER=1.90 \
+      MRUSTC_PATH=${mrustcHost}/bin/mrustc \
+      CC_wasm32_wasip1=$PWD/cc-wasm32-wasip1 \
+      STD_ENV_ARCH=wasm32 \
+      ${mrustcHost}/bin/minicargo \
+        --target wasm32-wasip1 \
+        --output-dir $PWD/sysroot \
+        -j ''${NIX_BUILD_CORES:-1} \
+        $PWD/src/libproc_macro
     '';
     installPhase = ''
       mkdir -p $out
       cp sysroot/*.rlib sysroot/*.rlib.hir sysroot/*.rlib.o $out/
       rm -f $out/libmrustc_standard_library.*
       chmod u+w $out/*.rlib.o
-      ${sdk}/bin/llvm-strip -g $out/*.rlib.o
+      (
+        cd $out
+        for o in *.rlib.o; do
+          ${sdk}/bin/llvm-strip -g "$o"
+          ${sdk}/bin/llvm-ar rcsD "''${o%.o}.a" "$o"
+          rm -f "$o"
+        done
+      )
       cp ${./NOTICES.txt} $out/THIRD_PARTY_NOTICES.txt
     '';
   };

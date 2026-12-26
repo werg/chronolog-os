@@ -1,0 +1,67 @@
+name: Rust image
+
+# Rebuilds the Rust 1.90.0 toolchain (mrustc.wasm + precompiled wasm32-wasip1 stdlib/proc_macro sysroot)
+# via Nix and checks for any drift against packages/nix-autoport/rust.json and artifacts/rust/.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'flake.*'
+      - 'packages/wasi-posix/include/**'
+      - 'packages/wasi-posix/src/**'
+      - 'packages/wasi-posix/Makefile'
+      - 'packages/nix-autoport/rust-toolchain/**'
+      - 'packages/nix-autoport/rust.json'
+      - 'packages/nix-autoport/image-files.json'
+      - 'packages/wasm-os/src/rust-image.ts'
+      - 'packages/wasm-os/crates/chronolog-rustc/**'
+      - 'scripts/build-rust-image.ts'
+      - 'tests/rust-sandbox.test.ts'
+      - '.github/workflows/rust-image.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'flake.*'
+      - 'packages/wasi-posix/include/**'
+      - 'packages/wasi-posix/src/**'
+      - 'packages/wasi-posix/Makefile'
+      - 'packages/nix-autoport/rust-toolchain/**'
+      - 'packages/nix-autoport/rust.json'
+      - 'packages/nix-autoport/image-files.json'
+      - 'packages/wasm-os/src/rust-image.ts'
+      - 'packages/wasm-os/crates/chronolog-rustc/**'
+      - 'scripts/build-rust-image.ts'
+      - 'tests/rust-sandbox.test.ts'
+      - '.github/workflows/rust-image.yml'
+
+concurrency:
+  group: rust-image-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust-toolchain-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
+      - name: Run chronolog-rustc host unit tests (CFG/NLL borrow checker, Rust 1.90 parser, Cargo)
+        run: cargo test --manifest-path packages/wasm-os/Cargo.toml -p chronolog-rustc
+      - name: Rebuild .#autoport.rust.tree and check for drift against packages/nix-autoport/rust.json
+        run: node scripts/build-rust-image.ts --check
+      - name: Fetch Clang and run in-sandbox Rust 1.90.0 tests
+        run: |
+          if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.ts; fi
+          cargo metadata --locked --manifest-path packages/wasm-os/Cargo.toml --format-version 1 >/dev/null
+          node scripts/test-strict.ts tests/rust-sandbox.test.ts

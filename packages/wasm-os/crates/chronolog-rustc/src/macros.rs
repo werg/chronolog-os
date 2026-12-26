@@ -77,21 +77,18 @@ fn expand_pass(
             && i + 2 < n
             && tokens[i + 1].kind == TokKind::Bang
         {
-            let name = match &tokens[i + 2].kind {
-                TokKind::Ident(s) => s.clone(),
-                _ => return Err(format!("{filename}:{}:{}: error: expected macro name", tokens[i + 2].span.line, tokens[i + 2].span.col)),
-            };
-            let body_start = i + 3;
-            let Some((inner, next_i)) = take_delimited(&tokens, body_start) else {
-                return Err(format!("{filename}:{}:{}: error: expected macro_rules! body", tokens[i].span.line, tokens[i].span.col));
-            };
-            let arms = parse_macro_arms(inner, filename)?;
-            macros.insert(name, arms);
-            i = next_i;
-            if i < n && tokens[i].kind == TokKind::Semi {
-                i += 1;
+            if let Some((inner, next_i)) = take_delimited(&tokens, i + 3) {
+                if let TokKind::Ident(ref name) = tokens[i + 2].kind {
+                    if let Ok(arms) = parse_macro_arms(inner, filename) {
+                        macros.insert(name.clone(), arms);
+                    }
+                }
+                i = next_i;
+                if i < n && tokens[i].kind == TokKind::Semi {
+                    i += 1;
+                }
+                continue;
             }
-            continue;
         }
 
         // Expand `name!(...)` / `name![...]` / `name!{...}`
@@ -105,14 +102,15 @@ fn expand_pass(
                         i = next_i;
                         continue;
                     }
-                    // User-defined `macro_rules!`
+                    // User-defined `macro_rules!` (fall back to unexpanded tokens if exotic)
                     if let Some(arms) = macros.get(name).cloned() {
-                        let expanded = invoke_macro(name, &arms, arg_slice, &call_span, filename)?;
-                        let reexpanded = expand_pass(expanded, filename, cfgs, macros, depth + 1)?;
-                        out.extend(reexpanded);
-                        i = next_i;
-                        // Trailing `;` after `{ ... }` macro invocation is optional, keep if present
-                        continue;
+                        if let Ok(expanded) = invoke_macro(name, &arms, arg_slice, &call_span, filename) {
+                            if let Ok(reexpanded) = expand_pass(expanded, filename, cfgs, macros, depth + 1) {
+                                out.extend(reexpanded);
+                                i = next_i;
+                                continue;
+                            }
+                        }
                     }
                 }
             }
@@ -618,6 +616,10 @@ fn capture_frag(frag: &str, input: &[Token], start: usize, stop: Option<&TokKind
         return None;
     }
     match frag {
+        "lifetime" => match &input[start].kind {
+            TokKind::Lifetime(_) => Some(start + 1),
+            _ => None,
+        },
         "ident" => match &input[start].kind {
             TokKind::Ident(_) | TokKind::KwSelfLower | TokKind::KwSelfUpper => Some(start + 1),
             _ => None,
@@ -774,6 +776,7 @@ fn tokens_to_string(tokens: &[Token]) -> String {
         }
         match &t.kind {
             TokKind::Ident(v) => s.push_str(v),
+            TokKind::Lifetime(lt) => { s.push('\''); s.push_str(lt); }
             TokKind::Int(v, _) => s.push_str(&v.to_string()),
             TokKind::Float(v, _) => s.push_str(&v.to_string()),
             TokKind::Str(v) => s.push_str(&format!("\"{v}\"")),

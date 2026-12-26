@@ -2,6 +2,13 @@
  "format": "chronolog-os-tool-builds/v1",
  "dir": "tool-builds",
  "programs": {
+  "175de35f11bd754e0235fd014feabe25e1a2e1719c117fd02f6b360e0b56c9b6": {
+   "tool": "js",
+   "sourceHash": "edf19a53e345851ddf808243a0197967181a5d575f5849d1c27ae81ed531ab30",
+   "maxMemoryBytes": 2147483648,
+   "bytes": 4549422,
+   "root": "3a632fcf6fe83d46adcc725669756c02b8e45a32111cf9c3deeeb364355c48cb"
+  },
   "2d2400fb091518a29d1ca5923f9d9bba4d6c470167af3b281ebf553ab00f639a": {
    "tool": "oxc",
    "sourceHash": "e364d934d04a46f24ab071008db6f4ce1fed0acfea4758a183245c97bb3eb65e",
@@ -9,33 +16,12 @@
    "bytes": 6479759,
    "root": "5c1dfae595686f90ffdd914523bd5f8037b110a13315f9c3e1f728b6e8c57374"
   },
-  "2f89c5776bd1df801c750f9311c50ae73efa8ba03bcd7b74dafee9f7af5fd037": {
-   "tool": "js",
-   "sourceHash": "6604cd03cb142913b2b902f1343fab9262df3de0b497f631c8f38b05fbb9e5ed",
-   "maxMemoryBytes": 2147483648,
-   "bytes": 4442136,
-   "root": "b6c7f21d803e611f86bc8bdebfa08b7e971efd61ee5a36ad99f7eaac14f9df97"
-  },
-  "3305a5b4ebe540bced4625e2bf168a1cb29728ed6318445e9741fdfa5e62dcc7": {
-   "tool": "nano",
-   "sourceHash": "efa7d660c78ea734f0f2ee20f57190d4f92b2faefe6a96eae793e4c9ec341440",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 2212791,
-   "root": "6a9e4e82fd55f8cf3794e4acce1398c8b05aedb6247e692addbaa284da6fa4db"
-  },
   "5af7a37dbce62fd91c2a8e016d4d6b7ebbd93c6999f7c3900d062f1c72b53556": {
    "tool": "wasm-tools",
    "sourceHash": "5fc4002fb1f33da429908e24d576e13158a36fa18dcaa621c02a146ee3fa65e0",
    "maxMemoryBytes": 1073741824,
    "bytes": 3394052,
    "root": "87f6e5db8188ae1abe825fcbabc615d73833565cd3ef0bd4ad1a12f839587d25"
-  },
-  "5b6337faf706104d09892b452e6fcef8a7d34322d4baccd920cf23dfae5eabec": {
-   "tool": "rustc",
-   "sourceHash": "f544a2d93fcfe608c22430fd7554688a981a1d8573c7052939fa9dab0ee18ff8",
-   "maxMemoryBytes": 2147483648,
-   "bytes": 1842957,
-   "root": "ce17a6845ee3b502801666fc2aaa44bf5a4258711383befeacbca97d7b8c3228"
   },
   "640768917fce8114c465e4a2c79f955868aa551d532b35e6b5c4f95fc4a1eded": {
    "tool": "sqlite3",
@@ -85,6 +71,13 @@
    "maxMemoryBytes": 1073741824,
    "bytes": 9111701,
    "root": "ca0582407a007de5d4a2b486af7dff6d2524f9b5569616b2c1fa3092b1f3a5b4"
+  },
+  "f9610ff4c45cd4769b12b2da228c40f95aafbc99496cbc4b443a4db39d4e6595": {
+   "tool": "nano",
+   "sourceHash": "8f5ebf87cc7e522d3646e0aa90d0c914053386929583f4816dbd6144a29bde84",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 2215832,
+   "root": "cddc25453b7a90064fbe6c5c44b5ce97d088a80f48da11a94ae049b4258e9c62"
   }
  }
 }

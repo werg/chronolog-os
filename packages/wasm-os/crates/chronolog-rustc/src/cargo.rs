@@ -16,6 +16,7 @@ use crate::toml::{self, SemVer, Value};
 use crate::{compile_file, os, parse_cfg_flag, CompileOptions, RUSTC_VERSION};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Clone, Debug, Default)]
 struct DepSpec {
@@ -38,6 +39,7 @@ struct Manifest {
     edition: String,
     lib_name: Option<String>,
     lib_path: Option<String>,
+    is_proc_macro: bool,
     bins: Vec<(String, String)>,
     has_lib: bool,
     has_build_rs: bool,
@@ -239,6 +241,11 @@ fn parse_manifest(path: &Path, ws_deps: &BTreeMap<String, DepSpec>) -> Result<Ma
     if let Some(lib) = doc.get("lib").and_then(Value::as_table) {
         m.lib_name = lib.get("name").and_then(Value::as_str).map(String::from);
         m.lib_path = lib.get("path").and_then(Value::as_str).map(String::from);
+        m.is_proc_macro = lib
+            .get("proc-macro")
+            .or_else(|| lib.get("proc_macro"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     }
 
     if let Some(bins) = doc.get("bin").and_then(Value::as_array) {
@@ -664,6 +671,90 @@ fn resolve_features(
     (active, enabled_opt, dep_feats)
 }
 
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+/// Recursively compute the newest modification time of Rust sources & `Cargo.toml` under `dir`.
+fn newest_source_mtime(dir: &Path) -> Option<SystemTime> {
+    let mut newest: Option<SystemTime> = file_mtime(&dir.join("Cargo.toml"));
+    let mut stack = vec![dir.join("src")];
+    if dir.join("build.rs").exists() {
+        if let Some(mt) = file_mtime(&dir.join("build.rs")) {
+            newest = Some(newest.map_or(mt, |cur| cur.max(mt)));
+        }
+    }
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if let Some(mt) = file_mtime(&p) {
+                newest = Some(newest.map_or(mt, |cur| cur.max(mt)));
+            }
+        }
+    }
+    newest
+}
+
+fn artifact_is_fresh(
+    artifact: &Path,
+    extra_outputs: &[PathBuf],
+    stamp_path: &Path,
+    expected_stamp: &str,
+    src_newest: Option<SystemTime>,
+    dep_paths: &[(String, PathBuf)],
+) -> bool {
+    let Some(art_mtime) = file_mtime(artifact) else {
+        return false;
+    };
+    for p in extra_outputs {
+        if !p.exists() {
+            return false;
+        }
+    }
+    let Ok(cur_stamp) = std::fs::read_to_string(stamp_path) else {
+        return false;
+    };
+    if cur_stamp != expected_stamp {
+        return false;
+    }
+    if let Some(src_mt) = src_newest {
+        if art_mtime < src_mt {
+            return false;
+        }
+    }
+    for (_, dp) in dep_paths {
+        if let Some(dmt) = file_mtime(dp) {
+            if art_mtime < dmt {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn format_build_stamp(
+    edition: &str,
+    opt_level: u8,
+    crate_type: &str,
+    cfgs: &BTreeMap<String, Option<String>>,
+    externs: &[(String, PathBuf)],
+) -> String {
+    let mut s = format!("ed={edition}\nopt={opt_level}\nty={crate_type}\n");
+    for (k, v) in cfgs {
+        match v {
+            Some(val) => s.push_str(&format!("cfg={k}={val}\n")),
+            None => s.push_str(&format!("cfg={k}\n")),
+        }
+    }
+    for (n, p) in externs {
+        s.push_str(&format!("ext={n}={}\n", p.display()));
+    }
+    s
+}
+
 fn run_build_script(
     manifest: &Manifest,
     deps_dir: &Path,
@@ -683,34 +774,58 @@ fn run_build_script(
     let pkg_out = out_dir.join("build").join(&manifest.name);
     std::fs::create_dir_all(&pkg_out).map_err(|e| e.to_string())?;
     let build_bin = pkg_out.join("build-script-build");
+    let cap_file = pkg_out.join("build-script.out");
+    let stamp_file = pkg_out.join(".build-script.stamp");
 
     let mut script_env = package_env(manifest, &pkg_out, profile, opt_level, active_features);
-    compile_file(&CompileOptions {
-        input: manifest.build_rs_path.clone(),
-        output: build_bin.clone(),
-        crate_name: Some("build_script_build".into()),
-        crate_type: "bin".into(),
-        edition: manifest.edition.clone(),
-        opt_level: 0,
-        lib_dirs: vec![deps_dir.to_path_buf()],
-        externs: build_externs.to_vec(),
-        extra_env: script_env.clone(),
-        run_borrowck: false,
-        ..Default::default()
-    })?;
+    let mut stamp = format!("profile={profile}\nopt={opt_level}\ned={}\n", manifest.edition);
+    for f in active_features {
+        stamp.push_str(&format!("feat={f}\n"));
+    }
+    for (n, p) in build_externs {
+        stamp.push_str(&format!("bext={n}={}\n", p.display()));
+    }
 
-    let cap_file = pkg_out.join("build-script.out");
-    let sh = if Path::new("/bin/sh").exists() { "/bin/sh" } else { "sh" };
-    let cmd_str = format!("'{}' > '{}'", build_bin.display(), cap_file.display());
-    script_env.push(("OUT_DIR".into(), pkg_out.to_string_lossy().to_string()));
-    let rc = os::run_with_env(
-        sh,
-        &["sh".into(), "-c".into(), cmd_str],
-        &manifest.dir.to_string_lossy(),
-        &script_env,
-    )?;
-    if rc != 0 {
-        return Err(format!("error: build script for `{}` exited with status {rc}", manifest.name));
+    let mut newest = file_mtime(&manifest.build_rs_path);
+    if let Some(mt) = file_mtime(&manifest.dir.join("Cargo.toml")) {
+        newest = Some(newest.map_or(mt, |cur| cur.max(mt)));
+    }
+    let bin_fresh = artifact_is_fresh(&build_bin, &[], &stamp_file, &stamp, newest, build_externs);
+    if !bin_fresh {
+        compile_file(&CompileOptions {
+            input: manifest.build_rs_path.clone(),
+            output: build_bin.clone(),
+            crate_name: Some("build_script_build".into()),
+            crate_type: "bin".into(),
+            edition: manifest.edition.clone(),
+            opt_level: 0,
+            lib_dirs: vec![deps_dir.to_path_buf()],
+            externs: build_externs.to_vec(),
+            extra_env: script_env.clone(),
+            run_borrowck: false,
+            ..Default::default()
+        })?;
+        let _ = std::fs::write(&stamp_file, &stamp);
+    }
+
+    let out_fresh = bin_fresh
+        && file_mtime(&cap_file)
+            .zip(file_mtime(&build_bin))
+            .is_some_and(|(o, b)| o >= b);
+    if !out_fresh {
+        let sh = if Path::new("/bin/sh").exists() { "/bin/sh" } else { "sh" };
+        let cmd_str = format!("'{}' > '{}'", build_bin.display(), cap_file.display());
+        script_env.push(("OUT_DIR".into(), pkg_out.to_string_lossy().to_string()));
+        let rc = os::run_with_env(
+            sh,
+            &["sh".into(), "-c".into(), cmd_str],
+            &manifest.dir.to_string_lossy(),
+            &script_env,
+        )?;
+        if rc != 0 {
+            let _ = std::fs::remove_file(&cap_file);
+            return Err(format!("error: build script for `{}` exited with status {rc}", manifest.name));
+        }
     }
     extra_env.push(("OUT_DIR".into(), pkg_out.to_string_lossy().to_string()));
     if let Ok(output) = std::fs::read_to_string(&cap_file) {
@@ -742,7 +857,6 @@ fn run_build_script(
             }
         }
     }
-    let _ = std::fs::remove_file(&cap_file);
     Ok(())
 }
 
@@ -791,16 +905,15 @@ struct BuildContext {
     profile: String,
     opt_level: u8,
     ws_deps: BTreeMap<String, DepSpec>,
-    /// Built dependency rlib paths keyed by canonical `(crate_dir, crate_name)`.
-    built_rlibs: BTreeMap<String, PathBuf>,
+    /// Built dependency artifact paths (`.rlib` or `-plugin`) keyed by `name@ver`.
+    built_deps: BTreeMap<String, PathBuf>,
     /// Lockfile records collected during dependency resolution.
     locked: BTreeMap<String, ResolvedPkg>,
-    /// Whether real `/pkg/mrustc` is available (separate rlib compilation) vs legacy host fallback.
-    use_mrustc: bool,
 }
 
 impl BuildContext {
-    /// Recursively resolve and compile a dependency crate into `deps/lib<name>.rlib`.
+    /// Recursively resolve and compile a dependency crate into `deps/lib<name>.rlib`
+    /// (or `deps/lib<name>-plugin` for `[lib] proc-macro = true` crates).
     fn build_dep(
         &mut self,
         parent_dir: &Path,
@@ -860,20 +973,9 @@ impl BuildContext {
             .map(|p| manifest.dir.join(p))
             .unwrap_or_else(|| manifest.dir.join("src/lib.rs"));
 
-        if !self.use_mrustc {
-            // Legacy host fallback returns source path directly
-            self.locked.entry(manifest.name.clone()).or_insert(ResolvedPkg {
-                name: manifest.name.clone(),
-                version: resolved_ver.clone(),
-                source,
-                dep_names: Vec::new(),
-            });
-            return Ok((dep.alias.replace('-', "_"), lib_rs, manifest.name));
-        }
-
         let cache_key = format!("{}@{}", manifest.name, resolved_ver);
-        if let Some(rlib) = self.built_rlibs.get(&cache_key) {
-            return Ok((dep.alias.replace('-', "_"), rlib.clone(), manifest.name));
+        if let Some(artifact) = self.built_deps.get(&cache_key) {
+            return Ok((dep.alias.replace('-', "_"), artifact.clone(), manifest.name));
         }
 
         // Build transitive dependencies first
@@ -922,37 +1024,54 @@ impl BuildContext {
             )?;
         }
 
-        let rlib_path = self.deps_dir.join(format!("lib{crate_name}.rlib"));
-        eprintln!(
-            "   Compiling {} v{} ({})",
-            manifest.name,
-            resolved_ver,
-            manifest.dir.display()
-        );
-        compile_file(&CompileOptions {
-            input: lib_rs,
-            output: rlib_path.clone(),
-            crate_name: Some(crate_name),
-            crate_type: "rlib".into(),
-            edition: manifest.edition.clone(),
-            opt_level: self.opt_level,
-            lib_dirs,
-            externs: child_externs,
-            link_libs,
-            cfgs,
-            extra_env,
-            run_borrowck: false,
-            ..Default::default()
-        })?;
+        let (crate_type, artifact_path, extra_outputs) = if manifest.is_proc_macro {
+            let p = self.deps_dir.join(format!("lib{crate_name}-plugin"));
+            let hir = PathBuf::from(format!("{}.hir", p.display()));
+            ("proc-macro", p, vec![hir])
+        } else {
+            let p = self.deps_dir.join(format!("lib{crate_name}.rlib"));
+            let hir = PathBuf::from(format!("{}.hir", p.display()));
+            let obj = PathBuf::from(format!("{}.o", p.display()));
+            ("rlib", p, vec![hir, obj])
+        };
 
-        self.built_rlibs.insert(cache_key, rlib_path.clone());
+        let stamp_path = self.deps_dir.join(format!(".{crate_name}.stamp"));
+        let stamp = format_build_stamp(&manifest.edition, self.opt_level, crate_type, &cfgs, &child_externs);
+        let src_newest = newest_source_mtime(&manifest.dir);
+
+        if !artifact_is_fresh(&artifact_path, &extra_outputs, &stamp_path, &stamp, src_newest, &child_externs) {
+            eprintln!(
+                "   Compiling {} v{} ({})",
+                manifest.name,
+                resolved_ver,
+                manifest.dir.display()
+            );
+            compile_file(&CompileOptions {
+                input: lib_rs,
+                output: artifact_path.clone(),
+                crate_name: Some(crate_name),
+                crate_type: crate_type.into(),
+                edition: manifest.edition.clone(),
+                opt_level: self.opt_level,
+                lib_dirs,
+                externs: child_externs,
+                link_libs,
+                cfgs,
+                extra_env,
+                run_borrowck: false,
+                ..Default::default()
+            })?;
+            let _ = std::fs::write(&stamp_path, &stamp);
+        }
+
+        self.built_deps.insert(cache_key, artifact_path.clone());
         self.locked.entry(manifest.name.clone()).or_insert(ResolvedPkg {
             name: manifest.name.clone(),
             version: resolved_ver,
             source,
             dep_names: child_names,
         });
-        Ok((dep.alias.replace('-', "_"), rlib_path, manifest.name))
+        Ok((dep.alias.replace('-', "_"), artifact_path, manifest.name))
     }
 }
 
@@ -1077,14 +1196,12 @@ fn build_package(
         profile: profile.to_string(),
         opt_level,
         ws_deps: ws_deps.clone(),
-        built_rlibs: BTreeMap::new(),
+        built_deps: BTreeMap::new(),
         locked: BTreeMap::new(),
-        use_mrustc: os::find_mrustc().is_some(),
     };
 
     // Build all normal dependencies (and dev-dependencies when running `cargo test`)
     let mut externs: Vec<(String, PathBuf)> = Vec::new();
-    let mut legacy_extra_libs: Vec<(String, PathBuf)> = Vec::new();
     let mut root_dep_names: Vec<String> = Vec::new();
 
     for dep in &manifest.deps {
@@ -1093,22 +1210,14 @@ fn build_package(
         }
         let extra = dep_extra_feats.get(&dep.alias).map(Vec::as_slice).unwrap_or(&[]);
         let (alias_ident, path, pkg_name) = ctx.build_dep(root, dep, extra)?;
-        if ctx.use_mrustc {
-            externs.push((alias_ident, path));
-        } else {
-            legacy_extra_libs.push((alias_ident, path));
-        }
+        externs.push((alias_ident, path));
         root_dep_names.push(pkg_name);
     }
 
     if cmd == "test" {
         for dep in &manifest.dev_deps {
             let (alias_ident, path, pkg_name) = ctx.build_dep(root, dep, &[])?;
-            if ctx.use_mrustc {
-                externs.push((alias_ident, path));
-            } else {
-                legacy_extra_libs.push((alias_ident, path));
-            }
+            externs.push((alias_ident, path));
             if !root_dep_names.contains(&pkg_name) {
                 root_dep_names.push(pkg_name);
             }
@@ -1124,9 +1233,7 @@ fn build_package(
     if manifest.has_build_rs {
         for bd in &manifest.build_deps {
             let (alias_ident, path, _) = ctx.build_dep(root, bd, &[])?;
-            if ctx.use_mrustc {
-                build_externs.push((alias_ident, path));
-            }
+            build_externs.push((alias_ident, path));
         }
     }
 
@@ -1164,27 +1271,36 @@ fn build_package(
         .map(|p| root.join(p))
         .unwrap_or_else(|| root.join("src/lib.rs"));
 
-    // For `cargo test` with real `mrustc`, test the library crate (if present) and/or binary crate(s).
-    if cmd == "test" && ctx.use_mrustc {
+    // For `cargo test`, test the library crate (if present) and/or binary crate(s).
+    if cmd == "test" {
         let mut ran_any = false;
         if manifest.has_lib {
             // Also compile lib rlib if bins exist so bin tests can use `lib_crate_name`
             if !manifest.bins.is_empty() {
                 let lib_rlib = deps_dir.join(format!("lib{lib_crate_name}.rlib"));
-                compile_file(&CompileOptions {
-                    input: lib_entry.clone(),
-                    output: lib_rlib.clone(),
-                    crate_name: Some(lib_crate_name.clone()),
-                    crate_type: "rlib".into(),
-                    edition: manifest.edition.clone(),
-                    opt_level,
-                    lib_dirs: lib_dirs.clone(),
-                    externs: externs.clone(),
-                    link_libs: link_libs.clone(),
-                    cfgs: cfgs.clone(),
-                    extra_env: extra_env.clone(),
-                    ..Default::default()
-                })?;
+                let stamp_path = deps_dir.join(format!(".{lib_crate_name}.stamp"));
+                let stamp = format_build_stamp(&manifest.edition, opt_level, "rlib", &cfgs, &externs);
+                let extra_out = vec![
+                    PathBuf::from(format!("{}.hir", lib_rlib.display())),
+                    PathBuf::from(format!("{}.o", lib_rlib.display())),
+                ];
+                if !artifact_is_fresh(&lib_rlib, &extra_out, &stamp_path, &stamp, newest_source_mtime(root), &externs) {
+                    compile_file(&CompileOptions {
+                        input: lib_entry.clone(),
+                        output: lib_rlib.clone(),
+                        crate_name: Some(lib_crate_name.clone()),
+                        crate_type: "rlib".into(),
+                        edition: manifest.edition.clone(),
+                        opt_level,
+                        lib_dirs: lib_dirs.clone(),
+                        externs: externs.clone(),
+                        link_libs: link_libs.clone(),
+                        cfgs: cfgs.clone(),
+                        extra_env: extra_env.clone(),
+                        ..Default::default()
+                    })?;
+                    let _ = std::fs::write(&stamp_path, &stamp);
+                }
                 externs.push((lib_crate_name.clone(), lib_rlib));
             }
             let lib_src = std::fs::read_to_string(&lib_entry).unwrap_or_default();
@@ -1271,11 +1387,22 @@ fn build_package(
 
     // If package has both `src/lib.rs` and binary target(s), compile `src/lib.rs` as an rlib first!
     if manifest.has_lib && !manifest.bins.is_empty() {
-        if ctx.use_mrustc {
-            let lib_rlib = deps_dir.join(format!("lib{lib_crate_name}.rlib"));
+        let lib_rlib = deps_dir.join(format!("lib{lib_crate_name}.rlib"));
+        let stamp_path = deps_dir.join(format!(".{lib_crate_name}.stamp"));
+        let stamp = format_build_stamp(&manifest.edition, opt_level, "rlib", &cfgs, &externs);
+        let extra_out = vec![
+            PathBuf::from(format!("{}.hir", lib_rlib.display())),
+            PathBuf::from(format!("{}.o", lib_rlib.display())),
+        ];
+        if cmd == "check"
+            || !artifact_is_fresh(&lib_rlib, &extra_out, &stamp_path, &stamp, newest_source_mtime(root), &externs)
+        {
             eprintln!(
-                "   Compiling {} v{} ({})",
-                manifest.name, manifest.version, root.display()
+                "   {} {} v{} ({})",
+                if cmd == "check" { "Checking" } else { "Compiling" },
+                manifest.name,
+                manifest.version,
+                root.display()
             );
             compile_file(&CompileOptions {
                 input: lib_entry.clone(),
@@ -1292,10 +1419,11 @@ fn build_package(
                 extra_env: extra_env.clone(),
                 ..Default::default()
             })?;
-            externs.push((lib_crate_name.clone(), lib_rlib));
-        } else {
-            legacy_extra_libs.push((lib_crate_name.clone(), lib_entry.clone()));
+            if cmd != "check" {
+                let _ = std::fs::write(&stamp_path, &stamp);
+            }
         }
+        externs.push((lib_crate_name.clone(), lib_rlib));
     }
 
     let (target_name, entry_path, crate_type) = if let Some(ref wanted) = bin_filter {
@@ -1309,15 +1437,19 @@ fn build_package(
     } else if let Some((n, rel)) = manifest.bins.first() {
         (n.clone(), root.join(rel), "bin")
     } else if manifest.has_lib {
-        (lib_crate_name.clone(), lib_entry.clone(), "rlib")
+        (
+            lib_crate_name.clone(),
+            lib_entry.clone(),
+            if manifest.is_proc_macro { "proc-macro" } else { "rlib" },
+        )
     } else {
         return Err("error: no `src/main.rs` or `src/lib.rs` found".into());
     };
 
-    let out_bin = if crate_type == "rlib" && cmd != "test" {
+    let out_bin = if crate_type == "proc-macro" {
+        out_dir.join(format!("lib{target_name}-plugin"))
+    } else if crate_type == "rlib" {
         out_dir.join(format!("lib{target_name}.rlib"))
-    } else if cmd == "test" {
-        out_dir.join(format!("{target_name}-test"))
     } else {
         out_dir.join(&target_name)
     };
@@ -1330,28 +1462,24 @@ fn build_package(
         root.display()
     );
     compile_file(&CompileOptions {
-        input: entry_path.clone(),
+        input: entry_path,
         output: out_bin.clone(),
         crate_name: Some(target_name.replace('-', "_")),
-        crate_type: if cmd == "test" { "bin".into() } else { crate_type.into() },
+        crate_type: crate_type.into(),
         edition: manifest.edition.clone(),
         check_only: cmd == "check",
-        test_mode: cmd == "test",
+        test_mode: false,
         opt_level,
         lib_dirs,
         externs,
         link_libs,
-        extra_libs: legacy_extra_libs
-            .into_iter()
-            .filter(|(_, p)| p != &entry_path)
-            .collect(),
         cfgs,
         extra_env,
         ..Default::default()
     })?;
     eprintln!("    Finished `{profile}` target(s)");
 
-    if cmd == "run" || cmd == "test" {
+    if cmd == "run" {
         let bin_str = out_bin.to_string_lossy().to_string();
         let mut run_args = vec![bin_str.clone()];
         run_args.extend(passthrough);
@@ -1360,4 +1488,49 @@ fn build_package(
         return os::run(&bin_str, &run_args, &cwd);
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_proc_macro_manifest() {
+        let dir = std::env::temp_dir().join(format!("chronolog_cargo_pm_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("src"));
+        std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+        let manifest_path = dir.join("Cargo.toml");
+        std::fs::write(
+            &manifest_path,
+            "[package]\nname = \"my-macros\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nproc-macro = true\n",
+        )
+        .unwrap();
+        let m = parse_manifest(&manifest_path, &BTreeMap::new()).unwrap();
+        assert!(m.is_proc_macro);
+        assert!(m.has_lib);
+        assert_eq!(m.name, "my-macros");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incremental_dep_cache_respects_stamp_and_outputs() {
+        let dir = std::env::temp_dir().join(format!("chronolog_cargo_cache_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("src"));
+        let src = dir.join("src/lib.rs");
+        std::fs::write(&src, "pub fn f() -> i32 { 1 }\n").unwrap();
+        let art = dir.join("libfoo.rlib");
+        let hir = dir.join("libfoo.rlib.hir");
+        let obj = dir.join("libfoo.rlib.o");
+        let stamp = dir.join(".foo.stamp");
+        std::fs::write(&art, "").unwrap();
+        std::fs::write(&hir, "").unwrap();
+        std::fs::write(&obj, "").unwrap();
+        std::fs::write(&stamp, "stamp_v1").unwrap();
+        let newest = newest_source_mtime(&dir);
+        assert!(artifact_is_fresh(&art, &[hir.clone(), obj.clone()], &stamp, "stamp_v1", newest, &[]));
+        assert!(!artifact_is_fresh(&art, &[hir.clone(), obj.clone()], &stamp, "stamp_v2", newest, &[]));
+        let _ = std::fs::remove_file(&obj);
+        assert!(!artifact_is_fresh(&art, &[hir, obj], &stamp, "stamp_v1", newest, &[]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

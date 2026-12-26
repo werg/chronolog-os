@@ -15,17 +15,20 @@ many arguments as it takes: C lets a program declare it with too few, and a Wasm
      py_cv_module_=n/a
 --- a/Include/cpython/object.h
 +++ b/Include/cpython/object.h
-@@ -486,10 +486,22 @@
+@@ -486,10 +486,25 @@
   * we have headroom above the trigger limit */
  #define Py_TRASHCAN_HEADROOM 50
  
 +/* When a deallocator puts its object aside instead of going deeper, and when those are taken up
 + * again. On WASI the runtime stops a program at a fixed depth of Wasm calls, far inside
 + * Py_C_RECURSION_LIMIT: freeing a list nested some hundred deep ended the process. So the chain of
-+ * deallocators is kept short there, whatever the limit. */
++ * deallocators is kept short there, relative to each thread's own initial limit (a worker thread
++ * starts at Py_C_RECURSION_LIMIT / 2 with _whence == _PyThreadState_WHENCE_THREADING == 3,
++ * cpython-limits.patch). */
 +#ifdef __wasi__
-+#  define _Py_TRASHCAN_DEFERS(tstate) ((tstate)->c_recursion_remaining <= Py_C_RECURSION_LIMIT - 100)
-+#  define _Py_TRASHCAN_DRAINS(tstate) ((tstate)->c_recursion_remaining > Py_C_RECURSION_LIMIT - 50)
++#  define _Py_TRASHCAN_LIMIT(tstate) ((tstate)->_whence == 3 ? (Py_C_RECURSION_LIMIT / 2) : Py_C_RECURSION_LIMIT)
++#  define _Py_TRASHCAN_DEFERS(tstate) ((tstate)->c_recursion_remaining <= _Py_TRASHCAN_LIMIT(tstate) - 100)
++#  define _Py_TRASHCAN_DRAINS(tstate) ((tstate)->c_recursion_remaining > _Py_TRASHCAN_LIMIT(tstate) - 50)
 +#else
 +#  define _Py_TRASHCAN_DEFERS(tstate) ((tstate)->c_recursion_remaining <= Py_TRASHCAN_HEADROOM)
 +#  define _Py_TRASHCAN_DRAINS(tstate) ((tstate)->c_recursion_remaining > (Py_TRASHCAN_HEADROOM*2))
@@ -39,7 +42,7 @@ many arguments as it takes: C lets a program declare it with too few, and a Wasm
          _PyTrash_thread_deposit_object(tstate, (PyObject *)op); \
          break; \
      } \
-@@ -497,7 +509,7 @@
+@@ -497,7 +512,7 @@
      /* The body of the deallocator is here. */
  #define Py_TRASHCAN_END \
      tstate->c_recursion_remaining++; \

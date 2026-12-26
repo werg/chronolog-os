@@ -36,6 +36,133 @@ int gethostname(char *name, size_t n) {
   return 0;
 }
 
+static int hexval(int c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+static int parse_ipv4(const char *s, unsigned char out[4]) {
+  for (int i = 0; i < 4; i++) {
+    if (*s < '0' || *s > '9') return 0;
+    if (*s == '0' && s[1] >= '0' && s[1] <= '9') return 0;
+    int v = 0, digits = 0;
+    while (*s >= '0' && *s <= '9') {
+      if (++digits > 3) return 0;
+      v = v * 10 + (*s++ - '0');
+    }
+    if (v > 255) return 0;
+    out[i] = (unsigned char)v;
+    if (i < 3) {
+      if (*s++ != '.') return 0;
+    }
+  }
+  return *s == '\0';
+}
+
+/* Strong overrides of wasi-libc's inet_pton/inet_ntop, which were compiled with wasi-libc's AF_INET=1 / AF_INET6=2. */
+int inet_pton(int af, const char *restrict s, void *restrict a0) {
+  unsigned char *a = a0;
+  if (af == AF_INET) return parse_ipv4(s, a);
+  if (af != AF_INET6) { errno = EAFNOSUPPORT; return -1; }
+  uint16_t ip[8] = {0};
+  int i = 0, brk = -1;
+  if (s[0] == ':' && s[1] != ':') return 0;
+  for (;;) {
+    if (s[0] == ':' && s[1] == ':') {
+      if (brk >= 0) return 0;
+      brk = i;
+      s += 2;
+      if (*s == '\0') break;
+      if (*s == ':') return 0;
+    }
+    if (i == 8) return 0;
+    /* Trailing dotted-quad IPv4 (takes 2 groups) */
+    const char *p = s;
+    while (*p && *p != ':' && *p != '.') p++;
+    if (*p == '.') {
+      if (i > 6 || (i == 0 && brk < 0)) return 0;
+      unsigned char v4[4];
+      if (!parse_ipv4(s, v4)) return 0;
+      ip[i++] = (uint16_t)((v4[0] << 8) | v4[1]);
+      ip[i++] = (uint16_t)((v4[2] << 8) | v4[3]);
+      break;
+    }
+    int v = 0, digits = 0, d;
+    while ((d = hexval((unsigned char)*s)) >= 0) {
+      if (++digits > 4) return 0;
+      v = (v << 4) | d;
+      s++;
+    }
+    if (!digits) return 0;
+    ip[i++] = (uint16_t)v;
+    if (*s == '\0') break;
+    if (*s != ':') return 0;
+    if (s[1] == ':') continue;
+    s++;
+    if (*s == '\0') return 0;
+  }
+  if (brk < 0) {
+    if (i != 8) return 0;
+  } else {
+    if (i >= 8) return 0;
+    int tail = i - brk;
+    int gap = 8 - i;
+    memmove(&ip[brk + gap], &ip[brk], (size_t)tail * sizeof ip[0]);
+    memset(&ip[brk], 0, (size_t)gap * sizeof ip[0]);
+  }
+  for (int k = 0; k < 8; k++) {
+    a[2 * k] = (unsigned char)(ip[k] >> 8);
+    a[2 * k + 1] = (unsigned char)(ip[k] & 0xff);
+  }
+  return 1;
+}
+
+const char *inet_ntop(int af, const void *restrict a0, char *restrict s, socklen_t l) {
+  const unsigned char *a = a0;
+  char buf[INET6_ADDRSTRLEN];
+  int n;
+  if (af == AF_INET) {
+    n = snprintf(buf, sizeof buf, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+  } else if (af == AF_INET6) {
+    uint16_t g[8];
+    for (int i = 0; i < 8; i++) g[i] = (uint16_t)((a[2 * i] << 8) | a[2 * i + 1]);
+    if (!g[0] && !g[1] && !g[2] && !g[3] && !g[4] && g[5] == 0xffff) {
+      n = snprintf(buf, sizeof buf, "::ffff:%u.%u.%u.%u", a[12], a[13], a[14], a[15]);
+    } else {
+      int best_pos = -1, best_len = 1, cur_pos = -1, cur_len = 0;
+      for (int i = 0; i < 8; i++) {
+        if (g[i] == 0) {
+          if (cur_pos < 0) cur_pos = i, cur_len = 1;
+          else cur_len++;
+          if (cur_len > best_len) best_pos = cur_pos, best_len = cur_len;
+        } else {
+          cur_pos = -1;
+          cur_len = 0;
+        }
+      }
+      n = 0;
+      for (int i = 0; i < 8; ) {
+        if (i == best_pos) {
+          n += snprintf(buf + n, sizeof buf - (size_t)n, "::");
+          i += best_len;
+          continue;
+        }
+        if (i > 0 && (best_pos < 0 || i != best_pos + best_len)) buf[n++] = ':';
+        n += snprintf(buf + n, sizeof buf - (size_t)n, "%x", g[i]);
+        i++;
+      }
+    }
+  } else {
+    errno = EAFNOSUPPORT;
+    return NULL;
+  }
+  if ((socklen_t)n >= l) { errno = ENOSPC; return NULL; }
+  memcpy(s, buf, (size_t)n + 1);
+  return s;
+}
+
 static int port_of(const char *service, int numeric) {
   char *end;
   if (!service) return 0;

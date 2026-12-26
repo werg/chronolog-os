@@ -69,6 +69,9 @@ extern int js_jit_steady_raw(JSValueConst obj);
 extern int js_jit_builtins_raw(JSContext *ctx);
 extern JSValue js_jit_closure_names_raw(JSContext *ctx, JSValueConst func_obj);
 extern JSValue js_jit_opcode_table(JSContext *ctx);
+extern void js_jit_osr_enter_frame(JSContext *ctx, JSValue *scratch_buf, void *bc_ptr,
+                                   JSValue **saved_var_buf, uint8_t **saved_pc);
+extern void js_jit_osr_leave_frame(JSContext *ctx, JSValue *saved_var_buf, uint8_t *saved_pc, int restore_pc);
 
 /* Forward declaration of call_runtime in quickjs_main.c */
 static JSValue call_runtime(JSContext *ctx, const char *method, int argc, JSValueConst *argv);
@@ -76,12 +79,95 @@ static JSValue runtime;
 
 typedef void (*JSJitEntry)(JSContext *ctx, JSValueConst *func_ptr, JSValueConst *this_ptr,
                            int argc, JSValueConst *argv, JSValue *ret_out);
+typedef int32_t (*JSJitOsrEntry)(JSContext *ctx, JSValueConst *func_ptr, JSValueConst *this_ptr,
+                                 int32_t argc, JSValue *arg_buf, JSValue *var_buf,
+                                 JSValue *scratch_buf, uint32_t *iters_out);
 
-/* ON BY DEFAULT unless CHRONOLOG_JIT=0/false/off/no or --no-jit */
+/* ON BY DEFAULT unless CHRONOLOG_JIT=0/false/off/no, CHRONOLOG_PROVING=1, or --no-jit */
 int chronolog_jit_enabled = 1;
 /* CHRONOLOG_JIT=eager: compile everything at its third call, for comparisons with the interpreter */
 int chronolog_jit_eager = 0;
+/* CHRONOLOG_PROVING=1: never invoke dlopen; run purely interpreted with zero warnings/errors */
+static int chronolog_jit_proving = 0;
 static int chronolog_jit_compiling = 0;
+
+/* C-side OSR loop cache keyed by (bc_ptr, target_pc) */
+#define JIT_OSR_CACHE_SIZE 128
+typedef struct {
+    void *bc_ptr;
+    uint32_t target_pc;
+    uint32_t exit_pc;
+    JSJitOsrEntry entry;
+    uint8_t state; /* 0=empty, 1=ready, 2=failed */
+} JSJitOsrSlot;
+static JSJitOsrSlot jit_osr_cache[JIT_OSR_CACHE_SIZE];
+static int jit_osr_count = 0;
+
+static JSJitOsrSlot *jit_osr_find(void *bc_ptr, uint32_t target_pc) {
+    for (int i = 0; i < jit_osr_count; i++) {
+        if (jit_osr_cache[i].bc_ptr == bc_ptr && jit_osr_cache[i].target_pc == target_pc)
+            return &jit_osr_cache[i];
+    }
+    return NULL;
+}
+
+static JSJitOsrSlot *jit_osr_alloc(void *bc_ptr, uint32_t target_pc) {
+    JSJitOsrSlot *slot = jit_osr_find(bc_ptr, target_pc);
+    if (slot) return slot;
+    if (jit_osr_count >= JIT_OSR_CACHE_SIZE) return NULL;
+    slot = &jit_osr_cache[jit_osr_count++];
+    slot->bc_ptr = bc_ptr;
+    slot->target_pc = target_pc;
+    slot->exit_pc = 0;
+    slot->entry = NULL;
+    slot->state = 0;
+    return slot;
+}
+
+int chronolog_jit_try_osr(JSContext *ctx, JSValueConst *func_ptr, JSValueConst *this_ptr,
+                          void *bc_ptr, uint32_t target_pc,
+                          JSValue *arg_buf, int argc, JSValue *var_buf, JSValue *stack_buf,
+                          uint32_t *exit_pc_out, uint32_t *iters_out) {
+    if (chronolog_jit_compiling || !chronolog_jit_enabled || chronolog_jit_proving || JS_IsUndefined(runtime))
+        return 0;
+    JSJitOsrSlot *slot = jit_osr_find(bc_ptr, target_pc);
+    if (!slot) {
+        if (js_jit_is_internal_bc(ctx, bc_ptr) || !js_jit_builtins_raw(ctx)) {
+            slot = jit_osr_alloc(bc_ptr, target_pc);
+            if (slot) slot->state = 2;
+            return 0;
+        }
+        chronolog_jit_compiling = 1;
+        int was = js_jit_quiet(ctx, 1);
+        JSValueConst args[3] = { *func_ptr, JS_NewUint32(ctx, target_pc), JS_NewBool(ctx, chronolog_jit_general != 0) };
+        JSValue res = call_runtime(ctx, "jitCompileOsr", 3, args);
+        int32_t ok = 0;
+        if (JS_IsException(res)) JS_FreeValue(ctx, JS_GetException(ctx));
+        else JS_ToInt32(ctx, &ok, res);
+        JS_FreeValue(ctx, res);
+        js_jit_quiet(ctx, was);
+        chronolog_jit_compiling = 0;
+        slot = jit_osr_find(bc_ptr, target_pc);
+        if (!ok || !slot || slot->state != 1) {
+            if (!slot) slot = jit_osr_alloc(bc_ptr, target_pc);
+            if (slot && slot->state == 0) slot->state = 2;
+            return 0;
+        }
+    }
+    if (slot->state != 1 || !slot->entry) return 0;
+    JSValue *saved_var_buf = NULL;
+    uint8_t *saved_pc = NULL;
+    js_jit_osr_enter_frame(ctx, stack_buf, bc_ptr, &saved_var_buf, &saved_pc);
+    uint32_t iters = 0;
+    int32_t rc = slot->entry(ctx, func_ptr, this_ptr, argc, arg_buf, var_buf, stack_buf, &iters);
+    js_jit_osr_leave_frame(ctx, saved_var_buf, saved_pc, rc >= 0);
+    if (rc > 0) {
+        *exit_pc_out = slot->exit_pc;
+        *iters_out = iters;
+        return 1;
+    }
+    return rc < 0 ? -1 : 0;
+}
 
 void chronolog_jit_try_compile(JSContext *ctx, JSValueConst func_obj,
                                void *bc_ptr, int argc, JSValueConst *argv, int general) {
@@ -132,6 +218,12 @@ int32_t js_jit_arg_f64(JSContext *ctx, const JSValueConst *argv, int32_t idx, do
     JSValueConst v = argv[idx];
     if (!JS_IsNumber(v)) return 0;
     return JS_ToFloat64(ctx, out, v) == 0 ? 1 : 0;
+}
+
+__attribute__((export_name("js_jit_slot_set_f64")))
+void js_jit_slot_set_f64(JSContext *ctx, JSValue *arr, int32_t idx, double v) {
+    JS_FreeValue(ctx, arr[idx]);
+    arr[idx] = JS_NewNumber(ctx, v);
 }
 
 /* kind: 0=Uint8Array, 1=Int32Array, 2=Uint32Array, 3=Float32Array, 4=Float64Array; +8: `length` is read too */
@@ -322,6 +414,7 @@ static JSValue js_jit_trampoline(JSContext *ctx, JSValueConst this_val, int argc
 /* host.jitBind(soPath, symName, origFn, arity, calls) -> wrapped JSCFunction (for explicit jit.compile) */
 static JSValue js_jit_bind(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
+    if (chronolog_jit_proving) return JS_ThrowInternalError(ctx, "jit disabled during proving");
     if (argc < 3) return JS_ThrowTypeError(ctx, "jitBind(path, sym, origFn, arity?) requires 3 args");
     const char *path = JS_ToCString(ctx, argv[0]);
     const char *sym = JS_ToCString(ctx, argv[1]);
@@ -362,7 +455,7 @@ static JSValue js_jit_bind(JSContext *ctx, JSValueConst this_val, int argc, JSVa
 /* host.jitAttach(fn, soPath, symName, general) -> bool: binds compiled Wasm directly into JSFunctionBytecode */
 static JSValue js_jit_attach(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
-    if (argc < 3) return JS_FALSE;
+    if (argc < 3 || chronolog_jit_proving) return JS_FALSE;
     JSJitBytecodeInfo info;
     if (!js_jit_inspect_fn(ctx, argv[0], &info)) return JS_FALSE;
     const char *path = JS_ToCString(ctx, argv[1]);
@@ -374,11 +467,49 @@ static JSValue js_jit_attach(JSContext *ctx, JSValueConst this_val, int argc, JS
     }
     void *handle = chronolog_dlopen(path, 1 /* RTLD_LAZY */);
     JS_FreeCString(ctx, path);
-    if (!handle) { JS_FreeCString(ctx, sym); return JS_FALSE; }
+    if (!handle) {
+        JS_FreeCString(ctx, sym);
+        chronolog_jit_enabled = 0; /* dlopen unavailable: fall back silently to pure interpretation */
+        return JS_FALSE;
+    }
     void *entry = chronolog_dlsym(handle, sym);
     JS_FreeCString(ctx, sym);
     if (!entry) return JS_FALSE;
     js_jit_set_entry(info.bc_ptr, entry, argc > 3 && JS_ToBool(ctx, argv[3]) ? 3 : 1);
+    return JS_TRUE;
+}
+
+/* host.jitAttachOsr(fn, targetPc, exitPc, soPath, symName) -> bool: registers compiled OSR loop kernel */
+static JSValue js_jit_attach_osr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    if (argc < 5 || chronolog_jit_proving) return JS_FALSE;
+    JSJitBytecodeInfo info;
+    if (!js_jit_inspect_fn(ctx, argv[0], &info)) return JS_FALSE;
+    uint32_t target_pc = 0, exit_pc = 0;
+    JS_ToUint32(ctx, &target_pc, argv[1]);
+    JS_ToUint32(ctx, &exit_pc, argv[2]);
+    const char *path = JS_ToCString(ctx, argv[3]);
+    const char *sym = JS_ToCString(ctx, argv[4]);
+    if (!path || !sym) {
+        if (path) JS_FreeCString(ctx, path);
+        if (sym) JS_FreeCString(ctx, sym);
+        return JS_FALSE;
+    }
+    void *handle = chronolog_dlopen(path, 1 /* RTLD_LAZY */);
+    JS_FreeCString(ctx, path);
+    if (!handle) {
+        JS_FreeCString(ctx, sym);
+        chronolog_jit_enabled = 0;
+        return JS_FALSE;
+    }
+    void *entry = chronolog_dlsym(handle, sym);
+    JS_FreeCString(ctx, sym);
+    if (!entry) return JS_FALSE;
+    JSJitOsrSlot *slot = jit_osr_alloc(info.bc_ptr, target_pc);
+    if (!slot) return JS_FALSE;
+    slot->exit_pc = exit_pc;
+    slot->entry = (JSJitOsrEntry)entry;
+    slot->state = 1;
     return JS_TRUE;
 }
 
@@ -422,7 +553,7 @@ static JSValue js_jit_opcodes(JSContext *ctx, JSValueConst this_val, int argc, J
 
 static JSValue js_jit_set_enabled(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
-    if (argc >= 1) chronolog_jit_enabled = JS_ToBool(ctx, argv[0]) ? 1 : 0;
+    if (argc >= 1) chronolog_jit_enabled = (!chronolog_jit_proving && JS_ToBool(ctx, argv[0])) ? 1 : 0;
     return JS_NewBool(ctx, chronolog_jit_enabled != 0);
 }
 
@@ -432,6 +563,14 @@ static JSValue js_jit_get_enabled(JSContext *ctx, JSValueConst this_val, int arg
 }
 
 static void init_chronolog_jit_env(void) {
+    const char *p = getenv("CHRONOLOG_PROVING");
+    if (p && (strcasecmp(p, "1") == 0 || strcasecmp(p, "true") == 0 ||
+              strcasecmp(p, "on") == 0 || strcasecmp(p, "yes") == 0)) {
+        chronolog_jit_proving = 1;
+        chronolog_jit_enabled = 0;
+        chronolog_jit_eager = 0;
+        return;
+    }
     const char *v = getenv("CHRONOLOG_JIT");
     if (v && (strcasecmp(v, "0") == 0 || strcasecmp(v, "false") == 0 ||
               strcasecmp(v, "off") == 0 || strcasecmp(v, "no") == 0)) {
@@ -448,6 +587,9 @@ static JSValue js_jit_bind(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     return JS_ThrowInternalError(ctx, "jit unavailable during bytecode emission");
 }
 static JSValue js_jit_attach(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv; return JS_FALSE;
+}
+static JSValue js_jit_attach_osr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val; (void)argc; (void)argv; return JS_FALSE;
 }
 static JSValue js_jit_inspect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {

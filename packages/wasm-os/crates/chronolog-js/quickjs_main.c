@@ -1186,7 +1186,7 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
         {"checkScript", js_check_script, 2}, {"wasm", js_wasm, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},
         {"context", js_async_context, 0}, {"realm", js_realm, 0}, {"evalIn", js_eval_in, 3},
         {"flateOpen", js_flate_open, 6}, {"flateRun", js_flate_run, 3}, {"flateReset", js_flate_reset, 1}, {"flateClose", js_flate_close, 1}, {"crc32", js_crc32, 2},
-        {"jitBind", js_jit_bind, 4}, {"jitAttach", js_jit_attach, 3}, {"jitInspect", js_jit_inspect, 1},
+        {"jitBind", js_jit_bind, 4}, {"jitAttach", js_jit_attach, 3}, {"jitAttachOsr", js_jit_attach_osr, 5}, {"jitInspect", js_jit_inspect, 1},
         {"jitOpcodes", js_jit_opcodes, 0}, {"jitSetEnabled", js_jit_set_enabled, 1}, {"jitGetEnabled", js_jit_get_enabled, 0},
     };
     for (size_t i = 0; i < sizeof natives / sizeof *natives; i++)

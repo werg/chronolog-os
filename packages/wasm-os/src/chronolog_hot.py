@@ -1,42 +1,66 @@
 # SPDX-License-Identifier: MIT
 """
-chronolog_hot: finds the functions that are worth compiling and has chronolog_jit compile them. It is loaded with every Python, so it is
-small and imports nothing; the compiler is loaded with the first hot function.
+chronolog_hot: finds the functions and hot loops that are worth compiling and has chronolog_jit
+compile them. It is loaded with every Python, so it is small and imports nothing; the compiler is
+loaded only with the first hot function or hot loop.
 
-`sys.monitoring` reports the first call of every function. All but those that only calculate (by the names they use) are never reported
-again. One that loops or calls itself is compiled with its second call, another one after `CALLS` calls: compiling takes some tens of
-milliseconds.
+- `PY_START` reports the first call of every non-library function. Both numeric/array functions
+  (Tier 1: `chronolog_kernels`) and general dynamic functions using dicts, strings, objects,
+  attributes, lists, tuples, closures, and method/function calls (Tier 2: `chronolog_jit`) are
+  compiled once hot (after 2 calls if looping/recursive, or `CALLS` calls for straight-line).
+- `JUMP` tracks deterministic backward jumps per `(id(code), dst)`. When a single-call function or
+  top-level `<module>` loop reaches `OSR_THRESHOLD` iterations, `chronolog_jit.osr_loop` compiles
+  and runs the remaining iterations natively in Wasm (On-Stack Replacement).
 """
 
 import sys
 
-TOOL, TOOL_ID, CALLS = 'chronolog_jit', 4, 2000
+TOOL, TOOL_ID, CALLS, OSR_THRESHOLD = 'chronolog_jit', 4, 2000, 64
 _mon = sys.monitoring
-# The image's own libraries: many functions, and hardly one that only calculates
+# The image's own libraries: many functions, kept interpreted so startup stays .pyc-only
 _LIBRARY = ('/pkg/', '<frozen ')
 _NAMES = frozenset(('range', 'len', 'int', 'float', 'bool', 'abs', 'min', 'max', 'math', 'sin', 'cos', 'exp', 'log', 'sqrt', 'fabs', 'floor',
                     'ceil', 'trunc', 'pow', 'pi', 'e', 'tau', 'inf', 'nan'))
+_FRAME_USERS = frozenset(('locals', 'globals', 'vars', 'dir', 'eval', 'exec', 'super', 'breakpoint', '__import__', '_getframe', 'currentframe', 'stack'))
 JUMP_BACKWARD = 77
+JUMP_BACKWARD_NO_INTERRUPT = 78
+_MAX_BACKEDGES = 4096
+
+
+def _is_numeric(code, names):
+    """Whether `code` looks eligible for the Tier 1 unboxed numeric/sequence kernel."""
+    if code.co_flags & 0x3AC or code.co_freevars or code.co_cellvars or code.co_kwonlyargcount or code.co_exceptiontable:
+        return False
+    for name in code.co_names:
+        if name not in _NAMES and name != code.co_name and type(names.get(name)) not in (int, float, bool):
+            return False
+    return True
 
 
 def candidate(code, names):
     """After how many calls `code` is to be compiled, given its global `names`. 0: never."""
-    # * parameters, generators, closures and try
-    if code.co_flags & 0x2AC or code.co_freevars or code.co_cellvars or code.co_kwonlyargcount or code.co_exceptiontable:
+    # Generators, coroutines and async generators stay in the interpreter
+    if code.co_flags & 0x3A0:
         return 0
     for name in code.co_names:
-        if name not in _NAMES and name != code.co_name and type(names.get(name)) not in (int, float, bool):
+        if name in _FRAME_USERS:
             return 0
-    return 2 if code.co_name in code.co_names or JUMP_BACKWARD in code.co_code[::2] else CALLS
+    opcodes = code.co_code[::2]
+    loops = JUMP_BACKWARD in opcodes or JUMP_BACKWARD_NO_INTERRUPT in opcodes
+    if _is_numeric(code, names):
+        return 2 if loops or code.co_name in code.co_names else CALLS
+    # General dynamic functions (dicts, strings, objects, attributes, lists, tuples, calls,
+    # closures, *args/**kwargs, try/except): tier up after 2 calls if looping/recursive, else CALLS.
+    return 2 if loops or code.co_name in code.co_names else CALLS
 
 
 def enable(threshold=None):
-    """Compile hot functions from now on; each after `threshold` calls, if given. False where no monitoring tool is free."""
+    """Compile hot functions and loops from now on; each function after `threshold` calls, if given."""
     disable()
     tool = next((i for i in (TOOL_ID, 3, 5, 1, 2, 0) if _mon.get_tool(i) is None), None)
     if tool is None:
         return False
-    waiting, busy, done = {}, False, _mon.DISABLE
+    waiting, backedges, busy, done = {}, {}, False, _mon.DISABLE
 
     def on_start(code, _offset):
         nonlocal busy
@@ -62,9 +86,42 @@ def enable(threshold=None):
             busy = False
         return done
 
+    def on_jump(code, instruction_offset, destination_offset):
+        nonlocal busy
+        if destination_offset >= instruction_offset:
+            return done
+        if busy:
+            return None
+        if (code.co_flags & 0x3A0) or code.co_filename.startswith(_LIBRARY):
+            return done
+        if code.co_name.startswith('<') and code.co_name != '<module>':
+            return done
+        key = (id(code), destination_offset)
+        entry = backedges.get(key)
+        if entry is None:
+            if len(backedges) >= _MAX_BACKEDGES:
+                return done
+            entry = backedges[key] = [code, 0]
+        entry[1] += 1
+        if entry[1] < OSR_THRESHOLD:
+            return None
+        busy = True
+        ok = False
+        try:
+            import chronolog_jit
+            ok = chronolog_jit.osr_loop(code, sys._getframe(1), destination_offset)
+        finally:
+            busy = False
+        if ok:
+            entry[1] = 0
+            return None
+        backedges.pop(key, None)
+        return done
+
     _mon.use_tool_id(tool, TOOL)
     _mon.register_callback(tool, _mon.events.PY_START, on_start)
-    _mon.set_events(tool, _mon.events.PY_START)
+    _mon.register_callback(tool, _mon.events.JUMP, on_jump)
+    _mon.set_events(tool, _mon.events.PY_START | _mon.events.JUMP)
     return True
 
 
@@ -74,6 +131,7 @@ def disable():
         if _mon.get_tool(tool) == TOOL:
             _mon.set_events(tool, 0)
             _mon.register_callback(tool, _mon.events.PY_START, None)
+            _mon.register_callback(tool, _mon.events.JUMP, None)
             _mon.free_tool_id(tool)
 
 

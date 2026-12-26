@@ -330,3 +330,20 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
      if (sigaction(sig, &context, &ocontext) == -1)
          return SIG_ERR;
      return ocontext.sa_handler;
+--- a/Modules/getpath.c
++++ b/Modules/getpath.c
+@@ -793,7 +793,14 @@
+         // Fall back and store None
+         PyMem_RawFree(path);
+         break;
+     }
++#elif defined(__wasi__)
++    /* Started by name (`python3`) or with `-S` (skipping sitecustomize.py),
++       getpath finds no `python3` file on PATH: report PREFIX/bin/python3.wasm. */
++    struct stat st;
++    if (stat(PREFIX "/bin/python3.wasm", &st) == 0 && S_ISREG(st.st_mode)) {
++        return decode_to_dict(dict, key, PREFIX "/bin/python3.wasm");
++    }
+ #endif
+     return PyDict_SetItemString(dict, key, Py_None) == 0;
+ }

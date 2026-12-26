@@ -41,7 +41,9 @@ class _Hook:
 
 sys.meta_path.insert(0, _Hook)
 
-# Functions that calculate are compiled to WebAssembly once they are hot; CHRONOLOG_JIT=0 leaves everything to the interpreter
-if os.environ.get('CHRONOLOG_JIT', '').lower() not in ('0', 'false', 'off', 'no'):
+# Functions and hot loops are compiled to WebAssembly once they are hot;
+# CHRONOLOG_JIT=0 or CHRONOLOG_PROVING=1 leaves everything to the interpreter without dlopen.
+_proving = os.environ.get('CHRONOLOG_PROVING', '').lower() in ('1', 'true', 'on', 'yes')
+if not _proving and os.environ.get('CHRONOLOG_JIT', '').lower() not in ('0', 'false', 'off', 'no'):
     import chronolog_hot
     chronolog_hot.enable()

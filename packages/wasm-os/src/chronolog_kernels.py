@@ -1608,8 +1608,9 @@ _GLOBALS = ("deopt", "depth", "limit", "deep", "turns", "tag", "overflow", "wait
 class Library:
     """A side module with the kernels of a group of functions, what they share, and the function that Python calls for each."""
 
-    def __init__(self, kernels: list[Kernel]) -> None:
+    def __init__(self, kernels: list[Kernel], no_fallback: bool = False) -> None:
         self.kernels = kernels
+        self.no_fallback = no_fallback
         m = self.m = WasmSideModule()
         m.import_memory()
         m.import_table()
@@ -2551,24 +2552,35 @@ class Library:
         release()
         a.br(fallback)
         a.end()  # away
-        detach()
-        interpret()
+        if self.no_fallback:
+            a.gget(g["_Py_FalseStruct"])
+            a.call(f["Py_IncRef"])
+            a.gget(g["_Py_FalseStruct"])
+            a.ops("ret")
+        else:
+            detach()
+            interpret()
         a.end()  # fallback
-        self.at(a, score)
-        self.at(a, score)
-        a.mem("load")
-        a.i32(FALLBACK_COST)
-        a.ops("add")
-        a.tee(thing)
-        a.mem("store")
-        a.get(thing)
-        a.i32(FALLBACK_LIMIT)
-        a.ops("ge_s")
-        a.if_()
-        detach()
-        a.end()
-        a.get(0, 1, 2, 3)
-        a.call(f["_PyFunction_Vectorcall"])
+        if self.no_fallback:
+            a.gget(g["_Py_FalseStruct"])
+            a.call(f["Py_IncRef"])
+            a.gget(g["_Py_FalseStruct"])
+        else:
+            self.at(a, score)
+            self.at(a, score)
+            a.mem("load")
+            a.i32(FALLBACK_COST)
+            a.ops("add")
+            a.tee(thing)
+            a.mem("store")
+            a.get(thing)
+            a.i32(FALLBACK_LIMIT)
+            a.ops("ge_s")
+            a.if_()
+            detach()
+            a.end()
+            a.get(0, 1, 2, 3)
+            a.call(f["_PyFunction_Vectorcall"])
         self.define(("wrapper", index), a)
 
     def _attach(self, index: int, slot: int) -> None:
@@ -2748,39 +2760,44 @@ def analyse(fns: list[types.FunctionType], params: list[list[str]]) -> list[Kern
     return kernels
 
 
-def _key(kernels: list[Kernel]) -> str:
+def _key(kernels: list[Kernel], no_fallback: bool = False) -> str:
     h = hashlib.sha256()
     for k in kernels:
         constants = [(type(c).__name__, repr(c)) for c in k.code.co_consts]
         guards = [(kind, name, type(value).__name__, repr(value) if type(value) in (int, float, bool) else "") for (kind, name), value in k.guards.items()]
-        h.update(repr((k.fn.__name__, k.params, k.code.co_code, k.code.co_names, k.code.co_varnames, constants, guards, len(k.group))).encode())
+        h.update(repr((k.fn.__name__, k.params, k.code.co_code, k.code.co_names, k.code.co_varnames, constants, guards, len(k.group), no_fallback)).encode())
     return h.hexdigest()[:24]
 
 
-def compile_kernels(fns: list[types.FunctionType], params: list[list[str]]) -> list[dict[str, Any]]:
+def compile_kernels(fns: list[types.FunctionType], params: list[list[str]], *, no_fallback: bool = False, osr: bool = False) -> list[dict[str, Any]]:
     """Compile `fns`, which may call each other, and let calls of them run what was compiled. CompileError leaves them as they are."""
     kernels = analyse(fns, params)
-    key = _key(kernels) if len(fns) == 1 else ""
+    key = _key(kernels, no_fallback=no_fallback) if len(fns) == 1 else ""
     known = _LIBRARIES.get(key)
     if known is not None:
         jit._STATS["cache_hits"] += 1
         module, infos = known
     else:
-        library = Library(kernels)
+        library = Library(kernels, no_fallback=no_fallback)
         data = library.build("_cjit1")
         module = jit._load_or_cache_so("_cjit1", data)
         module._setup(*library.given)
         _KEPT.append(library.given)
-        _MODULES.append(module)
+        if not osr:
+            _MODULES.append(module)
         infos = [{"name": k.fn.__qualname__, "tier": 1, "params": [(name, NAMES.get(kind, kind)) for name, kind in zip(k.code.co_varnames, k.params)],
                   "return": "|".join(NAMES[letter] for letter in k.ret)} for k in kernels]
         if key:
             _LIBRARIES[key] = module, infos
-        jit._STATS["compiled"] += len(fns)
-        jit._STATS["tier1"] += len(fns)
-        jit._STATS["wasm_bytes"] += len(data)
-        for info in infos:
-            jit._STATS["functions"][info["name"]] = info
+        if osr:
+            jit._STATS["osr"] += len(fns)
+            jit._STATS["wasm_bytes"] += len(data)
+        else:
+            jit._STATS["compiled"] += len(fns)
+            jit._STATS["tier1"] += len(fns)
+            jit._STATS["wasm_bytes"] += len(data)
+            for info in infos:
+                jit._STATS["functions"][info["name"]] = info
     for index, fn in enumerate(fns):
         try:
             getattr(module, f"_attach{index}")(fn, sys.getrecursionlimit())

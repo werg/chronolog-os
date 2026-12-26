@@ -1347,15 +1347,17 @@ const SUPPORTED_T2_OPS = new Set([
   'put_var_ref', 'put_var_ref0', 'put_var_ref1', 'put_var_ref2', 'put_var_ref3',
   'set_var_ref', 'set_var_ref0', 'set_var_ref1', 'set_var_ref2', 'set_var_ref3',
   'get_var', 'get_var_undef', 'put_var', 'put_var_init',
+  'make_var_ref', 'get_ref_value', 'put_ref_value',
   'get_field', 'get_field2', 'put_field', 'define_field',
-  'get_array_el', 'get_array_el2', 'put_array_el', 'get_length',
+  'get_array_el', 'get_array_el2', 'put_array_el', 'define_array_el', 'get_length',
+  'delete',
   'to_object', 'to_propkey', 'to_propkey2',
   'inc_loc', 'dec_loc', 'add_loc',
   'neg', 'plus', 'dec', 'inc', 'post_dec', 'post_inc', 'not', 'lnot', 'typeof',
   'add', 'sub', 'mul', 'div', 'mod', 'pow', 'shl', 'sar', 'shr', 'and', 'xor', 'or',
   'lt', 'lte', 'gt', 'gte', 'eq', 'neq', 'strict_eq', 'strict_neq', 'in', 'instanceof',
   'is_undefined', 'is_null', 'is_undefined_or_null', 'typeof_is_undefined', 'typeof_is_function',
-  'call', 'call0', 'call1', 'call2', 'call3', 'tail_call', 'call_method', 'tail_call_method',
+  'call', 'call0', 'call1', 'call2', 'call3', 'tail_call', 'call_method', 'tail_call_method', 'call_constructor',
   'goto', 'goto8', 'goto16', 'if_false', 'if_false8', 'if_true', 'if_true8',
   'return', 'return_undef', 'throw',
 ])
@@ -1363,10 +1365,12 @@ const SUPPORTED_T2_OPS = new Set([
 /** Those that always go to a helper which can throw or run other code; the rest says so where it does. */
 const SETS_PC = new Set([
   'push_this', 'object', 'array_from', 'get_var', 'get_var_undef', 'put_var', 'put_var_init',
-  'get_field', 'get_field2', 'put_field', 'define_field', 'get_array_el', 'get_array_el2', 'put_array_el', 'get_length',
+  'make_var_ref', 'get_ref_value', 'put_ref_value',
+  'get_field', 'get_field2', 'put_field', 'define_field', 'get_array_el', 'get_array_el2', 'put_array_el', 'define_array_el', 'get_length',
+  'delete',
   'to_object', 'to_propkey', 'to_propkey2', 'neg', 'plus', 'dec', 'inc', 'not', 'typeof', 'div', 'mod', 'pow',
   'in', 'instanceof',
-  'call', 'call0', 'call1', 'call2', 'call3', 'tail_call', 'call_method', 'tail_call_method', 'throw',
+  'call', 'call0', 'call1', 'call2', 'call3', 'tail_call', 'call_method', 'tail_call_method', 'call_constructor', 'throw',
 ])
 
 function decodeQuickJsBytecode(buf) {
@@ -1413,6 +1417,7 @@ function stackEffect(ins) {
   if (n === 'call2') return { pop: 3, push: 1 }
   if (n === 'call3') return { pop: 4, push: 1 }
   if (n === 'call_method' || n === 'tail_call_method') return { pop: 2 + ins.operand, push: n === 'tail_call_method' ? 0 : 1 }
+  if (n === 'call_constructor') return { pop: 2 + ins.operand, push: 1 }
   if (n === 'array_from') return { pop: ins.operand, push: 1 }
   switch (n) {
     case 'nop': case 'inc_loc': case 'dec_loc': case 'set_loc_uninitialized':
@@ -1429,7 +1434,7 @@ function stackEffect(ins) {
     case 'get_var_ref': case 'get_var_ref0': case 'get_var_ref1': case 'get_var_ref2': case 'get_var_ref3':
     case 'get_var': case 'get_var_undef':
       return { pop: 0, push: 1 }
-    case 'get_loc0_loc1':
+    case 'get_loc0_loc1': case 'make_var_ref':
       return { pop: 0, push: 2 }
     case 'drop': case 'put_loc': case 'put_loc8': case 'put_loc0': case 'put_loc1': case 'put_loc2': case 'put_loc3':
     case 'put_loc_check':
@@ -1449,7 +1454,7 @@ function stackEffect(ins) {
       return { pop: 1, push: 1 }
     case 'dup': case 'get_field2': case 'post_inc': case 'post_dec':
       return { pop: 1, push: 2 }
-    case 'nip': case 'get_array_el': case 'define_field':
+    case 'nip': case 'get_array_el': case 'define_field': case 'delete':
     case 'add': case 'sub': case 'mul': case 'div': case 'mod': case 'pow':
     case 'shl': case 'sar': case 'shr': case 'and': case 'xor': case 'or':
     case 'lt': case 'lte': case 'gt': case 'gte': case 'eq': case 'neq':
@@ -1459,13 +1464,13 @@ function stackEffect(ins) {
       return { pop: 2, push: 0 }
     case 'swap': case 'get_array_el2': case 'to_propkey2':
       return { pop: 2, push: 2 }
-    case 'dup1': case 'insert2':
+    case 'dup1': case 'insert2': case 'get_ref_value':
       return { pop: 2, push: 3 }
     case 'dup2':
       return { pop: 2, push: 4 }
-    case 'nip1':
+    case 'nip1': case 'define_array_el':
       return { pop: 3, push: 2 }
-    case 'put_array_el':
+    case 'put_array_el': case 'put_ref_value':
       return { pop: 3, push: 0 }
     case 'perm3': case 'rot3l': case 'rot3r':
       return { pop: 3, push: 3 }
@@ -1565,8 +1570,11 @@ function compileBytecodeToWasm(info) {
     defProp: m.importFunc('env', 'jit_js_define_prop_atom', [I32, I64, I64, I32], [I32]),
     getElem: m.importFunc('env', 'jit_js_get_elem', [I32, I64, I64, I32], [I64]),
     setElem: m.importFunc('env', 'jit_js_set_elem', [I32, I64, I64, I64, I32], [I32]),
+    defArrEl: m.importFunc('env', 'jit_js_define_array_el', [I32, I64, I64, I64], [I32]),
     getLen: m.importFunc('env', 'jit_js_get_length', [I32, I64], [I64]),
+    opDelete: m.importFunc('env', 'jit_js_delete', [I32, I64, I64], [I64]),
     call: m.importFunc('env', 'jit_js_call', [I32, I64, I64, I32, I32], [I64]),
+    callCtor: m.importFunc('env', 'jit_js_call_ctor', [I32, I64, I64, I32, I32], [I64]),
     newObj: m.importFunc('env', 'jit_js_new_obj', [I32], [I64]),
     newArr: m.importFunc('env', 'jit_js_new_arr', [I32, I32, I32], [I64]),
     dup: m.importFunc('env', 'jit_js_dup', [I32, I64], [I64]),
@@ -1574,6 +1582,9 @@ function compileBytecodeToWasm(info) {
     cpool: m.importFunc('env', 'jit_js_get_cpool', [I32, I64, I32], [I64]),
     getGlobal: m.importFunc('env', 'jit_js_get_global_atom', [I32, I32, I32], [I64]),
     setGlobal: m.importFunc('env', 'jit_js_set_global_atom', [I32, I32, I64, I32], [I32]),
+    makeVarRef: m.importFunc('env', 'jit_js_make_var_ref', [I32, I32, I32], [I32]),
+    getRefVal: m.importFunc('env', 'jit_js_get_ref_value', [I32, I64, I64], [I64]),
+    putRefVal: m.importFunc('env', 'jit_js_put_ref_value', [I32, I64, I64, I64, I32], [I32]),
     getVarRef: m.importFunc('env', 'jit_js_get_var_ref', [I32, I64, I32], [I64]),
     setVarRef: m.importFunc('env', 'jit_js_set_var_ref', [I32, I64, I32, I64], []),
     pushThis: m.importFunc('env', 'jit_js_push_this', [I32, I64, I32], [I64]),
@@ -1918,6 +1929,16 @@ function compileBytecodeToWasm(info) {
       } else if (n === 'put_var' || n === 'put_var_init') {
         lget(0); i32c(ins.operand); popSlot(sp - 1); i32c(n === 'put_var_init' ? 1 : 0); callF(imp.setGlobal)
         checkExcRc()
+      } else if (n === 'make_var_ref') {
+        lget(0); i32c(ins.operand); lget(lBuf); callF(imp.makeVarRef); checkExcRc()
+        lget(lBuf); e(0x29, 0x03, 0x00); lset(stkLocs[sp])
+        lget(lBuf); e(0x29, 0x03, 0x08); lset(stkLocs[sp + 1])
+      } else if (n === 'get_ref_value') {
+        lget(0); lget(stkLocs[sp - 2]); lget(stkLocs[sp - 1]); callF(imp.getRefVal)
+        checkExcVal(); lset(stkLocs[sp])
+      } else if (n === 'put_ref_value') {
+        lget(0); popSlot(sp - 3); popSlot(sp - 2); popSlot(sp - 1); i32c(isStrict)
+        callF(imp.putRefVal); checkExcRc()
       } else if (n === 'get_field' || n === 'get_field2') {
         const keep = n === 'get_field2' ? 1 : 0
         lget(0); keep ? lget(stkLocs[sp - 1]) : popSlot(sp - 1); i32c(ins.operand); i32c(keep)
@@ -1935,6 +1956,12 @@ function compileBytecodeToWasm(info) {
       } else if (n === 'put_array_el') {
         lget(0); popSlot(sp - 3); popSlot(sp - 2); popSlot(sp - 1); i32c(isStrict)
         callF(imp.setElem); checkExcRc()
+      } else if (n === 'define_array_el') {
+        lget(0); lget(stkLocs[sp - 3]); lget(stkLocs[sp - 2]); popSlot(sp - 1)
+        callF(imp.defArrEl); checkExcRc()
+      } else if (n === 'delete') {
+        lget(0); popSlot(sp - 2); popSlot(sp - 1); callF(imp.opDelete)
+        checkExcVal(); lset(stkLocs[sp - 2])
       } else if (n === 'get_length') {
         lget(0); popSlot(sp - 1); callF(imp.getLen); checkExcVal(); lset(stkLocs[sp - 1])
       } else if (n === 'to_object') {
@@ -2108,6 +2135,20 @@ function compileBytecodeToWasm(info) {
         } else {
           lset(stkLocs[base])
         }
+      } else if (n === 'call_constructor') {
+        const argc = ins.operand
+        const base = sp - argc - 2
+        if (argc > 0) {
+          for (let k = 0; k < argc; k++) {
+            lget(lBuf); popSlot(sp - argc + k); e(0x37, 0x03, ...uleb(k * 8))
+          }
+          lget(0); popSlot(base); popSlot(base + 1); i32c(argc); lget(lBuf)
+          callF(imp.callCtor)
+        } else {
+          lget(0); popSlot(base); popSlot(base + 1); i32c(0); i32c(0)
+          callF(imp.callCtor)
+        }
+        checkExcVal(); lset(stkLocs[base])
       } else if (n === 'goto' || n === 'goto8' || n === 'goto16') {
         emitJumpTo(ins.target, ins)
         terminated = true
@@ -2165,30 +2206,996 @@ function compileBytecodeToWasm(info) {
   return m.build(16)
 }
 
+// --- OSR (On-Stack Replacement) for Single-Call & Top-Level Hot Loops -------
+
+const OSR_FAST_OPS = new Set([
+  'nop', 'push_i32', 'push_i8', 'push_i16', 'push_const', 'push_const8',
+  'push_false', 'push_true', 'push_minus1', 'push_0', 'push_1', 'push_2',
+  'push_3', 'push_4', 'push_5', 'push_6', 'push_7',
+  'drop', 'nip', 'nip1', 'dup', 'dup1', 'dup2', 'insert2', 'insert3', 'perm3', 'perm4', 'swap', 'rot3l', 'rot3r',
+  'get_loc', 'get_loc8', 'get_loc0', 'get_loc1', 'get_loc2', 'get_loc3', 'get_loc0_loc1',
+  'put_loc', 'put_loc8', 'put_loc0', 'put_loc1', 'put_loc2', 'put_loc3',
+  'set_loc', 'set_loc8', 'set_loc0', 'set_loc1', 'set_loc2', 'set_loc3',
+  'get_loc_check', 'put_loc_check',
+  'get_arg', 'get_arg0', 'get_arg1', 'get_arg2', 'get_arg3',
+  'put_arg', 'put_arg0', 'put_arg1', 'put_arg2', 'put_arg3',
+  'set_arg', 'set_arg0', 'set_arg1', 'set_arg2', 'set_arg3',
+  'get_var', 'get_var_undef', 'put_var', 'make_var_ref', 'get_ref_value', 'put_ref_value',
+  'inc_loc', 'dec_loc', 'add_loc',
+  'neg', 'plus', 'dec', 'inc', 'post_dec', 'post_inc', 'not', 'lnot',
+  'add', 'sub', 'mul', 'div', 'mod', 'shl', 'sar', 'shr', 'and', 'xor', 'or',
+  'lt', 'lte', 'gt', 'gte', 'eq', 'neq', 'strict_eq', 'strict_neq',
+  'goto', 'goto8', 'goto16', 'if_false', 'if_false8', 'if_true', 'if_true8',
+])
+
+function findOsrLoop(buf, targetPc) {
+  const tab = getOpcodeTable()
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  const raw = []
+  let pc = targetPc
+  let backedgeIdx = -1
+  while (pc < buf.length && raw.length < 300) {
+    const op = buf[pc]
+    const meta = tab[op]
+    if (!meta) break
+    const [name, size] = meta
+    if (pc + size > buf.length) break
+    let operand = 0
+    if (size === 2) {
+      operand = (name === 'push_i8' || name === 'goto8' || name === 'if_false8' || name === 'if_true8')
+        ? dv.getInt8(pc + 1) : dv.getUint8(pc + 1)
+    } else if (size === 3) {
+      operand = (name === 'push_i16' || name === 'goto16')
+        ? dv.getInt16(pc + 1, true) : dv.getUint16(pc + 1, true)
+    } else if (size === 5) {
+      operand = (name === 'push_i32' || name === 'goto' || name === 'if_false' || name === 'if_true')
+        ? dv.getInt32(pc + 1, true) : dv.getUint32(pc + 1, true)
+    }
+    let target = -1
+    if (name === 'goto' || name === 'goto8' || name === 'goto16' ||
+        name === 'if_false' || name === 'if_false8' || name === 'if_true' || name === 'if_true8') {
+      target = (pc + 1) + operand
+    }
+    const ins = { pc, nextPc: pc + size, op, name, operand, target }
+    raw.push(ins)
+    if ((name === 'goto' || name === 'goto8' || name === 'goto16') && target === targetPc) {
+      backedgeIdx = raw.length - 1
+    }
+    if (backedgeIdx >= 0 && (name === 'return' || name === 'return_undef' || name === 'throw')) break
+    pc += size
+  }
+  if (backedgeIdx < 0) throw new Error('JS_JIT_OSR: no backedge')
+
+  const loopInsns = raw.slice(0, backedgeIdx + 1)
+  const loopEndPc = loopInsns[backedgeIdx].nextPc
+  const byOff = new Map()
+  for (let i = 0; i < loopInsns.length; i++) byOff.set(loopInsns[i].pc, i)
+
+  let exitPc = -1
+  for (const ins of loopInsns) {
+    if (!SUPPORTED_T2_OPS.has(ins.name)) throw new Error('JS_JIT_OSR: unsupported ' + ins.name)
+    if (ins.name === 'return' || ins.name === 'return_undef' || ins.name === 'tail_call' ||
+        ins.name === 'tail_call_method' || ins.name === 'set_loc_uninitialized') {
+      throw new Error('JS_JIT_OSR: non-loop exit ' + ins.name)
+    }
+    if (ins.target >= 0) {
+      if (ins.target < targetPc) throw new Error('JS_JIT_OSR: jump before header')
+      if (ins.target >= loopEndPc) {
+        if (exitPc < 0) exitPc = ins.target
+        else if (exitPc !== ins.target) throw new Error('JS_JIT_OSR: multiple exits')
+      } else if (!byOff.has(ins.target)) {
+        throw new Error('JS_JIT_OSR: invalid internal jump')
+      }
+    }
+  }
+  if (exitPc < 0) throw new Error('JS_JIT_OSR: no loop exit')
+
+  const leaders = new Set([0])
+  for (let i = 0; i < loopInsns.length; i++) {
+    const ins = loopInsns[i]
+    if (ins.target >= 0) {
+      if (ins.target < loopEndPc) leaders.add(byOff.get(ins.target))
+      if (i + 1 < loopInsns.length) leaders.add(i + 1)
+    } else if (ins.name === 'throw') {
+      if (i + 1 < loopInsns.length) leaders.add(i + 1)
+    }
+  }
+  const sortedLeaders = [...leaders].sort((a, b) => a - b)
+  const blockOfInsn = new Map()
+  const blocks = []
+  for (let bi = 0; bi < sortedLeaders.length; bi++) {
+    const start = sortedLeaders[bi]
+    const end = bi + 1 < sortedLeaders.length ? sortedLeaders[bi + 1] : loopInsns.length
+    blocks.push({ id: bi, start, end })
+    blockOfInsn.set(start, bi)
+  }
+  if (blocks.length > 64) throw new Error('JS_JIT_OSR: too many blocks')
+
+  const spAt = new Int32Array(loopInsns.length).fill(-1)
+  spAt[0] = 0
+  const work = [0]
+  let maxSp = 2
+  while (work.length) {
+    const idx = work.pop()
+    const ins = loopInsns[idx]
+    const sp = spAt[idx]
+    const eff = stackEffect(ins)
+    if (sp < eff.pop) throw new Error('JS_JIT_OSR: stack underflow')
+    const nextSp = sp - eff.pop + eff.push
+    if (nextSp > maxSp) maxSp = nextSp
+    const isUncond = ins.name === 'goto' || ins.name === 'goto8' || ins.name === 'goto16'
+    if (ins.target >= 0) {
+      if (ins.target === exitPc) {
+        if (nextSp !== 0) throw new Error('JS_JIT_OSR: non-zero exit stack')
+      } else {
+        const ti = byOff.get(ins.target)
+        if (ins.target === targetPc && nextSp !== 0) throw new Error('JS_JIT_OSR: non-zero header stack')
+        if (spAt[ti] === -1) { spAt[ti] = nextSp; work.push(ti) }
+        else if (spAt[ti] !== nextSp) throw new Error('JS_JIT_OSR: stack depth mismatch')
+      }
+    }
+    if (!isUncond && ins.name !== 'throw' && idx + 1 < loopInsns.length) {
+      if (spAt[idx + 1] === -1) { spAt[idx + 1] = nextSp; work.push(idx + 1) }
+      else if (spAt[idx + 1] !== nextSp) throw new Error('JS_JIT_OSR: fallthrough stack mismatch')
+    }
+  }
+  return { loopInsns, byOff, blocks, blockOfInsn, spAt, maxSp, targetPc, loopEndPc, exitPc }
+}
+
+/**
+ * Fast Unboxed Tier 1 OSR compiler for numeric loops (both 1-call function loops over var_buf/arg_buf
+ * and top-level eval loops over global data-property vars). Runs entirely in Wasm f64/i32 registers!
+ */
+function compileFastOsrToWasm(info, loop, pollInterrupts) {
+  const { loopInsns, byOff, blocks, blockOfInsn, spAt, maxSp, targetPc, exitPc } = loop
+  for (const ins of loopInsns) {
+    if (!OSR_FAST_OPS.has(ins.name)) throw new Error('JS_JIT_OSR_FAST: ' + ins.name)
+  }
+
+  // Analyze referenced args, vars, globals, cpool indices and verify clean make_var_ref stack typing
+  const refArgs = new Map()   // idx -> { written }
+  const refVars = new Map()   // idx -> { written }
+  const refGlobs = new Map()  // atom -> { written }
+  const refCpool = new Set()
+  const mark = (map, k, w) => { const cur = map.get(k); if (!cur) map.set(k, { written: w }); else if (w) cur.written = true }
+
+  // Abstract stack type pass (tracks 'num' vs 'bool' vs { grefObj: atom } vs { grefKey: atom })
+  const absAt = new Array(loopInsns.length).fill(null)
+  const sameAbs = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+  absAt[0] = []
+  const work = [0]
+  while (work.length) {
+    const idx = work.pop()
+    const ins = loopInsns[idx]
+    const n = ins.name
+    const st = [...absAt[idx]]
+    const popN = k => { const r = st.splice(st.length - k, k); if (r.length !== k) throw new Error('JS_JIT_OSR_FAST: underflow'); return r }
+    const needNum = v => { if (v !== 'num') throw new Error('JS_JIT_OSR_FAST: non-num') }
+    const needVal = v => { if (v !== 'num' && v !== 'bool') throw new Error('JS_JIT_OSR_FAST: non-val') }
+
+    if (n === 'nop') { /* ok */ }
+    else if (n === 'push_i32' || n === 'push_i8' || n === 'push_i16' || n === 'push_minus1' ||
+             (n.startsWith('push_') && n.length === 6 && n[5] >= '0' && n[5] <= '7')) { st.push('num') }
+    else if (n === 'push_const' || n === 'push_const8') { refCpool.add(ins.operand); st.push('num') }
+    else if (n === 'push_true' || n === 'push_false') { st.push('bool') }
+    else if (n === 'drop') { popN(1) }
+    else if (n === 'nip') { const [a, b] = popN(2); st.push(b) }
+    else if (n === 'nip1') { const [a, b, c] = popN(3); st.push(b, c) }
+    else if (n === 'dup') { const a = st[st.length - 1]; needVal(a); st.push(a) }
+    else if (n === 'dup1') { const [a, b] = popN(2); needVal(a); st.push(a, a, b) }
+    else if (n === 'dup2') { const [a, b] = popN(2); needVal(a); needVal(b); st.push(a, b, a, b) }
+    else if (n === 'swap') { const [a, b] = popN(2); st.push(b, a) }
+    else if (n === 'insert2') { const [a, b] = popN(2); needVal(b); st.push(b, a, b) }
+    else if (n === 'insert3') { const [a, b, c] = popN(3); needVal(c); st.push(c, a, b, c) }
+    else if (n === 'perm3') { const [a, b, c] = popN(3); st.push(b, a, c) }
+    else if (n === 'perm4') { const [a, b, c, d] = popN(4); st.push(c, a, b, d) }
+    else if (n === 'rot3l') { const [a, b, c] = popN(3); st.push(b, c, a) }
+    else if (n === 'rot3r') { const [a, b, c] = popN(3); st.push(c, a, b) }
+    else if (n === 'get_loc0_loc1') { mark(refVars, 0, false); mark(refVars, 1, false); st.push('num', 'num') }
+    else if (n.startsWith('get_loc')) {
+      const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+      mark(refVars, vi, false); st.push('num')
+    } else if (n.startsWith('put_loc')) {
+      const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+      needNum(popN(1)[0]); mark(refVars, vi, true)
+    } else if (n.startsWith('set_loc')) {
+      const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+      needNum(st[st.length - 1]); mark(refVars, vi, true)
+    } else if (n.startsWith('get_arg')) {
+      const ai = n.length === 8 ? Number(n[7]) : ins.operand
+      mark(refArgs, ai, false); st.push('num')
+    } else if (n.startsWith('put_arg')) {
+      const ai = n.length === 8 ? Number(n[7]) : ins.operand
+      needNum(popN(1)[0]); mark(refArgs, ai, true)
+    } else if (n.startsWith('set_arg')) {
+      const ai = n.length === 8 ? Number(n[7]) : ins.operand
+      needNum(st[st.length - 1]); mark(refArgs, ai, true)
+    } else if (n === 'inc_loc' || n === 'dec_loc') {
+      mark(refVars, ins.operand, true)
+    } else if (n === 'add_loc') {
+      needNum(popN(1)[0]); mark(refVars, ins.operand, true)
+    } else if (n === 'get_var' || n === 'get_var_undef') {
+      mark(refGlobs, ins.operand, false); st.push('num')
+    } else if (n === 'put_var') {
+      needNum(popN(1)[0]); mark(refGlobs, ins.operand, true)
+    } else if (n === 'make_var_ref') {
+      mark(refGlobs, ins.operand, false)
+      st.push('grefO:' + ins.operand, 'grefK:' + ins.operand)
+    } else if (n === 'get_ref_value') {
+      const o = st[st.length - 2], k = st[st.length - 1]
+      if (typeof o !== 'string' || !o.startsWith('grefO:') || k !== 'grefK:' + o.slice(6)) throw new Error('JS_JIT_OSR_FAST: bad ref')
+      mark(refGlobs, Number(o.slice(6)), false)
+      st.push('num')
+    } else if (n === 'put_ref_value') {
+      const [o, k, v] = popN(3)
+      if (typeof o !== 'string' || !o.startsWith('grefO:') || k !== 'grefK:' + o.slice(6)) throw new Error('JS_JIT_OSR_FAST: bad put_ref')
+      needNum(v)
+      mark(refGlobs, Number(o.slice(6)), true)
+    } else if (n === 'neg' || n === 'plus' || n === 'inc' || n === 'dec' || n === 'not') {
+      needNum(popN(1)[0]); st.push('num')
+    } else if (n === 'post_inc' || n === 'post_dec') {
+      needNum(popN(1)[0]); st.push('num', 'num')
+    } else if (n === 'lnot') {
+      needVal(popN(1)[0]); st.push('bool')
+    } else if (n === 'add' || n === 'sub' || n === 'mul' || n === 'div' || n === 'mod' ||
+               n === 'shl' || n === 'sar' || n === 'shr' || n === 'and' || n === 'xor' || n === 'or') {
+      const [a, b] = popN(2); needNum(a); needNum(b); st.push('num')
+    } else if (n === 'lt' || n === 'lte' || n === 'gt' || n === 'gte' ||
+               n === 'eq' || n === 'neq' || n === 'strict_eq' || n === 'strict_neq') {
+      const [a, b] = popN(2)
+      if (a !== b && (n === 'strict_eq' || n === 'strict_neq')) throw new Error('JS_JIT_OSR_FAST: mixed strict cmp')
+      needVal(a); needVal(b); st.push('bool')
+    } else if (n === 'if_false' || n === 'if_false8' || n === 'if_true' || n === 'if_true8') {
+      needVal(popN(1)[0])
+    } else if (n === 'goto' || n === 'goto8' || n === 'goto16') { /* ok */ }
+    else throw new Error('JS_JIT_OSR_FAST: unhandled ' + n)
+
+    const isUncond = n === 'goto' || n === 'goto8' || n === 'goto16'
+    if (ins.target >= 0 && ins.target !== exitPc) {
+      const ti = byOff.get(ins.target)
+      if (!absAt[ti]) { absAt[ti] = st; work.push(ti) }
+      else if (!sameAbs(absAt[ti], st)) throw new Error('JS_JIT_OSR_FAST: type merge mismatch')
+    }
+    if (!isUncond && idx + 1 < loopInsns.length) {
+      if (!absAt[idx + 1]) { absAt[idx + 1] = st; work.push(idx + 1) }
+      else if (!sameAbs(absAt[idx + 1], st)) throw new Error('JS_JIT_OSR_FAST: fallthrough type mismatch')
+    }
+  }
+
+  // Build Wasm side module
+  const m = new WasmSideBuilder()
+  m.importMemory()
+  m.importTable()
+  m.importGlobal('env', '__memory_base', I32, false)
+  m.importGlobal('env', '__table_base', I32, false)
+
+  const imp = {
+    argF64: m.importFunc('env', 'js_jit_arg_f64', [I32, I32, I32, I32], [I32]),
+    slotSetF64: m.importFunc('env', 'js_jit_slot_set_f64', [I32, I32, I32, F64], []),
+    globGetF64: m.importFunc('env', 'js_jit_global_get_f64', [I32, I32, I32, I32], [I32]),
+    globSetF64: m.importFunc('env', 'js_jit_global_set_f64', [I32, I32, F64], []),
+    cpoolF64: m.importFunc('env', 'js_jit_cpool_f64', [I32, I32, I32, I32], [I32]),
+    fmod: m.importFunc('env', 'js_jit_fmod', [F64, F64], [F64]),
+    pollInt: m.importFunc('env', 'jit_js_poll_interrupts', [I32], [I32]),
+  }
+  imp.toInt32 = emitToInt32(m)
+
+  // Signature: (ctx: 0, func_ptr: 1, this_ptr: 2, argc: 3, arg_buf: 4, var_buf: 5, scratch_buf: 6, iters_out: 7) -> i32
+  const entryIdx = m.reserveFunc([I32, I32, I32, I32, I32, I32, I32, I32], [I32])
+  const code = []
+  const extra = []
+  const alloc = wt => { const idx = 8 + extra.length; extra.push(wt); return idx }
+
+  const lPc = alloc(I32)
+  const lIters = alloc(I32)
+  const tmpF64A = alloc(F64), tmpF64B = alloc(F64)
+  const tmpI32A = alloc(I32), tmpI32B = alloc(I32)
+
+  const argLoc = new Map()
+  for (const ai of refArgs.keys()) argLoc.set(ai, alloc(F64))
+  const varLoc = new Map()
+  for (const vi of refVars.keys()) varLoc.set(vi, alloc(F64))
+  const globLoc = new Map()
+  for (const at of refGlobs.keys()) globLoc.set(at, alloc(F64))
+  const cpoolLoc = new Map()
+  for (const ci of refCpool) cpoolLoc.set(ci, alloc(F64))
+  const stkLoc = Array.from({ length: maxSp }, () => alloc(F64))
+
+  const e = (...bs) => { for (const b of bs) code.push(b) }
+  const lget = i => e(0x20, ...uleb(i))
+  const lset = i => e(0x21, ...uleb(i))
+  const ltee = i => e(0x22, ...uleb(i))
+  const i32c = v => e(0x41, ...sleb(v))
+  const f64c = v => e(0x44, ...f64Bytes(v))
+  const callF = f => e(0x10, ...uleb(f))
+
+  const f64ToI32 = () => {
+    ltee(tmpF64A)
+    e(0x99); f64c(2147483648.0); e(0x63)
+    e(0x04, I32)
+    lget(tmpF64A); e(0xfc, 0x02)
+    e(0x05)
+    lget(tmpF64A); callF(imp.toInt32)
+    e(0x0b)
+  }
+
+  // Prolog: unbox & guard all referenced args, vars, globals, cpool constants into f64 registers
+  const failBail = () => { e(0x45, 0x04, VOID); i32c(0); e(0x0f, 0x0b) }
+  for (const [ai] of refArgs) {
+    i32c(ai); lget(3); e(0x48); failBail() // ai < argc
+    lget(0); lget(4); i32c(ai); lget(6); callF(imp.argF64); failBail()
+    lget(6); e(0x2b, 0x03, 0x00); lset(argLoc.get(ai))
+  }
+  for (const [vi] of refVars) {
+    lget(0); lget(5); i32c(vi); lget(6); callF(imp.argF64); failBail()
+    lget(6); e(0x2b, 0x03, 0x00); lset(varLoc.get(vi))
+  }
+  for (const [at, meta] of refGlobs) {
+    lget(0); i32c(at); i32c(meta.written ? 1 : 0); lget(6); callF(imp.globGetF64); failBail()
+    lget(6); e(0x2b, 0x03, 0x00); lset(globLoc.get(at))
+  }
+  for (const ci of refCpool) {
+    lget(0); lget(1); i32c(ci); lget(6); callF(imp.cpoolF64); failBail()
+    lget(6); e(0x2b, 0x03, 0x00); lset(cpoolLoc.get(ci))
+  }
+
+  const N = blocks.length
+  e(0x02, VOID) // $exit
+  e(0x03, VOID) // $dispatch
+  for (let bi = 0; bi < N; bi++) e(0x02, VOID)
+  lget(lPc)
+  e(0x0e, ...uleb(N))
+  for (let bi = 0; bi < N; bi++) e(...uleb(bi))
+  e(...uleb(0))
+
+  for (let bi = 0; bi < N; bi++) {
+    e(0x0b)
+    const blk = blocks[bi]
+    const brDispatch = N - 1 - bi
+    const brExit = N - bi
+
+    const emitJump = (tgtPc, ins, extraD = 0) => {
+      if (tgtPc === exitPc) {
+        e(0x0c, ...uleb(brExit + extraD))
+        return
+      }
+      if (tgtPc <= ins.pc) {
+        lget(lIters); i32c(1); e(0x6a); ltee(lIters)
+        if (pollInterrupts) {
+          i32c(65535); e(0x71, 0x45, 0x04, VOID)
+          lget(0); callF(imp.pollInt)
+          e(0x04, VOID); i32c(0); e(0x0f, 0x0b, 0x0b)
+        } else {
+          e(0x1a)
+        }
+      }
+      i32c(blockOfInsn.get(byOff.get(tgtPc))); lset(lPc)
+      e(0x0c, ...uleb(brDispatch + extraD))
+    }
+
+    let terminated = false
+    for (let ii = blk.start; ii < blk.end; ii++) {
+      const ins = loopInsns[ii]
+      const sp = spAt[ii]
+      if (sp < 0) { terminated = true; break }
+      const n = ins.name
+      const st = absAt[ii]
+
+      if (n === 'nop' || n === 'make_var_ref') continue
+      else if (n === 'push_i32' || n === 'push_i8' || n === 'push_i16') { f64c(ins.operand); lset(stkLoc[sp]) }
+      else if (n === 'push_minus1') { f64c(-1); lset(stkLoc[sp]) }
+      else if (n.startsWith('push_') && n.length === 6 && n[5] >= '0' && n[5] <= '7') { f64c(Number(n[5])); lset(stkLoc[sp]) }
+      else if (n === 'push_const' || n === 'push_const8') { lget(cpoolLoc.get(ins.operand)); lset(stkLoc[sp]) }
+      else if (n === 'push_true') { f64c(1); lset(stkLoc[sp]) }
+      else if (n === 'push_false') { f64c(0); lset(stkLoc[sp]) }
+      else if (n === 'drop') { /* nothing */ }
+      else if (n === 'nip') { lget(stkLoc[sp - 1]); lset(stkLoc[sp - 2]) }
+      else if (n === 'nip1') { lget(stkLoc[sp - 2]); lset(stkLoc[sp - 3]); lget(stkLoc[sp - 1]); lset(stkLoc[sp - 2]) }
+      else if (n === 'dup') { lget(stkLoc[sp - 1]); lset(stkLoc[sp]) }
+      else if (n === 'dup1') { lget(stkLoc[sp - 1]); lset(stkLoc[sp]); lget(stkLoc[sp - 2]); lset(stkLoc[sp - 1]) }
+      else if (n === 'dup2') { lget(stkLoc[sp - 2]); lset(stkLoc[sp]); lget(stkLoc[sp - 1]); lset(stkLoc[sp + 1]) }
+      else if (n === 'swap') { lget(stkLoc[sp - 2]); lset(tmpF64A); lget(stkLoc[sp - 1]); lset(stkLoc[sp - 2]); lget(tmpF64A); lset(stkLoc[sp - 1]) }
+      else if (n === 'insert2') { lget(stkLoc[sp - 1]); lset(stkLoc[sp]); lget(stkLoc[sp - 2]); lset(stkLoc[sp - 1]); lget(stkLoc[sp]); lset(stkLoc[sp - 2]) }
+      else if (n === 'insert3') { lget(stkLoc[sp - 1]); lset(stkLoc[sp]); lget(stkLoc[sp - 2]); lset(stkLoc[sp - 1]); lget(stkLoc[sp - 3]); lset(stkLoc[sp - 2]); lget(stkLoc[sp]); lset(stkLoc[sp - 3]) }
+      else if (n === 'perm3') { lget(stkLoc[sp - 2]); lset(tmpF64A); lget(stkLoc[sp - 3]); lset(stkLoc[sp - 2]); lget(tmpF64A); lset(stkLoc[sp - 3]) }
+      else if (n === 'perm4') { lget(stkLoc[sp - 2]); lset(tmpF64A); lget(stkLoc[sp - 3]); lset(stkLoc[sp - 2]); lget(stkLoc[sp - 4]); lset(stkLoc[sp - 3]); lget(tmpF64A); lset(stkLoc[sp - 4]) }
+      else if (n === 'rot3l') { lget(stkLoc[sp - 3]); lset(tmpF64A); lget(stkLoc[sp - 2]); lset(stkLoc[sp - 3]); lget(stkLoc[sp - 1]); lset(stkLoc[sp - 2]); lget(tmpF64A); lset(stkLoc[sp - 1]) }
+      else if (n === 'rot3r') { lget(stkLoc[sp - 1]); lset(tmpF64A); lget(stkLoc[sp - 2]); lset(stkLoc[sp - 1]); lget(stkLoc[sp - 3]); lset(stkLoc[sp - 2]); lget(tmpF64A); lset(stkLoc[sp - 3]) }
+      else if (n === 'get_loc0_loc1') { lget(varLoc.get(0)); lset(stkLoc[sp]); lget(varLoc.get(1)); lset(stkLoc[sp + 1]) }
+      else if (n.startsWith('get_loc')) {
+        const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+        lget(varLoc.get(vi)); lset(stkLoc[sp])
+      } else if (n.startsWith('put_loc')) {
+        const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+        lget(stkLoc[sp - 1]); lset(varLoc.get(vi))
+      } else if (n.startsWith('set_loc')) {
+        const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+        lget(stkLoc[sp - 1]); lset(varLoc.get(vi))
+      } else if (n.startsWith('get_arg')) {
+        const ai = n.length === 8 ? Number(n[7]) : ins.operand
+        lget(argLoc.get(ai)); lset(stkLoc[sp])
+      } else if (n.startsWith('put_arg')) {
+        const ai = n.length === 8 ? Number(n[7]) : ins.operand
+        lget(stkLoc[sp - 1]); lset(argLoc.get(ai))
+      } else if (n.startsWith('set_arg')) {
+        const ai = n.length === 8 ? Number(n[7]) : ins.operand
+        lget(stkLoc[sp - 1]); lset(argLoc.get(ai))
+      } else if (n === 'inc_loc' || n === 'dec_loc') {
+        const vl = varLoc.get(ins.operand)
+        lget(vl); f64c(n === 'inc_loc' ? 1 : -1); e(0xa0); lset(vl)
+      } else if (n === 'add_loc') {
+        const vl = varLoc.get(ins.operand)
+        lget(vl); lget(stkLoc[sp - 1]); e(0xa0); lset(vl)
+      } else if (n === 'get_var' || n === 'get_var_undef') {
+        lget(globLoc.get(ins.operand)); lset(stkLoc[sp])
+      } else if (n === 'put_var') {
+        lget(stkLoc[sp - 1]); lset(globLoc.get(ins.operand))
+      } else if (n === 'get_ref_value') {
+        const at = Number(st[st.length - 2].slice(6))
+        lget(globLoc.get(at)); lset(stkLoc[sp])
+      } else if (n === 'put_ref_value') {
+        const at = Number(st[st.length - 3].slice(6))
+        lget(stkLoc[sp - 1]); lset(globLoc.get(at))
+      } else if (n === 'plus') { /* f64 already */ }
+      else if (n === 'neg') { lget(stkLoc[sp - 1]); e(0x9a); lset(stkLoc[sp - 1]) }
+      else if (n === 'inc' || n === 'dec') { lget(stkLoc[sp - 1]); f64c(n === 'inc' ? 1 : -1); e(0xa0); lset(stkLoc[sp - 1]) }
+      else if (n === 'post_inc' || n === 'post_dec') {
+        lget(stkLoc[sp - 1]); f64c(n === 'post_inc' ? 1 : -1); e(0xa0); lset(stkLoc[sp])
+      } else if (n === 'not') {
+        lget(stkLoc[sp - 1]); f64ToI32(); i32c(-1); e(0x73, 0xb7); lset(stkLoc[sp - 1])
+      } else if (n === 'lnot') {
+        lget(stkLoc[sp - 1]); e(0x99); f64c(0); e(0x64, 0x45, 0xb8); lset(stkLoc[sp - 1])
+      } else if (n === 'add' || n === 'sub' || n === 'mul' || n === 'div') {
+        lget(stkLoc[sp - 2]); lget(stkLoc[sp - 1]); e({ add: 0xa0, sub: 0xa1, mul: 0xa2, div: 0xa3 }[n]); lset(stkLoc[sp - 2])
+      } else if (n === 'mod') {
+        lget(stkLoc[sp - 2]); ltee(tmpF64A); e(0xfc, 0x02); ltee(tmpI32A); e(0xb7); lget(tmpF64A); e(0x61)
+        lget(stkLoc[sp - 1]); ltee(tmpF64B); e(0xfc, 0x02); ltee(tmpI32B); e(0xb7); lget(tmpF64B); e(0x61, 0x71)
+        lget(tmpI32B); i32c(0); e(0x47, 0x71)
+        e(0x04, F64)
+        lget(tmpI32A); lget(tmpI32B); e(0x6f, 0xb7); lget(tmpF64A); e(0xa6)
+        e(0x05)
+        lget(tmpF64A); lget(tmpF64B); callF(imp.fmod)
+        e(0x0b)
+        lset(stkLoc[sp - 2])
+      } else if (n === 'shl' || n === 'sar' || n === 'shr' || n === 'and' || n === 'xor' || n === 'or') {
+        lget(stkLoc[sp - 2]); f64ToI32(); lset(tmpI32A)
+        lget(stkLoc[sp - 1]); f64ToI32(); lset(tmpI32B)
+        lget(tmpI32A); lget(tmpI32B)
+        e({ shl: 0x74, sar: 0x75, shr: 0x76, and: 0x71, xor: 0x73, or: 0x72 }[n])
+        e(n === 'shr' ? 0xb8 : 0xb7)
+        lset(stkLoc[sp - 2])
+      } else if (n === 'lt' || n === 'lte' || n === 'gt' || n === 'gte' ||
+                 n === 'eq' || n === 'neq' || n === 'strict_eq' || n === 'strict_neq') {
+        lget(stkLoc[sp - 2]); lget(stkLoc[sp - 1])
+        e({ lt: 0x63, lte: 0x65, gt: 0x64, gte: 0x66, eq: 0x61, neq: 0x62, strict_eq: 0x61, strict_neq: 0x62 }[n], 0xb8)
+        lset(stkLoc[sp - 2])
+      } else if (n === 'goto' || n === 'goto8' || n === 'goto16') {
+        emitJump(ins.target, ins); terminated = true
+      } else if (n === 'if_false' || n === 'if_false8' || n === 'if_true' || n === 'if_true8') {
+        const onTrue = n === 'if_true' || n === 'if_true8'
+        lget(stkLoc[sp - 1]); e(0x99); f64c(0); e(0x64)
+        if (!onTrue) e(0x45)
+        e(0x04, VOID); emitJump(ins.target, ins, 1); e(0x0b)
+      }
+    }
+    if (!terminated) {
+      if (bi + 1 < N) { i32c(bi + 1); lset(lPc); e(0x0c, ...uleb(brDispatch)) }
+      else e(0x0c, ...uleb(brExit))
+    }
+  }
+
+  e(0x0b) // end $dispatch
+  e(0x0b) // end $exit
+
+  // Write back modified f64 registers into arg_buf, var_buf, and global vars!
+  for (const [ai, meta] of refArgs) {
+    if (meta.written) { lget(0); lget(4); i32c(ai); lget(argLoc.get(ai)); callF(imp.slotSetF64) }
+  }
+  for (const [vi, meta] of refVars) {
+    if (meta.written) { lget(0); lget(5); i32c(vi); lget(varLoc.get(vi)); callF(imp.slotSetF64) }
+  }
+  for (const [at, meta] of refGlobs) {
+    if (meta.written) { lget(0); i32c(at); lget(globLoc.get(at)); callF(imp.globSetF64) }
+  }
+  lget(7); lget(lIters); e(0x36, 0x02, 0x00) // *iters_out = lIters
+  i32c(1) // success: advance pc to exitPc
+  m.defineFunc(entryIdx, extra, code)
+  m.exportFunc('jit_osr', entryIdx)
+  return m.build(16)
+}
+
+/**
+ * General Dynamic Tier 2 OSR compiler for arbitrary loops (objects, strings, arrays, properties, calls).
+ */
+function compileTier2OsrToWasm(info, loop) {
+  const { loopInsns, byOff, blocks, blockOfInsn, spAt, maxSp, exitPc } = loop
+  const refArgs = new Map()
+  const refVars = new Map()
+  const mark = (map, k, w) => { const cur = map.get(k); if (!cur) map.set(k, { written: w }); else if (w) cur.written = true }
+  for (const ins of loopInsns) {
+    const n = ins.name
+    if (n === 'get_loc0_loc1') { mark(refVars, 0, false); mark(refVars, 1, false) }
+    else if (n.startsWith('get_loc')) mark(refVars, n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand, false)
+    else if (n.startsWith('put_loc') || n.startsWith('set_loc')) mark(refVars, n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand, true)
+    else if (n === 'inc_loc' || n === 'dec_loc' || n === 'add_loc') mark(refVars, ins.operand, true)
+    else if (n.startsWith('get_arg')) mark(refArgs, n.length === 8 ? Number(n[7]) : ins.operand, false)
+    else if (n.startsWith('put_arg') || n.startsWith('set_arg')) mark(refArgs, n.length === 8 ? Number(n[7]) : ins.operand, true)
+  }
+
+  const totalSlots = refArgs.size + refVars.size + maxSp + 14
+  if (totalSlots * (blocks.length + 4) > 24000) throw new Error('JS_JIT_OSR: compile budget')
+
+  const m = new WasmSideBuilder()
+  m.importMemory()
+  m.importTable()
+  m.importGlobal('env', '__memory_base', I32, false)
+  m.importGlobal('env', '__table_base', I32, false)
+
+  const imp = {
+    add: m.importFunc('env', 'jit_js_add', [I32, I64, I64], [I64]),
+    arith: m.importFunc('env', 'jit_js_arith', [I32, I64, I64, I32], [I64]),
+    logic: m.importFunc('env', 'jit_js_logic', [I32, I64, I64, I32], [I64]),
+    rel: m.importFunc('env', 'jit_js_rel', [I32, I64, I64, I32], [I64]),
+    eq: m.importFunc('env', 'jit_js_eq', [I32, I64, I64, I32], [I64]),
+    strictEq: m.importFunc('env', 'jit_js_strict_eq', [I32, I64, I64, I32], [I64]),
+    unary: m.importFunc('env', 'jit_js_unary', [I32, I64, I32], [I64]),
+    opIn: m.importFunc('env', 'jit_js_in', [I32, I64, I64], [I64]),
+    opInstanceof: m.importFunc('env', 'jit_js_instanceof', [I32, I64, I64], [I64]),
+    toBool: m.importFunc('env', 'jit_js_to_bool', [I32, I64], [I32]),
+    getProp: m.importFunc('env', 'jit_js_get_prop_atom', [I32, I64, I32, I32], [I64]),
+    setProp: m.importFunc('env', 'jit_js_set_prop_atom', [I32, I64, I64, I32, I32], [I32]),
+    defProp: m.importFunc('env', 'jit_js_define_prop_atom', [I32, I64, I64, I32], [I32]),
+    getElem: m.importFunc('env', 'jit_js_get_elem', [I32, I64, I64, I32], [I64]),
+    setElem: m.importFunc('env', 'jit_js_set_elem', [I32, I64, I64, I64, I32], [I32]),
+    defArrEl: m.importFunc('env', 'jit_js_define_array_el', [I32, I64, I64, I64], [I32]),
+    getLen: m.importFunc('env', 'jit_js_get_length', [I32, I64], [I64]),
+    opDelete: m.importFunc('env', 'jit_js_delete', [I32, I64, I64], [I64]),
+    call: m.importFunc('env', 'jit_js_call', [I32, I64, I64, I32, I32], [I64]),
+    callCtor: m.importFunc('env', 'jit_js_call_ctor', [I32, I64, I64, I32, I32], [I64]),
+    newObj: m.importFunc('env', 'jit_js_new_obj', [I32], [I64]),
+    newArr: m.importFunc('env', 'jit_js_new_arr', [I32, I32, I32], [I64]),
+    dup: m.importFunc('env', 'jit_js_dup', [I32, I64], [I64]),
+    free: m.importFunc('env', 'jit_js_free', [I32, I64], []),
+    cpool: m.importFunc('env', 'jit_js_get_cpool', [I32, I64, I32], [I64]),
+    getGlobal: m.importFunc('env', 'jit_js_get_global_atom', [I32, I32, I32], [I64]),
+    setGlobal: m.importFunc('env', 'jit_js_set_global_atom', [I32, I32, I64, I32], [I32]),
+    makeVarRef: m.importFunc('env', 'jit_js_make_var_ref', [I32, I32, I32], [I32]),
+    getRefVal: m.importFunc('env', 'jit_js_get_ref_value', [I32, I64, I64], [I64]),
+    putRefVal: m.importFunc('env', 'jit_js_put_ref_value', [I32, I64, I64, I64, I32], [I32]),
+    getVarRef: m.importFunc('env', 'jit_js_get_var_ref', [I32, I64, I32], [I64]),
+    setVarRef: m.importFunc('env', 'jit_js_set_var_ref', [I32, I64, I32, I64], []),
+    pushThis: m.importFunc('env', 'jit_js_push_this', [I32, I64, I32], [I64]),
+    emptyStr: m.importFunc('env', 'jit_js_empty_str', [I32], [I64]),
+    atomVal: m.importFunc('env', 'jit_js_atom_val', [I32, I32], [I64]),
+    throwVal: m.importFunc('env', 'jit_js_throw', [I32, I64], [I64]),
+    throwUninit: m.importFunc('env', 'jit_js_throw_uninit', [I32, I64, I32], []),
+    throwNoProp: m.importFunc('env', 'jit_js_throw_no_property', [I32], []),
+    toNumeric: m.importFunc('env', 'jit_js_to_numeric', [I32, I64], [I64]),
+    pollInt: m.importFunc('env', 'jit_js_poll_interrupts', [I32], [I32]),
+    toObj: m.importFunc('env', 'jit_js_to_object', [I32, I64], [I64]),
+    toPropKey: m.importFunc('env', 'jit_js_to_propkey', [I32, I64], [I64]),
+    typeofIs: m.importFunc('env', 'jit_js_typeof_is', [I32, I64, I32], [I32]),
+  }
+
+  // Signature: (ctx: 0, func_ptr: 1, this_ptr: 2, argc: 3, arg_buf: 4, var_buf: 5, scratch_buf: 6, iters_out: 7) -> i32
+  const entryIdx = m.reserveFunc([I32, I32, I32, I32, I32, I32, I32, I32], [I32])
+  const code = []
+  const extra = []
+  const alloc = wt => { const idx = 8 + extra.length; extra.push(wt); return idx }
+
+  const lFunc = alloc(I64), lThis = alloc(I64)
+  const lTmpA = alloc(I64), lTmpB = alloc(I64), lTmpC = alloc(I64)
+  const lPc = alloc(I32), lIters = alloc(I32), lStatus = alloc(I32)
+  const lCode = alloc(I32), lBuf = alloc(I32)
+  const lI32A = alloc(I32), lI32B = alloc(I32)
+
+  const argLocs = new Map()
+  for (const ai of refArgs.keys()) argLocs.set(ai, alloc(I64))
+  const varLocs = new Map()
+  for (const vi of refVars.keys()) varLocs.set(vi, alloc(I64))
+  const stkLocs = Array.from({ length: maxSp }, () => alloc(I64))
+
+  const e = (...bs) => { for (const b of bs) code.push(b) }
+  const lget = i => e(0x20, ...uleb(i))
+  const lset = i => e(0x21, ...uleb(i))
+  const ltee = i => e(0x22, ...uleb(i))
+  const i32c = v => e(0x41, ...sleb(v))
+  const i64c = (lo, hi) => e(0x42, ...sleb64(lo, hi))
+  const callF = f => e(0x10, ...uleb(f))
+
+  const emitUndef = () => i64c(0, JS_UNDEF_HI)
+  const emitNull = () => i64c(0, JS_NULL_HI)
+  const emitBoolConst = b => i64c(b ? 1 : 0, 1)
+  const emitIntConst = v => i64c(v >>> 0, 0)
+  const emitDupLoc = loc => {
+    lget(loc); i64c(32, 0); e(0x87, 0xa7); i32c(0); e(0x48)
+    e(0x04, I64); lget(0); lget(loc); callF(imp.dup); e(0x05); lget(loc); e(0x0b)
+  }
+  const emitFreeLoc = loc => {
+    lget(loc); i64c(32, 0); e(0x87, 0xa7); i32c(0); e(0x48)
+    e(0x04, VOID); lget(0); lget(loc); callF(imp.free); e(0x0b)
+  }
+  const emitSetOwnedLoc = loc => { lset(lTmpC); emitFreeLoc(loc); lget(lTmpC); lset(loc) }
+  const popSlot = d => { lget(stkLocs[d]); emitUndef(); lset(stkLocs[d]) }
+
+  // lBuf = scratch_buf (param 6); lCode = *(func_ptr + 20) (sf->cur_pc set to b->byte_code_buf by js_jit_osr_enter_frame)
+  lget(6); lset(lBuf)
+  lget(1); e(0x28, 0x02, 20); lset(lCode)
+  lget(1); e(0x29, 0x03, 0x00); lset(lFunc)
+  lget(2); e(0x29, 0x03, 0x00); lset(lThis)
+  i32c(1); lset(lStatus)
+
+  for (const [ai, loc] of argLocs) {
+    i32c(ai); lget(3); e(0x48, 0x04, VOID)
+    lget(4); e(0x29, 0x03, ...uleb(ai * 8)); lset(lTmpA)
+    emitDupLoc(lTmpA); lset(loc)
+    e(0x05); emitUndef(); lset(loc); e(0x0b)
+  }
+  for (const [vi, loc] of varLocs) {
+    lget(5); e(0x29, 0x03, ...uleb(vi * 8)); lset(lTmpA)
+    emitDupLoc(lTmpA); lset(loc)
+  }
+  for (let i = 0; i < maxSp; i++) { emitUndef(); lset(stkLocs[i]) }
+
+  const N = blocks.length
+  e(0x02, VOID) // $exit
+  e(0x02, VOID) // $exc
+  e(0x03, VOID) // $dispatch
+  for (let bi = 0; bi < N; bi++) e(0x02, VOID)
+  lget(lPc); e(0x0e, ...uleb(N))
+  for (let bi = 0; bi < N; bi++) e(...uleb(bi))
+  e(...uleb(0))
+
+  const isStrict = info.isStrict ? 1 : 0
+  for (let bi = 0; bi < N; bi++) {
+    e(0x0b)
+    const blk = blocks[bi]
+    const brDispatch = N - 1 - bi
+    const brExc = N - bi
+    const brExit = N + 1 - bi
+
+    const checkExcVal = (extraD = 0) => { ltee(lTmpA); i64c(0, JS_EXC_HI); e(0x51, 0x0d, ...uleb(brExc + extraD)); lget(lTmpA) }
+    const checkExcRc = (extraD = 0) => { i32c(0); e(0x48, 0x0d, ...uleb(brExc + extraD)) }
+    const emitPc = ins => { lget(1); lget(lCode); i32c(ins.nextPc); e(0x6a, 0x36, 0x02, 20) }
+    const emitJumpTo = (tgtPc, ins, extraD = 0) => {
+      if (tgtPc === exitPc) { e(0x0c, ...uleb(brExit + extraD)); return }
+      const targetBi = blockOfInsn.get(byOff.get(tgtPc))
+      if (tgtPc <= ins.pc) {
+        lget(lIters); i32c(1); e(0x6a); ltee(lIters); i32c(1023); e(0x71, 0x45, 0x04, VOID)
+        emitPc(ins); lget(0); callF(imp.pollInt)
+        e(0x0d, ...uleb(brExc + extraD + 1), 0x0b)
+      }
+      i32c(targetBi); lset(lPc)
+      e(0x0c, ...uleb(brDispatch + extraD))
+    }
+    const emitBoolTest = (valLoc, extraD = 0) => {
+      lget(valLoc); i64c(32, 0); e(0x88, 0xa7); i32c(JS_UNDEF_HI); e(0x4d, 0x04, I32)
+      lget(valLoc); e(0xa7); i32c(0); e(0x47, 0x05)
+      lget(0); lget(valLoc); callF(imp.toBool); e(0x0b)
+      ltee(lI32A); i32c(0); e(0x48, 0x0d, ...uleb(brExc + extraD)); lget(lI32A)
+    }
+
+    let terminated = false
+    for (let ii = blk.start; ii < blk.end; ii++) {
+      const ins = loopInsns[ii]
+      const sp = spAt[ii]
+      if (sp < 0) { terminated = true; break }
+      const n = ins.name
+      if (SETS_PC.has(n)) emitPc(ins)
+      const checkInit = vi => {
+        lget(varLocs.get(vi)); i64c(0, JS_UNINIT_HI); e(0x51, 0x04, VOID)
+        emitPc(ins); lget(0); lget(lFunc); i32c(vi); callF(imp.throwUninit)
+        e(0x0c, ...uleb(brExc + 1), 0x0b)
+      }
+
+      if (n === 'nop') continue
+      else if (n === 'push_i32' || n === 'push_i8' || n === 'push_i16') { emitIntConst(ins.operand); lset(stkLocs[sp]) }
+      else if (n === 'push_minus1') { emitIntConst(-1); lset(stkLocs[sp]) }
+      else if (n.startsWith('push_') && n.length === 6 && n[5] >= '0' && n[5] <= '7') { emitIntConst(Number(n[5])); lset(stkLocs[sp]) }
+      else if (n === 'undefined') { emitUndef(); lset(stkLocs[sp]) }
+      else if (n === 'null') { emitNull(); lset(stkLocs[sp]) }
+      else if (n === 'push_false') { emitBoolConst(false); lset(stkLocs[sp]) }
+      else if (n === 'push_true') { emitBoolConst(true); lset(stkLocs[sp]) }
+      else if (n === 'push_empty_string') { lget(0); callF(imp.emptyStr); checkExcVal(); lset(stkLocs[sp]) }
+      else if (n === 'push_atom_value') { lget(0); i32c(ins.operand); callF(imp.atomVal); checkExcVal(); lset(stkLocs[sp]) }
+      else if (n === 'push_const' || n === 'push_const8') { lget(0); lget(lFunc); i32c(ins.operand); callF(imp.cpool); checkExcVal(); lset(stkLocs[sp]) }
+      else if (n === 'push_this') { lget(0); lget(lThis); i32c(isStrict); callF(imp.pushThis); checkExcVal(); lset(stkLocs[sp]) }
+      else if (n === 'object') { lget(0); callF(imp.newObj); checkExcVal(); lset(stkLocs[sp]) }
+      else if (n === 'array_from') {
+        const cnt = ins.operand
+        if (cnt > 0) {
+          for (let k = 0; k < cnt; k++) { lget(lBuf); popSlot(sp - cnt + k); e(0x37, 0x03, ...uleb(k * 8)) }
+          lget(0); i32c(cnt); lget(lBuf); callF(imp.newArr)
+        } else { lget(0); i32c(0); i32c(0); callF(imp.newArr) }
+        checkExcVal(); lset(stkLocs[sp - cnt])
+      } else if (n === 'drop') { emitFreeLoc(stkLocs[sp - 1]); emitUndef(); lset(stkLocs[sp - 1]) }
+      else if (n === 'nip') { emitFreeLoc(stkLocs[sp - 2]); popSlot(sp - 1); lset(stkLocs[sp - 2]) }
+      else if (n === 'nip1') { emitFreeLoc(stkLocs[sp - 3]); lget(stkLocs[sp - 2]); lset(stkLocs[sp - 3]); popSlot(sp - 1); lset(stkLocs[sp - 2]) }
+      else if (n === 'dup') { emitDupLoc(stkLocs[sp - 1]); lset(stkLocs[sp]) }
+      else if (n === 'dup1') { lget(stkLocs[sp - 1]); lset(stkLocs[sp]); emitDupLoc(stkLocs[sp - 2]); lset(stkLocs[sp - 1]) }
+      else if (n === 'dup2') { emitDupLoc(stkLocs[sp - 2]); lset(stkLocs[sp]); emitDupLoc(stkLocs[sp - 1]); lset(stkLocs[sp + 1]) }
+      else if (n === 'dup3') { emitDupLoc(stkLocs[sp - 3]); lset(stkLocs[sp]); emitDupLoc(stkLocs[sp - 2]); lset(stkLocs[sp + 1]); emitDupLoc(stkLocs[sp - 1]); lset(stkLocs[sp + 2]) }
+      else if (n === 'insert2') { lget(stkLocs[sp - 1]); lset(stkLocs[sp]); lget(stkLocs[sp - 2]); lset(stkLocs[sp - 1]); emitDupLoc(stkLocs[sp]); lset(stkLocs[sp - 2]) }
+      else if (n === 'insert3') { lget(stkLocs[sp - 1]); lset(stkLocs[sp]); lget(stkLocs[sp - 2]); lset(stkLocs[sp - 1]); lget(stkLocs[sp - 3]); lset(stkLocs[sp - 2]); emitDupLoc(stkLocs[sp]); lset(stkLocs[sp - 3]) }
+      else if (n === 'insert4') { lget(stkLocs[sp - 1]); lset(stkLocs[sp]); lget(stkLocs[sp - 2]); lset(stkLocs[sp - 1]); lget(stkLocs[sp - 3]); lset(stkLocs[sp - 2]); lget(stkLocs[sp - 4]); lset(stkLocs[sp - 3]); emitDupLoc(stkLocs[sp]); lset(stkLocs[sp - 4]) }
+      else if (n === 'perm3') { lget(stkLocs[sp - 2]); lset(lTmpA); lget(stkLocs[sp - 3]); lset(stkLocs[sp - 2]); lget(lTmpA); lset(stkLocs[sp - 3]) }
+      else if (n === 'perm4') { lget(stkLocs[sp - 2]); lset(lTmpA); lget(stkLocs[sp - 3]); lset(stkLocs[sp - 2]); lget(stkLocs[sp - 4]); lset(stkLocs[sp - 3]); lget(lTmpA); lset(stkLocs[sp - 4]) }
+      else if (n === 'swap') { lget(stkLocs[sp - 2]); lset(lTmpA); lget(stkLocs[sp - 1]); lset(stkLocs[sp - 2]); lget(lTmpA); lset(stkLocs[sp - 1]) }
+      else if (n === 'swap2') { lget(stkLocs[sp - 4]); lset(lTmpA); lget(stkLocs[sp - 3]); lset(lTmpB); lget(stkLocs[sp - 2]); lset(stkLocs[sp - 4]); lget(stkLocs[sp - 1]); lset(stkLocs[sp - 3]); lget(lTmpA); lset(stkLocs[sp - 2]); lget(lTmpB); lset(stkLocs[sp - 1]) }
+      else if (n === 'rot3l') { lget(stkLocs[sp - 3]); lset(lTmpA); lget(stkLocs[sp - 2]); lset(stkLocs[sp - 3]); lget(stkLocs[sp - 1]); lset(stkLocs[sp - 2]); lget(lTmpA); lset(stkLocs[sp - 1]) }
+      else if (n === 'rot3r') { lget(stkLocs[sp - 1]); lset(lTmpA); lget(stkLocs[sp - 2]); lset(stkLocs[sp - 1]); lget(stkLocs[sp - 3]); lset(stkLocs[sp - 2]); lget(lTmpA); lset(stkLocs[sp - 3]) }
+      else if (n === 'get_loc0_loc1') { emitDupLoc(varLocs.get(0)); lset(stkLocs[sp]); emitDupLoc(varLocs.get(1)); lset(stkLocs[sp + 1]) }
+      else if (n.startsWith('get_loc')) {
+        const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+        if (n === 'get_loc_check') checkInit(vi)
+        emitDupLoc(varLocs.get(vi)); lset(stkLocs[sp])
+      } else if (n.startsWith('put_loc')) {
+        const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+        if (n === 'put_loc_check') checkInit(vi)
+        popSlot(sp - 1); emitSetOwnedLoc(varLocs.get(vi))
+      } else if (n.startsWith('set_loc')) {
+        const vi = n.length === 8 && n[7] >= '0' && n[7] <= '3' ? Number(n[7]) : ins.operand
+        emitDupLoc(stkLocs[sp - 1]); emitSetOwnedLoc(varLocs.get(vi))
+      } else if (n.startsWith('get_arg')) {
+        const ai = n.length === 8 ? Number(n[7]) : ins.operand
+        emitDupLoc(argLocs.get(ai)); lset(stkLocs[sp])
+      } else if (n.startsWith('put_arg')) {
+        const ai = n.length === 8 ? Number(n[7]) : ins.operand
+        popSlot(sp - 1); emitSetOwnedLoc(argLocs.get(ai))
+      } else if (n.startsWith('set_arg')) {
+        const ai = n.length === 8 ? Number(n[7]) : ins.operand
+        emitDupLoc(stkLocs[sp - 1]); emitSetOwnedLoc(argLocs.get(ai))
+      } else if (n.startsWith('get_var_ref')) {
+        const ri = n.length === 12 ? Number(n[11]) : ins.operand
+        lget(0); lget(lFunc); i32c(ri); callF(imp.getVarRef); lset(stkLocs[sp])
+      } else if (n.startsWith('put_var_ref')) {
+        const ri = n.length === 12 ? Number(n[11]) : ins.operand
+        lget(0); lget(lFunc); i32c(ri); popSlot(sp - 1); callF(imp.setVarRef)
+      } else if (n.startsWith('set_var_ref')) {
+        const ri = n.length === 12 ? Number(n[11]) : ins.operand
+        lget(0); lget(lFunc); i32c(ri); emitDupLoc(stkLocs[sp - 1]); callF(imp.setVarRef)
+      } else if (n === 'get_var' || n === 'get_var_undef') {
+        lget(0); i32c(ins.operand); i32c(n === 'get_var' ? 1 : 0); callF(imp.getGlobal); checkExcVal(); lset(stkLocs[sp])
+      } else if (n === 'put_var' || n === 'put_var_init') {
+        lget(0); i32c(ins.operand); popSlot(sp - 1); i32c(n === 'put_var_init' ? 1 : 0); callF(imp.setGlobal); checkExcRc()
+      } else if (n === 'make_var_ref') {
+        lget(0); i32c(ins.operand); lget(lBuf); callF(imp.makeVarRef); checkExcRc()
+        lget(lBuf); e(0x29, 0x03, 0x00); lset(stkLocs[sp])
+        lget(lBuf); e(0x29, 0x03, 0x08); lset(stkLocs[sp + 1])
+      } else if (n === 'get_ref_value') {
+        lget(0); lget(stkLocs[sp - 2]); lget(stkLocs[sp - 1]); callF(imp.getRefVal); checkExcVal(); lset(stkLocs[sp])
+      } else if (n === 'put_ref_value') {
+        lget(0); popSlot(sp - 3); popSlot(sp - 2); popSlot(sp - 1); i32c(isStrict); callF(imp.putRefVal); checkExcRc()
+      } else if (n === 'get_field' || n === 'get_field2') {
+        const keep = n === 'get_field2' ? 1 : 0
+        lget(0); keep ? lget(stkLocs[sp - 1]) : popSlot(sp - 1); i32c(ins.operand); i32c(keep)
+        callF(imp.getProp); checkExcVal(); lset(stkLocs[keep ? sp : sp - 1])
+      } else if (n === 'put_field') {
+        lget(0); popSlot(sp - 2); popSlot(sp - 1); i32c(ins.operand); i32c(isStrict); callF(imp.setProp); checkExcRc()
+      } else if (n === 'define_field') {
+        lget(0); lget(stkLocs[sp - 2]); popSlot(sp - 1); i32c(ins.operand); callF(imp.defProp); checkExcRc()
+      } else if (n === 'get_array_el' || n === 'get_array_el2') {
+        const keep = n === 'get_array_el2' ? 1 : 0
+        lget(0); keep ? lget(stkLocs[sp - 2]) : popSlot(sp - 2); popSlot(sp - 1); i32c(keep)
+        callF(imp.getElem); checkExcVal(); lset(stkLocs[keep ? sp - 1 : sp - 2])
+      } else if (n === 'put_array_el') {
+        lget(0); popSlot(sp - 3); popSlot(sp - 2); popSlot(sp - 1); i32c(isStrict); callF(imp.setElem); checkExcRc()
+      } else if (n === 'define_array_el') {
+        lget(0); lget(stkLocs[sp - 3]); lget(stkLocs[sp - 2]); popSlot(sp - 1); callF(imp.defArrEl); checkExcRc()
+      } else if (n === 'delete') {
+        lget(0); popSlot(sp - 2); popSlot(sp - 1); callF(imp.opDelete); checkExcVal(); lset(stkLocs[sp - 2])
+      } else if (n === 'get_length') {
+        lget(0); popSlot(sp - 1); callF(imp.getLen); checkExcVal(); lset(stkLocs[sp - 1])
+      } else if (n === 'to_object') {
+        lget(0); popSlot(sp - 1); callF(imp.toObj); checkExcVal(); lset(stkLocs[sp - 1])
+      } else if (n === 'to_propkey') {
+        lget(0); popSlot(sp - 1); callF(imp.toPropKey); checkExcVal(); lset(stkLocs[sp - 1])
+      } else if (n === 'to_propkey2') {
+        lget(stkLocs[sp - 2]); i64c(32, 0); e(0x88, 0xa7); ltee(lI32A); i32c(JS_UNDEF_HI); e(0x46)
+        lget(lI32A); i32c(JS_NULL_HI); e(0x46, 0x72, 0x04, VOID)
+        lget(0); callF(imp.throwNoProp); e(0x0c, ...uleb(brExc + 1), 0x0b)
+        lget(0); popSlot(sp - 1); callF(imp.toPropKey); checkExcVal(); lset(stkLocs[sp - 1])
+      } else if (n === 'inc_loc' || n === 'dec_loc') {
+        const vl = varLocs.get(ins.operand), isInc = n === 'inc_loc'
+        lget(vl); i64c(32, 0); e(0x88, 0x50)
+        lget(vl); e(0xa7); i32c(isInc ? 2147483647 : -2147483648); e(0x47, 0x71, 0x04, VOID)
+        lget(vl); e(0xa7); i32c(isInc ? 1 : -1); e(0x6a, 0xad); lset(vl)
+        e(0x05)
+        emitPc(ins); lget(0); emitDupLoc(vl); i32c(OPCODE_BY_NAME[isInc ? 'inc' : 'dec']); callF(imp.unary)
+        checkExcVal(1); emitSetOwnedLoc(vl); e(0x0b)
+      } else if (n === 'add_loc') {
+        const vl = varLocs.get(ins.operand)
+        popSlot(sp - 1); lset(lTmpB)
+        lget(vl); lget(lTmpB); e(0x84); i64c(32, 0); e(0x88, 0x50, 0x04, VOID)
+        lget(vl); e(0xa7, 0xac); lget(lTmpB); e(0xa7, 0xac, 0x7c); ltee(lTmpC)
+        e(0xa7, 0xac); lget(lTmpC); e(0x51, 0x04, VOID)
+        lget(lTmpC); e(0xa7, 0xad); lset(vl)
+        e(0x05)
+        lget(0); emitDupLoc(vl); lget(lTmpB); callF(imp.add); checkExcVal(2); emitSetOwnedLoc(vl)
+        e(0x0b, 0x05)
+        emitPc(ins); lget(0); emitDupLoc(vl); lget(lTmpB); callF(imp.add); checkExcVal(1); emitSetOwnedLoc(vl)
+        e(0x0b)
+      } else if (n === 'add' || n === 'sub' || n === 'mul') {
+        popSlot(sp - 1); lset(lTmpB); popSlot(sp - 2); lset(lTmpA)
+        lget(lTmpA); lget(lTmpB); e(0x84); i64c(32, 0); e(0x88, 0x50, 0x04, I64)
+        lget(lTmpA); e(0xa7, 0xac); lget(lTmpB); e(0xa7, 0xac, n === 'add' ? 0x7c : n === 'sub' ? 0x7d : 0x7e); ltee(lTmpC)
+        e(0xa7, 0xac); lget(lTmpC); e(0x51)
+        if (n === 'mul') {
+          lget(lTmpC); e(0x50); lget(lTmpA); e(0xa7); lget(lTmpB); e(0xa7, 0x72); i32c(0); e(0x48, 0x71, 0x45, 0x71)
+        }
+        e(0x04, I64); lget(lTmpC); e(0xa7, 0xad); e(0x05)
+        lget(0); lget(lTmpA); lget(lTmpB)
+        if (n === 'add') callF(imp.add); else { i32c(ins.op); callF(imp.arith) }
+        checkExcVal(2); e(0x0b, 0x05)
+        emitPc(ins); lget(0); lget(lTmpA); lget(lTmpB)
+        if (n === 'add') callF(imp.add); else { i32c(ins.op); callF(imp.arith) }
+        checkExcVal(1); e(0x0b); lset(stkLocs[sp - 2])
+      } else if (n === 'div' || n === 'mod' || n === 'pow') {
+        lget(0); popSlot(sp - 2); popSlot(sp - 1); i32c(ins.op); callF(imp.arith); checkExcVal(); lset(stkLocs[sp - 2])
+      } else if (n === 'shl' || n === 'sar' || n === 'shr' || n === 'and' || n === 'xor' || n === 'or') {
+        popSlot(sp - 1); lset(lTmpB); popSlot(sp - 2); lset(lTmpA)
+        lget(lTmpA); lget(lTmpB); e(0x84); i64c(32, 0); e(0x88, 0x50)
+        if (n === 'shr') { lget(lTmpA); e(0xa7); i32c(-1); e(0x4a, 0x71) }
+        e(0x04, I64)
+        lget(lTmpA); e(0xa7); lget(lTmpB); e(0xa7, { shl: 0x74, sar: 0x75, shr: 0x76, and: 0x71, xor: 0x73, or: 0x72 }[n], 0xad)
+        e(0x05); emitPc(ins); lget(0); lget(lTmpA); lget(lTmpB); i32c(ins.op); callF(imp.logic); checkExcVal(1)
+        e(0x0b); lset(stkLocs[sp - 2])
+      } else if (n === 'lt' || n === 'lte' || n === 'gt' || n === 'gte' ||
+                 n === 'eq' || n === 'neq' || n === 'strict_eq' || n === 'strict_neq') {
+        popSlot(sp - 1); lset(lTmpB); popSlot(sp - 2); lset(lTmpA)
+        const cmpOp = { lt: 0x48, lte: 0x4c, gt: 0x4a, gte: 0x4e, eq: 0x46, neq: 0x47, strict_eq: 0x46, strict_neq: 0x47 }[n]
+        lget(lTmpA); lget(lTmpB); e(0x84); i64c(32, 0); e(0x88, 0x50, 0x04, I64)
+        lget(lTmpA); e(0xa7); lget(lTmpB); e(0xa7, cmpOp, 0xad); i64c(0, 1); e(0x84, 0x05)
+        emitPc(ins); lget(0); lget(lTmpA); lget(lTmpB)
+        if (n === 'eq' || n === 'neq') { i32c(n === 'neq' ? 1 : 0); callF(imp.eq) }
+        else if (n === 'strict_eq' || n === 'strict_neq') { i32c(n === 'strict_neq' ? 1 : 0); callF(imp.strictEq) }
+        else { i32c(ins.op); callF(imp.rel) }
+        checkExcVal(1); e(0x0b); lset(stkLocs[sp - 2])
+      } else if (n === 'in') { lget(0); popSlot(sp - 2); popSlot(sp - 1); callF(imp.opIn); checkExcVal(); lset(stkLocs[sp - 2]) }
+      else if (n === 'instanceof') { lget(0); popSlot(sp - 2); popSlot(sp - 1); callF(imp.opInstanceof); checkExcVal(); lset(stkLocs[sp - 2]) }
+      else if (n === 'neg' || n === 'plus' || n === 'inc' || n === 'dec' || n === 'not' || n === 'typeof') {
+        lget(0); popSlot(sp - 1); i32c(ins.op); callF(imp.unary); checkExcVal(); lset(stkLocs[sp - 1])
+      } else if (n === 'post_inc' || n === 'post_dec') {
+        const isInc = n === 'post_inc'
+        popSlot(sp - 1); lset(lTmpA)
+        lget(lTmpA); i64c(32, 0); e(0x88, 0x50); lget(lTmpA); e(0xa7); i32c(isInc ? 2147483647 : -2147483648); e(0x47, 0x71, 0x04, VOID)
+        lget(lTmpA); lset(stkLocs[sp - 1]); lget(lTmpA); e(0xa7); i32c(isInc ? 1 : -1); e(0x6a, 0xad); lset(stkLocs[sp])
+        e(0x05)
+        emitPc(ins); lget(0); lget(lTmpA); callF(imp.toNumeric); checkExcVal(1); lset(stkLocs[sp - 1])
+        lget(0); emitDupLoc(stkLocs[sp - 1]); i32c(OPCODE_BY_NAME[isInc ? 'inc' : 'dec']); callF(imp.unary); checkExcVal(1); lset(stkLocs[sp])
+        e(0x0b)
+      } else if (n === 'lnot') {
+        popSlot(sp - 1); lset(lTmpA); emitBoolTest(lTmpA); e(0x45, 0xad); i64c(0, 1); e(0x84); lset(stkLocs[sp - 1])
+      } else if (n === 'is_undefined' || n === 'is_null' || n === 'is_undefined_or_null') {
+        popSlot(sp - 1); lset(lTmpA)
+        lget(lTmpA); i64c(32, 0); e(0x88, 0xa7); ltee(lI32A)
+        if (n === 'is_undefined') { i32c(JS_UNDEF_HI); e(0x46) }
+        else if (n === 'is_null') { i32c(JS_NULL_HI); e(0x46) }
+        else { i32c(JS_UNDEF_HI); e(0x46); lget(lI32A); i32c(JS_NULL_HI); e(0x46, 0x72) }
+        lset(lI32B); emitFreeLoc(lTmpA); lget(lI32B); e(0xad); i64c(0, 1); e(0x84); lset(stkLocs[sp - 1])
+      } else if (n === 'typeof_is_undefined' || n === 'typeof_is_function') {
+        lget(0); popSlot(sp - 1); i32c(n === 'typeof_is_undefined' ? 0 : 1); callF(imp.typeofIs); e(0xad); i64c(0, 1); e(0x84); lset(stkLocs[sp - 1])
+      } else if (n === 'call' || n === 'call0' || n === 'call1' || n === 'call2' || n === 'call3' || n === 'call_method') {
+        const isMethod = n === 'call_method'
+        const argc = n.startsWith('call') && n.length === 5 ? Number(n[4]) : ins.operand
+        const base = sp - argc - (isMethod ? 2 : 1)
+        if (argc > 0) {
+          for (let k = 0; k < argc; k++) { lget(lBuf); popSlot(sp - argc + k); e(0x37, 0x03, ...uleb(k * 8)) }
+          lget(0); popSlot(isMethod ? base + 1 : base); if (isMethod) popSlot(base); else emitUndef()
+          i32c(argc); lget(lBuf); callF(imp.call)
+        } else {
+          lget(0); popSlot(isMethod ? base + 1 : base); if (isMethod) popSlot(base); else emitUndef()
+          i32c(0); i32c(0); callF(imp.call)
+        }
+        checkExcVal(); lset(stkLocs[base])
+      } else if (n === 'call_constructor') {
+        const argc = ins.operand, base = sp - argc - 2
+        if (argc > 0) {
+          for (let k = 0; k < argc; k++) { lget(lBuf); popSlot(sp - argc + k); e(0x37, 0x03, ...uleb(k * 8)) }
+          lget(0); popSlot(base); popSlot(base + 1); i32c(argc); lget(lBuf); callF(imp.callCtor)
+        } else { lget(0); popSlot(base); popSlot(base + 1); i32c(0); i32c(0); callF(imp.callCtor) }
+        checkExcVal(); lset(stkLocs[base])
+      } else if (n === 'goto' || n === 'goto8' || n === 'goto16') {
+        emitJumpTo(ins.target, ins); terminated = true
+      } else if (n === 'if_false' || n === 'if_false8' || n === 'if_true' || n === 'if_true8') {
+        const jumpOnTrue = n === 'if_true' || n === 'if_true8'
+        popSlot(sp - 1); lset(lTmpA); emitBoolTest(lTmpA)
+        if (!jumpOnTrue) e(0x45)
+        e(0x04, VOID); emitJumpTo(ins.target, ins, 1); e(0x0b)
+      } else if (n === 'throw') {
+        lget(0); popSlot(sp - 1); callF(imp.throwVal); e(0x1a, 0x0c, ...uleb(brExc)); terminated = true
+      } else {
+        throw new Error('JS_JIT_OSR: unimplemented ' + n)
+      }
+    }
+    if (!terminated) {
+      if (bi + 1 < N) { i32c(bi + 1); lset(lPc); e(0x0c, ...uleb(brDispatch)) }
+      else e(0x0c, ...uleb(brExit))
+    }
+  }
+
+  e(0x0b) // end $dispatch
+  e(0x0b) // end $exc
+  i32c(-1); lset(lStatus)
+  e(0x0b) // end $exit
+
+  // Write back modified locals/args (moving ownership to frame buffers), free unmodified copies & live stack slots
+  for (const [ai, loc] of argLocs) {
+    if (refArgs.get(ai).written) {
+      i32c(ai); lget(3); e(0x48, 0x04, VOID)
+      lget(4); e(0x29, 0x03, ...uleb(ai * 8)); lset(lTmpA); emitFreeLoc(lTmpA)
+      lget(4); lget(loc); e(0x37, 0x03, ...uleb(ai * 8))
+      e(0x05); emitFreeLoc(loc); e(0x0b)
+    } else emitFreeLoc(loc)
+  }
+  for (const [vi, loc] of varLocs) {
+    if (refVars.get(vi).written) {
+      lget(5); e(0x29, 0x03, ...uleb(vi * 8)); lset(lTmpA); emitFreeLoc(lTmpA)
+      lget(5); lget(loc); e(0x37, 0x03, ...uleb(vi * 8))
+    } else emitFreeLoc(loc)
+  }
+  for (let i = 0; i < maxSp; i++) emitFreeLoc(stkLocs[i])
+
+  lget(7); lget(lIters); e(0x36, 0x02, 0x00)
+  lget(lStatus)
+  m.defineFunc(entryIdx, extra, code)
+  m.exportFunc('jit_osr', entryIdx)
+  return m.build(16)
+}
+
 // --- Loading ------------------------------------------------------------------
 
 const loaded = new Set()
-/** A process loads up to 1,024 libraries (Chronolog's MAX_LOADED_MODULES). After this many, no more is compiled unasked. */
+const osrLoaded = new Set()
+/** A process loads up to 1,024 libraries (Chronolog's MAX_LOADED_MODULES). Keep functions (512) and OSR (128) within budget. */
 const MAX_LOADED = 512
+const MAX_OSR_LOADED = 128
 const cache = new Map()
-const statsData = { compiled: 0, tier1: 0, tier2: 0, cacheHits: 0, wasmBytes: 0, functions: [] }
+const statsData = { compiled: 0, tier1: 0, tier2: 0, osr: 0, cacheHits: 0, wasmBytes: 0, functions: [], osrLoops: [] }
 
 /**
  * Gives `use` the path of a file with the module, which is there only until `use` has loaded it: what a
  * program finds in /tmp does not depend on what was compiled, nor what runs on what was in /tmp.
  */
-function withSo(bytes, use) {
+function withSo(bytes, use, bucket = loaded) {
   const soPath = `/tmp/.chronolog-jit-${native.sha256(bytes).slice(0, 32)}.so`
-  if (loaded.has(soPath)) return use(soPath)
+  if (bucket.has(soPath)) return use(soPath)
   native.op(2 /* unlink */, soPath)
   if (native.write(soPath, bytes, 0) !== 0) { native.op(2, soPath); return null }
   try {
     const result = use(soPath)
-    if (result) loaded.add(soPath)
+    if (result) bucket.add(soPath)
     return result
   } finally {
     native.op(2, soPath)
   }
+}
+
+function compileOsr(fn, targetPc, general) {
+  if (osrLoaded.size >= MAX_OSR_LOADED) return false
+  try {
+    const info = native.jitInspect(fn)
+    if (!info || info.funcKind !== 0 || info.varRefCount > 0) return false
+    const buf = new Uint8Array(info.bytecode)
+    const loop = findOsrLoop(buf, targetPc)
+    let bytes = null
+    let tier = 1
+    try {
+      bytes = compileFastOsrToWasm(info, loop, !!general)
+    } catch {
+      tier = 2
+      bytes = compileTier2OsrToWasm(info, loop)
+    }
+    if (withSo(bytes, soPath => native.jitAttachOsr(fn, targetPc, loop.exitPc, soPath, 'jit_osr'), osrLoaded)) {
+      statsData.osr++
+      statsData.wasmBytes += bytes.length
+      statsData.osrLoops.push({ name: info.name || '<eval>', targetPc, exitPc: loop.exitPc, tier })
+      return true
+    }
+  } catch {
+    // Gracefully stay in QuickJS interpreter
+  }
+  return false
 }
 
 // --- Automatic C-level tier-up entrypoint (`JS_CallInternal`) ---------------
@@ -2310,9 +3317,10 @@ module.exports = {
   compileAll,
   tryCompile,
   compileBytecode,
+  compileOsr,
   enable,
   disable,
   isEnabled,
-  stats: () => ({ ...statsData, functions: [...statsData.functions] }),
+  stats: () => ({ ...statsData, functions: [...statsData.functions], osrLoops: [...statsData.osrLoops] }),
   TYPED_KINDS,
 }

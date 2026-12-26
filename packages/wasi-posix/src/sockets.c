@@ -133,16 +133,13 @@ static int named(const struct sockaddr *at, socklen_t len, char name[NAME], int 
   const struct sockaddr_un *un = (const void *)at;
   char path[sizeof un->sun_path + 1];
   static unsigned count;
+  if (len <= offsetof(struct sockaddr_un, sun_path) || len > sizeof *un) return fail(EINVAL);
   int n = path_of(un, len, path);
-  /* Without a name it gets one that nobody has, as on Linux */
-  if (!n) {
-    if (!own) return fail(EINVAL);
-    name[0] = 0;
-    return 1 + snprintf(name + 1, NAME - 1, "%x.%x", (int)getpid(), ++count);
-  }
+  if (!n) return fail(EINVAL);
   if (n < 0) {
-    /* An abstract one has no file */
+    /* An abstract one has no file; a bare NUL (empty path "") is rejected. */
     n = len - offsetof(struct sockaddr_un, sun_path);
+    if (n <= 1) return fail(EINVAL);
     memcpy(name, un->sun_path, n);
     return n;
   }

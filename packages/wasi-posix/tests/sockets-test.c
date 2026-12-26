@@ -609,9 +609,30 @@ static int passing(void) {
   return 0;
 }
 
+/* Empty Unix bind addresses are rejected; AF_* match Linux numbers and inet_pton/inet_ntop agree. */
+static int empty(void) {
+  int u = socket(AF_UNIX, SOCK_STREAM, 0), s = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = ""};
+  int dom_u = 0, dom_i = 0;
+  socklen_t len = sizeof dom_u;
+  printf("%d %d ", bind(u, (struct sockaddr *)&a, offsetof(struct sockaddr_un, sun_path)) < 0 && errno == EINVAL,
+    bind(u, (struct sockaddr *)&a, offsetof(struct sockaddr_un, sun_path) + 1) < 0 && errno == EINVAL);
+  getsockopt(u, SOL_SOCKET, SO_DOMAIN, &dom_u, &len);
+  getsockopt(s, SOL_SOCKET, SO_DOMAIN, &dom_i, &len);
+  printf("%d %d %d ", AF_UNIX == 1 && dom_u == 1, AF_INET == 2 && dom_i == 2, AF_INET6 == 10);
+  unsigned char v4[4], v6[16];
+  char txt[INET6_ADDRSTRLEN];
+  printf("%d %d ", inet_pton(AF_INET, "127.0.0.1", v4) == 1 && inet_ntop(AF_INET, v4, txt, sizeof txt) && !strcmp(txt, "127.0.0.1"),
+    inet_pton(AF_INET6, "2001:db8::1", v6) == 1 && inet_ntop(AF_INET6, v6, txt, sizeof txt) && !strcmp(txt, "2001:db8::1"));
+  printf("%d\n", inet_pton(AF_INET6, "::ffff:1.2.3.4", v6) == 1 && inet_ntop(AF_INET6, v6, txt, sizeof txt) && !strcmp(txt, "::ffff:1.2.3.4"));
+  close(u);
+  close(s);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   static const struct { const char *name; int (*run)(void); } cases[] = {
-    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"limits", limits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}, {"rights", rights}, {"passing", passing}};
+    {"tcp", tcp}, {"unix", unix_}, {"pair", pair}, {"udp", udp}, {"waits", waits}, {"limits", limits}, {"names", names}, {"told", told}, {"child", child}, {"gone", gone}, {"rights", rights}, {"passing", passing}, {"empty", empty}};
   for (size_t i = 0; argc > 1 && i < sizeof cases / sizeof *cases; i++) if (!strcmp(argv[1], cases[i].name)) return cases[i].run();
   return 64;
 }

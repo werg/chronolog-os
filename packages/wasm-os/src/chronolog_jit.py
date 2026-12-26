@@ -15,10 +15,12 @@ A compiled function stays the same object; only the way it is called changes.
 from __future__ import annotations
 
 import array
+import builtins
 import dis
 import hashlib
 import importlib.machinery
 import importlib.util
+import opcode as _opcode_mod
 import os
 import struct
 import sys
@@ -49,11 +51,14 @@ PYMETHODDEF_SIZE = 16
 METH_FASTCALL = 0x80
 PYOBJECT_OB_TYPE = 4
 FUNC_GLOBALS, FUNC_BUILTINS, FUNC_CODE, FUNC_CLOSURE = 8, 12, 24, 36
-CODE_CONSTS, CODE_NAMES, CODE_CODE, FRAME_FRAME, FRAME_INSTRUCTION = 12, 16, 124, 12, 28
+CODE_CONSTS, CODE_NAMES, CODE_NLOCALSPLUS, CODE_CODE = 12, 16, 48, 124
+FRAME_FRAME, FRAME_INSTRUCTION, FRAME_STACKTOP, FRAME_LOCALSPLUS = 12, 28, 32, 40
+RANGEITER_START, RANGEITER_STEP, RANGEITER_LEN = 8, 12, 16
 TS_BREAKER, TS_RECURSION, TS_C_RECURSION, TS_PROFILE, TS_TRACE = 12, 28, 36, 56, 60
 _MAX_CODES = 8
 # A process loads up to 1,024 libraries, extension modules among them. After this many functions, no more is compiled unasked.
 _MAX_UNASKED = 512
+_MAX_OSR = 128
 
 
 _BYTES = [bytes([n]) for n in range(128)]
@@ -463,13 +468,13 @@ _T2_SUPPORTED_OPS = frozenset({
     "LOAD_FAST", "LOAD_FAST_CHECK", "LOAD_FAST_AND_CLEAR", "LOAD_FAST_LOAD_FAST",
     "STORE_FAST", "STORE_FAST_STORE_FAST", "STORE_FAST_LOAD_FAST", "DELETE_FAST",
     "LOAD_DEREF", "STORE_DEREF",
-    "LOAD_GLOBAL", "STORE_GLOBAL",
-    "LOAD_ATTR", "STORE_ATTR",
-    "BINARY_SUBSCR", "STORE_SUBSCR", "BINARY_SLICE",
+    "LOAD_GLOBAL", "STORE_GLOBAL", "DELETE_GLOBAL",
+    "LOAD_ATTR", "STORE_ATTR", "DELETE_ATTR",
+    "BINARY_SUBSCR", "STORE_SUBSCR", "DELETE_SUBSCR", "BINARY_SLICE",
     "BINARY_OP", "UNARY_NEGATIVE", "UNARY_INVERT", "UNARY_NOT", "TO_BOOL",
     "COMPARE_OP", "IS_OP", "CONTAINS_OP",
-    "BUILD_LIST", "BUILD_TUPLE", "BUILD_MAP", "BUILD_CONST_KEY_MAP", "BUILD_STRING", "BUILD_SLICE",
-    "LIST_APPEND", "MAP_ADD", "LIST_EXTEND", "UNPACK_SEQUENCE",
+    "BUILD_LIST", "BUILD_TUPLE", "BUILD_SET", "BUILD_MAP", "BUILD_CONST_KEY_MAP", "BUILD_STRING", "BUILD_SLICE",
+    "LIST_APPEND", "SET_ADD", "MAP_ADD", "LIST_EXTEND", "UNPACK_SEQUENCE",
     "GET_ITER", "FOR_ITER", "END_FOR",
     "PUSH_NULL", "CALL", "CALL_KW",
     "POP_TOP", "COPY", "SWAP",
@@ -511,7 +516,7 @@ _PY_BINARY_CAPI: dict[int, tuple[str, bool]] = {
 def _t2_stack_effect(ins: dis.Instruction) -> tuple[int, int]:
     op = ins.opname
     arg = ins.arg if ins.arg is not None else 0
-    if op in ("RESUME", "NOP", "CACHE", "COPY_FREE_VARS", "DELETE_FAST",
+    if op in ("RESUME", "NOP", "CACHE", "COPY_FREE_VARS", "DELETE_FAST", "DELETE_GLOBAL",
               "JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT", "RETURN_CONST"):
         return (0, 0)
     if op in ("LOAD_CONST", "LOAD_FAST", "LOAD_FAST_CHECK", "LOAD_FAST_AND_CLEAR",
@@ -521,7 +526,7 @@ def _t2_stack_effect(ins: dis.Instruction) -> tuple[int, int]:
         return (0, 2)
     if op == "LOAD_GLOBAL":
         return (0, 2 if (arg & 1) else 1)
-    if op in ("STORE_FAST", "STORE_DEREF", "STORE_GLOBAL", "POP_TOP", "END_FOR",
+    if op in ("STORE_FAST", "STORE_DEREF", "STORE_GLOBAL", "DELETE_ATTR", "POP_TOP", "END_FOR",
               "RETURN_VALUE", "POP_JUMP_IF_FALSE", "POP_JUMP_IF_TRUE",
               "POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"):
         return (1, 0)
@@ -532,7 +537,7 @@ def _t2_stack_effect(ins: dis.Instruction) -> tuple[int, int]:
         return (1, 1)
     if op == "LOAD_ATTR":
         return (1, 2 if (arg & 1) else 1)
-    if op == "STORE_ATTR":
+    if op in ("STORE_ATTR", "DELETE_SUBSCR"):
         return (2, 0)
     if op in ("BINARY_OP", "COMPARE_OP", "IS_OP", "CONTAINS_OP", "BINARY_SUBSCR", "FORMAT_WITH_SPEC"):
         return (2, 1)
@@ -540,13 +545,13 @@ def _t2_stack_effect(ins: dis.Instruction) -> tuple[int, int]:
         return (3, 0)
     if op == "BINARY_SLICE":
         return (3, 1)
-    if op in ("BUILD_LIST", "BUILD_TUPLE", "BUILD_STRING", "BUILD_SLICE"):
+    if op in ("BUILD_LIST", "BUILD_TUPLE", "BUILD_SET", "BUILD_STRING", "BUILD_SLICE"):
         return (arg, 1)
     if op == "BUILD_MAP":
         return (2 * arg, 1)
     if op == "BUILD_CONST_KEY_MAP":
         return (arg + 1, 1)
-    if op in ("LIST_APPEND", "LIST_EXTEND"):
+    if op in ("LIST_APPEND", "LIST_EXTEND", "SET_ADD"):
         return (1, 0)
     if op == "MAP_ADD":
         return (2, 0)
@@ -577,7 +582,7 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
     if (
         code.co_cellvars
         or code.co_kwonlyargcount
-        or (code.co_flags & 0x3EC)
+        or (code.co_flags & 0x3AC)
         or code.co_exceptiontable
     ):
         raise CompileError("Tier 2: generators/varargs/cellvars/try-except stay in interpreter")
@@ -681,22 +686,26 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
     for bop in sorted(used_binops):
         cname, is_pow = _PY_BINARY_CAPI[bop]
         imp_fn(cname, (I32, I32, I32) if is_pow else (I32, I32), (I32,))
-    if "LOAD_GLOBAL" in used_ops or "STORE_GLOBAL" in used_ops:
+    if "LOAD_GLOBAL" in used_ops or "STORE_GLOBAL" in used_ops or "DELETE_GLOBAL" in used_ops:
         imp_fn("PyDict_GetItemWithError", (I32, I32), (I32,))
         imp_fn("_PyEval_FormatExcCheckArg", (I32, I32, I32, I32), ())
         imp_fn("PyDict_SetItem", (I32, I32, I32), (I32,))
+        if "DELETE_GLOBAL" in used_ops:
+            imp_fn("PyDict_DelItem", (I32, I32), (I32,))
     if "LOAD_DEREF" in used_ops:
         imp_fn("PyCell_Get", (I32,), (I32,))
     if "STORE_DEREF" in used_ops:
         imp_fn("PyCell_Set", (I32, I32), (I32,))
     if "LOAD_ATTR" in used_ops:
         imp_fn("PyObject_GetAttr", (I32, I32), (I32,))
-    if "STORE_ATTR" in used_ops:
+    if "STORE_ATTR" in used_ops or "DELETE_ATTR" in used_ops:
         imp_fn("PyObject_SetAttr", (I32, I32, I32), (I32,))
     if "BINARY_SUBSCR" in used_ops or "BINARY_SLICE" in used_ops:
         imp_fn("PyObject_GetItem", (I32, I32), (I32,))
     if "STORE_SUBSCR" in used_ops:
         imp_fn("PyObject_SetItem", (I32, I32, I32), (I32,))
+    if "DELETE_SUBSCR" in used_ops:
+        imp_fn("PyObject_DelItem", (I32, I32), (I32,))
     if "BINARY_SLICE" in used_ops or "BUILD_SLICE" in used_ops:
         imp_fn("PySlice_New", (I32, I32, I32), (I32,))
     if "UNARY_NEGATIVE" in used_ops:
@@ -706,7 +715,7 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
     if "UNARY_NOT" in used_ops:
         imp_fn("PyObject_Not", (I32,), (I32,))
         imp_fn("PyBool_FromLong", (I32,), (I32,))
-    if used_ops & {"TO_BOOL", "POP_JUMP_IF_FALSE", "POP_JUMP_IF_TRUE"}:
+    if used_ops & {"TO_BOOL", "POP_JUMP_IF_FALSE", "POP_JUMP_IF_TRUE", "COMPARE_OP"}:
         imp_fn("PyObject_IsTrue", (I32,), (I32,))
         imp_fn("PyBool_FromLong", (I32,), (I32,))
     if "COMPARE_OP" in used_ops:
@@ -724,6 +733,9 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
     if "BUILD_TUPLE" in used_ops or "BUILD_STRING" in used_ops:
         imp_fn("PyTuple_New", (I32,), (I32,))
         imp_fn("PyTuple_SetItem", (I32, I32, I32), (I32,))
+    if "BUILD_SET" in used_ops or "SET_ADD" in used_ops:
+        imp_fn("PySet_New", (I32,), (I32,))
+        imp_fn("PySet_Add", (I32, I32), (I32,))
     if "BUILD_STRING" in used_ops:
         imp_fn("PyUnicode_FromStringAndSize", (I32, I32), (I32,))
         imp_fn("PyUnicode_Join", (I32, I32), (I32,))
@@ -1000,6 +1012,14 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
                 lget(l_tmp_a); call(imp_cache["PyDict_SetItem"]); lset(l_tmp_b)
                 lget(l_tmp_a); call(f_decref)
                 lget(l_tmp_b); br_if_neg()
+            elif op == "DELETE_GLOBAL":
+                lget(l_names); i32c(arg); call(f_tup_get); lset(l_tmp_a)
+                lget(l_globals); lget(l_tmp_a); call(imp_cache["PyDict_DelItem"]); lset(l_tmp_b)
+                lget(l_tmp_b); i32c(0); e(0x48, 0x04, VOID)
+                call(f_clear)
+                lget(l_state); gget(g_pyexc_name); e(0x28, 0x02, 0x00); mem_ptr(name_msg_off); lget(l_tmp_a)
+                call(imp_cache["_PyEval_FormatExcCheckArg"])
+                e(0x0C); eb(uleb(br_exc + 1)); e(0x0B)
             elif op == "PUSH_NULL":
                 i32c(0); lset(stk_slots[sp])
             elif op in ("POP_TOP", "END_FOR"):
@@ -1082,7 +1102,14 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
                 lget(l_tmp_a); lget(l_tmp_b); i32c(arg >> 5)
                 call(imp_cache["PyObject_RichCompare"]); lset(l_tmp_c)
                 lget(l_tmp_a); call(f_decref); lget(l_tmp_b); call(f_decref)
-                lget(l_tmp_c); ltee(stk_slots[sp - 2]); br_if_null()
+                lget(l_tmp_c); br_if_null()
+                if arg & 16:
+                    lget(l_tmp_c); call(imp_cache["PyObject_IsTrue"]); lset(l_tmp_d)
+                    lget(l_tmp_c); call(f_decref)
+                    lget(l_tmp_d); br_if_neg()
+                    lget(l_tmp_d); call(imp_cache["PyBool_FromLong"]); ltee(stk_slots[sp - 2]); br_if_null()
+                else:
+                    lget(l_tmp_c); lset(stk_slots[sp - 2])
             elif op == "IS_OP":
                 pop_stk(sp - 1); lset(l_tmp_b)
                 pop_stk(sp - 2); lset(l_tmp_a)
@@ -1114,6 +1141,12 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
                 call(imp_cache["PyObject_SetAttr"]); lset(l_tmp_c)
                 lget(l_tmp_a); call(f_decref); lget(l_tmp_b); call(f_decref)
                 lget(l_tmp_c); br_if_neg()
+            elif op == "DELETE_ATTR":
+                pop_stk(sp - 1); lset(l_tmp_a)  # obj
+                lget(l_tmp_a); lget(l_names); i32c(arg); call(f_tup_get); i32c(0)
+                call(imp_cache["PyObject_SetAttr"]); lset(l_tmp_b)
+                lget(l_tmp_a); call(f_decref)
+                lget(l_tmp_b); br_if_neg()
             elif op == "BINARY_SUBSCR":
                 pop_stk(sp - 1); lset(l_tmp_b)  # key
                 pop_stk(sp - 2); lset(l_tmp_a)  # container
@@ -1128,6 +1161,12 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
                 call(imp_cache["PyObject_SetItem"]); lset(l_tmp_d)
                 lget(l_tmp_a); call(f_decref); lget(l_tmp_b); call(f_decref); lget(l_tmp_c); call(f_decref)
                 lget(l_tmp_d); br_if_neg()
+            elif op == "DELETE_SUBSCR":
+                pop_stk(sp - 1); lset(l_tmp_b)  # key
+                pop_stk(sp - 2); lset(l_tmp_a)  # container
+                lget(l_tmp_a); lget(l_tmp_b); call(imp_cache["PyObject_DelItem"]); lset(l_tmp_c)
+                lget(l_tmp_a); call(f_decref); lget(l_tmp_b); call(f_decref)
+                lget(l_tmp_c); br_if_neg()
             elif op == "BINARY_SLICE":
                 pop_stk(sp - 1); lset(l_tmp_c)  # stop
                 pop_stk(sp - 2); lset(l_tmp_b)  # start
@@ -1163,12 +1202,22 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
                     lget(l_tmp_a); i32c(k); pop_stk(sp - arg + k)
                     call(imp_cache["PyTuple_SetItem"]); e(0x1A)
                 lget(l_tmp_a); lset(stk_slots[sp - arg])
+            elif op == "BUILD_SET":
+                i32c(0); call(imp_cache["PySet_New"]); ltee(l_tmp_a); br_if_null()
+                for k in range(arg):
+                    pop_stk(sp - arg + k); lset(l_tmp_b)
+                    lget(l_tmp_a); lget(l_tmp_b); call(imp_cache["PySet_Add"]); lset(l_tmp_c)
+                    lget(l_tmp_b); call(f_decref)
+                    lget(l_tmp_c); i32c(0); e(0x48, 0x04, VOID)
+                    lget(l_tmp_a); call(f_decref); e(0x0C); eb(uleb(br_exc + 1)); e(0x0B)
+                lget(l_tmp_a); lset(stk_slots[sp - arg])
             elif op == "BUILD_STRING":
                 i32c(arg); call(imp_cache["PyTuple_New"]); ltee(l_tmp_a); br_if_null()
                 for k in range(arg):
                     lget(l_tmp_a); i32c(k); pop_stk(sp - arg + k)
                     call(imp_cache["PyTuple_SetItem"]); e(0x1A)
-                mem_ptr(0); i32c(0); call(imp_cache["PyUnicode_FromStringAndSize"]); lset(l_tmp_b)
+                mem_ptr(0); i32c(0); call(imp_cache["PyUnicode_FromStringAndSize"]); ltee(l_tmp_b)
+                e(0x45, 0x04, VOID); lget(l_tmp_a); call(f_decref); e(0x0C); eb(uleb(br_exc + 1)); e(0x0B)
                 lget(l_tmp_b); lget(l_tmp_a); call(imp_cache["PyUnicode_Join"]); lset(l_tmp_c)
                 lget(l_tmp_b); call(f_decref); lget(l_tmp_a); call(f_decref)
                 lget(l_tmp_c); ltee(stk_slots[sp - arg]); br_if_null()
@@ -1201,6 +1250,11 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
                 pop_stk(sp - 1); lset(l_tmp_a)
                 lget(stk_slots[sp - 1 - arg]); lget(l_tmp_a)
                 call(imp_cache["PyList_Append"]); lset(l_tmp_b)
+                lget(l_tmp_a); call(f_decref); lget(l_tmp_b); br_if_neg()
+            elif op == "SET_ADD":
+                pop_stk(sp - 1); lset(l_tmp_a)
+                lget(stk_slots[sp - 1 - arg]); lget(l_tmp_a)
+                call(imp_cache["PySet_Add"]); lset(l_tmp_b)
                 lget(l_tmp_a); call(f_decref); lget(l_tmp_b); br_if_neg()
             elif op == "LIST_EXTEND":
                 pop_stk(sp - 1); lset(l_tmp_a)
@@ -1384,14 +1438,19 @@ def _build_tier2_wasm(mod_name: str, fn: Callable[..., Any]) -> tuple[bytes, dic
 
 _CACHE_DIR = os.environ.get("CHRONOLOG_JIT_CACHE", "/tmp/.chronolog-jit")
 _CACHE_DIR_BROKEN = False
+_DLOPEN_BROKEN = False
 _LOADED_MODULES: dict[str, types.ModuleType] = {}
-_STATS: dict[str, Any] = {"compiled": 0, "tier1": 0, "tier2": 0, "cache_hits": 0, "wasm_bytes": 0, "functions": {}}
+_STATS: dict[str, Any] = {"compiled": 0, "tier1": 0, "tier2": 0, "osr": 0, "osr_runs": 0, "cache_hits": 0, "wasm_bytes": 0, "functions": {}}
+
+
+def _is_proving() -> bool:
+    return os.environ.get("CHRONOLOG_PROVING", "").lower() in ("1", "true", "on", "yes")
 
 
 def _load_or_cache_so(mod_name: str, wasm_bytes: bytes) -> types.ModuleType:
-    global _CACHE_DIR_BROKEN
-    if _CACHE_DIR_BROKEN:
-        raise CompileError("JIT cache directory unavailable")
+    global _CACHE_DIR_BROKEN, _DLOPEN_BROKEN
+    if _CACHE_DIR_BROKEN or _DLOPEN_BROKEN or _is_proving():
+        raise CompileError("JIT dynamic loading unavailable")
     try:
         os.makedirs(_CACHE_DIR, exist_ok=True)
         # Named by its content, and written only where it isn't there as it should be (the host has it compiled then)
@@ -1408,12 +1467,16 @@ def _load_or_cache_so(mod_name: str, wasm_bytes: bytes) -> types.ModuleType:
     except OSError as exc:
         _CACHE_DIR_BROKEN = True
         raise CompileError(f"JIT cache unwritable: {exc}") from exc
-    loader = importlib.machinery.ExtensionFileLoader(mod_name, so_path)
-    spec = importlib.util.spec_from_loader(mod_name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+    try:
+        loader = importlib.machinery.ExtensionFileLoader(mod_name, so_path)
+        spec = importlib.util.spec_from_loader(mod_name, loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    except (ImportError, OSError) as exc:
+        _DLOPEN_BROKEN = True
+        raise CompileError(f"JIT dlopen unavailable: {exc}") from exc
 
 
 def compile_functions(fns: list[Callable[..., Any]], hints: list[dict[str, str]] | None = None) -> list[Callable[..., Any]]:
@@ -1424,7 +1487,7 @@ def compile_functions(fns: list[Callable[..., Any]], hints: list[dict[str, str]]
     return fns
 
 
-def _compile_general(fn: types.FunctionType) -> None:
+def _compile_general(fn: types.FunctionType, *, osr: bool = False) -> None:
     code = fn.__code__
     # What the compiled function has in it; everything else it takes from the function it is called for
     said = (code.co_code, code.co_varnames, code.co_freevars, code.co_argcount, code.co_flags, list(code.co_lines()), len(code.co_names) and _FRAME_USERS & set(code.co_names))
@@ -1435,10 +1498,14 @@ def _compile_general(fn: types.FunctionType) -> None:
     else:
         wasm_bytes, info = _build_tier2_wasm("_cjit2", fn)
         mod = _LOADED_MODULES[key] = _load_or_cache_so("_cjit2", wasm_bytes)
-        _STATS["compiled"] += 1
-        _STATS["tier2"] += 1
-        _STATS["wasm_bytes"] += len(wasm_bytes)
-        _STATS["functions"][fn.__qualname__] = info
+        if osr:
+            _STATS["osr"] += 1
+            _STATS["wasm_bytes"] += len(wasm_bytes)
+        else:
+            _STATS["compiled"] += 1
+            _STATS["tier2"] += 1
+            _STATS["wasm_bytes"] += len(wasm_bytes)
+            _STATS["functions"][fn.__qualname__] = info
     if not mod._attach(fn):  # type: ignore[attr-defined]
         raise CompileError("Tier 2: too many functions of the same code")
 
@@ -1500,31 +1567,769 @@ def stats() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def find_function(code: types.CodeType, frame: types.FrameType) -> types.FunctionType | None:
-    """The function whose call `frame` is: a global one, or one of a class. None for one that is elsewhere."""
+    """The function whose call `frame` is: global, class method, instance method, or caller's local/closure."""
     thing: Any = frame.f_globals.get(code.co_qualname.partition(".")[0])
     for name in code.co_qualname.split(".")[1:]:
         thing = thing.__dict__.get(name) if isinstance(thing, type) else None
     if isinstance(thing, (staticmethod, classmethod)):
         thing = thing.__func__
-    return thing if isinstance(thing, types.FunctionType) and thing.__code__ is code else None
+    if isinstance(thing, types.FunctionType) and thing.__code__ is code:
+        return thing
+    if code.co_argcount > 0:
+        self_obj = frame.f_locals.get(code.co_varnames[0])
+        if self_obj is not None:
+            for cls in type(self_obj).__mro__:
+                cand = cls.__dict__.get(code.co_name)
+                if isinstance(cand, (staticmethod, classmethod)):
+                    cand = cand.__func__
+                if isinstance(cand, types.FunctionType) and cand.__code__ is code:
+                    return cand
+    caller = frame.f_back
+    if caller is not None:
+        for val in caller.f_locals.values():
+            if isinstance(val, types.FunctionType) and val.__code__ is code:
+                return val
+    return None
 
 
 def tier_up(code: types.CodeType, frame: types.FrameType) -> bool:
-    """Compile the function that `frame` calls, for the types of its arguments now. Later calls run it."""
+    """Compile the function that `frame` calls, at Tier 1 (fast unboxed) or Tier 2 (general dynamic)."""
+    if _is_proving() or _DLOPEN_BROKEN or _CACHE_DIR_BROKEN:
+        return False
     fn = find_function(code, frame) if _STATS["compiled"] < _MAX_UNASKED else None
     if fn is None or sys.gettrace() is not None or sys.getprofile() is not None:
         return False
     import chronolog_kernels
     kinds: list[str] = []
+    t1_eligible = True
     for name in code.co_varnames[: code.co_argcount]:
-        kind = TY_NONE if frame.f_locals[name] is None else _runtime_val_to_type(frame.f_locals[name])
+        if name not in frame.f_locals:
+            t1_eligible = False
+            break
+        val = frame.f_locals[name]
+        kind = TY_NONE if val is None else _runtime_val_to_type(val)
         if kind is None:
-            return False
+            t1_eligible = False
+            break
         kinds.append(chronolog_kernels.SCALARS.get(kind, kind))
+    if t1_eligible:
+        try:
+            chronolog_kernels.compile_kernels([fn], [kinds])
+            return True
+        except CompileError as err:
+            # Pure-numeric infinite recursion (`never returns`, e.g. `boom`) stays in the interpreter
+            if str(err) == "never returns":
+                return False
+    # Tier 2: general dynamic CPython 3.13 bytecode compilation via PyFunction_SetVectorcall
     try:
-        chronolog_kernels.compile_kernels([fn], [kinds])
+        _compile_general(fn)
+        return True
     except CompileError:
         return False
+
+
+# ---------------------------------------------------------------------------
+# OSR (On-Stack Replacement) for single-call and top-level hot loops
+# ---------------------------------------------------------------------------
+
+_RANGE_ITER_TYPE = type(iter(range(1)))
+_OSR_HELPER: types.ModuleType | None = None
+_OSR_HELPER_FAILED = False
+_OSR_CACHE: dict[tuple[int, int, tuple[str, ...]], tuple[Any, ...]] = {}
+_OSR_TEMPLATE = (lambda: None).__code__
+
+
+def _build_osr_helper_wasm(mod_name: str) -> bytes:
+    """Tiny C-API helper `.so` to inspect and advance an active `rangeiterobject` on a frame stack."""
+    m = WasmSideModule()
+    m.import_memory()
+    m.import_table()
+    g_mem_base = m.import_global("env", "__memory_base", I32, False)
+    g_tbl_base = m.import_global("env", "__table_base", I32, False)
+    g_pynone = m.import_global("GOT.mem", "_Py_NoneStruct", I32, True)
+
+    f_mod_create = m.import_func("env", "PyModule_Create2", (I32, I32), (I32,))
+    f_incref = m.import_func("env", "Py_IncRef", (I32,), ())
+    f_tup_new = m.import_func("env", "PyTuple_New", (I32,), (I32,))
+    f_tup_set = m.import_func("env", "PyTuple_SetItem", (I32, I32, I32), (I32,))
+    f_long_from = m.import_func("env", "PyLong_FromLongLong", (I64,), (I32,))
+    f_long_as = m.import_func("env", "PyLong_AsLongLongAndOverflow", (I32, I32), (I64,))
+    f_bool = m.import_func("env", "PyBool_FromLong", (I32,), (I32,))
+
+    ov_off = m.alloc_data(b"\x00" * 4, align=4)
+
+    # _range_peek(self, args, nargs): args[0] = frame, args[1] = range_iter_type
+    # Returns (index, start, step, len) tuple if TOS of frame is rangeiterobject, else None.
+    f_peek = m.reserve_func((I32, I32, I32), (I32,))
+    # _range_set_index(self, args, nargs): args[0] = frame, args[1] = range_iter_type, args[2] = new_index
+    f_set = m.reserve_func((I32, I32, I32), (I32,))
+    f_setup = m.reserve_func((I32, I32, I32), (I32,))
+    f_init = m.reserve_func((), (I32,))
+
+    def _emit_find_range_iter(bc: bytearray, l_iframe: int, l_top: int, l_obj: int, l_ty: int) -> None:
+        # args[0] -> frame -> iframe = *(frame + FRAME_FRAME)
+        bc += bytes([0x20, 1, 0x28, 0x02, 0x00, 0x28, 0x02]) + uleb(FRAME_FRAME) + bytes([0x21]) + uleb(l_iframe)
+        # args[1] -> range_iter_type
+        bc += bytes([0x20, 1, 0x28, 0x02, 0x04, 0x21]) + uleb(l_ty)
+        # l_obj = 0; if iframe != 0:
+        bc += bytes([0x41, 0, 0x21]) + uleb(l_obj)
+        bc += bytes([0x20]) + uleb(l_iframe) + bytes([0x04, VOID])
+        # top = *(iframe + FRAME_STACKTOP); nloc = *(*(iframe + 0) + CODE_NLOCALSPLUS)
+        bc += bytes([0x20]) + uleb(l_iframe) + bytes([0x28, 0x02]) + uleb(FRAME_STACKTOP) + bytes([0x22]) + uleb(l_top)
+        bc += bytes([0x20]) + uleb(l_iframe) + bytes([0x28, 0x02, 0x00, 0x28, 0x02]) + uleb(CODE_NLOCALSPLUS)
+        # if top > nloc:
+        bc += bytes([0x4A, 0x04, VOID])
+        # cand = *(iframe + FRAME_LOCALSPLUS + (top - 1) * 4)
+        bc += bytes([0x20]) + uleb(l_iframe) + bytes([0x41]) + sleb(FRAME_LOCALSPLUS) + bytes([0x6A])
+        bc += bytes([0x20]) + uleb(l_top) + bytes([0x41, 1, 0x6B, 0x41, 2, 0x74, 0x6A, 0x28, 0x02, 0x00, 0x22]) + uleb(l_obj)
+        # if cand == 0 or *(cand + OB_TYPE) != l_ty: l_obj = 0
+        bc += bytes([0x45, 0x04, VOID, 0x05])
+        bc += bytes([0x20]) + uleb(l_obj) + bytes([0x28, 0x02, PYOBJECT_OB_TYPE, 0x20]) + uleb(l_ty) + bytes([0x47, 0x04, VOID])
+        bc += bytes([0x41, 0, 0x21]) + uleb(l_obj)
+        bc += bytes([0x0B, 0x0B, 0x0B, 0x0B])
+
+    # Build _range_peek: returns (start, step, len) tuple (CPython 3.13 advances start & decrements len)
+    pcode = bytearray()
+    # locals: 3=iframe, 4=top, 5=obj, 6=ty, 7=tup
+    _emit_find_range_iter(pcode, 3, 4, 5, 6)
+    pcode += bytes([0x20, 5, 0x45, 0x04, VOID])
+    pcode += bytes([0x23]) + uleb(g_pynone) + bytes([0x10]) + uleb(f_incref)
+    pcode += bytes([0x23]) + uleb(g_pynone) + bytes([0x0F, 0x0B])
+    pcode += bytes([0x41, 3, 0x10]) + uleb(f_tup_new) + bytes([0x22, 7, 0x45, 0x04, VOID, 0x41, 0, 0x0F, 0x0B])
+    for slot_i, field_off in enumerate((RANGEITER_START, RANGEITER_STEP, RANGEITER_LEN)):
+        pcode += bytes([0x20, 7, 0x41, slot_i, 0x20, 5, 0x28, 0x02]) + uleb(field_off) + bytes([0xAC, 0x10]) + uleb(f_long_from)
+        pcode += bytes([0x10]) + uleb(f_tup_set) + bytes([0x1A])
+    pcode += bytes([0x20, 7])
+    m.define_func(f_peek, [(5, I32)], bytes(pcode))
+
+    # Build _range_set_len: sets remaining len on rangeiterobject (0 exhausts the iterator cleanly)
+    scode = bytearray()
+    # locals: 3=iframe, 4=top, 5=obj, 6=ty, 7=new_len(i64)
+    _emit_find_range_iter(scode, 3, 4, 5, 6)
+    scode += bytes([0x20, 5, 0x45, 0x04, VOID, 0x41, 0, 0x10]) + uleb(f_bool) + bytes([0x0F, 0x0B])
+    # new_len = PyLong_AsLongLongAndOverflow(args[2], &ov)
+    scode += bytes([0x20, 1, 0x28, 0x02, 0x08, 0x23]) + uleb(g_mem_base) + bytes([0x41]) + sleb(ov_off) + bytes([0x6A])
+    scode += bytes([0x10]) + uleb(f_long_as) + bytes([0x21, 7])
+    # *(obj + RANGEITER_LEN) = (i32)new_len
+    scode += bytes([0x20, 5, 0x20, 7, 0xA7, 0x36, 0x02]) + uleb(RANGEITER_LEN)
+    scode += bytes([0x41, 1, 0x10]) + uleb(f_bool)
+    m.define_func(f_set, [(4, I32), (1, I64)], bytes(scode))
+
+    # Unused dummy setup returning None
+    ncode = bytes([0x23]) + uleb(g_pynone) + bytes([0x10]) + uleb(f_incref) + bytes([0x23]) + uleb(g_pynone)
+    m.define_func(f_setup, [], ncode)
+
+    _emit_pymodule_init(
+        m, mod_name, ["_range_peek", "_range_set_index"], [f_peek, f_set],
+        f_setup, f_init, g_mem_base, g_tbl_base, f_mod_create, setup_name="_noop",
+    )
+    return m.build(g_mem_base, g_tbl_base)
+
+
+def _get_osr_helper() -> types.ModuleType | None:
+    global _OSR_HELPER, _OSR_HELPER_FAILED
+    if _OSR_HELPER is not None:
+        return _OSR_HELPER
+    if _OSR_HELPER_FAILED or _is_proving() or _DLOPEN_BROKEN or _CACHE_DIR_BROKEN:
+        return None
+    try:
+        wasm_bytes = _build_osr_helper_wasm("_cjit_osr")
+        mod = _load_or_cache_so("_cjit_osr", wasm_bytes)
+
+        # Runtime ABI self-check: verifies FRAME_FRAME, FRAME_STACKTOP, FRAME_LOCALSPLUS,
+        # CODE_NLOCALSPLUS, and rangeiterobject offsets (index, start, step, len) on this runtime.
+        def _probe_callee() -> Any:
+            return mod._range_peek(sys._getframe(1), _RANGE_ITER_TYPE)  # type: ignore[attr-defined]
+
+        def _probe_caller() -> Any:
+            for _ in range(10, 50, 3):
+                return _probe_callee()
+            return None
+
+        if _probe_caller() != (13, 3, 13):
+            _OSR_HELPER_FAILED = True
+            return None
+        _OSR_HELPER = mod
+        return mod
+    except Exception:
+        _OSR_HELPER_FAILED = True
+        return None
+
+
+_OSR_REL_FWD = frozenset({
+    "JUMP_FORWARD", "POP_JUMP_IF_FALSE", "POP_JUMP_IF_TRUE",
+    "POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE", "FOR_ITER",
+})
+_OSR_REL_BWD = frozenset({"JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT"})
+
+
+def _assemble_py313(ops: list[tuple[str, Any]]) -> bytes:
+    """Assemble a list of ('LABEL', name) or (opname, arg_or_label) into CPython 3.13 bytecode."""
+    opmap = _opcode_mod.opmap
+    caches = getattr(_opcode_mod, "_inline_cache_entries", {})
+    ext_op = opmap["EXTENDED_ARG"]
+
+    def _ext_count(arg: int) -> int:
+        if arg < 0x100:
+            return 0
+        if arg < 0x10000:
+            return 1
+        if arg < 0x1000000:
+            return 2
+        return 3
+
+    # Fixed-point layout (converges in 2 passes even when jump distances grow across 256)
+    ext_sizes = [0] * len(ops)
+    for _ in range(4):
+        labels: dict[str, int] = {}
+        offsets = [0] * len(ops)
+        pos = 0
+        for idx, (op, arg) in enumerate(ops):
+            offsets[idx] = pos
+            if op == "LABEL":
+                labels[arg] = pos
+                continue
+            n_ext = ext_sizes[idx]
+            n_cache = caches.get(op, 0)
+            pos += 2 * (1 + n_ext + n_cache)
+        changed = False
+        for idx, (op, arg) in enumerate(ops):
+            if op == "LABEL":
+                continue
+            if op in _OSR_REL_FWD:
+                n_cache = caches.get(op, 0)
+                end_off = offsets[idx] + 2 * (1 + ext_sizes[idx] + n_cache)
+                val = (labels[arg] - end_off) // 2
+            elif op in _OSR_REL_BWD:
+                n_cache = caches.get(op, 0)
+                end_off = offsets[idx] + 2 * (1 + ext_sizes[idx] + n_cache)
+                val = (end_off - labels[arg]) // 2
+            else:
+                val = arg
+            if val < 0:
+                raise CompileError(f"OSR negative jump arg for {op}")
+            need = _ext_count(val)
+            if need != ext_sizes[idx]:
+                ext_sizes[idx] = need
+                changed = True
+        if not changed:
+            break
+
+    out = bytearray()
+    for idx, (op, arg) in enumerate(ops):
+        if op == "LABEL":
+            continue
+        n_ext = ext_sizes[idx]
+        n_cache = caches.get(op, 0)
+        end_off = offsets[idx] + 2 * (1 + n_ext + n_cache)
+        if op in _OSR_REL_FWD:
+            val = (labels[arg] - end_off) // 2
+        elif op in _OSR_REL_BWD:
+            val = (end_off - labels[arg]) // 2
+        else:
+            val = arg
+        for shift in range(n_ext, 0, -1):
+            out.append(ext_op)
+            out.append((val >> (8 * shift)) & 0xFF)
+        out.append(opmap[op])
+        out.append(val & 0xFF)
+        for _ in range(n_cache):
+            out.append(0)
+            out.append(0)
+    return bytes(out)
+
+
+def _osr_compile_loop(
+    code: types.CodeType,
+    frame: types.FrameType,
+    dst: int,
+    is_for: bool,
+) -> tuple[Any, ...] | None:
+    """Analyze loop at `dst` in `code`, synthesize a CPython 3.13 OSR code object, and compile it."""
+    if code.co_exceptiontable or code.co_freevars or code.co_cellvars:
+        return None
+    insns = list(dis.get_instructions(code))
+    by_off = {ins.offset: i for i, ins in enumerate(insns)}
+    dst_idx = by_off.get(dst)
+    if dst_idx is None:
+        return None
+    hdr = insns[dst_idx]
+    if is_for and hdr.opname != "FOR_ITER":
+        return None
+    if not is_for and hdr.opname == "FOR_ITER":
+        return None
+
+    # Find the furthest backward jump to `dst`
+    back_idx = -1
+    for i in range(dst_idx + 1, len(insns)):
+        if insns[i].opname in _OSR_REL_BWD and insns[i].jump_target == dst:
+            back_idx = i
+    if back_idx < 0:
+        return None
+
+    # Determine the canonical loop exit offset
+    if is_for:
+        for_exit_off = hdr.jump_target
+        if for_exit_off is None or for_exit_off not in by_off:
+            return None
+        for_exit_idx = by_off[for_exit_off]
+        # After FOR_ITER exit: END_FOR followed by POP_TOP (CPython 3.13)
+        post_idx = for_exit_idx
+        if post_idx < len(insns) and insns[post_idx].opname == "END_FOR":
+            post_idx += 1
+        if post_idx < len(insns) and insns[post_idx].opname == "POP_TOP":
+            post_idx += 1
+        break_exit_off = insns[post_idx].offset if post_idx < len(insns) else -1
+    else:
+        for_exit_off = insns[back_idx + 1].offset if back_idx + 1 < len(insns) else -1
+        if for_exit_off < 0:
+            return None
+        break_exit_off = -1
+
+    loop_slice = insns[dst_idx : back_idx + 1]
+    if len(loop_slice) > 256:
+        return None
+
+    # Validate control flow: no return/raise/yield inside loop, no jump escaping outside loop except to exit
+    has_break = False
+    for i, ins in enumerate(loop_slice):
+        op = ins.opname
+        if op in ("RETURN_VALUE", "RETURN_CONST", "RAISE_VARARGS", "RERAISE", "YIELD_VALUE", "SEND"):
+            return None
+        if op in _JUMP_OPS:
+            tgt = ins.jump_target
+            if tgt is None:
+                return None
+            if dst <= tgt <= insns[back_idx].offset:
+                continue
+            if is_for and i == 0 and tgt == for_exit_off:
+                continue
+            if is_for and tgt == break_exit_off:
+                has_break = True
+                continue
+            if not is_for and tgt == for_exit_off:
+                # For `while`, only allow exits from the header condition (before any mutation) so
+                # when OSR exits, CPython re-evaluating the header condition is guaranteed False.
+                continue
+            return None
+
+    # For `while`, support BOTH classic top-tested loops (header exit before any store) AND
+    # CPython 3.13's rotated do-while loops (body at `dst`, pure condition + exit right before JUMP_BACKWARD).
+    # For rotated loops without heap stores, OSR snapshots locals before each iteration and restores
+    # the pre-final-iteration snapshot on exit so CPython executes the 1 final iteration and exits cleanly!
+    rotated_while = False
+    if not is_for:
+        seen_store = False
+        header_exits = 0
+        tail_exits = 0
+        has_heap_store = False
+        last_store_idx = -1
+        for idx_i, ins in enumerate(loop_slice):
+            op = ins.opname
+            if op in ("STORE_SUBSCR", "STORE_ATTR", "DELETE_SUBSCR", "DELETE_ATTR", "CALL", "CALL_KW", "CALL_FUNCTION_EX"):
+                has_heap_store = True
+            if op in ("STORE_FAST", "STORE_FAST_STORE_FAST", "STORE_FAST_LOAD_FAST", "STORE_NAME", "STORE_GLOBAL", "STORE_SUBSCR", "STORE_ATTR"):
+                seen_store = True
+                last_store_idx = idx_i
+            if op in _JUMP_OPS and ins.jump_target == for_exit_off:
+                if seen_store:
+                    tail_exits += 1
+                else:
+                    header_exits += 1
+        if header_exits > 0 and tail_exits == 0:
+            rotated_while = False
+        elif header_exits == 0 and tail_exits > 0 and not has_heap_store and last_store_idx >= 0:
+            # Verify every exit jump sits in the pure tail condition AFTER the last store,
+            # and no internal jump targets past the last store except the tail condition itself.
+            for idx_i, ins in enumerate(loop_slice):
+                if ins.opname in _JUMP_OPS and ins.jump_target == for_exit_off and idx_i <= last_store_idx:
+                    return None
+            rotated_while = True
+        else:
+            return None
+    if has_break:
+        # Check for `for ... else:`: if there's a break, only allow when break target equals post-END_FOR
+        pass
+
+    # Collect variables read/written in the loop
+    f_locals = frame.f_locals
+    f_globals = frame.f_globals
+    is_module = code.co_name == "<module>"
+    read_vars: list[str] = []
+    written_vars: set[str] = set()
+    read_set: set[str] = set()
+
+    def _add_var(vname: str, is_write: bool) -> None:
+        if vname not in read_set:
+            read_set.add(vname)
+            read_vars.append(vname)
+        if is_write:
+            written_vars.add(vname)
+
+    for ins in loop_slice:
+        op = ins.opname
+        arg = ins.arg or 0
+        if op in ("LOAD_FAST", "LOAD_FAST_CHECK"):
+            _add_var(code.co_varnames[arg], False)
+        elif op == "STORE_FAST":
+            _add_var(code.co_varnames[arg], True)
+        elif op == "LOAD_FAST_LOAD_FAST":
+            _add_var(code.co_varnames[arg >> 4], False)
+            _add_var(code.co_varnames[arg & 15], False)
+        elif op == "STORE_FAST_STORE_FAST":
+            _add_var(code.co_varnames[arg >> 4], True)
+            _add_var(code.co_varnames[arg & 15], True)
+        elif op == "STORE_FAST_LOAD_FAST":
+            _add_var(code.co_varnames[arg >> 4], True)
+            _add_var(code.co_varnames[arg & 15], False)
+        elif op == "STORE_NAME":
+            _add_var(code.co_names[arg], True)
+        elif op == "LOAD_NAME":
+            nm = code.co_names[arg]
+            if nm in f_locals:
+                # Promote module-level local values (scalars/sequences/objects), keep builtins/modules as globals
+                val = f_locals[nm]
+                if not isinstance(val, (types.ModuleType, types.BuiltinFunctionType, types.FunctionType, type)):
+                    _add_var(nm, False)
+        elif op == "STORE_GLOBAL":
+            if is_module:
+                _add_var(code.co_names[arg], True)
+            else:
+                return None  # Function mutating a module global: keep simple & safe
+        elif op == "LOAD_GLOBAL":
+            nm = code.co_names[arg >> 1]
+            if is_module and nm in f_locals:
+                val = f_locals[nm]
+                if not isinstance(val, (types.ModuleType, types.BuiltinFunctionType, types.FunctionType, type)):
+                    _add_var(nm, False)
+
+    # All promoted variables must be bound right now in frame.f_locals (iteration 64)
+    for vname in read_vars:
+        if vname not in f_locals:
+            return None
+    if is_for and f_globals.get("range", builtins.range) is not builtins.range:
+        return None
+    if not written_vars and not any(isinstance(f_locals[v], (list, bytearray, array.array, memoryview, dict)) for v in read_vars):
+        return None
+
+    mut_list = [v for v in read_vars if v in written_vars]
+
+    # Classify variable types for Tier 1 vs Tier 2
+    import chronolog_kernels
+
+    t1_possible = True
+    t1_kinds: list[str] = []
+    out_i_vars: list[str] = []
+    out_f_vars: list[str] = []
+    for vname in read_vars:
+        val = f_locals[vname]
+        kind = TY_NONE if val is None else _runtime_val_to_type(val)
+        if kind is None:
+            t1_possible = False
+            break
+        t1_kinds.append(chronolog_kernels.SCALARS.get(kind, kind))
+        if vname in written_vars:
+            if type(val) is int:
+                out_i_vars.append(vname)
+            elif type(val) is float:
+                out_f_vars.append(vname)
+            else:
+                t1_possible = False
+                break
+
+    def _synthesize(use_tier1: bool) -> tuple[types.FunctionType, list[str]]:
+        consts: list[Any] = list(code.co_consts)
+        names: list[str] = list(code.co_names)
+
+        def add_const(v: Any) -> int:
+            for ci, existing in enumerate(consts):
+                if type(existing) is type(v) and existing == v:
+                    return ci
+            consts.append(v)
+            return len(consts) - 1
+
+        def add_name(nm: str) -> int:
+            if nm in names:
+                return names.index(nm)
+            names.append(nm)
+            return len(names) - 1
+
+        varnames: list[str] = []
+        param_kinds: list[str] = []
+        if is_for:
+            varnames += ["_osr_start", "_osr_stop", "_osr_step"]
+            param_kinds += ["i", "i", "i"]
+        var_slot: dict[str, int] = {}
+        for idx_v, vname in enumerate(read_vars):
+            var_slot[vname] = len(varnames)
+            varnames.append(vname)
+            if use_tier1:
+                param_kinds.append(t1_kinds[idx_v])
+        out_i_slot = -1
+        out_f_slot = -1
+        out_any_slot = -1
+        if use_tier1:
+            if out_i_vars:
+                out_i_slot = len(varnames)
+                varnames.append("_osr_out_i")
+                param_kinds.append(TY_LIST_INT)
+            if out_f_vars:
+                out_f_slot = len(varnames)
+                varnames.append("_osr_out_f")
+                param_kinds.append(TY_LIST_FLOAT)
+        else:
+            if mut_list:
+                out_any_slot = len(varnames)
+                varnames.append("_osr_out")
+
+        # For CPython 3.13 rotated while loops, reserve pure-local snapshot slots for mutated vars
+        # (not parameters!) so we can restore the pre-final-iteration values before returning to CPython.
+        prev_slots: dict[str, int] = {}
+        n_params = len(varnames)
+        if rotated_while:
+            for vname in mut_list:
+                prev_slots[vname] = len(varnames)
+                varnames.append(f"_osr_prev_{vname}")
+
+        ops: list[tuple[str, Any]] = [("RESUME", 0)]
+        if is_for:
+            range_name_idx = add_name("range")
+            ops.append(("LOAD_GLOBAL", (range_name_idx << 1) | 1))
+            ops.append(("LOAD_FAST", 0))
+            ops.append(("LOAD_FAST", 1))
+            ops.append(("LOAD_FAST", 2))
+            ops.append(("CALL", 3))
+            ops.append(("GET_ITER", 0))
+
+        for i, ins in enumerate(loop_slice):
+            ops.append(("LABEL", f"L_{ins.offset}"))
+            if i == 0 and rotated_while:
+                for vname in mut_list:
+                    ops.append(("LOAD_FAST", var_slot[vname]))
+                    ops.append(("STORE_FAST", prev_slots[vname]))
+            op = ins.opname
+            arg = ins.arg if ins.arg is not None else 0
+            if op in ("CACHE", "NOP", "EXTENDED_ARG"):
+                continue
+            elif op == "FOR_ITER" and i == 0 and is_for:
+                ops.append(("FOR_ITER", "L_for_exhaust"))
+            elif op in _OSR_REL_FWD or op in _OSR_REL_BWD:
+                tgt = ins.jump_target
+                assert tgt is not None
+                if is_for and tgt == break_exit_off:
+                    ops.append((op, "L_exit"))
+                elif tgt == for_exit_off:
+                    ops.append((op, "L_for_exhaust" if is_for else "L_exit"))
+                else:
+                    ops.append((op, f"L_{tgt}"))
+            elif op in ("LOAD_FAST", "LOAD_FAST_CHECK"):
+                ops.append(("LOAD_FAST", var_slot[code.co_varnames[arg]]))
+            elif op == "STORE_FAST":
+                ops.append(("STORE_FAST", var_slot[code.co_varnames[arg]]))
+            elif op == "LOAD_FAST_LOAD_FAST":
+                s1 = var_slot[code.co_varnames[arg >> 4]]
+                s2 = var_slot[code.co_varnames[arg & 15]]
+                if s1 < 16 and s2 < 16:
+                    ops.append(("LOAD_FAST_LOAD_FAST", (s1 << 4) | s2))
+                else:
+                    ops.append(("LOAD_FAST", s1))
+                    ops.append(("LOAD_FAST", s2))
+            elif op == "STORE_FAST_STORE_FAST":
+                s1 = var_slot[code.co_varnames[arg >> 4]]
+                s2 = var_slot[code.co_varnames[arg & 15]]
+                if s1 < 16 and s2 < 16:
+                    ops.append(("STORE_FAST_STORE_FAST", (s1 << 4) | s2))
+                else:
+                    ops.append(("STORE_FAST", s1))
+                    ops.append(("STORE_FAST", s2))
+            elif op == "STORE_FAST_LOAD_FAST":
+                s1 = var_slot[code.co_varnames[arg >> 4]]
+                s2 = var_slot[code.co_varnames[arg & 15]]
+                if s1 < 16 and s2 < 16:
+                    ops.append(("STORE_FAST_LOAD_FAST", (s1 << 4) | s2))
+                else:
+                    ops.append(("STORE_FAST", s1))
+                    ops.append(("LOAD_FAST", s2))
+            elif op == "LOAD_NAME":
+                nm = code.co_names[arg]
+                if nm in var_slot:
+                    ops.append(("LOAD_FAST", var_slot[nm]))
+                else:
+                    ops.append(("LOAD_GLOBAL", add_name(nm) << 1))
+            elif op == "STORE_NAME":
+                nm = code.co_names[arg]
+                ops.append(("STORE_FAST", var_slot[nm]))
+            elif op == "LOAD_GLOBAL":
+                nm = code.co_names[arg >> 1]
+                if nm in var_slot:
+                    ops.append(("LOAD_FAST", var_slot[nm]))
+                    if arg & 1:
+                        ops.append(("PUSH_NULL", 0))
+                else:
+                    ops.append(("LOAD_GLOBAL", (add_name(nm) << 1) | (arg & 1)))
+            elif op == "STORE_GLOBAL":
+                nm = code.co_names[arg]
+                ops.append(("STORE_FAST", var_slot[nm]))
+            else:
+                ops.append((op, arg))
+
+        if is_for:
+            ops.append(("LABEL", "L_for_exhaust"))
+            ops.append(("END_FOR", 0))
+            ops.append(("POP_TOP", 0))
+        ops.append(("LABEL", "L_exit"))
+        if rotated_while:
+            for vname in mut_list:
+                ops.append(("LOAD_FAST", prev_slots[vname]))
+                ops.append(("STORE_FAST", var_slot[vname]))
+        if use_tier1:
+            for k, vname in enumerate(out_i_vars):
+                ops.append(("LOAD_FAST", var_slot[vname]))
+                ops.append(("LOAD_FAST", out_i_slot))
+                ops.append(("LOAD_CONST", add_const(k)))
+                ops.append(("STORE_SUBSCR", 0))
+            for k, vname in enumerate(out_f_vars):
+                ops.append(("LOAD_FAST", var_slot[vname]))
+                ops.append(("LOAD_FAST", out_f_slot))
+                ops.append(("LOAD_CONST", add_const(k)))
+                ops.append(("STORE_SUBSCR", 0))
+        else:
+            for k, vname in enumerate(mut_list):
+                ops.append(("LOAD_FAST", var_slot[vname]))
+                ops.append(("LOAD_FAST", out_any_slot))
+                ops.append(("LOAD_CONST", add_const(k)))
+                ops.append(("STORE_SUBSCR", 0))
+        ops.append(("LOAD_CONST", add_const(True)))
+        ops.append(("RETURN_VALUE", 0))
+
+        bytecode = _assemble_py313(ops)
+        new_code = _OSR_TEMPLATE.replace(
+            co_argcount=n_params,
+            co_posonlyargcount=0,
+            co_kwonlyargcount=0,
+            co_nlocals=len(varnames),
+            co_stacksize=max(code.co_stacksize + 6, 16),
+            co_flags=0x03,
+            co_code=bytecode,
+            co_consts=tuple(consts),
+            co_names=tuple(names),
+            co_varnames=tuple(varnames),
+            co_freevars=(),
+            co_cellvars=(),
+            co_filename=code.co_filename,
+            co_name=f"_osr_{code.co_name}_{dst}",
+            co_qualname=f"_osr_{code.co_qualname}_{dst}",
+            co_firstlineno=code.co_firstlineno,
+            co_linetable=b"",
+            co_exceptiontable=b"",
+        )
+        return types.FunctionType(new_code, f_globals, new_code.co_name), param_kinds
+
+    # Try Tier 1 fast unboxed OSR kernel first!
+    if t1_possible:
+        try:
+            osr_fn, param_kinds = _synthesize(True)
+            chronolog_kernels.compile_kernels([osr_fn], [param_kinds], no_fallback=True, osr=True)
+            return (1, osr_fn, read_vars, out_i_vars, out_f_vars, mut_list)
+        except CompileError:
+            pass
+
+    # Fallback: Tier 2 general dynamic OSR kernel!
+    try:
+        osr_fn, _ = _synthesize(False)
+        _compile_general(osr_fn, osr=True)
+        return (2, osr_fn, read_vars, [], [], mut_list)
+    except CompileError:
+        return None
+
+
+def osr_loop(code: types.CodeType, frame: types.FrameType, dst: int) -> bool:
+    """On-Stack Replacement for a hot single-call or top-level loop at bytecode offset `dst`."""
+    if _is_proving() or _DLOPEN_BROKEN or _CACHE_DIR_BROKEN:
+        return False
+    if sys.gettrace() is not None or sys.getprofile() is not None:
+        return False
+    if _STATS["osr"] >= _MAX_OSR and not _OSR_CACHE:
+        return False
+
+    # Detect whether header at `dst` is FOR_ITER
+    op_at_dst = code.co_code[dst] if dst < len(code.co_code) else -1
+    is_for = op_at_dst == _opcode_mod.opmap.get("FOR_ITER", 72)
+
+    range_info: tuple[int, int, int] | None = None
+    helper: types.ModuleType | None = None
+    if is_for:
+        helper = _get_osr_helper()
+        if helper is None:
+            return False
+        range_info = helper._range_peek(frame, _RANGE_ITER_TYPE)  # type: ignore[attr-defined]
+        if range_info is None:
+            return False
+        r_start, r_step, r_len = range_info
+        if r_step == 0 or r_len <= 0:
+            return False
+        cur_start = r_start
+        cur_stop = r_start + r_len * r_step
+        if not (-(1 << 62) < cur_start < (1 << 62) and -(1 << 62) < cur_stop < (1 << 62)):
+            return False
+
+    f_locals = frame.f_locals
+    # Key by (id(code), dst, is_for); keep `code` inside the cached value so id(code) is never reused
+    cache_key = (id(code), dst, (f"for:{is_for}",))
+    entry = _OSR_CACHE.get(cache_key)
+    if entry is None:
+        if _STATS["osr"] >= _MAX_OSR:
+            return False
+        compiled = _osr_compile_loop(code, frame, dst, is_for)
+        if compiled is None:
+            return False
+        entry = (code, *compiled)
+        if len(_OSR_CACHE) < _MAX_OSR:
+            _OSR_CACHE[cache_key] = entry
+
+    _cached_code, tier, osr_fn, read_vars, out_i_vars, out_f_vars, mut_list = entry
+    # Verify all required vars still exist in frame.f_locals
+    call_args: list[Any] = []
+    if is_for:
+        assert range_info is not None
+        r_start, r_step, r_len = range_info
+        call_args += [r_start, r_start + r_len * r_step, r_step]
+    for vname in read_vars:
+        if vname not in f_locals:
+            return False
+        call_args.append(f_locals[vname])
+
+    out_i: list[int] = [0] * len(out_i_vars) if tier == 1 and out_i_vars else []
+    out_f: list[float] = [0.0] * len(out_f_vars) if tier == 1 and out_f_vars else []
+    out_any: list[Any] = [None] * len(mut_list) if tier == 2 and mut_list else []
+    if tier == 1:
+        if out_i_vars:
+            call_args.append(out_i)
+        if out_f_vars:
+            call_args.append(out_f)
+    elif mut_list:
+        call_args.append(out_any)
+
+    res = osr_fn(*call_args)
+    if res is not True:
+        # Tier 1 kernel deopted cleanly (e.g. >64-bit int overflow / ZeroDivisionError / type mismatch):
+        # all sequence stores were already undone, frame and rangeiter remain untouched!
+        return False
+
+    # Write back mutated variables directly into frame.f_locals (PEP 667 updates fast locals & globals!)
+    if tier == 1:
+        for k, vname in enumerate(out_i_vars):
+            f_locals[vname] = out_i[k]
+        for k, vname in enumerate(out_f_vars):
+            f_locals[vname] = out_f[k]
+    else:
+        for k, vname in enumerate(mut_list):
+            f_locals[vname] = out_any[k]
+
+    if is_for:
+        assert helper is not None and range_info is not None
+        helper._range_set_index(frame, _RANGE_ITER_TYPE, 0)  # type: ignore[attr-defined]
+    _STATS["osr_runs"] += 1
     return True
 
 

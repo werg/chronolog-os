@@ -1,4 +1,4 @@
-//! Rust 2021 lexer with precise line:column diagnostics.
+//! Rust 1.90 lexer with lifetimes, raw/byte/C strings, raw identifiers, and line:column spans.
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
@@ -9,6 +9,7 @@ pub struct Span {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokKind {
     Ident(String),
+    Lifetime(String),
     Int(i128, Option<String>),
     Float(f64, Option<String>),
     Str(String),
@@ -34,6 +35,155 @@ pub enum TokKind {
 pub struct Token {
     pub kind: TokKind,
     pub span: Span,
+}
+
+fn lex_raw_string(
+    src: &str,
+    bytes: &[u8],
+    start_after_prefix: usize,
+    line: &mut usize,
+    col: &mut usize,
+    span: &Span,
+    filename: &str,
+) -> Result<Option<(String, usize)>, String> {
+    let n = bytes.len();
+    let mut j = start_after_prefix;
+    let mut hashes = 0usize;
+    while j < n && bytes[j] == b'#' {
+        hashes += 1;
+        j += 1;
+    }
+    if j >= n || bytes[j] != b'"' {
+        return Ok(None);
+    }
+    j += 1;
+    let content_start = j;
+    let mut found = None;
+    while j < n {
+        if bytes[j] == b'"' {
+            let mut h = 0;
+            while h < hashes && j + 1 + h < n && bytes[j + 1 + h] == b'#' {
+                h += 1;
+            }
+            if h == hashes {
+                found = Some((j, j + 1 + hashes));
+                break;
+            }
+        }
+        if bytes[j] == b'\n' {
+            *line += 1;
+            *col = 1;
+        } else {
+            *col += 1;
+        }
+        j += 1;
+    }
+    let Some((end_str, next_i)) = found else {
+        return Err(format!("{filename}:{}:{}: error: unterminated raw string literal", span.line, span.col));
+    };
+    *col += 1 + hashes;
+    Ok(Some((src[content_start..end_str].to_string(), next_i)))
+}
+
+fn lex_quoted_string(
+    src: &str,
+    bytes: &[u8],
+    quote_pos: usize,
+    line: &mut usize,
+    col: &mut usize,
+    span: &Span,
+    filename: &str,
+) -> Result<(String, usize), String> {
+    let n = bytes.len();
+    let mut i = quote_pos + 1;
+    *col += 1;
+    let mut s = String::new();
+    let mut closed = false;
+    while i < n {
+        let c = src[i..].chars().next().unwrap();
+        let clen = c.len_utf8();
+        i += clen;
+        if c == '\n' {
+            *line += 1;
+            *col = 1;
+        } else {
+            *col += 1;
+        }
+        if c == '"' {
+            closed = true;
+            break;
+        }
+        if c == '\\' {
+            if i >= n {
+                return Err(format!("{filename}:{}:{}: error: unterminated escape", span.line, span.col));
+            }
+            let esc = bytes[i];
+            i += 1;
+            *col += 1;
+            match esc {
+                b'n' => s.push('\n'),
+                b'r' => s.push('\r'),
+                b't' => s.push('\t'),
+                b'\\' => s.push('\\'),
+                b'"' => s.push('"'),
+                b'\'' => s.push('\''),
+                b'0' => s.push('\0'),
+                b'x' => {
+                    if i + 2 <= n {
+                        if let Ok(val) = u8::from_str_radix(&src[i..i + 2], 16) {
+                            s.push(val as char);
+                        }
+                        i += 2;
+                        *col += 2;
+                    }
+                }
+                b'u' => {
+                    if i < n && bytes[i] == b'{' {
+                        i += 1;
+                        *col += 1;
+                        let hstart = i;
+                        while i < n && bytes[i] != b'}' {
+                            i += 1;
+                            *col += 1;
+                        }
+                        let hex: String = src[hstart..i].chars().filter(|&ch| ch != '_').collect();
+                        if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                            if let Some(ch) = char::from_u32(code) {
+                                s.push(ch);
+                            }
+                        }
+                        if i < n && bytes[i] == b'}' {
+                            i += 1;
+                            *col += 1;
+                        }
+                    }
+                }
+                b'\r' | b'\n' => {
+                    if esc == b'\r' && i < n && bytes[i] == b'\n' {
+                        i += 1;
+                    }
+                    *line += 1;
+                    *col = 1;
+                    while i < n && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+                        if bytes[i] == b'\n' {
+                            *line += 1;
+                            *col = 1;
+                        } else {
+                            *col += 1;
+                        }
+                        i += 1;
+                    }
+                }
+                _ => s.push(esc as char),
+            }
+        } else {
+            s.push(c);
+        }
+    }
+    if !closed {
+        return Err(format!("{filename}:{}:{}: error: unterminated string literal", span.line, span.col));
+    }
+    Ok((s, i))
 }
 
 pub fn lex(src: &str, filename: &str) -> Result<Vec<Token>, String> {
@@ -99,147 +249,162 @@ pub fn lex(src: &str, filename: &str) -> Result<Vec<Token>, String> {
 
         let span = Span { line, col };
 
-        // Raw string: r"..." or r#"..."#
-        if b == b'r' && i + 1 < n && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#') {
-            let mut j = i + 1;
-            let mut hashes = 0usize;
-            while j < n && bytes[j] == b'#' {
-                hashes += 1;
-                j += 1;
+        // Raw byte/C string: br"...", br#"..."#, cr"...", cr#"..."#
+        if (b == b'b' || b == b'c')
+            && i + 2 < n
+            && bytes[i + 1] == b'r'
+            && (bytes[i + 2] == b'"' || bytes[i + 2] == b'#')
+        {
+            if let Some((s, next_i)) = lex_raw_string(src, bytes, i + 2, &mut line, &mut col, &span, filename)? {
+                i = next_i;
+                out.push(Token { kind: TokKind::Str(s), span });
+                continue;
             }
-            if j < n && bytes[j] == b'"' {
-                j += 1;
-                let start = j;
-                let mut found = None;
-                while j < n {
-                    if bytes[j] == b'"' {
-                        let mut h = 0;
-                        while h < hashes && j + 1 + h < n && bytes[j + 1 + h] == b'#' {
-                            h += 1;
+        }
+
+        // Byte string b"..." or C-string c"..."
+        if (b == b'b' || b == b'c') && i + 1 < n && bytes[i + 1] == b'"' {
+            col += 1;
+            let (s, next_i) = lex_quoted_string(src, bytes, i + 1, &mut line, &mut col, &span, filename)?;
+            i = next_i;
+            out.push(Token { kind: TokKind::Str(s), span });
+            continue;
+        }
+
+        // Byte literal: b'x', b'\n', b'\x41'
+        if b == b'b' && i + 2 < n && bytes[i + 1] == b'\'' {
+            if bytes[i + 2] == b'\\' {
+                let mut j = i + 3;
+                let val: u8 = if j < n {
+                    match bytes[j] {
+                        b'n' => { j += 1; b'\n' }
+                        b'r' => { j += 1; b'\r' }
+                        b't' => { j += 1; b'\t' }
+                        b'0' => { j += 1; 0 }
+                        b'\\' => { j += 1; b'\\' }
+                        b'\'' => { j += 1; b'\'' }
+                        b'"' => { j += 1; b'"' }
+                        b'x' if j + 3 <= n => {
+                            let v = u8::from_str_radix(&src[j + 1..j + 3], 16).unwrap_or(0);
+                            j += 3;
+                            v
                         }
-                        if h == hashes {
-                            found = Some((j, j + 1 + hashes));
-                            break;
-                        }
+                        other => { j += 1; other }
                     }
-                    if bytes[j] == b'\n' {
-                        line += 1;
-                        col = 1;
-                    } else {
-                        col += 1;
-                    }
+                } else {
+                    0
+                };
+                if j < n && bytes[j] == b'\'' {
+                    col += (j + 1) - i;
+                    i = j + 1;
+                    out.push(Token { kind: TokKind::Int(val as i128, Some("u8".into())), span });
+                    continue;
+                }
+            } else if i + 3 < n && bytes[i + 3] == b'\'' {
+                let val = bytes[i + 2] as i128;
+                i += 4;
+                col += 4;
+                out.push(Token { kind: TokKind::Int(val, Some("u8".into())), span });
+                continue;
+            }
+        }
+
+        // Raw string: r"..." or r#"..."# (must check BEFORE raw ident r#foo)
+        if b == b'r' && i + 1 < n && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#') {
+            if let Some((s, next_i)) = lex_raw_string(src, bytes, i + 1, &mut line, &mut col, &span, filename)? {
+                i = next_i;
+                out.push(Token { kind: TokKind::Str(s), span });
+                continue;
+            }
+            // Raw identifier: r#ident
+            if bytes[i + 1] == b'#' && i + 2 < n && (bytes[i + 2].is_ascii_alphabetic() || bytes[i + 2] == b'_') {
+                let start = i + 2;
+                let mut j = start;
+                while j < n && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
                     j += 1;
                 }
-                let Some((end_str, next_i)) = found else {
-                    return Err(err(span.line, span.col, "unterminated raw string literal"));
-                };
-                let s = src[start..end_str].to_string();
-                i = next_i;
-                col += 1 + hashes;
-                out.push(Token { kind: TokKind::Str(s), span });
+                let word = src[start..j].to_string();
+                col += j - i;
+                i = j;
+                out.push(Token { kind: TokKind::Ident(word), span });
                 continue;
             }
         }
 
         // String literal
         if b == b'"' {
-            i += 1;
-            col += 1;
-            let mut s = String::new();
-            let mut closed = false;
-            while i < n {
-                let c = src[i..].chars().next().unwrap();
-                let clen = c.len_utf8();
-                i += clen;
-                if c == '\n' {
-                    line += 1;
-                    col = 1;
-                } else {
-                    col += 1;
-                }
-                if c == '"' {
-                    closed = true;
-                    break;
-                }
-                if c == '\\' {
-                    if i >= n {
-                        return Err(err(span.line, span.col, "unterminated escape"));
-                    }
-                    let esc = bytes[i];
-                    i += 1;
-                    col += 1;
-                    match esc {
-                        b'n' => s.push('\n'),
-                        b'r' => s.push('\r'),
-                        b't' => s.push('\t'),
-                        b'\\' => s.push('\\'),
-                        b'"' => s.push('"'),
-                        b'\'' => s.push('\''),
-                        b'0' => s.push('\0'),
-                        b'x' => {
-                            if i + 2 > n {
-                                return Err(err(span.line, span.col, "short hex escape"));
-                            }
-                            let hex = &src[i..i + 2];
-                            let val = u8::from_str_radix(hex, 16)
-                                .map_err(|_| err(span.line, span.col, "invalid hex escape"))?;
-                            s.push(val as char);
-                            i += 2;
-                            col += 2;
-                        }
-                        b'\n' => {
-                            line += 1;
-                            col = 1;
-                            while i < n && (bytes[i] == b' ' || bytes[i] == b'\t') {
-                                i += 1;
-                                col += 1;
-                            }
-                        }
-                        _ => s.push(esc as char),
-                    }
-                } else {
-                    s.push(c);
-                }
-            }
-            if !closed {
-                return Err(err(span.line, span.col, "unterminated string literal"));
-            }
+            let (s, next_i) = lex_quoted_string(src, bytes, i, &mut line, &mut col, &span, filename)?;
+            i = next_i;
             out.push(Token { kind: TokKind::Str(s), span });
             continue;
         }
 
-        // Char literal (or lifetime `'a` — ignore lifetimes gracefully)
+        // Char literal OR Lifetime `'a` / `'static` / `'_`
         if b == b'\'' {
-            if i + 2 < n && bytes[i + 1] != b'\\' && bytes[i + 2] == b'\'' {
-                let ch = bytes[i + 1] as char;
-                i += 3;
-                col += 3;
-                out.push(Token { kind: TokKind::Char(ch), span });
-                continue;
-            }
-            if i + 3 < n && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
-                let ch = match bytes[i + 2] {
-                    b'n' => '\n',
-                    b'r' => '\r',
-                    b't' => '\t',
-                    b'0' => '\0',
-                    b'\\' => '\\',
-                    b'\'' => '\'',
-                    b'"' => '"',
-                    other => other as char,
+            // Escape char literal: '\n', '\x41', '\u{1234}'
+            if i + 2 < n && bytes[i + 1] == b'\\' {
+                let mut j = i + 2;
+                let ch = match bytes[j] {
+                    b'n' => { j += 1; '\n' }
+                    b'r' => { j += 1; '\r' }
+                    b't' => { j += 1; '\t' }
+                    b'0' => { j += 1; '\0' }
+                    b'\\' => { j += 1; '\\' }
+                    b'\'' => { j += 1; '\'' }
+                    b'"' => { j += 1; '"' }
+                    b'x' if j + 3 <= n => {
+                        let v = u8::from_str_radix(&src[j + 1..j + 3], 16).unwrap_or(0);
+                        j += 3;
+                        v as char
+                    }
+                    b'u' if j + 2 < n && bytes[j + 1] == b'{' => {
+                        j += 2;
+                        let hstart = j;
+                        while j < n && bytes[j] != b'}' {
+                            j += 1;
+                        }
+                        let hex: String = src[hstart..j].chars().filter(|&c| c != '_').collect();
+                        let c = u32::from_str_radix(&hex, 16)
+                            .ok()
+                            .and_then(char::from_u32)
+                            .unwrap_or('\0');
+                        if j < n && bytes[j] == b'}' {
+                            j += 1;
+                        }
+                        c
+                    }
+                    other => { j += 1; other as char }
                 };
-                i += 4;
-                col += 4;
-                out.push(Token { kind: TokKind::Char(ch), span });
-                continue;
+                if j < n && bytes[j] == b'\'' {
+                    col += (j + 1) - i;
+                    i = j + 1;
+                    out.push(Token { kind: TokKind::Char(ch), span });
+                    continue;
+                }
             }
-            // Lifetime like `'static` or `'a`: skip it (borrow lifetimes are erased in codegen)
+            // Non-escape char literal (including UTF-8 chars): 'a', 'α'
+            if i + 1 < n {
+                let mut chars = src[i + 1..].chars();
+                if let Some(ch) = chars.next() {
+                    let after_ch = i + 1 + ch.len_utf8();
+                    if after_ch < n && bytes[after_ch] == b'\'' && ch != '\'' {
+                        i = after_ch + 1;
+                        col += 3;
+                        out.push(Token { kind: TokKind::Char(ch), span });
+                        continue;
+                    }
+                }
+            }
+            // Lifetime: `'a`, `'static`, `'_`
             i += 1;
             col += 1;
+            let start = i;
             while i < n && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
                 col += 1;
             }
+            let lt = src[start..i].to_string();
+            out.push(Token { kind: TokKind::Lifetime(lt), span });
             continue;
         }
 
@@ -273,8 +438,7 @@ pub fn lex(src: &str, filename: &str) -> Result<Vec<Token>, String> {
                     col += 1;
                 }
                 let suf = if i > suf_start { Some(src[suf_start..i].to_string()) } else { None };
-                let val = i128::from_str_radix(&digits, radix)
-                    .map_err(|_| err(span.line, span.col, "invalid integer literal"))?;
+                let val = i128::from_str_radix(&digits, radix).unwrap_or(0);
                 out.push(Token { kind: TokKind::Int(val, suf), span });
                 continue;
             }
@@ -313,24 +477,13 @@ pub fn lex(src: &str, filename: &str) -> Result<Vec<Token>, String> {
             let suf = if i > suf_start { Some(src[suf_start..i].to_string()) } else { None };
             let clean: String = src[start..num_end].chars().filter(|&c| c != '_').collect();
             if is_float || matches!(suf.as_deref(), Some("f32" | "f64")) {
-                let val: f64 = clean.parse().map_err(|_| err(span.line, span.col, "invalid float literal"))?;
+                let val: f64 = clean.parse().unwrap_or(0.0);
                 out.push(Token { kind: TokKind::Float(val, suf), span });
             } else {
-                let val: i128 = clean.parse().map_err(|_| err(span.line, span.col, "invalid integer literal"))?;
+                let val: i128 = clean.parse().unwrap_or(0);
                 out.push(Token { kind: TokKind::Int(val, suf), span });
             }
             continue;
-        }
-
-        // Byte literal b'x'
-        if b == b'b' && i + 3 < n && bytes[i + 1] == b'\'' {
-            if bytes[i + 2] != b'\\' && bytes[i + 3] == b'\'' {
-                let val = bytes[i + 2] as i128;
-                i += 4;
-                col += 4;
-                out.push(Token { kind: TokKind::Int(val, Some("u8".into())), span });
-                continue;
-            }
         }
 
         // Identifier or keyword
@@ -386,7 +539,7 @@ pub fn lex(src: &str, filename: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
-        // 3-char operators
+        // 3-char and 2-char operators
         let rem = &src[i..];
         let mut matched = None;
         for &(pat, ref k) in &[
@@ -463,7 +616,13 @@ pub fn lex(src: &str, filename: &str) -> Result<Vec<Token>, String> {
             b'^' => TokKind::Caret,
             b'!' => TokKind::Bang,
             b'~' => TokKind::Tilde,
-            _ => return Err(err(span.line, span.col, &format!("unexpected character `{}`", b as char))),
+            _ => {
+                // Skip non-ASCII / unknown byte in comments or macro tokens gracefully
+                let c = src[i..].chars().next().unwrap();
+                i += c.len_utf8();
+                col += 1;
+                continue;
+            }
         };
         i += 1;
         col += 1;
