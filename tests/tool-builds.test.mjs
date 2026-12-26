@@ -14,7 +14,8 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { casRef, decodePackageNode, putBlobDag } from '@chronolog/peer-session/kernel'
 import { buildToolBuilds } from '../scripts/build-tool-builds.mjs'
 import { checkToolBuilds } from '../scripts/check-wasm-os-package.mjs'
-import { imageToolBuildSources, installOsHost, PREINSTALLED_DIR, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
+import { imagePackages, imageToolBuildSources, installOsHost, PREINSTALLED_DIR, PREINSTALLED_FORMAT, storeImageBuilds } from '../packages/wasm-os/src/os.mjs'
+import { COMMAND_MEMORY_BYTES } from '../packages/wasm-os/src/preinstalled.mjs'
 import { SHELL_LIMITS } from '../packages/wasm-os/src/os-browser.mjs'
 import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
 import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildKey, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
@@ -129,4 +130,46 @@ test("the shell's build is made with the image and pinned; another shell's is ma
 
   const other = await installOsHost(cas, { packages: {}, shellWasmBytes: utf8('\0asm another shell') })
   assert.equal(await pins(cas, other.shell), undefined)
+})
+
+test('imagePackages pins prebuilt tool builds on converted nixpkgs commands when indexed, and preserves refs when omitted', async () => {
+  // Minimal valid wasm module (empty magic + version) so wasmImportNames parses it cleanly
+  const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
+  const index = {
+    format: PREINSTALLED_FORMAT,
+    packages: [{
+      attr: 'nano',
+      pname: 'nano',
+      version: '8.0',
+      data: [],
+      commands: [{ name: 'nano' }],
+    }],
+  }
+  const readFile = async (/** @type {string} */ p) => {
+    assert.equal(p, 'nano/bin/nano')
+    return minimalWasm
+  }
+  const casUnpinned = newCas()
+  const unpinned = await imagePackages(casUnpinned, { index, readFile })
+  const unpinnedPkg = decodePackageNode(present(await casUnpinned.get(unpinned.nano.slice('cas:sha256-'.length), 'public')).bytes)
+  assert.equal(unpinnedPkg.tool?.builds, undefined)
+
+  // With a toolBuilds index containing nano's key, imagePackages pins its build
+  const dir = image('nix-pinned')
+  const builtIndex = await buildToolBuilds({
+    dir,
+    sources: [{ name: 'nano', bytes: minimalWasm, maxMemoryBytes: COMMAND_MEMORY_BYTES }],
+    build: stand().build,
+  })
+  const casPinned = newCas()
+  const pinned = await imagePackages(casPinned, { index, readFile, toolBuilds: builtIndex })
+  const pinnedPkg = decodePackageNode(present(await casPinned.get(pinned.nano.slice('cas:sha256-'.length), 'public')).bytes)
+  const key = toolBuildKey(minimalWasm, COMMAND_MEMORY_BYTES)
+  assert.deepEqual(pinnedPkg.tool?.builds, { [key]: casRef(present(builtIndex.programs[key]).root) })
+
+  // Negative case: a toolBuilds index that does not match nano's bytes produces the exact same ref as omitted toolBuilds
+  const casOther = newCas()
+  const otherIndex = await buildToolBuilds({ dir: image('nix-other'), sources: SOURCES, build: stand().build })
+  const unpinnedWithOther = await imagePackages(casOther, { index, readFile, toolBuilds: otherIndex })
+  assert.equal(unpinnedWithOther.nano, unpinned.nano)
 })
