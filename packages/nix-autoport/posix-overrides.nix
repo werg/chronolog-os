@@ -32,6 +32,27 @@ final: prev: {
     env = (o.env or { }) // { NIX_CFLAGS_COMPILE = toString [ (o.env.NIX_CFLAGS_COMPILE or "") "-DLARGE_FILE_SUPPORT" ]; };
   });
 
+  # git: no network (sockets), so no curl, OpenSSL or expat; the same files as nixpkgs' gitMinimal
+  # otherwise. Its shell and Perl helpers need programs that a drive may lack, so it keeps only itself.
+  git = (prev.git.override {
+    perlSupport = false; pythonSupport = false; nlsSupport = false; withManual = false; withpcre2 = false; rustSupport = false;
+    curl = final.buildPackages.curl;
+  }).overrideAttrs (o: {
+    outputs = [ "out" ];
+    separateDebugInfo = false;
+    # nixpkgs' static stdenv has moved the build inputs there.
+    propagatedBuildInputs = [ final.zlib ];
+    preInstallCheck = "";
+    configureFlags = final.lib.filter (f: !final.lib.hasPrefix "ac_cv_prog_CURL_CONFIG" f) o.configureFlags;
+    makeFlags = final.lib.filter (f: f != "ZLIB_NG=1") o.makeFlags ++ [
+      "NO_CURL=1" "NO_OPENSSL=1" "NO_EXPAT=1" "NO_ICONV=1" "NO_PTHREADS=1" "NO_MMAP=1" "NO_UNIX_SOCKETS=1" "NO_IPV6=1"
+      "NO_REGEX=NeedsStartEnd" "NO_TCLTK=1" "NO_GITWEB=1" "NO_INSTALL_HARDLINKS=1" "SKIP_DASHED_BUILT_INS=1" "CSPRNG_METHOD=getentropy" ];
+    postBuild = "";
+    preInstall = "";
+    postInstall = "rm -rf $out/libexec $out/share/git-core/templates/hooks $out/bin/{gitk,scalar,git-cvsserver,git-shell}";
+  });
+  gitMinimal = final.git;
+
   # A drive holds one name for a file, so link() says ENOTSUP; tar then extracts a copy.
   gnutar = prev.gnutar.overrideAttrs (o: { patches = (o.patches or [ ]) ++ [ ./patches/tar-hard-link-copy.patch ]; });
 

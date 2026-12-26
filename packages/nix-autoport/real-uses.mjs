@@ -223,6 +223,9 @@ cp d f; /bin/dos2unix -q f; cmp f u && echo dos2unix; cp u f; /bin/unix2dos -q f
 printf 'all: bad\n\t@echo not reached;\nbad: ; @echo $(patsubst %%.c,%%.o,a.c b.c) $(shell echo sub); exit 3\n' > M; /bin/make -f M 2>/dev/null; echo rc=$?` },
     { does: 'runs jobs side by side', stdout: 'a b c d e\nrc=0\nrc=2\n',
       sh: sh`printf 'all: a b c d e\n\t@cat $^ | xargs echo\na b c d e:\n\t@echo $@ > $@\nbad: a no\nno:\n\t@exit 1\n' > Makefile; /bin/make -s -j4; echo rc=$?; /bin/make -s -j4 bad 2>/dev/null; echo rc=$?` },
+    { does: 'shares its jobs with the makes it starts', needs: ['make'], stdout: 'rc=0\nsub/1 sub/2 sub/3 sub/4 sub/5 sub/6\n',
+      sh: sh`mkdir sub; printf 'all: x y\nx:\n\t@$(MAKE) -C sub 1 2 3\ny:\n\t@$(MAKE) -C sub 4 5 6\n' > Makefile; printf '%%:\n\t@echo done > $@\n' > sub/Makefile; /bin/make -s -j4 2>&1; echo rc=$?; echo sub/[1-6]` },
+
   ],
   gnused: [
     { does: 'edits in place, with groups and addresses', stdout: '1=a\n2=b\nend\na=1\nb=2\n2!\n4!\n6!\nxYz\n',
@@ -434,5 +437,87 @@ printf '.386\n_TEXT segment\nmov eax, 42\n_TEXT ends\nend\n' > t.asm; /bin/ytasm
   zstd: [
     { does: 'round-trips with a dictionary-sized file and refuses a damaged one', stdout: 'f6351f5ead9a700e34275480b3856ea738122a7c57bdeb744a631251c069587a  -\nsame\nrc=0\nrc=1\n',
       sh: sh`seq 20000 > f; /bin/zstd -q -19 f -o f.zst; /bin/zstd -dc f.zst | sha256sum; /bin/zstd -q -d f.zst -o g; cmp f g && echo same; /bin/zstd -q -t f.zst; echo rc=$?; echo junk > x.zst; /bin/zstd -q -t x.zst 2>/dev/null; echo rc=$?` },
+  ],
+  b3sum: [
+    { does: 'hashes, checks and finds a changed file', stdout: '8e4c7c1b99dbfd50e7a95185fead5ee1448fa904  f\nf: OK\nrc=0\nrc=1\n',
+      sh: sh`printf 'hello\n' > f; /bin/b3sum -l 20 f; /bin/b3sum f > sums; /bin/b3sum -c sums; echo rc=$?; echo more >> f; /bin/b3sum -c sums > out 2>&1; echo rc=$?` },
+  ],
+  choose: [
+    { does: 'picks fields by number, range and separator', stdout: 'a c\nb c d\nd\ny\n',
+      sh: sh`echo 'a b c d' > f; /bin/choose 0 2 < f; /bin/choose 1:3 < f; /bin/choose -- -1 < f; echo 'x:y' | /bin/choose -f : 1` },
+  ],
+  cpio: [
+    { does: 'packs a tree, lists it, unpacks it and refuses another file', stdout: 't\nt/a\nt/u\nt/u/b\none\ntwo\nrc=2\n',
+      sh: sh`mkdir -p t/u; echo one > t/a; echo two > t/u/b; printf 't\nt/a\nt/u\nt/u/b\n' | /bin/cpio -o --quiet -H newc > a.cpio; /bin/cpio -t --quiet < a.cpio; mkdir o; cd o; /bin/cpio -id --quiet < ../a.cpio; cat t/a t/u/b; echo junk | /bin/cpio -t --quiet 2>/dev/null; echo rc=$?` },
+  ],
+  dateutils: [
+    { does: 'adds, subtracts, converts, lists, rounds, sorts, compares and filters dates', stdout: '2024-02-29\n2024-02-29\n366\n366\n01.03.2024\n01.03.2024\n2024-02-28\n2024-02-29\n2024-03-01\n2024-02-28\n2024-02-29\n2024-03-01\n2024-03-31\n2024-03-31\n2023-01-01\n2024-05-05\n2023-01-01\n2024-05-05\n2024-05-05\n2024-05-05\nrc=0\nrc=1\n2024-03-01\n',
+      sh: sh`printf '2024-05-05\n2023-01-01\n' > d; /bin/dateadd 2024-01-31 +29d; /bin/dadd 2024-01-31 +29d; /bin/datediff 2024-01-01 2025-01-01; /bin/ddiff 2024-01-01 2025-01-01; /bin/dateconv -f %d.%m.%Y 2024-03-01; /bin/dconv -f %d.%m.%Y 2024-03-01
+/bin/dateseq 2024-02-28 2024-03-01; /bin/dseq 2024-02-28 2024-03-01; /bin/dateround 2024-03-01 31d; /bin/dround 2024-03-01 31d; /bin/datesort < d; /bin/dsort < d; /bin/dategrep '>2024-01-01' < d; /bin/dgrep '>2024-01-01' < d
+/bin/datetest 2024-01-01 --lt 2024-02-01; echo rc=$?; /bin/dtest 2024-01-01 --gt 2024-02-01; echo rc=$?; /bin/strptime -i %d/%m/%Y -f %F 01/03/2024` },
+  ],
+  git: [
+    { does: 'commits, branches, merges, shows a conflict and finds a line', stdout: 'M  f\n?? new\n3 files\n+two\nMerge branch \'side\'\nside\nsecond\nfirst\nrc=1\n<<<<<<< HEAD\nmain\n=======\nother\n>>>>>>> other\nf:2:two\n',
+      sh: sh`/bin/git init -q -b main r; cd r; /bin/git config user.name A; /bin/git config user.email a@example.org; /bin/git config maintenance.auto false
+export GIT_AUTHOR_DATE='2020-01-01T00:00:00Z' GIT_COMMITTER_DATE='2020-01-01T00:00:00Z'
+echo one > f; mkdir d; echo x > d/x; echo c > c; /bin/git add .; /bin/git commit -q -m first; echo two >> f; /bin/git add f; echo n > new; /bin/git status --short; rm new
+echo $(/bin/git ls-files | wc -l) files; /bin/git diff --cached | grep '^+two'; /bin/git commit -q -m second
+/bin/git checkout -q -b side HEAD~1; echo y > d/y; /bin/git add .; /bin/git commit -q -m side; /bin/git checkout -q main; /bin/git merge -q --no-edit side; /bin/git log --format=%s --topo-order
+/bin/git checkout -q -b other; echo other > c; /bin/git commit -q -a -m other; /bin/git checkout -q main; echo main > c; /bin/git commit -q -a -m main; /bin/git merge other > /dev/null; echo rc=$?; cat c; /bin/git grep -n two` },
+    { does: 'clones, stashes, rebases and packs', needs: ['git'], stdout: 'one\nlocal\nb\na\nrc=0\n',
+      sh: sh`export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.org GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.org
+/bin/git init -q -b main r; cd r; echo one > f; /bin/git add f; /bin/git commit -q -m a; cd ..; /bin/git clone -q r s 2>/dev/null; cat s/f; cd s; echo local > f; /bin/git stash -q; echo b > g; /bin/git add g; /bin/git commit -q -m b; /bin/git stash pop -q; cat f; /bin/git checkout -q f
+/bin/git rebase -q --force-rebase origin/main; /bin/git log --format=%s; /bin/git gc -q; /bin/git fsck --no-progress > /dev/null 2>&1; echo rc=$?` },
+  ],
+  gperf: [
+    { does: 'makes a perfect hash function of keywords', stdout: '#define TOTAL_KEYWORDS 3\n#define MIN_WORD_LENGTH 2\n#define MAX_WORD_LENGTH 5\nin_word_set\nrc=1\n',
+      sh: sh`printf 'if\nwhile\nelse\n' > k; /bin/gperf k > k.c; grep -E '^#define (TOTAL|M.._WORD)' k.c; grep -o '^in_word_set' k.c; printf 'if\nif\n' | /bin/gperf > /dev/null 2>&1; echo rc=$?` },
+  ],
+  groff: [
+    { does: 'sets a manual page with a table for a terminal',
+      sh: sh`printf '.TH GREET 1 2026-01-02 v1 Manual\n.SH NAME\ngreet \\- say hello\n.SH OPTIONS\n.TP\n.B \\-n\nno newline\n.TS\ntab(;);\nl r.\none;1\ntwenty;20\n.TE\n' > greet.1; /bin/groff -t -man -Tascii -P-cbu greet.1 | grep -v '^$'`,
+      needs: ['tbl', 'troff', 'grotty'],
+      stdout: 'GREET(1)                             Manual                             GREET(1)\nNAME\n     greet - say hello\nOPTIONS\n     -n     no newline\n            one       1\n            twenty   20\nv1                                 2026-01-02                           GREET(1)\n' },
+  ],
+  indent: [
+    { does: 'formats C in two styles', stdout: 'int\nmain (void)\n{\n  if (1)\n    return 0;\n}\nint main(void)\n{\n    if (1)\n\treturn 0;\n}\n',
+      sh: sh`echo 'int main(void){if(1)return 0;}' > a.c; /bin/indent -st a.c; /bin/indent -kr -st a.c` },
+  ],
+  libarchive: [
+    { does: 'packs and unpacks tar and zip, and reads them all', stdout: 't/a\nt/u/b\nt/a\nt/u/b\none\ntwo\none\ntwo\none\nt/a\nt/u/b\nrc=1\n',
+      sh: sh`mkdir -p t/u; echo one > t/a; echo two > t/u/b; /bin/bsdtar -czf a.tgz t; /bin/bsdtar -cf a.zip --format zip t/a t/u/b; /bin/bsdtar -tf a.tgz | grep -v '/$' | sort; /bin/bsdtar -tf a.zip; mkdir o p; /bin/bsdtar -xf a.tgz -C o; cat o/t/a o/t/u/b; /bin/bsdunzip -q a.zip -d p; cat p/t/a p/t/u/b
+gzip -c t/a > a.gz; /bin/bsdcat a.gz; printf 't/a\nt/u/b\n' | /bin/bsdcpio -o --quiet > a.cpio; /bin/bsdcpio -it --quiet < a.cpio; echo junk > x; /bin/bsdtar -tf x 2>/dev/null; echo rc=$?` },
+  ],
+  lzip: [
+    { does: 'round-trips and refuses a damaged file', stdout: 'same\nrc=0\nrc=2\n',
+      sh: sh`seq 20000 > f; /bin/lzip -k -9 f; /bin/lzip -dc f.lz > g; cmp f g && echo same; /bin/lzip -t f.lz; echo rc=$?; head -c 500 f.lz > h.lz; /bin/lzip -tq h.lz; echo rc=$?` },
+  ],
+  oksh: [
+    { does: 'runs arrays, a pipeline into a loop and a subshell', stdout: '3 y\n[b]\nrc=4\n42\n',
+      sh: sh`/bin/oksh -c 'set -A a x y z; echo ${'$'}{#a[*]} ${'$'}{a[1]}; echo b | while read l; do print -r -- "[$l]"; done; (exit 4); echo rc=$?; echo $((7 * 6))'` },
+  ],
+  pigz: [
+    { does: 'round-trips with gzip and refuses another file', stdout: 'same\nsame\nsame\nrc=1\n',
+      sh: sh`seq 20000 > f; /bin/pigz -k f; gzip -dc f.gz > g; cmp f g && echo same; gzip -c f > h.gz; /bin/unpigz h.gz; cmp f h && echo same; /bin/pigz -dc f.gz | cmp - f && echo same; echo junk > x.gz; /bin/pigz -tq x.gz 2>/dev/null; echo rc=$?` },
+  ],
+  recode: [
+    { does: 'converts character sets and line ends', stdout: 'utf-8\nlatin1\ncrlf\n&eacute;\n',
+      sh: sh`printf '\351\n' > l; printf '\303\251\n' > x; printf 'a\r\n' > c; /bin/recode latin1..utf8 < l > u; cmp u x && echo utf-8; /bin/recode utf8..latin1 < u | cmp - l && echo latin1; echo a | /bin/recode utf8..utf8/CR-LF | cmp - c && echo crlf; /bin/recode utf8..html < u` },
+  ],
+  sd: [
+    { does: 'replaces in a stream and in files', stdout: 'b-a\nx.y\n1 two\n',
+      sh: sh`echo a-b | /bin/sd '(\w)-(\w)' '$2-$1'; echo 'x*y' | /bin/sd -F '*' .; echo 'one two' > f; /bin/sd one 1 f; cat f` },
+  ],
+  time: [
+    { does: 'measures a program and passes its status on', needs: ['b3sum'], stdout: 'rc=1\nstatus 1\n',
+      sh: sh`/bin/time -o t -f 'status %x' /bin/b3sum none 2>/dev/null; echo rc=$?; tail -n 1 t` },
+  ],
+  'universal-ctags': [
+    { does: 'finds the names in C and Python and looks one up', stdout: 'C.run f.py\nadd f.c\nc f.py\nf.c function\n',
+      sh: sh`printf 'int add(int a, int b) { return a + b; }\n' > f.c; printf 'class C:\n  def run(self): pass\nc = C()\n' > f.py; /bin/ctags --extras=+q -f tags f.c f.py; grep -v '^!' tags | cut -f1,2 | tr '\t' ' ' | grep -v '^C f\|^run'; /bin/readtags -t tags -F '(list $input " " $kind #t)' add | sed 's/ f$/ function/'` },
+  ],
+  yash: [
+    { does: 'runs arrays, a pipeline into a loop and a subshell', stdout: '3 y\n[b]\nrc=4\n42\n',
+      sh: sh`/bin/yash -c 'a=(x y z); echo ${'$'}{a[#]} ${'$'}{a[2]}; echo b | while read l; do echo "[$l]"; done; (exit 4); echo rc=$?; echo $((7 * 6))'` },
   ],
 }
