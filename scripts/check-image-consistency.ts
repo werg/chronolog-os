@@ -6,6 +6,7 @@
 // 3. Barrel modules (procs.ts, notebook.ts, verify.ts) re-export valid modules, browser-safe
 //    barrels import zero `node:*` modules, and package.json subpath exports match README.md.
 // 4. The Python modules of this source are those of the image: one that changed needs a new image.
+// 5. The Nix catalogue has the image's builds: a rebuilt package needs a new catalogue.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -142,11 +143,23 @@ export function checkPythonDrivers(drivers: Readonly<Record<string, Uint8Array>>
   return { pythonModules: Object.keys(drivers).length }
 }
 
+type NixPackages = readonly { attr: string, narHash: string }[]
+const nixPackages = (path: string) => (JSON.parse(readFileSync(path, 'utf8')) as { packages: NixPackages }).packages
+
+/** The catalogue has the image's build of each package in both; `nix shell` asks for approval of another build. */
+export function checkNixCatalogue(catalogue = nixPackages(join(SRC, 'nix-catalogue.json')), image = nixPackages(join(PREINSTALLED_DIR, 'preinstalled.json'))) {
+  const listed = new Map(catalogue.map(p => [p.attr, p.narHash]))
+  const both = image.filter(p => listed.has(p.attr))
+  const stale = both.filter(p => listed.get(p.attr) !== p.narHash).map(p => p.attr)
+  assert.deepEqual(stale, [], `the package catalogue has another build than the image of ${stale.join(', ')}: run scripts/build-nix-catalogue.ts`)
+  return { cataloguedImagePackages: both.length }
+}
+
 export async function checkImageConsistency() {
   const prebuilt = checkPrebuiltNixTools()
   const starters = checkStarterMetadata()
   const barrels = await checkBarrelsAndDocs()
-  return { prebuilt, starters, barrels, python: checkPythonDrivers() }
+  return { prebuilt, starters, barrels, python: checkPythonDrivers(), catalogue: checkNixCatalogue() }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
