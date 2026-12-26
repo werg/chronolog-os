@@ -4,6 +4,8 @@
 /** @import { OsApp, RunResult } from './shapes.mjs' */
 
 const TEXT_ONLY = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const UTF8_DECODER = new TextDecoder()
+const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 
 /** What stands for output that is not text. @param {number} size */
 export const binaryOutputNote = size => `${size} ${size === 1 ? 'byte' : 'bytes'} of binary output, not shown. To keep it, send it to a file: command > /mnt/output.bin\n`
@@ -20,15 +22,21 @@ export const binaryOutputNote = size => `${size} ${size === 1 ? 'byte' : 'bytes'
  */
 export async function readRunOutput(app, result) {
   if (result.stdoutRef === undefined && result.stderrRef === undefined) return result
+  /** @type {['stdout' | 'stderr', string][]} */
+  const toFetch = []
+  if (typeof result.stdoutRef === 'string' && CAS_REF_RE.test(result.stdoutRef)) toFetch.push(['stdout', result.stdoutRef])
+  if (typeof result.stderrRef === 'string' && CAS_REF_RE.test(result.stderrRef)) toFetch.push(['stderr', result.stderrRef])
+  if (toFetch.length === 0) return { ...result }
+  const fetched = await Promise.all(toFetch.map(async ([stream, ref]) => {
+    const bytes = await app.content?.get(ref.slice('cas:sha256-'.length))
+    if (!bytes) throw new Error(`CAS_MISSING_NODE:${ref}`)
+    return /** @type {const} */ ([stream, ref, bytes])
+  }))
   /** @type {{ stdout?: string, stderr?: string }} */
   const streams = {}
   /** @type {import('./shapes.mjs').BinaryOutput} */
   const binary = {}
-  for (const stream of /** @type {const} */ (['stdout', 'stderr'])) {
-    const ref = result[/** @type {const} */ (`${stream}Ref`)]
-    if (typeof ref !== 'string' || !/^cas:sha256-[0-9a-f]{64}$/u.test(ref)) continue
-    const bytes = await app.content?.get(ref.slice('cas:sha256-'.length))
-    if (!bytes) throw new Error(`CAS_MISSING_NODE:${ref}`)
+  for (const [stream, ref, bytes] of fetched) {
     try {
       streams[stream] = TEXT_ONLY.decode(bytes)
     } catch {
@@ -55,34 +63,64 @@ const SURE = 1024
 /** @typedef {'stdout' | 'stderr'} Stream */
 /** @typedef {Partial<Pick<import('./shapes.mjs').ProcRecord, 'stdout' | 'stderr' | 'stdoutBytes' | 'stderrBytes'>> & { tty?: { raw?: boolean } | null }} Printed */
 
-/** The UTF-8 length of a character: 3 for half of a surrogate pair, as U+FFFD. @param {number} code */
-const charBytes = code => code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
-/** @param {string} text */
+/** The UTF-8 length of a string: 3 for half of a surrogate pair, as U+FFFD. @param {string} text */
 function utf8Length(text) {
   let bytes = 0
-  for (const char of text) bytes += charBytes(/** @type {number} */ (char.codePointAt(0)))
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if ((code & 0xfc00) === 0xd800 && i + 1 < len && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4
+      i++
+    } else bytes += 3
+  }
   return bytes
 }
-/** `text` without its last `bytes` of UTF-8 (at least), or null where it is not that long. @param {string} text @param {number} bytes */
-function withoutLast(text, bytes) {
+/** End index of `text` without its last `bytes` of UTF-8 (at least), or -1 where it is not that long. @param {string} text @param {number} bytes */
+function withoutLastIndex(text, bytes) {
   let at = text.length
   while (bytes > 0) {
-    if (at === 0) return null
-    at -= at > 1 && /** @type {number} */ (text.codePointAt(at - 2)) > 0xffff ? 2 : 1
-    bytes -= charBytes(/** @type {number} */ (text.codePointAt(at)))
+    if (at === 0) return -1
+    const low = text.charCodeAt(at - 1)
+    if (at > 1 && (low & 0xfc00) === 0xdc00 && (text.charCodeAt(at - 2) & 0xfc00) === 0xd800) {
+      at -= 2
+      bytes -= 4
+    } else {
+      at -= 1
+      bytes -= low < 0x80 ? 1 : low < 0x800 ? 2 : 3
+    }
   }
-  return text.slice(0, at)
+  return at
+}
+/** Whether `text` ends with `prefix[0..prefixLen]` without allocating a slice. @param {string} text @param {string} prefix @param {number} prefixLen */
+function endsWithPrefix(text, prefix, prefixLen) {
+  const offset = text.length - prefixLen
+  if (offset < 0) return false
+  for (let i = prefixLen - 1; i >= 0; i--) {
+    if (text.charCodeAt(offset + i) !== prefix.charCodeAt(i)) return false
+  }
+  return true
 }
 /** How much of the start of `after` is the end of `before`. @param {string} before @param {string} after */
 function overlap(before, after) {
-  const back = new Int32Array(after.length)
-  const step = (/** @type {number} */ k, /** @type {number} */ code) => {
-    while (k > 0 && (k === after.length || after.charCodeAt(k) !== code)) k = back[k - 1]
-    return after.charCodeAt(k) === code ? k + 1 : k
-  }
-  for (let i = 1, k = 0; i < after.length; i++) back[i] = k = step(k, after.charCodeAt(i))
+  const len = after.length
+  if (len === 0) return 0
+  const back = new Int32Array(len)
   let k = 0
-  for (let i = Math.max(0, before.length - after.length); i < before.length; i++) k = step(k, before.charCodeAt(i))
+  for (let i = 1; i < len; i++) {
+    const code = after.charCodeAt(i)
+    while (k > 0 && after.charCodeAt(k) !== code) k = back[k - 1]
+    if (after.charCodeAt(k) === code) k++
+    back[i] = k
+  }
+  k = 0
+  for (let i = Math.max(0, before.length - len); i < before.length; i++) {
+    const code = before.charCodeAt(i)
+    while (k > 0 && (k === len || after.charCodeAt(k) !== code)) k = back[k - 1]
+    if (after.charCodeAt(k) === code) k++
+  }
   return k
 }
 
@@ -135,21 +173,29 @@ export function followOutput(seen, proc, stream = 'stdout') {
   }
   const afresh = (/** @type {boolean} */ restart) => now(cut ? note + cleanStart(at) : at, at, { restart, missing: cut })
   if (!seen) return afresh(false)
-  if (!cut && at.startsWith(seen.at) && seen.text.endsWith(seen.at)) return now(seen.text + at.slice(seen.at.length), at.slice(seen.at.length))
+  if (!cut && at.startsWith(seen.at) && seen.text.endsWith(seen.at)) {
+    const added = at.slice(seen.at.length)
+    return now(seen.text + added, added)
+  }
   // A record may hold all of it again after one that did not: what else a step wrote counts too
   if (!cut && !seen.cut) return afresh(true)
 
   const grown = bytes - seen.bytes
-  const goesOn = (/** @type {number} */ from) => now(seen.text + at.slice(from), at.slice(from))
-  const old = grown < 0 ? null : withoutLast(at, grown)
-  if (old !== null && (seen.at.endsWith(old) || old.endsWith(seen.at))) return goesOn(old.length)
+  const goesOn = (/** @type {number} */ from) => {
+    const added = at.slice(from)
+    return now(seen.text + added, added)
+  }
+  const oldLen = grown < 0 ? -1 : withoutLastIndex(at, grown)
+  if (oldLen >= 0 && (endsWithPrefix(seen.at, at, oldLen) || (oldLen >= seen.at.length && at.startsWith(seen.at, oldLen - seen.at.length)))) {
+    return goesOn(oldLen)
+  }
   // An earlier step: what a preview showed and nobody recorded, or a rewind
-  const back = grown < 0 ? withoutLast(seen.text, -grown) : null
-  if (back?.endsWith(at)) return now(back, '', { restart: true })
+  const backLen = grown < 0 ? withoutLastIndex(seen.text, -grown) : -1
+  if (backLen >= at.length && seen.text.startsWith(at, backLen - at.length)) return now(seen.text.slice(0, backLen), '', { restart: true })
   // Bytes that are no text count for more than they are: then the texts themselves tell
   const same = overlap(seen.at, at)
   if (same > 0 && same >= Math.min(SURE, seen.at.length)) return goesOn(same)
-  if (grown >= 0 && old === null) return now(`${seen.text}${note && `\r\n${note}`}${cleanStart(at)}`, at, { missing: true })
+  if (grown >= 0 && oldLen < 0) return now(`${seen.text}${note && `\r\n${note}`}${cleanStart(at)}`, at, { missing: true })
   return afresh(true)
 }
 
@@ -181,7 +227,7 @@ async function stepBytes(app, ref, { domain, localOnly = false }) {
  */
 export async function readStepOutput(app, proc, { domain } = {}) {
   const bytes = proc?.stdoutDeltaRef && await stepBytes(app, proc.stdoutDeltaRef, { domain })
-  return bytes ? new TextDecoder().decode(bytes) : proc?.stdoutDelta ?? ''
+  return bytes ? UTF8_DECODER.decode(bytes) : proc?.stdoutDelta ?? ''
 }
 
 /**
@@ -190,8 +236,9 @@ export async function readStepOutput(app, proc, { domain } = {}) {
  */
 function joinCut(/** @type {string} */ end, /** @type {string} */ text) {
   let same = 0
-  while (same < end.length && same < text.length && end[end.length - 1 - same] === text[text.length - 1 - same]) same++
-  return same > 0 ? end.slice(0, end.length - same) + text : text + '\n' + end
+  const endLen = end.length, textLen = text.length
+  while (same < endLen && same < textLen && end.charCodeAt(endLen - 1 - same) === text.charCodeAt(textLen - 1 - same)) same++
+  return same > 0 ? end.slice(0, endLen - same) + text : text + '\n' + end
 }
 
 /**
@@ -211,7 +258,7 @@ export function stepOutputReader(app, { domain } = {}) {
     if (printed?.ref !== ref) {
       const bytes = await stepBytes(app, ref, { domain, localOnly })
       if (!bytes) return proc
-      printed = { ref, text: new TextDecoder().decode(bytes) }
+      printed = { ref, text: UTF8_DECODER.decode(bytes) }
     }
     const { stdoutDeltaRef: _ref, stdoutDeltaBytes: _bytes, ...rest } = proc
     const stdoutDelta = joinCut(proc.stdoutDelta ?? '', printed.text)

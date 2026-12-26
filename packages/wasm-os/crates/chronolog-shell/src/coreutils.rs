@@ -21,29 +21,33 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 pub fn resolve_path(cwd: &str, p: &str) -> String {
-    let raw = if p.starts_with('/') {
-        p.to_string()
-    } else if cwd == "/" {
-        format!("/{p}")
-    } else {
-        format!("{cwd}/{p}")
-    };
     let mut stack: Vec<&str> = Vec::new();
-    for seg in raw.split('/') {
-        if seg.is_empty() || seg == "." {
-            continue;
-        }
-        if seg == ".." {
-            stack.pop();
-        } else {
-            stack.push(seg);
+    let mut cap = 0usize;
+    let parts = if p.starts_with('/') { [p, ""] } else { [cwd, p] };
+    for part in parts {
+        for seg in part.split('/') {
+            if seg.is_empty() || seg == "." {
+                continue;
+            }
+            if seg == ".." {
+                if let Some(prev) = stack.pop() {
+                    cap -= prev.len() + 1;
+                }
+            } else {
+                cap += seg.len() + 1;
+                stack.push(seg);
+            }
         }
     }
     if stack.is_empty() {
-        "/".to_string()
-    } else {
-        format!("/{}", stack.join("/"))
+        return "/".to_string();
     }
+    let mut out = String::with_capacity(cap);
+    for seg in stack {
+        out.push('/');
+        out.push_str(seg);
+    }
+    out
 }
 
 pub fn try_run(
@@ -61,7 +65,8 @@ pub fn try_run(
         "echo" => cmd_echo(args, stdout),
         "printf" => crate::format::printf(args, env, stdout, stderr),
         "pwd" => {
-            let _ = writeln!(stdout, "{cwd}");
+            stdout.extend_from_slice(cwd.as_bytes());
+            stdout.push(b'\n');
             0
         }
         "true" | ":" => 0,
@@ -337,15 +342,29 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
             out.extend_from_slice(&v);
             continue;
         }
-        match fs::read(&p) {
-            Ok(b) => out.extend_from_slice(&b),
-            Err(_) if Path::new(&p).is_dir() => {
-                let _ = writeln!(stderr, "cat: {f}: Is a directory");
-                rc = 1;
+        if out.is_empty() {
+            match fs::read(&p) {
+                Ok(b) => *out = b,
+                Err(_) if Path::new(&p).is_dir() => {
+                    let _ = writeln!(stderr, "cat: {f}: Is a directory");
+                    rc = 1;
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "cat: {f}: {}", reason(&e));
+                    rc = 1;
+                }
             }
-            Err(e) => {
-                let _ = writeln!(stderr, "cat: {f}: {}", reason(&e));
-                rc = 1;
+        } else {
+            match fs::File::open(&p).and_then(|mut file| file.read_to_end(out)) {
+                Ok(_) => {}
+                Err(_) if Path::new(&p).is_dir() => {
+                    let _ = writeln!(stderr, "cat: {f}: Is a directory");
+                    rc = 1;
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "cat: {f}: {}", reason(&e));
+                    rc = 1;
+                }
             }
         }
     }
@@ -422,49 +441,68 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
     let has = |flag: char| given.has(flag) || flag == 'l' && (given.has('g') || given.has('o'));
     let mut names = given.names.clone();
     if names.is_empty() { names.push(".".into()); }
-    let zone = Zone::of(env);
-    type Entry = (String, String, fs::Metadata);
+    let long_fmt = has('l');
+    let needs_meta = long_fmt || has('F') || has('p') || has('t') || has('S') || has('s') || has('R');
+    let zone = long_fmt.then(|| Zone::of(env));
+    type Entry = (String, String, Option<fs::Metadata>);
     let sort = |items: &mut Vec<Entry>| {
         if has('U') { return; }
         items.sort_by(|a, b| a.0.cmp(&b.0));
-        if has('t') { items.sort_by_key(|i| std::cmp::Reverse(i.2.modified().ok())); }
-        if has('S') { items.sort_by_key(|i| std::cmp::Reverse(i.2.len())); }
+        if has('t') { items.sort_by_key(|i| std::cmp::Reverse(i.2.as_ref().and_then(|m| m.modified().ok()))); }
+        if has('S') { items.sort_by_key(|i| std::cmp::Reverse(i.2.as_ref().map_or(0, fs::Metadata::len))); }
         if has('r') { items.reverse(); }
     };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let now = if long_fmt {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+    } else {
+        0
+    };
     let show = |items: &[Entry], total: bool, stdout: &mut Vec<u8>| {
-        let modes = if has('l') || has('F') { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()) } else { Vec::new() };
+        let commas = has('m') && !long_fmt;
+        // Fast path for plain `ls` / `ls -a` / `ls -A` / `ls -1` / `ls -r` / `ls -U`
+        if !long_fmt && !commas && !has('i') && !has('s') && !has('Q') && !has('F') && !has('p') {
+            for (name, _, _) in items {
+                stdout.extend_from_slice(name.as_bytes());
+                stdout.push(b'\n');
+            }
+            return;
+        }
+        let modes = if long_fmt || has('F') { access::modes(&items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()) } else { Vec::new() };
         let size = |meta: &fs::Metadata| if has('h') { human(meta.len()) } else { meta.len().to_string() };
-        let width = items.iter().map(|i| size(&i.2).len()).max().unwrap_or(0);
+        let width = if long_fmt { items.iter().filter_map(|i| i.2.as_ref()).map(|m| size(m).len()).max().unwrap_or(0) } else { 0 };
         let blocks = |meta: &fs::Metadata| if has('h') { human(meta.len().div_ceil(512) * 512) } else { meta.len().div_ceil(1024).to_string() };
-        let room = items.iter().map(|i| blocks(&i.2).len()).max().unwrap_or(0);
+        let room = if has('s') && !commas { items.iter().filter_map(|i| i.2.as_ref()).map(|m| blocks(m).len()).max().unwrap_or(0) } else { 0 };
         let owner = match (given.has('g'), given.has('o')) { (true, true) => "", (false, false) => "chronolog chronolog ", _ => "chronolog " };
-        let (commas, mut column) = (has('m') && !has('l'), 0);
-        if (has('l') || has('s')) && total {
-            let halves: u64 = items.iter().map(|i| i.2.len().div_ceil(512)).sum();
+        let mut column = 0;
+        if (long_fmt || has('s')) && total {
+            let halves: u64 = items.iter().filter_map(|i| i.2.as_ref()).map(|m| m.len().div_ceil(512)).sum();
             let _ = writeln!(stdout, "total {}", if has('h') { human(halves * 512) } else { halves.div_ceil(2).to_string() });
         }
         for (i, (name, path, meta)) in items.iter().enumerate() {
-            let link = if (has('l') || has('F')) && !(has('L') && Path::new(path).exists()) { fs::read_link(path).ok() } else { None };
-            let mode = if link.is_some() { 0o777 } else { modes.get(i).copied().flatten().unwrap_or(if meta.is_dir() { 0o755 } else { 0o644 }) };
-            let mark = if link.is_some() { if has('F') && !has('l') { "@" } else { "" } } else if meta.is_dir() && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
+            let is_dir = meta.as_ref().is_some_and(fs::Metadata::is_dir);
+            let link = if (long_fmt || has('F')) && !(has('L') && Path::new(path).exists()) { fs::read_link(path).ok() } else { None };
+            let mode = if link.is_some() { 0o777 } else { modes.get(i).copied().flatten().unwrap_or(if is_dir { 0o755 } else { 0o644 }) };
+            let mark = if link.is_some() { if has('F') && !long_fmt { "@" } else { "" } } else if is_dir && (has('F') || has('p')) { "/" } else if has('F') && mode & 0o111 != 0 { "*" } else { "" };
             let mut line = String::new();
             if has('i') {
                 let number = crate::links::identity(&access::real_path(path).filter(|_| has('L')).unwrap_or_else(|| path.clone())).map_or("?".into(), |(_, number)| number.to_string());
                 let _ = write!(line, "{number} ");
             }
             if has('s') {
-                let _ = if commas { write!(line, "{} ", blocks(meta)) } else { write!(line, "{:>room$} ", blocks(meta)) };
+                if let Some(meta) = meta.as_ref() {
+                    let _ = if commas { write!(line, "{} ", blocks(meta)) } else { write!(line, "{:>room$} ", blocks(meta)) };
+                }
             }
             let quoted = |name: &str| if has('Q') { in_quotes(name) } else { name.to_string() };
             let name = quoted(name);
-            if has('l') {
+            if long_fmt {
+                let meta = meta.as_ref().expect("metadata loaded for -l");
                 let kind = if link.is_some() { 'l' } else if meta.is_dir() { 'd' } else { '-' };
                 let leads = link.map(|to| format!(" -> {}", quoted(&to.to_string_lossy()))).unwrap_or_default();
                 let at = seconds(meta).as_secs() as i64;
                 // Half a year back the year says more than the hour
                 let format = if at > now - 15_778_476 && at <= now { "%b %e %R" } else { "%b %e  %Y" };
-                let _ = writeln!(stdout, "{line}{kind}{} 1 {owner}{:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, &zone));
+                let _ = writeln!(stdout, "{line}{kind}{} 1 {owner}{:>width$} {} {name}{mark}{leads}", mode_text(mode), size(meta), crate::text::date_text(format, at, 0, zone.as_ref().expect("zone loaded for -l")));
             } else if commas {
                 let _ = write!(line, "{name}{mark}");
                 let long = line.chars().count();
@@ -488,10 +526,10 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
     for name in names {
         let path = resolve_path(cwd, &name);
         // With -l a link is shown, not what it leads to
-        let meta = if (has('l') || has('d')) && !has('L') { fs::symlink_metadata(&path) } else { fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) };
+        let meta = if (long_fmt || has('d')) && !has('L') { fs::symlink_metadata(&path) } else { fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) };
         match meta {
-            Ok(meta) if meta.is_dir() && !has('d') => dirs.push((name, path, meta)),
-            Ok(meta) => files.push((name, path, meta)),
+            Ok(meta) if meta.is_dir() && !has('d') => dirs.push((name, path, Some(meta))),
+            Ok(meta) => files.push((name, path, Some(meta))),
             Err(_) => {
                 let _ = writeln!(stderr, "ls: cannot access '{name}': No such file or directory");
                 rc = 2;
@@ -516,17 +554,27 @@ fn cmd_ls(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &m
             continue;
         };
         let mut items = Vec::new();
+        let base = path.trim_end_matches('/');
         if has('a') {
-            let above = path.trim_end_matches('/').rsplit_once('/').map_or("/", |(dir, _)| if dir.is_empty() { "/" } else { dir }).to_string();
-            let meta = fs::metadata(&above).unwrap_or_else(|_| own.clone());
-            items.extend([(".".to_string(), path.clone(), own), ("..".to_string(), above, meta)]);
+            let above = base.rsplit_once('/').map_or("/", |(dir, _)| if dir.is_empty() { "/" } else { dir }).to_string();
+            let above_meta = if needs_meta { fs::metadata(&above).ok().or_else(|| own.clone()) } else { None };
+            items.extend([(".".to_string(), path.clone(), own), ("..".to_string(), above, above_meta)]);
         }
         for entry in entries.flatten() {
             let child = entry.file_name().to_string_lossy().into_owned();
             if child.starts_with('.') && !has('a') && !has('A') { continue; }
-            let at = format!("{}/{child}", path.trim_end_matches('/'));
+            if !needs_meta && !has('i') {
+                items.push((child, String::new(), None));
+                continue;
+            }
+            let at = format!("{base}/{child}");
             // A link that leads nowhere is still an entry
-            let Ok(meta) = (if has('l') && !has('L') { fs::symlink_metadata(&at) } else { fs::metadata(&at).or_else(|_| fs::symlink_metadata(&at)) }) else { continue };
+            let meta = if needs_meta {
+                let Ok(meta) = (if long_fmt && !has('L') { fs::symlink_metadata(&at) } else { fs::metadata(&at).or_else(|_| fs::symlink_metadata(&at)) }) else { continue };
+                Some(meta)
+            } else {
+                None
+            };
             items.push((child, at, meta));
         }
         sort(&mut items);
