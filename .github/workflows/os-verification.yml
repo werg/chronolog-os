@@ -28,6 +28,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Cache TypeScript incremental build info
+        uses: actions/cache@v4
+        with:
+          path: .cache/typecheck
+          key: tsc-os-v1-${{ runner.os }}-${{ hashFiles('tsconfig*.json', 'package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-os-v1-${{ runner.os }}-${{ hashFiles('tsconfig*.json', 'package-lock.json') }}-
+            tsc-os-v1-${{ runner.os }}-
       - run: npm run typecheck
       - uses: ./.github/actions/os-image
       - run: npm run test:models
@@ -45,6 +53,17 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - name: Cache Cargo builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/wasm-os/target
+          key: cargo-wasm-os-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'packages/wasm-os/Cargo.lock') }}
+          restore-keys: |
+            cargo-wasm-os-${{ runner.os }}-
       - run: npm run test:rust
 
   compatibility:
