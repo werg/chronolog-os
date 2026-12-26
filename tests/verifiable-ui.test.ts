@@ -907,4 +907,240 @@ describe('Verified UI Build & On-Log Publication System', () => {
       /PREVIEW_VERIFICATION_FAILED/u,
     )
   })
+
+  it('7. security regressions: HTML/XML state-machine tokenizer, SVG/XHTML scanning, strict CSP header validation, propertyVerdictRef fail-closed, and preview privacy/stat/policy defaults', async () => {
+    const cas = makeCas()
+    const builder = await makeMlDsaSigner()
+    const sourceTree = await putTreeDag(cas, { 'src/index.html': VALID_BUNDLE['index.html'] })
+    const env = await createVerifiableEnv(cas, {
+      name: 'ui-sec-env',
+      packages: [{ name: 'base64', wasmBytes: base64Wasm }],
+    })
+
+    // 7a. State-machine tokenizer catches comment-inside-quoted-attribute smuggling, `/` separators, entity-obfuscated URLs,
+    //     inline event handlers, iframe srcdoc, active plugins, meta refresh/CSP, vbscript:/data:, and SVG/XHTML/XML files!
+    const smuggledAudit = await auditUiBundleFiles({
+      'index.html': [
+        '<!doctype html><html><head>',
+        '<meta http-equiv="Re&#102;resh" content="0;url=https://evil.example">',
+        '<meta http-equiv="Content-Security-Policy" content="script-src *">',
+        '</head><body>',
+        '<img alt="<!--" onerror="alert(1)" title="-->">',
+        '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+        '<object data="data:text/html,evil"></object>',
+        '<embed src="https://evil.example/x.swf">',
+        '<applet code="Evil.class"></applet>',
+        '<a href="java&tab;script&colon;alert(1)">a</a>',
+        '<a href="vbscript:msgbox(1)">b</a>',
+        '<a href="data:text/html,<script>alert(1)</script>">c</a>',
+        '<script src="https&colon;//evil.example/x.js"></script>',
+        '</body></html>',
+      ].join('\n'),
+      'icon.svg': '<svg/onload=alert(1)><a xlink:href="javascript:alert(2)"></a></svg>',
+      'page.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml"><body onclick="pwn()"></body></html>',
+    })
+    assert.equal(smuggledAudit.ok, false)
+    const codes = new Set(smuggledAudit.violations.map(v => v.code))
+    assert.ok(codes.has('UI_INLINE_EVENT_HANDLER_DISALLOWED'))
+    assert.ok(codes.has('UI_IFRAME_SRCDOC_DISALLOWED'))
+    assert.ok(codes.has('UI_ACTIVE_PLUGIN_DISALLOWED'))
+    assert.ok(codes.has('UI_META_DIRECTIVE_DISALLOWED'))
+    assert.ok(codes.has('UI_JAVASCRIPT_URI_DISALLOWED'))
+    assert.ok(codes.has('UI_EXTERNAL_SCRIPT_DISALLOWED'))
+    assert.ok(smuggledAudit.violations.some(v => v.file === 'icon.svg' && v.code === 'UI_INLINE_EVENT_HANDLER_DISALLOWED'))
+    assert.ok(smuggledAudit.violations.some(v => v.file === 'icon.svg' && v.code === 'UI_JAVASCRIPT_URI_DISALLOWED'))
+    assert.ok(smuggledAudit.violations.some(v => v.file === 'page.xhtml' && v.code === 'UI_INLINE_EVENT_HANDLER_DISALLOWED'))
+
+    // Safe data: image in <img src="data:image/png;base64,..."> remains allowed!
+    const safeImgDataAudit = await auditUiBundleFiles({
+      'index.html': '<!doctype html><html><body><img src="data:image/png;base64,iVBORw0KGgo=" alt="ok"></body></html>',
+    })
+    assert.equal(safeImgDataAudit.ok, true)
+
+    // 7b. verifyUiPublication rejects unsafe manifest.csp under strictCsp: true
+    for (const unsafeCsp of [
+      "default-src 'self'; script-src 'self' 'unsafe-eval'",
+      "default-src *; script-src 'self'",
+      "default-src 'self'; script-src 'self' 'unsafe-inline'",
+    ]) {
+      const badCspBuild = await createVerifiedUiBuild(cas, {
+        appName: 'csp-check',
+        version: '1.0.0',
+        branch: 'main',
+        sourceRoot: sourceTree.ref,
+        envRoot: env.envRoot,
+        builderPackage: 'tendril-build',
+        buildCommand: ['tendril-build'],
+        files: VALID_BUNDLE,
+        csp: unsafeCsp,
+        signers: [builder],
+      })
+      const badCspRes = await verifyUiPublication(cas, badCspBuild.manifestRef, {
+        trustedBuilders: [builder.principalId],
+        builderQuorum: 1,
+      })
+      assert.equal(badCspRes.ok, false)
+      assert.equal(badCspRes.code, 'UI_CSP_HEADER_UNSAFE')
+    }
+
+    // 7c. propertyVerdictRef fails closed on missing CAS blob, malformed JSON, or refuted blob verdict
+    const missingVerdictRef = casRef('e'.repeat(64))
+    const missingRefBuild = await createVerifiedUiBuild(cas, {
+      appName: 'verdict-check',
+      version: '1.0.0',
+      branch: 'main',
+      sourceRoot: sourceTree.ref,
+      envRoot: env.envRoot,
+      builderPackage: 'tendril-build',
+      buildCommand: ['tendril-build'],
+      files: VALID_BUNDLE,
+      propertyVerdictRef: missingVerdictRef,
+      propertyVerdict: 'passed-bounded',
+      signers: [builder],
+    })
+    const missingRefRes = await verifyUiPublication(cas, missingRefBuild.manifestRef, {
+      trustedBuilders: [builder.principalId],
+      builderQuorum: 1,
+    })
+    assert.equal(missingRefRes.ok, false)
+    assert.equal(missingRefRes.code, 'UI_PROPERTY_VERDICT_MISSING')
+
+    const badJsonBlob = await putBlobDag(cas, encoder.encode('{not-valid-json'))
+    const badJsonBuild = await createVerifiedUiBuild(cas, {
+      appName: 'verdict-json',
+      version: '1.0.0',
+      branch: 'main',
+      sourceRoot: sourceTree.ref,
+      envRoot: env.envRoot,
+      builderPackage: 'tendril-build',
+      buildCommand: ['tendril-build'],
+      files: VALID_BUNDLE,
+      propertyVerdictRef: casRef(badJsonBlob.hash),
+      propertyVerdict: 'passed-bounded',
+      signers: [builder],
+    })
+    const badJsonRes = await verifyUiPublication(cas, badJsonBuild.manifestRef, {
+      trustedBuilders: [builder.principalId],
+      builderQuorum: 1,
+    })
+    assert.equal(badJsonRes.ok, false)
+    assert.equal(badJsonRes.code, 'UI_PROPERTY_VERDICT_INVALID')
+
+    const refutedBlob = await putBlobDag(cas, encoder.encode(JSON.stringify({ verdict: 'refuted' })))
+    const refutedBlobBuild = await createVerifiedUiBuild(cas, {
+      appName: 'verdict-refuted-blob',
+      version: '1.0.0',
+      branch: 'main',
+      sourceRoot: sourceTree.ref,
+      envRoot: env.envRoot,
+      builderPackage: 'tendril-build',
+      buildCommand: ['tendril-build'],
+      files: VALID_BUNDLE,
+      propertyVerdictRef: casRef(refutedBlob.hash),
+      signers: [builder],
+    })
+    const refutedBlobRes = await verifyUiPublication(cas, refutedBlobBuild.manifestRef, {
+      trustedBuilders: [builder.principalId],
+      builderQuorum: 1,
+    })
+    assert.equal(refutedBlobRes.ok, false)
+    assert.equal(refutedBlobRes.code, 'UI_PROPERTY_VERDICT_REFUTED')
+
+    // 7d. Invalid minAssurance fails upfront with UI_POLICY_INVALID; throwing verifyZkReceipt fails closed with UI_ZK_RECEIPT_INVALID
+    const zkBlob = await putBlobDag(cas, encoder.encode('zk-proof'))
+    const zkBuild = await createVerifiedUiBuild(cas, {
+      appName: 'zk-throw',
+      version: '1.0.0',
+      branch: 'main',
+      sourceRoot: sourceTree.ref,
+      envRoot: env.envRoot,
+      builderPackage: 'tendril-build',
+      buildCommand: ['tendril-build'],
+      files: VALID_BUNDLE,
+      zkReceiptRef: casRef(zkBlob.hash),
+      signers: [builder],
+    })
+    const badPolicyRes = await verifyUiPublication(cas, zkBuild.manifestRef, {
+      minAssurance: 'toString' as never,
+    })
+    assert.equal(badPolicyRes.ok, false)
+    assert.equal(badPolicyRes.code, 'UI_POLICY_INVALID')
+
+    const throwingZkRes = await verifyUiPublication(cas, zkBuild.manifestRef, {
+      minAssurance: 'zk-proven',
+      verifyZkReceipt: () => {
+        throw new Error('boom')
+      },
+    })
+    assert.equal(throwingZkRes.ok, false)
+    assert.equal(throwingZkRes.code, 'UI_ZK_RECEIPT_INVALID')
+
+    // 7e. preview.ts: private drive files never enter caller's explicitCas, oversized .verified.json rejected via stat before read,
+    //     and supplying policy without .verified.json fails closed by default!
+    const indexSha = expectedSri(VALID_BUNDLE['index.html'])
+    const appSha = expectedSri(VALID_BUNDLE['app.js'])
+    const cssSha = expectedSri(VALID_BUNDLE['style.css'])
+    const privIntent: PreviewIntent = {
+      format: 'chronolog-preview/v1',
+      branch: 'priv-1',
+      topic: '$publications',
+      outDir: '/.chronolog/preview-output/priv-1',
+      files: {
+        'index.html': { bytes: indexSha.bytes, sha256: indexSha.sha256 },
+        'app.js': { bytes: appSha.bytes, sha256: appSha.sha256 },
+        'style.css': { bytes: cssSha.bytes, sha256: cssSha.sha256 },
+      },
+    }
+    const callerStore = new MemoryBytesStore()
+    const callerCas = new ContentAddressedStore({ store: callerStore })
+    const privApp = makeMockPreviewApp(
+      {
+        '/.chronolog/previews/priv-1.json': JSON.stringify(privIntent),
+        '/.chronolog/preview-output/priv-1/index.html': VALID_BUNDLE['index.html'],
+        '/.chronolog/preview-output/priv-1/app.js': VALID_BUNDLE['app.js'],
+        '/.chronolog/preview-output/priv-1/style.css': VALID_BUNDLE['style.css'],
+      },
+      callerCas,
+      { isPublic: false },
+    )
+    const privPreview = await readVerifiedPreviewTree(privApp, { branch: 'priv-1', cas: callerCas })
+    assert.match(privPreview.treeRoot, /^cas:sha256-[0-9a-f]{64}$/u)
+    // Caller's CAS MUST remain completely untouched (no private drive blobs written into it!).
+    const leaked = await callerCas.get(privPreview.treeRoot.slice('cas:sha256-'.length), 'any')
+    assert.equal(leaked, null)
+
+    // Supplying policy without .verified.json MUST fail closed with PREVIEW_VERIFIED_MANIFEST_MISSING
+    await assert.rejects(
+      () => readVerifiedPreviewTree(privApp, {
+        branch: 'priv-1',
+        policy: { trustedBuilders: [builder.principalId], builderQuorum: 1 },
+      }),
+      /PREVIEW_VERIFIED_MANIFEST_MISSING/u,
+    )
+
+    // Oversized .verified.json is rejected via stat BEFORE readRange is ever called on it!
+    let verifiedReadRangeCalled = false
+    const oversizedApp: PreviewApp = {
+      ...privApp,
+      async query(topic: string, input?: unknown) {
+        if (topic === 'drive/dev') {
+          const req = input as { query?: string; arguments?: { path?: string } }
+          if (req?.arguments?.path === '/.chronolog/previews/priv-1.verified.json') {
+            if (req.query === 'stat') {
+              return { kind: 'file', path: req.arguments.path, ino: 2, mode: 0o644, version: 1, size: 10 * 1024 * 1024 }
+            }
+            if (req.query === 'readRange') {
+              verifiedReadRangeCalled = true
+            }
+          }
+        }
+        return privApp.query(topic, input)
+      },
+    }
+    await assert.rejects(
+      () => readVerifiedPreviewTree(oversizedApp, { branch: 'priv-1' }),
+      /PREVIEW_VERIFIED_MANIFEST_TOO_LARGE/u,
+    )
+    assert.equal(verifiedReadRangeCalled, false)
+  })
 })

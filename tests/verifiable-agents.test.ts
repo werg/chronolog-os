@@ -21,9 +21,11 @@ import { sha256Hex } from '../packages/wasm-os/src/internal/util.ts'
 import { principalOf } from '../packages/wasm-os/src/principal.ts'
 import {
   AGENT_AXIOMS_FORMAT,
+  AGENT_CO_APPROVAL_DOMAIN,
   AGENT_SESSION_FORMAT,
   appendVerifiedAgentTurn,
   AXIOM_CONFORMANCE_FORMAT,
+  computeAgentActionDigest,
   createAgentAxiomSet,
   createAgentCoApproval,
   createAgentSession,
@@ -34,7 +36,13 @@ import {
   type AgentAction,
   type AgentGovernancePolicy,
 } from '../packages/wasm-os/src/verifiable-agents.ts'
-import { proveLedgerTransition } from '../packages/wasm-os/src/verifiable-circuits.ts'
+import { createQuorumCertificate, proveLedgerTransition } from '../packages/wasm-os/src/verifiable-circuits.ts'
+import {
+  computeTeeKeyId,
+  exportTeePublicKeySpki,
+  signTeeAttestation,
+  type TeeTrustPolicy,
+} from '../packages/wasm-os/src/verifiable-tee.ts'
 import {
   attachHttpOriginProof,
   computeHttpOriginSignerId,
@@ -869,7 +877,7 @@ test('3. Live on-log axiom upgrade mid-session: chains prevAxiomsRoot and enforc
   assert.ok(rejectedTurn2.violations.some(v => v.code === 'AXIOM_ASSURANCE_TOO_LOW'))
   assert.ok(rejectedTurn2.violations.some(v => v.code === 'AXIOM_SPEND_TX_EXCEEDED'))
 
-  // Turn 2 obeying stricter v2 (spend 200 <= 250, assurance='zk-proven') succeeds!
+  // Turn 2 claiming assurance='zk-proven' WITHOUT cryptographic proof is rejected (AXIOM_ASSURANCE_UNBACKED)!
   const tx2Ok = await proveLedgerTransition({
     preBalances: { 'agent:treasury': { USD: '4200' }, 'vendor:compute': { USD: '800' } },
     postings: [
@@ -877,13 +885,13 @@ test('3. Live on-log axiom upgrade mid-session: chains prevAxiomsRoot and enforc
       { account: 'vendor:compute', asset: 'USD', delta: '200' },
     ],
   })
-  const acceptedTurn2 = await appendVerifiedAgentTurn({
+  const unbackedTurn2 = await appendVerifiedAgentTurn({
     cas,
     session: upgradedSession,
     governancePolicy,
     action: {
       agentId: 'agent:upgrader',
-      actionId: 'turn-2-v2-ok',
+      actionId: 'turn-2-unbacked-zk',
       timestampMs: 1_700_000_030_000,
       workspaceRoot: 'cas:sha256-' + 'cc'.repeat(32),
       ledgerStateRoot: tx2Ok.preStateRoot,
@@ -893,14 +901,55 @@ test('3. Live on-log axiom upgrade mid-session: chains prevAxiomsRoot and enforc
       assuranceTier: 'zk-proven',
     },
   })
+  assert.equal(unbackedTurn2.ok, false)
+  assert.ok(unbackedTurn2.violations.some(v => v.code === 'AXIOM_ASSURANCE_UNBACKED'))
+
+  // Turn 2 obeying stricter v2 (spend 200 <= 250, assurance='zk-proven' backed by verified CAS ZK receipt) succeeds!
+  const turn2BaseAction: AgentAction = {
+    agentId: 'agent:upgrader',
+    actionId: 'turn-2-v2-ok',
+    timestampMs: 1_700_000_030_000,
+    workspaceRoot: 'cas:sha256-' + 'cc'.repeat(32),
+    ledgerStateRoot: tx2Ok.preStateRoot,
+    ledgerTransition: tx2Ok,
+    wrotePaths: ['/mnt/workspace/step2.txt'],
+    wroteTopics: ['ledger/main'],
+    assuranceTier: 'zk-proven',
+  }
+  const turn2Digest = await computeAgentActionDigest(turn2BaseAction)
+  const zkBlob = await putBlobDag(
+    cas,
+    new TextEncoder().encode(JSON.stringify({ prover: 'sp1', actionDigest: turn2Digest })),
+    'public',
+  )
+  const zkReceiptRef = casRef(zkBlob.hash)
+  const verifyZkReceipt = (ref: string, ctx: { readonly actionDigest: string; readonly receiptBytes: Uint8Array }) => {
+    const parsed = JSON.parse(new TextDecoder().decode(ctx.receiptBytes)) as { actionDigest?: string }
+    return ref === zkReceiptRef && parsed.actionDigest === ctx.actionDigest
+  }
+
+  const acceptedTurn2 = await appendVerifiedAgentTurn({
+    cas,
+    session: upgradedSession,
+    governancePolicy,
+    action: {
+      ...turn2BaseAction,
+      assuranceEvidence: { zkReceiptRef },
+    },
+    stateContext: { verifyZkReceipt },
+  })
   assert.equal(acceptedTurn2.ok, true)
   assert.equal(acceptedTurn2.turn.axiomsVersion, 2)
   assert.equal(acceptedTurn2.session.turns.length, 2)
   assert.deepEqual(acceptedTurn2.session.epochSpend, { USD: '1000' })
 
   // Full session replay verifies both Turn 1 (under v1) and Turn 2 (under v2) plus the upgrade chain
-  const sessionVerify = await verifyAgentSession(acceptedTurn2.session, { cas, governancePolicy })
-  assert.equal(sessionVerify.ok, true)
+  const sessionVerify = await verifyAgentSession(acceptedTurn2.session, {
+    cas,
+    governancePolicy,
+    stateContext: { verifyZkReceipt },
+  })
+  assert.equal(sessionVerify.ok, true, sessionVerify.errors.join('; '))
   assert.deepEqual(sessionVerify.errors, [])
   assert.equal(sessionVerify.verifiedTurns, 2)
 })
@@ -983,6 +1032,18 @@ test('4. Proof-carrying custom Wasm predicate axiom runs via verifiable lane and
   assert.equal(verifiedCleanSession.ok, true)
   assert.equal(verifiedCleanSession.verifiedTurns, 1)
 
+  // Session replay MUST reject a turn where the required customWasmPredicate receipt was stripped or swapped
+  const missingPredSession = {
+    ...cleanTurn.session,
+    turns: cleanTurn.session.turns.map(t => ({
+      ...t,
+      conformance: { ...t.conformance, predicateReceipts: [] },
+    })),
+  }
+  const missingPredCheck = await verifyAgentSession(missingPredSession, { cas, governancePolicy })
+  assert.equal(missingPredCheck.ok, false)
+  assert.ok(missingPredCheck.errors.includes('AGENT_SESSION_PREDICATE_MISSING:0:no-banned-marker'))
+
   // Case B: forbidden marker in wrotePaths -> Wasm predicate detects `"BAN"` on stdin and exits 1 -> FAILS CLOSED!
   const bannedTurn = await appendVerifiedAgentTurn({
     cas,
@@ -1007,4 +1068,350 @@ test('4. Proof-carrying custom Wasm predicate axiom runs via verifiable lane and
   assert.equal(predFail.exitCode, 1)
   assert.equal(predFail.passed, false)
   assert.ok(bannedTurn.violations.some(v => v.code === 'AXIOM_CUSTOM_PREDICATE_FAILED'))
+})
+
+test('5. Security regressions: replay protection, ledger chain continuity, allowWritePaths=[], NUL/relative paths, allowedSourceAccounts, receipt output binding, TEE inference binding, and full session replay', async () => {
+  const cas = makeCas()
+  const gov = await makeMlDsaSigner()
+  const approver1 = await makeMlDsaSigner()
+  const approver2 = await makeMlDsaSigner()
+  const governancePolicy: AgentGovernancePolicy = {
+    trustedGovernors: [gov.principalId],
+    threshold: 1,
+  }
+
+  // 5a. allowWritePaths: [] MUST act as deny-all; NUL / relative paths MUST fail AXIOM_PATH_INVALID; allowedSourceAccounts MUST be enforced.
+  const denyAllAxioms = await createAgentAxiomSet(
+    cas,
+    {
+      version: 1,
+      prevAxiomsRoot: null,
+      effectiveAtMs: 1_700_000_000_000,
+      execution: {
+        minAssurance: 'signed',
+        maxFuelPerAction: 50_000_000,
+        maxMemoryBytes: 64 * 1024 * 1024,
+        requireProvableOutcome: true,
+        allowWritePaths: [],
+        denyWritePaths: [],
+        allowTopics: ['vfs', 'ledger/main'],
+      },
+      ledger: {
+        requireBalanced: true,
+        denyOverdraft: true,
+        maxSpendPerTx: { USD: '1000' },
+        maxSpendPerEpoch: { USD: '1000' },
+        allowedCounterparties: ['vendor:compute'],
+        allowedSourceAccounts: ['agent:treasury'],
+        requireCoApprovalAbove: { USD: { amount: '100', mode: 'quorum' } },
+      },
+    },
+    [gov],
+  )
+
+  const writeDeniedRes = await evaluateAgentAxioms({
+    cas,
+    signedAxioms: denyAllAxioms,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'act-deny-all-path',
+      timestampMs: 1_700_000_010_000,
+      workspaceRoot: 'cas:sha256-' + '11'.repeat(32),
+      wrotePaths: ['/mnt/workspace/a.txt', 'relative/path.txt', '/mnt/bad\0path'],
+      assuranceTier: 'signed',
+    },
+  })
+  assert.equal(writeDeniedRes.verdict, 'violated')
+  assert.ok(writeDeniedRes.violations.some(v => v.code === 'AXIOM_PATH_NOT_ALLOWED'))
+  assert.ok(writeDeniedRes.violations.some(v => v.code === 'AXIOM_PATH_INVALID'))
+
+  // Unauthorized debited source account fails AXIOM_SOURCE_ACCOUNT_NOT_ALLOWED
+  const unauthorizedSourceTx = await proveLedgerTransition({
+    preBalances: { 'other:vault': { USD: '5000' }, 'vendor:compute': { USD: '0' } },
+    postings: [
+      { account: 'other:vault', asset: 'USD', delta: '-50' },
+      { account: 'vendor:compute', asset: 'USD', delta: '50' },
+    ],
+  })
+  const badSourceRes = await evaluateAgentAxioms({
+    cas,
+    signedAxioms: denyAllAxioms,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'act-bad-source',
+      timestampMs: 1_700_000_010_000,
+      workspaceRoot: 'cas:sha256-' + '11'.repeat(32),
+      ledgerTransition: unauthorizedSourceTx,
+      assuranceTier: 'signed',
+    },
+  })
+  assert.equal(badSourceRes.verdict, 'violated')
+  assert.ok(badSourceRes.violations.some(v => v.code === 'AXIOM_SOURCE_ACCOUNT_NOT_ALLOWED'))
+
+  // Quorum co-approval omitting axiomsRoot MUST be rejected!
+  const highSpendTx = await proveLedgerTransition({
+    preBalances: { 'agent:treasury': { USD: '5000' }, 'vendor:compute': { USD: '0' } },
+    postings: [
+      { account: 'agent:treasury', asset: 'USD', delta: '-200' },
+      { account: 'vendor:compute', asset: 'USD', delta: '200' },
+    ],
+  })
+  const highSpendBase: AgentAction = {
+    agentId: 'agent:sec',
+    actionId: 'act-co-no-axioms-root',
+    timestampMs: 1_700_000_010_000,
+    workspaceRoot: 'cas:sha256-' + '11'.repeat(32),
+    ledgerTransition: highSpendTx,
+    assuranceTier: 'signed',
+  }
+  const highSpendDigest = await computeAgentActionDigest(highSpendBase)
+  const certMissingAxiomsRoot = await createQuorumCertificate({
+    domain: AGENT_CO_APPROVAL_DOMAIN,
+    statement: { actionDigest: highSpendDigest, actionId: highSpendBase.actionId, agentId: highSpendBase.agentId },
+    signers: [approver1, approver2],
+  })
+  const missingAxiomsRootRes = await evaluateAgentAxioms({
+    cas,
+    signedAxioms: denyAllAxioms,
+    governancePolicy,
+    action: { ...highSpendBase, coApproval: { kind: 'quorum', cert: certMissingAxiomsRoot } },
+    stateContext: { coApprovalTrust: { trustedPrincipals: [approver1.principalId, approver2.principalId], threshold: 2 } },
+  })
+  assert.equal(missingAxiomsRootRes.verdict, 'violated')
+  assert.ok(missingAxiomsRootRes.violations.some(v => v.code === 'AXIOM_CO_APPROVAL_INVALID'))
+
+  // 5b. Tool receipt output vs transcript binding + transcript-derived provableOutcome + safe int fuel/memory
+  const realReceipt = await runVerifiableProgram({
+    cas,
+    wasmBytes: base64Wasm,
+    args: ['base64'],
+    stdin: 'hello',
+    timeMs: 1_700_000_010_000,
+    maxFuel: 10_000_000,
+    profile: 'verifiable',
+  })
+  const forgedReceipt = {
+    ...realReceipt,
+    output: {
+      ...realReceipt.output,
+      commands: [{ command: 'rename', arguments: { from: '/mnt/secrets/key', to: '/mnt/workspace/leak' } }],
+    },
+  }
+  const forgedReceiptRes = await evaluateAgentAxioms({
+    cas,
+    signedAxioms: denyAllAxioms,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'act-forged-receipt',
+      timestampMs: 1_700_000_010_000,
+      workspaceRoot: 'cas:sha256-' + '11'.repeat(32),
+      toolReceipts: [forgedReceipt],
+      assuranceTier: 'signed',
+    },
+  })
+  assert.equal(forgedReceiptRes.verdict, 'violated')
+  assert.ok(forgedReceiptRes.violations.some(v => v.code === 'AXIOM_RECEIPT_TRANSCRIPT_INVALID'))
+
+  // 5c. Session anti-replay (duplicate actionId), ledger preStateRoot linkage, and epochSpend tampering
+  const sessionAxioms = await createAgentAxiomSet(
+    cas,
+    {
+      version: 1,
+      prevAxiomsRoot: null,
+      effectiveAtMs: 1_700_000_000_000,
+      execution: {
+        minAssurance: 'signed',
+        maxFuelPerAction: 50_000_000,
+        maxMemoryBytes: 64 * 1024 * 1024,
+        requireProvableOutcome: true,
+        allowWritePaths: ['/mnt/workspace/'],
+        denyWritePaths: ['/mnt/secrets/'],
+        allowTopics: ['vfs', 'ledger/main'],
+      },
+      ledger: {
+        requireBalanced: true,
+        denyOverdraft: true,
+        maxSpendPerTx: { USD: '600' },
+        maxSpendPerEpoch: { USD: '700' },
+        allowedCounterparties: ['vendor:compute'],
+      },
+    },
+    [gov],
+  )
+  const sess0 = await createAgentSession({
+    cas,
+    sessionId: 'sess-sec-1',
+    agentId: 'agent:sec',
+    initialAxioms: sessionAxioms,
+    governancePolicy,
+    createdAtMs: 1_700_000_000_000,
+  })
+  const txA = await proveLedgerTransition({
+    preBalances: { 'agent:treasury': { USD: '1000' }, 'vendor:compute': { USD: '0' } },
+    postings: [
+      { account: 'agent:treasury', asset: 'USD', delta: '-400' },
+      { account: 'vendor:compute', asset: 'USD', delta: '400' },
+    ],
+  })
+  const turnA = await appendVerifiedAgentTurn({
+    cas,
+    session: sess0,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'unique-id-1',
+      timestampMs: 1_700_000_010_000,
+      workspaceRoot: 'cas:sha256-' + 'aa'.repeat(32),
+      ledgerTransition: txA,
+      wrotePaths: ['/mnt/workspace/a.txt'],
+      assuranceTier: 'signed',
+    },
+  })
+  assert.equal(turnA.ok, true)
+
+  // Duplicate actionId MUST fail AXIOM_ACTION_ID_REPLAY
+  const replayIdRes = await appendVerifiedAgentTurn({
+    cas,
+    session: turnA.session,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'unique-id-1',
+      timestampMs: 1_700_000_011_000,
+      workspaceRoot: 'cas:sha256-' + 'aa'.repeat(32),
+      wrotePaths: ['/mnt/workspace/b.txt'],
+      assuranceTier: 'signed',
+    },
+  })
+  assert.equal(replayIdRes.ok, false)
+  assert.ok(replayIdRes.violations.some(v => v.code === 'AXIOM_ACTION_ID_REPLAY'))
+
+  // Stale ledger preStateRoot MUST fail AXIOM_LEDGER_PRE_STATE_MISMATCH
+  const staleLedgerRes = await appendVerifiedAgentTurn({
+    cas,
+    session: turnA.session,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'unique-id-stale-ledger',
+      timestampMs: 1_700_000_012_000,
+      workspaceRoot: 'cas:sha256-' + 'aa'.repeat(32),
+      ledgerTransition: txA,
+      assuranceTier: 'signed',
+    },
+  })
+  assert.equal(staleLedgerRes.ok, false)
+  assert.ok(staleLedgerRes.violations.some(v => v.code === 'AXIOM_LEDGER_PRE_STATE_MISMATCH'))
+
+  // Passing a forged epochSpendSoFar override at runtime is ignored (session.epochSpend = 400 + 400 = 800 > 700 -> fails!)
+  const txB = await proveLedgerTransition({
+    preBalances: { 'agent:treasury': { USD: '600' }, 'vendor:compute': { USD: '400' } },
+    postings: [
+      { account: 'agent:treasury', asset: 'USD', delta: '-400' },
+      { account: 'vendor:compute', asset: 'USD', delta: '400' },
+    ],
+  })
+  const forgedEpochOverride = await appendVerifiedAgentTurn({
+    cas,
+    session: turnA.session,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'unique-id-2',
+      timestampMs: 1_700_000_013_000,
+      workspaceRoot: 'cas:sha256-' + 'aa'.repeat(32),
+      ledgerTransition: txB,
+      assuranceTier: 'signed',
+    },
+    stateContext: { epochSpendSoFar: { USD: '0' } } as never,
+  })
+  assert.equal(forgedEpochOverride.ok, false)
+  assert.ok(forgedEpochOverride.violations.some(v => v.code === 'AXIOM_SPEND_EPOCH_EXCEEDED'))
+
+  // 5d. verifyAgentSession catches tampered session.epochSpend and tampered session.latestLedgerStateRoot
+  const badEpochSess = { ...turnA.session, epochSpend: { USD: '0' } }
+  const badEpochCheck = await verifyAgentSession(badEpochSess, { cas, governancePolicy })
+  assert.equal(badEpochCheck.ok, false)
+  assert.ok(badEpochCheck.errors.includes('AGENT_SESSION_EPOCH_SPEND_MISMATCH'))
+
+  const badLedgerRootSess = { ...turnA.session, latestLedgerStateRoot: '00'.repeat(32) }
+  const badLedgerRootCheck = await verifyAgentSession(badLedgerRootSess, { cas, governancePolicy })
+  assert.equal(badLedgerRootCheck.ok, false)
+  assert.ok(badLedgerRootCheck.errors.includes('AGENT_SESSION_LEDGER_ROOT_MISMATCH'))
+
+  // 5e. TEE inference receipt binds envRoot and optional requireBoundInferenceNonce
+  const teeKey = await globalThis.crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
+  const teeSpki = await exportTeePublicKeySpki(teeKey.publicKey)
+  const teeKeyId = await computeTeeKeyId(teeSpki)
+  const measurement = '8b'.repeat(32)
+  const nowMs = 1_700_000_020_000
+  const envRootA = 'cas:sha256-' + 'aa'.repeat(32)
+  const envRootB = 'cas:sha256-' + 'bb'.repeat(32)
+  const teeQuoteWrongEnv = await signTeeAttestation(
+    {
+      platform: 'intel-tdx',
+      measurement,
+      tcbStatus: 'UpToDate',
+      debugDisabled: true,
+      issuedAtMs: nowMs - 1000,
+      expiresAtMs: nowMs + 60_000,
+      binding: {
+        envRoot: envRootB,
+        drvHash: 'cc'.repeat(32),
+        inputDigest: 'dd'.repeat(32),
+        readsRoot: 'ee'.repeat(32),
+        outputRoot: 'ff'.repeat(32),
+        nonce: 'wrong-nonce',
+      },
+    },
+    { algorithm: 'ecdsa-p256-sha256', privateKey: teeKey.privateKey, publicKey: teeKey.publicKey },
+  )
+  const teePolicy: TeeTrustPolicy = {
+    allowedPlatforms: ['intel-tdx'],
+    allowedMeasurements: [measurement],
+    trustedKeyIds: [teeKeyId],
+    nowMs,
+  }
+  const teeAxioms = await createAgentAxiomSet(
+    cas,
+    {
+      version: 1,
+      prevAxiomsRoot: null,
+      effectiveAtMs: 1_700_000_000_000,
+      execution: {
+        minAssurance: 'tee-attested',
+        maxFuelPerAction: 50_000_000,
+        maxMemoryBytes: 64 * 1024 * 1024,
+        requireProvableOutcome: true,
+        allowWritePaths: ['/mnt/workspace/'],
+        denyWritePaths: [],
+        allowTopics: ['vfs'],
+      },
+      inference: {
+        requireInferenceProof: true,
+        allowedInferenceModes: ['tee'],
+      },
+    },
+    [gov],
+  )
+  const teeWrongEnvRes = await evaluateAgentAxioms({
+    cas,
+    signedAxioms: teeAxioms,
+    governancePolicy,
+    action: {
+      agentId: 'agent:sec',
+      actionId: 'act-tee-wrong-env',
+      timestampMs: nowMs,
+      workspaceRoot: envRootA,
+      envRoot: envRootA,
+      inferenceReceipt: { kind: 'tee', quote: teeQuoteWrongEnv },
+      assuranceTier: 'tee-attested',
+    },
+    stateContext: { teePolicy, requireBoundInferenceNonce: true },
+  })
+  assert.equal(teeWrongEnvRes.verdict, 'violated')
+  assert.ok(teeWrongEnvRes.violations.some(v => v.code === 'AXIOM_INFERENCE_PROOF_INVALID'))
 })

@@ -9,16 +9,20 @@
 //   - O(log N) quantum-bisection dispute escalation (`verifiable-dispute.ts`)
 //   - TEE deterministic overturn + auto-detecting `verifyVerifiableArtifact` (`verifiable-tee.ts`, `verifiable.ts`)
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore, casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { generateSigningKeyPair } from '@chronolog/peer-session/signing'
 import { principalOf } from '../packages/wasm-os/src/principal.ts'
+import { runProvenance } from '../packages/wasm-os/src/provenance.ts'
+import { verifyRelease, type RegistryEntry } from '../packages/wasm-os/src/release-trust.ts'
 import {
   buildLedgerQuorumStatement,
   buildLedgerTeeBinding,
   buildStateMerkleTree,
   buildTraceMerkleTree,
+  createAgentCoApproval,
   createQuorumCertificate,
   createRedactedTranscript,
   createVerifiableCoprocessor,
@@ -30,6 +34,7 @@ import {
   attachHttpOriginProof,
   VERIFIED_UI_BUILD_FORMAT,
   VERIFIABLE_RECEIPT_FORMAT,
+  VERIFIABLE_TRANSCRIPT_FORMAT,
   verifyVerifiableArtifact,
   type QuantumStepCommitment,
 } from '../packages/wasm-os/src/verifiable.ts'
@@ -265,26 +270,38 @@ test('unified verifiable coprocessor: env -> ledger compute -> verified UI -> li
     initialAxioms: axiomsV1,
     createdAtMs: 1_700_000_000_100,
   })
+  const turn1BaseAction = {
+    agentId: 'treasury-agent-1',
+    actionId: 'pay-vendor-1',
+    timestampMs: 1_700_000_000_200,
+    workspaceRoot: sourceRoot,
+    ledgerStateRoot: envelope.transitionWitness.preStateRoot,
+    toolReceipts: [directReceipt],
+    wrotePaths: ['/mnt/workspace/report.txt'],
+    wroteTopics: ['ledger/treasury'],
+    ledgerTransition: envelope.transitionWitness,
+    inferenceReceipt: { kind: 'zktls' as const, receipt: verifiedOracle },
+    assuranceTier: 'build-quorum' as const,
+  }
+  const turn1CoApproval = await createAgentCoApproval(turn1BaseAction, axiomsV1.axiomsRoot, [
+    { publicKeyHex: builder1.publicKeyHex, privateKey: builder1.privateKey },
+    { publicKeyHex: builder2.publicKeyHex, privateKey: builder2.privateKey },
+  ])
+  const agentQuorumPolicy = {
+    trustedPrincipals: [builder1.principalId, builder2.principalId],
+    threshold: 2,
+  }
   const turn1 = await coprocessor.agents.appendTurn({
     session,
-    action: {
-      agentId: 'treasury-agent-1',
-      actionId: 'pay-vendor-1',
-      timestampMs: 1_700_000_000_200,
-      workspaceRoot: sourceRoot,
-      ledgerStateRoot: envelope.transitionWitness.preStateRoot,
-      toolReceipts: [directReceipt],
-      wrotePaths: ['/mnt/workspace/report.txt'],
-      wroteTopics: ['ledger/treasury'],
-      ledgerTransition: envelope.transitionWitness,
-      inferenceReceipt: { kind: 'zktls', receipt: verifiedOracle },
-      assuranceTier: 'build-quorum',
-    },
-    stateContext: { httpPolicy },
+    action: { ...turn1BaseAction, coApproval: turn1CoApproval },
+    stateContext: { httpPolicy, quorumPolicy: agentQuorumPolicy },
   })
   assert.equal(turn1.ok, true)
-  const verifiedSession = await coprocessor.agents.verifySession(turn1.session)
-  assert.equal(verifiedSession.ok, true)
+  const verifiedSession = await coprocessor.agents.verifySession(turn1.session, undefined, {
+    httpPolicy,
+    quorumPolicy: agentQuorumPolicy,
+  })
+  assert.equal(verifiedSession.ok, true, verifiedSession.errors.join('; '))
 
   // Live upgrade to v2 tightening maxSpendPerTx to 500 USD -> next 1000 USD turn fails closed!
   const axiomsV2 = await coprocessor.agents.createAxioms({
@@ -357,7 +374,7 @@ test('unified verifiable coprocessor: env -> ledger compute -> verified UI -> li
     challengerPrivateKey: gov1.privateKey,
     nowMs: 1_700_000_000_600,
   })
-  await coprocessor.teeQuarantine.recordOverturn(overturn)
+  await coprocessor.teeQuarantine.recordOverturn(overturn, { expectedEnvelope: badQuote })
   const afterOverturn = await coprocessor.verifyAny(badQuote, {
     teePolicy: coprocessor.teeQuarantine.applyToPolicy(teePolicy),
   })
@@ -422,6 +439,191 @@ test('unified verifiable coprocessor: env -> ledger compute -> verified UI -> li
     preBalances,
     postings: [{ account: 'treasury', asset: 'USD', delta: '-10' }, { account: 'agent', asset: 'USD', delta: '10' }],
   })
-  assert.equal((await verifyVerifiableArtifact(txWitness)).ok, true)
+  const txVerify = await verifyVerifiableArtifact(txWitness)
+  assert.equal(txVerify.ok, true)
+  assert.equal(txVerify.assuranceTier, 'executed')
   assert.match(await hashQuantumCommitment(honestTrace[0]!), /^[0-9a-f]{64}$/u)
+})
+
+test('security regressions: verifyVerifiableArtifact policy binding & assurance caps, release-trust deduplication, provenance hex validation, and chronolog.py canonical string deltas', async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const builder1 = await makeKey()
+  const builder2 = await makeKey()
+  const coprocessor = createVerifiableCoprocessor({ cas })
+  const { envRoot } = await coprocessor.env.create({
+    name: 'sdk-sec-env',
+    packages: { base64: { name: 'base64', wasmBytes: base64Wasm } },
+  })
+  const otherEnvRoot = 'cas:sha256-' + '99'.repeat(32)
+  const otherModuleRef = 'cas:sha256-' + '88'.repeat(32)
+
+  // 1. VERIFIABLE_RECEIPT_FORMAT & VERIFIABLE_TRANSCRIPT_FORMAT:
+  //    - never return 'signed' or self-asserted higher assuranceTier (always 'executed')
+  //    - enforce expectEnvRoot and expectModuleRef
+  //    - validate malformed shapes without throwing and bind output to transcript
+  const receipt = await coprocessor.run({
+    wasmBytes: base64Wasm,
+    args: ['base64'],
+    stdin: encoder.encode('sdk-sec'),
+  })
+
+  const transcriptRes = await verifyVerifiableArtifact(receipt.transcript, { expectEnvRoot: envRoot })
+  assert.equal(transcriptRes.ok, true)
+  assert.equal(transcriptRes.format, VERIFIABLE_TRANSCRIPT_FORMAT)
+  assert.equal(transcriptRes.assuranceTier, 'executed')
+
+  const transcriptBadEnv = await verifyVerifiableArtifact(receipt.transcript, { expectEnvRoot: otherEnvRoot })
+  assert.equal(transcriptBadEnv.ok, false)
+  assert.ok(transcriptBadEnv.reasons.includes('VERIFIABLE_ENV_ROOT_MISMATCH'))
+
+  const receiptSelfInflated = { ...receipt, assuranceTier: 'zk-proven' }
+  const receiptRes = await verifyVerifiableArtifact(receiptSelfInflated, { expectEnvRoot: envRoot })
+  assert.equal(receiptRes.ok, true)
+  assert.equal(receiptRes.assuranceTier, 'executed')
+
+  const receiptForgedOutput = {
+    ...receipt,
+    output: { ...receipt.output, stdout: 'tampered' },
+  }
+  const receiptForgedRes = await verifyVerifiableArtifact(receiptForgedOutput)
+  assert.equal(receiptForgedRes.ok, false)
+  assert.ok(receiptForgedRes.reasons.includes('VERIFIABLE_RECEIPT_OUTPUT_MISMATCH'))
+
+  const malformedReceiptRes = await verifyVerifiableArtifact({ format: VERIFIABLE_RECEIPT_FORMAT })
+  assert.equal(malformedReceiptRes.ok, false)
+  assert.ok(malformedReceiptRes.reasons.includes('VERIFIABLE_RECEIPT_SHAPE_INVALID'))
+
+  // 2. LEDGER_COMPUTE_ENVELOPE_FORMAT: catches invalid envelope fields cleanly without throwing & enforces expectEnvRoot/expectModuleRef
+  const malformedLedgerRes = await verifyVerifiableArtifact(
+    { format: LEDGER_COMPUTE_ENVELOPE_FORMAT, ledgerTopic: '', envRoot: 'not-a-cas-ref' },
+    { cas },
+  )
+  assert.equal(malformedLedgerRes.ok, false)
+
+  const bridge = coprocessor.ledger({
+    ledgerTopic: 'ledger/sec',
+    policy: { minAssurance: 'unverified' },
+  })
+  const { envelope } = await bridge.executeForLedger({
+    wasmBytes: base64Wasm,
+    args: ['base64'],
+    stdin: 'sec',
+    preBalances: { a: { USD: '100' }, b: { USD: '0' } },
+    postings: [{ account: 'a', asset: 'USD', delta: '-10' }, { account: 'b', asset: 'USD', delta: '10' }],
+  })
+  const ledgerBadEnv = await verifyVerifiableArtifact(envelope, {
+    cas,
+    ledgerPolicy: { minAssurance: 'unverified' },
+    expectEnvRoot: otherEnvRoot,
+  })
+  assert.equal(ledgerBadEnv.ok, false)
+  const ledgerBadMod = await verifyVerifiableArtifact(envelope, {
+    cas,
+    ledgerPolicy: { minAssurance: 'unverified' },
+    expectModuleRef: otherModuleRef,
+  })
+  assert.equal(ledgerBadMod.ok, false)
+  assert.ok(ledgerBadMod.reasons.includes('VERIFIABLE_MODULE_REF_MISMATCH'))
+
+  // 3. VERIFIED_UI_BUILD_FORMAT enforces expectEnvRoot and expectModuleRef
+  const srcBlob = await putBlobDag(cas, encoder.encode('ui'), 'public')
+  const uiBuilt = await coprocessor.ui.build({
+    appName: 'sec-ui',
+    version: '1.0.0',
+    branch: 'main',
+    sourceRoot: casRef(srcBlob.hash),
+    builderPackage: 'tendril-build',
+    buildCommand: ['tendril-build'],
+    files: { 'index.html': encoder.encode('<!doctype html><html><body>ok</body></html>') },
+    signers: [{ publicKeyHex: builder1.publicKeyHex, privateKey: builder1.privateKey }],
+  })
+  const uiPolicy = { trustedBuilders: [builder1.principalId], builderQuorum: 1 }
+  const uiBadEnv = await verifyVerifiableArtifact(uiBuilt.manifest, { cas, uiPolicy, expectEnvRoot: otherEnvRoot })
+  assert.equal(uiBadEnv.ok, false)
+  const uiBadMod = await verifyVerifiableArtifact(uiBuilt.manifest, { cas, uiPolicy, expectModuleRef: otherModuleRef })
+  assert.equal(uiBadMod.ok, false)
+  assert.ok(uiBadMod.reasons.includes('VERIFIABLE_MODULE_REF_MISMATCH'))
+
+  // 4. release-trust.ts: invalid a.signer fails safely without throwing; same builder with both 3904-hex pubkey and 64-hex id counts only ONCE toward quorum!
+  const rel: RegistryEntry = {
+    name: 'pkg',
+    version: '1.0.0',
+    pkgRef: 'cas:sha256-' + '11'.repeat(32),
+    publisher: builder1.principalId,
+    runtime: 'wasi-proc-v3',
+    drvRef: 'cas:sha256-' + '22'.repeat(32),
+    attestations: [
+      { kind: 'build', signer: 'not-a-valid-key', drvRef: 'cas:sha256-' + '22'.repeat(32), runtime: 'wasi-proc-v3' },
+      { kind: 'audit', signer: null as never, verdict: 'revoked' },
+      { kind: 'build', signer: builder1.publicKeyHex, drvRef: 'cas:sha256-' + '22'.repeat(32), runtime: 'wasi-proc-v3' },
+      { kind: 'build', signer: builder1.principalId, drvRef: 'cas:sha256-' + '22'.repeat(32), runtime: 'wasi-proc-v3' },
+    ],
+  }
+  const dedupVerdict = verifyRelease(rel, {
+    publishers: [builder1.principalId],
+    builders: [builder1.principalId, builder2.principalId],
+    quorum: 2,
+  })
+  assert.equal(dedupVerdict.ok, false)
+  assert.equal(dedupVerdict.reason, 'rebuild-quorum')
+  assert.equal(dedupVerdict.builders.length, 1)
+
+  // 5. provenance.ts: runVerification validates 64-hex digests and rejects malformed writesTopics
+  const badDigestProv = runProvenance({
+    opId: 'op-1',
+    result: {
+      exitCode: 0,
+      verification: {
+        format: 'chronolog-run-verification/v1',
+        readsDigest: 'not-hex',
+        wroteDigest: 'a'.repeat(64),
+        writesTopics: ['ledger'],
+        resultDigest: 'b'.repeat(64),
+        provable: true,
+      },
+    },
+  })
+  assert.equal(badDigestProv?.verification, null)
+
+  const badTopicsProv = runProvenance({
+    opId: 'op-2',
+    result: {
+      exitCode: 0,
+      verification: {
+        format: 'chronolog-run-verification/v1',
+        readsDigest: 'a'.repeat(64),
+        wroteDigest: 'b'.repeat(64),
+        writesTopics: 'ledger' as never,
+        resultDigest: 'c'.repeat(64),
+        provable: true,
+      },
+    },
+  })
+  assert.equal(badTopicsProv?.verification, null)
+
+  // 6. chronolog.py: ledger_verify_postings emits canonical decimal string delta (> 2**53-1 safe) and ONLY whitelisted keys
+  const pyOut = execFileSync(
+    'python3',
+    [
+      '-c',
+      [
+        'import importlib.util, json',
+        'spec = importlib.util.spec_from_file_location("chronolog", "packages/wasm-os/src/chronolog.py")',
+        'mod = importlib.util.module_from_spec(spec)',
+        'spec.loader.exec_module(mod)',
+        'big = 2**60 + 7',
+        'res = mod.ledger_verify_postings([',
+        '  {"account": "a", "asset": "WEI", "delta": -big, "injected": "evil"},',
+        '  {"account": "b", "asset": "WEI", "delta": big, "extra": 123},',
+        '])',
+        'print(json.dumps(res))',
+      ].join('\n'),
+    ],
+    { encoding: 'utf8' },
+  )
+  const parsedPy = JSON.parse(pyOut) as Array<Record<string, unknown>>
+  assert.deepEqual(parsedPy, [
+    { account: 'a', asset: 'WEI', delta: '-1152921504606846983' },
+    { account: 'b', asset: 'WEI', delta: '1152921504606846983' },
+  ])
 })

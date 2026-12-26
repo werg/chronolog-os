@@ -561,7 +561,9 @@ test('strict refusals: unbalanced postings, tampered postStateRoot, tampered exe
     challengerPrivateKey: challenger.privateKey,
     nowMs,
   })
-  const quarantineResult = await quarantineRegistry.recordOverturn(overturn)
+  const quarantineResult = await quarantineRegistry.recordOverturn(overturn, {
+    expectedEnvelope: dishonestQuote,
+  })
   assert.equal(quarantineResult.ok, true)
   assert.equal(quarantineRegistry.isMeasurementQuarantined(measurement), true)
 
@@ -745,4 +747,225 @@ test('escalateEnvelopeDispute opens an O(log N) quantum bisection dispute bound 
   assert.equal(resolved.verdict.faultyStep, 6)
   assert.equal(resolved.verdict.roundsTaken, 3)
   assert.equal(resolved.verdict.drvHash, optimistic.envelope.envelopeDigest)
+})
+
+test('security regressions: TEE drvHash/nonce binding, topic & default envRoot enforcement, quorum fail-closed, zk-seat nonce binding, and receipt output/stagedWrites binding', async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const nowMs = 1_760_200_000_000
+
+  const envA = await createVerifiableEnv(cas, {
+    name: 'ledger-sec-env-a',
+    packages: [{ name: 'base64', version: '1.0.0', wasmBytes: base64Wasm }],
+  })
+  const envB = await createVerifiableEnv(cas, {
+    name: 'ledger-sec-env-b',
+    compiler: 'rustc-alt',
+    packages: [{ name: 'base64', version: '1.0.0', wasmBytes: base64Wasm }],
+  })
+  assert.notEqual(envA.envRoot, envB.envRoot)
+
+  const [auditorA, auditorB] = await Promise.all([makeMlDsaSigner(), makeMlDsaSigner()])
+  const preBalances = {
+    'acct:alice': { USD: '10000' },
+    'acct:bob': { USD: '1000' },
+  } as const
+
+  // Bridge WITHOUT explicit allowedEnvRoots MUST default allowedEnvRoots to [envA.envRoot] and enforce ledgerTopic.
+  const bridgeA = createLedgerOsBridge({
+    cas,
+    ledgerTopic: 'ledger/alpha',
+    envRoot: envA.envRoot,
+    policy: {
+      minAssurance: 'unverified',
+    },
+  })
+  assert.deepEqual(bridgeA.policy.allowedEnvRoots, [envA.envRoot])
+
+  const bridgeB = createLedgerOsBridge({
+    cas,
+    ledgerTopic: 'ledger/beta',
+    envRoot: envB.envRoot,
+    policy: {
+      minAssurance: 'unverified',
+    },
+  })
+
+  const envAOut = await bridgeA.executeForLedger({
+    wasmBytes: base64Wasm,
+    args: ['base64'],
+    stdin: 'sec-test-a',
+    preBalances,
+    postings: [
+      { account: 'acct:alice', asset: 'USD', delta: '-500' },
+      { account: 'acct:bob', asset: 'USD', delta: '500' },
+    ],
+    signers: [auditorA], // only 1 signer
+  })
+
+  const envBOut = await bridgeB.executeForLedger({
+    wasmBytes: base64Wasm,
+    args: ['base64'],
+    stdin: 'sec-test-b',
+    preBalances,
+    postings: [
+      { account: 'acct:alice', asset: 'USD', delta: '-200' },
+      { account: 'acct:bob', asset: 'USD', delta: '200' },
+    ],
+  })
+
+  // 1. Cross-topic & cross-envRoot replay into bridgeA MUST fail closed!
+  const crossBridgeVerdict = await bridgeA.verifyLedgerEnvelope(envBOut.envelope)
+  assert.equal(crossBridgeVerdict.ok, false)
+  assert.ok(crossBridgeVerdict.reasons.includes('LEDGER_TOPIC_MISMATCH'))
+  assert.ok(crossBridgeVerdict.reasons.includes('ENV_ROOT_NOT_ALLOWED'))
+
+  // 2. Quorum threshold not met (1-of-2) MUST fail closed with QUORUM_CERT_INVALID:threshold-not-met (even if minAssurance='signed'!).
+  const underThreshold = await bridgeA.verifyLedgerEnvelope(envAOut.envelope, {
+    minAssurance: 'signed',
+    quorumPolicy: {
+      trustedPrincipals: [auditorA.principalId, auditorB.principalId],
+      threshold: 2,
+    },
+  })
+  assert.equal(underThreshold.ok, false)
+  assert.ok(underThreshold.reasons.includes('QUORUM_CERT_INVALID:threshold-not-met'))
+
+  // Malformed quorumPolicy (threshold=0) throws inside verifyQuorumCertificate -> caught cleanly as QUORUM_CERT_INVALID.
+  const badQuorumPolicy = await bridgeA.verifyLedgerEnvelope(envAOut.envelope, {
+    minAssurance: 'unverified',
+    quorumPolicy: {
+      trustedPrincipals: [auditorA.principalId],
+      threshold: 0,
+    },
+  })
+  assert.equal(badQuorumPolicy.ok, false)
+  assert.ok(badQuorumPolicy.reasons.some(r => r.startsWith('QUORUM_CERT_INVALID:')))
+
+  // 3. TEE attestation MUST enforce BOTH drvHash === envelope.moduleRef AND nonce === envelope.envelopeDigest!
+  const teeKeyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify'],
+  )
+  const teeSpki = await exportTeePublicKeySpki(teeKeyPair.publicKey)
+  const teeKeyId = await computeTeeKeyId(teeSpki)
+  const measurement = '5a'.repeat(32)
+  const teePolicy: TeeTrustPolicy = {
+    allowedPlatforms: ['intel-tdx'],
+    allowedMeasurements: [measurement],
+    trustedKeyIds: [teeKeyId],
+    nowMs,
+  }
+
+  const goodBinding = buildLedgerTeeBinding(envAOut.envelope)
+  const wrongDrvQuote = await signTeeAttestation(
+    {
+      platform: 'intel-tdx',
+      measurement,
+      tcbStatus: 'UpToDate',
+      debugDisabled: true,
+      issuedAtMs: nowMs - 1000,
+      expiresAtMs: nowMs + 60_000,
+      binding: { ...goodBinding, drvHash: 'cas:sha256-' + '11'.repeat(32) },
+    },
+    { algorithm: 'ecdsa-p256-sha256', privateKey: teeKeyPair.privateKey, publicKey: teeKeyPair.publicKey },
+  )
+  const wrongDrvVerdict = await bridgeA.verifyLedgerEnvelope(
+    { ...envAOut.envelope, evidence: { ...envAOut.envelope.evidence, teeAttestation: wrongDrvQuote } },
+    { minAssurance: 'tee-attested', teePolicy },
+  )
+  assert.equal(wrongDrvVerdict.ok, false)
+  assert.ok(wrongDrvVerdict.reasons.includes('TEE_ATTESTATION_INVALID:TEE_BINDING_MISMATCH'))
+
+  const wrongNonceQuote = await signTeeAttestation(
+    {
+      platform: 'intel-tdx',
+      measurement,
+      tcbStatus: 'UpToDate',
+      debugDisabled: true,
+      issuedAtMs: nowMs - 1000,
+      expiresAtMs: nowMs + 60_000,
+      binding: { ...goodBinding, nonce: 'ff'.repeat(32) },
+    },
+    { algorithm: 'ecdsa-p256-sha256', privateKey: teeKeyPair.privateKey, publicKey: teeKeyPair.publicKey },
+  )
+  const wrongNonceVerdict = await bridgeA.verifyLedgerEnvelope(
+    { ...envAOut.envelope, evidence: { ...envAOut.envelope.evidence, teeAttestation: wrongNonceQuote } },
+    { minAssurance: 'tee-attested', teePolicy },
+  )
+  assert.equal(wrongNonceVerdict.ok, false)
+  assert.ok(wrongNonceVerdict.reasons.includes('TEE_ATTESTATION_INVALID:TEE_BINDING_MISMATCH'))
+
+  // 4. Tampered receipt.output.stdoutRef or receipt.output.commands vs transcript MUST fail EXECUTION_OUTPUT_TRANSCRIPT_MISMATCH.
+  const forgedCommandsCore: LedgerComputeEnvelope = {
+    ...envAOut.envelope,
+    executionReceipt: {
+      ...envAOut.envelope.executionReceipt,
+      output: {
+        ...envAOut.envelope.executionReceipt.output,
+        stdoutRef: 'cas:sha256-' + '22'.repeat(32),
+        commands: [{ command: 'writeFile', arguments: { path: '/mnt/evil.txt', text: 'pwn' } }],
+      },
+    },
+  }
+  const forgedCommandsVerdict = await bridgeA.verifyLedgerEnvelope({
+    ...forgedCommandsCore,
+    envelopeDigest: await computeLedgerEnvelopeDigest(forgedCommandsCore),
+  })
+  assert.equal(forgedCommandsVerdict.ok, false)
+  assert.ok(forgedCommandsVerdict.reasons.includes('EXECUTION_OUTPUT_TRANSCRIPT_MISMATCH'))
+
+  // 5. zk-seat authorization binds challengeNonce to envelope.envelopeDigest by default (prevents cross-envelope replay).
+  const fakeAuth = {
+    format: 'chronolog-zk-seat-exec/v1' as const,
+    mode: 'changing' as const,
+    depth: 1,
+    seatsRootHex: 'aa'.repeat(32),
+    markHex: 'bb'.repeat(32),
+    pseudonymUuid: '00000000-0000-4000-8000-000000000000',
+    scopeHex: 'cc'.repeat(32),
+    purposeHex: 'dd'.repeat(32),
+    cohortsMask: '1',
+    validAtMinute: 500,
+    secretBeforeMinute: 0,
+    memberSinceMaxMinute: 0,
+    purposeFields: {
+      action: 'allowance' as const,
+      rollLogId: 'log-1',
+      place: 'ledger/alpha',
+      facetSlot: 0,
+      devicePublicKeyHash: '11'.repeat(32),
+      capsHash: '22'.repeat(32),
+      seasonEndMs: 1_900_000_000_000,
+      challengeNonce: 'replayed-other-envelope-digest',
+    },
+    proofHex: '00',
+  }
+  const withAuthCore: LedgerComputeEnvelope = {
+    ...envAOut.envelope,
+    authorization: fakeAuth,
+  }
+  const withAuthVerdict = await bridgeA.verifyLedgerEnvelope(
+    { ...withAuthCore, envelopeDigest: await computeLedgerEnvelopeDigest(withAuthCore) },
+    {
+      minAssurance: 'unverified',
+      zkSeatPolicy: {
+        seatsRoot: 'aa'.repeat(32),
+        depth: 1,
+        cohortsMask: 1n,
+        validAtMinute: 500,
+        purpose: {
+          action: 'allowance',
+          rollLogId: 'log-1',
+          place: 'ledger/alpha',
+          facetSlot: 0,
+          devicePublicKeyHash: '11'.repeat(32),
+          capsHash: '22'.repeat(32),
+          seasonEndMs: 1_900_000_000_000,
+        },
+      },
+    },
+  )
+  assert.equal(withAuthVerdict.ok, false)
+  assert.ok(withAuthVerdict.reasons.some(r => r.startsWith('ZK_SEAT_AUTHORIZATION_INVALID:')))
 })

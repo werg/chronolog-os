@@ -13,6 +13,8 @@ export { canonicalJson }
 export const ATTESTATION_FORMAT = 'chronolog-attestation/v1'
 /** A trust list names a key or its id. */
 const KEY_OR_ID = /^(?:[0-9a-f]{64}|[0-9a-f]{3904})$/u
+const HEX_64 = /^[0-9a-f]{64}$/u
+const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 
 /** One attestation as the registry records it. */
 export type RegistryAttestation = { kind: 'build' | 'audit' | (string & {}), signer: string, verdict?: string, drvRef?: string | null, runtime?: string }
@@ -28,9 +30,21 @@ export interface RegistryEntry {
   describeSchema?: unknown
   revoked?: boolean
   attestations?: RegistryAttestation[]
+  sp1VkHash?: string | null
+  compileProofRef?: string | null
+  propertyVerdict?: 'passed-bounded' | 'refuted' | 'inconclusive' | null
+  envRoot?: string | null
 }
 /** Whom `verifyRelease` trusts. */
-export type ReleaseTrust = { publishers?: string[], builders?: string[], quorum?: number }
+export type ReleaseTrust = {
+  publishers?: string[]
+  builders?: string[]
+  quorum?: number
+  requireSp1Vk?: boolean
+  requireCompileProof?: boolean
+  requirePassingPropertyCheck?: boolean
+  allowedEnvRoots?: readonly string[]
+}
 export type ReleaseVerdict = { ok: boolean, reason: string | null, builders: string[] }
 
 /** The signed bytes of an attestation payload (the reducer's `chronolog/attestation/v1:` domain). */
@@ -58,7 +72,15 @@ export function releaseRevoked(entry: Pick<RegistryEntry, 'revoked' | 'attestati
  * `builders` attested a rebuild of the same recipe (`drvRef`) producing the same package.
  * Returns `{ ok, reason, builders }`.
  */
-export function verifyRelease(release: RegistryEntry | null | undefined, { publishers = [], builders = [], quorum = 0 }: ReleaseTrust = {}): ReleaseVerdict {
+export function verifyRelease(release: RegistryEntry | null | undefined, {
+  publishers = [],
+  builders = [],
+  quorum = 0,
+  requireSp1Vk = false,
+  requireCompileProof = false,
+  requirePassingPropertyCheck = false,
+  allowedEnvRoots,
+}: ReleaseTrust = {}): ReleaseVerdict {
   const reject = (reason: string) => ({ ok: false, reason, builders: [] })
   if (!release || typeof release.pkgRef !== 'string') return reject('release-missing')
   if (!Number.isSafeInteger(quorum) || quorum < 0) throw new Error('RELEASE_QUORUM_INVALID')
@@ -67,13 +89,28 @@ export function verifyRelease(release: RegistryEntry | null | undefined, { publi
   if (!publisherIds.has(release.publisher)) return reject('untrusted-publisher')
   const attestations = Array.isArray(release.attestations) ? release.attestations : []
   const trusted = new Set(builders.map(principalOf))
-  // An attestation carries the whole key that signed it
-  const trusts = (a: RegistryAttestation) => trusted.has(principalOf(a.signer))
-  if (release.revoked || attestations.some(a => a.kind === 'audit' && a.verdict === 'revoked' &&
-    (trusts(a) || publisherIds.has(principalOf(a.signer))))) return reject('revoked')
-  const rebuilt = new Set(attestations.filter(a => a.kind === 'build' && trusts(a) &&
-    a.drvRef === (release.drvRef ?? null) && a.runtime === release.runtime).map(a => a.signer))
+  const isValidSigner = (signer: unknown): signer is string => typeof signer === 'string' && KEY_OR_ID.test(signer)
+  // An attestation carries the whole key (or principal id) that signed it
+  const trusts = (a: RegistryAttestation) => Boolean(a && isValidSigner(a.signer) && trusted.has(principalOf(a.signer)))
+  const isPublisher = (a: RegistryAttestation) => Boolean(a && isValidSigner(a.signer) && publisherIds.has(principalOf(a.signer)))
+  if (release.revoked || attestations.some(a => a?.kind === 'audit' && a.verdict === 'revoked' &&
+    (trusts(a) || isPublisher(a)))) return reject('revoked')
+  if (release.propertyVerdict === 'refuted') return reject('property-refuted')
+  if (requirePassingPropertyCheck && release.propertyVerdict !== 'passed-bounded') return reject('property-unverified')
+  if (requireSp1Vk && !HEX_64.test(release.sp1VkHash ?? '')) return reject('missing-sp1-vk')
+  if (requireCompileProof && !CAS_REF_RE.test(release.compileProofRef ?? '')) return reject('missing-compile-proof')
+  if (allowedEnvRoots !== undefined && (typeof release.envRoot !== 'string' || !allowedEnvRoots.includes(release.envRoot))) {
+    return reject('untrusted-env-root')
+  }
+  const rebuiltByPrincipal = new Map<string, string>()
+  for (const a of attestations) {
+    if (a?.kind === 'build' && trusts(a) && a.drvRef === (release.drvRef ?? null) && a.runtime === release.runtime) {
+      const id = principalOf(a.signer)
+      if (!rebuiltByPrincipal.has(id)) rebuiltByPrincipal.set(id, a.signer)
+    }
+  }
+  const rebuilt = [...rebuiltByPrincipal.values()]
   if (quorum > 0 && release.drvRef == null) return reject('no-recipe')
-  if (rebuilt.size < quorum) return { ok: false, reason: 'rebuild-quorum', builders: [...rebuilt] }
-  return { ok: true, reason: null, builders: [...rebuilt] }
+  if (rebuilt.length < quorum) return { ok: false, reason: 'rebuild-quorum', builders: rebuilt }
+  return { ok: true, reason: null, builders: rebuilt }
 }

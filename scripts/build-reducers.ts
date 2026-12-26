@@ -19,7 +19,7 @@ const WASM_OS = 'packages/wasm-os/src'
 
 /** Each generated module, and the authored modules whose text it holds (by file name). */
 export const REDUCER_MODULES: Readonly<Record<string, readonly string[]>> = {
-  [`${WASM_OS}/reducers.generated.ts`]: ['accounts', 'kernel-runs', 'os-services-topic', 'os-topic', 'proc-tree-topic', 'staged-topic'].map(name => `${WASM_OS}/${name}.ts`),
+  [`${WASM_OS}/reducers.generated.ts`]: ['accounts', 'kernel-runs', 'ledger-topic', 'os-services-topic', 'os-topic', 'proc-tree-topic', 'staged-topic'].map(name => `${WASM_OS}/${name}.ts`),
 }
 
 const parse = (text: string, name: string) => {

@@ -170,9 +170,59 @@ def query(topic, request=None):
 
 
 def topic_write(topic, command, arguments=None):
-    """Stage a command against any writable topic (e.g. 'wm', 'db', 'source')."""
+    """Stage a command against any writable topic (e.g. 'wm', 'db', 'source', 'ledger')."""
     call('topic_write', topic, {'command': command, 'arguments': {} if arguments is None else arguments})
     return True
+
+
+def ledger_query(request=None, topic='ledger'):
+    """Query a Chronolog ledger topic."""
+    return call('log_query', topic, request)
+
+
+def ledger_balance(account, asset=None, topic='ledger'):
+    """Query an account's balance on a Chronolog ledger topic."""
+    args = {'account': account}
+    if asset is not None:
+        args['asset'] = asset
+    return ledger_query({'query': 'balance', 'arguments': args}, topic=topic)
+
+
+def ledger_verify_postings(postings):
+    """Validate integer minor-unit postings and enforce double-entry conservation per asset."""
+    if not isinstance(postings, (list, tuple)) or len(postings) == 0:
+        raise ValueError('LEDGER_UNBALANCED:empty')
+    totals = {}
+    verified = []
+    for entry in postings:
+        if not isinstance(entry, dict):
+            raise ValueError('LEDGER_INVALID_POSTING:expected dict')
+        account = entry.get('account')
+        asset = entry.get('asset')
+        delta = entry.get('delta')
+        if not isinstance(account, str) or not account:
+            raise ValueError('LEDGER_INVALID_POSTING:account')
+        if not isinstance(asset, str) or not asset:
+            raise ValueError('LEDGER_INVALID_POSTING:asset')
+        if not isinstance(delta, int) or isinstance(delta, bool):
+            raise ValueError(f'LEDGER_INVALID_POSTING:delta:{asset}')
+        totals[asset] = totals.get(asset, 0) + delta
+        verified.append({'account': account, 'asset': asset, 'delta': str(delta)})
+    for asset in sorted(totals):
+        if totals[asset] != 0:
+            raise ValueError(f'LEDGER_UNBALANCED:{asset}:{totals[asset]}')
+    return verified
+
+
+def ledger_post(postings, memo=None, proof_ref=None, topic='ledger'):
+    """Verify double-entry conservation and stage an atomic ledger posting."""
+    verified = ledger_verify_postings(postings)
+    args = {'postings': verified}
+    if memo is not None:
+        args['memo'] = memo
+    if proof_ref is not None:
+        args['proofRef'] = proof_ref
+    return topic_write(topic, 'post', args)
 
 
 def source_query(request=None, topic='source'):

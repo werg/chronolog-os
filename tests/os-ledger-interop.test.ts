@@ -53,15 +53,20 @@ function applyPost(state, args, tx) {
   }
   const normalized = []
   for (const p of args.postings) {
+    const rawDelta = p && typeof p === 'object' ? p.delta : null
+    const delta = typeof rawDelta === 'number' && Number.isSafeInteger(rawDelta)
+      ? rawDelta
+      : (typeof rawDelta === 'string' && /^(?:0|-?[1-9][0-9]*)$/u.test(rawDelta) && Number.isSafeInteger(Number(rawDelta))
+        ? Number(rawDelta)
+        : null)
     if (!p || typeof p !== 'object' || typeof p.account !== 'string' || !p.account ||
-        typeof p.asset !== 'string' || !p.asset ||
-        typeof p.delta !== 'number' || !Number.isSafeInteger(p.delta)) {
+        typeof p.asset !== 'string' || !p.asset || delta === null) {
       return { ok: false, code: 'ledger:invalid_posting' }
     }
-    totals[p.asset] = (totals[p.asset] ?? 0) + p.delta
+    totals[p.asset] = (totals[p.asset] ?? 0) + delta
     if (!nextBalances[p.account]) nextBalances[p.account] = {}
-    nextBalances[p.account][p.asset] = (nextBalances[p.account][p.asset] ?? 0) + p.delta
-    normalized.push({ account: p.account, asset: p.asset, delta: p.delta })
+    nextBalances[p.account][p.asset] = (nextBalances[p.account][p.asset] ?? 0) + delta
+    normalized.push({ account: p.account, asset: p.asset, delta })
   }
   for (const asset of Object.keys(totals).sort()) {
     if (totals[asset] !== 0) {

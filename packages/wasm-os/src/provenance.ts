@@ -18,6 +18,15 @@
 
 /** Asks a topic's program, as `app.query` or a page session's `query` does. */
 export type TopicQuery = (topic: string, input: Record<string, unknown>) => Promise<unknown>
+/** Deterministic execution verification commitment attached to a kept OS run. */
+export interface ProvenanceVerification {
+  format: 'chronolog-run-verification/v1'
+  readsDigest: string
+  wroteDigest: string
+  writesTopics: readonly string[]
+  resultDigest: string
+  provable: boolean
+}
 /** A kept OS run as the OS topic's `result` and `wrote` queries return it. */
 export interface KeptRunRow {
   opId?: string
@@ -27,7 +36,7 @@ export interface KeptRunRow {
   user?: string
   principal?: string
   timeMs?: number
-  result?: { exitCode?: number, reads?: Record<string, string | null>, readsOver?: number | true }
+  result?: { exitCode?: number, reads?: Record<string, string | null>, readsOver?: number | true, verification?: ProvenanceVerification | null }
   sudo?: unknown
 }
 
@@ -46,6 +55,29 @@ export function drivePath(path: unknown, { mount = '/mnt' } = {}) {
 }
 
 const commandText = (command: KeptRunRow['command']) => command?.cmd ?? (Array.isArray(command?.argv) ? command.argv.join(' ') : null)
+
+const HEX_64 = /^[0-9a-f]{64}$/u
+
+function runVerification(raw: unknown): ProvenanceVerification | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const v = raw as Partial<ProvenanceVerification>
+  if (v.format !== 'chronolog-run-verification/v1') return null
+  if (
+    typeof v.readsDigest !== 'string' || !HEX_64.test(v.readsDigest) ||
+    typeof v.wroteDigest !== 'string' || !HEX_64.test(v.wroteDigest) ||
+    typeof v.resultDigest !== 'string' || !HEX_64.test(v.resultDigest)
+  ) return null
+  if (typeof v.provable !== 'boolean') return null
+  if (!Array.isArray(v.writesTopics) || !v.writesTopics.every(t => typeof t === 'string' && t.length > 0)) return null
+  return {
+    format: v.format,
+    readsDigest: v.readsDigest,
+    wroteDigest: v.wroteDigest,
+    writesTopics: [...v.writesTopics],
+    resultDigest: v.resultDigest,
+    provable: v.provable,
+  }
+}
 
 /** One kept OS run as provenance: what ran, as whom, when, and how it ended. */
 export function runProvenance(kept: unknown) {
@@ -67,6 +99,7 @@ export function runProvenance(kept: unknown) {
     // that kept neither
     reads: row.result?.reads && typeof row.result.reads === 'object' ? row.result.reads : null,
     readsOver: row.result?.readsOver === true || Number.isSafeInteger(row.result?.readsOver) ? (row.result?.readsOver as number | true) : null,
+    verification: runVerification(row.result?.verification),
     ...(row.sudo !== undefined ? { sudo: row.sudo } : {}),
   }
 }
@@ -108,6 +141,7 @@ export async function pathProvenance(query: TopicQuery, path: string, { os = 'os
     // What that command read (`runProvenance`), so Where from? can list it without another lookup
     reads: run?.reads ?? null,
     readsOver: run?.readsOver ?? null,
+    verification: run?.verification ?? null,
   }
 }
 

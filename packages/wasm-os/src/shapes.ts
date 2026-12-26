@@ -243,6 +243,17 @@ export interface ProcTreeState {
 export type ProcFence = { incarnation?: number, expectedCheckpointRoot?: CasRef, consumedStepId?: string }
 /** the exact process state a delivery was made for */
 export type ExpectedProcess = { stateRoot: string, incarnation: number }
+/** Deterministic quantum state snapshot of a process for O(log N) bisection (`{ query: 'trace' }`). */
+export interface ProcTraceSnapshot {
+  format: 'chronolog-proc-trace/v1'
+  pid: string
+  incarnation: number
+  status: ProcStatus
+  stepIndex: number
+  ramRoot: CasRef | null
+  checkpointRoot: string | null
+  fuelUsed: number
+}
 
 // ---- Runs of an OS (`os/<name>`) -----------------------------------------------------------------
 
@@ -302,6 +313,15 @@ export interface RunCommand {
 export type RanCommand = { cmd?: string, argv?: readonly string[], cwd?: string }
 /** What a run found at a drive path it looked up, by content. */
 export type DriveRead = { kind: string, contentRef: CasRef | null, size: number, target?: string }
+/** Deterministic execution commitment attached to every accepted `os/<name>` run. */
+export interface RunVerification {
+  format: 'chronolog-run-verification/v1'
+  readsDigest: string
+  wroteDigest: string
+  writesTopics: readonly string[]
+  resultDigest: string
+  provable: boolean
+}
 /** the bytes are under `ref`: `app.content.get(ref.slice('cas:sha256-'.length))` */
 export type BinaryOutput = { stdout?: { ref: CasRef, size: number }, stderr?: { ref: CasRef, size: number } }
 /** What a command left when it ended. `exitCode` is null for a job, which goes on as a process. */
@@ -317,6 +337,7 @@ export interface RunResult {
   usage: RunUsage | null
   reads?: Record<string, DriveRead | null> // the drive paths it looked up
   readsOver?: number | true // how many, when they were too many to keep; true: too many to count
+  verification?: RunVerification
   job?: { topic: string, pid: string } // the process an `exec` started
 }
 /** What a run spent, by Chronolog's counters (its `UsageVector`). */
