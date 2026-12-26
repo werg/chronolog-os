@@ -60,6 +60,16 @@ jobs:
         run: cargo test --manifest-path packages/wasm-os/Cargo.toml -p chronolog-rustc
       - name: Rebuild .#autoport.rust.tree and check for drift against packages/nix-autoport/rust.json
         run: node scripts/build-rust-image.ts --check
+      - name: Keep the rebuilt files when they differ
+        if: failure()
+        run: cp -rL "$(nix build --no-link --print-out-paths .#autoport.rust.tree)" "$RUNNER_TEMP/rust-tree"
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-tree-${{ github.sha }}
+          path: ${{ runner.temp }}/rust-tree
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Fetch Clang and run in-sandbox Rust 1.90.0 tests
         run: |
           if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.ts; fi
