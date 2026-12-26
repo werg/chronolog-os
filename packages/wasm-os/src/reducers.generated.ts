@@ -99,7 +99,7 @@ return true
 
 export function userTaken(accounts , name ) {
 for (const k in accounts) {
-if (Object.prototype.hasOwnProperty.call(accounts, k) && accounts[k].user === name) return true
+if (Object.prototype.hasOwnProperty.call(accounts, k) && accounts[k]?.user === name) return true
 }
 return false
 }
@@ -112,7 +112,8 @@ const base = \`\${ANON_PREFIX}\${adj}-\${noun}\`
 if (!userTaken(accounts, base)) return base
 const taken = new Set ()
 for (const k in accounts) {
-if (Object.prototype.hasOwnProperty.call(accounts, k)) taken.add(accounts[k].user)
+const account = Object.prototype.hasOwnProperty.call(accounts, k) ? accounts[k] : undefined
+if (account) taken.add(account.user)
 }
 for (let n = 2; ; n++) {
 const suffix = String(n)
@@ -126,7 +127,8 @@ const base = isUserName(suggested, systemNames) ? suggested : 'user'
 if (!userTaken(accounts, base)) return base
 const taken = new Set ()
 for (const k in accounts) {
-if (Object.prototype.hasOwnProperty.call(accounts, k)) taken.add(accounts[k].user)
+const account = Object.prototype.hasOwnProperty.call(accounts, k) ? accounts[k] : undefined
+if (account) taken.add(account.user)
 }
 for (let n = 2; ; n++) {
 const suffix = String(n)
@@ -241,7 +243,10 @@ return typeof id === 'string' && id !== '' ? id : null
 export function sending(drive , driveCommands , writes = {}) {
 const applies = [
 ...(driveCommands.length > 0 ? [{ topic: drive, commands: driveCommands }] : []),
-...Object.keys(writes).filter(t => Array.isArray(writes[t]) && writes[t].length > 0).sort().map(topic => ({ topic, commands: writes[topic] })),
+...Object.keys(writes).sort().flatMap(topic => {
+const commands = writes[topic]
+return Array.isArray(commands) && commands.length > 0 ? [{ topic, commands }] : []
+}),
 ]
 return applies.length > 0 ? { applies } : {}
 }
@@ -460,7 +465,8 @@ return account ? { user: account.user, uid: account.uid, principal, identity: id
 const VOTER_KINDS = { members: ['member'], 'signed-in': ['member', 'signed-in'], anyone: ['member', 'signed-in', 'anonymous'] }
 function mayVote(voter , ctx ) {
 const policy = ctx.config?.voters ?? 'signed-in'
-return Object.hasOwn(VOTER_KINDS, policy) && VOTER_KINDS[policy].includes(voter.identity)
+const allowed = Object.hasOwn(VOTER_KINDS, policy) ? VOTER_KINDS[policy] : undefined
+return allowed !== undefined && allowed.includes(voter.identity)
 }
 
 function sendMail(state , input , tx , ctx ) {
@@ -503,7 +509,7 @@ const request = tally(opened, requestedBy, true, timeMs)
 return { ok: true, state: { ...state, requests: { ...state.requests, [id]: request } } }
 }
 
-const requestOf = (state , id ) => typeof id === 'string' && Object.hasOwn(state.requests, id) ? state.requests[id] : null
+const requestOf = (state , id ) => typeof id === 'string' && Object.hasOwn(state.requests, id) ? state.requests[id] ?? null : null
 
 function voteSudo(state , input , tx , ctx ) {
 if (!fieldsMatch(input, ['id', 'approve']) || typeof input.approve !== 'boolean') return fail('sudo', 'invalid_vote')
@@ -785,7 +791,7 @@ const entries = readSet && typeof readSet.entries === 'object' && readSet.entrie
 if (entries === null) return { readsOver: true }
 const paths = Object.keys(entries).filter(p => p.startsWith('/')).sort()
 if (paths.length > READS_KEPT) return { readsOver: paths.length }
-const found = (e ) => (e === null || typeof e !== 'object' ? null : {
+const found = (e ) => (e === null || e === undefined || typeof e !== 'object' ? null : {
 kind: String(e.kind), contentRef: typeof e.contentRef === 'string' ? e.contentRef : null, size: Number.isSafeInteger(e.size) ? Number(e.size) : 0,
 ...(typeof e.target === 'string' ? { target: e.target } : {}),
 })
@@ -1105,7 +1111,7 @@ if (input.pure === true || tx.updateIndex !== 0 || typeof self !== 'string' || !
 return { ok: false, code: 'os:sudo_execute_outside_run' }
 }
 const requests = (ctx.topic((ctx.config?.sudo )) )?.requests
-const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] : null
+const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] ?? null : null
 
 
 const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, timeMs => tx.authorTimestampMs < timeMs)
@@ -1116,7 +1122,7 @@ const pkgRefs = packageRefs(state)
 const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
 const pureMode = input.pure === true
 const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
-const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
+const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: sudo ?? null, self: self ?? null, pure: pureMode })
 if (terminal) env.CHRONOLOG_TERMINAL = '1'
 const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
 const ceiling = fuelCeiling(state, ctx, tx)
@@ -1394,7 +1400,7 @@ const denied = (action ) => ({ ok: false, code: \`proc:\${action}_denied\` })
 const signalNames = new Set(['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGKILL', 'SIGUSR1', 'SIGUSR2', 'SIGTERM', 'SIGWINCH'])
 const hex = /^[a-f0-9]{64}$/u
 const anyObj = { type: 'object', properties: {}, additionalProperties: true }
-const own = (map , key ) => map && key != null && Object.hasOwn(map, key) ? map[key] : null
+const own = (map , key ) => map && key != null && Object.hasOwn(map, key) ? map[key] ?? null : null
 const procOf = (state , pid ) => typeof pid === 'string' ? own(state?.procs, pid) : null
 const liveProc = (proc ) => proc !== null && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = (code ) => ({ ok: false, code: 'proc:' + code })
@@ -1501,7 +1507,7 @@ const rootSpawn = action === 'spawn' && !(typeof parentPid === 'string' && paren
 
 
 if (rootSpawn) {
-const target = tx.updates[tx.updateIndex].topic
+const target = tx.updates[tx.updateIndex]?.topic ?? ''
 if (target.startsWith('proc-tree/') && (typeof pid !== 'string' || target !== 'proc-tree/' + pid)) return refuse('wrong_tree')
 }
 const templateSpawn = rootSpawn && typeof pid === 'string' && pid.startsWith(TEMPLATE_PID_PREFIX)
@@ -1629,7 +1635,7 @@ events: [...fork.events, ...result.events] }
 }
 
 const result = cold()
-const target = tx.updates[tx.updateIndex].topic
+const target = tx.updates[tx.updateIndex]?.topic ?? ''
 
 
 if (!result.ok || result.applies ||
@@ -1722,9 +1728,10 @@ if (!after || after.incarnation !== before.incarnation || after.httpRequest || a
 result.applies?.some(({ topic }) => topic !== (state.drive ?? 'vfs')) || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
 : after.status !== 'waiting' || after.waitReason !== 'stdin')) return refuse('prompt_changed')
 const writes = result.applies?.[0]?.commands ?? []
+const firstWrite = writes[0]
 if (expect.write === undefined ? writes.length !== 0 :
-typeof expect.write !== 'string' || writes.length !== 1 || writes[0].command !== 'writeFile' ||
-writes[0].arguments.path !== expect.write) return refuse('prompt_changed')
+typeof expect.write !== 'string' || writes.length !== 1 || firstWrite?.command !== 'writeFile' ||
+firstWrite.arguments.path !== expect.write) return refuse('prompt_changed')
 if (expect.lines !== undefined || expect.tail !== undefined) {
 const prior = before.deltaFact === tx.factId ? before.stdoutDelta : ''
 if (after.deltaFact !== tx.factId || !after.stdoutDelta?.startsWith(prior)) return refuse('prompt_changed')
