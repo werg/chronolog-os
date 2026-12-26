@@ -739,7 +739,7 @@ test('4. SP1 HTTP prover client, single/batch/chain/compile proving, tampering &
     /ZK_PROOF_INVALID/u,
   )
 
-  // 4h. CLI `chronolog zk prove-sp1` + CLI `verify-batch` / `verify-chain` / `verify-compile` blob-mismatch refusal
+  // 4h. CLI `chronolog zk prove-sp1` + CLI `verify` of a batch, a chain and a compilation: blob-mismatch refusal
   const stdinFile = join(dir, 'stdin.txt')
   const outFile = join(dir, 'sp1-proof.json')
   const storeFile = join(dir, 'store.sqlite')
@@ -767,9 +767,9 @@ test('4. SP1 HTTP prover client, single/batch/chain/compile proving, tampering &
   await writeFile(batchFile, JSON.stringify(withMutatedBlob(batch.bundle, batch.certificate.batchJournalRef)))
   await writeFile(chainFile, JSON.stringify(withMutatedBlob(chain.bundle, chain.certificate.chainJournalRef)))
   await writeFile(compileFile, JSON.stringify(withMutatedBlob(compiled.bundle, compiled.certificate.journalRef)))
-  await assert.rejects(runCli(['zk', 'verify-batch', batchFile]), /ZK_PROOF_BLOB_MISMATCH/u)
-  await assert.rejects(runCli(['zk', 'verify-chain', chainFile]), /ZK_PROOF_BLOB_MISMATCH/u)
-  await assert.rejects(runCli(['zk', 'verify-compile', compileFile]), /ZK_PROOF_BLOB_MISMATCH/u)
+  await assert.rejects(runCli(['zk', 'verify', batchFile]), /ZK_PROOF_BLOB_MISMATCH/u)
+  await assert.rejects(runCli(['zk', 'verify', chainFile]), /ZK_PROOF_BLOB_MISMATCH/u)
+  await assert.rejects(runCli(['zk', 'verify', compileFile]), /ZK_PROOF_BLOB_MISMATCH/u)
 })
 
 test('5. buildSessionDeriveProofConfig validates cleanly and matches LogSessionOptions["modules"]["derive"]', async () => {
@@ -820,33 +820,11 @@ test('5. buildSessionDeriveProofConfig validates cleanly and matches LogSessionO
   assert.throws(() => buildSessionDeriveProofConfig({ trustedVkBindings: { bad: 'aa'.repeat(32) } }), /ZK_VK_BINDING_INVALID/u)
 })
 
-test('6. chronolog zk check-admit accepts base64.wasm, rejects dlopen main.wasm, and gates SP1 host extensions by profile', async () => {
+test('6. chronolog zk check says what a proof of this run would state, or why there can be none', async () => {
   const b64Path = fixturePath('zk/base64.wasm')
-  const dlopenPath = fixturePath('dlopen-job/main.wasm')
-
-  const okVerifiable = await runCli(['zk', 'check-admit', b64Path]) as { ok: boolean, profile: string }
-  assert.equal(okVerifiable.ok, true)
-  assert.equal(okVerifiable.profile, 'verifiable')
-
-  const okSp1 = await runCli(['zk', 'check-admit', '--profile', 'verifiable-sp1', b64Path]) as { ok: boolean, profile: string }
-  assert.equal(okSp1.ok, true)
-  assert.equal(okSp1.profile, 'verifiable-sp1')
-
-  // dlopen module rejected under both profiles
-  await assert.rejects(runCli(['zk', 'check-admit', dlopenPath]), /Forbidden host import: env\.dlopen/u)
-  await assert.rejects(runCli(['zk', 'check-admit', '--profile', 'verifiable-sp1', dlopenPath]), /Forbidden host import: env\.dlopen/u)
-
-  // zk.wasm uses chronolog_proc.zk_verify: rejected by verifiable, accepted by verifiable-sp1
-  await assert.rejects(runCli(['zk', 'check-admit', '--profile', 'verifiable', ZK_WASM_PATH]), /Forbidden host import: chronolog_proc\.zk_verify/u)
-  const okZkSp1 = await runCli(['zk', 'check-admit', '--profile', 'verifiable-sp1', ZK_WASM_PATH]) as {
-    ok: boolean
-    extensionImports: string[]
-  }
-  assert.equal(okZkSp1.ok, true)
-  assert.ok(okZkSp1.extensionImports.includes('chronolog_proc.zk_verify'))
-
-  // Invalid profile rejected
-  await assert.rejects(runCli(['zk', 'check-admit', '--profile', 'bogus', b64Path]), /ZK_ADMIT_PROFILE_INVALID/u)
+  const statement = await runCli(['zk', 'check', '--', b64Path]) as { outcome: string, exitCode: number }
+  assert.deepEqual([statement.outcome, statement.exitCode], ['exit', 0])
+  await assert.rejects(runCli(['zk', 'check', '--', fixturePath('dlopen-job/main.wasm')]), /WASI_PROCESS_NOT_PROVABLE/u)
 })
 
 test('7. security regressions: batch/chain/compile pinning, loadBundleBlobs hardening, proveProcess/CLI int & ref validation', async t => {
@@ -1031,34 +1009,5 @@ test('7. security regressions: batch/chain/compile pinning, loadBundleBlobs hard
   await assert.rejects(
     runCli(['zk', 'prove', '--prover', fakeProver, '--po2', '1.5', '--', b64Path]),
     /ZK_CLI_INVALID_INT/u,
-  )
-
-  // 7h. CLI `check-admit` also enforces `instrumentWasmModule` (rejects invalid import signature)
-  const badSigWasm = new Uint8Array([
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-    // type 0: () -> ()
-    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
-    // import wasi_ext.sock_open with wrong signature () -> () (22 = 0x16 bytes)
-    0x02, 0x16, 0x01,
-    0x08, ...Buffer.from('wasi_ext'),
-    0x09, ...Buffer.from('sock_open'),
-    0x00, 0x00,
-    // func 1 (_start): type 0
-    0x03, 0x02, 0x01, 0x00,
-    // memory 1 page
-    0x05, 0x03, 0x01, 0x00, 0x01,
-    // export _start (func 1), memory (mem 0)
-    0x07, 0x13, 0x02,
-    0x06, ...Buffer.from('_start'), 0x00, 0x01,
-    0x06, ...Buffer.from('memory'), 0x02, 0x00,
-    // code: empty body
-    0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
-  ])
-  assert.equal(WebAssembly.validate(badSigWasm), true)
-  const badSigPath = join(dir, 'bad-sig.wasm')
-  await writeFile(badSigPath, badSigWasm)
-  await assert.rejects(
-    runCli(['zk', 'check-admit', badSigPath]),
-    /ZK_ADMIT_FAILED:WASM_ADMIT_INSTRUMENT_FAILED/u,
   )
 })

@@ -88,8 +88,7 @@ import {
   sending,
 } from './accounts.ts'
 
-import type { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, RunVerification, SentCommands, StagedCommand, Tty } from './shapes.ts'
-export type { RunVerification }
+import type { CasRef, DriveRead, JsonObject, JobMap, KeptRun, OsAccount, OsConfig, OsPackage, OsPolicy, OsState, PackageRefs, PermissionRule, ProcPermissions, RanCommand, Refusal, RunCommand, RunUsage, SentCommands, StagedCommand, Tty } from './shapes.ts'
 export type RunTx = import('./shapes.ts').OsTx<Record<string, unknown>>
 export type RunContext = import('./shapes.ts').OsContext<OsConfig | undefined>
 /**
@@ -118,7 +117,6 @@ export type Job = { descriptor: CasRef, argv: readonly string[], env: Readonly<R
 
 export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
-export const RUN_VERIFICATION_FORMAT = 'chronolog-run-verification/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.ts'
 
 /**
@@ -127,7 +125,7 @@ export { FIRST_UID, RESULTS_KEPT } from './accounts.ts'
  * the next one. PROVISIONAL until measured: about a second of a browser's metered Wasm.
  */
 export const JOB_SLICE_FUEL = 1_000_000_000
-const WRITE_TOPIC_RE = /^(?:db|sql|source|ledger|wm|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
+const WRITE_TOPIC_RE = /^(?:db|sql|source|wm|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = (t: string) => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
 // A package or command name, as the kernel accepts it: `c++` and `clang++` are names.
@@ -157,18 +155,6 @@ const PERMISSION_RULES: ReadonlySet<unknown> = new Set(['owner', 'writers', 'any
 const RUNNER_CODE_RE = /^wasi:[a-z][a-z0-9_]{0,63}$/u
 export const runnerCode = (rejected: unknown) => typeof rejected === 'string' && RUNNER_CODE_RE.test(rejected) ? rejected : 'wasi:quantum_failed'
 const JOB_PERMISSIONS: Readonly<ProcPermissions> = Object.freeze({ compute: 'owner', deliver: 'owner', signal: 'owner', fork: 'owner' })
-
-/** Pure synchronous canonical key-sorted JSON for deterministic commitment digests. */
-const MAX_CANONICAL_DEPTH = 64
-function canonical(value: unknown, depth = 0): string {
-  if (depth > MAX_CANONICAL_DEPTH) return '"[depth]"'
-  if (value === undefined) return 'null'
-  if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return '[' + value.map(item => (item === undefined ? 'null' : canonical(item, depth + 1))).join(',') + ']'
-  const obj = (value as Record<string, unknown>)
-  const keys = Object.keys(obj).filter(k => obj[k] !== undefined).sort()
-  return '{' + keys.map(k => JSON.stringify(k) + ':' + canonical(obj[k], depth + 1)).join(',') + '}'
-}
 
 /** How many paths a run's `wrote` keeps. */
 const WROTE_KEPT = 64
@@ -579,42 +565,6 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
   // `applyDrive: false` leaves the drive as it was: a preview build that takes its outputs from the
   // answer (`unsaved`) and never needs them on the drive
   const saves = input.applyDrive !== false
-  const recordedReads = runReads(answer.reads)
-  const wrote = wrotePaths(driveCommands)
-  const writesTopics = Object.keys(staged)
-    .filter(topic => Array.isArray(staged[topic]) && (staged[topic]?.length ?? 0) > 0)
-    .sort()
-  const stagedTopicWritesSummary: Record<string, readonly StagedCommand[]> = {}
-  for (const topic of writesTopics) stagedTopicWritesSummary[topic] = staged[topic] ?? []
-  const readsDigest = sha256('chronolog/os-reads/v1:' + canonical({
-    reads: recordedReads.reads ?? null,
-    readsOver: recordedReads.readsOver ?? null,
-  }))
-  const wroteDigest = sha256('chronolog/os-wrote/v1:' + canonical({
-    applyDrive: saves,
-    driveCommands: saves ? driveCommands : [],
-    writes: stagedTopicWritesSummary,
-  }))
-  const resultDigest = sha256('chronolog/os-result/v1:' + canonical({
-    exitCode: out.exitCode,
-    stdout: typeof out.stdoutRef === 'string' ? null : (out.stdout ?? ''),
-    stdoutRef: typeof out.stdoutRef === 'string' ? out.stdoutRef : null,
-    stderr: typeof out.stderrRef === 'string' ? null : (out.stderr ?? ''),
-    stderrRef: typeof out.stderrRef === 'string' ? out.stderrRef : null,
-    readsDigest,
-    wroteDigest,
-  }))
-  const verification: RunVerification = {
-    format: RUN_VERIFICATION_FORMAT,
-    readsDigest,
-    wroteDigest,
-    writesTopics,
-    resultDigest,
-    provable: out.rejected === undefined
-      && recordedReads.readsOver === undefined
-      && typeof out.stdoutRef !== 'string'
-      && typeof out.stderrRef !== 'string',
-  }
   const result = {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
@@ -625,8 +575,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
     cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
     user,
     usage: out.usage ?? null,
-    ...recordedReads,
-    verification,
+    ...runReads(answer.reads),
   }
   // The run changes the state only for a new account or root's packages; otherwise it stays as it
   // was, and runs on this OS go on at once (Chronolog docs/PARALLEL_FOLDS.md)
@@ -647,7 +596,7 @@ function runCommand(state: OsState, input: Record<string, unknown>, tx: RunTx, c
       command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
       ...(sudo !== null ? { sudo } : {}),
       // The drive paths this run wrote (provenance: which command made a file)
-      wrote,
+      wrote: wrotePaths(driveCommands),
       ...(!saves && driveCommands.length > 0 ? { unsaved: driveCommands } : {}),
       result,
     },
@@ -736,22 +685,6 @@ export default {
     if (q && typeof q === 'object' && q.query === 'result') {
       const kept = (runsKept(ctx) as KeptRun[])
       return (typeof q.opId === 'string' ? kept.find(r => r.opId === q.opId) : kept.find(r => r.operationId === q.operationId)) ?? null
-    }
-    if (q && typeof q === 'object' && q.query === 'verification') {
-      const kept = (runsKept(ctx) as KeptRun[])
-      const row = (typeof q.opId === 'string'
-        ? kept.find(r => r.opId === q.opId)
-        : typeof q.operationId === 'string'
-          ? kept.find(r => r.operationId === q.operationId)
-          : undefined) ?? null
-      if (row === null) return null
-      return {
-        opId: row.opId,
-        factId: row.factId,
-        operationId: row.operationId,
-        command: row.command,
-        verification: row.result?.verification ?? null,
-      }
     }
     if (q && typeof q === 'object' && q.query === 'wrote') {
       const { path } = q

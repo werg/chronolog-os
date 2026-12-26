@@ -6,7 +6,6 @@ import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
 
 export type ProcRecord = import('./shapes.ts').ProcRecord
-export type ProcTraceSnapshot = import('./shapes.ts').ProcTraceSnapshot
 export type Refusal = import('./shapes.ts').Refusal
 export type SentCommands = import('./shapes.ts').SentCommands
 export type TopicEvent = import('./shapes.ts').TopicEvent
@@ -465,28 +464,6 @@ function noteSaved(before: TreeState | null, state: TreeState): TreeState {
   return { ...state, procs }
 }
 
-const PROC_TRACE_FORMAT = 'chronolog-proc-trace/v1'
-function parseFuelUsed(raw: unknown): number {
-  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return raw
-  if (typeof raw === 'string' && /^[0-9]+$/u.test(raw)) {
-    const n = Number(raw)
-    if (Number.isSafeInteger(n) && n >= 0) return n
-  }
-  return 0
-}
-function traceSnapshot(proc: ProcRecord): ProcTraceSnapshot {
-  return {
-    format: PROC_TRACE_FORMAT,
-    pid: proc.pid,
-    incarnation: Number.isSafeInteger(proc.incarnation) ? proc.incarnation : 0,
-    status: proc.status,
-    stepIndex: Number.isSafeInteger(proc.step) ? proc.step : 0,
-    ramRoot: proc.ramRoot ?? null,
-    checkpointRoot: proc.checkpointRoot ?? proc.stateRoot ?? null,
-    fuelUsed: parseFuelUsed(proc.fuelUsed),
-  }
-}
-
 export default componentProgram({
   ...component,
   reduce(state: TreeState, tx: ProcTx, ctx: ProcContext): ProcOutcome {
@@ -501,21 +478,6 @@ export default componentProgram({
   query(state: TreeState | null, query: TreeQuery | null, ctx: ProcContext) {
     if (query?.query === 'watchCursor') return own(state?.watchCursors, watchKey(query))
     if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)
-    if (query?.query === 'trace') {
-      const proc = procOf(state, query.pid)
-      return proc === null ? null : traceSnapshot(proc)
-    }
-    if (query?.query === 'traces') {
-      const out: Record<string, ProcTraceSnapshot> = {}
-      const procs = state?.procs
-      if (procs && typeof procs === 'object') {
-        for (const pid of Object.keys(procs).sort()) {
-          const proc = own(procs, pid)
-          if (proc !== null && proc.status !== 'killed') out[pid] = traceSnapshot(proc)
-        }
-      }
-      return out
-    }
     const result = procTreeComponent.query(state, query, ctx)
     if (query?.query === 'describe') return { ...(result as object), templatePrograms, supportsInteraction: true, supportsSlimHistory: true }
     const historyMode = query?.history ?? query?.arguments?.history
@@ -543,8 +505,6 @@ export default componentProgram({
       { name: 'applyFrom', description: 'What other topics sent with this write: deliveries, signals and an OS exec\'s program (only the fold)', input: anyObj }],
     queries: [...desc.queries,
       { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },
-      { name: 'virtualHttp', description: 'Read a process virtual HTTP claim or receipt digest', input: anyObj },
-      { name: 'trace', description: 'Read a deterministic quantum trace snapshot for one process', input: anyObj },
-      { name: 'traces', description: 'Read deterministic quantum trace snapshots for live and exited processes', input: anyObj }] }
+      { name: 'virtualHttp', description: 'Read a process virtual HTTP claim or receipt digest', input: anyObj }] }
   },
 })

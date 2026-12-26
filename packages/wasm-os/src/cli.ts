@@ -13,6 +13,8 @@ import { addPackages, envDigest, listPackages, removedMounts, removePackages, se
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.ts'
 import { nixSpecAttr } from './nix-catalogue.ts'
 import {
+  checkProvable,
+  checkRunProof,
   connectSp1Prover,
   proveProcess,
   proveProcessSp1,
@@ -25,22 +27,6 @@ import {
   ZK_COMPILE_PROOF_FORMAT,
   ZK_PROOF_FORMAT,
 } from './zk.ts'
-import { admitWasmProgram, assessWasmVerifiability } from './wasm-admit.ts'
-import {
-  TEE_ATTESTATION_FORMAT,
-  TEE_PLATFORMS,
-  verifyTeeAttestation,
-  type TeeQuoteEnvelope,
-} from './verifiable-tee.ts'
-import {
-  LEDGER_TRANSITION_FORMAT,
-  QUORUM_CERT_FORMAT,
-  quorumStatementDigest,
-  verifyLedgerTransition,
-  verifyQuorumCertificate,
-  type LedgerTransitionWitness,
-  type QuorumCertificate,
-} from './verifiable-circuits.ts'
 import { readStarterPackageBytes } from './packages.ts'
 import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
 
@@ -65,18 +51,18 @@ chronolog pkg check <nixpkgs attr>...                    (a guess without a buil
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
 chronolog os stopped --session host.mjs                  the commands the page stands still at, and who may take them back
 chronolog os take-back <fact id> --session host.mjs [--yes]   (drops that command for everyone; cannot be undone)
+chronolog run export <operation id> --session host.mjs [--os dev] [--out run.json]   (all that one command's run needs)
+chronolog run check <run.json> [--fuel N] [--session host.mjs]   (runs it again; --session: a store that has the OS image)
 chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
   [--work dir] [--prover path] [--po2 N] -- <module.wasm|starter-package> [args...]
 chronolog zk prove-sp1 [--prover-url url] [--token tok] [--allow-sp1-imports] [--stdin file]
   [--env K=V]... [--fuel N] [--memory N] [--salt hex] [--out proof.json] -- <module.wasm|starter-package> [args...]
 chronolog zk health [--prover-url url] [--token tok]
-chronolog zk verify <bundle.json> [--jet-image hex] [--trusted-key id]... [--measurement hex]...
-  [--trusted-signer id]... [--threshold N] [--expect-pre-root hex] [--unsafe-self-check]
-  (auto-detects process/batch/chain/compile ZK proofs, TEE attestations, ledger transitions, and quorum certs)
-chronolog zk verify-batch <batch-bundle.json>
-chronolog zk verify-chain <chain-bundle.json>
-chronolog zk verify-compile <compile-bundle.json>
-chronolog zk check-admit [--profile verifiable|verifiable-sp1] <module.wasm|starter-package>
+chronolog zk verify <bundle.json> [--jet-image hex]   (a proof of one run, of several, of a long run's steps, or of a compilation)
+  [--run run.json]                                       (whether it proves what this recorded run claims)
+  (check, prove and prove-sp1 also take --run run.json, from "chronolog run export", in place of a program)
+chronolog zk check [--allow-sp1-imports] [--stdin file] [--env K=V]... [--fuel N] [--memory N] -- <module.wasm|starter-package> [args...]
+  (whether this run can be proved: runs it once, without the proving, and prints what a proof would say)
 Options: --manifest path --lock path --store path`
 const encode = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
@@ -129,13 +115,7 @@ async function runZk(args: string[]) {
       out: { type: 'string', default: 'proof.json' }, work: { type: 'string', default: '.chronolog/zk' },
       prover: { type: 'string' }, po2: { type: 'string' }, 'jet-image': { type: 'string' },
       'prover-url': { type: 'string' }, token: { type: 'string' }, 'allow-sp1-imports': { type: 'boolean' },
-      salt: { type: 'string' }, profile: { type: 'string', default: 'verifiable' },
-      'trusted-key': { type: 'string', multiple: true },
-      measurement: { type: 'string', multiple: true },
-      'trusted-signer': { type: 'string', multiple: true },
-      threshold: { type: 'string' },
-      'expect-pre-root': { type: 'string' },
-      'unsafe-self-check': { type: 'boolean' },
+      salt: { type: 'string' }, run: { type: 'string' },
       store: { type: 'string', default: '.chronolog/packages.sqlite' },
     },
   })
@@ -163,6 +143,10 @@ async function runZk(args: string[]) {
       ? cert.format
       : (typeof obj?.format === 'string' ? obj.format : null)
 
+    if (values.run !== undefined) {
+      const { output: _, ...checked } = { output: undefined, ...await checkRunProof(JSON.parse(await readFile(values.run, 'utf8')), obj as object, { trustedJetImage: values['jet-image'] }) }
+      return checked
+    }
     if (format === ZK_PROOF_FORMAT) {
       const { statement } = await verifyProcessProof(obj as object, { trustedJetImage: values['jet-image'] })
       return statement
@@ -179,203 +163,29 @@ async function runZk(args: string[]) {
       const { statement } = await verifyCompileProofBundle(obj as object)
       return statement
     }
-    if (format === TEE_ATTESTATION_FORMAT) {
-      const envelope = obj as unknown as TeeQuoteEnvelope
-      const trustedKeys = values['trusted-key']
-      const allowedMeasurements = values.measurement
-      const hasKeys = Boolean(trustedKeys && trustedKeys.length > 0)
-      const hasMeasurements = Boolean(allowedMeasurements && allowedMeasurements.length > 0)
-      const unsafeSelfCheck = values['unsafe-self-check'] === true
-      const trustPolicyApplied = hasKeys && hasMeasurements
-      if (!trustPolicyApplied && !unsafeSelfCheck) {
-        throw new Error(
-          'ZK_VERIFY_TEE_POLICY_REQUIRED: both --trusted-key and --measurement are required (or pass --unsafe-self-check for structural self-check only)',
-        )
-      }
-      const verdict = await verifyTeeAttestation(envelope, {
-        allowedPlatforms: TEE_PLATFORMS,
-        allowedMeasurements: hasMeasurements
-          ? allowedMeasurements!
-          : (typeof envelope.measurement === 'string' ? [envelope.measurement] : []),
-        trustedKeyIds: hasKeys
-          ? trustedKeys!
-          : (typeof envelope.keyId === 'string' ? [envelope.keyId] : []),
-      })
-      if (!verdict.ok) {
-        throw new Error(`ZK_VERIFY_TEE_INVALID:${verdict.code}: ${verdict.reason}`)
-      }
-      return {
-        format: TEE_ATTESTATION_FORMAT,
-        ...verdict,
-        trustPolicyApplied,
-      }
-    }
-    if (format === LEDGER_TRANSITION_FORMAT) {
-      const witness = obj as unknown as LedgerTransitionWitness
-      const verdict = await verifyLedgerTransition(witness, {
-        ...(values['expect-pre-root'] !== undefined ? { expectPreStateRoot: values['expect-pre-root'] } : {}),
-      })
-      if (!verdict.ok) {
-        throw new Error(`ZK_VERIFY_LEDGER_INVALID:${verdict.reason ?? 'unknown'}`)
-      }
-      return {
-        format: LEDGER_TRANSITION_FORMAT,
-        ...verdict,
-        preStateRoot: witness.preStateRoot,
-        postStateRoot: witness.postStateRoot,
-        commitmentDigest: witness.commitmentDigest,
-      }
-    }
-    if (format === QUORUM_CERT_FORMAT) {
-      const quorumCert = obj as unknown as QuorumCertificate
-      if (typeof quorumCert.domain !== 'string' || quorumCert.domain.length === 0 || !Array.isArray(quorumCert.signatures)) {
-        throw new Error('ZK_VERIFY_QUORUM_INVALID:format-invalid')
-      }
-      const computedDigest = await quorumStatementDigest(quorumCert.domain, quorumCert.statement)
-      if (quorumCert.statementDigest !== computedDigest) {
-        throw new Error('ZK_VERIFY_QUORUM_INVALID:statement-digest-mismatch')
-      }
-      const trustedSigners = values['trusted-signer']
-      const hasTrustedSigners = Boolean(trustedSigners && trustedSigners.length > 0)
-      const unsafeSelfCheck = values['unsafe-self-check'] === true
-      if (values.threshold !== undefined && !hasTrustedSigners) {
-        throw new Error('ZK_VERIFY_QUORUM_INVALID:threshold-requires-trusted-signer')
-      }
-      if (hasTrustedSigners) {
-        const threshold = values.threshold !== undefined ? parsePositiveSafeInt(values.threshold, 'threshold') : 1
-        const verdict = await verifyQuorumCertificate(quorumCert, {
-          trustedPrincipals: trustedSigners!,
-          threshold,
-        })
-        if (!verdict.ok || verdict.validSigners.length === 0) {
-          throw new Error(`ZK_VERIFY_QUORUM_INVALID:${verdict.reason ?? 'unknown'}`)
-        }
-        return {
-          format: QUORUM_CERT_FORMAT,
-          ...verdict,
-          domain: quorumCert.domain,
-          threshold,
-          trustPolicyApplied: true,
-        }
-      }
-      if (!unsafeSelfCheck) {
-        throw new Error(
-          'ZK_VERIFY_QUORUM_POLICY_REQUIRED: --trusted-signer is required (or pass --unsafe-self-check for structural self-check only)',
-        )
-      }
-      if (quorumCert.signatures.length === 0) {
-        throw new Error('ZK_VERIFY_QUORUM_INVALID:empty-signatures')
-      }
-      const claimedKeys = quorumCert.signatures
-        .map(entry => (entry && typeof entry === 'object' && typeof entry.publicKeyHex === 'string' ? entry.publicKeyHex : null))
-        .filter((key): key is string => key !== null)
-      if (claimedKeys.length !== quorumCert.signatures.length) {
-        throw new Error('ZK_VERIFY_QUORUM_INVALID:signatures-invalid')
-      }
-      const verdict = await verifyQuorumCertificate(quorumCert, {
-        trustedPrincipals: claimedKeys,
-        threshold: quorumCert.signatures.length,
-      })
-      if (!verdict.ok || verdict.invalidSigners.length > 0 || verdict.validSigners.length === 0) {
-        throw new Error(`ZK_VERIFY_QUORUM_INVALID:${verdict.reason ?? 'signature-invalid'}`)
-      }
-      return {
-        format: QUORUM_CERT_FORMAT,
-        ...verdict,
-        domain: quorumCert.domain,
-        trustPolicyApplied: false,
-      }
-    }
     throw new Error(`ZK_PROOF_FORMAT_UNKNOWN:${format ?? 'missing'}`)
   }
-  if (action === 'verify-batch' && rest.length === 1 && rest[0] !== undefined) {
-    const { statement, statements, aggregatorVk } = await verifyProcessBatchBundle(await readFile(rest[0], 'utf8'))
-    return { ...statement, aggregatorVk, statements }
-  }
-  if (action === 'verify-chain' && rest.length === 1 && rest[0] !== undefined) {
-    const { statement } = await verifyProcessChainBundle(await readFile(rest[0], 'utf8'))
-    return statement
-  }
-  if (action === 'verify-compile' && rest.length === 1 && rest[0] !== undefined) {
-    const { statement } = await verifyCompileProofBundle(await readFile(rest[0], 'utf8'))
-    return statement
-  }
-  if (action === 'check-admit' && rest.length === 1 && rest[0] !== undefined) {
-    const profile = values.profile
-    if (profile !== 'verifiable' && profile !== 'verifiable-sp1') {
-      throw new Error(`ZK_ADMIT_PROFILE_INVALID:${profile}`)
-    }
-    const target = rest[0]
-    const wasmBytes = await readZkCommandBytes(target)
-    const report = assessWasmVerifiability(wasmBytes, { profile })
-    if (!report.provable) {
-      if (report.unprovableImports.length > 0) {
-        throw new Error(report.unprovableImports.map(imp => `Forbidden host import: ${imp}`).join('; '))
-      }
-      if (!report.compileCost.withinBudget) {
-        throw new Error(
-          `ZK_ADMIT_COMPILE_BUDGET_EXCEEDED: function ${report.compileCost.functionIndex ?? 0} (${report.compileCost.locals ?? 0} locals, ${report.compileCost.blocks ?? 0} blocks) exceeds budget ${report.compileCost.budget}`,
-        )
-      }
-      throw new Error(`ZK_ADMIT_FAILED: ${report.blockers.join('; ')}`)
-    }
-    try {
-      admitWasmProgram(wasmBytes, { profile, instrument: true })
-    } catch (cause) {
-      const code = (cause as { code?: string } | null)?.code
-      const detail = (cause as { message?: string } | null)?.message ?? String(cause)
-      throw new Error(code ? `ZK_ADMIT_FAILED:${code}: ${detail}` : `ZK_ADMIT_FAILED: ${detail}`, { cause })
-    }
-    return {
-      ok: true,
-      profile,
-      target,
-      bytes: report.loweredBytes,
-      compileBudget: report.compileCost.budget,
-      compileCost: report.compileCost,
-      provableBy: report.provableBy,
-      hasExportedMemory: report.hasExportedMemory,
-      sp1HostImportsUsed: report.sp1HostImportsUsed,
-      imports: report.imports,
-      extensionImports: report.extensionImports,
-      blockers: report.blockers,
-    }
-  }
   const [command, ...commandArgs] = rest
-  if (action === 'prove-sp1' && command !== undefined) {
-    const maxFuel = parsePositiveSafeInt(values.fuel as string, 'fuel')
-    const maxMemoryBytes = parsePositiveSafeInt(values.memory as string, 'memory')
-    const wasmBytes = await readZkCommandBytes(command)
-    const env = parseZkEnv(values.env)
-    const salt = values.salt !== undefined ? wasiProcessSaltFromHex(values.salt) : undefined
-    const { bundle, statement, vkHex, vkFullHex, sp1 } = await proveProcessSp1({
-      wasmBytes,
-      args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs],
-      env,
+  if (!['check', 'prove', 'prove-sp1'].includes(action ?? '') || (command === undefined) === (values.run === undefined)) throw new Error(help)
+  const spec = {
+    ...(command === undefined ? { run: JSON.parse(await readFile(values.run!, 'utf8')) } : {
+      wasmBytes: await readZkCommandBytes(command), args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env: parseZkEnv(values.env),
       stdin: values.stdin ? new Uint8Array(await readFile(values.stdin)) : new Uint8Array(0),
-      maxFuel,
-      maxMemoryBytes,
-      ...(salt !== undefined ? { salt } : {}),
-      allowSp1HostImports: values['allow-sp1-imports'] === true,
-      proverUrl: values['prover-url'],
-      bearerToken: values.token,
-    })
-    const text = JSON.stringify(bundle) + '\n'
-    const ref = await storeZkBundle((values.out as string), (values.store as string), text)
+      maxFuel: parsePositiveSafeInt(values.fuel, 'fuel'), maxMemoryBytes: parsePositiveSafeInt(values.memory, 'memory'),
+    }),
+    ...(values.salt === undefined ? {} : { salt: wasiProcessSaltFromHex(values.salt) }),
+  }
+  const allowSp1HostImports = values['allow-sp1-imports'] === true
+  if (action === 'check') return checkProvable({ ...spec, allowSp1HostImports })
+  if (action === 'prove-sp1') {
+    const { bundle, statement, vkHex, vkFullHex, sp1 } = await proveProcessSp1({ ...spec, allowSp1HostImports, proverUrl: values['prover-url'], bearerToken: values.token })
+    const ref = await storeZkBundle(values.out, values.store, JSON.stringify(bundle) + '\n')
     return { out: values.out, ref, statement, vkHex, ...(vkFullHex !== undefined ? { vkFullHex } : {}), sp1 }
   }
-  if (action !== 'prove' || command === undefined) throw new Error(help)
-  const maxFuel = parsePositiveSafeInt(values.fuel as string, 'fuel')
-  const maxMemoryBytes = parsePositiveSafeInt(values.memory as string, 'memory')
   const po2 = values.po2 === undefined ? undefined : parsePositiveSafeInt(values.po2, 'po2')
-  const wasmBytes = await readZkCommandBytes(command)
-  const env = parseZkEnv(values.env)
   const { bundle, stats } = await proveProcess({
-    wasmBytes, args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env,
-    stdin: values.stdin ? new Uint8Array(await readFile(values.stdin)) : new Uint8Array(0),
-    maxFuel, maxMemoryBytes, jet: values.jet === true,
-    prover: values.prover, workDir: (values.work as string), // has a default
-    po2,
+    ...spec, jet: values.jet === true, workDir: values.work,
+    ...(values.prover === undefined ? {} : { prover: values.prover }), ...(po2 === undefined ? {} : { po2 }),
   })
   const text = JSON.stringify(bundle) + '\n'
   const ref = await storeZkBundle((values.out as string), (values.store as string), text)
@@ -423,6 +233,39 @@ async function runOs(args: string[], openSession?: OpenSession) {
   }
 }
 
+/** A command's run as a file that anybody can run again (docs/VERIFIABLE_COMPUTING.md §1), and running one again. */
+async function runRecords(args: string[], openSession?: OpenSession) {
+  const { values, positionals: [action, subject, ...more] } = parseArgs({
+    args, allowPositionals: true,
+    options: { session: { type: 'string' }, os: { type: 'string', default: 'dev' }, out: { type: 'string', default: 'run.json' }, fuel: { type: 'string' } },
+  })
+  if (more.length || !subject || action !== 'export' && action !== 'check') throw new Error(help)
+  const { checkRun, exportRun, recordsOf } = await import('./run-record.ts')
+  const owner = await (await sessionOpener(values.session, openSession))?.()
+  try {
+    const app = owner?.app
+    if (action === 'check') {
+      const bundle = JSON.parse(await readFile(subject, 'utf8'))
+      const { output, ...checked } = { output: undefined, ...await checkRun(bundle, {
+        ...(app === undefined ? {} : { known: app.cas }), ...(values.fuel === undefined ? {} : { maxFuel: parsePositiveSafeInt(values.fuel, 'fuel') }),
+      }) }
+      const { inputs, context } = bundle.record, { exitCode, rejected } = (output ?? {}) as { exitCode?: number, rejected?: string }
+      return { ...checked, program: bundle.record.fn, args: inputs.args, cwd: inputs.cwd, drive: context, exitCode, rejected }
+    }
+    if (!app) throw new Error(SESSION_REQUIRED)
+    await app.caughtUp()
+    const row = await app.query<import('./shapes.ts').KeptRun | null>(`os/${values.os}`, { query: 'result', operationId: subject })
+    if (!row?.factId) throw new Error(`RUN_UNKNOWN:${subject}`)
+    const [run] = await recordsOf(app, { factId: row.factId, intentId: row.opId })
+    if (run === undefined) throw new Error(`RUN_UNKNOWN:${subject}`)
+    const bundle = await exportRun(run, app.cas)
+    await writeFile(values.out, JSON.stringify(bundle) + '\n')
+    return { out: values.out, runId: bundle.runId, outputRoot: bundle.outputRoot, nodes: bundle.nodes.length }
+  } finally {
+    await owner?.close?.()
+  }
+}
+
 /** Only an explicit host argument may load code. */
 async function sessionOpener(path: string | undefined, openSession?: OpenSession) {
   if (!path) return openSession
@@ -436,6 +279,7 @@ export type OpenSession = () => CliOwner | undefined | Promise<CliOwner | undefi
 export async function runCli(args: string[], { openSession }: { openSession?: OpenSession } = {}): Promise<unknown> {
   if (args[0] === 'zk') return runZk(args.slice(1))
   if (args[0] === 'os') return runOs(args.slice(1), openSession)
+  if (args[0] === 'run') return runRecords(args.slice(1), openSession)
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
     options: {
@@ -673,6 +517,9 @@ if (import.meta.main) {
   try {
     const result = await runCli(process.argv.slice(2))
     process.stdout.write(typeof result === 'string' ? result + '\n' : encode(result))
+    // Scripts go on only with a run that came to what its bundle claims
+    const { verdict } = (result ?? {}) as { verdict?: unknown }
+    if (verdict !== undefined && verdict !== 'confirmed') process.exitCode = 1
   } catch (error) {
     console.error((error as Error).message)
     process.exitCode = 1

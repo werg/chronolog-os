@@ -50,10 +50,6 @@ import {
   osTopicConfig,
   osTopicState,
   osVfsPolicy,
-  isLedgerTopic,
-  bindOsLedgerTopic,
-  LEDGER_TOPIC_FORMAT,
-  ledgerTopicState,
   prepareOsServiceBindingsFromBytes,
   readRunOutput,
   runOnOs,
@@ -91,10 +87,6 @@ export {
   osTopicConfig,
   osTopicState,
   osVfsPolicy,
-  isLedgerTopic,
-  bindOsLedgerTopic,
-  LEDGER_TOPIC_FORMAT,
-  ledgerTopicState,
   prepareOsServiceBindingsFromBytes,
   readRunOutput,
   runOnOs,
@@ -106,18 +98,6 @@ export {
 }
 
 export { createDefaultJetRegistry, ensureDefaultJets, jetStatus } from './jets.ts'
-export {
-  createVerifiableCoprocessor,
-  createVerifiableEnv,
-  createLedgerOsBridge,
-  createVerifiedUiBuild,
-  verifyUiPublication,
-  createAgentAxiomSet,
-  createAgentSession,
-  runVerifiableProgram,
-  verifyVerifiableArtifact,
-  assessWasmVerifiability,
-} from './verifiable.ts'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.ts'
 export {
   execOnOs,

@@ -3,10 +3,7 @@
 > A proof is checked against the one guest the pinned Chronolog release names. A proof by an
 > earlier guest is refused, so prove again after an update of Chronolog.
 >
-> For the complete 3-phase verifiable computing architecture — including verifiable environments,
-> O(log N) quantum bisection, hardware TEE overturn, zkTLS HTTP receipts, browser-native Plonky3
-> circuits, verified UI publications, live on-log agent axioms, and OS ↔ `chronolog-ledger`
-> interoperability — see [VERIFIABLE_COMPUTING.md](VERIFIABLE_COMPUTING.md).
+> What these proofs are for, together with rerunning and the ledger, is in [VERIFIABLE_COMPUTING.md](VERIFIABLE_COMPUTING.md).
 
 A process proof shows that Chronolog's pinned proof guest, a copy of the runtime, ran a command and
 got this output, without anyone re-running it. The copy differs from the runtime in a few known
@@ -17,18 +14,17 @@ backends over the same `chronolog-wasi-process-proof/v2` statement and bundle co
   owner-run native prover (`chronolog zk prove`) with reference interpreter and `--jet` AOT mode.
 - **SP1 Hypercube v6.10.0 RV64IM**: warm prover worker (`chronolog zk prove-sp1`, `chronolog zk health`)
   supporting single runs, `allowSp1HostImports` (`--allow-sp1-imports` for provable CAS, raw
-  deflate/inflate, and nested `zk_verify`), Mode B AOT with proof-carrying compilation
-  (`chronolog zk verify-compile`), recursive 1..64 N-to-1 batch aggregation
-  (`chronolog zk verify-batch`), and multi-quantum 4 KiB Merkle-paged continuation chains
-  (`chronolog zk verify-chain`).
+  deflate/inflate, and nested `zk_verify`), Mode B AOT with proof-carrying compilation,
+  recursive 1..64 N-to-1 batch aggregation, and multi-quantum 4 KiB Merkle-paged continuation chains.
+  `chronolog zk verify` checks each of them.
 
-Every verifiable binary can be statically checked before proving via `chronolog zk check-admit`
-(`--profile verifiable` for the RISC Zero + SP1 portable subset, or `--profile verifiable-sp1` when
-using `allowSp1HostImports`).
+`chronolog zk check` says in seconds whether a run can be proved at all: it runs the command once,
+as proving does first, and prints what a proof would state, or `WASI_PROCESS_NOT_PROVABLE` with the
+reason.
 
 ```sh
-# Check admission against strict verifiable profiles (closing all 8 runtime/guest divergences):
-chronolog zk check-admit --profile verifiable-sp1 filter
+# Can this run be proved?
+chronolog zk check --stdin input.txt -- filter --count
 
 # RISC Zero proving (owner's machine, native prover):
 chronolog zk prove --jet --stdin input.txt -- filter --count      # writes proof.json (a v2 bundle)
@@ -37,11 +33,8 @@ chronolog zk prove --jet --stdin input.txt -- filter --count      # writes proof
 chronolog zk health --prover-url http://127.0.0.1:4100
 chronolog zk prove-sp1 --prover-url http://127.0.0.1:4100 --allow-sp1-imports --stdin input.txt -- filter --count
 
-# Auto-detecting host verification (process/batch/chain/compile ZK proofs, TEE quotes, ledger witnesses, quorum certs):
+# Check a proof: of one run, of several, of a long run's steps, or of a compilation
 chronolog zk verify proof.json [--jet-image <image id>]
-chronolog zk verify-batch batch-bundle.json
-chronolog zk verify-chain chain-bundle.json
-chronolog zk verify-compile compile-bundle.json
 
 # Anywhere a WASI command runs (the OS shell, a reducer, a browser):
 zk verify proof.json --jet-image <image id> --print
@@ -62,16 +55,14 @@ chronolog zk prove-sp1 [--prover-url url] [--token tok] [--allow-sp1-imports] [-
   [--env K=V]... [--fuel N] [--memory N] [--salt hex] [--out proof.json] -- <module.wasm|starter-package> [args...]
 
 chronolog zk health [--prover-url url] [--token tok]
-chronolog zk check-admit [--profile verifiable|verifiable-sp1] <module.wasm|starter-package>
+chronolog zk check [--allow-sp1-imports] [--stdin file] [--env K=V]... [--fuel N] [--memory N]
+  -- <module.wasm|starter-package> [args...]
 ```
 
 For SP1 Hypercube, `chronolog zk prove-sp1` connects to a warm `wasi-sp1-prover serve` worker
 (`connectSp1Prover` in `packages/wasm-os/src/zk.ts`). Passing `--allow-sp1-imports` (programmatically
 `allowSp1HostImports: true`) records admitted CAS reads/writes (`cas_get`/`cas_put`), raw
-deflate/inflate, and nested `zk_verify` inside the SP1 witness under the `verifiable-sp1` admission
-profile. See [VERIFIABLE_COMPUTING.md](VERIFIABLE_COMPUTING.md#3-phase-1--sp1-hypercube-mode-b-aot-batchchain-recursion--on-log-proof-adoption)
-for Mode B AOT VK attestations (`chronolog-wasi-sp1-vk/v1`), batch/chain recursion, and `LogSession`
-`basis: 'proven'` configuration.
+deflate/inflate, and nested `zk_verify` inside the SP1 witness.
 
 The command is a starter package name (`filter`, `jq`, ...) or a `.wasm` path; `args[0]` is the
 command name, as the shell passes it. `chronolog zk prove` first runs the command once with
@@ -108,11 +99,7 @@ budget. `--portable` interprets the verifier in the process instead (over 500 M)
 
 On the host, `chronolog zk verify <bundle.json>` auto-detects the bundle format and verifies:
 - `chronolog-wasi-process-proof/v2` (RISC Zero or SP1 single-run process proof, `--jet-image <hex>`),
-- SP1 recursive batch (`verify-batch`), multi-quantum continuation chain (`verify-chain`), and
-  proof-carrying Mode B AOT compile (`verify-compile`) bundles, and
-- Phase 3 verifiable artifacts: `chronolog-tee-attestation/v1` (`--trusted-key`, `--measurement`),
-  `chronolog-ledger-transition/v1` (`--expect-pre-root`), and `chronolog-quorum-cert/v1`
-  (`--trusted-signer`, `--threshold`).
+- SP1 bundles of several runs, of a long run's steps, and of an ahead-of-time compilation.
 
 Programmatically, `packages/wasm-os/src/zk.ts` offers:
 - `verifyProcessProof(bundle, { trustedJetImage, expect })` loads the bundle's blobs (each must
@@ -169,7 +156,7 @@ recorded log, SQL and account reads and staged topic writes; the exit code, `fue
 need Chronolog 0.7.0. Output and fuel equal the runtime's except in the
 [known cases](#what-verified-means). A receipt can also say `trapped` or `module_rejected`; those are not covered, because the runtime
 may answer otherwise. Under RISC Zero (`--profile verifiable`), CAS reads and writes, compression
-calls, and `zk_verify` itself are refused by the prover; under SP1 Hypercube (`--profile verifiable-sp1`
+calls, and `zk_verify` itself are refused by the prover; under SP1 Hypercube (`--allow-sp1-imports`
 with `allowSp1HostImports: true` / `--allow-sp1-imports`), those five extended host imports
 (`cas_get`, `cas_put`, `deflate_raw`, `inflate_raw`, `zk_verify`) are provable inside the SP1
 witness. Dynamically linked programs (the image's `python3`) and steps of resident programs remain
@@ -205,9 +192,3 @@ process.
   with the in-OS and host error paths.
 - `tests/zk-sp1-full.test.ts` covers SP1 Hypercube single/batch/chain/compile proofs,
   `allowSp1HostImports`, on-log VK attestations, and `LogSession` `basis: 'proven'` wiring.
-- `tests/verifiable-defaults.test.ts` and `tests/verifiable-lane.test.ts` verify `chronolog zk check-admit`
-  profiles (`verifiable` / `verifiable-sp1`), closure of all 8 runtime/guest divergences, and
-  auto-detecting `chronolog zk verify` across ZK, TEE, ledger, and quorum bundles.
-
-See [VERIFIABLE_COMPUTING.md](VERIFIABLE_COMPUTING.md#6-verification--test-suite-matrix) for the
-complete verification matrix across all verifiable computing layers.

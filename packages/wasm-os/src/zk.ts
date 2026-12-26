@@ -29,6 +29,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
+  adoptWasiProcessProof,
   compressSp1Receipt,
   computeMerkleRamRoot4KiB,
   createSp1ProverClient,
@@ -41,9 +42,11 @@ import {
   putWasiProcessProof,
   putWasiSp1CompileProof,
   RECEIPT_VERIFIER_SHA256,
+  readWasiProcV3Descriptor,
   runWasiProcessForProof,
   signWasiSp1VkAttestation,
   SP1_RECEIPT_VERIFIER_CAS_REF,
+  validateWasiProcV3Reads,
   verifyWasiProcessBatchProof,
   verifyWasiProcessChainProof,
   verifyWasiProcessProof,
@@ -89,9 +92,10 @@ import {
   type WasiSp1CompileProof,
   type WasiSp1CompileStatement,
 } from '@chronolog/materializer'
-import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
+import { casRef, parseCasRef, putBlobDag, readBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { optionalArtifactPath } from './optional-artifacts.ts'
+import { answersOfRecord, outputRootOf, putBundleContent, readRunBundle, storeOfBundle, verdictOn, type RunCheck } from './run-record.ts'
 
 export { computeMerkleRamRoot4KiB, compressSp1Receipt }
 
@@ -155,8 +159,7 @@ type MatCas = Parameters<typeof runWasiProcessForProof>[0]['cas']
  * nominally distinct from `@chronolog/records`'s class due to private fields despite being the
  * exact same runtime class. Centralize the single boundary cast here.
  */
-function createMaterializerCas(): { cas: ContentAddressedStore, matCas: MatCas } {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+function createMaterializerCas(cas = new ContentAddressedStore({ store: new MemoryBytesStore() })): { cas: ContentAddressedStore, matCas: MatCas } {
   return { cas, matCas: cas as unknown as MatCas }
 }
 
@@ -189,50 +192,63 @@ const pinned = (path: string, sha256: string, what: string) => {
 let zkBytes: Uint8Array | undefined
 const zkWasm = () => (zkBytes ??= pinned(ZK_WASM_PATH, ZK_WASM_SHA256, 'COMMAND'))
 
-export interface ProveProcessOptions {
-  wasmBytes: Uint8Array
-  args?: string[]
-  env?: Record<string, string>
-  cwd?: string
-  stdin?: Uint8Array
-  timeMs?: number
-  intentId?: string
-  maxFuel?: number
-  maxMemoryBytes?: number
-  salt?: Parameters<typeof runWasiProcessForProof>[0]['salt']
+export interface ProveProcessOptions extends Omit<RunSpec, 'allowSp1HostImports'> {
   jet?: boolean
   prover?: string
   workDir: string
   po2?: number
 }
 /**
+ * What a proof says about a recorded run, without running it: `confirmed` when the proof is of this
+ * record and its outcome is the claimed one. A proof of anything else throws. It takes the record,
+ * its program and the drive entries the run looked up; no part of a drive's files.
+ */
+export async function checkRunProof(value: unknown, proof: string | object, { known, ...trust }: VerifyProcessProofOptions & { known?: ContentAddressedStore } = {}): Promise<RunCheck> {
+  const bundle = readRunBundle(value), { record } = bundle
+  const cas = await storeOfBundle(bundle, known) as unknown as ContentAddressedStore
+  const { cas: matCas, certificate } = await loadBundleBlobs<WasiProcessProof>(proof, ZK_PROOF_FORMAT, cas)
+  return verdictOn(bundle, async () => {
+    const descriptor = await readWasiProcV3Descriptor(matCas, record.fn, 'any')
+    const { output, observed } = await adoptWasiProcessProof(matCas, 'any', descriptor, record.inputs, certificate, trustedBy(trust))
+    // The proof names what the run read: that has to be what this record's drive and answers hold
+    const answers = answersOfRecord(record)
+    const same = await validateWasiProcV3Reads(matCas, 'any', record.context, observed as unknown as Parameters<typeof validateWasiProcV3Reads>[3], answers.queryTopic)
+    answers.assertAnswered()
+    if (!same) throw new Error('ZK_PROOF_OF_ANOTHER_RUN')
+    answers.assertAllUsed()
+    return { output, outputRoot: await outputRootOf(cas as unknown as Parameters<typeof outputRootOf>[0], output) }
+  })
+}
+
+/**
+ * Whether this run can be proved: the run itself, without the proving (seconds, where a proof takes
+ * minutes). Returns the statement a proof would commit, or throws `WASI_PROCESS_NOT_PROVABLE:<why>`.
+ */
+export async function checkProvable(spec: RunSpec): Promise<WasiProcessStatement> {
+  const { cas, matCas } = createMaterializerCas()
+  return (await recordRun(cas, matCas, spec)).statement
+}
+
+/**
  * Prove one command run. Returns the `chronolog-wasi-process-proof/v2` bundle (certificate and
  * blobs, what `zk verify` reads) and the prover's statistics. `jet: true` translates the module
  * ahead of time (wasm2c + clang to RV32IM, cached per module in `workDir/jets`) and proves on that
  * image; a run that starts a child process needs the reference image.
  */
-export async function proveProcess({
-  wasmBytes, args = [], env = {}, cwd = '/mnt', stdin = new Uint8Array(0), timeMs = 0,
-  intentId = '0'.repeat(64), maxFuel = 1_000_000_000, maxMemoryBytes = 16 * 1024 * 1024, salt,
-  jet = false, prover, workDir, po2,
-}: ProveProcessOptions) {
+export async function proveProcess({ jet = false, prover, workDir, po2, ...spec }: ProveProcessOptions) {
   const binary = locateProver(prover)
-  if (!(wasmBytes instanceof Uint8Array) || !workDir) throw new Error('ZK_PROVE_INPUT_INVALID')
-  if (!Number.isSafeInteger(maxFuel) || maxFuel <= 0) throw new Error('ZK_PROVE_INPUT_INVALID')
-  if (!Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes <= 0) throw new Error('ZK_PROVE_INPUT_INVALID')
+  if (!workDir) throw new Error('ZK_PROVE_INPUT_INVALID')
   if (po2 !== undefined && (!Number.isSafeInteger(po2) || po2 <= 0)) {
     throw new Error('ZK_PROVE_PO2_INVALID')
   }
   const dir = resolve(workDir)
   await mkdir(dir, { recursive: true })
-  // Run once with Chronolog's runtime: the statement the proof must commit and the guest witness.
   const { cas, matCas } = createMaterializerCas()
-  const program = casRef((await putBlobDag(cas, wasmBytes, 'public')).hash)
-  const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes }
-  const inputs = { args, env, cwd, stdinBase64: Buffer.from(stdin).toString('base64'), timeMs, intentId }
-  const recorded = await runWasiProcessForProof({ cas: matCas, descriptor, inputs, context: {}, partition: 'public', ...(salt ? { salt } : {}) })
+  const recorded = await recordRun(cas, matCas, spec), { maxMemoryBytes, module } = recorded.statement
   // What the proof is about: of a program that throws or catches, the plain module the runtime runs in its place
-  await writeFile(join(dir, 'module.wasm'), wasiProcessProofModule(wasmBytes).bytes)
+  const proved = spec.wasmBytes !== undefined ? wasiProcessProofModule(spec.wasmBytes).bytes : await readBlobDag(cas, parseCasRef(module))
+  if (proved === null) throw new Error('ZK_PROVE_JET_UNAVAILABLE')
+  await writeFile(join(dir, 'module.wasm'), proved)
   await writeFile(join(dir, 'request.json'), JSON.stringify(recorded.input))
   const exec = (argv: string[]) => run('nice', ['-n', '15', binary, ...argv], { maxBuffer: 64 * 1024 * 1024, env: { RISC0_PROVER: 'ipc', ...process.env } })
   const extra: string[] = []
@@ -308,8 +324,10 @@ function resolveSp1Client(options: Sp1ClientRefOptions): Sp1ProverClient {
   })
 }
 
-export interface Sp1RunSpec {
-  wasmBytes: Uint8Array
+/** A command to run (`wasmBytes`, with its arguments), or a recorded run (`run`, from `exportRun`). */
+export interface RunSpec {
+  wasmBytes?: Uint8Array
+  run?: unknown
   args?: string[]
   env?: Record<string, string>
   cwd?: string
@@ -324,13 +342,24 @@ export interface Sp1RunSpec {
   partition?: Parameters<typeof runWasiProcessForProof>[0]['partition']
 }
 
-async function recordSp1Run(cas: ContentAddressedStore, matCas: MatCas, spec: Sp1RunSpec): Promise<WasiProcessRun> {
+/** Runs a command, or a recorded run again, with Chronolog's runtime: the statement its proof must commit, and the guest's witness. */
+async function recordRun(cas: ContentAddressedStore, matCas: MatCas, spec: RunSpec): Promise<WasiProcessRun> {
   const {
     wasmBytes, args = [], env = {}, cwd = '/mnt', stdin = new Uint8Array(0), timeMs = 0,
     intentId = '0'.repeat(64), maxFuel = 1_000_000_000, maxMemoryBytes = 16 * 1024 * 1024,
     salt, allowSp1HostImports, context = {}, partition = 'public',
   } = spec
-  if (!(wasmBytes instanceof Uint8Array)) throw new Error('ZK_PROVE_INPUT_INVALID')
+  if (spec.run !== undefined) {
+    const bundle = readRunBundle(spec.run), { record } = bundle, answers = answersOfRecord(record)
+    await putBundleContent(bundle, cas)
+    const recorded = await runWasiProcessForProof({
+      cas: matCas, descriptor: await readWasiProcV3Descriptor(matCas, record.fn, 'any'), inputs: record.inputs, context: record.context, partition: 'public',
+      queryTopic: answers.queryTopic, ...(salt !== undefined ? { salt } : {}), ...(allowSp1HostImports === true ? { allowSp1HostImports } : {}),
+    })
+    answers.assertAnswered()
+    return recorded
+  }
+  if (!(wasmBytes instanceof Uint8Array) || ![maxFuel, maxMemoryBytes].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('ZK_PROVE_INPUT_INVALID')
   const program = casRef((await putBlobDag(cas, wasmBytes, 'public')).hash)
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes }
   const inputs = { args, env, cwd, stdinBase64: Buffer.from(stdin).toString('base64'), timeMs, intentId }
@@ -345,7 +374,7 @@ async function recordSp1Run(cas: ContentAddressedStore, matCas: MatCas, spec: Sp
   })
 }
 
-export interface ProveProcessSp1Options extends Sp1RunSpec, Sp1ClientRefOptions {
+export interface ProveProcessSp1Options extends RunSpec, Sp1ClientRefOptions {
   deferred?: readonly Sp1DeferredProofInput[]
 }
 
@@ -357,7 +386,7 @@ export interface ProveProcessSp1Options extends Sp1RunSpec, Sp1ClientRefOptions 
 export async function proveProcessSp1(options: ProveProcessSp1Options) {
   const client = resolveSp1Client(options)
   const { cas, matCas } = createMaterializerCas()
-  const recorded = await recordSp1Run(cas, matCas, options)
+  const recorded = await recordRun(cas, matCas, options)
   const proved = await client.proveRun(
     matCas,
     recorded,
@@ -381,7 +410,7 @@ export async function proveProcessSp1(options: ProveProcessSp1Options) {
  * `chronolog-wasi-process-batch-proof/v1` bundle (`wasi-sp1-aggregator`).
  */
 export async function proveProcessBatchSp1(
-  runs: readonly Sp1RunSpec[],
+  runs: readonly RunSpec[],
   options: Sp1ClientRefOptions = {},
 ) {
   if (!Array.isArray(runs) || runs.length < 1 || runs.length > 64) {
@@ -391,7 +420,7 @@ export async function proveProcessBatchSp1(
   const { cas, matCas } = createMaterializerCas()
   const recordedRuns: WasiProcessRun[] = []
   for (const spec of runs) {
-    recordedRuns.push(await recordSp1Run(cas, matCas, spec))
+    recordedRuns.push(await recordRun(cas, matCas, spec))
   }
   const certificate = await client.proveRunsBatch(matCas, recordedRuns)
   const bundle = await wasiProcessBatchProofBundle(matCas, certificate)
@@ -545,7 +574,7 @@ export async function proveCompileSp1({
 }
 
 /** Parse a bundle of `expectedFormat` and load every blob into a fresh store, checking each against its CAS ref. */
-async function loadBundleBlobs<TCert>(bundle: string | object, expectedFormat: string): Promise<{
+async function loadBundleBlobs<TCert>(bundle: string | object, expectedFormat: string, into?: ContentAddressedStore): Promise<{
   cas: Parameters<typeof verifyWasiProcessProof>[0]
   certificate: TCert
   blobBytes: Map<string, Uint8Array>
@@ -570,7 +599,7 @@ async function loadBundleBlobs<TCert>(bundle: string | object, expectedFormat: s
   ) {
     throw new Error('ZK_PROOF_FORMAT')
   }
-  const { cas, matCas } = createMaterializerCas()
+  const { cas, matCas } = createMaterializerCas(into)
   const blobBytes = new Map<string, Uint8Array>()
   for (const [ref, base64] of Object.entries(parsed.blobs)) {
     if (typeof base64 !== 'string') throw new Error('ZK_PROOF_FORMAT')
@@ -601,6 +630,12 @@ export interface VerifyProcessProofOptions {
   }
 }
 
+/** Which jets and keys a caller trusts, as Chronolog's verifier takes it. */
+function trustedBy({ trustedJetImage, trustedJetImages, expect: _, ...rest }: VerifyProcessProofOptions) {
+  const jets = [...(trustedJetImages ?? []), ...(trustedJetImage === undefined ? [] : [trustedJetImage])]
+  return { ...rest, ...(jets.length === 0 ? {} : { trustedJetImages: new Set(jets) }) }
+}
+
 /**
  * Verify a bundle with Chronolog's pinned verifier: that the pinned proof guest made this run. The
  * runtime can answer otherwise in known cases (docs/ZK_PROCESSES.md, "What verified means"). A jet
@@ -612,36 +647,12 @@ export interface VerifyProcessProofOptions {
  */
 export async function verifyProcessProof(
   bundle: string | object,
-  {
-    trustedJetImage,
-    trustedJetImages,
-    vkAttestations,
-    trustedVkSigners,
-    vkThreshold,
-    compileProofs,
-    trustedVkBindings,
-    salt,
-    expect = {},
-  }: VerifyProcessProofOptions = {},
+  { expect = {}, ...trust }: VerifyProcessProofOptions = {},
 ): Promise<Pick<Awaited<ReturnType<typeof verifyWasiProcessProof>>, 'statement' | 'output' | 'reads'>> {
   const { cas, certificate } = await loadBundleBlobs<WasiProcessProof>(bundle, ZK_PROOF_FORMAT)
-  const mergedJetImages = trustedJetImage !== undefined || trustedJetImages !== undefined
-    ? new Set<string>([
-        ...(trustedJetImages ?? []),
-        ...(trustedJetImage !== undefined ? [trustedJetImage] : []),
-      ])
-    : undefined
   let verdict: Awaited<ReturnType<typeof verifyWasiProcessProof>>
   try {
-    verdict = await verifyWasiProcessProof(cas, certificate, {
-      ...(mergedJetImages !== undefined ? { trustedJetImages: mergedJetImages } : {}),
-      ...(vkAttestations !== undefined ? { vkAttestations } : {}),
-      ...(trustedVkSigners !== undefined ? { trustedVkSigners } : {}),
-      ...(vkThreshold !== undefined ? { vkThreshold } : {}),
-      ...(compileProofs !== undefined ? { compileProofs } : {}),
-      ...(trustedVkBindings !== undefined ? { trustedVkBindings } : {}),
-      ...(salt !== undefined ? { salt } : {}),
-    })
+    verdict = await verifyWasiProcessProof(cas, certificate, trustedBy(trust))
   } catch (error) {
     throw new Error(`ZK_PROOF_INVALID: ${(error as Error).message}`, { cause: error })
   }

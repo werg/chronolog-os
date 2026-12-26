@@ -61,9 +61,7 @@ test('a file written by a command resolves to that command, its author and time,
     source: 'command', factId: row.factId, command: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', cwd: null,
     user: 'ada', principal: row.principal, exitCode: 0, operationId: 'write-notes',
     reads: row.result.reads ?? null, readsOver: null,
-    verification: row.result.verification ?? null,
   }
-  assert.ok(expected.verification && expected.verification.format === 'chronolog-run-verification/v1', 'every OS run records deterministic verification digests')
   assert.deepEqual(await pathProvenance(asks(ada), '/mnt/shared/notes.txt', OS), expected)
 
   // Bob appends: the file's provenance moves to his run, and its history lists both, newest first.

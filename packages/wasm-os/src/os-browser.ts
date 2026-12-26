@@ -29,8 +29,6 @@ import { canonicalJson, resolveTopicDomain } from './internal/util.ts'
 import READ_ONLY_COMMANDS from './read-only-commands.ts'
 
 import type { BindTopicParams, BoundOs, Cas, CasRef, JobMap, JobSpec, KeptRun, LogBranchSubmitResult, OsAccounts, OsApp, OsConfig, OsOwner, OsPackage, OsRun, OsState, OsSubmission, OsSummary, PackageRefs, RunRecord, RunResult, Session } from './shapes.ts'
-import type { LedgerAssuranceTier, LedgerTopicState } from './ledger-topic.ts'
-export type { LedgerAppliedEnvelope, LedgerAssuranceTier, LedgerDisputeRecord, LedgerGovernanceView, LedgerHistoryRow, LedgerPostingRecord, LedgerTopicState } from './ledger-topic.ts'
 /** a session that may bind topics */
 export type OsBindApp = Pick<Session, 'cas' | 'sync' | 'caughtUp' | 'query'> & { session: Pick<import('./shapes.ts').LogSession, 'bindTopic' | 'bindTopics' | 'domainOfTopic' | 'fetchContent'> & Partial<Pick<import('./shapes.ts').LogSession, 'authority'>> }
 
@@ -90,18 +88,6 @@ export {
   processLiveStatus,
 } from './proc-coprocessor.ts'
 export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.ts'
-export {
-  createVerifiableCoprocessor,
-  createVerifiableEnv,
-  createLedgerOsBridge,
-  createVerifiedUiBuild,
-  verifyUiPublication,
-  createAgentAxiomSet,
-  createAgentSession,
-  runVerifiableProgram,
-  verifyVerifiableArtifact,
-  assessWasmVerifiability,
-} from './verifiable.ts'
 
 /** a policy with signers (never `'none'`) */
 export type OsSettlementPolicy = Exclude<import('@chronolog/peer-session').SettlementPolicy, 'none'>
@@ -391,122 +377,6 @@ function osVfsBinding(app: OsBindApp, { accountsTopic, drive, domain, policy, im
   const vfsModule = imports['chronolog/vfs']
   if (vfsModule === undefined) throw new Error('OS_VFS_MODULE_MISSING')
   return { domain, topic: drive, module: vfsModule, imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy), takesFrom: COMMAND_SENDERS, ...RUN_CLOCK } }
-}
-
-const LEDGER_TOPIC_RE = /^ledger(\/[A-Za-z0-9_.-]+)?$/u
-
-export const LEDGER_TOPIC_FORMAT = 'chronolog-os-ledger/v1' as const
-/** Canonical empty state Merkle root (`SHA-256('chronolog/state-empty/v1')`). */
-const EMPTY_LEDGER_STATE_ROOT = '2116f90bf71ad04b3bf5337c1abebbf5453b7799442406ae343e537470ba2ff1'
-
-export interface LedgerTopicStateOptions {
-  allowNegativeAccounts?: readonly string[]
-  trustedEnvRoots?: readonly string[]
-  axiomsRoot?: string | null
-  requireAxiomsMatch?: boolean
-  minAssurance?: LedgerAssuranceTier
-  quarantinedMeasurements?: readonly string[]
-}
-
-/** Canonical initial state for the built-in deterministic verifiable double-entry ledger topic. */
-export function ledgerTopicState({
-  allowNegativeAccounts = [],
-  trustedEnvRoots = [],
-  axiomsRoot = null,
-  requireAxiomsMatch = false,
-  minAssurance = 'signed',
-  quarantinedMeasurements = [],
-}: LedgerTopicStateOptions = {}): LedgerTopicState {
-  const sortUnique = (items: readonly string[]) => [...new Set(items)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  return {
-    format: LEDGER_TOPIC_FORMAT,
-    seq: 0,
-    stateRoot: EMPTY_LEDGER_STATE_ROOT,
-    balances: {},
-    allowNegativeAccounts: sortUnique(allowNegativeAccounts),
-    trustedEnvRoots: sortUnique(trustedEnvRoots),
-    axiomsRoot,
-    requireAxiomsMatch,
-    minAssurance,
-    quarantinedMeasurements: sortUnique(quarantinedMeasurements),
-    appliedEnvelopes: {},
-    appliedEnvelopeOrder: [],
-    seenEnvelopes: {},
-    history: [],
-    disputes: [],
-  }
-}
-
-/** Whether `topic` is a first-class OS ledger topic (`ledger` or `ledger/<name>`). */
-export function isLedgerTopic(topic: string): boolean {
-  return typeof topic === 'string' && LEDGER_TOPIC_RE.test(topic)
-}
-
-async function putOsLedger(app: Pick<OsBindApp, 'cas'>) {
-  const [imports, { ref: module }] = await Promise.all([
-    seedStandardModules(app.cas),
-    import('./reducers.generated.ts').then(({ REDUCERS }) => putPackageDag(app.cas, {
-      name: 'chronolog-os/ledger-topic',
-      version: '1.0.0',
-      runtime: 'esm-quickjs',
-      files: { 'index.mjs': REDUCERS['ledger-topic.mjs'], 'staged-topic.mjs': REDUCERS['staged-topic.mjs'] },
-      exports: { '.': 'index.mjs' },
-      builtins: ['chronolog:crypto'],
-    }, 'public')),
-  ])
-  return { module, imports }
-}
-
-export interface BindOsLedgerTopicOptions {
-  topic?: string
-  domain?: string
-  /** Optional custom ledger reducer package ref; omit to bind the built-in `chronolog-os-ledger/v1` reducer. */
-  module?: string
-  exportName?: string
-  imports?: Record<string, string>
-  builtins?: Record<string, string>
-  config?: Record<string, unknown>
-  initialState?: unknown
-  sync?: boolean
-}
-/**
- * Bind a ledger reducer into the OS domain with `{ takesFrom: COMMAND_SENDERS, ...RUN_CLOCK, ...config }`
- * so `os/<name>` commands and processes can atomically stage verified postings to it.
- * Defaults to the built-in deterministic verifiable double-entry ledger (`chronolog-os-ledger/v1`)
- * when `module` is omitted.
- */
-export async function bindOsLedgerTopic(app: OsBindApp, {
-  topic = 'ledger',
-  domain,
-  module,
-  exportName,
-  imports,
-  builtins,
-  config = {},
-  initialState,
-  sync = true,
-}: BindOsLedgerTopicOptions = {}): Promise<string> {
-  if (!isLedgerTopic(topic)) throw new Error(`OS_LEDGER_TOPIC_INVALID:${topic}`)
-  if (module !== undefined && (typeof module !== 'string' || !module)) throw new Error('OS_LEDGER_MODULE_REQUIRED')
-  const resolvedDomain = resolveTopicDomain(app, topic, domain)
-  const useBuiltIn = module === undefined
-  const builtIn = useBuiltIn ? await putOsLedger(app) : null
-  const resolvedModule = useBuiltIn ? (builtIn as NonNullable<typeof builtIn>).module : module
-  const resolvedImports = imports ?? (builtIn ? builtIn.imports : await seedStandardModules(app.cas))
-  const resolvedInitialState = initialState !== undefined ? initialState : (useBuiltIn ? ledgerTopicState() : undefined)
-  const bound = await app.session.bindTopic({
-    domain: resolvedDomain,
-    topic,
-    module: resolvedModule,
-    imports: resolvedImports,
-    ...(exportName !== undefined ? { exportName } : {}),
-    ...(builtins !== undefined ? { builtins } : {}),
-    config: { takesFrom: COMMAND_SENDERS, ...RUN_CLOCK, ...config },
-    ...(resolvedInitialState !== undefined ? { initialState: resolvedInitialState } : {}),
-  })
-  if (bound.ok === false) throw new Error(`OS_LEDGER_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
-  if (sync) await app.sync()
-  return topic
 }
 
 /** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. */
@@ -1117,18 +987,10 @@ export async function osWriteCapability(app: OsApp, topic: string, domain?: stri
   const mayWrite = (t: string) => !joined || typeof authority?.can !== 'function' || typeof me !== 'string' ||
     authority.can(me, 'write', t, Number.MAX_SAFE_INTEGER)
   if (writes !== null) return [...new Set(writes.map(String))].filter(mayWrite).sort()
-  const genesisTopics = app.genesis?.domains?.find?.(d => d.domain === resolvedDomain)?.topics ?? []
-  const boundLedgerTopics: string[] = []
-  const bindings = authority?.latest?.()?.registers?.bindings
-  if (bindings && typeof bindings.entries === 'function') {
-    for (const [boundName, binding] of bindings.entries()) {
-      if (binding?.domain === resolvedDomain && isLedgerTopic(boundName)) boundLedgerTopics.push(boundName)
-    }
-  }
-  const topics = [...new Set([...genesisTopics, ...boundLedgerTopics])]
+  const topics = app.genesis?.domains?.find?.(d => d.domain === resolvedDomain)?.topics ?? []
   const environment = (await app.query(topic, { query: 'environment' }).catch(() => null) as Pick<OsState, 'policy'> | null)
   const policy = Array.isArray(environment?.policy?.writes) ? new Set(environment.policy.writes) : null
-  return topics.filter(t => (policy !== null ? policy.has(t) : (STANDARD_WRITES.test(t) || isLedgerTopic(t))) && mayWrite(t)).sort()
+  return topics.filter(t => (policy !== null ? policy.has(t) : STANDARD_WRITES.test(t)) && mayWrite(t)).sort()
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists. */

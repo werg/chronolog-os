@@ -201,6 +201,10 @@
       "types": "./dist/provenance.d.ts",
       "default": "./dist/provenance.js"
     },
+    "./run-record": {
+      "types": "./dist/run-record.d.ts",
+      "default": "./dist/run-record.js"
+    },
     "./shapes": {
       "types": "./dist/shapes.d.ts",
       "default": "./dist/shapes.js"
@@ -208,46 +212,6 @@
     "./friendly-errors": {
       "types": "./dist/friendly-errors.d.ts",
       "default": "./dist/friendly-errors.js"
-    },
-    "./verifiable": {
-      "types": "./dist/verifiable.d.ts",
-      "default": "./dist/verifiable.js"
-    },
-    "./verifiable-lane": {
-      "types": "./dist/verifiable-lane.d.ts",
-      "default": "./dist/verifiable-lane.js"
-    },
-    "./verifiable-env": {
-      "types": "./dist/verifiable-env.d.ts",
-      "default": "./dist/verifiable-env.js"
-    },
-    "./verifiable-dispute": {
-      "types": "./dist/verifiable-dispute.d.ts",
-      "default": "./dist/verifiable-dispute.js"
-    },
-    "./verifiable-tee": {
-      "types": "./dist/verifiable-tee.d.ts",
-      "default": "./dist/verifiable-tee.js"
-    },
-    "./verifiable-http": {
-      "types": "./dist/verifiable-http.d.ts",
-      "default": "./dist/verifiable-http.js"
-    },
-    "./verifiable-circuits": {
-      "types": "./dist/verifiable-circuits.d.ts",
-      "default": "./dist/verifiable-circuits.js"
-    },
-    "./verifiable-ui": {
-      "types": "./dist/verifiable-ui.d.ts",
-      "default": "./dist/verifiable-ui.js"
-    },
-    "./verifiable-agents": {
-      "types": "./dist/verifiable-agents.d.ts",
-      "default": "./dist/verifiable-agents.js"
-    },
-    "./verifiable-ledger": {
-      "types": "./dist/verifiable-ledger.d.ts",
-      "default": "./dist/verifiable-ledger.js"
     }
   },
   "files": [

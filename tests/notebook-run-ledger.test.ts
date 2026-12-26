@@ -32,8 +32,7 @@ Object.assign(globalThis, {
         const procs = { ...(state?.procs ?? {}) }
         if (action === 'spawn') procs[pid] = { pid, status: 'waiting', stdout: '' }
         else if (action === 'deliver' || action === 'step') {
-          const cur = procs[pid]
-          const proc = { pid: cur?.pid ?? pid, status: cur?.status ?? 'waiting', stdout: cur?.stdout ?? '', yielded: cur?.yielded, deltaFact: tx.factId, stdoutDelta: '' }
+          const proc = { pid, status: 'waiting', stdout: '', ...procs[pid], deltaFact: tx.factId, stdoutDelta: '' }
           const request = action === 'deliver' ? JSON.parse(tx.payload.data!) as { id: string, cell: string, source: string } : proc.yielded
           if (request && (request.source !== 'slow' || action === 'step')) {
             const outputs = [{ output_type: 'stream', name: 'stdout', text: request.source.toUpperCase() + '\n' }]
