@@ -96,15 +96,20 @@ export async function publishCore(/** @type {Session} */ app, /** @type {{ relea
     else settling.push(() => ownPublication(app, { topic, name, version, pkgRef: ref }))
   }
   if (mirror) await mirrorPackages(app.cas, mirror, Object.values(releases).map(p => p.ref))
-  // Submit every release at once. None waits for finality: the locks name releases that resolve
+  // One release after another, each written and voted on before the next. Written all at once, the
+  // last of many reach the voters after their time: they are written again, are not here meanwhile,
+  // and may be refused as late. This is no wait for finality: the locks name releases that resolve
   // here already, and `settlement` reports, per release, how the log settled its claim.
-  const results = await Promise.allSettled([...settling.map(own => own()), ...pending.map(item => publishRegistryPackage(app, { ...item, domain, topic }))])
-  const failed = results.find(r => r.status === 'rejected')
-  if (failed) throw failed.reason
+  const results = []
+  for (const own of settling) results.push(await own())
+  for (const item of pending) {
+    results.push(await publishRegistryPackage(app, { ...item, domain, topic }))
+    await app.sync()
+  }
   /** @type {Record<string, SignedCoreLock>} */
   const locks = {}
   for (const [preset, versions] of plans) locks[preset] = await signCoreLock(app, { preset: /** @type {keyof typeof presets} */ (preset), versions, topic })
-  const claims = /** @type {PromiseFulfilledResult<import('../wasm-os/src/registry.mjs').PendingPublication | null>[]} */ (results).map(r => r.value).filter(claim => claim != null) // a rejection threw above
+  const claims = results.filter(claim => claim != null) // a release published elsewhere from this key has no claim here
   const settlement = Promise.all(claims.map(claim => claim.settlement.then(result => ({ name: claim.name, version: claim.version, ...result }))))
   return { locks, published: pending.map(p => p.name), status: claims.length ? 'pending' : 'confirmed', settlement }
 }
