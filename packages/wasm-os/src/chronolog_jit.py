@@ -52,6 +52,8 @@ FUNC_GLOBALS, FUNC_BUILTINS, FUNC_CODE, FUNC_CLOSURE = 8, 12, 24, 36
 CODE_CONSTS, CODE_NAMES, CODE_CODE, FRAME_FRAME, FRAME_INSTRUCTION = 12, 16, 124, 12, 28
 TS_BREAKER, TS_RECURSION, TS_C_RECURSION, TS_PROFILE, TS_TRACE = 12, 28, 36, 56, 60
 _MAX_CODES = 8
+# A process loads up to 1,024 libraries, extension modules among them. After this many functions, no more is compiled unasked.
+_MAX_UNASKED = 512
 
 
 _BYTES = [bytes([n]) for n in range(128)]
@@ -1509,7 +1511,7 @@ def find_function(code: types.CodeType, frame: types.FrameType) -> types.Functio
 
 def tier_up(code: types.CodeType, frame: types.FrameType) -> bool:
     """Compile the function that `frame` calls, for the types of its arguments now. Later calls run it."""
-    fn = find_function(code, frame)
+    fn = find_function(code, frame) if _STATS["compiled"] < _MAX_UNASKED else None
     if fn is None or sys.gettrace() is not None or sys.getprofile() is not None:
         return False
     import chronolog_kernels

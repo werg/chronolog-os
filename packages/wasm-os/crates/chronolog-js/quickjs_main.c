@@ -384,7 +384,7 @@ static int stops_script(JSContext *ctx, void *opaque) {
 static JSValue js_watch(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val; (void)argc;
     JS_ToUint32(ctx, &signals_taken, argv[0]);
-    if (JS_ToBool(ctx, argv[1])) JS_SetInterruptHandler(JS_GetRuntime(ctx), stops_script, NULL);
+    if (JS_ToBool(ctx, argv[1])) { JS_SetInterruptHandler(JS_GetRuntime(ctx), stops_script, NULL); chronolog_jit_general = 1; }
     return JS_UNDEFINED;
 }
 
@@ -1186,7 +1186,8 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
         {"checkScript", js_check_script, 2}, {"wasm", js_wasm, 2}, {"at", js_at, 3}, {"digest", js_digest, 3}, {"derive", js_derive, 5}, {"scrypt", js_scrypt, 6},
         {"context", js_async_context, 0}, {"realm", js_realm, 0}, {"evalIn", js_eval_in, 3},
         {"flateOpen", js_flate_open, 6}, {"flateRun", js_flate_run, 3}, {"flateReset", js_flate_reset, 1}, {"flateClose", js_flate_close, 1}, {"crc32", js_crc32, 2},
-        {"jitBind", js_jit_bind, 4},
+        {"jitBind", js_jit_bind, 4}, {"jitAttach", js_jit_attach, 3}, {"jitInspect", js_jit_inspect, 1},
+        {"jitOpcodes", js_jit_opcodes, 0}, {"jitSetEnabled", js_jit_set_enabled, 1}, {"jitGetEnabled", js_jit_get_enabled, 0},
     };
     for (size_t i = 0; i < sizeof natives / sizeof *natives; i++)
         JS_SetPropertyStr(ctx, host, natives[i].name, JS_NewCFunction(ctx, natives[i].fn, natives[i].name, natives[i].length));
@@ -1295,12 +1296,14 @@ static const JSMallocFunctions WASI_MF = {
 };
 
 int main(int argc, char **argv) {
+    init_chronolog_jit_env();
     terminal_waits = getenv("CHRONOLOG_TERMINAL") != NULL;
     unsetenv("CHRONOLOG_TERMINAL");
     JSRuntime *rt = JS_NewRuntime2(&WASI_MF, NULL);
     JS_SetMaxStackSize(rt, STACK_LIMIT);
     JSContext *ctx = JS_NewContext(rt);
     install_globals(ctx, 0, NULL);
+    js_jit_builtins_raw(ctx);
     JS_SetModuleLoaderFunc(rt, resolve_module, load_module, NULL);
     JS_SetHostPromiseRejectionTracker(rt, rejected, NULL);
     int exit_code = 0;

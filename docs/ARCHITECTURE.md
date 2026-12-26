@@ -9,7 +9,7 @@ contract:
      Edge workers, laptops, and servers.
    - Ships `chronolog-shell.wasm` (3.8 MiB Rust shell + 35+ coreutils + CAS-native `git` + structured
      `result.cwd`) plus unified `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) `/pkg/*` packages:
-     QuickJS-NG `js.wasm` (3.4 MiB), `jaq` `jq.wasm` (997 KiB), Oxc `tendril-build.wasm` (2.1 MiB
+     QuickJS-NG `js.wasm` (1.6 MiB), `jaq` `jq.wasm` (997 KiB), Oxc `tendril-build.wasm` (2.1 MiB
      page builder + transpiler + reducer linter + `/pkg/ast`), SQLite `sqlite3.wasm` (1.4 MiB),
      and the image's CPython 3.13 (`/pkg/python3`, with IPython and PyPI pure-wheel CAS `libRoot` mounts).
    - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)

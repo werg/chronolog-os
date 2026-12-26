@@ -228,7 +228,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 ## Wasm runtimes and tools
 
 - **`chronolog-shell.wasm`** (~3.8 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
-- **`js.wasm`** (3.4 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`), deterministic JS-to-Wasm compilation (`chronolog.jit` / `node:jit`, `node --jit`, `CHRONOLOG_JIT=1`), and `chronolog.*` for the log. `js.continuation.wasm` (3.8 MiB) is the same as a job program, for a terminal.
+- **`js.wasm`** (1.6 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`), a compiler for hot functions ([below](#compiled-javascript)), and `chronolog.*` for the log. `js.continuation.wasm` (4.2 MiB) is the same as a job program, for a terminal.
 - **`jq.wasm`** (997 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (626 KiB) & **`fd.wasm`** (537 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
 - **`tendril-build.wasm`** (2.1 MiB): Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner.
@@ -251,6 +251,16 @@ A compiled function does what the interpreter does. It is the same object, uses 
 - `CHRONOLOG_JIT=0` leaves everything to the interpreter. `chronolog_jit.stats()` says what was compiled and how many calls ran compiled.
 - `@chronolog_jit.jit` compiles a function at once, by its annotations or `types={'n': 'int', 'data': 'list_float'}`. It also takes functions that work with other objects. Those only save the interpreter's own work, 10 to 30 percent, and have no frame of their own for `sys._getframe()` or a debugger, so they are not compiled unasked.
 - NumPy and other extension modules are compiled code already. Python code around them that uses their objects stays in the interpreter.
+
+### Compiled JavaScript
+
+`node` compiles hot functions to WebAssembly too. When it does is counted and not timed, so every device compiles at the same call.
+
+- A function that calculates with numbers and typed arrays gets fast code after about 4,000 rounds of its loops or calls of itself, or 16,000 other calls. Its loops then run 5 to 7 times faster. Where a call meets something else (another type, an index out of range), its stores are taken back and the interpreter runs that call from its start.
+- A function that works with objects, strings and arrays gets general code after 16,000 rounds. It needs 2 to 8 times less fuel; its time changes little, from 12 percent more to 50 percent less.
+- A loop in a function that is called only once stays in the interpreter. So does everything after a program has replaced built-in functions that the compiler uses.
+
+`CHRONOLOG_JIT=0` or `node --no-jit` leaves everything to the interpreter. `chronolog.jit` (`node:jit`) has `stats()`, which says what was compiled, and `compile(fn, types)`, which compiles at once or throws. At a prompt only general code runs, because Ctrl-C can stop it. A process compiles up to 512 functions by itself, and Python likewise.
 
 The host needs the matching `@chronolog/peer-session` runtime. In this
 checkout, `npm ci --ignore-scripts` installs the exact version in the root `package.json`.

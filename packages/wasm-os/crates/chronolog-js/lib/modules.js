@@ -165,8 +165,7 @@ Object.assign(Module.prototype, {
   },
   _compile(source, file) {
     const body = source.startsWith('#!') ? '//' + source : source
-    const src = load('jit').isEnabled() ? load('jit').transformSource(body) : body
-    const wrapped = Module.wrapper[0] + src + Module.wrapper[1]
+    const wrapped = Module.wrapper[0] + body + Module.wrapper[1]
     native.compile(wrapped, file).call(this.exports, this.exports, makeRequire(file, this), this, file, path.dirname(file))
   },
   isPreloading: false,
@@ -282,7 +281,7 @@ function moduleSource(name) {
   let source
   try { source = fs.readFileSync(name, 'utf8') } catch { throw unknown(name, null, 'ERR_MODULE_NOT_FOUND') }
   const kind = kindOf(name, source)
-  if (kind === 'module') return load('jit').isEnabled() ? load('jit').transformSource(source) : source
+  if (kind === 'module') return source
   if (kind === 'json') return 'export default ' + JSON.stringify(JSON.parse(source))
   return wrapper(name, loadFile(name, null))
 }

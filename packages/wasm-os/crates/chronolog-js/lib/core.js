@@ -349,6 +349,7 @@
     main: args => load('main').main(args),
     resolve: (base, name) => load('modules').resolveImport(base, name),
     load: name => load('modules').moduleSource(name),
+    jitCompile: (fn, argHints, general) => load('jit').compileBytecode(fn, argHints, general),
     ticks() {
       for (let i = 0; i < ticks.length; i++) {
         const [fn, args, context] = ticks[i]

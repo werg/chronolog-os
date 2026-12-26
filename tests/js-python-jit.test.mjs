@@ -67,98 +67,193 @@ async function runPyProc(code, { env = { HOME: '/tmp' } } = {}) {
   return output
 }
 
-test('JavaScript compiles to deterministic Wasm side modules with deopt fallback and large speedup', { timeout: 60_000 }, async () => {
+/**
+ * Functions with the calls they get. `tier` is the code that `CHRONOLOG_JIT=eager` must have made of it
+ * by its third call: 1 fast code, 2 general code, 12 general code after the fast code gave up, '' none.
+ * @type {Record<string, { tier: string, source: string, calls: string }>}
+ */
+const SAME = {
+  'what overflows, -0 and the remainder': {
+    tier: '1', source: 'function f(a, b) { return -a * 0 + (a | 0) + (a >>> b) + (a * b | 0) + 1 / (a % b) + (a << 31 >> b) }',
+    calls: '[1, 2], [3, 5], [2, 3], [4294967296.5, 3], [1e300, 33], [-7, 7], [9007199254740993, 3], [NaN, Infinity], [-0, 5], [-2147483648, -1]',
+  },
+  'a sign of zero': { tier: '1', source: 'function f(a, b) { return a % b }', calls: '[1, 2], [2, 2], [3, 2], [-4, 2], [-0, 1], [5, 0], [5, Infinity], [1e300, 7]' },
+  'a comparison returns a boolean': { tier: '1', source: 'function f(a, b) { return a < b }', calls: '[1, 2], [2, 1], [1, 1], [NaN, 1]' },
+  'comparisons with NaN': {
+    tier: '1', source: 'function f(a, b) { let n = 0; if (a < b) n += 1; if (!(a < b)) n += 2; if (a !== b) n += 4; if (a >= b) n += 8; if (a) n += 16; return n }',
+    calls: '[1, 2], [2, 1], [1, 1], [NaN, 1], [NaN, NaN], [0, -0]',
+  },
+  'a constant that is 0 as an int32': { tier: '1', source: 'function f(a) { if (4294967296) return a; return -a }', calls: '[1], [2], [3], [4]' },
+  'no return': { tier: '1', source: 'function f(a) { if (a > 2) return a }', calls: '[1], [2], [3], [4]' },
+  'a block has its own variables': {
+    tier: '1', source: 'function f(a) { let x = 1; { let x = a; x++ } for (let x = 5; x < 7; x++) a += x; return x + a }', calls: '[1], [2], [3], [4]',
+  },
+  'a variable before its declaration': { tier: '2', source: 'function f(a) { if (a > 2) x = 1; let x = a; return x }', calls: '[1], [2], [3], [1]' },
+  'an assignment to a constant': { tier: '', source: 'function f(a) { const c = 1; if (a > 2) c = 2; return c }', calls: '[1], [2], [3], [4]' },
+  'an index is computed once': {
+    tier: '1', source: 'function f(t) { let i = 0; t[i++] += 5; t[i++] *= 3; return i }', calls: '[new Int32Array(3).fill(2)], [new Int32Array(3).fill(3)], [new Int32Array(3).fill(4)], [new Int32Array(3).fill(5)]',
+  },
+  'what a typed array makes of a number': {
+    tier: '1', source: 'function f(t, v) { for (let i = 0; i < t.length; i++) t[i] = v * (i + 1); return t[1] }',
+    calls: ['Uint8Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array'].map(type => `[new ${type}(3), 7]`).join(', '),
+  },
+  'numbers out of the range of a Uint8Array': {
+    tier: '1', source: 'function f(t, v) { t[0] = v; t[1] = -v; t[2] = v * 1.5; return t[0] }',
+    calls: '[new Uint8Array(3), 7], [new Uint8Array(3), 300], [new Uint8Array(3), 255.9], [new Uint8Array(3), 1e20], [new Uint8Array(3), NaN], [new Uint8Array(3), -Infinity]',
+  },
+  'a Uint32Array holds more than an int32': {
+    tier: '1', source: 'function f(t, v) { t[0] = v; t[1] = t[0] + 1; return t[0] * 2 }',
+    calls: '[new Uint32Array(2), 7], [new Uint32Array(2), 4294967295], [new Uint32Array(2), -1], [new Uint32Array(2), 2147483648]',
+  },
+  'an index with a fraction, below 0 or past the end': {
+    tier: '1', source: 'function f(t, i) { t[i] = 9; return i + t[0] }',
+    calls: '[new Float64Array(2), 0], [new Float64Array(2), 1], [new Float64Array(2), 0], [new Float64Array(2), 0.5], [new Float64Array(2), -1], [new Float64Array(2), 2], [new Float64Array(2), 4294967296]',
+  },
+  'stores are taken back before the interpreter starts again': {
+    tier: '1', source: 'function f(t, n) { let s = 0; for (let i = 0; i < n; i++) { t[i] += 1; s += t[i + 1] } return s }',
+    calls: '[new Int32Array(200), 3], [new Int32Array(200), 4], [new Int32Array(200), 5], [new Int32Array(200), 200], [new Int32Array(200), 90]',
+  },
+  'arguments of another type': {
+    tier: '1', source: 'function f(a, b) { return a + b }', calls: "[1, 2], [2, 3], [3, 4], ['a', 1], [true, 1], [undefined, 1], [null, 1], [1n, 2n], [1]",
+  },
+  'what gives up often is compiled no more as fast code': {
+    tier: '12', source: 'function f(a, b) { return a + b }', calls: `[1, 2], [2, 3], [3, 4], ${Array.from({ length: 12 }, (_, i) => `['s', ${i}]`).join(', ')}`,
+  },
+  'objects, strings and arrays': {
+    tier: '2', source: "function f(o, list) { let s = ''; for (let i = 0; i < list.length; i++) { o['k' + i] = list[i] * 2; s += i + '_' } o.n++; return [s, o.k1, -o.n] }",
+    calls: '[{ n: 1 }, [1, 2]], [{ n: 1.5 }, [3, 4]], [{ n: 7n }, [3, 4]], [{ n: 2147483647 }, [3, 1e300]], [{}, []]',
+  },
+  'errors with their message and line': {
+    tier: '2', source: 'function f(o) {\n  const v = o.a\n  return v.b\n}', calls: '[{ a: { b: 1 } }], [{ a: 2 }], [{ a: {} }], [{}], [null]',
+  },
+  'integers of 32 bits as general code': {
+    tier: '2', source: 'function f(o) { let s = o.s; for (let i = 0; i < 9; i++) { s = (s * 31 + i) | 0; s ^= s >>> 3; s = s % 1000 - i } return s }', calls: "[{ s: 1 }], [{ s: 2 }], [{ s: 3 }], [{ s: 1e12 }], [{ s: -0 }], [{ s: 'x' }], [{ s: 5n }]",
+  },
+}
+
+const SHOW = `
+const show = v => Object.is(v, -0) ? '-0' : v && typeof v === 'object' ? Object.prototype.toString.call(v) + Object.keys(v).map(k => k + '=' + show(v[k])) : typeof v + ' ' + String(v)
+const outcome = (f, args) => { try { return show(f(...args)) } catch (e) { return 'throws ' + e.name + ': ' + e.message + e.stack } }
+`
+
+test('a compiled JavaScript function gives what the interpreter gives', { timeout: 120_000 }, async () => {
+  const script = `${SHOW}
+    const stats = () => require('node:jit').stats().functions, results = {}, tiers = {}
+    ${Object.entries(SAME).map(([name, { source, calls }]) => `{
+      const before = stats().length
+      const f = ${source}
+      results[${JSON.stringify(name)}] = [${calls}].map(args => [outcome(f, args), show(args)])
+      tiers[${JSON.stringify(name)}] = stats().slice(before).filter(s => s.name === 'f').map(s => s.tier).join('')
+    }`).join('\n')}
+    console.log(JSON.stringify({ results, tiers }))`
+  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout)
+  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout)
+  assert.deepEqual(compiled.results, interpreted.results)
+  assert.deepEqual(compiled.tiers, Object.fromEntries(Object.entries(SAME).map(([name, { tier }]) => [name, tier])))
+  assert.deepEqual(new Set(Object.values(interpreted.tiers)), new Set(['']))
+  // One of them by its values, so that both are not wrong alike
+  assert.deepEqual(interpreted.results['a sign of zero'].map((/** @type {string[]} */ r) => r[0]),
+    ['number 1', 'number 0', 'number 1', '-0', '-0', 'number NaN', 'number 5', 'number 1'])
+})
+
+test('JavaScript loops compile by themselves and take less than a tenth of the fuel', { timeout: 120_000 }, async () => {
   const script = `
-    const jit = require('node:jit');
-    if (jit !== chronolog.jit) throw new Error('module identity mismatch');
+    function sum(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 3 + 1; return s }
+    function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s }
+    function fib(n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2) }
+    function names(o, n) { for (let i = 0; i < n; i++) o.last = 'n' + i; return o.last }
+    function small(a, b) { return a * 2 + b }
+    const a = Float64Array.from({ length: 5000 }, (_, i) => i / 4)
+    let x = 0
+    for (let i = 0; i < 200; i++) x = sum(5000) + dot(a, a)
+    for (let i = 0; i < 1000; i++) x = small(x, i) % 1000
+    const out = [x, fib(22), names({}, 9000), names({}, 9000), names({}, 9000)]
+    console.log(JSON.stringify({ out, compiled: chronolog.jit.stats().functions.map(f => f.name + ' ' + f.tier) }))`
+  const on = await runJs(script), again = await runJs(script)
+  const off = await runJs(script, { args: ['node', '--no-jit', '-e', script] })
+  assert.deepEqual([again.stdout, again.usage.wasmOps], [on.stdout, on.usage.wasmOps], 'every device compiles at the same call')
+  const compiled = JSON.parse(on.stdout), interpreted = JSON.parse(off.stdout)
+  assert.deepEqual(compiled.out, interpreted.out)
+  // `small` has not run often enough to be worth it
+  assert.deepEqual(compiled.compiled, ['sum 1', 'dot 1', 'fib 1', 'names 2'])
+  assert.deepEqual(interpreted.compiled, [])
+  assert.ok(off.usage.wasmOps > 10 * on.usage.wasmOps, `${on.usage.wasmOps} compiled, ${off.usage.wasmOps} interpreted`)
+})
 
-    function sumLoop(n) {
-      let s = 0;
-      for (let i = 0; i < n; i++) s += i * 3 + 1;
-      return s;
+test('a JavaScript program with more hot functions than a process loads libraries runs to its end', { timeout: 120_000 }, async () => {
+  const script = `
+    let x = 0
+    for (let k = 0; k < 1100; k++) {
+      const f = new Function('n', 'return n * 3 + ' + k)
+      for (let i = 0; i < 4; i++) x = (x + f(i)) % 1000003
     }
-    function fib(n) {
-      if (n <= 1) return n;
-      return fib(n - 1) + fib(n - 2);
-    }
-    function sieve(n, buf) {
-      for (let i = 2; i < n; i++) buf[i] = 1;
-      let p = 2;
-      while (p * p < n) {
-        if (buf[p]) for (let j = p * p; j < n; j += p) buf[j] = 0;
-        p++;
-      }
-      let c = 0;
-      for (let i = 2; i < n; i++) if (buf[i]) c++;
-      return c;
-    }
-    function dot(a, b) {
-      let s = 0;
-      for (let i = 0; i < a.length; i++) s += a[i] * b[i];
-      return Math.sqrt(s);
-    }
-    function helper(x) { return (Math.imul(x, 1103515245) + 12345) & 0x7fffffff; }
-    function chain(n, seed) {
-      let x = seed;
-      for (let i = 0; i < n; i++) x = helper(x);
-      return x;
-    }
+    console.log(JSON.stringify([x, chronolog.jit.stats().functions.length]))`
+  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout)
+  assert.deepEqual(JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout), [interpreted[0], 512])
+  assert.equal(interpreted[1], 0)
+})
 
-    const sumJit = jit.compile(sumLoop);
-    const fibJit = jit.compile(fib);
-    const sieveJit = jit.compile(sieve, { buf: 'Uint8Array' });
-    const dotJit = jit.compile(dot, { a: 'Float64Array', b: 'Float64Array' });
-    const mod = jit.compileAll({ helper, chain });
-    const addJit = jit.compile((a, b) => a + b);
+test('compiled JavaScript functions stay themselves and call what their names mean now', { timeout: 120_000 }, async () => {
+  const script = `${SHOW}
+    globalThis.twice = function (x) { return x * 2 }
+    function half(x) { return x > 1 ? half(x / 2) + 1 : x }
+    function root(x) { return Math.sqrt(x) + Math.floor(x / 2) }
+    function uses(x) { return twice(x) + 1 }
+    function Box(x) { this.x = x; return x + 1 }
+    let depth = 0
+    globalThis.deep = function (n) { depth = n; return deep(n + 1) + 1 }
+    function kernel(n) { return n > 1e9 ? 0 : kernel(n + 1) + 1 }
+    const out = [], log = (...v) => out.push(v.map(show).join())
+    const source = root.toString()
+    for (let i = 0; i < 5; i++) log(root(i), uses(i), half(i * 9), outcome(Box, [i]))
+    log(root.toString() === source, root.name, root.length, Object.keys(root).length, new Box(3) instanceof Box, new Box(3).x)
+    for (let i = 0; i < 4; i++) { try { deep(0) } catch (e) { log(e.name, e.message, depth) } }
+    for (let i = 0; i < 4; i++) { try { log(kernel(0)) } catch (e) { log(e.name, e.message) } }
+    const first = half
+    half = x => 1000
+    log(first(64))
+    globalThis.twice = x => 'other' + x
+    log(uses(4))
+    const sqrt = Math.sqrt
+    Math.sqrt = x => -x
+    log(root(16))
+    Math.sqrt = sqrt
+    log(root(16))
+    globalThis.Math = { sqrt: () => 5, floor: () => 6 }
+    log(root(16))
+    // The compiler is JavaScript too: it does not run what a program puts in the place of a built-in function
+    const { map } = Array.prototype
+    let seen = 0
+    Array.prototype.map = function (...args) { seen++; return map.apply(this, args) }
+    const late = x => x + 1
+    for (let i = 0; i < 5; i++) late(i)
+    const calls = seen
+    Array.prototype.map = map
+    log(calls)
+    console.log(JSON.stringify({ out, compiled: require('node:jit').stats().functions.map(f => f.name + ' ' + f.tier) }))`
+  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout)
+  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout)
+  assert.deepEqual(compiled.out, interpreted.out)
+  assert.deepEqual([...interpreted.out.slice(5, 6), ...interpreted.out.slice(14, 18), interpreted.out.at(-1)], [
+    'boolean true,string root,number 1,number 0,boolean true,number 3', 'number 1001', 'string other41', 'number -8', 'number 12', 'number 0',
+  ])
+  assert.deepEqual(compiled.compiled, ['half 1', 'root 1', 'uses 2', 'fn_0 1', 'Box 2', '<anonymous> 2', 'kernel 1', 'kernel 2'])
 
-    // Exact semantics + deopt fallback (non-number args, missing args, out-of-bounds TypedArray)
-    if (sumJit(1000) !== sumLoop(1000)) throw new Error('sumLoop');
-    if (fibJit(20) !== 6765) throw new Error('fib');
-    if (mod.chain(200, 42) !== chain(200, 42)) throw new Error('compileAll');
-    if (addJit(3, 4) !== 7) throw new Error('arrow num');
-    if (addJit('hi ', 'there') !== 'hi there') throw new Error('arrow string deopt');
-    if (!Number.isNaN(addJit(1))) throw new Error('missing arg deopt');
-
-    const b1 = new Uint8Array(20000), b2 = new Uint8Array(20000);
-    if (sieveJit(20000, b1) !== sieve(20000, b2)) throw new Error('sieve');
-    // Out-of-bounds read deopts back to JS (returns undefined)
-    const readAt = jit.compile(function readAt(arr, i) { return arr[i]; }, { arr: 'Uint8Array' });
-    if (readAt(b1, 2) !== 1 || readAt(b1, 99999) !== undefined) throw new Error('oob deopt');
-
-    const fa = new Float64Array(4000), fb = new Float64Array(4000);
-    for (let i = 0; i < fa.length; i++) { fa[i] = (i % 17) * 0.25; fb[i] = ((i * 3) % 13) * 0.5; }
-    if (Math.abs(dotJit(fa, fb) - dot(fa, fb)) > 1e-9) throw new Error('dot');
-
-    // Measure speedup via deterministic work clock
-    const t0 = process.hrtime.bigint();
-    const a = sumLoop(500000);
-    const t1 = process.hrtime.bigint();
-    const b = sumJit(500000);
-    const t2 = process.hrtime.bigint();
-    if (a !== b) throw new Error('500k sum');
-    const speedup = Number(t1 - t0) / Math.max(Number(t2 - t1), 1);
-    console.log(JSON.stringify({ ok: true, speedup: Math.round(speedup), compiled: jit.stats().compiled }));
-  `
-  const r1 = await runJs(script)
-  const r2 = await runJs(script)
-  assert.equal(r1.stdout, r2.stdout, 'deterministic output across runs')
-  assert.equal(r1.usage.wasmOps, r2.usage.wasmOps, 'deterministic fuel/ops across runs')
-  const parsed = JSON.parse(r1.stdout.trim())
-  assert.equal(parsed.ok, true)
-  assert.ok(parsed.speedup >= 50, `expected >=50x JS JIT speedup, got ${parsed.speedup}x`)
-
-  // Transparent auto-JIT on an unmodified JS script via `node --jit` and `CHRONOLOG_JIT=1`
-  const plainScript = `
-    function hotSum(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 3 + 1; return s; }
-    console.log(JSON.stringify({ val: hotSum(400000), compiled: chronolog.jit.stats().compiled }));
-  `
-  const interp = await runJs(plainScript)
-  const autoFlag = await runJs(plainScript, { args: ['node', '--jit', '-e', plainScript] })
-  const autoEnv = await runJs(plainScript, { env: { PWD: '/tmp', CHRONOLOG_JIT: '1' } })
-  assert.equal(JSON.parse(interp.stdout).val, JSON.parse(autoFlag.stdout).val)
-  assert.equal(JSON.parse(autoFlag.stdout).compiled, 1)
-  assert.equal(JSON.parse(autoEnv.stdout).compiled, 1)
-  assert.ok(autoFlag.usage.wasmOps < interp.usage.wasmOps / 10, `expected >10x fuel reduction under --jit (${autoFlag.usage.wasmOps} vs ${interp.usage.wasmOps})`)
+  // The explicit call: the same checks, and what cannot be compiled exactly is refused
+  const explicit = await runJs(`${SHOW}
+    const jit = require('node:jit')
+    if (jit !== chronolog.jit) throw new Error('another module')
+    const helper = x => (Math.imul(x, 1103515245) + 12345) & 0x7fffffff
+    const m = jit.compileAll({ helper: function helper(x) { return (Math.imul(x, 1103515245) + 12345) & 0x7fffffff }, chain: function chain(n, x) { for (let i = 0; i < n; i++) x = helper(x); return x } })
+    let x = 42
+    for (let i = 0; i < 200; i++) x = helper(x)
+    const read = jit.compile(function read(t, i) { return t[i] }, { t: 'Uint8Array' }), t = Uint8Array.of(7, 8)
+    const add = jit.compile((a, b) => a + b)
+    const refused = f => { try { jit.compile(f); return 'compiled' } catch (e) { return e.message.split(':')[0] } }
+    console.log(JSON.stringify([m.chain(200, 42) === x, show(read(t, 1)), show(read(t, 2)), show(add(1, 2)), show(add('a', 1)), show(add(1)),
+      refused(a => { const c = 1; c = a; return c }), refused(o => o.x), refused(a => a ? a : 'none')]))`)
+  assert.deepEqual(JSON.parse(explicit.stdout), [true, 'number 8', 'undefined undefined', 'number 3', 'string a1', 'number NaN',
+    'JS_JIT_UNSUPPORTED', 'JS_JIT_UNSUPPORTED', 'JS_JIT_UNSUPPORTED'])
 })
 
 test('Python compiles hot functions by itself, with the same results and a tenth of the work', { timeout: 180_000 }, async () => {
@@ -355,12 +450,18 @@ for f in (tag, tug, one, two): jit._compile_general(f)
 said += [tag(0), tug(0), one(0), two(0)]
 other = []; t = threading.Thread(target=lambda: other.append(two(3))); t.start(); t.join(); said += other
 said.append(all(a is b for a, b in zip(same, (scaled, root, add))) and jit.jit(tag) is tag)
+# The bound on what is compiled unasked: one more, and no third
+had = jit.stats()['compiled']; jit._MAX_UNASKED = had + 1; jit.enable(2)
+def more3(x): return x * 3 + 1
+def more5(x): return x * 5 + 1
+def more7(x): return x * 7 + 1
+said += [[f(i) for i in range(4)][3] for f in (more3, more5, more7)]; jit.disable(); said.append(jit.stats()['compiled'] - had)
 threading.Thread(target=lambda: (time.sleep(0.02), _thread.interrupt_main())).start()
 try: spin(100000000); said.append('ran through')
 except KeyboardInterrupt: said.append('interrupted')
 print(json.dumps(said))
 `)
-  assert.deepEqual(JSON.parse(out), [8, 10, 12, 'mine', 2, 11, 3, 21, -4, [0, 'one'], [0, 'two'], [0, 1], [0, 2], [3, 2], true, 'interrupted'])
+  assert.deepEqual(JSON.parse(out), [8, 10, 12, 'mine', 2, 11, 3, 21, -4, [0, 'one'], [0, 'two'], [0, 1], [0, 2], [3, 2], true, 10, 16, 22, 1, 'interrupted'])
 })
 
 test('a Python prompt compiles a hot function; the next inputs, a reopened process and a replica run the compiled one', { timeout: 300_000 }, async t => {
