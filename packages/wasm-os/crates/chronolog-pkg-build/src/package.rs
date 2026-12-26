@@ -1,5 +1,6 @@
-//! What of a derivation's outputs becomes a package of this OS: its programs as commands, and the
-//! data files they read. `<keep>/package` holds `bin/<command>`, `share/…` and `package.json`.
+//! What of a derivation's outputs becomes packages of this OS: its programs as commands with the data
+//! files they read, and what other programs are built with, its headers and libraries.
+//! `<keep>/package` holds `bin/<command>`, `share/…`, `dev/{include,lib,share}/…` and `package.json`.
 
 use crate::aterm::Derivation;
 use serde_json::{json, Map, Value};
@@ -10,9 +11,12 @@ use std::path::Path;
 pub const FORMAT: &str = "chronolog-pkg-build/v1";
 /// Documentation and what a desktop reads.
 const NOT_DATA: &[&str] = &[
-    "aclocal", "appdata", "applications", "bash-completion", "doc", "emacs", "fish", "gtk-doc", "icons", "info", "licenses", "locale", "man",
+    "aclocal", "appdata", "applications", "bash-completion", "cmake", "doc", "emacs", "fish", "gtk-doc", "icons", "info", "licenses", "locale", "man",
     "metainfo", "mime", "nvim", "pixmaps", "pkgconfig", "vim", "zsh",
 ];
+
+/// The directories that a build with this library looks in, and what of `share` belongs to them.
+const FOR_BUILDS: &[&str] = &["include", "lib", "share/aclocal", "share/cmake", "share/pkgconfig"];
 
 fn told(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
@@ -67,6 +71,54 @@ fn settle_paths(bytes: &mut [u8], own: &BTreeSet<&str>, carried: &BTreeSet<Strin
         }
         at += path.len();
     }
+}
+
+/// A text with `/usr` for each path of the store: that is where this OS shows the headers and libraries of
+/// all its packages. Other bytes (an archive, a shared library) stay as they are.
+fn for_usr(bytes: Vec<u8>) -> Vec<u8> {
+    if bytes.contains(&0) || !bytes.windows(11).any(|w| w == b"/nix/store/") {
+        return bytes;
+    }
+    let mut settled = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if let Some(path) = store_path_at(&bytes[at..]) {
+            settled.extend(b"/usr");
+            at += path.len();
+        } else {
+            settled.push(bytes[at]);
+            at += 1;
+        }
+    }
+    settled
+}
+
+/// Copies to `to` what other programs are built with, and names the files; none for outputs without a header,
+/// a library or a word of one (`.pc`). libtool's own files are left out: they name places that are not there.
+fn for_builds(outputs: &[&Path], to: &Path) -> Result<Vec<String>, String> {
+    let mut found = BTreeMap::new();
+    for output in outputs {
+        for dir in FOR_BUILDS {
+            let mut files = Vec::new();
+            files_below(output, dir, &mut files);
+            for file in files.into_iter().filter(|file| !file.ends_with(".la")) {
+                found.entry(file).or_insert(*output);
+            }
+        }
+    }
+    let library = |file: &str| {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        file.starts_with("include/") || name.ends_with(".a") || name.ends_with(".so") || name.ends_with(".pc")
+    };
+    if !found.keys().any(|file| library(file)) {
+        return Ok(Vec::new());
+    }
+    for (file, output) in &found {
+        let place = to.join(file);
+        fs::create_dir_all(place.parent().unwrap_or(to)).map_err(told(&place))?;
+        fs::write(&place, for_usr(fs::read(output.join(file)).map_err(told(&place))?)).map_err(told(&place))?;
+    }
+    Ok(found.into_keys().collect())
 }
 
 /// The files below `dir`, links followed.
@@ -133,7 +185,13 @@ pub fn make(drv: &Derivation, to: &Path) -> Result<Value, String> {
         }
     }
     let primary = [main.as_deref(), Some(&*pname)].into_iter().flatten().find(|name| programs.contains_key(*name)).map(str::to_owned)
-        .or_else(|| programs.keys().next().cloned()).ok_or_else(|| format!("{pname} has no program to install"))?;
+        .or_else(|| programs.keys().next().cloned());
+    let dev = for_builds(&outputs, &to.join("dev"))?;
+    let primary = match primary {
+        Some(name) => name,
+        None if !dev.is_empty() && is_command_name(&pname) => pname.clone(),
+        None => return Err(format!("{pname} has no program or library to install")),
+    };
     let prefix = format!("/pkg/{primary}/lib");
     let mut commands: Vec<Value> = Vec::new();
     let mut known: BTreeMap<Vec<u8>, String> = BTreeMap::new();
@@ -149,7 +207,7 @@ pub fn make(drv: &Derivation, to: &Path) -> Result<Value, String> {
     }
     data.sort();
     data.dedup();
-    let package = json!({ "format": FORMAT, "name": primary, "pname": pname, "version": version, "commands": commands, "data": data, "leftOut": left_out });
+    let package = json!({ "format": FORMAT, "name": primary, "pname": pname, "version": version, "commands": commands, "data": data, "dev": dev, "leftOut": left_out });
     fs::write(to.join("package.json"), package.to_string()).map_err(told(to))?;
     Ok(package)
 }
@@ -204,10 +262,34 @@ mod tests {
         let none = make(&Derivation::parse(&text).unwrap(), &root.join("package"));
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(made, json!({ "format": FORMAT, "name": "show", "pname": "show", "version": "2.0", "commands": [{ "name": "alias" }, { "name": "show", "aliasOf": "alias" }],
-            "data": ["share/fonts/a/x"], "leftOut": [{ "name": "script", "reason": "script" }] }));
+            "data": ["share/fonts/a/x"], "dev": [], "leftOut": [{ "name": "script", "reason": "script" }] }));
         assert_eq!(started, [Ok(()), Ok(()), Err("alias was built, but it does not run (status 136)".to_owned())]);
         assert_eq!((program.as_slice(), font.as_slice()), (&b"\0asm program"[..], &b"x"[..]));
-        assert_eq!(none.unwrap_err(), "show has no program to install");
+        assert_eq!(none.unwrap_err(), "show has no program or library to install");
+    }
+
+    #[test]
+    fn a_library_is_a_package_for_builds_with_usr_for_the_store() {
+        let root = std::env::temp_dir().join(format!("pkg-build-library-{}", std::process::id()));
+        let (out, dev) = (root.join("out"), root.join("dev"));
+        for dir in [out.join("lib/pkgconfig"), dev.join("include/z"), out.join("share/man"), dev.join("share/pkgconfig")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let store = "/nix/store/00000000000000000000000000000000-z-1.3";
+        fs::write(out.join("lib/libz.a"), format!("!<arch>\n\0{store}")).unwrap();
+        fs::write(out.join("lib/libz.la"), "libtool").unwrap();
+        fs::write(out.join("lib/pkgconfig/z.pc"), format!("prefix={store}\nincludedir={store}-dev/include\nLibs: -L{store}/lib -lz\n")).unwrap();
+        fs::write(dev.join("include/z/z.h"), "int z;").unwrap();
+        fs::write(out.join("share/man/m"), "m").unwrap();
+        let text = format!(r#"Derive([("dev","{}","",""),("out","{}","","")],[],[],"","/bin/sh",[],[("name","z-1.3")])"#, dev.display(), out.display());
+        let made = make(&Derivation::parse(&text).unwrap(), &root.join("package")).unwrap();
+        let read = |file: &str| fs::read_to_string(root.join("package/dev").join(file)).unwrap();
+        let (pc, archive, header) = (read("lib/pkgconfig/z.pc"), read("lib/libz.a"), read("include/z/z.h"));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(made, json!({ "format": FORMAT, "name": "z", "pname": "z", "version": "1.3", "commands": [], "data": [],
+            "dev": ["include/z/z.h", "lib/libz.a", "lib/pkgconfig/z.pc"], "leftOut": [] }));
+        assert_eq!(pc, "prefix=/usr\nincludedir=/usr/include\nLibs: -L/usr/lib -lz\n");
+        assert_eq!((archive, header.as_str()), (format!("!<arch>\n\0{store}"), "int z;"));
     }
 
     #[test]

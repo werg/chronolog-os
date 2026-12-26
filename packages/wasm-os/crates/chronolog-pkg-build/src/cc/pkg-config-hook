@@ -5,3 +5,5 @@ addPkgConfigPath () {
 }
 addEnvHooks "$targetOffset" addPkgConfigPath
 export PKG_CONFIG=pkg-config
+# Only those of the recipe's dependencies, not the installed libraries in /usr
+export PKG_CONFIG_LIBDIR=/var/empty

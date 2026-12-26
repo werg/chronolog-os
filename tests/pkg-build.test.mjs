@@ -107,6 +107,35 @@ test('a package is built from its derivation in a private fork, installed, and n
   assert.deepEqual([again.built, again.ref, again.commands], [false, built.ref, built.commands])
 })
 
+const LIBRARY = [
+  'mkdir -p $out/include/greet $out/lib/pkgconfig; cd $out',
+  "printf 'const char *greeting(void);\\n' > include/greet/greet.h",
+  "printf 'const char *greeting(void) { return \"hello from a library\"; }\\n' > greet.c",
+  '/bin/cc -O1 -c greet.c -o greet.o; /bin/ar rcs lib/libgreet.a greet.o; rm greet.c greet.o',
+  "printf 'prefix=%s\\nName: greet\\nDescription: greets\\nVersion: 2.0\\nLibs: -L${prefix}/lib -lgreet\\nCflags: -I${prefix}/include\\n' $out > lib/pkgconfig/greet.pc",
+].join('; ')
+
+test('a library is installed for the programs that are built with it, and a recipe does not see it', async t => {
+  const { app, sandbox } = await openOs({ library: planOf(LIBRARY, '7').replaceAll('show', 'greet') })
+  const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: web })
+  t.after(() => builder.close())
+  await sandbox.fs.write('/mnt/use.c', '#include <greet/greet.h>\n#include <stdio.h>\nint main(void) { puts(greeting()); }\n')
+  const before = await sandbox.exec('cd /mnt && cc use.c -lgreet -o use')
+  assert.equal(before.exitCode, 1)
+  assert.match(before.stderr, /pkg build <library>/u)
+
+  const built = await builder.build({ plan: '/mnt/library.json' })
+  assert.deepEqual([built.built, built.name, Object.keys(built.commands)], [true, 'greet', ['greet-dev']])
+  assert.equal((await installPackageBuild(app, built)).outcome, 'accepted')
+  const sh = async (/** @type {string} */ command) => { const { stdout, stderr, exitCode } = await sandbox.exec(command); return exitCode ? stderr : stdout }
+  assert.equal(await sh('cd /mnt && cc use.c -lgreet -o use && ./use'), 'hello from a library\n')
+  assert.equal(await sh('cat /usr/lib/pkgconfig/greet.pc | head -1; pkg-config --modversion greet; pkg-config --libs greet'), 'prefix=/usr\n2.0\n-lgreet\n')
+  // What a recipe does not name it does not find
+  assert.match(await sh('cd /mnt && NIX_BUILD_TOP=/tmp cc use.c -lgreet -o use'), /greet\.h' file not found/u)
+  const other = { derivation: 'd', uses: [], image: 'i' }
+  assert.notEqual((await nixBuildSpec({ ...other, packages: { ...built.commands } })).source, (await nixBuildSpec({ ...other, packages: {} })).source)
+})
+
 test('a build that uses up its fuel tells what it printed until then', async t => {
   const { app } = await openOs({ loops: planOf('echo compiled one file; while :; do :; done', '3') })
   const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: web, maxFuel: 2_000_000_000 })

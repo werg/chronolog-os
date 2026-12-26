@@ -11,12 +11,16 @@
          RESULT_VARIABLE val
 --- a/Modules/Platform/WASI.cmake
 +++ b/Modules/Platform/WASI.cmake
-@@ -1 +1,6 @@
+@@ -1 +1,10 @@
  # WASI Platform
 +
 +# Where this is the host, it has directories as Unix does.
 +if(NOT CMAKE_CROSSCOMPILING)
 +  include(Platform/UnixPaths)
++  # The installed libraries. A Nix build uses what its recipe names.
++  if(NOT DEFINED ENV{NIX_BUILD_TOP})
++    list(APPEND CMAKE_SYSTEM_PREFIX_PATH /usr)
++  endif()
 +endif()
 --- a/Source/cmConfigure.cmake.h.in
 +++ b/Source/cmConfigure.cmake.h.in

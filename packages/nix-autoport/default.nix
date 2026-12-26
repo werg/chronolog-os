@@ -215,7 +215,13 @@ let
     };
     # The wrappers are bash scripts that add a compiler's search paths; the guest gets the program.
     # pkg-config is the name a configure script asks for.
+    # In the OS the installed libraries are in /usr, where the compiler looks by itself.
     pkgconf = prev.pkgconf-unwrapped.overrideAttrs (o: {
+      mesonFlags = (o.mesonFlags or [ ]) ++ [
+        "-Dwith-pkg-config-dir=/usr/lib/pkgconfig:/usr/share/pkgconfig"
+        "-Dwith-system-includedir=/usr/include"
+        "-Dwith-system-libdir=/usr/lib"
+      ];
       postInstall = (o.postInstall or "") + "\nln -s pkgconf $out/bin/pkg-config\n";
     });
     pkg-config = prev.pkg-config-unwrapped;

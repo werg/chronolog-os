@@ -297,7 +297,7 @@ static int run_reported(const char **argv) {
 static void hints(const char *diagnostics) {
   if (!diagnostics || !*diagnostics) return;
   char *text = plain_text(diagnostics);
-  char name[256], msg[768];
+  char name[256], msg[1024];
   int no_main = 0, undefined = 0;
   for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
     if (strstr(line, "file not found") && quoted_after(line, "error: ", name, sizeof name)) {
@@ -308,7 +308,7 @@ static void hints(const char *diagnostics) {
         else
           hint("this OS's Python has no C headers, so C extensions cannot be built here.");
       } else {
-        snprintf(msg, sizeof msg, "there is no header %s in this OS's C library or in any -I folder. Check its name; for a header of your own, add -I<folder>.", name);
+        snprintf(msg, sizeof msg, "there is no header %s in this OS's C library, in an installed library or in any -I folder. Check its name; for a header of your own, add -I<folder>, and for a library's, build and install it: pkg build <library>.", name);
         hint(msg);
       }
     } else if ((strstr(line, "undeclared function") || strstr(line, "implicit declaration of function") ||
@@ -336,7 +336,7 @@ static void hints(const char *diagnostics) {
       }
     } else if (strstr(line, "unable to find library -l")) {
       const char *lib = strstr(line, "unable to find library -l") + 25;
-      snprintf(msg, sizeof msg, "this OS has no library %.200s. libm and libdl are part of its C library; for another library, build it here first and pass -L<folder>.", lib);
+      snprintf(msg, sizeof msg, "this OS has no library %.200s. libm and libdl are part of its C library; for another library, build and install it (pkg build <library>), or build it here first and pass -L<folder>.", lib);
       hint(msg);
     } else if (strstr(line, "no such file or directory: ") && quoted_after(line, "no such file or directory: ", name, sizeof name)) {
       snprintf(msg, sizeof msg, "there is no %s in this folder. Check the name, or run ls to see what is here.", name);
@@ -470,15 +470,21 @@ static const char *objects_of(const char *path) {
   return object && library_objects(path, object) ? object : NULL;
 }
 
+// Whether to look in /usr too, where the installed libraries are (`pkg build zlib`). A Nix build uses what its recipe names.
+static int usr(void) {
+  struct stat st;
+  return getenv("NIX_BUILD_TOP") == NULL && stat("/usr/include", &st) == 0;
+}
+
 // What to link in the place of argument `i`, a shared library by its path or by -l<name>: its object. NULL when it is
-// none, or an archive of that name comes no later in the -L directories.
+// none, or an archive of that name comes no later in the -L directories and /usr/lib.
 static const char *linked_library(int argc, char **argv, int i) {
   const char *a = argv[i];
   if (a[0] != '-') return i > 1 && eq(argv[i - 1], "-o") ? NULL : objects_of(a);
   if (!starts(a, "-l") || a[2] == '\0') return NULL;
-  for (int k = 1; k < argc; k++) {
-    if (!starts(argv[k], "-L")) continue;
-    const char *dir = argv[k][2] ? argv[k] + 2 : k + 1 < argc ? argv[k + 1] : "";
+  for (int k = 1; k <= argc; k++) {
+    if (k == argc ? !usr() : !starts(argv[k], "-L")) continue;
+    const char *dir = k == argc ? "/usr/lib" : argv[k][2] ? argv[k] + 2 : k + 1 < argc ? argv[k + 1] : "";
     const char *stem = concat(dir, a[2] == ':' ? concat("/", a + 3) : concat("/lib", a + 2));
     struct stat st;
     if (a[2] != ':' && stat(concat(stem, ".a"), &st) == 0) return NULL;
@@ -641,6 +647,14 @@ static int compiler(int argc, char **argv, int cxx) {
     }
     if (starts(word, "-Wl,") && (word = known_to_wasm_ld(word, &value)) == NULL) continue;
     push(&a, word);
+  }
+
+  if (usr()) {
+    if (!has(argc, argv, "-nostdinc")) {
+      push(&a, "-idirafter");
+      push(&a, "/usr/include");
+    }
+    if (link) push(&a, "-L/usr/lib");
   }
 
   if (!link && sources(argc, argv) < 2) return run_reported(a.v);

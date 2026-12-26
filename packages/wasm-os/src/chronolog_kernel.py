@@ -405,8 +405,8 @@ def make_kernel():
     if os.environ.get('CHRONOLOG_KERNEL_IPYTHON', '1') != '0':
         try:
             return IPythonKernel()
-        except Exception:
-            pass
+        except Exception as error:
+            sys.__stderr__.write('IPython did not start (%s: %s), so this kernel has no magics\n' % (type(error).__name__, error))
     return Kernel()
 
 

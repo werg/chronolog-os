@@ -46,12 +46,12 @@ const ARCHIVE_ENDINGS = new Map([['zstd', 'nar.zst'], ['xz', 'nar.xz'], ['none',
  * @typedef {EvaluatedSource | { plan: string }} BuildSource
  */
 /** @typedef {{ name: string, aliasOf?: string }} BuiltCommand */
-/** @typedef {{ format: string, name: string, pname: string, version: string, commands: BuiltCommand[], data: string[], leftOut: { name: string, reason: string }[] }} BuiltPackage what pkg-build writes */
+/** @typedef {{ format: string, name: string, pname: string, version: string, commands: BuiltCommand[], data: string[], dev: string[], leftOut: { name: string, reason: string }[] }} BuiltPackage what pkg-build writes */
 /**
  * @typedef {object} PackageBuild
  * @property {string} derivation
  * @property {string} key the build's name (`nixBuildSpec`)
- * @property {CasRef} ref the package: its `files` name one package for each command
+ * @property {CasRef} ref the package: its `files` name one package for each command, and `<pname>-dev` for its headers and libraries
  * @property {string} name
  * @property {string} version
  * @property {Record<string, CasRef>} commands
@@ -72,6 +72,12 @@ const ARCHIVE_ENDINGS = new Map([['zstd', 'nar.zst'], ['xz', 'nar.xz'], ['none',
  * @property {Device} [device] (default: this browser's `navigator`)
  * @property {(message: string) => void} [onProgress]
  */
+
+/**
+ * The end of a package's name that holds headers and libraries: in `/usr/include`, `/usr/lib` and `/usr/share` the
+ * programs of the OS see the files of all these packages, so `cc`, `pkg-config` and configure scripts find them.
+ */
+export const DEV_PACKAGE = '-dev'
 
 /** The content that goes to the log with a build: its packages, by their hashes. @param {PackageBuild} built */
 const contentOf = built => [built.ref, ...Object.values(built.commands)].map(ref => ref.slice('cas:sha256-'.length))
@@ -130,11 +136,13 @@ export function buildSource(/** @type {string} */ text, cwd = '/mnt') {
 
 /**
  * The spec of a build (Chronolog's `buildKey` makes its key): the derivation, the OS image, whose
- * programs the build ran, and the installed packages that take the place of one of them.
+ * programs the build ran, and the installed packages that take the place of one of them. Installed libraries
+ * are named too: a recipe's compiler does not look in `/usr`, but nothing keeps a build from doing so.
  * @param {{ derivation: string, uses: readonly string[], image: string, packages: Readonly<Record<string, string>> }} build
  */
 export async function nixBuildSpec({ derivation, uses, image, packages }) {
-  const own = [...uses, 'pkg-build'].filter(name => Object.hasOwn(packages, name)).sort().map(name => [name, packages[name]])
+  const libraries = Object.keys(packages).filter(name => name.endsWith(DEV_PACKAGE))
+  const own = [...new Set([...uses, 'pkg-build', ...libraries])].filter(name => Object.hasOwn(packages, name)).sort().map(name => [name, packages[name]])
   return { format: NIX_BUILD_FORMAT, source: await sha256(JSON.stringify([NIX_BUILD_FORMAT, derivation, image, own])), profile: { builder: 'pkg-build' }, limits: {} }
 }
 
@@ -325,6 +333,14 @@ export async function createPackageBuilder(app, {
       return bytes
     }
     const { commands } = await putConvertedPackage(app.cas, { attr: 'attr' in source ? source.attr : made.pname, ...made }, read)
+    if (made.dev.length) {
+      const name = made.pname + DEV_PACKAGE
+      /** @type {Record<string, Uint8Array>} */
+      const files = {}
+      for (const path of made.dev) files[path] = await read(`dev/${path}`)
+      commands[name] = (await putPackageDag(app.cas, { name, version: made.version, runtime: 'wasi-proc-v3', files,
+        tool: { description: `Headers and libraries of ${made.pname} ${made.version}` } }, 'public')).ref
+    }
     const { hash, ref } = await putPackageDag(app.cas, { name: made.name, version: made.version, runtime: 'wasi-proc-v3', fileRefs: commands }, 'public')
     await builds.built(key, ref, spec.format)
     return { derivation, key, ref: casRef(hash), name: made.name, version: made.version, commands: /** @type {Record<string, CasRef>} */ (commands), built: true, log: ran.stdout, fuel, ms: performance.now() - started, leftOut: made.leftOut }
@@ -341,7 +357,7 @@ export async function createPackageBuilder(app, {
 }
 
 /**
- * Installs a finished build's commands in the OS, all in one write: `/pkg/<command>` for everybody
+ * Installs a finished build's commands and libraries in the OS, all in one write: `/pkg/<name>` for everybody
  * there. Someone who may not install gets the log's refusal as `code`.
  * @param {Session} app
  * @param {PackageBuild} built
