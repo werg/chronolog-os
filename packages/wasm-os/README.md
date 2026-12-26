@@ -30,24 +30,25 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
-### Unreleased (after 0.14.0)
+### From 0.14.0 to 0.15.0
 
-Targets Chronolog `0.6.0` (`peerDependencies` `@chronolog/peer-session: "0.6.0"`).
+0.15.0 needs Chronolog 0.6.0, and goes with `@chronolog/wasm-os-tools` 0.11.0, `@chronolog/wasm-os-apps` 0.8.0 and
+`@chronolog/wasm-os-nixpkgs` 0.6.0. Take all of them together: programs of an earlier set are refused as
+`proc:wasi:module_rejected`.
 
-- **Full single-job POSIX layer:** threads (`wasm32-wasip1-threads`, lowered to plain Wasm by the
-  runtime), local sockets (`AF_UNIX` and `127.0.0.1` TCP/UDP within a job), shared memory maps
-  (`mmap`/`MAP_SHARED`, `mremap`, `msync`, `shm_open`, `memfd_create`), `fchdir`, `flock`, `kill`,
-  `exec*`, and CPython `os.fork()`.
-- **Faster allocator, compiler, and image:** faster guest allocator, multi-file `cc`/`c++` builds,
-  and an expanded preinstalled nixpkgs image (54 packages, 104 commands, including `pkgconf`,
-  `gnumake`, and `perl`).
-- **Live SQL mirroring & Tendriller env CLI:** `sqlite3 /db/main.sqlite` mirrors committed
-  transactions directly to `chronolog/sql`, and Tendriller-connected pages can manage packages with
-  `tendril os env add`.
-- **Libraries from source:** `pkg build` installs libraries too, and `cc`, `pkg-config` and CMake find
-  them in `/usr`.
-- **`node` at a prompt** nests calls, JSON and source text thousands deep, as in a run.
-- Large programs start in Node 24 and 25 without running out of the engine's memory.
+- Compiled builds and checkpoints of Chronolog 0.4 don't fit. Fuel is counted by new rules, so limits and expected counts
+  may need new numbers, and a proof made before is refused: prove again what was proved.
+- Python extension modules are named `cpython-313-wasm32-wasi-threads`. Build your own again.
+- The image is larger, about 265 MB packed. A device that holds all of it needs a store of more than 256 MB, the
+  default of `NativeBytesStore.open`: give it `quotaBytes`.
+- A device converts a program that can be stopped before its first start, for the shell a second or two. A host that calls
+  `storeOsImageBuilds(cas)` serves the image's finished builds, and its devices take those.
+- A descriptor of your own needs `processes: 'posix-processes-v1'` for file modes, `fork` and signals. `createOs` sets it.
+- `POSIX_WASI_EXT_IMPORTS` is gone: whether a program can be installed is the runtime's own answer.
+- Programs have threads, sockets between the processes of a job, and shared memory. Python has `threading`,
+  `multiprocessing` and asyncio's own event loop.
+- `cc` takes several files and makes shared libraries. `pkg build` has CMake, Ninja and Meson, and `pkg build zlib`
+  installs the headers and archives as `zlib-dev`, where `cc`, pkg-config and CMake find them.
 
 ### From 0.13.4 to 0.14.0
 
