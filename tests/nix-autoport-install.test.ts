@@ -28,15 +28,16 @@ const update = (topic: string, command: string, args: Record<string, unknown>) =
 async function openLog(t: test.TestContext, topics: { domain: string, topic: string }[], names: string[]) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: topics[0].domain, isDefaultDomain: true, topics: topics.map(x => x.topic) }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: present(topics[0]).domain, isDefaultDomain: true, topics: topics.map(x => x.topic) }] })
   const apps: Record<string, LogApplicationSession> = {}
   for (const name of names) {
     const identity = name === names[0] ? creator : createLogIdentity()
     if (identity !== creator) await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: identity.publicKeyHex, role: 'writer' })
-    apps[name] = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false,
+    const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false,
       derive: { policy: { mode: 'execute' } } })
-    t.after(() => apps[name].close())
-    await apps[name].sync()
+    apps[name] = app
+    t.after(() => app.close())
+    await app.sync()
   }
   const replica = async () => {
     const app = await LogApplicationSession.open({ genesis, host, identity: createLogIdentity(), store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -67,10 +68,10 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   t.after(() => scratch.app.close())
   const trial = await packageOutput(scratch.app.cas, dir, { validation })
   const smoked = await smokeWasi(scratch.app, trial.commands)
-  assert.equal(smoked.cmark.pass, true, JSON.stringify(smoked.cmark))
+  assert.equal(present(smoked.cmark).pass, true, JSON.stringify(smoked.cmark))
   const smoke = { pass: true, commands: smoked }
 
-  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
   const build = { drvPath: null, outPath: null, narHash: entry.narHash } as unknown as NonNullable<Parameters<typeof packageOutput>[2]>['build']
   const pkg = await packageOutput(publisher.cas, dir, { build, validation, smoke })
@@ -78,10 +79,12 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
     'an output that failed validation is not published')
   await assert.rejects(publishConverted(publisher, { ...pkg, smoke: { pass: false, commands: {} } }), /AUTOPORT_PACKAGE_NOT_SMOKE_TESTED/u,
     'a WASI command that did not run is not published')
-  const [release] = await publishConverted(publisher, pkg)
+  const [releaseRaw] = await publishConverted(publisher, pkg)
+  const release = present(releaseRaw)
   assert.deepEqual([release.name, release.version, release.runtime, release.drvRef, release.pkgRef],
-    ['cmark', entry.version, 'wasi-proc-v3', pkg.ref, pkg.commands[0].pkgRef])
-  const [again] = await publishConverted(publisher, pkg)
+    ['cmark', entry.version, 'wasi-proc-v3', pkg.ref, present(pkg.commands[0]).pkgRef])
+  const [againRaw] = await publishConverted(publisher, pkg)
+  const again = present(againRaw)
   assert.equal(again.pkgRef, release.pkgRef, 'publishing the same release again answers with the first one')
   assert.deepEqual((await searchRegistry(publisher, { query: 'CommonMark OR cmark' }) as unknown as { name: string }[]).map(hit => hit.name), ['cmark'])
   const manifest = await readPackageManifest(publisher.cas, present(release.drvRef))
@@ -90,7 +93,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   assert.equal(manifest.output.narHash, entry.narHash)
 
   const room = await openLog(t, [{ domain: 'os', topic: 'os/dev' }, { domain: 'os', topic: 'vfs' }, { domain: 'os', topic: 'sudo' }], ['admin', 'bob', 'cat'])
-  const { admin, bob, cat } = room
+  const admin = present(room.admin), bob = present(room.bob), cat = present(room.cat)
   await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
   await bindOsServices(admin, { name: 'dev', mail: null })
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
@@ -105,7 +108,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
     cmd: `sudo chronolog pkg install cmark ${release.pkgRef}` })
   assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
   await admin.sync()
-  const [vote] = await admin.query<{ id: string, argv: string[], cwd: string, status: string }[]>('sudo', { query: 'recent', arguments: {} })
+  const vote = present((await admin.query<{ id: string, argv: string[], cwd: string, status: string }[]>('sudo', { query: 'recent', arguments: {} }))[0])
   assert.deepEqual([vote.argv, vote.status], [request.argv, 'voting'], 'the room votes on exactly the install argv')
   const rootRun = (operationId?: string) => settle(bob, [
     { topic: 'os/dev', command: 'run', input: { command: { argv: vote.argv, cwd: vote.cwd } } },
@@ -119,7 +122,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   assert.equal(await settle(cat, [update('sudo', 'vote', { id: vote.id, approve: true })]), 'accepted')
   await bob.sync()
   assert.equal(await rootRun('root-install'), 'accepted')
-  assert.equal((await bob.query<{ packages: Record<string, { ref: string }> }>('os/dev', null)).packages.cmark.ref, release.pkgRef, 'the passed vote installed the release')
+  assert.equal(present((await bob.query<{ packages: Record<string, { ref: string }> }>('os/dev', null)).packages.cmark).ref, release.pkgRef, 'the passed vote installed the release')
 
   const rendered = await runOnOs(bob, { name: 'dev', cmd: "printf '# Hello *nix*\\n' | cmark" })
   assert.ok(rendered.result)
@@ -163,7 +166,7 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
 })
 
 test('a static rv64 release installs into the drive for reducer machines, never into the OS image', { timeout: 120_000 }, async t => {
-  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
   const elf = staticElf()
   const data = new TextEncoder().encode('x'.repeat(70_000))
@@ -191,7 +194,7 @@ test('a static rv64 release installs into the drive for reducer machines, never 
 })
 
 test('a release is trusted only from a trusted publisher with a quorum of signed matching rebuilds', { timeout: 120_000 }, async t => {
-  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
   const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': staticElf() }, 'public')
   const recipe = { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: 'r', attr: 'hello', target: 'rv64', overlaySha256: 'o' }
@@ -215,7 +218,7 @@ test('a release is trusted only from a trusted publisher with a quorum of signed
   assert.deepEqual([partial.ok, partial.builders], [false, [alice.publicKeyHex]],
     'only trusted builders who rebuilt the same recipe for the same runtime count')
   const forged = attestBuild({ ...publisher, submit: async (request: Parameters<typeof publisher.submit>[0]) => {
-    const args = (request.updates as unknown as readonly { input: { arguments: { attestation: { signer: string } } } }[])[0].input.arguments
+    const args = present((request.updates as unknown as readonly { input: { arguments: { attestation: { signer: string } } } }[])[0]).input.arguments
     args.attestation.signer = bob.publicKeyHex
     return publisher.submit(request)
   }, caughtUp: () => publisher.caughtUp() } as unknown as typeof publisher, { identity: alice, outputRef: ref, drvRef, runtime: 'linux-rv64-static' })
@@ -235,9 +238,10 @@ test('a release is trusted only from a trusted publisher with a quorum of signed
 })
 
 test('a root install request refuses a release that any audit marked revoked, as a direct install does', { timeout: 120_000 }, async t => {
-  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  const publisher = present((await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])).publisher)
   await createPackageRegistry(publisher)
-  const { commands: [cmark] } = await packageOutput(publisher.cas, artifact('cmark'), { validation: validateOutput(artifact('cmark')) })
+  const { commands: [cmarkRaw] } = await packageOutput(publisher.cas, artifact('cmark'), { validation: validateOutput(artifact('cmark')) })
+  const cmark = present(cmarkRaw)
   await publishRegistryPackage(publisher, { name: 'cmark', version: '1', pkgRef: cmark.pkgRef })
   const { app } = await openScratchLog(['vfs'])
   t.after(() => app.close())
@@ -250,7 +254,7 @@ test('a root install request refuses a release that any audit marked revoked, as
   const signature = Buffer.from(signMLDSA65Sync(auditor.signingSeed, attestationMessage(payload))).toString('hex')
   assert.equal(await settleOn(publisher, 'registry', [update('packages', 'attest', { attestation: { payload, signer: auditor.publicKeyHex, signature } })]), 'accepted')
   const versions = await publisher.query<{ revoked?: boolean }[]>('packages', { query: 'versions', arguments: { name: 'cmark' } })
-  assert.equal(versions[0].revoked, true, 'the registry lists the audited release as revoked')
+  assert.equal(present(versions[0]).revoked, true, 'the registry lists the audited release as revoked')
   await assert.rejects(installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'cmark' }), /REGISTRY_PACKAGE_REVOKED:cmark@1/u)
   await assert.rejects(rootInstallRequest(app, { registryApp: publisher, pkgName: 'cmark' }), /REGISTRY_PACKAGE_REVOKED:cmark@1/u,
     'a member cannot ask the room to install a release an audit revoked')

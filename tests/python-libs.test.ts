@@ -88,7 +88,7 @@ test('putPythonLibraries locks loadable Wasm PIC members and rejects native whee
     assert.ok(pkg.tool.libRoot)
     const tree = decodeTreeNode(present((await cold.get(parseCasRef(pkg.tool.libRoot)))).bytes)
     assert.deepEqual(installed.wasmExtensions, [{ path, ref: tree.entries[path], sha256: digest(pic) }])
-    const metadata = await readBlobDag(cold, parseCasRef(pkg.files['manifest.json']), 'public')
+    const metadata = await readBlobDag(cold, parseCasRef(present(pkg.files['manifest.json'])), 'public')
     assert.deepEqual(JSON.parse(new TextDecoder().decode(present(metadata))).wasmExtensions, installed.wasmExtensions)
     await assert.rejects(install(wheel(path, elf(243))), /PYPI_NATIVE_EXTENSION/, 'a native binary is refused')
     await assert.rejects(install(wheel('demo.py', Buffer.from('x=1'))), /PYPI_NOT_PURE/)

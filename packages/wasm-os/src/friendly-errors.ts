@@ -495,7 +495,8 @@ export const hasOwnMessage = (code: string) => lookup(code)?.exact === true
 
 /** The codes in a failure string, in order: `OS_EXEC_REFUSED:proc:compute_denied` -> both. */
 export function failureCodes(text: unknown): string[] {
-  return [...String(text ?? '').matchAll(CODE_RE)].map(m => m[0])
+  const raw = typeof text === 'string' ? text : text instanceof Error ? text.message : ''
+  return [...raw.matchAll(CODE_RE)].map(m => m[0])
 }
 
 /**
@@ -524,7 +525,8 @@ export const passesByItself = ({ reason, message }: { reason?: string, message?:
 function reasonText(failure: unknown) {
   if (failure == null) return ''
   if (typeof failure === 'string') return failure
-  if (typeof failure !== 'object') return String(failure)
+  if (typeof failure === 'number' || typeof failure === 'boolean' || typeof failure === 'bigint' || typeof failure === 'symbol') return String(failure)
+  if (typeof failure !== 'object') return ''
   // A fold interruption (`interruptedFolds`): its reason is structured, not a code
   const { reason, message } = (failure as FailureLike)
   if (reason === 'key-missing') return (typeof message === 'string' ? message + ' ' : '') + 'CONTENT_KEY_MISSING'
@@ -642,7 +644,7 @@ function distance(a: string, b: string): number {
 
 /** The command a `sh: <cmd>: command not found` line names, or null. */
 export function missingCommand(stderr: unknown) {
-  return /(?:^|\n)sh: ([^\n:]+): command not found/u.exec(String(stderr ?? ''))?.[1] ?? null
+  return typeof stderr === 'string' ? /(?:^|\n)sh: ([^\n:]+): command not found/u.exec(stderr)?.[1] ?? null : null
 }
 
 /** Clean fallback hint when a missing command matches no known hint, typo, package or wheel. */

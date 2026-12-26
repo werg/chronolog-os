@@ -65,7 +65,7 @@ test('node alone is a prompt that keeps its state, waits for promises and timers
   // Ctrl-D ends it, and then it takes no more
   const last = present(await g.settle(pid, await g.send(pid, '\x04'))) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([last.status, last.exitCode], ['exited', 0])
-  assert.notEqual((await g.preview(pid, '1\r'))[0].outcome, 'accepted')
+  assert.notEqual(present((await g.preview(pid, '1\r'))[0]).outcome, 'accepted')
 
   const replica = await g.open({ policy: { mode: 'execute' } })
   try {

@@ -119,10 +119,10 @@ export function classifyImport(name: string): string {
 export function importNames(glue: string): Record<string, string> {
   const names: Record<string, string> = {}
   const table = /var\s+wasmImports\s*=\s*\{([^}]*)\}/.exec(glue)
-  if (!table) return names
+  if (!table?.[1]) return names
   for (const entry of table[1].split(',')) {
     const pair = /^\s*["']?([\w$]+)["']?\s*:\s*([\w$]+)\s*$/.exec(entry)
-    if (pair) names[pair[1]] = pair[2].replace(/^_/, '')
+    if (pair?.[1] && pair[2]) names[pair[1]] = pair[2].replace(/^_/, '')
   }
   return names
 }
@@ -131,6 +131,7 @@ export function importNames(glue: string): Record<string, string> {
 export function exportNames(glue: string): Record<string, string> {
   const names: Record<string, string> = {}
   for (const [, first, field] of glue.matchAll(/([\w$]+)=(?:[\w$]+(?:\[["'][\w$]+["']\])?=)*wasmExports\[["']([\w$]+)["']\]/g)) {
+    if (!first || !field) continue
     const name = first === 'memory' || first === 'wasmMemory' ? 'memory'
       : first === '__indirect_function_table' ? first : first.replace(/^_/, '')
     names[name] = field
@@ -151,10 +152,10 @@ export function asmConsts(glue: string): Record<string, string> {
     }
   }
   while (at < glue.length) {
-    while (/[\s,]/.test(glue[at])) at++
+    while (at < glue.length && /[\s,]/.test(glue[at] ?? '')) at++
     if (glue[at] === '}') break
     const key = /^(\d+)\s*:\s*/.exec(glue.slice(at, at + 32))
-    if (!key) throw new Error('Unrecognized ASM_CONSTS entry')
+    if (!key?.[1]) throw new Error('Unrecognized ASM_CONSTS entry')
     at += key[0].length
     const begin = at
     let depth = 0
@@ -220,13 +221,13 @@ export function classifyModule({ wasm, glue = '', adapters = [] }: { wasm: Uint8
     const qualified = `${entry.module}.${entry.name}`
     if (name !== entry.name) plan[`name:${qualified}`] = name
     let category = classifyImport(name)
-    let reason = categoryTable[category][1]
+    let reason = categoryTable[category]?.[1] ?? ''
     const match = (field: 'keep' | 'disable') => adapters.map(adapter => adapter[field]?.find(([pattern]) => pattern.test(name))).find(Boolean)
     const provider = adapters.find(adapter => adapter.provides?.includes(name))
     const kept = match('keep'), disabled = match('disable')
     if (provider) { category = 'adapter'; reason = `${provider.name}: ${categories.adapter[1]}` }
     else if (kept && category === 'unknown') { category = 'frontend'; reason = kept[1] }
-    else if (disabled && categoryTable[category][0] === 'trap') { category = 'disabled'; reason = disabled[1] }
+    else if (disabled && categoryTable[category]?.[0] === 'trap') { category = 'disabled'; reason = disabled[1] }
     // Without BigInt integration, i64 time values are split and the shims would misread them.
     const fnType = typeof entry.type === 'object' ? entry.type : null
     if (category === 'clock' && /^_(mktime|timegm)_js$/.test(name) && fnType?.results[0] !== 'i64') {
@@ -234,7 +235,7 @@ export function classifyModule({ wasm, glue = '', adapters = [] }: { wasm: Uint8
       reason = 'Build with -sWASM_BIGINT so 64-bit times cross the boundary intact'
     }
     plan[qualified] = category
-    imports.push({ name: name === entry.name ? qualified : `${qualified} (${name})`, category, action: categoryTable[category][0], reason,
+    imports.push({ name: name === entry.name ? qualified : `${qualified} (${name})`, category, action: categoryTable[category]?.[0] ?? 'trap', reason,
       signature: fnType ? `(${fnType.params.join(',')})->(${fnType.results.join(',')})` : null })
   }
   const blocks = Object.entries(asmConsts(glue)).map(([code, body]) => {

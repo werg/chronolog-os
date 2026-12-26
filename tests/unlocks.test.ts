@@ -154,9 +154,9 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
 
     await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
@@ -222,8 +222,8 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     const diff = await fork.diff()
     assert.ok(diff.vfs.added.includes('/work/speculative.txt'))
     assert.equal(diff.procs.length, 1)
-    assert.equal(diff.procs[0].pid, 'daemon')
-    assert.equal(diff.procs[0].step, 2)
+    assert.equal(present(diff.procs[0]).pid, 'daemon')
+    assert.equal(present(diff.procs[0]).step, 2)
 
     // Parent is STILL completely untouched before publish
     const parentDaemonBefore = await app.query('procs', { query: 'get', arguments: { pid: 'daemon' } })
@@ -302,8 +302,8 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     const wake1 = await driver.tick()
     assert.equal(wake1.idle, false)
     assert.equal(wake1.stepped.length, 1)
-    assert.equal(wake1.stepped[0].pid, 'agent-1')
-    assert.equal(wake1.stepped[0].reason, 'inbox')
+    assert.equal(present(wake1.stepped[0]).pid, 'agent-1')
+    assert.equal(present(wake1.stepped[0]).reason, 'inbox')
 
     const afterWake1 = await app.query('procs', { query: 'get', arguments: { pid: 'agent-1' } })
     assert.equal(afterWake1.status, 'waiting')
@@ -316,7 +316,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     await signalProc(app, { topic: 'procs', domain: 'os', pid: 'agent-1', signal: 'SIGUSR1', step: false })
     const wakeSig = await driver.tick()
     assert.equal(wakeSig.stepped.length, 1)
-    assert.equal(wakeSig.stepped[0].status, 'exited')
+    assert.equal(present(wakeSig.stepped[0]).status, 'exited')
     const exited = await app.query<{ exitCode: number | null, stdout: string }>('procs', { query: 'get', arguments: { pid: 'agent-1' } })
     assert.equal(exited.exitCode, 0)
     assert.ok(exited.stdout.includes('SIGUSR1'))
@@ -370,7 +370,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     })
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
     await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
     return app

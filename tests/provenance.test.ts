@@ -52,7 +52,7 @@ test('a file written by a command resolves to that command, its author and time,
   // The run also names the signed fact that carried it, as history and a moment link name it
   const runs = (await ada.history({ topics: ['os/dev'] })).commands
     .filter(c => c.parts.some(p => p.topic === 'os/dev' && (p.command ?? (p.input as { command?: string } | undefined)?.command) === 'run' && p.outcome === 'accepted'))
-  assert.equal(row.factId, runs[0].factId, 'a run names the fact that ran it')
+  assert.equal(row.factId, present(runs[0]).factId, 'a run names the fact that ran it')
   assert.notEqual(row.factId, row.opId, "the fact's id is not the write's id")
 
   const expected = {
@@ -61,7 +61,9 @@ test('a file written by a command resolves to that command, its author and time,
     source: 'command', factId: row.factId, command: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', cwd: null,
     user: 'ada', principal: row.principal, exitCode: 0, operationId: 'write-notes',
     reads: row.result.reads ?? null, readsOver: null,
+    verification: row.result.verification ?? null,
   }
+  assert.ok(expected.verification && expected.verification.format === 'chronolog-run-verification/v1', 'every OS run records deterministic verification digests')
   assert.deepEqual(await pathProvenance(asks(ada), '/mnt/shared/notes.txt', OS), expected)
 
   // Bob appends: the file's provenance moves to his run, and its history lists both, newest first.

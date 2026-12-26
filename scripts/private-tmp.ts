@@ -23,12 +23,13 @@ export const RUN_PREFIX = 'chronolog-os-run-'
 async function main(argv: string[]): Promise<number> {
   const strict = argv[0] === '--strict'
   const command = strict ? argv.slice(1) : argv
-  if (command.length === 0) {
+  const [cmd, ...cmdArgs] = command
+  if (!cmd) {
     console.error('usage: node scripts/private-tmp.ts [--strict] <command> [args...]')
     return 2
   }
   const dir = privateTmpdir(RUN_PREFIX)
-  const child = spawn(command[0], command.slice(1), { stdio: 'inherit' })
+  const child = spawn(cmd, cmdArgs, { stdio: 'inherit' })
   for (const signal of (['SIGINT', 'SIGTERM', 'SIGHUP'] as const)) process.on(signal, () => child.kill(signal))
   const code = await new Promise<number>(resolve => {
     child.once('error', error => { console.error(error.message); resolve(127) })

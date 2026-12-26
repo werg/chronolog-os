@@ -104,7 +104,9 @@ export function installFromLocal(repo: string, rev = 'HEAD', into = ROOT) {
       const out = join(dir, 'artifacts', unscoped === 'peer-session' ? unscoped : `standalone/${unscoped}`)
       const made = readdirSync(out).filter(name => name.startsWith(`${slug}-`) && name.endsWith('.tgz'))
       assert.equal(made.length, 1, `${out} has ${made.length} archives`)
-      return join(out, made[0])
+      const archive = made[0]
+      assert.ok(archive)
+      return join(out, archive)
     })
     run('npm', ['install', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', '--legacy-peer-deps', ...archives], { cwd: into, stdio: 'inherit' })
   } finally {

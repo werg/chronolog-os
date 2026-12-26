@@ -9,6 +9,7 @@ import { createProcessCoprocessor, PROC_ACTIVITY_FORMAT, processLiveStatus } fro
 import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, kernelTemplateProfile, procTreeKernelTransport, type KernelTransport, type KernelUpdate } from '../packages/wasm-os/src/notebook-kernel.ts'
 import { ensureWarmProcessTemplate, ensureWarmPythonRepl, findWarmProcessTemplate } from '../packages/wasm-os/src/proc-templates.ts'
 import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
+import { present } from './present.ts'
 
 // What the proc-tree reducer records for an administrator's root `tpl-*` spawn with these arguments.
 const templateSpawned = (args: Record<string, unknown>) => ({ argv: args.argv, env: args.env, cwd: args.cwd, ...(String(args.pid).startsWith('tpl-') ? { sharedTemplate: true } : {}) })
@@ -31,8 +32,8 @@ test('interactions and saves guard process basis, file protection, and reject st
   ], 'proc-tree/p1')
   const checked = checkedInteraction('p1', proc, updates, 'proc-tree/p1')
   assert.equal(checked.length, 1, 'the tree names the drive that takes the file')
-  assert.equal(checked[0].input.arguments.inputAfter, 'in-1')
-  assert.deepEqual(checked[0].input.arguments.expectedProcess, { stateRoot: proc.stateRoot, incarnation: 'inc-1' })
+  assert.equal(present(checked[0]).input.arguments.inputAfter, 'in-1')
+  assert.deepEqual(present(checked[0]).input.arguments.expectedProcess, { stateRoot: proc.stateRoot, incarnation: 'inc-1' })
 
   // Nearest rejected cases: mismatched fileGuard path & non-waiting process
   assert.throws(() => checkedInteraction('p1', { ...proc, fileGuard: { path: '/shared/other.txt', digest: '' } }, updates, 'proc-tree/p1'), /proc:file_changed/u)
@@ -113,7 +114,7 @@ test('only a refused template fork can trigger a cold notebook launch', async ()
     } = {
       query: async (_, input) => ({ ...ready, pid: (input as { arguments: { pid: string } }).arguments.pid }),
       async submit({ updates }) {
-        const command = updates[0].command
+        const command = present(updates[0]).command
         commands.push(command)
         if (command === 'fork' && stage === 'interrupted') stop.abort()
         const rejectionCode = command === 'fork' && !['resume', 'readback'].includes(stage) ? 'proc:unknown_pid' :
@@ -219,7 +220,7 @@ test('template warm-up never approves a process it did not boot, and a refused s
   const transport: KernelTransport = {
     async get(pid: string) { return procs.get(pid) ?? null },
     async apply(updates: KernelUpdate[]) {
-      const { command, input: { arguments: args } } = updates[0]
+      const { command, input: { arguments: args } } = present(updates[0])
       const pid = args.pid as string
       commands.push(command + ':' + pid)
       if (pid.startsWith('tpl-')) {
@@ -237,8 +238,8 @@ test('template warm-up never approves a process it did not boot, and a refused s
   const kernel = await session.spawn().catch(() => null)
   assert.ok(kernel && kernel.forkedFromTemplate === undefined, 'a refused template seed must launch the kernel cold')
   assert.equal(commands.length, 2)
-  assert.match(commands[0], /^spawn:tpl-python-kernel-/u)
-  assert.match(commands[1], /^spawn:(?!tpl-)/u)
+  assert.match(present(commands[0]), /^spawn:tpl-python-kernel-/u)
+  assert.match(present(commands[1]), /^spawn:(?!tpl-)/u)
 })
 
 test('createProcessCoprocessor coordinates multi-quantum stepping with baton leases for any POSIX proc-tree process', async () => {

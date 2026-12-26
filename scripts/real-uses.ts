@@ -31,14 +31,16 @@ function report({ attr, does, ok, missing, detail }: { attr: string, does: strin
 function nativeBin(rev: string, attr: string) {
   const expr = `let pkgs = import (builtins.getFlake "github:NixOS/nixpkgs/${rev}") { system = "x86_64-linux"; }; in pkgs.lib.getBin pkgs.${attr}`
   const out = execFileSync('nix', ['build', '--impure', '--max-jobs', '0', '--no-link', '--print-out-paths', '--expr', expr], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-  return join(out.trim().split('\n')[0], 'bin')
+  return join(out.trim().split('\n')[0] ?? '', 'bin')
 }
 
 /** Run the uses of `attrs` with the native programs. */
 async function native(attrs: readonly string[]) {
   const { catalogue } = await loadNixCatalogue()
   const built: Map<string, string> = new Map()
-  const programs = (attr: string) => built.get(attr) ?? (built.set(attr, nativeBin(catalogue.packages[0].nixpkgsRev, attr)), present(built.get(attr)))
+  const nixpkgsRev = catalogue.packages[0]?.nixpkgsRev
+  if (!nixpkgsRev) throw new Error('Catalogue has no packages')
+  const programs = (attr: string) => built.get(attr) ?? (built.set(attr, nativeBin(nixpkgsRev, attr)), present(built.get(attr)))
   const dir = ownedTempDir('real-uses-')
   try {
     for (const attr of attrs) {

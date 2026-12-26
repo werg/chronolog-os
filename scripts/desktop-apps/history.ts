@@ -43,7 +43,8 @@ export function mountHistory({ container, save, restore, identity, ready }: Moun
       queued = false
       if (!ready()) return
       const value = save()
-      if (index >= 0 && identity(value) === identity(entries[index])) return
+      const current = entries[index]
+      if (index >= 0 && current !== undefined && identity(value) === identity(current)) return
       if (value.length > 1048576) {
         output.textContent = 'History paused · save too large'
         return

@@ -32,7 +32,7 @@ async function openTestSandbox(t: { after(run: () => unknown): void }, { package
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   if (packages.length > 0) await installStarterPackages(app, { name: 'dev', packages })
@@ -49,8 +49,8 @@ test('diagnostics are parsed from compiler, test runner and Python output, and f
   ].join('\n'))
   assert.equal(parsed.failedTests.length, 2)
   assert.equal(parsed.diagnostics.length, 2)
-  assert.equal(parsed.diagnostics[0].file, 'src/app.c')
-  assert.equal(parsed.diagnostics[0].line, 12)
+  assert.equal(present(parsed.diagnostics[0]).file, 'src/app.c')
+  assert.equal(present(parsed.diagnostics[0]).line, 12)
 
   const recWrite = present(suggestRecovery(null, { stderr: 'git push: chronolog_proc:unauthorized_or_undeclared' }))
   assert.deepEqual(recWrite.requiredWrites, ['source'])
@@ -100,13 +100,14 @@ test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry,
   // 5. Structured verify() auto-detects and runs node --test (passing + failing)
   const vOk = await sb.verify({ checks: [{ name: 'unit', cmd: 'node --test /mnt' }] })
   assert.equal(vOk.ok, true)
-  assert.equal(vOk.checks[0].ok, true)
+  assert.equal(present(vOk.checks[0]).ok, true)
 
   await sb.fs.edit('/mnt/math.mjs', { oldText: 'return a + b', newText: 'return a - b' })
   const vFail = await sb.verify({ checks: [{ name: 'unit', cmd: 'node --test /mnt' }] })
   assert.equal(vFail.ok, false)
-  assert.equal(vFail.checks[0].failedTests.length, 1)
-  assert.equal(vFail.checks[0].failedTests[0].name, 'add')
+  const unitCheck = present(vFail.checks[0])
+  assert.equal(unitCheck.failedTests.length, 1)
+  assert.equal(present(unitCheck.failedTests[0]).name, 'add')
 })
 
 test('checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(), multi-agent leases, proposeBundle(), and dynamic serveOsPreview()', async t => {

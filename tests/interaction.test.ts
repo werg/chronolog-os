@@ -57,7 +57,7 @@ test('history admission checks every predecessor, intermediate result and total 
   assert.equal(ok.forward.exact, digest({n:4,hidden:0}))
   assert.equal(ok.cost, 8)
   await assert.rejects(reconcileHistory({...opts,maxFuel:7}), /fuel/, 'all swaps share one budget')
-  await assert.rejects(reconcileHistory({...opts,history:[{...history[0],digest:digest(0)}]}), /reproduce/, 'signed checkpoint must match')
+  await assert.rejects(reconcileHistory({...opts,history:[{...present(history[0]),digest:digest(0)}]}), /reproduce/, 'signed checkpoint must match')
   let count = 0
   await assert.rejects(reconcileHistory({...opts,step(state,command) {
     if (++count === 6) state.n++

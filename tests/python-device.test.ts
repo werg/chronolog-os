@@ -10,6 +10,7 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, SHELL_WASM_PATH, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
+import { present } from './present.ts'
 import { quickSettlement } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
@@ -28,8 +29,8 @@ test('python3, python and py are the image CPython, whose chronolog module write
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-      assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: std[name], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
+      assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(std[name]), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     }
     await app.sync()
     await createOs(app, { name: 'dev' })

@@ -30,8 +30,10 @@ export function processWakeup() {
     const due = await listDueProcs({ query: async () => ({ procs: { worker: proc } }) }, { nowMs: 100 })
     if (!due.length) return 'idle'
     assert.equal(due.length, 1)
-    assert.equal(due[0].pid, proc.pid)
-    assert.ok(['ready', 'yielded', 'running', 'inbox', 'deadline'].includes(due[0].reason))
-    return due[0].reason
+    const first = due[0]
+    assert.ok(first)
+    assert.equal(first.pid, proc.pid)
+    assert.ok(['ready', 'yielded', 'running', 'inbox', 'deadline'].includes(first.reason))
+    return first.reason
   })
 }

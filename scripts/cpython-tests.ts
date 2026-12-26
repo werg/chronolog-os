@@ -178,7 +178,7 @@ const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheB
 }
 const packages = await preinstalledPackages(cas)
 // As an OS does: `sh` is the installed bash
-packages.sh ??= packages.bash
+if (packages.bash !== undefined) packages.sh ??= packages.bash
 if (options.python) {
   const dir = resolve(options.python)
   const slot = { ...files(dir, 'bin'), ...files(dir, 'lib') }
@@ -186,7 +186,12 @@ if (options.python) {
   const { source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python
   const index = { format: PYTHON_IMAGE_FORMAT, libraries: [],
     python: { dir: 'python3', version, source, files: Object.fromEntries(Object.keys(slot).map(path => [path, ''])) } }
-  packages.python3 = (await pythonImagePackages(cas, { index, readFile: async path => slot[path.slice('python3/'.length)] })).python3
+  const builtPython = (await pythonImagePackages(cas, { index, readFile: async path => {
+    const bytes = slot[path.slice('python3/'.length)]
+    if (!bytes) throw new Error(`Missing python slot file: ${path}`)
+    return bytes
+  } })).python3
+  if (builtPython) packages.python3 = builtPython
 }
 const testTreeRef = (await putTreeDag(cas, files(lib), 'public')).ref
 packages.cpytest = (await putPackageDag(cas, {
@@ -198,7 +203,9 @@ packages.cpytest = (await putPackageDag(cas, {
 // -E -S (ignoring PYTHONPATH and site.py, e.g. TestFlags.test_flags) find the test package.
 {
   const testTree = decodeTreeNode(((await cas.get(testTreeRef.slice(11), 'public'))!.bytes as Uint8Array))
-  const pyPkg = decodePackageNode(((await cas.get(packages.python3.slice(11), 'public'))!.bytes as Uint8Array))
+  const python3Ref = packages.python3
+  if (!python3Ref) throw new Error('Missing python3 package')
+  const pyPkg = decodePackageNode(((await cas.get(python3Ref.slice(11), 'public'))!.bytes as Uint8Array))
   const pyLib = decodeTreeNode(((await cas.get((pyPkg.tool?.libRoot as string).slice(11), 'public'))!.bytes as Uint8Array))
   const pyDir = `python${version.split('.').slice(0, 2).join('.')}`
   const mergedEntries = { ...pyLib.entries }
@@ -240,7 +247,7 @@ async function run(module: string, mode: 'run' | 'list', names: string[]) {
 
 /** A module's results; a refused run (or --per-class) is split into classes, then tests. */
 async function module(spec: string) {
-  const [given, rest = ''] = spec.split(':')
+  const [given = '', rest = ''] = spec.split(':')
   const name = given.startsWith('test_') ? given : 'test_' + given
   const excluded = rest.split(',').filter(Boolean)
   const total = { fuel: 0, seconds: 0 }
@@ -295,14 +302,14 @@ for (const spec of positionals) {
   all.push(out)
   const compiled = out.results.filter(r => r[0] === 'compiled')
   out.results = out.results.filter(r => r[0] !== 'compiled')
-  for (const [, names, runs] of compiled) console.log(`  compiled: ${names.slice(0, 400)}; ${runs} calls ran compiled`)
+  for (const [, names = '', runs = ''] of compiled) console.log(`  compiled: ${names.slice(0, 400)}; ${runs} calls ran compiled`)
   const count = (status: string) => out.results.filter(r => r[0] === status).length
   const skips = out.results.filter(r => r[0] === 'skip')
   console.log(`${out.name}: run ${out.results.length - skips.length - count('notrun')} passed ${count('pass')} failed ${count('fail')} errors ${count('error')}`
     + ` refused ${count('refused')} notrun ${count('notrun')} skipped ${skips.length} fuel ${out.fuel} seconds ${out.seconds.toFixed(1)}`
     + (out.refused ? ` [whole module: ${out.refused.trim().slice(-900)}]` : ''))
-  for (const [reason, group] of Map.groupBy(skips, r => r[2])) console.log(`  skip x${group.length}: ${reason.slice(0, 200)}`)
-  for (const [status, id, detail] of out.results) {
+  for (const [reason, group] of Map.groupBy(skips, r => r[2] ?? '')) console.log(`  skip x${group.length}: ${reason.slice(0, 200)}`)
+  for (const [status = '', id = '', detail = ''] of out.results) {
     if (status === 'pass' || status === 'skip' || status === 'notrun') continue
     console.log(`  ${status.toUpperCase()} ${id.replace('test.' + out.name + '.', '')}: ${detail.trim().split('\n').at(-1)?.slice(0, 220)}`)
   }

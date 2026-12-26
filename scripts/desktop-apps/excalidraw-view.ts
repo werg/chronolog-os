@@ -125,14 +125,14 @@ function App() {
     },
     onChange: (elements: readonly unknown[], appState: ExcalidrawInteractionState, files: unknown) => sceneListener(elements, appState, files),
   }, h(MainMenu, null,
-    h(MainMenu.DefaultItems.LoadScene),
-    h(MainMenu.DefaultItems.Export),
-    h(MainMenu.DefaultItems.SaveAsImage),
-    h(MainMenu.DefaultItems.ClearCanvas),
+    MainMenu.DefaultItems.LoadScene && h(MainMenu.DefaultItems.LoadScene),
+    MainMenu.DefaultItems.Export && h(MainMenu.DefaultItems.Export),
+    MainMenu.DefaultItems.SaveAsImage && h(MainMenu.DefaultItems.SaveAsImage),
+    MainMenu.DefaultItems.ClearCanvas && h(MainMenu.DefaultItems.ClearCanvas),
     h(MainMenu.Separator),
     h(MainMenu.Item, { onSelect: downloadNotices }, 'Licenses and source'),
     h(MainMenu.Separator),
-    h(MainMenu.DefaultItems.ChangeCanvasBackground),
+    MainMenu.DefaultItems.ChangeCanvasBackground && h(MainMenu.DefaultItems.ChangeCanvasBackground),
   ))
 }
 

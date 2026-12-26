@@ -75,7 +75,7 @@ async function runChaos(seed: number, t: test.TestContext) {
   const peers: ChaosPeer[] = []
   t.after(() => Promise.all(peers.map(p => p.close())))
   for (const name of names) {
-    peers.push(await new ChaosPeer({ name, identity: ids[name], genesis, net, store: new MemoryBytesStore() }).open())
+    peers.push(await new ChaosPeer({ name, identity: present(ids[name]), genesis, net, store: new MemoryBytesStore() }).open())
   }
   // Every device completes one clean first sync (learns the topic bindings) before faults start;
   // after that, restarts must recover everything from their own store.
@@ -88,7 +88,7 @@ async function runChaos(seed: number, t: test.TestContext) {
   // Each writer's submitted own-dir operations in program order. The expected tree replays only the
   // accepted ones: a write that reached the signers after its window closed is refused as `late`.
   const history: Record<string, { op: LogOperation, apply: (model: Map<string, string>) => void }[]> = Object.fromEntries(names.map(n => [n, []]))
-  const own = (p: ChaosPeer, op: LogOperation, apply: (model: Map<string, string>) => void) => { apply(models[p.name]); history[p.name].push({ op, apply }) }
+  const own = (p: ChaosPeer, op: LogOperation, apply: (model: Map<string, string>) => void) => { apply(present(models[p.name])); present(history[p.name]).push({ op, apply }) }
   const uncertain = new Set<string>() // own-dir paths whose last op's submit failed ambiguously
   const shared: { token: string, saw: string | null, certain: boolean, op: LogOperation | null, peer: ChaosPeer }[] = [] // { token, saw }
   const ledger: { token: string, operationId: string, op: LogOperation | null, peer: ChaosPeer, early: Record<string, unknown> | null }[] = [] // { token, op }
@@ -110,7 +110,7 @@ async function runChaos(seed: number, t: test.TestContext) {
   }
 
   const ownPath = (p: ChaosPeer, i: number) => `/peers/${p.name}/f${i}.txt`
-  const ownFiles = (p: ChaosPeer) => [...models[p.name].keys()]
+  const ownFiles = (p: ChaosPeer) => [...present(models[p.name]).keys()]
 
   const actions: Record<string, (p: ChaosPeer) => Promise<void>> = {
     async write(p: ChaosPeer) {
@@ -122,7 +122,7 @@ async function runChaos(seed: number, t: test.TestContext) {
     },
     async append(p: ChaosPeer) {
       const files = ownFiles(p)
-      if (files.length === 0) return actions.write(p)
+      if (files.length === 0) return present(actions.write)(p)
       const path = rng.pick(files) as string
       const text = `+${token(p)}`
       const op = await submit(p, [vfsUpdate('append', { path, text })], `append ${path}`)
@@ -131,7 +131,7 @@ async function runChaos(seed: number, t: test.TestContext) {
     },
     async remove(p: ChaosPeer) {
       const files = ownFiles(p)
-      if (files.length === 0) return actions.write(p)
+      if (files.length === 0) return present(actions.write)(p)
       const path = rng.pick(files) as string
       const op = await submit(p, [vfsUpdate('delete', { path })], `delete ${path}`)
       if (op) own(p, op, (m: Map<string, string>) => m.delete(path))
@@ -140,7 +140,7 @@ async function runChaos(seed: number, t: test.TestContext) {
     async move(p: ChaosPeer) {
       const files = ownFiles(p)
       const to = `/peers/${p.name}/moved/m${++seq}.txt`
-      if (files.length === 0) return actions.write(p)
+      if (files.length === 0) return present(actions.write)(p)
       const from = rng.pick(files) as string
       const op = await submit(p, [vfsUpdate('move', { from, to, overwrite: false })], `move ${from} -> ${to}`)
       if (op) {
@@ -249,7 +249,7 @@ async function runChaos(seed: number, t: test.TestContext) {
     await Promise.all(actors.map(async (p: ChaosPeer) => {
       const action = chooseAction()
       trace.push(`step ${step}: ${p.name} ${action}`)
-      await actions[action](p)
+      await present(actions[action])(p)
     }))
   }
   }
@@ -268,10 +268,10 @@ async function runChaos(seed: number, t: test.TestContext) {
 
   // 1. Convergence (identical canonical dumps) + late-joiner replay from an empty device
   for (let i = 1; i < snapshots.length; i++) {
-    assert.deepEqual(snapshots[i], snapshots[0], `seed ${seed}: ${peers[i].name} diverged from ${peers[0].name}`)
+    assert.deepEqual(snapshots[i], snapshots[0], `seed ${seed}: ${present(peers[i]).name} diverged from ${present(peers[0]).name}`)
   }
-  const final = snapshots[0]
-  const joiner = await LogApplicationSession.open({ genesis, identity: ids.alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  const final = present(snapshots[0])
+  const joiner = await LogApplicationSession.open({ genesis, identity: present(ids.alice), host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   try {
     await joiner.caughtUp()
     const replay = await vfsSnapshot(joiner)
@@ -285,7 +285,7 @@ async function runChaos(seed: number, t: test.TestContext) {
     const prefix = `/peers/${p.name}/`
     const actual = new Map(Object.entries(final.entries).flatMap(([k, e]) => k.startsWith(prefix) && e.kind === 'file' ? ([[k, e.text]] as const) : []))
     const expected = new Map()
-    for (const { op, apply } of history[p.name]) {
+    for (const { op, apply } of present(history[p.name])) {
       if (await finalOutcome(p, op) === 'accepted') apply(expected)
       else counters.refusedOwn++
     }
@@ -476,7 +476,8 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
     const recovered = present(await present(peer.app).operations.get(original.operationId))
     assert.equal((await recovered.finalized({ signal: AbortSignal.timeout(10_000) })).outcome, outcome)
   }
-  const [canonical, other] = snapshots
+  const [canonicalRaw, other] = snapshots
+  const canonical = present(canonicalRaw)
   assert.deepEqual(other, canonical)
   const fileText = (entry: VfsSnapshotEntry | undefined) => entry?.kind === 'file' ? entry.text : undefined
   assert.equal(fileText(canonical.entries['/journal']), 'start+alice')
@@ -510,7 +511,7 @@ test('chaos: concurrent multi-peer directory moves, conflict-forks, and trusting
 
   // Run concurrent bursts of writes, appends, conflict-fork edits, and partitions + restarts
   for (let i = 0; i < 24; i++) {
-    const p = peers[i % peers.length]
+    const p = present(peers[i % peers.length])
     const app = present(p.app)
     const opKind = i % 4
     try {
@@ -592,7 +593,8 @@ test('writes kept back behind one that came too late go out once its signers dec
   assert.deepEqual((await late.inspect()).pending, { reason: 'voters' })
   for (let i = 0; i < 5; i++) await write(bob, `/after${i}`, `${i}`)
 
-  const { snapshots: [atAlice, atBob] } = await healAndConverge([alice, bob], net, rng)
+  const { snapshots: [atAliceRaw, atBob] } = await healAndConverge([alice, bob], net, rng)
+  const atAlice = present(atAliceRaw)
   assert.deepEqual(atBob, atAlice)
   const fileText = (path: string) => {
     const entry = atAlice.entries[path]

@@ -16,11 +16,13 @@ import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, 
 import { readDriveRange } from './drive-read.ts'
 import { base64ToBytes, bytesToBase64 } from './base64.ts'
 import { failsAlways, stepRefusals } from './step-refusals.ts'
+import { verifyHttpOriginReceipt } from './verifiable-http.ts'
 
 export { httpRequestOrigin } from './http-policy.ts'
 
 import type { OsApp, ProcRecord, ProcHttpRequest, VfsEntry, LogBranch, LogTopicUpdate, OsSubmission } from './shapes.ts'
 import type { HttpCredentialBinding, HttpMethod, HttpRequestPayload } from './http-policy.ts'
+import type { HttpOriginProof, HttpOriginTrustPolicy, HttpOriginVerificationResult } from './verifiable-http.ts'
 export type Session = import('./shapes.ts').Session
 export type HttpApp = OsApp & { content: Pick<Session['content'], 'get' | 'put'> }
 /** `operations`: without it a gateway cannot tell which deliveries are final, so it keeps every journal row. */
@@ -55,6 +57,7 @@ export interface HttpReceipt {
   bodyRef?: string // else a blob
   content?: ContentReference
   parts?: HttpReceiptPart[] // what each address of a request with `also` answered, in its order; the body is theirs one after the other
+  originProof?: HttpOriginProof
 }
 /** `deferred`: the body was full, so the program asks again. */
 export type HttpReceiptPart = { via?: string, status?: number, headers?: Record<string, string>, length?: number, error?: string }
@@ -131,7 +134,8 @@ export function tendrillerRelay(endpoint: string | URL, { fetchFn = globalThis.f
       headers: { ...headers, 'tendril-fetch-url': url.href, 'tendril-fetch-method': method,
         ...(contentType ? { 'content-type': contentType } : {}), ...(accept ? { accept } : {}) },
     })
-    const upstream = Number(response.headers.get('x-tendril-upstream-status'))
+    const raw = response.headers.get('x-tendril-upstream-status')
+    const upstream = raw !== null && /^[1-5]\d{2}$/u.test(raw.trim()) ? Number(raw.trim()) : NaN
     if (response.status !== 200 || !Number.isSafeInteger(upstream)) {
       let code: string | null = null
       try { const error = (await response.json())?.error; code = typeof error === 'string' ? error : error?.code ?? null } catch { /* no JSON */ }
@@ -230,6 +234,12 @@ export interface ReleaseHttpRequestOptions {
   now?: () => number
   signal?: AbortSignal | null
   onDispatch?: (() => unknown) | null
+  /** Trust policy for verifying an attached `chronolog-zktls-receipt/v1` origin proof before recording/delivering the receipt. */
+  originProofPolicy?: HttpOriginTrustPolicy
+  /** Optional hook that produces a zkTLS / witness-attested / origin-signed proof for a fetched response. */
+  attachOriginProof?: (args: { request: HttpRequest, receipt: HttpReceipt, rawBody: Uint8Array }) => Promise<HttpOriginProof | null>
+  /** When true, refuse any response lacking a verified `originProof` (records `error: 'origin_proof_invalid'`). */
+  requireOriginProof?: boolean
 }
 /**
  * Release one request for its owner. `approve({ origin, request, program, pid })`
@@ -243,6 +253,7 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
   approve, program = null, pid = null, fetchFn = globalThis.fetch, relay = null, credentials = new Map(),
   contentOptions = { visibility: 'public' }, maxBytes = HTTP_LIMITS.responseBytes, timeoutMs = HTTP_LIMITS.timeoutMs,
   now = Date.now, signal: outer = null, onDispatch = null,
+  originProofPolicy = undefined, attachOriginProof = undefined, requireOriginProof = false,
 }: ReleaseHttpRequestOptions = ({} as ReleaseHttpRequestOptions)): Promise<HttpReceipt | null> {
   if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
   const payload = (request as HttpRequestPayload) // checked by checkHttpRequest before it is used
@@ -259,15 +270,47 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
   const { url, urls, method, origin } = checked
   const approval = await approve({ origin, request: structuredClone(request), program, pid, method, url: url.href, urls: urls.map(each => each.href) })
   if (approval !== 'once' && approval !== 'origin') return refuse('denied')
+  const finalizeReceipt = async (receipt: HttpReceipt, rawBody: Uint8Array, via?: string): Promise<HttpReceipt> => {
+    if (!attachOriginProof && !requireOriginProof) return receipt
+    const rejectOriginProof = (): HttpReceipt => ({
+      ...base, approval, ...(via !== undefined ? { via } : {}), error: 'origin_proof_invalid', fetchedAtMs: now(),
+    })
+    let attached: HttpOriginProof | null = null
+    if (attachOriginProof) {
+      try {
+        attached = await attachOriginProof({ request, receipt: { ...receipt }, rawBody })
+      } catch {
+        return rejectOriginProof()
+      }
+    }
+    if (attached !== null && attached !== undefined) {
+      receipt.originProof = attached
+    }
+    if (receipt.originProof && originProofPolicy) {
+      const verdict = await verifyGatewayReceipt(receipt, originProofPolicy)
+      if (!verdict.ok) return rejectOriginProof()
+    } else if (requireOriginProof) {
+      return rejectOriginProof()
+    }
+    return receipt
+  }
   const limit = () => AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(outer ? [outer] : [])])
   if (payload.also) {
+    if (requireOriginProof) {
+      return { ...base, approval, error: 'origin_proof_invalid', fetchedAtMs: now() }
+    }
     await onDispatch?.()
     const { parts, bytes } = await performAll(urls, each => {
       const signal = limit()
       return perform({ url: each, method, request, body: undefined, auth: null, fetchFn, relay, maxBytes, signal })
         .catch(error => { throw failureOf(error, signal, outer) })
     })
-    return { ...base, approval, fetchedAtMs: now(), parts, ...await recordBody(app, bytes, { ...contentOptions, signal: outer ?? undefined }) }
+    const sha256 = await sha256Hex(bytes)
+    const inlineBody = bytes.length <= INLINE_BYTES ? { base64: bytesToBase64(bytes) } : {}
+    const candidateReceipt: HttpReceipt = { ...base, approval, fetchedAtMs: now(), parts, sha256, ...inlineBody }
+    const finalized = await finalizeReceipt(candidateReceipt, bytes)
+    if (finalized.error !== undefined) return finalized
+    return await attachLargeBody(app, finalized, bytes, { ...contentOptions, signal: outer ?? undefined })
   }
   const signal = limit()
   try {
@@ -284,16 +327,42 @@ export async function releaseHttpRequest(app: Pick<HttpApp, 'content' | 'publicK
     }
     await onDispatch?.()
     const result = await perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal })
-    return {
+    const sha256 = await sha256Hex(result.bytes)
+    const inlineBody = result.bytes.length <= INLINE_BYTES ? { base64: bytesToBase64(result.bytes) } : {}
+    const candidateReceipt: HttpReceipt = {
       ...base, approval, via: result.via, fetchedAtMs: now(), status: result.status,
       headers: ((result.contentType === null ? {} : { 'content-type': result.contentType.slice(0, 256) }) as Record<string, string>),
-      ...await recordBody(app, result.bytes, { ...contentOptions, signal }),
+      sha256,
+      ...inlineBody,
     }
+    const finalized = await finalizeReceipt(candidateReceipt, result.bytes, result.via)
+    if (finalized.error !== undefined) return finalized
+    return await attachLargeBody(app, finalized, result.bytes, { ...contentOptions, signal })
   } catch (error) {
     const failure = failureOf(error, signal, outer)
     if (!(failure instanceof HttpFailure)) throw failure
     return { ...base, approval, via: failure.via ?? 'direct', error: failure.code, fetchedAtMs: now() }
   }
+}
+
+/**
+ * Verify a gateway `HttpReceipt`'s embedded `originProof` (zkTLS / witness-attested / origin-signed)
+ * and any redacted credential transcript against `policy`.
+ */
+export async function verifyGatewayReceipt(
+  receipt: HttpReceipt | null | undefined,
+  policy: HttpOriginTrustPolicy,
+): Promise<HttpOriginVerificationResult> {
+  if (!receipt || typeof receipt !== 'object' || receipt.format !== HTTP_RECEIPT_FORMAT) {
+    return { ok: false, code: 'HTTP_ORIGIN_INVALID_FORMAT', reason: `expected receipt format ${HTTP_RECEIPT_FORMAT}` }
+  }
+  if (receipt.error !== undefined) {
+    return { ok: false, code: 'HTTP_ORIGIN_INVALID_FIELD', reason: `cannot verify origin proof on errored receipt: ${receipt.error}` }
+  }
+  if (!receipt.originProof) {
+    return { ok: false, code: 'HTTP_ORIGIN_INVALID_FORMAT', reason: 'receipt is missing originProof' }
+  }
+  return verifyHttpOriginReceipt({ receipt, originProof: receipt.originProof }, policy)
 }
 
 /** What a receipt says of a failed fetch, or the error itself when the gateway stopped or the fetch is not at fault. */
@@ -303,13 +372,12 @@ function failureOf(error: unknown, signal: AbortSignal, outer: AbortSignal | nul
   return signal.aborted ? new HttpFailure('timeout') : error
 }
 
-/** The body of a receipt: in it when small, else a blob. */
-async function recordBody(app: Pick<HttpApp, 'content'>, bytes: Uint8Array, options: Parameters<Session['content']['put']>[1]) {
-  const sha256 = await sha256Hex(bytes)
-  if (bytes.length <= INLINE_BYTES) return { sha256, base64: bytesToBase64(bytes) }
+/** Upload response bytes > INLINE_BYTES to CAS only after receipt & originProof verification succeeded. */
+async function attachLargeBody(app: Pick<HttpApp, 'content'>, receipt: HttpReceipt, bytes: Uint8Array, options: Parameters<Session['content']['put']>[1]): Promise<HttpReceipt> {
+  if (bytes.length <= INLINE_BYTES) return receipt
   const content = await app.content.put(bytes, options)
   const stored = (content as { hash?: string, id?: string })
-  return { sha256, bodyRef: 'cas:sha256-' + (stored.hash ?? stored.id), content }
+  return { ...receipt, bodyRef: 'cas:sha256-' + (stored.hash ?? stored.id), content }
 }
 
 /**
@@ -381,7 +449,11 @@ export interface VerifyHttpResponseFileOptions {
  * and the device that staged the request.
  */
 export async function verifyHttpResponseFile({ request, requestEntry, responseEntry, receipt, logId }: VerifyHttpResponseFileOptions) {
-  return Boolean(receipt && requestEntry && responseEntry && receipt.format === HTTP_RECEIPT_FORMAT && receipt.logId === logId &&
+  if (!receipt || !requestEntry || !responseEntry) return false
+  if (typeof receipt.signer !== 'string' || receipt.signer.length === 0) return false
+  if (typeof receipt.id !== 'string' || receipt.id.length === 0) return false
+  if (receipt.error === undefined && (typeof receipt.origin !== 'string' || receipt.origin.length === 0)) return false
+  return Boolean(receipt.format === HTTP_RECEIPT_FORMAT && receipt.logId === logId &&
     receipt.id === request?.id && receipt.signer === responseEntry.createdBy && receipt.signer === requestEntry.createdBy &&
     receipt.requestDigest === await httpRequestDigest(request) && receipt.origin === httpRequestOrigin(request.url))
 }
@@ -407,8 +479,11 @@ const DELIVERY_ATTEMPTS = 8
  * the program does with it is not allowed, or is more than one write may (`vm:fuel_exhausted`). The
  * process waits as before, so the same step fails again.
  */
-const neverTaken = (error: unknown) => failsAlways(error) ||
-  /^(?:proc:(?:invalid_receipt|inbox_full|path_denied|topic_denied|halt_budget_exceeded)$)/u.test(String((error as { reason?: unknown } | null)?.reason ?? ''))
+const neverTaken = (error: unknown) => {
+  if (failsAlways(error)) return true
+  const reason = (error as { reason?: unknown } | null)?.reason
+  return typeof reason === 'string' && /^(?:proc:(?:invalid_receipt|inbox_full|path_denied|topic_denied|halt_budget_exceeded)$)/u.test(reason)
+}
 
 /** The rest are `releaseHttpRequest`'s options. */
 export type CreateEgressGatewayOptions = Partial<ReleaseHttpRequestOptions> & {

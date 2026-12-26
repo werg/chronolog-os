@@ -87,7 +87,7 @@ test('a sudo vote closes at its deadline, and the bound minimum quorum raises a 
   assert.equal(h.act('bob', 'request', { argv, cwd: '/mnt', quorum: 2, requestedBy: 'ann' }), 'sudo:invalid_request',
     'a caller-supplied requester is rejected')
   const high = harness({ minQuorum: 3 })
-  assert.equal(high.get(high.request('ann', 1)).quorum, 3)
+  assert.equal(present(high.get(high.request('ann', 1))).quorum, 3)
 })
 
 test('an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', () => {
@@ -101,21 +101,21 @@ test('an anonymous guest neither asks for root nor votes unless the binding lets
   assert.equal(ask(h, 'dan', 1, anon), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root by default')
   const id = h.request('ann', 3)
   assert.equal(h.act('dan', 'vote', { id, approve: true }, anon), 'sudo:voter_not_allowed', 'an anonymous ballot does not count by default')
-  assert.equal(h.get(id).yes, 1)
+  assert.equal(present(h.get(id)).yes, 1)
   assert.equal(h.act('cat', 'vote', { id, approve: true }, signedIn), 'ok')
   assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
-  assert.equal(h.get(id).status, 'approved')
+  assert.equal(present(h.get(id)).status, 'approved')
   assert.equal(h.act('dan', 'vote', { id, approve: false }), 'sudo:voting_closed', 'a settled vote stays settled')
 
   // The Desktop's binding: members only, at least two yes votes
   const desk = harness({ voters: 'members', minQuorum: 2 })
   assert.equal(ask(desk, 'cat', 2, signedIn), 'sudo:voter_not_allowed', 'a members-only vote refuses a signed-in guest')
   const own = desk.request('ann', 1)
-  assert.deepEqual([desk.get(own).quorum, desk.get(own).status], [2, 'voting'], 'no member approves their own root alone')
+  assert.deepEqual([present(desk.get(own)).quorum, present(desk.get(own)).status], [2, 'voting'], 'no member approves their own root alone')
   assert.equal(desk.act('cat', 'vote', { id: own, approve: true }, signedIn), 'sudo:voter_not_allowed')
   assert.equal(desk.act('dan', 'vote', { id: own, approve: true }, anon), 'sudo:voter_not_allowed')
   assert.equal(desk.act('bob', 'vote', { id: own, approve: true }), 'ok')
-  assert.equal(desk.get(own).status, 'approved')
+  assert.equal(present(desk.get(own)).status, 'approved')
 
   // Only an explicit opt-in counts anonymous ballots; an unknown policy admits nobody
   const open = harness({ voters: 'anyone' })
@@ -168,8 +168,10 @@ async function openRoom(t: test.TestContext, now = Date.now): Promise<{ admin: L
   }
   for (const app of [admin, ...Object.values(peers)]) await app.sync()
   // A replica that re-executes every command, and one that trusts bob's signed execution claims.
-  return { admin, bob: peers.bob, cat: peers.cat, open: () => open(creator), stranger: () => open(createLogIdentity()),
-    trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) }
+  const bob = present(peers.bob), cat = present(peers.cat)
+  const bobKey = present(keys.bob)
+  return { admin, bob, cat, open: () => open(creator), stranger: () => open(createLogIdentity()),
+    trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([bobKey]), threshold: 1 }) }
 }
 
 test('a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', async t => {
@@ -242,7 +244,8 @@ test('a passed vote lets its requester run the voted command as root once, which
   assert.equal(asked.result.stdout, `sudo: asked 2 other people present to approve \`sh -c ${script}\`; waiting for votes (2 of 3 needed, yours included)\n`)
   await admin.sync()
   await cat.sync()
-  const [request] = await admin.query<(Omit<SudoRequest, 'requestedBy'> & { id: string, cwd?: string, quorum?: number, status?: string, requestedBy?: { principal?: string, user?: string } })[]>('sudo', { query: 'recent', arguments: {} })
+  const [requestRaw] = await admin.query<(SudoRequest & { id: string, quorum?: number, status?: string, requestedBy?: { principal?: string, user?: string } })[]>('sudo', { query: 'recent', arguments: {} })
+  const request = present(requestRaw)
   assert.deepEqual([request.argv, request.cwd, request.quorum, request.status, request.requestedBy?.user], [['sh', '-c', script], '/mnt', 2, 'voting', 'bob'])
 
   assert.equal(await rootRun(bob, request), 'os:sudo_not_approved', 'no root run before approval')
@@ -317,7 +320,7 @@ test('a denied or expired request never runs as root, and shell votes are signed
   assert.equal((await vote(admin, denied.id, 'no')).result?.exitCode, 0)
   await bob.sync()
   const settled = await bob.query<SudoRequest & { id: string, status: string, no: number, ballots: Record<string, { approve: boolean, user: string }>, requestedBy: { principal: string } }>('sudo', { query: 'get', arguments: { id: denied.id } })
-  assert.deepEqual([settled.status, settled.ballots[settled.requestedBy.principal].approve, settled.no],
+  assert.deepEqual([settled.status, present(settled.ballots[settled.requestedBy.principal]).approve, settled.no],
     ['denied', true, 2])
   assert.deepEqual(Object.values(settled.ballots).map(b => b.user).sort(), ['ann', 'bob', 'cat'])
   assert.equal(await rootRun(bob, settled), 'os:sudo_not_approved', 'a denied request never runs as root')
@@ -347,7 +350,8 @@ test('when only the approval refuses, nothing of the finished root run stays', a
   await admin.sync()
   assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
   await bob.sync()
-  const [request] = await bob.query<(SudoRequest & { id: string, status: string })[]>('sudo', { query: 'recent', arguments: {} })
+  const [requestRaw] = await bob.query<(SudoRequest & { id: string, status: string })[]>('sudo', { query: 'recent', arguments: {} })
+  const request = present(requestRaw)
   assert.equal(request.status, 'approved')
   const before = await bob.query('os/dev', null)
 

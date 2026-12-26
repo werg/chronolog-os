@@ -32,8 +32,8 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   }
   const app = await open(creator)
   const imports = await seedStandardModules(app.cas)
-  for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[name], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(imports[name]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })

@@ -25,7 +25,7 @@ function terminal(g: Awaited<ReturnType<typeof openJobOs>>) {
     jobs,
     async line(text: string, pid?: string) {
       const argv = foregroundArgv(text)
-      if (argv && (await jobs()).includes(argv[0].replace(/^\/pkg\//u, ''))) {
+      if (argv && (await jobs()).includes(present(argv[0]).replace(/^\/pkg\//u, ''))) {
         const id = present(pid)
         return { job: present(await g.settle(id, await g.exec(argv, id) as Awaited<ReturnType<typeof g.proc>> | null)) }
       }

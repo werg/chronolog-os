@@ -108,7 +108,7 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
   let tic = 0
   function player(seatNumber: number) {
     const offset = runtime._chronolog_player(seatNumber) / 4
-    const [x, y, z, angle, health, armor, weapon, ammo, alive, kills] = runtime.HEAP32.subarray(offset, offset + 10)
+    const [x = 0, y = 0, z = 0, angle = 0, health = 0, armor = 0, weapon = 0, ammo = 0, alive = 0, kills = 0] = runtime.HEAP32.subarray(offset, offset + 10)
     return { x: x / 65536, y: y / 65536, z: z / 65536, angle: angle >>> 0, health, armor, weapon, ammo, alive: !!alive, kills }
   }
   // Sound names by the engine's sfx index, read once each from its table (S_sfx)
@@ -116,7 +116,7 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
   function soundName(index: number) {
     if (!soundNames.has(index)) {
       let at = runtime._chronolog_sound_name(index), name = ''
-      while (runtime.HEAPU8[at] && name.length < 8) name += String.fromCharCode(runtime.HEAPU8[at++])
+      while (runtime.HEAPU8[at] && name.length < 8) name += String.fromCharCode(runtime.HEAPU8[at++] ?? 0)
       soundNames.set(index, name)
     }
     return soundNames.get(index)
@@ -155,9 +155,9 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
     // name) and, for a sound with a place in the map, its x and y. Output only: not state.
     sounds() {
       const offset = runtime._chronolog_sounds() / 4
-      const count = Math.min(runtime.HEAP32[offset], 16), out: ({ name: string } | { name: string, x: number, y: number })[] = []
+      const count = Math.min(runtime.HEAP32[offset] ?? 0, 16), out: ({ name: string } | { name: string, x: number, y: number })[] = []
       for (let i = 0; i < count; i++) {
-        const [sfx, placed, x, y] = runtime.HEAP32.subarray(offset + 1 + i * 4, offset + 5 + i * 4)
+        const [sfx = 0, placed = 0, x = 0, y = 0] = runtime.HEAP32.subarray(offset + 1 + i * 4, offset + 5 + i * 4)
         const name = soundName(sfx)
         if (name) out.push(placed ? { name, x: x / 65536, y: y / 65536 } : { name })
       }

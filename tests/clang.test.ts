@@ -58,7 +58,7 @@ async function openOs(t: { after(run: () => unknown): void }) {
   }
   const app = await open()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })
   const sh = async (cmd: string, { stdin = null, files = {} as Record<string, string | Uint8Array> }: { stdin?: string | null, files?: Record<string, string | Uint8Array> } = {}) => {
@@ -76,7 +76,7 @@ test('cc compiles and links C in the OS; the program installs as a command, runs
   const { app, sh } = await openOs(t)
   const built = await sh('cd /mnt && cc -O2 hello.c -o hello && sha256sum hello', { files: { '/mnt/hello.c': HELLO } })
   assert.equal(built.exitCode, 0, built.stderr)
-  const sha256 = built.stdout.trim().split(/\s+/u)[0]
+  const sha256 = present(built.stdout.trim().split(/\s+/u)[0])
   assert.match(sha256, /^[0-9a-f]{64}$/u)
   // The same build in another operation, from another directory, writes the same bytes: no
   // build path, time or randomness reaches the output.
@@ -102,7 +102,7 @@ test('cc compiles and links C in the OS; the program installs as a command, runs
   } })
   assert.equal(lib.exitCode, 0, lib.stderr)
   assert.match(lib.stdout, /T add\b[\s\S]*T mul\b/u, 'nm lists the archive members\' symbols')
-  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'calc', path: '/mnt/calc', sha256: present(lib.stdout.trim().split('\n').at(-1)).split(/\s+/u)[0] })
+  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'calc', path: '/mnt/calc', sha256: present(present(lib.stdout.trim().split('\n').at(-1)).split(/\s+/u)[0]) })
   assert.equal((await sh('calc')).stdout, '42\n')
 })
 
@@ -128,7 +128,7 @@ test('C++ with exceptions compiles in the OS and runs as a command', { timeout: 
     '  try { throw std::runtime_error("thrown"); } catch (const std::exception &e) { std::cout << "caught " << e.what() << std::endl; }\n  return 0;\n}\n'
   const built = await sh('cd /mnt && c++ -O2 ex.cpp -o ex && sha256sum ex', { files: { '/mnt/ex.cpp': source } })
   assert.equal(built.exitCode, 0, built.stderr)
-  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'ex', path: '/mnt/ex', sha256: built.stdout.trim().split(/\s+/u)[0] })
+  await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'ex', path: '/mnt/ex', sha256: present(built.stdout.trim().split(/\s+/u)[0]) })
   const ran = await sh('ex')
   assert.equal(ran.stdout, 'out of range\ncaught thrown\n')
   assert.equal(ran.exitCode, 0)

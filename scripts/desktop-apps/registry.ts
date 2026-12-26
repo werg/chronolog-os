@@ -60,7 +60,11 @@ const D = 'scripts/desktop-apps/'
 const T = 'docs/tutorial/'
 const helper = (name: string) => `${T}shared/helpers/${name}`
 const desktopDesign = `${T}templates/desktop/desktop-design.mjs`
-const pin = (file: string, name: string) => async () => ((await import(file)) as Record<string, string>)[name]
+const pin = (file: string, name: string) => async (): Promise<string> => {
+  const value = ((await import(file)) as Record<string, string>)[name]
+  if (value === undefined) throw new Error(`Missing pin ${name} in ${file}`)
+  return value
+}
 
 /**
  * The slow first half of an app, built into artifacts/desktop/<artifact> and reused while its inputs

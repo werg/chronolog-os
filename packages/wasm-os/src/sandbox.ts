@@ -31,8 +31,29 @@ import { stoppedCommands, stopSummary, takeBackCommand } from './stopped.ts'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.ts'
 import { OS_PATH } from './accounts.ts'
 import { PYTHON_FUEL, pythonEnv } from './jobs.ts'
+import {
+  assessWasmVerifiability,
+  auditUiBundleFiles,
+  createAgentAxiomSet,
+  createAgentSession,
+  createLedgerOsBridge,
+  createVerifiableCoprocessor,
+  createVerifiableEnv,
+  createVerifiedUiBuild,
+  runVerifiableProgram,
+  verifyUiPublication,
+  verifyVerifiableArtifact,
+  type CreateVerifiableCoprocessorOptions,
+} from './verifiable.ts'
 
 import type { OsApp, CasRef, RunResult, LogTopicUpdate, Session, VfsEntry } from './shapes.ts'
+import type {
+  LedgerAppliedEnvelope,
+  LedgerAssuranceTier,
+  LedgerGovernanceView,
+  LedgerHistoryRow,
+  LedgerTopicState,
+} from './ledger-topic.ts'
 import type { KernelName, KernelLiveStatus, KernelRun, KernelTransport, OnKernelProgress, CreateKernelSessionOptions } from './notebook-kernel.ts'
 import type { FailureExplanation } from './friendly-errors.ts'
 
@@ -94,6 +115,7 @@ export interface SandboxExecResult {
   cwd: string
   reads: RunResult['reads'] | null
   wrote: readonly string[] | null // the drive paths it changed (at most 64); null for a refused run
+  verification: RunResult['verification'] | null
   usage: RunResult['usage']
   telemetry: { durationMs: number, fuelUsed: number | null, fuelLimit: number | null, ephemeral: boolean, modified: boolean }
   truncated: boolean
@@ -133,7 +155,7 @@ export interface SandboxInfo {
   image: unknown
   envRevision: number
   policy: object
-  topics: { vfs: boolean, db: boolean, source: boolean, procs: boolean }
+  topics: { vfs: boolean, db: boolean, source: boolean, procs: boolean, ledger: boolean }
   runtimes: { shell: string, python: boolean, javascript: boolean, c: boolean, rust: boolean, sqlite: boolean, git: boolean }
   builtins: string[]
   packages: { name: string, ref: CasRef, description: string | null }[]
@@ -250,6 +272,76 @@ export interface SandboxTemplates {
    ReturnType<TemplatePool['forkOrSpawn']>
 }
 
+export interface SandboxLedgerPosting {
+  account: string
+  asset: string
+  delta: number | string | bigint
+}
+export interface SandboxLedger {
+  topic: string
+  state: () => Promise<LedgerTopicState | null>
+  stateRoot: () => Promise<{ stateRoot: string, seq: number } | null>
+  balance: {
+    (account: string): Promise<Record<string, string>>
+    (account: string, asset: string): Promise<string>
+    (account: string, asset?: string): Promise<string | Record<string, string>>
+  }
+  balances: () => Promise<{ balances: Record<string, Record<string, string>>, stateRoot: string, seq: number } | null>
+  governance: () => Promise<LedgerGovernanceView | null>
+  history: (options?: { limit?: number }) => Promise<LedgerHistoryRow[]>
+  envelope: (envelopeDigest: string) => Promise<LedgerAppliedEnvelope | null>
+  mint: (input: {
+    issuer: string
+    recipient: string
+    asset: string
+    amount: number | string | bigint
+    memo?: string
+    operationId?: string
+  }) => Promise<SandboxWrite>
+  post: (input: {
+    postings: readonly SandboxLedgerPosting[]
+    memo?: string
+    expectedStateRoot?: string
+    proofRef?: string
+    envelopeDigest?: string
+    operationId?: string
+  }) => Promise<SandboxWrite>
+  applyVerifiableCompute: (input: {
+    envelopeRef: string
+    envelopeDigest: string
+    envRoot: string
+    preStateRoot: string
+    postStateRoot: string
+    postings: readonly SandboxLedgerPosting[]
+    resultDigest: string
+    assuranceTier?: LedgerAssuranceTier
+    axiomsRoot?: string | null
+    teeMeasurement?: string | null
+    memo?: string
+    operationId?: string
+  }) => Promise<SandboxWrite>
+  setGovernance: (input: {
+    axiomsRoot?: string | null
+    requireAxiomsMatch?: boolean
+    trustedEnvRoots?: readonly string[]
+    minAssurance?: LedgerAssuranceTier
+    allowNegativeAccounts?: readonly string[]
+    quarantineMeasurement?: string
+    quarantinedMeasurements?: readonly string[]
+    operationId?: string
+  }) => Promise<SandboxWrite>
+  recordDisputeVerdict: (input: {
+    disputeId: string
+    envelopeDigest?: string | null
+    winner: string
+    faultyStep: number | null
+    proofKind: string
+    proofRef?: string | null
+    quarantineMeasurement?: string | null
+    operationId?: string
+  }) => Promise<SandboxWrite>
+}
+
 export type SandboxForkOptions = { shared?: boolean, follow?: boolean, at?: import('./fork.ts').ForkComputerOptions['at'], cwd?: string, accountName?: string | null }
 export interface SandboxOptions {
   rootApp?: SandboxApp // the parent, when the sandbox wraps a branch
@@ -259,6 +351,7 @@ export interface SandboxOptions {
   dbTopic?: string
   sourceTopic?: string
   procTopic?: string
+  ledgerTopic?: string
   cwd?: string
   accountName?: string | null
   isFork?: boolean
@@ -283,6 +376,7 @@ export interface Sandbox {
   fs: SandboxFs
   git: (args: string | string[], options?: SandboxExecOptions) => Promise<SandboxExecResult>
   sql: (statement: string, params?: unknown[], options?: { write?: boolean, operationId?: string }) => Promise<unknown> // the query's answer, or the write
+  ledger: SandboxLedger
   inspect: (options?: { repoMap?: boolean, maxFiles?: number }) => Promise<SandboxInfo>
   diagnostics: () => SandboxDiagnostics
   takeBack: (factId: string, options?: { confirmed?: boolean }) => Promise<import('./stopped.ts').TakenBack>
@@ -304,6 +398,19 @@ export interface Sandbox {
   egressPresets: typeof HTTP_EGRESS_PRESETS
   kernel: (options?: SandboxKernelOptions) => SandboxKernel
   templates: (options?: { procsTopic?: string, maxTemplates?: number, transport?: import('./proc-templates.ts').TemplateTransport | null, attest?: boolean }) => SandboxTemplates
+  verifiable: {
+    coprocessor: (options?: Omit<CreateVerifiableCoprocessorOptions, 'cas'> & { cas?: CreateVerifiableCoprocessorOptions['cas'] }) => ReturnType<typeof createVerifiableCoprocessor>
+    assessWasm: typeof assessWasmVerifiability
+    auditUi: typeof auditUiBundleFiles
+    verifyArtifact: typeof verifyVerifiableArtifact
+    createEnv: typeof createVerifiableEnv
+    runProgram: typeof runVerifiableProgram
+    createUiBuild: typeof createVerifiedUiBuild
+    verifyUi: typeof verifyUiPublication
+    createAxioms: typeof createAgentAxiomSet
+    createAgentSession: typeof createAgentSession
+    ledgerBridge: typeof createLedgerOsBridge
+  }
   agentTools: () => AgentTool[]
 }
 export type ForkedSandbox = Sandbox & Required<Pick<Sandbox, 'branch' | 'diff' | 'publish' | 'discard'>>
@@ -645,6 +752,7 @@ function buildSandbox(target: SandboxApp, {
   dbTopic = 'db',
   sourceTopic = 'source',
   procTopic = 'procs',
+  ledgerTopic = 'ledger',
   cwd = '/mnt',
   accountName = null,
   isFork = false,
@@ -822,6 +930,7 @@ function buildSandbox(target: SandboxApp, {
       cwd: result?.cwd ?? effectiveCwd,
       reads: result?.reads ?? null,
       wrote: result ? run.wrote ?? [] : null,
+      verification: result?.verification ?? null,
       usage,
       telemetry,
       truncated,
@@ -884,8 +993,8 @@ function buildSandbox(target: SandboxApp, {
     async write(path, content, { mkdirp = true, expectedVersion, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot write to drive root /')
-      let blob = typeof content === 'object' && 'ref' in content ? content : null
-      const bytes = blob ? null : content instanceof Uint8Array ? content : TEXT_ENCODER.encode(String(content))
+      const bytes = typeof content === 'string' ? TEXT_ENCODER.encode(content) : content instanceof Uint8Array ? content : null
+      let blob = bytes === null && typeof content === 'object' && 'ref' in content ? content : null
       let stores: string[] | undefined
       // A fork's writes are said again when it is published, and carry their bytes until then
       if (bytes && bytes.length > INLINE_FILE_BYTES && !isFork && rootApp.cas) {
@@ -1178,8 +1287,8 @@ function buildSandbox(target: SandboxApp, {
     const builtins = [...(desc?.builtins ?? [])].sort()
     cachedCommands = [...new Set([...builtins, ...installed.map(p => p.name)])].sort()
     const commandSet = new Set(cachedCommands)
-    const [hasDb, hasSource, hasProcs, map] = await Promise.all([
-      topicBound(dbTopic), topicBound(sourceTopic), topicBound(procTopic),
+    const [hasDb, hasSource, hasProcs, hasLedger, map] = await Promise.all([
+      topicBound(dbTopic), topicBound(sourceTopic), topicBound(procTopic), topicBound(ledgerTopic),
       repoMap ? buildRepoMap({ maxFiles }) : Promise.resolve(null),
     ])
     return {
@@ -1192,7 +1301,7 @@ function buildSandbox(target: SandboxApp, {
       image,
       envRevision: envState?.envRevision ?? 0,
       policy: envState?.policy ?? {},
-      topics: { vfs: true, db: hasDb, source: hasSource, procs: hasProcs },
+      topics: { vfs: true, db: hasDb, source: hasSource, procs: hasProcs, ledger: hasLedger },
       runtimes: {
         shell: desc?.runtime ?? 'chronolog-shell/cposix-v1',
         python: commandSet.has('python3') || commandSet.has('python'),
@@ -1230,6 +1339,152 @@ function buildSandbox(target: SandboxApp, {
     })
   }
 
+  /** First-class interface to the bound deterministic verifiable double-entry ledger topic. */
+  async function ensureLedgerBound() {
+    if (!await topicBound(ledgerTopic)) {
+      throw sandboxError('SANDBOX_LEDGER_UNBOUND', `Ledger topic ${ledgerTopic} is not bound`)
+    }
+  }
+  const normalizePosting = (posting: SandboxLedgerPosting) => ({
+    account: posting.account,
+    asset: posting.asset,
+    delta: typeof posting.delta === 'bigint' ? posting.delta.toString(10) : posting.delta,
+  })
+  async function submitLedger(command: string, args: Record<string, unknown>, operationId?: string): Promise<SandboxWrite> {
+    await ensureLedgerBound()
+    const id = operationId ?? `sandbox.ledger.${globalThis.crypto.randomUUID()}`
+    return writeDrive(target, {
+      domain,
+      operationId: id,
+      updates: [{ topic: ledgerTopic, command, input: { command, arguments: args } }],
+    })
+  }
+  async function ledgerBalance(account: string): Promise<Record<string, string>>
+  async function ledgerBalance(account: string, asset: string): Promise<string>
+  async function ledgerBalance(account: string, asset?: string): Promise<string | Record<string, string>>
+  async function ledgerBalance(account: string, asset?: string): Promise<string | Record<string, string>> {
+    await ensureLedgerBound()
+    const args: Record<string, unknown> = { account }
+    if (asset !== undefined) args.asset = asset
+    return (await target.query(ledgerTopic, { query: 'balance', arguments: args })) as string | Record<string, string>
+  }
+  const ledger: SandboxLedger = {
+    topic: ledgerTopic,
+    async state() {
+      await ensureLedgerBound()
+      return (await target.query(ledgerTopic, { query: 'state', arguments: {} })) as LedgerTopicState | null
+    },
+    async stateRoot() {
+      await ensureLedgerBound()
+      return (await target.query(ledgerTopic, { query: 'stateRoot', arguments: {} })) as { stateRoot: string, seq: number } | null
+    },
+    balance: ledgerBalance,
+    async balances() {
+      await ensureLedgerBound()
+      return (await target.query(ledgerTopic, { query: 'balances', arguments: {} })) as { balances: Record<string, Record<string, string>>, stateRoot: string, seq: number } | null
+    },
+    async governance() {
+      await ensureLedgerBound()
+      return (await target.query(ledgerTopic, { query: 'governance', arguments: {} })) as LedgerGovernanceView | null
+    },
+    async history({ limit } = {}) {
+      await ensureLedgerBound()
+      const args: Record<string, unknown> = {}
+      if (limit !== undefined) args.limit = limit
+      return (await target.query(ledgerTopic, { query: 'history', arguments: args })) as LedgerHistoryRow[]
+    },
+    async envelope(envelopeDigest) {
+      await ensureLedgerBound()
+      return (await target.query(ledgerTopic, { query: 'envelope', arguments: { envelopeDigest } })) as LedgerAppliedEnvelope | null
+    },
+    async mint({ issuer, recipient, asset, amount, memo, operationId }) {
+      return submitLedger('mint', {
+        issuer,
+        recipient,
+        asset,
+        amount: typeof amount === 'bigint' ? amount.toString(10) : amount,
+        ...(memo !== undefined ? { memo } : {}),
+      }, operationId)
+    },
+    async post({ postings, memo, expectedStateRoot, proofRef, envelopeDigest, operationId }) {
+      return submitLedger('post', {
+        postings: postings.map(normalizePosting),
+        ...(memo !== undefined ? { memo } : {}),
+        ...(expectedStateRoot !== undefined ? { expectedStateRoot } : {}),
+        ...(proofRef !== undefined ? { proofRef } : {}),
+        ...(envelopeDigest !== undefined ? { envelopeDigest } : {}),
+      }, operationId)
+    },
+    async applyVerifiableCompute({
+      envelopeRef,
+      envelopeDigest,
+      envRoot,
+      preStateRoot,
+      postStateRoot,
+      postings,
+      resultDigest,
+      assuranceTier,
+      axiomsRoot,
+      teeMeasurement,
+      memo,
+      operationId,
+    }) {
+      return submitLedger('applyVerifiableCompute', {
+        envelopeRef,
+        envelopeDigest,
+        envRoot,
+        preStateRoot,
+        postStateRoot,
+        postings: postings.map(normalizePosting),
+        resultDigest,
+        ...(assuranceTier !== undefined ? { assuranceTier } : {}),
+        ...(axiomsRoot !== undefined ? { axiomsRoot } : {}),
+        ...(teeMeasurement !== undefined ? { teeMeasurement } : {}),
+        ...(memo !== undefined ? { memo } : {}),
+      }, operationId)
+    },
+    async setGovernance({
+      axiomsRoot,
+      requireAxiomsMatch,
+      trustedEnvRoots,
+      minAssurance,
+      allowNegativeAccounts,
+      quarantineMeasurement,
+      quarantinedMeasurements,
+      operationId,
+    }) {
+      return submitLedger('setGovernance', {
+        ...(axiomsRoot !== undefined ? { axiomsRoot } : {}),
+        ...(requireAxiomsMatch !== undefined ? { requireAxiomsMatch } : {}),
+        ...(trustedEnvRoots !== undefined ? { trustedEnvRoots: [...trustedEnvRoots] } : {}),
+        ...(minAssurance !== undefined ? { minAssurance } : {}),
+        ...(allowNegativeAccounts !== undefined ? { allowNegativeAccounts: [...allowNegativeAccounts] } : {}),
+        ...(quarantineMeasurement !== undefined ? { quarantineMeasurement } : {}),
+        ...(quarantinedMeasurements !== undefined ? { quarantinedMeasurements: [...quarantinedMeasurements] } : {}),
+      }, operationId)
+    },
+    async recordDisputeVerdict({
+      disputeId,
+      envelopeDigest,
+      winner,
+      faultyStep,
+      proofKind,
+      proofRef,
+      quarantineMeasurement,
+      operationId,
+    }) {
+      return submitLedger('recordDisputeVerdict', {
+        disputeId,
+        winner,
+        faultyStep,
+        proofKind,
+        ...(envelopeDigest !== undefined ? { envelopeDigest } : {}),
+        ...(proofRef !== undefined ? { proofRef } : {}),
+        ...(quarantineMeasurement !== undefined ? { quarantineMeasurement } : {}),
+      }, operationId)
+    },
+  }
+
   /**
    * Fork the entire computer (VFS, SQL, Git, `/pkg`, suspended processes) in O(1) CoW.
    * Pass `shared: true` to create a collaborative P2P sub-log branch others can join and review,
@@ -1254,6 +1509,7 @@ function buildSandbox(target: SandboxApp, {
       dbTopic,
       sourceTopic,
       procTopic,
+      ledgerTopic,
       cwd: opts.cwd ?? cwd,
       accountName: opts.accountName ?? accountName,
       isFork: true,
@@ -1891,6 +2147,78 @@ function buildSandbox(target: SandboxApp, {
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: () => leases.list(),
       },
+      {
+        name: 'sandbox_ledger_state',
+        description: 'Read the full deterministic verifiable double-entry ledger state (balances, Merkle stateRoot, seq, governance, and history).',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: () => ledger.state(),
+      },
+      {
+        name: 'sandbox_ledger_balance',
+        description: 'Read an account balance (all assets or one specific asset) from the bound verifiable ledger topic.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            account: { type: 'string' },
+            asset: { type: 'string' },
+          },
+          required: ['account'],
+          additionalProperties: false,
+        },
+        execute: ({ account, asset }: { account: string, asset?: string }) =>
+          asset !== undefined ? ledger.balance(account, asset) : ledger.balance(account),
+      },
+      {
+        name: 'sandbox_ledger_post',
+        description: 'Submit a balanced integer minor-unit double-entry posting to the bound verifiable ledger topic.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            postings: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  account: { type: 'string' },
+                  asset: { type: 'string' },
+                  delta: { oneOf: [{ type: 'integer' }, { type: 'string' }] },
+                },
+                required: ['account', 'asset', 'delta'],
+                additionalProperties: false,
+              },
+            },
+            memo: { type: 'string' },
+            expectedStateRoot: { type: 'string' },
+            proofRef: { type: 'string' },
+            envelopeDigest: { type: 'string' },
+            operationId: { type: 'string' },
+          },
+          required: ['postings'],
+          additionalProperties: false,
+        },
+        execute: ({
+          postings,
+          memo,
+          expectedStateRoot,
+          proofRef,
+          envelopeDigest,
+          operationId,
+        }: {
+          postings: SandboxLedgerPosting[]
+          memo?: string
+          expectedStateRoot?: string
+          proofRef?: string
+          envelopeDigest?: string
+          operationId?: string
+        }) => ledger.post({
+          postings,
+          ...(memo !== undefined ? { memo } : {}),
+          ...(expectedStateRoot !== undefined ? { expectedStateRoot } : {}),
+          ...(proofRef !== undefined ? { proofRef } : {}),
+          ...(envelopeDigest !== undefined ? { envelopeDigest } : {}),
+          ...(operationId !== undefined ? { operationId } : {}),
+        }),
+      },
     ]
     return tools.map(tool => tool.name === 'sandbox_diagnostics' ? tool : {
       ...tool,
@@ -2174,6 +2502,7 @@ function buildSandbox(target: SandboxApp, {
     fs: fsApi,
     git,
     sql,
+    ledger,
     inspect,
     diagnostics,
     takeBack,
@@ -2192,6 +2521,23 @@ function buildSandbox(target: SandboxApp, {
     egressPresets: HTTP_EGRESS_PRESETS,
     kernel,
     templates,
+    verifiable: {
+      coprocessor: (options = {}) => {
+        const cas = options.cas ?? stored.cas
+        if (!cas) throw sandboxError('SANDBOX_CAS_REQUIRED', 'Verifiable coprocessor requires a CAS store on the sandbox app or options.cas')
+        return createVerifiableCoprocessor({ ...options, cas })
+      },
+      assessWasm: assessWasmVerifiability,
+      auditUi: auditUiBundleFiles,
+      verifyArtifact: verifyVerifiableArtifact,
+      createEnv: createVerifiableEnv,
+      runProgram: runVerifiableProgram,
+      createUiBuild: createVerifiedUiBuild,
+      verifyUi: verifyUiPublication,
+      createAxioms: createAgentAxiomSet,
+      createAgentSession,
+      ledgerBridge: createLedgerOsBridge,
+    },
     agentTools,
   }
 }

@@ -28,11 +28,13 @@ const app = await LogApplicationSession.open({
 try {
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  const vfsModule = imports['chronolog/vfs']
+  assert.ok(vfsModule)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: vfsModule, imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const samples: Record<string, { millis: number[], sha256: string, usage?: unknown }> = {}
-  for (const name of names) {
-    const shellWasmBytes = readFileSync(programs[name])
+  for (const [name, programPath] of Object.entries(programs)) {
+    const shellWasmBytes = readFileSync(programPath)
     await createOs(app, { name, shellWasmBytes })
     samples[name] = { millis: [], sha256: createHash('sha256').update(shellWasmBytes).digest('hex') }
   }
@@ -47,6 +49,7 @@ try {
       assert.equal(op.result.stdout, (String(stdin.length) + '\n').repeat(48))
       assert.ok((op.result.usage?.wasmOps ?? 0) > 0, 'missing Wasm metering for ' + name)
       const sample = samples[name]
+      assert.ok(sample)
       sample.usage ??= op.result.usage
       assert.deepEqual(op.result.usage, sample.usage, 'inconsistent metering for ' + name)
       if (round >= 2) sample.millis.push(millis)

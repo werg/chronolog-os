@@ -26,7 +26,7 @@ const OP_TIMEOUT_MS = 120_000
 
 const median = (xs: readonly number[]): number | null => {
   const s = xs.toSorted((a, b) => a - b)
-  return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null
+  return s.length ? ((s[(s.length - 1) >> 1] ?? 0) + (s[s.length >> 1] ?? 0)) / 2 : null
 }
 const round2 = (x: number) => Math.round(x * 100) / 100
 
@@ -76,10 +76,10 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
   class CountingStore extends MemoryBytesStore {
     c: { gets: number, getBytes: number, puts: number, putBytes: number }
     constructor() { super(); this.c = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 } }
-    async get(key: string) { const v = await super.get(key); this.c.gets++; this.c.getBytes += v?.byteLength ?? 0; return v }
-    async put(key: string, bytes: Uint8Array) { this.c.puts++; this.c.putBytes += bytes.byteLength; return super.put(key, bytes) }
-    async putMany(entries: Parameters<MemStore['putMany']>[0]) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putMany(entries) }
-    async conditionalBatch(
+    override async get(key: string) { const v = await super.get(key); this.c.gets++; this.c.getBytes += v?.byteLength ?? 0; return v }
+    override async put(key: string, bytes: Uint8Array) { this.c.puts++; this.c.putBytes += bytes.byteLength; return super.put(key, bytes) }
+    override async putMany(entries: Parameters<MemStore['putMany']>[0]) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putMany(entries) }
+    override async conditionalBatch(
       cond: Parameters<MemStore['conditionalBatch']>[0],
       changes: Parameters<MemStore['conditionalBatch']>[1],
       o?: Parameters<MemStore['conditionalBatch']>[2],
@@ -87,13 +87,13 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
       for (const ch of changes) if (ch.value) { this.c.puts++; this.c.putBytes += ch.value.byteLength }
       return super.conditionalBatch(cond, changes, o)
     }
-    async compareAndSwap(
+    override async compareAndSwap(
       key: Parameters<MemStore['compareAndSwap']>[0],
       expected: Parameters<MemStore['compareAndSwap']>[1],
       next: Parameters<MemStore['compareAndSwap']>[2],
       o?: Parameters<MemStore['compareAndSwap']>[3],
     ) { this.c.puts++; this.c.putBytes += next?.byteLength ?? 0; return super.compareAndSwap(key, expected, next, o) }
-    async putAllIfEmpty(entries: Parameters<MemStore['putAllIfEmpty']>[0]) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putAllIfEmpty(entries) }
+    override async putAllIfEmpty(entries: Parameters<MemStore['putAllIfEmpty']>[0]) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putAllIfEmpty(entries) }
     snapshot() { return { ...this.c } }
   }
 
@@ -144,7 +144,7 @@ export async function osGroup({ rounds = 9, shared = false, shellOnly = false }:
       writeFileSync(resolve((profileDir as string), profiling + '.cpuprofile'), JSON.stringify(profile))
       profiling = null
     }
-    const d = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] - b[k]]))
+    const d = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries(Object.keys(a).map(k => [k, (a[k] ?? 0) - (b[k] ?? 0)]))
     const pick = perfReport(perfCounters())
     return {
       finalityWaits: finality.waits,
@@ -350,7 +350,9 @@ function perRound(c: Record<string, unknown>, n: number) {
 let imageCache = ''
 function runChild(group: string, args: string[], env: Record<string, string> = {}) {
   imageCache ||= ownedTempDir('bench-os-images-')
-  const r = spawnSync(process.execPath, [process.argv[1], '--child', group, ...args], {
+  const scriptPath = process.argv[1]
+  if (!scriptPath) throw new Error('BENCH_SCRIPT_PATH_MISSING')
+  const r = spawnSync(process.execPath, [scriptPath, '--child', group, ...args], {
     cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20,
     env: { ...process.env, CHRONOLOG_IMAGE_CACHE: imageCache, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -365,7 +367,7 @@ function runChild(group: string, args: string[], env: Record<string, string> = {
 function environment() {
   let commit: string | null = null
   try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim() } catch {}
-  const [l1, l5, l15] = loadavg()
+  const [l1 = 0, l5 = 0, l15 = 0] = loadavg()
   return {
     node: process.version, platform: process.platform, arch: process.arch, cpu: cpus()[0]?.model, cpus: cpus().length,
     loadavg: [round2(l1), round2(l5), round2(l15)], freeMemGiB: round2(freemem() / 2 ** 30), totalMemGiB: round2(totalmem() / 2 ** 30),
@@ -427,7 +429,10 @@ export function makeBudgets(results: Record<string, BenchScenarioResult>) {
       const perf: Record<string, { max: number }> = {}
       const counters: Record<string, unknown> = { finalityWaits: { equal: 0 }, perf }
       // A counter that stayed 0 gets no budget: a warm image pack must not forbid a cold one's work
-      for (const k of COUNTER_KEYS) if ((r.counters.perf?.[k] ?? 0) > 0) perf[k] = { max: headroom(r.counters.perf![k]) }
+      for (const k of COUNTER_KEYS) {
+        const val = r.counters.perf?.[k]
+        if (val !== undefined && val > 0) perf[k] = { max: headroom(val) }
+      }
       for (const s of ['store', 'hostStore'] as const) {
         const putBytes = r.counters[s]?.putBytes
         if (typeof putBytes === 'number') counters[s] = { putBytes: { max: headroom(putBytes) } }

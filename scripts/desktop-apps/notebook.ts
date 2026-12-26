@@ -145,7 +145,7 @@ async function notices(staging: string, inputsUsed: string[]) {
   const packages = new Set<string>()
   for (const input of inputsUsed) {
     const match = input.replaceAll('\\', '/').match(/node_modules\/((?:@[^/]+\/)?[^/]+)\//)
-    if (match) packages.add(match[1])
+    if (match?.[1]) packages.add(match[1])
   }
   const sections = ['Notebook for Chronolog Desktop',
     'An nbformat 4.5 editor and output renderer. Cells run in a Chronolog OS CPython process (chronolog_kernel).',

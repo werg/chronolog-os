@@ -558,7 +558,7 @@ export async function profileCommutation<S, C>({
 const label = (cls: ActionClass, i: ArgPick) => Array.isArray(i) ? i.map(k => cls.args?.[k] ?? '#' + k).join(',') : cls.args?.[i] ?? '#' + i
 export function describeCondition(when: readonly Atom[], a: ActionClass, b: ActionClass) {
   return when.map(([kind, p, q, value]) => kind === 'is'
-    ? `${(p ? b : a).name} ${label(p ? b : a, q)} = ${Array.isArray(value) ? value.join(',') : value}`
+    ? `${(p ? b : a).name} ${label(p ? b : a, q)} = ${Array.isArray(value) ? value.join(',') : typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value)}`
     : `${kind === 'same' ? 'same' : kind === 'differ' ? 'different' : 'disjoint'} ${label(a, p)}`).join(' and ')
 }
 

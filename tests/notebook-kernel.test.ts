@@ -32,14 +32,14 @@ function runCell(vars: Record<string, number>, count: number, source: string) {
     term = term.trim()
     if (/^-?\d+$/u.test(term)) return Number(term)
     if (!Object.hasOwn(vars, term)) throw Object.assign(Error(`name '${term}' is not defined`), { ename: 'NameError' })
-    return vars[term]
+    return present(vars[term])
   }).reduce((a: number, b: number) => a + b)
   const lines = source.split('\n').filter(Boolean)
   try {
     for (const [i, line] of lines.entries()) {
       const assign = line.match(/^(\w+)\s*=\s*(.+)$/u), print = line.match(/^print\((.+)\)$/u)
-      if (assign) vars[assign[1]] = value(assign[2])
-      else if (print) outputs.push({ output_type: 'stream', name: 'stdout', text: value(print[1]) + '\n' })
+      if (assign) vars[present(assign[1])] = value(present(assign[2]))
+      else if (print) outputs.push({ output_type: 'stream', name: 'stdout', text: value(present(print[1])) + '\n' })
       else if (i === lines.length - 1)
         outputs.push({ output_type: 'execute_result', execution_count: count, data: { 'text/plain': String(value(line)) }, metadata: {} })
     }
@@ -121,7 +121,7 @@ function stubTree() {
         next.waitReason = 'quantum'
         next.stdoutDelta = ''
         next.fuelUsed = String(next.halt.quantumFuel)
-        next.pendingWork = { request: { ...request, source: work[2] }, remaining }
+        next.pendingWork = { request: { ...request, source: present(work[2]) }, remaining }
         next.checkpointRoot = root([next.pid, next.step, next.vars, next.count, remaining])
         state.set(next.pid, next)
         return
@@ -241,10 +241,11 @@ test('a cell over budget or ending the process commits nothing; the kernel keeps
   const tree = stubTree()
   const nb = session(tree, 'win-1')
   const { kernel } = await nb.execute({ cell: 'c1', source: 'x = 7' })
-  const [spawn] = kernelUpdates.spawn({ pid: 'p', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), cellFuel: 5000 })
+  const [spawnRaw] = kernelUpdates.spawn({ pid: 'p', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), cellFuel: 5000 })
+  const spawn = present(spawnRaw)
   assert.deepEqual(spawn.input.arguments.halt, { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 5000, quantumFuel: 5000 }, 'a cell\'s budget is the process\'s fuel limit')
   const commits = tree.commits.length
-  for (const [source, code] of [['loop', 'kernel:budget'], ['exit', 'kernel:exited']]) {
+  for (const [source, code] of [['loop', 'kernel:budget'], ['exit', 'kernel:exited']] as const) {
     const refused = await nb.execute({ named: kernel, cell: 'c2', source }).then(() => null, error => error)
     assert.equal(refused?.code, code, 'a cell that does not finish is refused and commits nothing')
     assert.equal(tree.commits.length, commits)
@@ -313,7 +314,7 @@ test('the process tree transport previews first and signs only an accepted run',
   assert.equal(abandoned?.code, 'kernel:interrupted', 'an interrupted run is not signed')
   assert.equal(submitted.length, 0)
   await transport.apply(updates, { check() {}, expected: kernelBasis(proc, 'k') })
-  assert.deepEqual(submitted.map(op => [op.domain, op.attest, op.updates[0].command]), [['app', true, 'deliver']])
+  assert.deepEqual(submitted.map(op => [op.domain, op.attest, present(op.updates[0]).command]), [['app', true, 'deliver']])
 })
 
 test('a cell that waits for its owner\'s HTTP receipt is committed, and the delivery\'s step answers it', async () => {
@@ -348,9 +349,9 @@ test('the process tree transport submits a cell under the identity of its previe
   const staged = { procs: { k: proc } }
   const transport = procTreeKernelTransport(app as unknown as OsApp, { simulate: async () => ({ operationId: 'kernel.file', authorTimeMs: 12345, outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
   const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
-  assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver']], 'the process tree names the drive that takes its files')
-  assert.equal(submitted[0].operationId, 'kernel.file')
-  assert.equal('authorTimeMs' in submitted[0], false, 'the session dates it')
+  assert.deepEqual(present(submitted[0]).updates.map(u => [u.topic, u.command]), [['procs', 'deliver']], 'the process tree names the drive that takes its files')
+  assert.equal(present(submitted[0]).operationId, 'kernel.file')
+  assert.equal('authorTimeMs' in present(submitted[0]), false, 'the session dates it')
   assert.deepEqual(Object.keys(present(procs)), ['k'])
 })
 
@@ -381,7 +382,7 @@ test('a preview answers for a kernel that went on past the run, never for one th
     const before = present(await tree.transport.get(first.kernel.pid))
     const transport: KernelTransport = { ...tree.transport, apply: async (updates, options) => {
       const procs = present(await tree.transport.apply(updates, options)), pid = first.kernel.pid
-      return { ...procs, [pid]: seen(procs[pid], before) }
+      return { ...procs, [pid]: seen(present(procs[pid]), before) }
     } }
     return session({ transport }, 'w-kept').execute({ named: first.kernel, cell: 'c2', source: 'n' })
   }

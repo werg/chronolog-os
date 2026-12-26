@@ -44,7 +44,7 @@ test('the machine lists each accepted change as a moment with a plain label, old
   ], 'a refused command is no moment')
   assert.deepEqual(moments.map(m => m.kind), ['files', 'files', 'files', 'files'])
   assert.deepEqual(present(moments.at(-1)).paths, ['/project'])
-  assert.ok(moments.every((m, i) => i === 0 || present(m.atMs) >= present(moments[i - 1].atMs)), 'oldest first')
+  assert.ok(moments.every((m, i) => i === 0 || present(m.atMs) >= present(present(moments[i - 1]).atMs)), 'oldest first')
   // Pages: two at a time reach the same moments
   const first = await machineMoments(app, { limit: 2 })
   assert.ok(first.next)
@@ -69,7 +69,8 @@ test('a deleted folder comes back from an earlier machine byte for byte, once, a
     assert.notEqual(operationId, await restoreOperationId('f'.repeat(64), '/project', 'replace'))
     const before = (await machineMoments(app)).moments.length
     // Two tabs (or a retry) restore at once with the one operation id: it happens once
-    const [restored, twin] = await Promise.all([1, 2].map(() => restoreFromPast(app, past, '/project', { operationId })))
+    const [restoredRaw, twinRaw] = await Promise.all([1, 2].map(() => restoreFromPast(app, past, '/project', { operationId })))
+    const restored = present(restoredRaw), twin = present(twinRaw)
     await settle(present(restored.operation))
     await settle(present(twin.operation))
     assert.deepEqual(twin.created, restored.created)

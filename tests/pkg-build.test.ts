@@ -9,6 +9,7 @@ import { createOs } from '../packages/wasm-os/src/os.ts'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
 import { openScratchLog } from '../packages/wasm-os/src/nix/smoke.ts'
 import { buildPackage, buildSource, createPackageBuilder, installPackageBuild, nixArguments, nixBuildSpec, servePackageBuilds } from '../packages/wasm-os/src/pkg-build.ts'
+import { present } from './present.ts'
 
 const sha256 = (data: Uint8Array | string) => createHash('sha256').update(data).digest('hex')
 const storePath = (name: string, seed: string) => `/nix/store/${seed.repeat(32)}-${name}`
@@ -21,8 +22,8 @@ test('a word names an attribute, a directory or a tarball, and nix is asked for 
   assert.deepEqual(nixArguments({ dir: '/mnt/p' }, { recipe: true }), ['--file', '/mnt/p/default.nix'])
   const [flag, expression] = nixArguments({ dir: '/mnt/it is "${x}"' })
   assert.equal(flag, '--expr')
-  assert.ok(expression.includes('src = /. + "/mnt/it is \\"\\${x}\\""'), expression)
-  assert.ok(nixArguments({ url: 'https://example.org/a-1.0.tar.gz', sha256: 'a'.repeat(64) })[1].includes('name = "a-1.0"'))
+  assert.ok(present(expression).includes('src = /. + "/mnt/it is \\"\\${x}\\""'), expression)
+  assert.ok(present(nixArguments({ url: 'https://example.org/a-1.0.tar.gz', sha256: 'a'.repeat(64) })[1]).includes('name = "a-1.0"'))
   for (const wrong of [{ attr: 'hello; rm' }, { dir: '/etc' }, { dir: '/mnt/../etc' }, { url: 'http://example.org/a.tar', sha256: 'a'.repeat(64) }, { url: 'https://example.org/a.tar' }]) {
     assert.throws(() => nixArguments(wrong), { code: 'PKG_BUILD_SOURCE_INVALID' }, JSON.stringify(wrong))
   }

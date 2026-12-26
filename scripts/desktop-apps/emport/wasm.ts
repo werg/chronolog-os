@@ -13,7 +13,7 @@ function reader(wasm: Uint8Array) {
     set offset(value) { offset = value },
     byte() {
       if (offset >= wasm.length) throw new Error('Truncated Wasm module')
-      return wasm[offset++]
+      return wasm[offset++]!
     },
     u32() {
       let value = 0
@@ -76,7 +76,7 @@ export function parseWasm(wasm: Uint8Array) {
       }
     } else if (id === 2) {
       for (let count = r.u32(), i = 0; i < count; i++) {
-        const module = r.name(), name = r.name(), kind = kinds[r.byte()]
+        const module = r.name(), name = r.name(), kind = kinds[r.byte()] ?? ''
         const entry: (typeof imports)[number] = { module, name, kind }
         if (kind === 'function') entry.type = types[r.u32()]
         else if (kind === 'table') { r.valueType(); entry.limits = r.limits() }
@@ -107,7 +107,7 @@ export function parseWasm(wasm: Uint8Array) {
       if (r.offset !== end) throw new Error('Unexpected bytes in Wasm global section')
     } else if (id === 7) {
       for (let count = r.u32(), i = 0; i < count; i++) {
-        exports.push({ name: r.name(), kind: kinds[r.byte()], index: r.u32() })
+        exports.push({ name: r.name(), kind: kinds[r.byte()] ?? '', index: r.u32() })
       }
     } else if (id === 8) {
       start = r.u32()
@@ -185,7 +185,11 @@ export function wasmCheckpoint(
     i32: ['getInt32', 'setInt32'], i64: ['getBigInt64', 'setBigInt64'],
     f32: ['getFloat32', 'setFloat32'], f64: ['getFloat64', 'setFloat64'],
   }
-  const globals: [WebAssembly.Global, DataViewGetter, DataViewSetter][] = descriptors.map(([name, type]) => [exports[name], ...types[type]])
+  const globals: [WebAssembly.Global, DataViewGetter, DataViewSetter][] = descriptors.map(([name, type]) => {
+    const g = exports[name]
+    if (!g) throw new Error(`Missing exported global ${name}`)
+    return [g, ...types[type]]
+  })
   return {
     save() {
       const values = new Uint8Array(globals.length * 8)

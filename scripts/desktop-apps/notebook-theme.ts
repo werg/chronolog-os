@@ -51,7 +51,7 @@ export const syntaxVariables = () => Object.entries(SYNTAX).map(([role, [light, 
 export function highlightSpecs(tags: Record<string, unknown>) {
   const tag = (name: string) => {
     const modified = /^(\w+)\((\w+)\)$/u.exec(name)
-    const found = modified ? (tags[modified[1]] as ((t: unknown) => unknown) | undefined)?.(tags[modified[2]]) : tags[name]
+    const found = modified?.[1] && modified[2] ? (tags[modified[1]] as ((t: unknown) => unknown) | undefined)?.(tags[modified[2]]) : tags[name]
     if (!found) throw Error('Unknown highlight tag ' + name)
     return found
   }

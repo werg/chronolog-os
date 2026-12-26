@@ -88,7 +88,7 @@ emit('done', int(code))
 
 const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 1024 ** 3 }) as unknown as Parameters<typeof preinstalledPackages>[0] & Parameters<typeof putTreeDag>[0] & Parameters<typeof putPackageDag>[0] & Parameters<typeof readBlobDag>[0] & Parameters<typeof executeWasiProcV3>[0]['cas']
 const packages = await preinstalledPackages(cas)
-packages.sh ??= packages.bash
+if (packages.bash !== undefined) packages.sh ??= packages.bash
 packages.site = (await putPackageDag(cas, {
   name: 'site', version: '1', runtime: 'wasi-proc-v3',
   files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: 'site', version: '1' }) },
@@ -99,10 +99,12 @@ env.PYTHONPATH = '/pkg/site/lib' + (env.PYTHONPATH ? ':' + env.PYTHONPATH : '')
 
 /** One sandboxed process over the tests from `first` to `last` of a file (-1: all). */
 async function run(path: string, first = 0, last = -1) {
+  const python3Ref = packages.python3
+  if (!python3Ref) throw new Error('Missing python3 package')
   const result = await executeWasiProcV3({
     cas, partition: 'public', context: {},
     inputs: { args: [PYTHON_EXECUTABLE, '-c', RUNNER, path, String(first), String(last), options.marks], env, timeMs: 1_765_720_000_000 },
-    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
+    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python3Ref,
       packages, processes: 'posix-processes-v1', maxMemoryBytes: 2 * 1024 ** 3, maxFuel: Number(options.fuel ?? PYTHON_FUEL) },
   }) as { output?: Record<string, unknown> } & Record<string, unknown>
   const output = (result.output ?? result) as Record<string, unknown> & { usage?: { wasmOps?: number }; rejected?: unknown; exitCode?: number }

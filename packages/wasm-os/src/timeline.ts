@@ -90,7 +90,8 @@ export function describeMoment(command: { parts?: readonly MomentPart[] } | null
     if (part.topic === 'wm' && kind === 'other') {
       const point = (args.point as { action?: { summary?: unknown }, label?: unknown } | undefined)
       const summary = point?.action?.summary ?? point?.label
-      label = name === 'openWindow' ? 'Opened ' + clip(String(args.title ?? args.appName ?? 'a window'))
+      const title = typeof args.title === 'string' ? args.title : typeof args.appName === 'string' ? args.appName : 'a window'
+      label = name === 'openWindow' ? 'Opened ' + clip(title)
         : name === 'closeWindow' ? 'Closed a window'
           : name === 'saveGui' && typeof summary === 'string' ? clip(summary)
             : 'Changed windows'
@@ -355,13 +356,15 @@ export async function restoreFromPast(app: OsApp, past: PastMachine, root: strin
   const result: RestoreResult = { operationId: id, created, replaced, kept, same: plan.same, operation: null, form: 'pages' }
   let settled: ReturnType<typeof observeOperation> | null = null
   const materialized = () => {
-    settled ??= (async () => {
-      const done = await observeOperation(first)
-      if (done?.outcome !== 'rejected' || done.rejectionCode !== 'vfs:page_size_mismatch') return done
-      result.form = 'bytes'
-      const again = await submit(await build(false), id ? id + '.bytes' : null)
-      return observeOperation(again)
-    })()
+    if (!settled) {
+      settled = (async () => {
+        const done = await observeOperation(first)
+        if (done?.outcome !== 'rejected' || done.rejectionCode !== 'vfs:page_size_mismatch') return done
+        result.form = 'bytes'
+        const again = await submit(await build(false), id ? id + '.bytes' : null)
+        return observeOperation(again)
+      })()
+    }
     return settled
   }
   // The session's operation as it is (its own fields and methods), but settling through the fallback

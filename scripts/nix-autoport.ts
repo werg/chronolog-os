@@ -23,7 +23,11 @@ const ROOT = resolve(import.meta.dirname, '..')
 const AUTOPORT = join(ROOT, 'packages/nix-autoport')
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 /** The eval-only verdict first; a pinned target without a source scan goes straight to its build. */
-const predicted = (scan: boolean, target: string | undefined = undefined) => !scan && target !== undefined ? null : (attr: string) => check(attr, { cwd: ROOT, scan })
+const predicted = (scan: boolean, target: string | undefined = undefined) => !scan && target !== undefined ? null : async (attr: string) => {
+  const report = await check(attr, { cwd: ROOT, scan })
+  if (!report) throw new Error(`No check report for ${attr}`)
+  return report
+}
 
 interface AutoportRow {
   attr: string

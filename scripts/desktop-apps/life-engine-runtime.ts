@@ -89,9 +89,9 @@ export async function createEngine({ board, seats = 1 }: { board?: Uint8Array | 
     save: () => new Uint8Array(exports.memory.buffer, 0, length).slice(),
     restore(bytes: Uint8Array) {
       if (!(bytes instanceof Uint8Array) || bytes.length !== length) throw new TypeError('Life state has the wrong size')
-      const h = new Int32Array(bytes.slice(0, 32).buffer)
-      if (h[0] !== MAGIC || h[1] !== width || h[2] !== height || h[3] < 0 || (h[4] !== 0 && h[4] !== 1) ||
-          h[5] < 0 || h[6] < 1 || h[6] > 12 || h[7] < 0 || h[7] >= h[6]) throw new TypeError('Invalid Life state')
+      const [magic = 0, w = 0, ht = 0, gen = 0, paused = 0, step = 0, count = 0, sel = 0] = new Int32Array(bytes.slice(0, 32).buffer)
+      if (magic !== MAGIC || w !== width || ht !== height || gen < 0 || (paused !== 0 && paused !== 1) ||
+          step < 0 || count < 1 || count > 12 || sel < 0 || sel >= count) throw new TypeError('Invalid Life state')
       new Uint8Array(exports.memory.buffer).set(bytes, 0)
       exports.render()
     },

@@ -58,8 +58,8 @@ test('the kernel driver runs cells on the image\'s CPython and answers with nbfo
 }, async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 128 * 1024 * 1024 }) as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
   // Only /pkg/python3: the image's libraries (IPython among them) are not mounted.
-  const python = (await imagePythonPackages(cas as unknown as Parameters<typeof imagePythonPackages>[0])).python3
-  const stdin = cells.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell, source })).join('') + 'not json\n'
+  const python = present((await imagePythonPackages(cas as unknown as Parameters<typeof imagePythonPackages>[0])).python3)
+  const stdin = cells.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell: present(cell), source: present(source) })).join('') + 'not json\n'
   const output = await runKernel(cas, python, stdin)
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
   const frames = parseKernelFrames(output.stdout)
@@ -68,36 +68,41 @@ test('the kernel driver runs cells on the image\'s CPython and answers with nbfo
   // Each reply, read as the Desktop reads a kernel that waits for its next line.
   const reply = (i: number) => present(kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i))
   const [setup, stream, rich, error, after, exit, input, random, silent] = cells.map((_, i) => reply(i))
-  assert.deepEqual(setup.outputs, [{ output_type: 'execute_result', execution_count: 1, data: { 'text/plain': '2' }, metadata: {} }])
-  assert.deepEqual(stream.outputs, [
+  assert.deepEqual(present(setup).outputs, [{ output_type: 'execute_result', execution_count: 1, data: { 'text/plain': '2' }, metadata: {} }])
+  assert.deepEqual(present(stream).outputs, [
     { output_type: 'stream', name: 'stdout', text: 'mean 11.5\n' },
     { output_type: 'stream', name: 'stderr', text: 'careful\n' },
     { output_type: 'stream', name: 'stdout', text: 'done\n' },
   ], 'streams keep the order the cell wrote them in')
-  assert.deepEqual(rich.outputs.map(out => [out.output_type, Object.keys(present(out.data)).sort()]), [
+  const richVal = present(rich)
+  assert.deepEqual(richVal.outputs.map(out => [out.output_type, Object.keys(present(out.data)).sort()]), [
     ['display_data', ['application/json', 'image/png', 'image/svg+xml', 'text/plain']],
     ['execute_result', ['text/html', 'text/plain']],
   ])
-  assert.equal(present(rich.outputs[0].data)['image/png'], 'iVBORw==')
-  assert.deepEqual(present(rich.outputs[0].data)['application/json'], { rows: 2 })
-  assert.equal(rich.executionCount, 3)
-  assert.equal(error.status, 'error')
-  assert.deepEqual([error.ename, error.evalue], ['ZeroDivisionError', 'division by zero'])
-  const traceback = present(present(error.outputs.at(-1)).traceback).join('\n')
+  assert.equal(present(present(richVal.outputs[0]).data)['image/png'], 'iVBORw==')
+  assert.deepEqual(present(present(richVal.outputs[0]).data)['application/json'], { rows: 2 })
+  assert.equal(richVal.executionCount, 3)
+  const errorVal = present(error)
+  assert.equal(errorVal.status, 'error')
+  assert.deepEqual([errorVal.ename, errorVal.evalue], ['ZeroDivisionError', 'division by zero'])
+  const traceback = present(present(errorVal.outputs.at(-1)).traceback).join('\n')
   assert.match(traceback, /File "<cell \[4\]>", line 3/u)
   assert.match(traceback, /in walk\n {4}return 1 \/ n/u, 'the traceback shows the cell\'s own lines')
   assert.doesNotMatch(traceback, /chronolog_kernel/u, 'the driver\'s frames are not shown')
-  assert.deepEqual(after.outputs[0].data, { 'text/plain': "'Rome'" }, 'state survives a failed cell')
-  assert.deepEqual([exit.status, exit.ename], ['error', 'SystemExit'], 'SystemExit ends the cell, not the kernel')
-  assert.match(present(input.evalue), /input\(\) cannot wait inside a cell/u)
-  assert.match((present(random.outputs[0].data)['text/plain'] as string), /^0\.\d+$/u)
-  assert.deepEqual([silent.executionCount, silent.outputs], [9, []], 'a trailing semicolon hides the result')
+  assert.deepEqual(present(present(after).outputs[0]).data, { 'text/plain': "'Rome'" }, 'state survives a failed cell')
+  const exitVal = present(exit)
+  assert.deepEqual([exitVal.status, exitVal.ename], ['error', 'SystemExit'], 'SystemExit ends the cell, not the kernel')
+  assert.match(present(present(input).evalue), /input\(\) cannot wait inside a cell/u)
+  const randomVal = present(random)
+  assert.match((present(present(randomVal.outputs[0]).data)['text/plain'] as string), /^0\.\d+$/u)
+  const silentVal = present(silent)
+  assert.deepEqual([silentVal.executionCount, silentVal.outputs], [9, []], 'a trailing semicolon hides the result')
   assert.equal(present(frames.at(-1)).type, 'refused')
   // Re-execution: the same operation gives the same outputs; another operation
   // draws other random numbers.
   assert.equal((await runKernel(cas, python, stdin)).stdout, output.stdout)
   const other = await runKernel(cas, python, stdin, 'b'.repeat(64))
-  assert.notDeepEqual(kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: other.stdout }, 'r7').outputs, random.outputs)
+  assert.notDeepEqual(kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: other.stdout }, 'r7').outputs, randomVal.outputs)
 })
 
 test('with the image\'s libraries mounted the kernel runs cells in an InteractiveShell', {
@@ -115,19 +120,19 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
   const { output } = (await executeWasiProcV3({
     cas, partition: 'public', context: {},
     inputs: { args: [...KERNEL_ARGS], intentId: 'a'.repeat(64), timeMs: 1_765_720_000_000, env: { HOME: '/tmp', NO_COLOR: '1' },
-      stdin: requests.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell, source })).join('') },
+      stdin: requests.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell: present(cell), source: present(source) })).join('') },
     descriptor: {
-      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3, processes: WASI_PROC_V3_PROCESSES_V1,
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: present(packages.python3), processes: WASI_PROC_V3_PROCESSES_V1,
       packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 12_000_000_000,
     },
   }) as unknown as { output: { exitCode: number, stdout: string, [key: string]: unknown } })
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
-  assert.equal(parseKernelFrames(output.stdout)[0].implementation, 'ipython')
+  assert.equal(present(parseKernelFrames(output.stdout)[0]).implementation, 'ipython')
   const reply = (i: number) => present(kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i))
-  assert.equal(present(reply(0).outputs[0].data)['text/plain'], '42')
+  assert.equal(present(present(reply(0).outputs[0]).data)['text/plain'], '42')
   assert.deepEqual(reply(1).outputs.map(out => out.output_type === 'stream' ? out.text : present(out.data)['text/html'] ?? present(out.data)['text/plain']),
     ['<b>hi</b>', 'out\n', '43'], 'display, print and the result keep their order')
-  assert.match((reply(2).outputs[0].text as string), /per loop/u)
+  assert.match((present(reply(2).outputs[0]).text as string), /per loop/u)
   assert.equal(reply(3).ename, 'ZeroDivisionError')
   assert.ok(present(present(reply(3).outputs.at(-1)).traceback).length > 1)
 })
@@ -138,13 +143,13 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   const QUANTUM_FUEL = 100_000_000
   const g = await openJobOs(t, async cas => {
     const packages = await imagePythonPackages(cas as unknown as Parameters<typeof imagePythonPackages>[0])
-    const descriptor = await putJobProgram(cas, pythonJobProgram(), { packages: { python3: packages.python3 }, maxFuel: PYTHON_FUEL })
+    const descriptor = await putJobProgram(cas, pythonJobProgram(), { packages: { python3: present(packages.python3) }, maxFuel: PYTHON_FUEL })
     return { python: { descriptor, maxFuel: PYTHON_FUEL } }
   })
   assert.ok(g.app.session.authority)
 
   const osCfg = present(g.app.session.authority.latest().registers.bindings.get('os/dev')).config as OsConfig
-  const pyJob = present(osCfg.jobs).python
+  const pyJob = present(present(osCfg.jobs).python)
   const descriptorRef = typeof pyJob === 'string' ? pyJob : pyJob.descriptor
   const makeKernel = (app: OsApp, win: string) => createKernelSession({
     transport: procTreeKernelTransport(app, { simulate: input => app.simulate!(input) }),
@@ -192,5 +197,5 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   // A reply longer than a step's output (a plot) shows whole (notebook-long-reply.test.ts)
   const plot = await peerB.execute({ named: third.kernel, cell: 'c4',
     source: "class Plot:\n    def _repr_html_(self): return 'x' * 150_000\nPlot()" })
-  assert.equal(present(plot.reply).outputs[0].data?.['text/html'], 'x'.repeat(150_000))
+  assert.equal(present(present(plot.reply).outputs[0]).data?.['text/html'], 'x'.repeat(150_000))
 })

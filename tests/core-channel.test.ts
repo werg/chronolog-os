@@ -12,6 +12,7 @@ import { resolveCoreLock, verifyCoreLock } from '../packages/wasm-os/src/core.ts
 import { runCli } from '../packages/wasm-os/src/cli.ts'
 import { osSettlement } from '../packages/wasm-os/src/os-browser.ts'
 import { quickSettlement } from './helpers.ts'
+import { present } from './present.ts'
 import { tempDir } from './temp-dir.ts'
 
 test('Core signs exact preset locks, mirrors shared nodes once and checks trust and revocation', { timeout: 90000 }, async t => {
@@ -52,7 +53,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
     releases, selected: ['web'], mirror: { pushSubgraph: async () => true, fetchNode: async () => null },
   }), /CORE_MIRROR_READBACK_FAILED/)
   const mirror = { fetchNode: client.fetchNode, async pushSubgraph(root: string, nodes: { hash: string, bytes: Uint8Array }[]) {
-    assert.equal(root, nodes[0].hash)
+    assert.equal(root, present(nodes[0]).hash)
     for (const { hash, bytes } of nodes) {
       assert.equal(seen.has(hash), false)
       seen.add(hash)
@@ -64,8 +65,9 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   assert.deepEqual(published, presets.web)
   assert.equal(downloads, seen.size)
   downloads = 0
-  assert.equal(locks.web.lock.packages.biome.version, '25.0')
-  assert.ok(await cas.get(parseCasRef(locks.web.lock.packages.js.ref), 'public'))
+  const webLock = present(locks.web)
+  assert.equal(present(webLock.lock.packages.biome).version, '25.0')
+  assert.ok(await cas.get(parseCasRef(present(webLock.lock.packages.js).ref), 'public'))
   assert.deepEqual((await publishCore(app, { releases, selected: ['web'] })).published, [])
   const core = { app, locks, publisher: app.publicKeyHex, logId: app.logId, preset: 'web' }
   const empty = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -73,15 +75,15 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
     ...core, cas: empty(), mirror: client,
     app: { session: app.session, logId: app.logId, cas: empty(), caughtUp: () => app.caughtUp() },
   }
-  await assert.rejects(resolveCoreLock(locks.web, {
+  await assert.rejects(resolveCoreLock(webLock, {
     ...replica, cas: empty(), mirror: { fetchNode: async hash => ({ hash, bytes: new Uint8Array([0]) }) },
   }), /HASH|DIGEST|MISMATCH/)
-  assert.deepEqual(await resolveCoreLock(locks.web, replica), locks.web.lock)
+  assert.deepEqual(await resolveCoreLock(webLock, replica), webLock.lock)
   assert.equal(downloads, seen.size)
-  assert.deepEqual(await resolveCoreLock(locks.web, replica), locks.web.lock)
+  assert.deepEqual(await resolveCoreLock(webLock, replica), webLock.lock)
   assert.equal(downloads, seen.size)
-  assert.throws(() => verifyCoreLock(locks.web, { ...core, logId: 'elsewhere' }), /UNTRUSTED/)
-  const changed = structuredClone(locks.web)
+  assert.throws(() => verifyCoreLock(webLock, { ...core, logId: 'elsewhere' }), /UNTRUSTED/)
+  const changed = structuredClone(webLock)
   delete changed.lock.packages.jq
   assert.throws(() => verifyCoreLock(changed, core), /UNTRUSTED/)
   const dir = tempDir(t, 'core-')
@@ -89,7 +91,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   await runCli(['env', 'init', '--preset', 'web', '--channel', 'core', ...args])
   await assert.rejects(runCli(['env', 'lock', ...args]), /CORE_CHANNEL_REQUIRED/)
   const actual = await runCli(['env', 'lock', ...args], { openSession: () => ({ core }) })
-  assert.deepEqual(actual, locks.web.lock)
+  assert.deepEqual(actual, webLock.lock)
   // Even when only the portable lock survives, do not fall back to unsigned installation.
   await rm(join(dir, 'env'))
   await assert.rejects(runCli(['env', 'apply', ...args], { openSession: () => ({ app }) }), /CORE_CHANNEL_REQUIRED/)
@@ -109,7 +111,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   await assert.rejects(runCli(['env', 'apply', ...args], {
     openSession: () => ({ app, core }),
   }), /REVOKED|NOT_FOUND/)
-  await assert.rejects(resolveCoreLock(locks.web, { ...core, cas }), /REVOKED|NOT_FOUND/)
+  await assert.rejects(resolveCoreLock(webLock, { ...core, cas }), /REVOKED|NOT_FOUND/)
 })
 
 test('Core publishes a full release: every one of 44 packages stays here and is confirmed', { timeout: 90000 }, async t => {
@@ -129,7 +131,7 @@ test('Core publishes a full release: every one of 44 packages stays here and is 
     releases[name] = { ref, version: '1.0.0' }
   }
   const { locks, settlement } = await publishCore(app, { releases, selected: ['web'] })
-  assert.deepEqual(Object.keys(locks.web.lock.packages).sort(), [...presets.web].sort())
+  assert.deepEqual(Object.keys(present(locks.web).lock.packages).sort(), [...presets.web].sort())
   await app.sync()
   const missing: string[] = []
   for (const name of Object.keys(releases)) {

@@ -21,6 +21,7 @@ import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, requireImag
 import { submitOperation } from '../packages/wasm-os/src/operation.ts'
 import { runApproved } from '../packages/wasm-os/src/root-run.ts'
 import { quickSettlement } from './helpers.ts'
+import { present } from './present.ts'
 import { tempDir } from './temp-dir.ts'
 
 import type { TestContext } from 'node:test'
@@ -98,12 +99,12 @@ test('a package is fetched alone, once, over a range or a whole reply, and refus
   t.after(() => server.close())
   const { port } = (server.address() as import('node:net').AddressInfo)
   const source = { dir: null, catalogue: { ...catalogue, archive: { ...catalogue.archive, url: `http://127.0.0.1:${port}/archive` } } }
-  const refs = source.catalogue.packages[1].commands.map(c => c.ref)
+  const refs = present(source.catalogue.packages[1]).commands.map(c => c.ref)
   const cacheDir = join(tempDir(t, 'nix-catalogue-cache-'), 'cache')
 
   const first = store()
   await provideNixPackages(first, source, refs, { cacheDir })
-  const { offset, bytes } = (catalogue.packages[1].objects as { offset: number, bytes: number })
+  const { offset, bytes } = (present(catalogue.packages[1]).objects as { offset: number, bytes: number })
   assert.deepEqual(asked, [`bytes=${offset}-${offset + bytes - 1}`])
   await provideNixPackages(first, source, refs, { cacheDir })
   await provideNixPackages(store(), source, refs, { cacheDir })
@@ -120,19 +121,22 @@ test('a package is fetched alone, once, over a range or a whole reply, and refus
 
 test('a package with a release of its own is fetched from there, and refused when its bytes differ', async t => {
   const built = store()
-  const { catalogue: { packages: [dos2unix, { objects: _, ...figlet }] } } = await smallCatalogue(built, ['figlet', 'dos2unix'])
+  const { catalogue: { packages: rawPackages } } = await smallCatalogue(built, ['figlet', 'dos2unix'])
+  const [rawDos2unix, rawFiglet] = rawPackages
+  const dos2unix = present(rawDos2unix)
+  const { objects: _, ...figlet } = present(rawFiglet)
   const { pkg, archive } = await ownArchive(built, figlet, 'https://example.invalid/figlet')
   const { catalogue, archive: rest } = await buildNixCatalogue(built, { packages: [dos2unix, pkg], converter: { flake: 'github:werg/chronolog-os', rev: REV }, release: () => 'https://example.invalid/rest' })
   const served: Record<string, Uint8Array> = { [catalogue.archive.url]: rest, [`https://example.invalid/figlet/${pkg.objects?.archive?.name}`]: archive }
   const asked: string[] = []
-  const fetchFn = ((async url => { asked.push(String(url)); return new Response(Buffer.from(served[String(url)])) }) as typeof fetch)
+  const fetchFn = ((async url => { asked.push(String(url)); return new Response(Buffer.from(present(served[String(url)]))) }) as typeof fetch)
   const source = { dir: null, catalogue }, options = { fetchFn, cacheDir: null }
   await provideNixPackages(store(), source, figlet.commands.map(c => c.ref), options)
   assert.deepEqual(asked.splice(0), Object.keys(served).slice(1))
   const whole = store()
   assert.equal((await storeNixCatalogue(whole, { source, ...options })).root, catalogue.root)
   assert.deepEqual(new Set(asked), new Set(Object.keys(served)), 'a host stores both')
-  served[Object.keys(served)[1]] = archive.map(byte => byte ^ 1)
+  served[present(Object.keys(served)[1])] = archive.map(byte => byte ^ 1)
   await assert.rejects(provideNixPackages(store(), source, figlet.commands.map(c => c.ref), options), /NIX_CATALOGUE_DIGEST_MISMATCH:test-figlet/u)
 })
 
@@ -143,22 +147,24 @@ test('nixpkgs:<attr> in a manifest mounts every command of the package, and clas
     lockEnv({ format: ENV_MANIFEST_FORMAT, packages, presets }, { cas, nixCatalogue, convertNix: false })
   const { packages } = await lock({ letters: 'nixpkgs#test-figlet' })
   assert.deepEqual(Object.keys(packages), ['chkfont', 'figlet'])
-  assert.equal(packages.figlet.nix?.nixpkgsRev, index.nixpkgsRev)
-  assert.ok(await cas.get(parseCasRef(packages.figlet.ref), 'public'))
+  const figletPkg = present(packages.figlet)
+  assert.equal(figletPkg.nix?.nixpkgsRev, index.nixpkgsRev)
+  assert.ok(await cas.get(parseCasRef(figletPkg.ref), 'public'))
   await assert.rejects(lock({ a: 'nixpkgs:test-figlet', figlet: 'starter:jq' }), /ENV_DUPLICATE_MOUNT:figlet.*"figlet".*"a"/u)
   await assert.rejects(lock({ figlet: 'nixpkgs:chkfont' }), /NIX_PACKAGE_UNAVAILABLE:chkfont.*command of nixpkgs:test-figlet/u)
 
   // The image's own conversion, the shipped catalogue's and the environment's are one package
   const own = await lockEnv({ format: ENV_MANIFEST_FORMAT, presets: ['minimal'], packages: { x: 'nixpkgs:jq' } }, { cas, convertNix: false })
   const shipped = (await loadNixCatalogue()).catalogue.packages.find(p => p.attr === 'jq')
-  assert.deepEqual([own.packages.jq.source, own.packages.jq.ref], ['nixpkgs:jq', shipped?.commands[0].ref], "the manifest's own jq replaces the preset's")
+  const ownJq = present(own.packages.jq)
+  assert.deepEqual([ownJq.source, ownJq.ref], ['nixpkgs:jq', shipped?.commands[0]?.ref], "the manifest's own jq replaces the preset's")
 })
 
 test('a host that holds the catalogue gets refs alone; any other host gets the packages', { timeout: 120_000 }, async t => {
   const { source: nixCatalogue } = await catalogueFiles(t)
   const { root } = nixCatalogue.catalogue
   const manifest = { format: ENV_MANIFEST_FORMAT, packages: { figlet: 'nixpkgs:test-figlet' } }
-  const figlet = parseCasRef(nixCatalogue.catalogue.packages[1].commands[1].ref)
+  const figlet = parseCasRef(present(present(nixCatalogue.catalogue.packages[1]).commands[1]).ref)
   const shared = new MemoryBytesStore()
   const { whole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source: nixCatalogue, cacheDir: null })
   const letters = async (app: OsApp) => {
@@ -167,7 +173,8 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
     return run.result?.stdout ?? ''
   }
 
-  const [there] = await openRoom(t, ['ann'], [contentInStore({ store: shared, whole })])
+  const [thereRaw] = await openRoom(t, ['ann'], [contentInStore({ store: shared, whole })])
+  const there = present(thereRaw)
   await createOs(there, { name: 'dev', packages: {} })
   const named = await applyLock(there, { lock: lockNixCatalogue(nixCatalogue.catalogue, ['test-figlet']), hostRoots: [root] })
   assert.deepEqual(named.installed.map(i => i.name), ['chkfont', 'figlet'])
@@ -176,7 +183,8 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
   const drawn = await letters(there) // (the program comes from the host as it runs)
   assert.ok(drawn.split('\n').length > 4)
 
-  const [app] = await openRoom(t, ['ann'])
+  const [appRaw] = await openRoom(t, ['ann'])
+  const app = present(appRaw)
   await createOs(app, { name: 'dev', packages: {} })
   await assert.rejects(applyEnv(app, { manifest, nixCatalogue, hostRoots: [root] }), /ENV_APPLY_REFUSED:CONTENT_UNAVAILABLE: the log's host does not hold/u)
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
@@ -190,7 +198,8 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
 
 test('`pkg add` in the terminal asks the room, and the approved run installs exactly the refs it asked for', { timeout: 120_000 }, async t => {
   const { source } = await catalogueFiles(t)
-  const [ann, bob] = await openRoom(t, ['ann', 'bob'])
+  const [annRaw, bobRaw] = await openRoom(t, ['ann', 'bob'])
+  const ann = present(annRaw), bob = present(bobRaw)
   const catalogue = await putNixCatalogueMount(ann.cas, source.catalogue)
   await createOs(ann, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue } })
   await bindOsServices(ann, { name: 'dev', mail: null })
@@ -211,8 +220,8 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   assert.equal(asked.exitCode, 0, asked.stderr)
   assert.equal((await bob.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages.figlet, undefined, 'asking installs nothing')
 
-  const [{ id, argv }] = await bob.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} })
-  const refs = Object.fromEntries(source.catalogue.packages[1].commands.map(c => [c.name, c.ref]))
+  const { id, argv } = present((await bob.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0])
+  const refs = Object.fromEntries(present(source.catalogue.packages[1]).commands.map(c => [c.name, c.ref]))
   assert.deepEqual(argv, ['chronolog', 'pkg', 'install', `chkfont=${refs.chkfont}`, `figlet=${refs.figlet}`], 'the room votes on the refs')
   const provide = (wanted: string[]) => provideNixPackages(bob.cas, source, wanted)
   assert.deepEqual(await runApproved(bob, { id, provide }), { outcome: 'waiting', code: 'voting' })
@@ -222,27 +231,28 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   assert.equal((await runApproved(ann, { id, operationId: 'other' })).outcome, 'rejected', 'the vote is for the one who asked')
   assert.deepEqual(await runApproved(bob, { id, provide }), { outcome: 'accepted', code: null })
   const { packages } = await bob.query<{ packages: Record<string, { ref: string, description?: string }> }>('os/dev', null)
-  assert.deepEqual([packages.figlet.ref, packages.chkfont.ref, packages.figlet.description], [refs.figlet, refs.chkfont, 'The figlet of the test'])
+  assert.deepEqual([present(packages.figlet).ref, present(packages.chkfont).ref, present(packages.figlet).description], [refs.figlet, refs.chkfont, 'The figlet of the test'])
   await ann.sync()
   assert.deepEqual((await ann.query('os/dev', null)).packages, packages, 'a device that ran it itself has the same state')
   assert.equal((await sh('figlet Hi')).exitCode, 0)
   assert.match((await sh('pkg add test-figlet')).stdout, /already installed/u)
   assert.equal((await sh('pkg remove test-figlet')).exitCode, 0)
-  assert.deepEqual((await bob.query<{ argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0].argv.slice(0, 3), ['chronolog', 'pkg', 'remove'])
+  assert.deepEqual(present((await bob.query<{ argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0]).argv.slice(0, 3), ['chronolog', 'pkg', 'remove'])
 })
 
 test('an approved run without the packages is refused by a host that lacks them, and needs nothing from one that has them', { timeout: 120_000 }, async t => {
   const { source } = await catalogueFiles(t)
   const shared = new MemoryBytesStore()
   const { whole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source, cacheDir: null })
-  const figlet = parseCasRef(source.catalogue.packages[1].commands[1].ref)
+  const figlet = parseCasRef(present(present(source.catalogue.packages[1]).commands[1]).ref)
   for (const content of [[], [contentInStore({ store: shared, whole })]]) {
-    const [app] = await openRoom(t, ['ann'], content)
+    const [appRaw] = await openRoom(t, ['ann'], content)
+    const app = present(appRaw)
     await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue: await putNixCatalogueMount(app.cas, source.catalogue) } })
     await bindOsServices(app, { name: 'dev', mail: null })
     await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
     assert.equal((await runOnOs(app, { name: 'dev', cmd: 'pkg add test-figlet', writes: ['sudo'] })).result?.exitCode, 0)
-    const [{ id }] = await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} })
+    const { id } = present((await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} }))[0])
     assert.deepEqual(await runApproved(app, { id }), content.length > 0 ? { outcome: 'accepted', code: null } : { outcome: 'rejected', code: 'CONTENT_UNAVAILABLE' })
     assert.deepEqual(Object.keys((await app.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages), content.length > 0 ? ['chkfont', 'figlet'] : [])
     assert.equal(await app.cas.get(figlet, 'public'), null, 'this device never had them')
@@ -251,11 +261,12 @@ test('an approved run without the packages is refused by a host that lacks them,
 
 test('`pkg remove` asks the room to remove also what came only with a package', { timeout: 120_000 }, async t => {
   const { source } = await catalogueFiles(t, ['figlet'])
-  const [ann] = await openRoom(t, ['ann'])
+  const [annRaw] = await openRoom(t, ['ann'])
+  const ann = present(annRaw)
   await createOs(ann, { name: 'dev', sudoTopic: 'sudo', packages: {} })
   await bindOsServices(ann, { name: 'dev', mail: null })
   await claimOsAccount(ann, { name: 'dev', accountName: 'ann' })
-  const { figlet } = lockNixCatalogue(source.catalogue, ['test-figlet']).packages
+  const figlet = present(lockNixCatalogue(source.catalogue, ['test-figlet']).packages.figlet)
   const lock = (why: Record<string, string[] | undefined>) => ({ format: 'chronolog-env-lock/v1',
     packages: Object.fromEntries(Object.entries(why).map(([name, requiredBy]) => [name, { ref: figlet.ref, ...(requiredBy ? { requiredBy } : {}) }])) })
   await provideNixPackages(ann.cas, source, [figlet.ref])
@@ -275,7 +286,7 @@ test('`pkg remove` asks the room to remove also what came only with a package', 
   assert.match((await sh('pkg remove mdurl')).stderr, /mdurl stays: markdown-it-py needs it/u)
   const asked = await sh('pkg remove rich')
   assert.match(asked.stdout, /^markdown-it-py goes with rich: nothing else needs it$/mu)
-  const [{ id, argv }] = await ann.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} })
+  const { id, argv } = present((await ann.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0])
   assert.deepEqual(argv, ['chronolog', 'pkg', 'remove', 'markdown-it-py', 'rich'], 'the room votes on every name')
   assert.deepEqual(await runApproved(ann, { id }), { outcome: 'accepted', code: null })
   assert.deepEqual(await installed(), ['mdurl'])
@@ -300,8 +311,8 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'], 'a failed add changes nothing')
 
   const [app] = await openRoom(t, ['ann'])
-  await createOs(app, { name: 'dev', packages: {} })
-  const apply = () => runCli(['env', 'apply', '--prune', ...files], { openSession: () => ({ app }) }) as Promise<{ installed: { name: string }[], changed: boolean, removed: string[] }>
+  await createOs(present(app), { name: 'dev', packages: {} })
+  const apply = () => runCli(['env', 'apply', '--prune', ...files], { openSession: () => ({ app: present(app) }) }) as Promise<{ installed: { name: string }[], changed: boolean, removed: string[] }>
   assert.deepEqual((await apply()).installed.map(i => i.name), ['chkfont', 'figlet', 'jq'])
   assert.equal((await apply()).changed, false)
   // An edited manifest is locked again by apply itself
@@ -309,9 +320,9 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   const next = await apply()
   assert.ok(next.installed.some(i => i.name === 'dos2unix'))
   assert.deepEqual(next.removed, ['chkfont', 'figlet', 'jq'])
-  const taken = await runCli(['env', 'remove', 'nixpkgs:test-dos2unix', '--apply', ...files], { openSession: () => ({ app }) }) as { removed: unknown, applied: { removed: string[] } }
+  const taken = await runCli(['env', 'remove', 'nixpkgs:test-dos2unix', '--apply', ...files], { openSession: () => ({ app: present(app) }) }) as { removed: unknown, applied: { removed: string[] } }
   assert.deepEqual([taken.removed, taken.applied.removed.includes('dos2unix')], [{ d: 'nixpkgs:test-dos2unix' }, true])
-  assert.deepEqual((await app.query('os/dev', null)).packages, {})
+  assert.deepEqual((await present(app).query('os/dev', null)).packages, {})
 })
 
 test('a package that needs a newer runtime is refused where it is locked, applied or installed by vote', { timeout: 120_000 }, async t => {
@@ -325,21 +336,23 @@ test('a package that needs a newer runtime is refused where it is locked, applie
   assert.throws(() => lockNixCatalogue(newer.catalogue, ['test-gnused']), lacks)
   await assert.rejects(resolveNixPackage(store(), 'nixpkgs:test-gnused', { catalogue: newer, convert: false }), lacks)
 
-  const [app] = await openRoom(t, ['ann'])
+  const [appRaw] = await openRoom(t, ['ann'])
+  const app = present(appRaw)
   await createOs(app, { name: 'dev', sudoTopic: 'sudo', packages: { catalogue: await putNixCatalogueMount(app.cas, newer.catalogue) } })
   await bindOsServices(app, { name: 'dev', mail: null })
   await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
   const lock = lockNixCatalogue(source.catalogue, ['test-gnused']) // made by a newer version
-  lock.packages.sed.imports = ['wasi_ext.from_the_future']
+  const sedPkg = present(lock.packages.sed)
+  sedPkg.imports = ['wasi_ext.from_the_future']
   await assert.rejects(applyLock(app, { lock }), lacks)
   const sh = (cmd: string) => runOnOs(app, { name: 'dev', cmd, writes: ['sudo'] })
   assert.match((await sh('pkg search gnused')).result?.stdout ?? '', /^test-gnused \S+ \[needs a newer page version\]$/mu)
   assert.doesNotMatch((await sh('pkg search figlet')).result?.stdout ?? '', /newer/u)
   assert.match((await sh('pkg add test-gnused')).result?.stderr ?? '', /test-gnused needs a newer page version/u)
   // A request made elsewhere, by an OS that has the runtime
-  const asked = await sh(`sudo chronolog pkg install sed=${lock.packages.sed.ref}`)
+  const asked = await sh(`sudo chronolog pkg install sed=${sedPkg.ref}`)
   assert.equal(asked.result?.exitCode, 0, asked.result?.stderr)
-  const [{ id }] = await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} })
+  const { id } = present((await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} }))[0])
   await assert.rejects(runApproved(app, { id }), lacks)
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
 })

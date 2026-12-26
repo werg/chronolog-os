@@ -193,7 +193,7 @@ export async function patchPuzzleFrontend(source: string) {
   const pre = join(source, 'emccpre.js')
   const lib = join(source, 'emcclib.js')
   const engine = join(source, 'emcc.c')
-  let [frontend, library, c] = await Promise.all([pre, lib, engine].map(path => readFile(path, 'utf8')))
+  let [frontend, library, c] = await Promise.all([readFile(pre, 'utf8'), readFile(lib, 'utf8'), readFile(engine, 'utf8')])
   const load = "var load_game = Module.cwrap('load_game', 'void', []);"
   frontend = replaceOnce(frontend, load, load + String.raw`
     puzzleInput = { mousedown, mouseup, key, read(fifteen) {

@@ -54,7 +54,7 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
 
   const canvasRef = await putWasmContinuationProgram(app.cas, canvasProg, 'public')
   const canvasDesc = await putWasiProcV3Descriptor(app.cas, {
@@ -67,7 +67,7 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
   const bound = await app.session.bindTopic({
     domain: 'os',
     topic: 'procs',
-    module: std['chronolog/proc-tree'],
+    module: present(std['chronolog/proc-tree']),
     imports: std,
     config: { derive: { descriptors: [canvasDesc] } },
   })
@@ -119,7 +119,7 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   const { programs: descriptors } = await bindProcTree(app, {
     programs: [...programs].map(([name, compiledProgram]) => {
       assert.ok(compiledProgram, `${name} artifact is required`)
@@ -156,7 +156,7 @@ async function openGuests(t: { after(run: () => unknown): void }, programs: [str
       return op.materialized()
     },
     spawn: (pid: string, name = pid, argv = [name], tty: { cols: number, rows: number, raw?: boolean } | null = null, stdin = '') => spawnProc(app, {
-      pid, descriptorRef: descriptors[name].descriptorRef, argv, tty, stdin,
+      pid, descriptorRef: present(descriptors[name]).descriptorRef, argv, tty, stdin,
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
     }).then(p => settle(present(p))),
     send: (pid: string, kind: 'stdin' | 'message', data: unknown) => deliverToProc(app, { pid, kind, data, step: true }).then(p => settle(present(p))),
@@ -234,7 +234,7 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeo
   assert.equal((await g.command('watch', changed)).rejectionCode, 'proc:watch_cursor_changed', 'a cursor can consume each observation only once')
   const observed = (await g.proc('pi')).inbox
   assert.equal(observed.length, 1)
-  assert.equal(JSON.parse(observed[0].data as string).sequence, 1)
+  assert.equal(JSON.parse(present(observed[0]).data as string).sequence, 1)
   assert.equal((await g.command('claimVirtualHttp', firstClaim)).outcome, 'accepted')
   const otherClaim = { ...firstClaim, claimToken: '2'.repeat(32) }
   assert.equal((await g.command('claimVirtualHttp', otherClaim)).rejectionCode,

@@ -206,7 +206,7 @@ export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
 
 /** Resolve the interactive profile for an OS program name or path (defaults to a generic cooked line REPL). */
 export function describeOsProgram(name: unknown): Readonly<ProgramInteractionProfile> {
-  const base = String(name ?? '').split('/').at(-1)?.toLowerCase() ?? ''
+  const base = (typeof name === 'string' ? name : '').split('/').at(-1)?.toLowerCase() ?? ''
   if (Object.hasOwn(PROGRAM_INTERACTION_PROFILES, base)) {
     const profile = (PROGRAM_INTERACTION_PROFILES as Record<string, Readonly<ProgramInteractionProfile>>)[base]
     if (profile) return profile

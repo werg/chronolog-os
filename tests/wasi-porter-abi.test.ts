@@ -12,6 +12,7 @@ import { validateWasiAbi } from '../scripts/validate-wasi-abi.ts'
 import { assertCleanWasm } from '../scripts/check-wasm-os-package.ts'
 import { expectedFiles, verifyWasiBuilds } from '../scripts/verify-wasi-builds.ts'
 import { tempDir } from './temp-dir.ts'
+import { present } from './present.ts'
 
 function guest({ host, name, start = '_start', memory = 'memory' }: { host?: string, name?: string, start?: string, memory?: string } = {}) {
   const mod = binaryen.parseText(`(module
@@ -78,7 +79,8 @@ test('package, derivation and read-only library match the canonical CAS DAG and 
 
 test('a release needs two identical builds of commands that import only what the OS binds', t => {
   const dir = tempDir(t, 'wasi-repro-')
-  const [a, b, out] = ['a', 'b', 'verified'].map(name => join(dir, name))
+  const [aRaw, bRaw, outRaw] = ['a', 'b', 'verified'].map(name => join(dir, name))
+  const a = present(aRaw), b = present(bRaw), out = present(outRaw)
   for (const side of [a, b]) {
     mkdirSync(side)
     for (const name of expectedFiles) writeFileSync(join(side, name), valid)

@@ -189,7 +189,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
       if (leaseUntil <= received) return
       remoteLease = {
         peerId: String(payload.peerId ?? ''),
-        by: String(payload.by ?? 'someone'),
+        by: typeof payload.by === 'string' ? payload.by : 'someone',
         step: Number(payload.step),
         leaseUntil,
         incarnation: payload.incarnation,
@@ -293,7 +293,7 @@ export function createProcessCoprocessor<P extends SteppedProc = ProcRecord>({
     if (started || stopped) return
     started = true
     if (signals?.available && typeof signals.subscribe === 'function') {
-      (async () => {
+      void (async () => {
         try {
           for await (const frame of signals.subscribe({ topics: [signalTopic], signal: abortController.signal })) {
             if (stopped) break

@@ -38,8 +38,8 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
     async query(_topic: string, { query, arguments: { pid } }: { query?: string, arguments: { pid: string } }) {
       return query === 'list' ? { procs } : procs[pid]
     },
-    async submit({ updates: [{ input }] }: { updates: { input: { arguments: Record<string, unknown> } }[] }) {
-      steps.push(input.arguments)
+    async submit({ updates }: { updates: { input: { arguments: Record<string, unknown> } }[] }) {
+      steps.push(present(updates[0]).input.arguments)
       bot.nextDeadlineMs = null
       bot.inbox = []
       bot.step = (bot.step ?? 0) + 1
@@ -108,7 +108,8 @@ test('a reopened watch cursor retains a missed change and a lost reply enqueues 
       if (input.query === 'watchCursor') return cursor
       return { procs: { indexer: proc } }
     },
-    async submit({ operationId, updates: [{ input }] }: { operationId: string, updates: { input: { command: string, arguments: { sequence: number, incarnation: string, digest: string } } }[] }) {
+    async submit({ operationId, updates }: { operationId: string, updates: { input: { command: string, arguments: { sequence: number, incarnation: string, digest: string } } }[] }) {
+      const input = present(updates[0]).input
       assert.equal(input.command, 'watch')
       assert.match(operationId, /^watch\.[a-f0-9]{64}$/u)
       const a = input.arguments
@@ -150,8 +151,8 @@ test('a watch wakes on provisional state, without a final read', async () => {
       if (input.query === 'watchCursor') return null
       return { procs: { indexer: proc } }
     },
-    async submit({ updates: [{ input }] }: { updates: { input: { arguments: { digest: string } } }[] }) {
-      wakes.push(input.arguments.digest)
+    async submit({ updates }: { updates: { input: { arguments: { digest: string } } }[] }) {
+      wakes.push(present(updates[0]).input.arguments.digest)
       return { materialized: async () => ({ outcome: 'accepted' }) }
     },
   }
@@ -171,13 +172,13 @@ test('a step that leaves another process ready has the driver step that one next
     async caughtUp() {},
     onChange() { return () => {} },
     async query(_topic: string, { query, arguments: { pid } }: { query?: string, arguments: { pid: string } }) { return query === 'list' ? { procs } : procs[pid] },
-    async submit({ updates: [{ input }] }: { updates: { input: { arguments: { pid: string } } }[] }) {
-      const { pid } = input.arguments
+    async submit({ updates }: { updates: { input: { arguments: { pid: string } } }[] }) {
+      const { pid } = present(updates[0]).input.arguments
       steps.push(pid)
       if (pid === 'writer') {
-        procs.writer = { ...procs.writer, status: 'waiting', waitReason: 'stdin' }
-        procs.reader = { ...procs.reader, status: 'yielded', waitReason: 'quantum' }
-      } else procs.reader = { ...procs.reader, status: 'waiting', waitReason: 'stdin' }
+        procs.writer = { ...present(procs.writer), status: 'waiting', waitReason: 'stdin' }
+        procs.reader = { ...present(procs.reader), status: 'yielded', waitReason: 'quantum' }
+      } else procs.reader = { ...present(procs.reader), status: 'waiting', waitReason: 'stdin' }
       return { accepted: true }
     },
   })
@@ -187,7 +188,7 @@ test('a step that leaves another process ready has the driver step that one next
   await advance(0)
   await advance(0)
   assert.deepEqual(steps, ['writer', 'reader'], 'the yielded reader is stepped without another change')
-  assert.equal(procs.reader.status, 'waiting')
+  assert.equal(present(procs.reader).status, 'waiting')
   await advance(60000)
   assert.deepEqual(steps, ['writer', 'reader'], 'then the driver sleeps')
 })

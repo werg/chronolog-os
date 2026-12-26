@@ -14,19 +14,19 @@ export const MAX_REFUSED_WAIT_MS = 300_000
  */
 export function failsAlways(error: unknown) {
   const { code, reason, message } = ((error ?? {}) as { code?: unknown, reason?: unknown, message?: unknown })
-  return [code, reason, message].some(text => /(?:^|:)proc:wasi:/u.test(String(text ?? ''))) || overBudget(error)
+  return [code, reason, message].some(text => typeof text === 'string' && /(?:^|:)proc:wasi:/u.test(text)) || overBudget(error)
 }
 
 /** Whether what a step wrote takes more than one write of the page may, so the process can never go on. */
 export function overBudget(error: unknown) {
   const { code, reason, message } = ((error ?? {}) as { code?: unknown, reason?: unknown, message?: unknown })
-  return [code, reason, message].some(text => /(?:^|:)vm:fuel_exhausted(?::|$)/u.test(String(text ?? '')))
+  return [code, reason, message].some(text => typeof text === 'string' && /(?:^|:)vm:fuel_exhausted(?::|$)/u.test(text))
 }
 
 /** Whether the log refused the step, as opposed to a write lost on its way. */
 function wasRefused(error: unknown) {
   const { outcome, refused, code, reason } = ((error ?? {}) as { outcome?: unknown, refused?: unknown, code?: unknown, reason?: unknown })
-  return outcome === 'rejected' || refused === true || [code, reason].some(text => String(text ?? '').startsWith('proc:'))
+  return outcome === 'rejected' || refused === true || [code, reason].some(text => typeof text === 'string' && text.startsWith('proc:'))
 }
 
 /** What a step of `proc` starts from: a refused step is the same step while this is the same. */

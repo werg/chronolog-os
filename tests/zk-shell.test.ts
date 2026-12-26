@@ -29,14 +29,14 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
   }
   const app = await open(identity, { policy: { mode: 'execute' }, attest: false })
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
   await installStarterPackages(app, { name, packages: ['zk'] })
   // The bundles go into the drive by reference, one write each. The changed one has a byte of its receipt flipped.
   const real = JSON.parse(bundle), { receiptRef } = real.certificate.proof, receipt = Buffer.from(real.blobs[receiptRef], 'base64')
-  receipt[receipt.length - 9] ^= 1
+  receipt[receipt.length - 9] = present(receipt[receipt.length - 9]) ^ 1
   const changedRef = casRef((await putBlobDag(app.cas, new Uint8Array(receipt), 'public')).hash), { [receiptRef]: _, ...blobs } = real.blobs
   const changed = { certificate: { ...real.certificate, proof: { ...real.certificate.proof, receiptRef: changedRef } }, blobs: { ...blobs, [changedRef]: receipt.toString('base64') } }
   for (const [path, text] of [['/proof.json', bundle], ['/changed.json', JSON.stringify(changed)]]) {

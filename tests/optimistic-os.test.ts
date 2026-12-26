@@ -30,8 +30,8 @@ test('installs, deferred commands, SQL writes and process steps complete on a lo
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(imports[module]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })
@@ -95,10 +95,11 @@ test('runOnOs submits a read-only command that turned out to write as the reques
   const surprise = await runOnOs(app, { name: 'dev', cmd: 'cat /db/main.sqlite', operationId: 'os.s' })
   assert.deepEqual(calls.map(c => c[0]), ['simulate', 'submit'])
   assert.equal(surprise.ephemeral, false)
-  assert.deepEqual(calls[0][1].updates[0].input.writes, ['notes'], 'the OS\'s policy bounds what a run may write')
-  assert.equal(calls[1][1].operationId, calls[0][1].operationId, 'the submit is the simulated request')
-  assert.equal('authorTimeMs' in calls[1][1], false, 'the session dates it, and so writes it again when it is late')
-  assert.deepEqual(calls[1][1].updates, calls[0][1].updates)
+  const c0 = present(calls[0])[1], c1 = present(calls[1])[1]
+  assert.deepEqual(present(c0.updates[0]).input.writes, ['notes'], 'the OS\'s policy bounds what a run may write')
+  assert.equal(c1.operationId, c0.operationId, 'the submit is the simulated request')
+  assert.equal('authorTimeMs' in c1, false, 'the session dates it, and so writes it again when it is late')
+  assert.deepEqual(c1.updates, c0.updates)
 })
 
 test('native command receipts use the binding scope while retries keep the local ID', async () => {

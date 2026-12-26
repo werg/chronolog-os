@@ -15,6 +15,7 @@ import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.ts'
 import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { quickSettlement } from './helpers.ts'
 import type { WasiRunOutput } from './helpers.ts'
+import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 const PYTHON_VERSION = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
@@ -26,7 +27,7 @@ test('the image\'s Python puts the libraries its environment names on its path, 
   const { packages: image } = await preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0])
   const demo = await importLibraryTreeToCas(cas as unknown as Parameters<typeof importLibraryTreeToCas>[0], { name: 'demo', files: { 'demo.py': 'answer = sum(range(100))\n' } })
   const tool = await putWasiToolPackage(cas as unknown as Parameters<typeof putWasiToolPackage>[0], { name: 'tool', wasmBytes: Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), libFiles: { 'shadow.py': 'x = 1\n' } })
-  const packages = { python3: image.python3, demo: demo.ref, tool: tool.ref }
+  const packages = { python3: present(image.python3), demo: demo.ref, tool: tool.ref }
   // What a lock names (lockEnv): the library, not the package with a command
   const libdirs = await pythonLibraryDirs(cas as unknown as Parameters<typeof pythonLibraryDirs>[0], packages)
   assert.equal(libdirs, '/pkg/demo/lib')
@@ -41,7 +42,7 @@ test('the image\'s Python puts the libraries its environment names on its path, 
   const run = (env: Record<string, string>) => executeWasiProcV3({
     cas: cas as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['python3', '-c', code], env },
     descriptor: {
-      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: image.python3,
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: present(image.python3),
       packages,
       maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000,
     },
@@ -71,8 +72,7 @@ async function openOs(t: { after(run: () => unknown): void }) {
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })
-  assert.equal(bound.ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
   return app
@@ -81,7 +81,8 @@ async function openOs(t: { after(run: () => unknown): void }) {
 // The real shell's ceiling and the durable drive.
 test('the image\'s Python starts from bytecode alone, and ours is of the source it ships', async () => {
   const cas = newCas() as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
-  const { packages: { python3 } } = await preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0])
+  const { packages: { python3: rawPython3 } } = await preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0])
+  const python3 = present(rawPython3)
   const python: (args: string[]) => Promise<{ exitCode: number, stdout: string, stderr: string }> = async args => ((await executeWasiProcV3({
     cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['python3', ...args], env: {} },
     descriptor: {
@@ -147,7 +148,7 @@ test('the python preset mounts its pinned libraries, and a command imports them 
     'with open("/tmp/test_guest.py", "w") as f: f.write("def test_guest(): assert 3 + 4 == 7\\n")',
     'raise SystemExit(pytest.main(["-q", "/tmp/test_guest.py"]))',
   ].join('\n') } }, { cas: app.cas, fetchFn, precompile: true })
-  assert.equal(lock.packages.python3.source, 'image:python3')
+  assert.equal(present(lock.packages.python3).source, 'image:python3')
   assert.equal((await applyEnv(app, { lock })).changed, true)
   const run = await runOnOs(app, { name: 'dev', cmd: 'python3 /mnt/check.py' })
   assert.equal(run.result?.exitCode, 0, JSON.stringify(run.result ?? run.code).slice(-2000))
@@ -162,7 +163,7 @@ async function imageIPython(): Promise<(args: string[], stdin?: string, intentId
     cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {},
     inputs: { args, stdin, intentId, timeMs: 1_765_720_000_000, env: { HOME: '/tmp', NO_COLOR: '1' } },
     descriptor: {
-      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', processes: 'posix-processes-v1', program: packages.python3,
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', processes: 'posix-processes-v1', program: present(packages.python3),
       packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 12_000_000_000,
     },
   }) as Promise<{ output: WasiRunOutput }>
@@ -202,7 +203,8 @@ test('IPython cells return notebook MIME bundles', ipythonGate, async () => {
   ].join('\n')
   const { output } = await run(['python3', '-c', code])
   assert.equal(output.exitCode, 0, output.stderr ?? '')
-  const [first, second, failed] = JSON.parse(output.stdout ?? '') as { status: string, execution_count: number, stdout: string, stderr: string, outputs: { type: string, data: Record<string, string> }[], error?: unknown }[]
+  const [first, secondRaw, failedRaw] = JSON.parse(output.stdout ?? '') as { status: string, execution_count: number, stdout: string, stderr: string, outputs: { type: string, data: Record<string, string> }[], error?: unknown }[]
+  const second = present(secondRaw), failed = present(failedRaw)
   assert.deepEqual(first, { status: 'ok', execution_count: 1, stdout: '', stderr: '', outputs: [] })
   assert.equal(second.stdout, 'out\n', 'the Out[n] line becomes the execute_result bundle')
   assert.deepEqual(second.outputs.map(o => [o.type, o.data['text/html'] ?? o.data['text/plain']]),

@@ -43,7 +43,7 @@ test('restore refuses a PGN that is not a legal canonical game', () => {
   for (const [name, text] of [
     ['an illegal move', pgn.replace('1. e4 e5 *', '1. e4 e5 2. Nf6 *')],
     ['two moves for one side, as a blind text merge of two futures makes', pgn.replace('1. e4 e5 *', '1. e4 e5 2. Nf3 Nc3 *')],
-  ]) assert.throws(() => chess.parsePgn(text), /chess game|Illegal move|Unknown engine/, name)
+  ]) assert.throws(() => chess.parsePgn(present(text)), /chess game|Illegal move|Unknown engine/, name)
 })
 
 test('the shared document lists tags by name and moves by ply, and reopens only as the same legal game', () => {
@@ -65,8 +65,8 @@ test('the shared document lists tags by name and moves by ply, and reopens only 
   const ada = chess.gameDocument(play(chess.newGame('start'), 'e2e4', 'e7e6', 'g1f3'))
   const edit = (base: GameDoc, change: (copy: GameDoc) => void) => { const copy = structuredClone(base); change(copy); return copy }
   for (const [name, bad] of ([
-    ['a legal move added on a line that changed underneath it', { ...ada, moves: [...ada.moves, bob.moves[3]] }],
-    ['an illegal move', edit(mainLine, d => { d.moves[7].uci = 'd7d4' })],
+    ['a legal move added on a line that changed underneath it', { ...ada, moves: [...ada.moves, present(bob.moves[3])] }],
+    ['an illegal move', edit(mainLine, d => { present(d.moves[7]).uci = 'd7d4' })],
   ] as [string, GameDoc][])) assert.throws(() => chess.gameFromDocument(bad), /chess game|Illegal move|missing|Unknown engine/, name)
 })
 
@@ -170,8 +170,9 @@ test('a browser\'s check of an engine move is kept for the search it ran, and fo
   const position = chess.newGame('two-knights')
   const analysis = { depth: 14, score: 'cp-34', pv: ['d7d5', 'e4d5', 'c6a5'] }
   const made = (uci: string, settings: Record<string, unknown>) => chess.playMove(position, uci, { nodes: 20000, hash: 16, ...settings })
-  const [checked] = chess.engineMoves(made('d7d5', analysis))
-  assert.equal(chess.engineMoves(made('d7d5', analysis))[0].key, checked.key, 'the same search is the same check')
+  const [checkedRaw] = chess.engineMoves(made('d7d5', analysis))
+  const checked = present(checkedRaw)
+  assert.equal(present(chess.engineMoves(made('d7d5', analysis))[0]).key, checked.key, 'the same search is the same check')
   assert.equal(chess.checkKey(checked.id, present(made('d7d5', analysis).moves.at(-1))), checked.key)
   for (const [name, settings] of ([
     ['another score', { ...analysis, score: 'cp-33' }],
@@ -182,11 +183,11 @@ test('a browser\'s check of an engine move is kept for the search it ran, and fo
     ['another build', { ...analysis, build: 'stockfish-other-build' }],
     ['no analysis', {}],
   ] as [string, Record<string, unknown>][])) {
-    const [other] = chess.engineMoves(made('d7d5', settings))
+    const other = present(chess.engineMoves(made('d7d5', settings))[0])
     assert.equal(other.id, checked.id, name + ': the line is the same, so its id cannot tell the searches apart')
     assert.notEqual(other.key, checked.key, name + ': a check of one search does not vouch for the other')
   }
-  assert.notEqual(chess.engineMoves(made('f8c5', analysis))[0].key, checked.key, 'another move is another check')
+  assert.notEqual(present(chess.engineMoves(made('f8c5', analysis))[0]).key, checked.key, 'another move is another check')
 })
 
 test('an engine move signed elsewhere counts as verified only after this browser re-runs it', () => {

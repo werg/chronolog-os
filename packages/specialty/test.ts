@@ -12,8 +12,11 @@ function fixture(t: test.TestContext, name: string, sources: Record<string, stri
   for (const [file, source] of Object.entries(sources)) writeFileSync(resolve(dir, file), source)
   const mod = new WebAssembly.Module(readFileSync(new URL('./artifacts/' + name + '.wasm', import.meta.url)))
   return (args: string[], input: string | Buffer = '', status = 0) => {
-    const files = ['stdin', 'stdout', 'stderr'].map(n => resolve(dir, n))
-    writeFileSync(files[0], input)
+    const stdinFile = resolve(dir, 'stdin')
+    const stdoutFile = resolve(dir, 'stdout')
+    const stderrFile = resolve(dir, 'stderr')
+    const files = [stdinFile, stdoutFile, stderrFile] as const
+    writeFileSync(stdinFile, input)
     const fds = files.map((file, i) => openSync(file, i === 0 ? 'r' : 'w'))
     let result
     try {
@@ -30,8 +33,8 @@ function fixture(t: test.TestContext, name: string, sources: Record<string, stri
     } finally {
       fds.forEach(fd => closeSync(fd))
     }
-    assert.equal(result, status, readFileSync(files[2], 'utf8'))
-    return readFileSync(files[1])
+    assert.equal(result, status, readFileSync(stderrFile, 'utf8'))
+    return readFileSync(stdoutFile)
   }
 }
 

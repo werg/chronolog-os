@@ -54,7 +54,11 @@ const wasm = join(NIX_ARTIFACTS, 'nix.wasm')
 rmSync(wasm, { force: true }) // the store's files are read-only, and so are their copies
 const sourceFile = join(NIX_ARTIFACTS, NIX_SOURCE_FILE)
 rmSync(sourceFile, { force: true })
-if (given >= 0) copyFileSync(resolve(process.argv[given + 1]), wasm)
+if (given >= 0) {
+  const wasmArg = process.argv[given + 1]
+  if (!wasmArg) throw new Error('Expected a path after --wasm')
+  copyFileSync(resolve(wasmArg), wasm)
+}
 else {
   const built = nix('build', '--no-link', '--print-out-paths', '--max-jobs', '1', '--cores', '4', '.#nix-eval')
   copyFileSync(join(built, 'nix.wasm'), wasm)

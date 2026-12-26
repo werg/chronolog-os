@@ -9,9 +9,11 @@ import { WASI } from 'node:wasi'
 import { wasiProcV3Build } from '@chronolog/peer-session/kernel'
 
 const [file, nixpkgs, ...args] = process.argv.slice(2)
+if (!file || !nixpkgs) throw new Error('Usage: nix-stack-depth.ts <nix.wasm> <packed nixpkgs dir> [args...]')
 const wasi = new WASI({ version: 'preview1', args: ['nix', ...args, '--no-eval-cache'], env: { PWD: '/' }, preopens: { '/pkg/nixpkgs': nixpkgs }, returnOnExit: true })
 const imports = (wasi.getImportObject() as { wasi_snapshot_preview1: Record<string, Function> })
 const { clock_res_get: clockResolution } = imports.wasi_snapshot_preview1
+if (!clockResolution) throw new Error('Missing clock_res_get')
 let depth: { value: number } | null = null
 const depths: number[] = []
 let deepest: { depth: number, bytes: number, checks: number } = { depth: 0, bytes: 0, checks: 0 }

@@ -139,7 +139,8 @@ function validOutput(value: unknown): value is NotebookOutput {
 /** Every reply frame in a stretch of kernel stdout, in order. Other text is ignored. */
 export function parseKernelFrames(text: unknown) {
   const frames: KernelFrame[] = []
-  for (const line of String(text ?? '').split('\n')) {
+  if (typeof text !== 'string') return frames
+  for (const line of text.split('\n')) {
     if (!line.startsWith(MARK)) continue
     let frame
     try { frame = JSON.parse(line.slice(MARK.length)) } catch { continue }

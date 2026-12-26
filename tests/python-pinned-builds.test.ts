@@ -80,6 +80,6 @@ print("child", child.returncode, child.stdout, child.stderr)`], 'py')
   const done = present(await g.settle('py')) as unknown as ProcRecord
   assert.match(plain(done.stdout), /child 0 3\.\d+/u, plain(done.stderr))
   assert.equal(made() - before, 0)
-  const [sqlite] = (Object.values(index.jobBuilds.programs) as { source: string, root: string }[]).filter(({ source }) => /_sqlite3/u.test(source))
-  assert.ok(await held(g.app.cas, sqlite.root))
+  const [sqliteRaw] = (Object.values(index.jobBuilds.programs) as { source: string, root: string }[]).filter(({ source }) => /_sqlite3/u.test(source))
+  assert.ok(await held(g.app.cas, present(sqliteRaw).root))
 })

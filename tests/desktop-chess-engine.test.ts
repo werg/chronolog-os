@@ -83,14 +83,15 @@ test('fixed-node searches give the same move, score and node count in fresh engi
     const order = run === 2 ? [...positions.keys()].reverse() : [...positions.keys()]
     const results: Awaited<ReturnType<ReturnType<typeof startEngine>['search']>>[] = []
     for (const i of order) {
-      const [, request, nodes] = positions[i]
+      const [, request, nodes] = present(positions[i])
       results[i] = await engine.search({ ...request, nodes, hash: chess.ENGINE.hash })
     }
     runs.push(results)
   }
   positions.forEach(([name, , nodes], i) => {
-    t.diagnostic(`${name} @ ${nodes} nodes: ${runs[0][i].best} · ${runs[0][i].info.replace(/ pv .*/, '')}`)
-    for (const run of runs.slice(1)) assert.deepEqual(run[i], runs[0][i], `${name} at ${nodes} nodes is reproducible`)
+    const first = present(present(runs[0])[i])
+    t.diagnostic(`${name} @ ${nodes} nodes: ${first.best} · ${first.info.replace(/ pv .*/, '')}`)
+    for (const run of runs.slice(1)) assert.deepEqual(run[i], first, `${name} at ${nodes} nodes is reproducible`)
   })
 })
 

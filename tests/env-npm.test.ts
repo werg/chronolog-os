@@ -10,6 +10,7 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { lockEnv, applyEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.ts'
 import { quickSettlement } from './helpers.ts'
+import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -58,10 +59,10 @@ test('a shared import map locks a cyclic graph, reuses aliases and satisfies lat
   const lock = await lockEnv({ format, packages }, { cas: store(), fetchFn })
   assert.ok(lock.policy)
   assert.ok(lock.policy.env)
-  assert.equal(lock.packages.a.version, '1.0.0')
-  assert.equal(lock.packages.b.ref, lock.packages.alias.ref)
+  assert.equal(present(lock.packages.a).version, '1.0.0')
+  assert.equal(present(lock.packages.b).ref, present(lock.packages.alias).ref)
   assert.deepEqual(Object.keys(lock.packages), ['a', 'alias', 'b', 'zulu'])
-  assert.deepEqual(JSON.parse(lock.policy.env.CHRONOLOG_JS_MODULES), {
+  assert.deepEqual(JSON.parse(present(lock.policy.env.CHRONOLOG_JS_MODULES)), {
     '@demo/shared': '/pkg/a/lib/index.mjs', alpha: '/pkg/alias/lib/index.mjs', zulu: '/pkg/zulu/lib/index.mjs',
   })
   assert.equal(reads.size, 7)
@@ -81,12 +82,13 @@ test('a remote dependency runs through QuickJS from a transferred lock without a
     format, packages: { js: 'starter:js', answer: 'npm:answer@2' },
     seeds: { '/mnt/main.mjs': 'import n from "answer"; console.log(n)' },
   }, { cas: sourceCas, fetchFn })
-  assert.ok(lock.packages.base.integrity)
-  assert.equal(lock.packages['demo-math'].source, 'npm:@demo/math@1.2.3')
-  assert.deepEqual(lock.packages.answer.dependencies, { '@demo/math': '^1' })
+  const basePkg = present(lock.packages.base)
+  assert.ok(basePkg.integrity)
+  assert.equal(present(lock.packages['demo-math']).source, 'npm:@demo/math@1.2.3')
+  assert.deepEqual(present(lock.packages.answer).dependencies, { '@demo/math': '^1' })
   assert.deepEqual(Object.fromEntries(Object.entries(lock.packages).map(([name, p]) => [name, p.requiredBy])),
     { js: undefined, answer: undefined, 'demo-math': ['answer'], base: ['demo-math'] })
-  assert.match(lock.packages.base.integrity, /^sha512-/u)
+  assert.match(basePkg.integrity, /^sha512-/u)
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -100,7 +102,7 @@ test('a remote dependency runs through QuickJS from a transferred lock without a
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
   assert.equal((await applyEnv(app, { lock, sourceCas })).installed.length, 4)

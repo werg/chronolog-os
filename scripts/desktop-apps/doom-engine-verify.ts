@@ -71,9 +71,9 @@ assert.ok(pistol.length >= 2, 'the firing marine is heard')
 assert.ok(pistol.every(sound => Number.isFinite(sound.x) && Number.isFinite(sound.y)), 'a shot is heard from where it was fired')
 const end = left.players()
 assert.deepEqual(right.players(), end)
-assert.notEqual(end[0].x, start[0].x)
-assert.notEqual(end[1].y, start[1].y)
-assert.equal(end[0].ammo, 47)
+assert.notEqual(end[0]?.x, start[0]?.x)
+assert.notEqual(end[1]?.y, start[1]?.y)
+assert.equal(end[0]?.ammo, 47)
 assert.equal(left.stateDigest(), '3c5f5f24e038c4c3')
 
 // A save from one seat resumes in a fresh engine for the other seat and in
@@ -95,7 +95,7 @@ for (let i = 50; i < 350; i++) {
 assert.deepEqual(joined.players(), end)
 const settled = joined.stateDigest()
 const damaged = saved.slice()
-damaged[0] ^= 1
+damaged[0] = (damaged[0] ?? 0) ^ 1
 assert.throws(() => joined.restore(damaged), /not an Emscripten capture checkpoint/)
 assert.throws(() => joined.restore(saved.subarray(0, saved.length - 1)), /truncated checkpoint|trailing/)
 const foreign = saved.slice()
@@ -141,7 +141,7 @@ for (let i = 0; i < 280; i++) {
 }
 const squadEnd = north.players()
 assert.deepEqual(south.players(), squadEnd)
-squadEnd.forEach((player, index) => assert.ok(player.x !== opening[index].x || player.y !== opening[index].y, `seat ${index} moved`))
+squadEnd.forEach((player, index) => assert.ok(player.x !== opening[index]?.x || player.y !== opening[index]?.y, `seat ${index} moved`))
 assert.ok(gzipSync(squadSave).length < 4 * 1024 * 1024, 'a compressed four-seat save fits a 4 MiB snapshot chunk')
 const squadJoin = await four(1)
 assert.equal(squadJoin.restore(squadSave), 60)

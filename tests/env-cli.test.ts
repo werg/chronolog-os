@@ -9,6 +9,7 @@ import { runCli } from '../packages/wasm-os/src/cli.ts'
 import { ENV_MANIFEST_FORMAT as format, lockEnv, importLibraryTreeToCas } from '../packages/wasm-os/src/env.ts'
 import { nixInstalled } from '../packages/wasm-os/src/nix/nix.ts'
 import { ownedTempDir } from './temp-dir.ts'
+import { present } from './present.ts'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
@@ -45,9 +46,10 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
   const options = { cas: store(), channels: { core: app as unknown as import('../packages/wasm-os/src/shapes.ts').OsApp } }
   const result = await lockEnv(manifest, options)
   assert.equal(syncs, 1)
-  assert.equal(result.packages.lib.version, '1.9.0')
-  assert.equal(result.packages.lib.drvRef, drvRef)
-  assert.deepEqual(result.packages.lib.auditors, ['a'])
+  const lib = present(result.packages.lib)
+  assert.equal(lib.version, '1.9.0')
+  assert.equal(lib.drvRef, drvRef)
+  assert.deepEqual(lib.auditors, ['a'])
   channel.auditQuorum = 2
   await assert.rejects(lockEnv(manifest, options), /ENV_AUDIT_QUORUM/)
   channel.logId = 'other'
@@ -62,7 +64,7 @@ test('inferred library paths retain the configured environment and ceilings', as
   lock.policy = { env: { PYTHONPATH: '/pkg/example/lib' } }
   lock.mergePolicy = true
   const diff = await diffEnv(app, { lock })
-  assert.deepEqual(diff.updates[0].input.policy, { ...policy, env: { ...policy.env, ...lock.policy.env } })
+  assert.deepEqual(present(diff.updates[0]).input.policy, { ...policy, env: { ...policy.env, ...lock.policy.env } })
 })
 
 test('host-only OCI routes preserve content and lock provenance for both import and lock', async t => {
@@ -119,7 +121,7 @@ test('channel ranges recheck the selected package and derivation across registry
       return entry
     } } },
   })
-  assert.equal((await lock(release)).packages.lib.ref, pkgRef)
+  assert.equal(present((await lock(release)).packages.lib).ref, pkgRef)
   await assert.rejects(lock(null), /ENV_RELEASE_MISMATCH/)
 })
 

@@ -8,16 +8,17 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { board, buildLifeEngine } from '../scripts/desktop-apps/life-engine-build.ts'
 import { tempDir } from './temp-dir.ts'
+import { present } from './present.ts'
 
-const glider = [[1, 0], [2, 1], [0, 2], [1, 2], [2, 2]]
+const glider = [[1, 0], [2, 1], [0, 2], [1, 2], [2, 2]] as const
 const pulsar = [[2, 0], [3, 0], [4, 0], [8, 0], [9, 0], [10, 0], [0, 2], [5, 2], [7, 2], [12, 2], [0, 3], [5, 3], [7, 3],
   [12, 3], [0, 4], [5, 4], [7, 4], [12, 4], [2, 5], [3, 5], [4, 5], [8, 5], [9, 5], [10, 5], [2, 7], [3, 7], [4, 7], [8, 7],
   [9, 7], [10, 7], [0, 8], [5, 8], [7, 8], [12, 8], [0, 9], [5, 9], [7, 9], [12, 9], [0, 10], [5, 10], [7, 10], [12, 10],
-  [2, 12], [3, 12], [4, 12], [8, 12], [9, 12], [10, 12]]
+  [2, 12], [3, 12], [4, 12], [8, 12], [9, 12], [10, 12]] as const
 // The Gosper glider gun, 36 cells in a 36x9 box
 const gun = [[24, 0], [22, 1], [24, 1], [12, 2], [13, 2], [20, 2], [21, 2], [34, 2], [35, 2], [11, 3], [15, 3], [20, 3],
   [21, 3], [34, 3], [35, 3], [0, 4], [1, 4], [10, 4], [16, 4], [20, 4], [21, 4], [0, 5], [1, 5], [10, 5], [14, 5], [16, 5],
-  [17, 5], [22, 5], [24, 5], [10, 6], [16, 6], [24, 6], [11, 7], [15, 7], [12, 8], [13, 8]]
+  [17, 5], [22, 5], [24, 5], [10, 6], [16, 6], [24, 6], [11, 7], [15, 7], [12, 8], [13, 8]] as const
 
 // The reference: the same header, cells and op semantics, written for clarity.
 function model(width: number, height: number) {
@@ -32,7 +33,7 @@ function model(width: number, height: number) {
     const next = new Uint8Array(cells.length)
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       let n = 0
-      for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]])
+      for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]] as const)
         n += cells[((y + dy + height) % height) * width + (x + dx + width) % width] ? 1 : 0
       const cur = cells[y * width + x]
       next[y * width + x] = cur ? (n === 2 || n === 3 ? Math.min(cur + 1, 255) : 0) : (n === 3 ? 1 : 0)
@@ -109,7 +110,7 @@ test('the Wasm Life engine matches the reference model on random multi-seat ops'
   const seats = 3
   const engine = await life.createEngine({ board: boardBytes, seats })
   const reference = model(board.width, board.height)
-  for (const op of board.seed) reference.apply(op[0], op[1], op[2], op[3] ?? 0, op[4] ?? 0)
+  for (const op of board.seed) reference.apply(present(op[0]), present(op[1]), present(op[2]), op[3] ?? 0, op[4] ?? 0)
   assert.deepEqual(engine.save(), reference.state())
   const next = random(7)
   for (let tick = 0; tick < 400; tick++) {

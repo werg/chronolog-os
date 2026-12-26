@@ -29,7 +29,7 @@ test('make -j compiles at the same time on a session with workers, and gives wha
     t.after(async () => { await app.close(); await reducerHost?.close() })
     await app.sync()
     const imports = await seedStandardModules(app.cas)
-    assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+    assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
     await app.sync()
     await createOs(app, { name: 'dev', image })
     const sh = async (cmd: string) => present((await runOnOs(app, { name: 'dev', cmd })).result)

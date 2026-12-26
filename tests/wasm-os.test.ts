@@ -124,9 +124,9 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
 
   try {
     const std = await seedStandardModules(submitter.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: present(std['chronolog/source']), exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await submitter.sync()
 
     // 1. Instant zero-boot OS creation + unified chronolog-tool/v1 contract
@@ -166,7 +166,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.equal((await submitter.query('os/dev', null)).commands, cmdsBeforeRead, 'auto-ephemeral read must write 0 log facts')
     assert.equal(rWarm.result?.exitCode, 0, rWarm.result?.stderr)
     const [outBody, outCwd] = rWarm.result.stdout.split('\x1e')
-    assert.equal(outBody.trim(), 'alpha')
+    assert.equal(present(outBody).trim(), 'alpha')
     assert.equal(outCwd, '/mnt/notes')
 
     // 3. Direct chronolog_proc SQL writes & reads (atomic db.applyFrom)
@@ -268,7 +268,9 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
       const published = await branch.publish({ attest: true })
       assert.equal(published.length, 1)
       await submitter.sync()
-      assert.equal((await published[0].materialized()).outcome, 'accepted')
+      const firstPublished = published[0]
+      assert.ok(firstPublished)
+      assert.equal((await firstPublished.materialized()).outcome, 'accepted')
     } finally {
       await branch.close()
     }
@@ -287,7 +289,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
     assert.equal((await truster.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }))?.kind, 'file')
     const trusterSql = await truster.query<{ rows: unknown[][] }>('db', { query: 'sql', arguments: { sql: 'SELECT COUNT(*) FROM tasks', params: [] } })
-    assert.equal(trusterSql.rows[0][0], 2)
+    assert.equal(present(trusterSql.rows[0])[0], 2)
     assert.equal(await truster.cas.get(shellHash, 'public'), null, 'truster must NOT download chronolog-shell.wasm!')
     // 8. Shell ergonomics: heredocs (<<EOF), functions + local/return, $((...)) arithmetic, case/esac, regex grep -E, rg, awk, xargs!
     const rBash = await runOnOs(submitter, {
@@ -363,8 +365,8 @@ echo "$XARGS_OUT"
     assert.equal(q2.queued, true)
     // The intents fold here once the service has them back; nobody waits for finality
     await submitter.sync()
-    assert.equal((await present(q1.operation.materialized)()).outcome, 'accepted')
-    assert.equal((await present(q2.operation.materialized)()).outcome, 'accepted')
+    assert.equal((await present(present(q1.operation).materialized)()).outcome, 'accepted')
+    assert.equal((await present(present(q2.operation).materialized)()).outcome, 'accepted')
     // Trusting replica converges with ZERO local Wasm execution!
     await truster.caughtUp()
     assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast1.txt', encoding: 'utf8' } }))?.text, 'fast-path-1')
@@ -383,9 +385,9 @@ test('a reopened session reuses the shell its store already holds and stores onl
   class CountingStore extends MemoryBytesStore {
     shellWrites = 0
     note(key: string) { if (nodes.some(hash => key.endsWith('/' + hash))) this.shellWrites++ }
-    async put(key: string, bytes: Uint8Array) { this.note(key); return super.put(key, bytes) }
-    async putMany(entries: Parameters<MemoryBytesStore['putMany']>[0]) { for (const entry of entries) this.note(entry.key); return super.putMany(entries) }
-    async conditionalBatch(condition: Parameters<MemoryBytesStore['conditionalBatch']>[0], changes: Parameters<MemoryBytesStore['conditionalBatch']>[1], options?: Parameters<MemoryBytesStore['conditionalBatch']>[2]) { for (const change of changes) if (change.value) this.note(change.key); return super.conditionalBatch(condition, changes, options) }
+    override async put(key: string, bytes: Uint8Array) { this.note(key); return super.put(key, bytes) }
+    override async putMany(entries: Parameters<MemoryBytesStore['putMany']>[0]) { for (const entry of entries) this.note(entry.key); return super.putMany(entries) }
+    override async conditionalBatch(condition: Parameters<MemoryBytesStore['conditionalBatch']>[0], changes: Parameters<MemoryBytesStore['conditionalBatch']>[1], options?: Parameters<MemoryBytesStore['conditionalBatch']>[2]) { for (const change of changes) if (change.value) this.note(change.key); return super.conditionalBatch(condition, changes, options) }
   }
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()

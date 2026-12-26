@@ -72,7 +72,7 @@ async function python(cas: ContentAddressedStore, packages: Record<string, strin
   const result = await executeWasiProcV3({
     cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {},
     inputs: { args: ['python3', '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice' } },
-    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3, packages,
+    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: present(packages.python3), packages,
       maxMemoryBytes: 256 * 1024 * 1024, maxFuel: PYTHON_FUEL },
   })
   const out = (result.output ?? result) as WasiRunOutput
@@ -155,7 +155,10 @@ async function pipOs(t: test.TestContext) {
     const packages = await imagePackages(cas as unknown as ContentAddressedStore)
     const descriptor = await putJobProgram(cas, continuationProgram(program), { packages, maxFuel: PYTHON_FUEL })
     const entries = pythonJobs('unused', 'unused') as Record<string, { argv: string[], env: Record<string, string>, maxFuel: number }>
-    const entry = (name: string) => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
+    const entry = (name: string) => {
+      const e = present(entries[name])
+      return { descriptor, argv: e.argv, env: e.env, maxFuel: e.maxFuel }
+    }
     return { python: entry('python'), pip: entry('pip') }
   })
   const fetchFn = pypi()
@@ -262,13 +265,13 @@ test('a forked sandbox\'s kernel runs cells, and a cell that waits for HTTP fini
   const kernel = fork.kernel()
   const plain = await kernel.run('x = 6 * 7\nx')
   assert.ok(plain.reply)
-  assert.equal(present(plain.reply.outputs[0].data)['text/plain'], '42')
+  assert.equal(present(present(plain.reply.outputs[0]).data)['text/plain'], '42')
   const pip = await kernel.run('%pip install tinyhello')
   assert.ok(pip.reply)
   assert.equal(pip.reply.status, 'ok', JSON.stringify(pip.reply))
   assert.deepEqual(g.fetchFn.calls, [INDEX_URL, WHEEL_URL])
   const imported = await kernel.run('import tinyhello\ntinyhello.hello()')
   assert.ok(imported.reply)
-  assert.equal(present(imported.reply.outputs[0].data)['text/plain'], "'hello from tinyhello'")
+  assert.equal(present(present(imported.reply.outputs[0]).data)['text/plain'], "'hello from tinyhello'")
   assert.equal(await g.app.query('procs', { query: 'get', arguments: { pid: kernel.pid } }), null, 'the parent has no such kernel')
 })

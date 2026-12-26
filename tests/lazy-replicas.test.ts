@@ -206,7 +206,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const heavy = {
     checkpoints: minus(await closure(a.cas, [job, kernel].flatMap(p => [p.checkpointRoot as string | null | undefined, ...((p.stepHistory ?? []) as { checkpointRoot?: string | null }[]).map(s => s.checkpointRoot)]))),
     memory: minus(await closure(a.cas, [job.ramRoot as string | null | undefined, kernel.ramRoot as string | null | undefined])),
-    programs: minus(await closure(a.cas, [...await linksOf(kernelRef), ...await linksOf(present(osConfig.derive).descriptors[0])])),
+    programs: minus(await closure(a.cas, [...await linksOf(kernelRef), ...await linksOf(present(present(osConfig.derive).descriptors[0]))])),
   }
   for (const [name, set] of Object.entries(heavy)) assert.ok(set.size > 0, `A holds the ${name} it ran`)
 
@@ -237,8 +237,8 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const view = opening.value as { runs: { cell: string, executionCount: number }[], cells: Record<string, { executionCount: number, outputs: unknown[] }> }
   assert.deepEqual(view.runs.map(r => [r.cell, r.executionCount]), [['load', 1], ['regions', 2], ['walk', 3], ['walk', 4]],
     'the notebook shows which cell ran, in order')
-  assert.equal(view.cells.walk.executionCount, 4, 'the notebook shows each cell\'s latest run')
-  assert.deepEqual(view.cells.walk.outputs, [{ output_type: 'stream', name: 'stdout', text: 'ran\n' }])
+  assert.equal(present(view.cells.walk).executionCount, 4, 'the notebook shows each cell\'s latest run')
+  assert.deepEqual(present(view.cells.walk).outputs, [{ output_type: 'stream', name: 'stdout', text: 'ran\n' }])
   assert.deepEqual(guests(opening.made), [], 'opening the notebook runs no kernel')
   assert.equal(counted.fetched.nodes.size, beforeOpen, 'opening the notebook fetches nothing')
 

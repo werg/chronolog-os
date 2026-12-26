@@ -12,9 +12,9 @@ const artifacts = resolve(import.meta.dirname, '../artifacts')
 const [mode, archive, digest] = process.argv.slice(2)
 const linking = mode === '--link'
 const qualifying = mode === '--qualify'
-if (!(linking ? archive && /^[a-f0-9]{64}$/u.test(digest)
+if (!(linking ? Boolean(archive) && typeof digest === 'string' && /^[a-f0-9]{64}$/u.test(digest)
   : qualifying ? Boolean(archive) && (!digest || /^[a-f0-9]{64}$/u.test(digest))
-  : ['--object', '--test-native'].includes(mode) && !archive)) {
+  : typeof mode === 'string' && ['--object', '--test-native'].includes(mode) && !archive)) {
   throw new Error('Usage: node build.ts --test-native | --object | --link libduckdb.a SHA256 | --qualify duckdb.wasm [SHA256]')
 }
 
@@ -72,6 +72,7 @@ async function compile() {
     '-I', '/mnt', '-internal-isystem', '/sdk/include', '-internal-isystem', '/sdk/include/wasm32-wasip1',
     '-o', '/mnt/duckdb-cli.o', '-x', 'c', '/mnt/main.c'])
   if (!linking) return 'duckdb-cli.o'
+  if (!archive || !digest) throw new Error('Missing archive or digest for --link')
   copyFileSync(archive, join(work, 'engine.a'))
   checked(join(work, 'engine.a'), digest)
   const lib = '/sdk/lib/wasm32-wasip1'
@@ -84,6 +85,7 @@ async function compile() {
 }
 
 if (qualifying) {
+  if (!archive) throw new Error('Missing archive for --qualify')
   const bytes = digest ? checked(archive, digest) : readFileSync(archive)
   await checkWasi(bytes)
   console.log(sha256(bytes), 'duckdb.wasm qualified')

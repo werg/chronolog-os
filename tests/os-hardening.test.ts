@@ -79,7 +79,7 @@ async function commandClaims(app: LogApplicationSession, operationId: string) {
   const history = await app.exportHistory({ factIds: [operation.id] })
   assert.equal(history.facts.length, 1)
   // Each vendored package declares its own copy of the entry types
-  return claimsIn(readEntry(decodeEntry(history.facts[0].entry)) as unknown as Parameters<typeof claimsIn>[0])
+  return claimsIn(readEntry(decodeEntry(present(history.facts[0]).entry)) as unknown as Parameters<typeof claimsIn>[0])
 }
 
 test('runOnOs submits a mutating command at once, and a read-only one that wrote reuses its simulation: one Wasm execution each', async t => {
@@ -100,7 +100,7 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   assert.equal(executions(), 2, 'a mutating command is submitted at once and runs once')
   const claims = await commandClaims(app, 'auto-write')
   assert.equal(claims.length, 1)
-  assert.equal(claims[0].runtime, 'wasi-proc-v3')
+  assert.equal(present(claims[0]).runtime, 'wasi-proc-v3')
   assert.equal(present(await readFile(app, '/once')).text, 'once\n')
 
   const preview = await runOnOs(app, { name: 'dev', operationId: 'preview-write', cmd: 'echo ignored > /mnt/preview', ephemeral: 'always' })
@@ -123,7 +123,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   // deferred command intent itself sequence first.
   const release: PromiseWithResolvers<void> = Promise.withResolvers()
   const hostRecord = host as unknown as Record<string, (...args: unknown[]) => unknown>
-  const uploads: [string, (...args: unknown[]) => unknown][] = ['putContent', 'submitEntries'].map(method => [method, hostRecord[method]])
+  const uploads: [string, (...args: unknown[]) => unknown][] = ['putContent', 'submitEntries'].map(method => [method, present(hostRecord[method])])
   for (const [method, upload] of uploads) {
     hostRecord[method] = async (...args: unknown[]) => {
       const arg1 = args[1] as { content?: unknown, items?: { entry: Uint8Array }[] } | undefined
@@ -273,7 +273,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
 test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'db', 'source', 'mail', 'sudo'] })
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', claimedAccounts: true })
   await bindOsServices(app)
@@ -321,8 +321,8 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
   assert.equal(res.result.exitCode, 0, res.result.stderr)
   const [line1, line2] = res.result.stdout.trim().split('\n')
   assert.equal(line1, 'alice|1001|/mnt/home/alice|/pkg:/bin|trusted-dev|preserved', 'reserved and policy env must not be spoofed')
-  assert.ok(!line2.includes('"evil"'), 'caller must not inject CHRONOLOG_PACKAGES')
-  assert.ok(line2.includes('"jq"'), 'installed jq package preserved')
+  assert.ok(!present(line2).includes('"evil"'), 'caller must not inject CHRONOLOG_PACKAGES')
+  assert.ok(present(line2).includes('"jq"'), 'installed jq package preserved')
 })
 
 test('signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', async t => {
@@ -333,7 +333,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
     { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
   ] })
   for (const [pid, rule] of [['writer', 'writers'], ['private', 'owner'], ['open', 'anyone']] as [string, PermissionRule][]) {
-    await spawnProc(app, { pid, descriptorRef: bound.programs.canvas.descriptorRef,
+    await spawnProc(app, { pid, descriptorRef: present(bound.programs.canvas).descriptorRef,
       permissions: { compute: 'writers', deliver: rule, signal: rule },
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
   }
@@ -361,8 +361,8 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   await assert.rejects(stepProc(guest, { pid: 'open' }), /proc:compute_denied/)
   assert.equal((await run(member, 'chronolog proc send writer member')).result?.exitCode, 0)
   await app.sync()
-  assert.ok((await get('writer')).inbox[0].author === memberId.id, 'signed delivery must record the member’s key')
-  assert.equal((await get('open')).inbox[0].data, 'guest')
+  assert.ok(present((await get('writer')).inbox[0]).author === memberId.id, 'signed delivery must record the member’s key')
+  assert.equal(present((await get('open')).inbox[0]).data, 'guest')
   assert.deepEqual((await get('private')).inbox, [])
   assert.equal((await run(member, 'chronolog proc signal writer SIGKILL')).result?.exitCode, 0)
   await app.sync()
@@ -383,7 +383,7 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   const member = await openPeer(t, fixture, memberId)
   const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 }
   const spawn = (peer: LogApplicationSession, pid: string, extra: Record<string, unknown> = {}) => submitUpdates(peer, [update('procs', 'spawn', {
-    pid, descriptorRef: bound.programs.canvas.descriptorRef, halt, runFirstQuantum: false, ...extra })])
+    pid, descriptorRef: present(bound.programs.canvas).descriptorRef, halt, runFirstQuantum: false, ...extra })])
   const get = (pid: string) => app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid } })
 
   assert.equal((await spawn(member, 'tpl-python-repl-squat')).rejectionCode, 'proc:template_admin_required',
@@ -470,11 +470,13 @@ test('anonymous participants get friendly anon word-list names by default and ca
   const principal = anonId.id // a signer without an account is named by its own id
   const identity = { user: assigned, uid: 1002, principal, identity: 'anonymous', author: anonId.id }
   const mailbox = () => anonApp.query<{ from: unknown, body: string }[]>('mail', { query: 'mailbox', arguments: { to: 'bob' } })
-  const [message] = await mailbox()
+  const [messageRaw] = await mailbox()
+  const message = present(messageRaw)
   assert.deepEqual(message.from, identity)
   assert.equal(message.body, 'hello from guest')
   const sudoTopic = 'sudo/guarded'
-  const [request] = Object.values((await anonApp.query<{ requests: Record<string, { id: string, requestedBy: unknown, status: string, quorum: number, yes: number, argv: string[] }> }>(sudoTopic, null)).requests)
+  const [requestRaw] = Object.values((await anonApp.query<{ requests: Record<string, { id: string, requestedBy: unknown, status: string, quorum: number, yes: number, argv: string[] }> }>(sudoTopic, null)).requests)
+  const request = present(requestRaw)
   assert.deepEqual(request.requestedBy, identity)
   assert.deepEqual([request.status, request.quorum, request.yes], ['voting', 2, 1])
   assert.deepEqual(request.argv, ['install evil'])
@@ -521,7 +523,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   await app.sync()
 
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS, allowPublicWrite: true } })).ok, true)
   await app.sync()
   const created = await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
   // Guests decide derivations only by a grant of a role with `decide` to @anyone or @signed-in
@@ -605,7 +607,8 @@ test('one process tree per topic isolates roots, forks and later readers', { tim
     trees.push(tree)
   }
   assert.throws(() => processTreeTopic('alpha/beta'), /invalid_pid/)
-  const [a, b] = trees
+  const [aRaw, bRaw] = trees
+  const a = present(aRaw), b = present(bRaw)
   type BoundTree = (typeof trees)[number]
   const spawn = (tree: BoundTree, pid: string) => spawnProc(app, { topic: tree.topic, pid, descriptorRef: tree.descriptorRef,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })

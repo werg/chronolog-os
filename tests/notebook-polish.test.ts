@@ -36,16 +36,16 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
     `/shared/.notebook-outputs/${sha(png)}.png`, `/shared/.notebook-outputs/${sha(Buffer.from(svg))}.svg`,
   ], 'the same plot twice is one file')
   assert.deepEqual(kept[1], { output_type: 'display_data', data: { 'text/plain': '<Figure 1>' },
-    metadata: { width: 3, [OUTPUT_FILES]: { 'image/png': { path: files[0].path, sha256: sha(png), bytes: png.length } } } })
-  assert.equal(present(kept[2].data)['text/plain'], 'Image', 'an output keeps a text representation')
+    metadata: { width: 3, [OUTPUT_FILES]: { 'image/png': { path: present(files[0]).path, sha256: sha(png), bytes: png.length } } } })
+  assert.equal(present(present(kept[2]).data)['text/plain'], 'Image', 'an output keeps a text representation')
   assert.deepEqual(kept[0], outputs[0])
   assert.deepEqual(kept[4], outputs[4], 'a small output stays in the document')
   assert.ok(JSON.stringify(kept).length < 2048, 'the document keeps references, not plots')
 
-  const [[mime, ref]] = outputFiles(kept[1])
+  const [mime, ref] = present(outputFiles(present(kept[1]))[0])
   assert.equal(await outputValue(mime, ref, new Uint8Array(png)), png.toString('base64'))
   const tampered = Buffer.from(png)
-  tampered[0] ^= 1
+  tampered[0] = present(tampered[0]) ^ 1
   await assert.rejects(outputValue(mime, ref, new Uint8Array(tampered)), (error: KernelError) => error.code === 'output:mismatch',
     'a stored output that does not match its reference is refused')
   assert.deepEqual(outputFiles({ output_type: 'display_data', data: {}, metadata: { [OUTPUT_FILES]: { 'image/png': { ...ref, path: '/shared/../x' } } } } as NotebookOutput), [], 'a path stays on the drive')
@@ -152,8 +152,8 @@ test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an 
   const transport: KernelTransport = {
     get: async (pid: string) => tree[pid] ?? null,
     async apply(updates: KernelUpdate[], { check }) {
-      const pid = updates[0].input.arguments.pid as string
-      check({ [pid]: { ...tree[pid], status: kills ? 'killed' : tree[pid].status } })
+      const pid = present(updates[0]).input.arguments.pid as string
+      check({ [pid]: { ...tree[pid], status: kills ? 'killed' : present(tree[pid]).status } })
       applied.push(updates)
       tree[pid] = { ...tree[pid], status: 'killed' }
       return { [pid]: tree[pid] }

@@ -59,9 +59,10 @@ export async function writeManifest({ external, manifest, inline = dirname(manif
   const names = new Set([...Object.keys(before), ...Object.keys(entries)])
   const diff: { added: string[], changed: string[], removed: string[] } = { added: [], changed: [], removed: [] }
   for (const name of [...names].sort()) {
-    if (!(name in before)) diff.added.push(name)
-    else if (!(name in entries)) diff.removed.push(name)
-    else if (before[name].sha256 !== entries[name].sha256) diff.changed.push(name)
+    const prev = before[name], next = entries[name]
+    if (!prev) diff.added.push(name)
+    else if (!next) diff.removed.push(name)
+    else if (prev.sha256 !== next.sha256) diff.changed.push(name)
   }
   return { count: Object.keys(entries).length, ...diff }
 }
@@ -73,7 +74,7 @@ export async function readManifest<T extends Record<string, unknown> = Record<st
     throw error
   })
   const body = new RegExp(`export const ${name} = Object\\.freeze\\((\\{[\\s\\S]*?\\})\\);`).exec(text)
-  return (body ? JSON.parse(body[1]) : {}) as T
+  return (body?.[1] ? JSON.parse(body[1]) : {}) as T
 }
 
 /** Where the manifest and the files disagree: one sentence per file. */
@@ -82,9 +83,10 @@ export async function manifestMismatches({ external, manifest, inline = dirname(
   const actual = await manifestEntries(external)
   const problems: string[] = []
   for (const name of Object.keys(actual)) {
-    if (!(name in declared)) problems.push(`${name} is not in the manifest`)
+    const decl = declared[name], act = actual[name]
+    if (!decl || !act) problems.push(`${name} is not in the manifest`)
     else for (const field of ['sha256', 'size', 'etag'] as const)
-      if (declared[name][field] !== actual[name][field]) { problems.push(`${name} differs from the manifest (${field})`); break }
+      if (decl[field] !== act[field]) { problems.push(`${name} differs from the manifest (${field})`); break }
   }
   for (const name of Object.keys(declared)) if (!(name in actual)) problems.push(`${name} is in the manifest but not on disk`)
   const digests = await readManifest<Record<string, string>>(manifest, 'DESKTOP_PACK_DIGESTS')

@@ -72,16 +72,17 @@ export function sha256Hex(input: string | Uint8Array): string {
   for (let offset = 0; offset < length; offset += 64) {
     for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4)
     for (let i = 16; i < 64; i++) {
-      const a = w[i - 15], b = w[i - 2]
-      w[i] = w[i - 16] + (rot(a, 7) ^ rot(a, 18) ^ (a >>> 3)) + w[i - 7] + (rot(b, 17) ^ rot(b, 19) ^ (b >>> 10))
+      const a = w[i - 15]!, b = w[i - 2]!
+      w[i] = w[i - 16]! + (rot(a, 7) ^ rot(a, 18) ^ (a >>> 3)) + w[i - 7]! + (rot(b, 17) ^ rot(b, 19) ^ (b >>> 10))
     }
-    let [a, b, c, d, e, f, g, k] = h
+    let a = h[0]!, b = h[1]!, c = h[2]!, d = h[3]!, e = h[4]!, f = h[5]!, g = h[6]!, k = h[7]!
     for (let i = 0; i < 64; i++) {
-      const t1 = k + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]
+      const t1 = k + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i]! + w[i]!
       const t2 = (rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))
       k = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0
     }
-    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k
+    h[0] = h[0]! + a; h[1] = h[1]! + b; h[2] = h[2]! + c; h[3] = h[3]! + d
+    h[4] = h[4]! + e; h[5] = h[5]! + f; h[6] = h[6]! + g; h[7] = h[7]! + k
   }
   return Array.from(h, x => x.toString(16).padStart(8, '0')).join('')
 }
@@ -187,7 +188,7 @@ export function whiteScore(score: string | undefined, turn: string): number | nu
 export function scoreText(score: string | undefined): string {
   const match = /^(cp|mate)(-?\d+)([ul]?)$/.exec(score ?? '')
   if (!match) return ''
-  const n = Number(match[2]), bound = ({ u: '≤ ', l: '≥ ', '': '' } as Record<string, string>)[match[3]]
+  const n = Number(match[2]), bound = ({ u: '≤ ', l: '≥ ', '': '' } as Record<string, string>)[match[3] ?? ''] ?? ''
   if (match[1] === 'mate') return bound + (n > 0 ? `Mate in ${n}` : `Mated in ${-n}`)
   return bound + (n > 0 ? '+' : n < 0 ? '−' : '') + (Math.abs(n) / 100).toFixed(2)
 }
@@ -224,7 +225,7 @@ export function pgnTags(state: Game): [string, string][] {
 
 export function serializePgn(state: Game): string {
   const tags = pgnTags(state)
-  const outcome = tags[6][1]
+  const outcome = tags[6]?.[1] ?? '*'
   const lines = tags.map(([key, value]) => `[${key} ${quote(value)}]`)
   const startParts = state.start.split(' ')
   let number = Number(startParts[5]), white = startParts[1] === 'w', resume = true
@@ -255,8 +256,9 @@ export function parsePgn(text: string): Game {
   const tags = new Map<string, string>()
   for (const line of head.split('\n')) {
     const tag = /^\[([A-Za-z]+) "((?:[^"\\]|\\.)*)"\]$/.exec(line)
-    if (!tag || tags.has(tag[1])) throw Error('Not a canonical chess game.')
-    tags.set(tag[1], tag[2].replace(/\\(.)/g, '$1'))
+    const tagKey = tag?.[1], tagVal = tag?.[2]
+    if (!tagKey || tagVal === undefined || tags.has(tagKey)) throw Error('Not a canonical chess game.')
+    tags.set(tagKey, tagVal.replace(/\\(.)/g, '$1'))
   }
   const opening = tags.get('OpeningId') ?? null
   const state: Game = {
@@ -270,9 +272,9 @@ export function parsePgn(text: string): Game {
     if (token.startsWith('{')) {
       const engine = annotation.exec(token.slice(1, -1))
       const last = written.at(-1)
-      if (!engine || !last || last.engine) throw Error('Not a canonical chess game.')
+      if (!engine || !engine[1] || !last || last.engine) throw Error('Not a canonical chess game.')
       last.engine = { build: engine[1], nodes: Number(engine[2]), hash: Number(engine[3]),
-        ...(engine[4] && { depth: Number(engine[4]), score: engine[5], pv: engine[6].split(',') }) }
+        ...(engine[4] && engine[5] !== undefined && engine[6] !== undefined ? { depth: Number(engine[4]), score: engine[5], pv: engine[6].split(',') } : {}) }
       continue
     }
     written.push({ san: token })
@@ -371,17 +373,19 @@ export function stepFor(action: ChessAction): string {
 export function parseStep(step: unknown): ChessAction {
   if (typeof step !== 'string') throw Error('Unknown chess step.')
   const [kind, ...args] = step.split(':')
-  if (kind === 'm' && args.length === 1 && uciPattern.test(args[0])) return { type: 'move', uci: args[0] }
-  if (kind === 'm' && args.length === 2 && uciPattern.test(args[0]) && /^[wb]$/.test(args[1])) return { type: 'move', uci: args[0], as: args[1] }
-  if (kind === 'e' && args.length === 3 && uciPattern.test(args[0]) && /^\d{1,9}$/.test(args[1]) && /^\d{1,5}$/.test(args[2]))
-    return { type: 'engine', uci: args[0], nodes: Number(args[1]), hash: Number(args[2]) }
-  if (kind === 'e' && args.length === 6 && uciPattern.test(args[0]) && /^\d{1,9}$/.test(args[1]) && /^\d{1,5}$/.test(args[2]) &&
-      /^\d{1,3}$/.test(args[3]) && scorePattern.test(args[4]) && /^[a-h1-8qrbn.]{4,90}$/.test(args[5]))
-    return { type: 'engine', uci: args[0], nodes: Number(args[1]), hash: Number(args[2]),
-      depth: Number(args[3]), score: args[4], pv: args[5].split('.') }
-  if (kind === 's' && args.length === 1 && SIDES.includes(args[0])) return { type: 'side', side: args[0] }
-  if (kind === 'n' && args.length === 1 && NODE_CHOICES.includes(Number(args[0]))) return { type: 'nodes', nodes: Number(args[0]) }
-  if (kind === 'g' && args.length === 1 && OPENINGS.some(item => item.id === args[0])) return { type: 'new', opening: args[0] }
+  const [a0, a1, a2, a3, a4, a5] = args
+  if (kind === 'm' && args.length === 1 && a0 !== undefined && uciPattern.test(a0)) return { type: 'move', uci: a0 }
+  if (kind === 'm' && args.length === 2 && a0 !== undefined && a1 !== undefined && uciPattern.test(a0) && /^[wb]$/.test(a1)) return { type: 'move', uci: a0, as: a1 }
+  if (kind === 'e' && args.length === 3 && a0 !== undefined && a1 !== undefined && a2 !== undefined && uciPattern.test(a0) && /^\d{1,9}$/.test(a1) && /^\d{1,5}$/.test(a2))
+    return { type: 'engine', uci: a0, nodes: Number(a1), hash: Number(a2) }
+  if (kind === 'e' && args.length === 6 && a0 !== undefined && a1 !== undefined && a2 !== undefined && a3 !== undefined && a4 !== undefined && a5 !== undefined &&
+      uciPattern.test(a0) && /^\d{1,9}$/.test(a1) && /^\d{1,5}$/.test(a2) &&
+      /^\d{1,3}$/.test(a3) && scorePattern.test(a4) && /^[a-h1-8qrbn.]{4,90}$/.test(a5))
+    return { type: 'engine', uci: a0, nodes: Number(a1), hash: Number(a2),
+      depth: Number(a3), score: a4, pv: a5.split('.') }
+  if (kind === 's' && args.length === 1 && a0 !== undefined && SIDES.includes(a0)) return { type: 'side', side: a0 }
+  if (kind === 'n' && args.length === 1 && a0 !== undefined && NODE_CHOICES.includes(Number(a0))) return { type: 'nodes', nodes: Number(a0) }
+  if (kind === 'g' && args.length === 1 && a0 !== undefined && OPENINGS.some(item => item.id === a0)) return { type: 'new', opening: a0 }
   throw Error('Unknown chess step.')
 }
 
@@ -417,7 +421,7 @@ export function describeActions(before: Game, actions: readonly ChessAction[]): 
       state = next
     } else if (action.type === 'side') {
       parts.push(({ none: 'Engine off', white: 'Engine plays White', black: 'Engine plays Black',
-        both: 'Engine plays both sides' } as Record<string, string>)[action.side])
+        both: 'Engine plays both sides' } as Record<string, string>)[action.side] ?? action.side)
       state = { ...state, engineSide: action.side }
     } else if (action.type === 'nodes') {
       parts.push(`Engine strength · ${action.nodes} nodes`)
@@ -514,16 +518,20 @@ export function searchResult(lines: string[]): { uci: string, analysis: EngineAn
   const info = lines.findLast(line => /^info .* score (?:cp|mate) -?\d+.* pv \S/.test(line))
   if (!info) return { uci, analysis: null }
   const depth = Number(/ depth (\d+)/.exec(info)?.[1])
-  const [, kind, n, bound] = (/ score (cp|mate) (-?\d+)(?: (upperbound|lowerbound))?/.exec(info) as RegExpExecArray)
-  const pv = (/ pv (.+)$/.exec(info) as RegExpExecArray)[1].trim().split(/\s+/).slice(0, PV_MAX)
+  const scoreMatch = / score (cp|mate) (-?\d+)(?: (upperbound|lowerbound))?/.exec(info)
+  const pvMatch = / pv (.+)$/.exec(info)
+  if (!scoreMatch?.[1] || !scoreMatch[2] || !pvMatch?.[1]) return { uci, analysis: null }
+  const [, kind, n, bound] = scoreMatch
+  const pv = pvMatch[1].trim().split(/\s+/).slice(0, PV_MAX)
   return { uci, analysis: { depth, score: kind + n + (bound ? bound[0] : ''), pv } }
 }
 
 export function bestMove(line: string): string | null {
   const match = /^bestmove (\S+)/.exec(line)
-  if (!match) return null
-  if (!uciPattern.test(match[1])) throw Error('The engine found no move.')
-  return match[1]
+  const move = match?.[1]
+  if (!move) return null
+  if (!uciPattern.test(move)) throw Error('The engine found no move.')
+  return move
 }
 
 // What this browser's check of an engine move vouches for: the line (its position id and the move),
@@ -538,8 +546,11 @@ export function checkKey(id: string, move: Move): string {
 // Engine moves recorded by the pinned engine and re-runnable here. `key` names this browser's check.
 export function engineMoves(state: Game) {
   const ids = lineIds(state.start, state.moves)
-  return state.moves.flatMap((move, i) => move.engine ? [{ index: i, id: ids[i + 1], key: checkKey(ids[i + 1], move), move,
-    request: { start: state.start, moves: state.moves.slice(0, i).map(m => m.uci), nodes: move.engine.nodes, hash: move.engine.hash } }] : [])
+  return state.moves.flatMap((move, i) => {
+    const id = ids[i + 1]
+    return move.engine && id ? [{ index: i, id, key: checkKey(id, move), move,
+      request: { start: state.start, moves: state.moves.slice(0, i).map(m => m.uci), nodes: move.engine.nodes, hash: move.engine.hash } }] : []
+  })
 }
 
 // What the analysis panel shows for the engine move at `index`: its score for the side that moved
@@ -630,8 +641,8 @@ export function compareSearch(move: Move, answer: ChessSearchAnswer): 'reproduce
 export function wasmDataSegments(bytes: Uint8Array) {
   let offset = 8
   const leb = () => {
-    let value = 0, shift = 0, byte
-    do { byte = bytes[offset++]; value += (byte & 0x7f) * 2 ** shift; shift += 7 } while (byte & 0x80)
+    let value = 0, shift = 0, byte: number
+    do { byte = bytes[offset++] ?? 0; value += (byte & 0x7f) * 2 ** shift; shift += 7 } while (byte & 0x80)
     return value
   }
   if (bytes[0] !== 0 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) throw Error('Not a Wasm module.')
@@ -642,8 +653,8 @@ export function wasmDataSegments(bytes: Uint8Array) {
       for (let count = leb(); count > 0; count--) {
         // Only active segments for memory 0 with an i32.const offset.
         if (leb() !== 0 || bytes[offset++] !== 0x41) throw Error('Unsupported data segment.')
-        let address = 0, shift = 0, byte
-        do { byte = bytes[offset++]; address |= (byte & 0x7f) << shift; shift += 7 } while (byte & 0x80)
+        let address = 0, shift = 0, byte: number
+        do { byte = bytes[offset++] ?? 0; address |= (byte & 0x7f) << shift; shift += 7 } while (byte & 0x80)
         if (bytes[offset++] !== 0x0b) throw Error('Unsupported data segment.')
         const length = leb()
         segments.push({ address: address >>> 0, data: bytes.subarray(offset, offset + length) })

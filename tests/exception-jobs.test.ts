@@ -48,8 +48,8 @@ test('a C++ job throws and catches across terminal waits, forks mid-unwind, and 
 
   // Nearest refusal: a rethrow that escapes main traps, and the step is refused, never signed.
   const refused = await g.preview('cxx-fork', '!\r')
-  assert.equal(refused[0].outcome, 'rejected')
-  assert.equal(refused[0].reason, 'proc:wasi:wasm_continuation_guest_trap')
+  assert.equal(present(refused[0]).outcome, 'rejected')
+  assert.equal(present(refused[0]).reason, 'proc:wasi:wasm_continuation_guest_trap')
   const fine = await g.send('cxx-fork', 'fine\r')
   assert.equal(fine.exitCode, 0)
   assert.match(plain(fine.stdoutDelta), /caught:5:fine\n?.*what:from libc\+\+/su)
@@ -78,8 +78,8 @@ test('stopped every few hundred instructions, a C++ program resumes mid-unwind w
   const g = await openJobOs(t, async cas => ({
     cxx: await putJobProgram(cas, await compileWasmContinuation(source, { maxMemoryBytes: 16 << 20, allowWasi: true })),
   }))
-  const cxxJob = (await g.app.query<{ jobs?: Record<string, string> }>('os/dev', { query: 'environment' }))?.jobs?.cxx ??
-    present(osDevConfig(g.app).jobs).cxx
+  const cxxJob = present((await g.app.query<{ jobs?: Record<string, string> }>('os/dev', { query: 'environment' }))?.jobs?.cxx ??
+    present(osDevConfig(g.app).jobs).cxx)
   const descriptorRef = typeof cxxJob === 'string' ? cxxJob : cxxJob.descriptor
   const run = async (pid: string, quantumFuel: number) => {
     let proc = present(await spawnProc(g.app, { pid, descriptorRef, argv: ['cxx'], stdin: 'go\nquantum\nok\n', permissions,

@@ -96,8 +96,8 @@ function packages() {
       wheelhouse: { dir: 'python-wheels', source: house.source, files: listed(house.files) },
     }
     const readFile = async (path: string) => {
-      if (path.startsWith('python3/')) return new Uint8Array(slot.files[path.slice('python3/'.length)])
-      if (path.startsWith('python-wheels/')) return new Uint8Array(house.files[path.slice('python-wheels/'.length)])
+      if (path.startsWith('python3/')) return new Uint8Array(present(slot.files[path.slice('python3/'.length)]))
+      if (path.startsWith('python-wheels/')) return new Uint8Array(present(house.files[path.slice('python-wheels/'.length)]))
       return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
     }
     const peerCas = cas as unknown as Parameters<typeof pythonImagePackages>[0]
@@ -119,7 +119,7 @@ async function python(source: string, env: Record<string, string> = {}, { maxFue
   const result = await executeWasiProcV3({
     cas, partition: 'public', context: {}, ...(workers === undefined ? {} : { workers }),
     inputs: { args: [PYTHON_EXECUTABLE, '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice', ...env } },
-    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: map.python3, packages: map,
+    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: present(map.python3), packages: map,
       maxMemoryBytes: 2 * 1024 ** 3, maxFuel, ...(processes === null ? {} : { processes }) },
   })
   const out = ((result.output ?? result) as import('./helpers.ts').WasiRunOutput)

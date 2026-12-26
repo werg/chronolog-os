@@ -146,18 +146,18 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     // Verify FTS5 full-text search on `chronolog/registry`!
     const hits = await searchRegistry(regApp, { query: 'QuickJS' }) as unknown as { name: string }[]
     assert.equal(hits.length, 1)
-    assert.equal(hits[0].name, 'quickjs-ng')
+    assert.equal(present(hits[0]).name, 'quickjs-ng')
 
     // Setup user workspace OS
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: present(std['chronolog/sql']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
     // Only the wheel import needs a preinstalled tool. Everything else must
     // come from the tested environment or the shell itself.
     const { packages: { python3 } } = await preinstalledPython(app.cas)
-    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: { python3 } })
+    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: { python3: present(python3) } })
 
     // 3. Declarative `chronolog.env.json` -> `lockEnv` -> `applyEnv`!
     const manifest = {
@@ -176,9 +176,10 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
       verifyPublishers: { core: publisher.publicKeyHex },
     })
     assert.equal(Object.keys(lock.packages).length, 4)
-    assert.equal(lock.packages.js.version, '0.18.0')
-    assert.deepEqual(lock.packages.js.schema, schema)
-    const pkgNode = decodePackageNode(present((await app.cas.get(parseCasRef(lock.packages.js.ref)))).bytes)
+    const jsPkg = present(lock.packages.js)
+    assert.equal(jsPkg.version, '0.18.0')
+    assert.deepEqual(jsPkg.schema, schema)
+    const pkgNode = decodePackageNode(present((await app.cas.get(parseCasRef(jsPkg.ref)))).bytes)
     assert.ok(pkgNode.tool)
     assert.deepEqual(pkgNode.tool.schema, schema)
     const applied = await applyEnv(app, { lock, osName: 'dev', domain: 'os' })
@@ -322,7 +323,7 @@ EOF
     assert.equal(createHash('sha256').update(index.result.stdout).digest('hex'), intent.files['index.html'].sha256)
     const tree = await readPreviewTree(app, { branch: 'review-1' })
     assert.match(tree.treeRoot, /^cas:sha256-[a-f0-9]{64}$/u)
-    assert.equal(Buffer.from(tree.files['index.html']).toString(), index.result.stdout)
+    assert.equal(Buffer.from(present(tree.files['index.html'])).toString(), index.result.stdout)
     await runOnOs(app, { name: 'dev', cmd: 'echo changed > /mnt/.chronolog/preview-output/review-1/index.html' })
     await assert.rejects(readPreviewTree(app, { branch: 'review-1' }), /PREVIEW_FILE_CHANGED/u)
     const bad = await runOnOs(app, { name: 'dev', cmd: 'chronolog preview /mnt/myapp --branch ../escape' })
@@ -398,7 +399,7 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   const library = await importLibraryTreeToCas(app.cas, {

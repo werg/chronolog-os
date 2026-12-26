@@ -218,11 +218,12 @@ function moveInput(event: { type: string, piece?: string, squareFrom: string, sq
     }
     case INPUT_EVENT_TYPE.validateMoveInput: {
       const moves = game.moves({ square: event.squareFrom as Parameters<typeof game.moves>[0] extends { square?: infer S } ? S : never, verbose: true }).filter((move: { to: string }) => move.to === event.squareTo)
-      if (!moves.length) {
+      const firstMove = moves[0]
+      if (!firstMove) {
         say(`Illegal move: ${event.squareFrom}–${event.squareTo}.`)
         return false
       }
-      if (moves[0].promotion) {
+      if (firstMove.promotion) {
         board.showPromotionDialog(event.squareTo, game.turn() === 'w' ? COLOR.white : COLOR.black, (result: { type: string, piece: string } | null) => {
           if (result && result.type === PROMOTION_DIALOG_RESULT_TYPE.pieceSelected)
             local({ type: 'move', uci: event.squareFrom + event.squareTo + result.piece.charAt(1) })
@@ -230,7 +231,7 @@ function moveInput(event: { type: string, piece?: string, squareFrom: string, sq
         })
         return true
       }
-      setTimeout(() => local({ type: 'move', uci: moves[0].lan }))
+      setTimeout(() => local({ type: 'move', uci: firstMove.lan }))
       return true
     }
   }
@@ -306,7 +307,7 @@ function render(animate = false) {
   $('#board-text').textContent = boardText(fen)
   if (state.moves.length !== spokenMoves) {
     spokenMoves = state.moves.length
-    $('#last-move').textContent = last ? moveText(last, plyColor(state.start.split(' ')[1], state.moves.length - 1)) : ''
+    $('#last-move').textContent = last ? moveText(last, plyColor(state.start.split(' ')[1] ?? 'w', state.moves.length - 1)) : ''
   }
   $('#status').classList.toggle('notice', !!notice)
   document.body.classList.toggle('thinking', thinking)
@@ -353,7 +354,7 @@ function render(animate = false) {
       cell.title = (move.engine ? 'Stockfish, run by ' : 'Played by ') + authors[i]
     }
     if (move.engine) {
-      const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[i + 1], move)), move, authors[i])
+      const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[i + 1] ?? '', move)), move, authors[i])
       const mark = document.createElement('span')
       mark.className = 'sf ' + kind
       mark.dataset.trust = String(b.state ?? '')
@@ -368,13 +369,14 @@ function render(animate = false) {
   list.lastElementChild?.scrollIntoView({ block: 'nearest' })
   renderPlayers(authors)
 
-  const lastEngine = [...state.moves.keys()].reverse().find(i => state.moves[i].engine)
+  const lastEngine = [...state.moves.keys()].reverse().find(i => state.moves[i]?.engine)
   const proof = $('#proof')
   proof.hidden = lastEngine === undefined
   let canVerify = false
-  if (lastEngine !== undefined) {
-    const move = state.moves[lastEngine]
-    const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[lastEngine + 1], move)), move, authors[lastEngine])
+  const lastEngineMove = lastEngine !== undefined ? state.moves[lastEngine] : undefined
+  if (lastEngine !== undefined && lastEngineMove) {
+    const move = lastEngineMove
+    const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[lastEngine + 1] ?? '', move)), move, authors[lastEngine])
     proof.className = 'proof ' + kind
     proof.dataset.trust = String(b.state ?? '')
     proof.querySelector('b')!.textContent = 'Engine: ' + move.san
@@ -549,8 +551,10 @@ desktop?.register({
     // performCommand re-ran every engine step and found the recorded move.
     const ids = chess.lineIds(next.start, next.moves)
     if (Array.isArray(command) && command.slice(2).some(step => typeof step === 'string' && step.startsWith('e:')))
-      for (let i = before.moves.length; i < next.moves.length; i++)
-        if (next.moves[i].engine) checks.set(chess.checkKey(ids[i + 1], next.moves[i]), { status: 'reproduced' })
+      for (let i = before.moves.length; i < next.moves.length; i++) {
+        const nextMove = next.moves[i]
+        if (nextMove?.engine) checks.set(chess.checkKey(ids[i + 1] ?? '', nextMove), { status: 'reproduced' })
+      }
     reset(next)
   },
   // Who signed each saved step, and who else is in the window (the Desktop's bridge)
@@ -565,7 +569,7 @@ function boardPicture(fen: string, size = 192) {
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size })
   const ctx = (canvas.getContext('2d') as CanvasRenderingContext2D), cell = size / 8
   const glyphs: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
-  const rows = fen.split(' ')[0].split('/')
+  const rows = (fen.split(' ')[0] ?? '').split('/')
   const flipped = orientation === COLOR.black
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -587,6 +591,7 @@ function boardPicture(fen: string, size = 192) {
     ctx.strokeStyle = white ? '#222' : '#f4f4f4'
     ctx.fillStyle = white ? '#fff' : '#111'
     const glyph = glyphs[piece.toLowerCase()]
+    if (!glyph) return
     ctx.strokeText(glyph, x + cell / 2, y + cell * 0.54)
     ctx.fillText(glyph, x + cell / 2, y + cell * 0.54)
   }

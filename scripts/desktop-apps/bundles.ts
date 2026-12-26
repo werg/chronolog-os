@@ -103,10 +103,12 @@ export function describeFindings(findings: BundleFinding[], options?: { chronolo
     groups.set(key, [...(groups.get(key) ?? []), finding])
   }
   const lines = [...groups.values()].map(group => {
-    const { kind, detail } = group[0]
+    const first = group[0]
+    if (!first) return ''
+    const { kind, detail } = first
     const files = group.map(finding => finding.file)
     return `  ${kind}: ${files.join(', ')}${files.length > 1 ? ` (${files.length} files)` : ''}: ${detail}`
-  })
+  }).filter(Boolean)
   const ids = [...new Set<string>(findings.map(finding => finding.app).filter((id): id is string => Boolean(id)))]
   return [...lines, ids.length ? `Rebuild with: ${rebuildCommand(ids, options)}` : ''].filter(Boolean).join('\n')
 }
@@ -170,7 +172,7 @@ export async function buildDesktopApps({
   tendriller, ids = [], repo = defaultRepo, artifacts = join(repo, 'artifacts/desktop'),
   apps = registry.apps, compiles = registry.compiles, force = false, adopt = false,
   log = console.log, activate = activateEmscripten, missing = missingTools,
-}: { tendriller: string, ids?: string[], repo?: string, artifacts?: string, apps?: AppEntry[], compiles?: Record<string, CompileStage>, force?: boolean, adopt?: boolean, log?: (...args: unknown[]) => void, activate?: (options?: { pin?: string }) => Promise<{ version: string }>, missing?: (tools: Iterable<string>) => string[] }) {
+}: { tendriller: string, ids?: string[], repo?: string, artifacts?: string, apps?: AppEntry[], compiles?: Record<string, CompileStage>, force?: boolean, adopt?: boolean, log?: (...args: unknown[]) => void, activate?: (options?: { pin?: string }) => Promise<{ version?: string }>, missing?: (tools: Iterable<string>) => string[] }) {
   const unknown = ids.filter(id => !apps.some(app => app.id === id))
   if (unknown.length) throw Error(`Unknown app ${unknown.join(', ')}. Choose from: ${apps.map(app => app.id).join(', ')}`)
   const chosen = ids.length ? apps.filter(app => ids.includes(app.id)) : apps
@@ -187,14 +189,15 @@ export async function buildDesktopApps({
     if (compile && app.compile && !stages.has(app.compile)) stages.set(app.compile, await artifactState(compile, context))
   }
   for (const [id, state] of stages) {
-    if (adopt && state.present && !state.fresh) {
-      await adoptArtifact(compiles[id], state, context)
+    const compile = compiles[id]
+    if (adopt && compile && state.present && !state.fresh) {
+      await adoptArtifact(compile, state, context)
       state.fresh = true
-      log(`adopted artifacts/desktop/${compiles[id].artifact} as built from the current ${id} sources (nothing it depends on is newer)`)
+      log(`adopted artifacts/desktop/${compile.artifact} as built from the current ${id} sources (nothing it depends on is newer)`)
     }
   }
   const rebuilding = [...stages].filter(([, state]) => force || !state.fresh).map(([id]) => id)
-  const needs = [...rebuilding.map(id => compiles[id].needs), ...chosen.map(app => app.needs)].filter((n): n is NonNullable<typeof n> => Boolean(n))
+  const needs = [...rebuilding.map(id => compiles[id]?.needs), ...chosen.map(app => app.needs)].filter((n): n is NonNullable<typeof n> => Boolean(n))
   const absent = missing(needs.flatMap(need => need.tools ?? []))
   if (absent.length) throw Error(`Missing tools: ${absent.join(', ')}. Install them and run again (nothing was built).`)
   const pins = await Promise.all(needs.filter((need): need is { tools?: string[], emscripten: () => Promise<string> } => Boolean(need.emscripten)).map(need => need.emscripten()))

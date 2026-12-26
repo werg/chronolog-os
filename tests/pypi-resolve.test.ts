@@ -5,13 +5,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { addPackages, removePackages } from '../packages/wasm-os/src/env-edit.ts'
 import { markerHolds, meetsSpecifiers, parseRequirement, resolvePypi } from '../packages/wasm-os/src/pypi-resolve.ts'
+import { present } from './present.ts'
 
 const pypi = (index: Record<string, Record<string, { needs?: string[], native?: boolean, yanked?: boolean }>>) => ((async url => {
   const [name, version] = String(url).replace('https://pypi.org/pypi/', '').replace(/\/json$/u, '').split('/')
-  const project = index[name]
+  const project = index[present(name)]
   if (!project) return new Response('', { status: 404 })
   return Response.json({
-    info: { requires_dist: version ? project[version].needs ?? null : null },
+    info: { requires_dist: version ? project[version]?.needs ?? null : null },
     releases: Object.fromEntries(Object.entries(project).map(([v, { native, yanked }]) =>
       [v, [{ filename: `${name}-${v}-${native ? 'cp313-cp313-manylinux' : 'py3-none-any'}.whl`, yanked: yanked === true }]])),
   })

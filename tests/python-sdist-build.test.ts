@@ -18,6 +18,7 @@
 //   exceptions, dlopen in resident processes) and the job builder ported to it.
 import assert from 'node:assert/strict'
 import { imagePython } from './image-python.ts'
+import { present } from './present.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -48,7 +49,10 @@ async function buildOs(t: test.TestContext) {
   const program = await interpreterJobProgram(wasm)
   const descriptor = await putJobProgram(cas, program, { image: await putWasiImage(cas, packages), maxFuel: PYTHON_FUEL })
   const entries = pythonJobs('unused', 'unused') as Record<string, { argv: string[], env: Record<string, string>, maxFuel: number }>
-  const entry = (name: string) => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
+  const entry = (name: string) => {
+    const e = present(entries[name])
+    return { descriptor, argv: e.argv, env: e.env, maxFuel: e.maxFuel }
+  }
   const g = await openJobOs(t, () => ({ python: entry('python'), pip: entry('pip') }), { shared: await sharedImageContent(store, { descriptors: [descriptor] }) })
   const put = async (path: string, bytes: Uint8Array) => {
     const done = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',

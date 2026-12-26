@@ -65,7 +65,7 @@ async function setup(t: { after(run: () => unknown): void }, { settlement = null
   }
   const app = await open(alice)
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const { programs } = await bindProcTree(app, {
     maxMemoryBytes: 262144,
@@ -73,7 +73,7 @@ async function setup(t: { after(run: () => unknown): void }, { settlement = null
   })
   const other = await open(bob)
   const spawn = async (who: LogApplicationSession, pid: string, kind: RequestKind) => {
-    const proc = present(await spawnProc(who, { pid, descriptorRef: programs[kind].descriptorRef, argv: ['fetcher'] }))
+    const proc = present(await spawnProc(who, { pid, descriptorRef: present(programs[kind]).descriptorRef, argv: ['fetcher'] }))
     assert.equal(proc.waitReason, 'http:' + requests[kind].id)
     await app.sync()
     await other.sync()
@@ -115,7 +115,7 @@ test('an approved request resumes the owner\'s process with a receipt every repl
   assert.deepEqual(asked.map(({ origin, program, pid, method }) => ({ origin, program, pid, method })),
     [{ origin: 'https://api.example.org', program: 'fetcher', pid: 'reader', method: 'GET' }], "the gateway releases only its owner's processes")
   assert.equal(fetchFn.calls.length, 1)
-  const [{ url, init }] = fetchFn.calls
+  const { url, init } = present(fetchFn.calls[0])
   assert.equal(url, requests.get.url)
   assert.ok(init)
   assert.deepEqual([init.method, init.credentials, init.redirect, init.mode], ['GET', 'omit', 'manual', 'cors'])

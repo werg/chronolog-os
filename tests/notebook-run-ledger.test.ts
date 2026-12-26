@@ -32,7 +32,8 @@ Object.assign(globalThis, {
         const procs = { ...(state?.procs ?? {}) }
         if (action === 'spawn') procs[pid] = { pid, status: 'waiting', stdout: '' }
         else if (action === 'deliver' || action === 'step') {
-          const proc = { ...procs[pid], deltaFact: tx.factId, stdoutDelta: '' }
+          const cur = procs[pid]
+          const proc = { pid: cur?.pid ?? pid, status: cur?.status ?? 'waiting', stdout: cur?.stdout ?? '', yielded: cur?.yielded, deltaFact: tx.factId, stdoutDelta: '' }
           const request = action === 'deliver' ? JSON.parse(tx.payload.data!) as { id: string, cell: string, source: string } : proc.yielded
           if (request && (request.source !== 'slow' || action === 'step')) {
             const outputs = [{ output_type: 'stream', name: 'stdout', text: request.source.toUpperCase() + '\n' }]
@@ -107,17 +108,17 @@ test("a cell's outputs compare with its run's digest: an honest run matches, sto
   const drive = new Map()
   const { outputs: kept, files } = await externalizeOutputs(outputs)
   for (const file of files) drive.set(file.path, file.bytes)
-  assert.equal(present(kept[2].data)['text/plain'], 'Image', 'a plot with no text gets a placeholder')
+  assert.equal(present(present(kept[2]).data)['text/plain'], 'Image', 'a plot with no text gets a placeholder')
   const shown = await inlineOutputs(kept, async path => drive.get(path) ?? null)
   assert.equal(sha256(replyText(shown)), recorded, "an honest cell's outputs match its run")
   const respelled = structuredClone(shown).map(output => output.output_type === 'stream' ? { ...output, text: (output.text as string[]).join('') } : output)
   assert.equal(sha256(replyText(respelled)), recorded, 'one output spelled as lines or as one text is the same output')
 
   const forged = structuredClone(shown)
-  forged[0].text = 'a\nc\n'
+  present(forged[0]).text = 'a\nc\n'
   assert.notEqual(sha256(replyText(forged)), recorded, 'a changed stream is not the run')
   const swapped = structuredClone(shown)
-  present(swapped[1].data)['image/png'] = Buffer.alloc(12 * 1024, 8).toString('base64')
+  present(present(swapped[1]).data)['image/png'] = Buffer.alloc(12 * 1024, 8).toString('base64')
   assert.notEqual(sha256(replyText(swapped)), recorded, 'another plot is not the run')
   const extra = [...structuredClone(shown), { output_type: 'stream', name: 'stdout', text: 'x' }]
   assert.notEqual(sha256(replyText(extra)), recorded, 'an added output is not the run')

@@ -48,7 +48,7 @@ test('packing builds each program once, its pins name those builds, and a host s
   const dir = image('pinned')
   writeFileSync(join(dir, 'artifacts', 'tool-builds', 'stale.wasm'), utf8('an earlier build'))
   const { build, calls } = stand()
-  const index = await buildToolBuilds({ dir, sources: [...SOURCES, SOURCES[0]], build })
+  const index = await buildToolBuilds({ dir, sources: [...SOURCES, present(SOURCES[0])], build })
   assert.deepEqual(calls, SOURCES.map(s => sha256(s.bytes)))
   assert.deepEqual(readdirSync(join(dir, 'artifacts', 'tool-builds')).sort(), Object.values(index.programs).map(p => `${p.root}.wasm`).sort(),
     'the builds written are the ones indexed, and an earlier one is gone')
@@ -76,7 +76,7 @@ test('packing builds each program once, its pins name those builds, and a host s
 test('nearest refusals: a build file that is not the indexed build, a missing or extra file, and an index for other bytes pins nothing', async () => {
   const dir = image('refused')
   const index = await buildToolBuilds({ dir, sources: SOURCES, build: stand().build })
-  const [key, program] = Object.entries(index.programs)[0]
+  const [key, program] = present(Object.entries(index.programs)[0])
   const file = join(dir, 'artifacts', 'tool-builds', `${program.root}.wasm`)
   const original = readFileSync(file)
   writeFileSync(file, utf8('tampered build'))
@@ -152,7 +152,7 @@ test('imagePackages pins prebuilt tool builds on converted nixpkgs commands when
   }
   const casUnpinned = newCas()
   const unpinned = await imagePackages(casUnpinned, { index, readFile })
-  const unpinnedPkg = decodePackageNode(present(await casUnpinned.get(unpinned.nano.slice('cas:sha256-'.length), 'public')).bytes)
+  const unpinnedPkg = decodePackageNode(present(await casUnpinned.get(present(unpinned.nano).slice('cas:sha256-'.length), 'public')).bytes)
   assert.equal(unpinnedPkg.tool?.builds, undefined)
 
   // With a toolBuilds index containing nano's key, imagePackages pins its build
@@ -164,7 +164,7 @@ test('imagePackages pins prebuilt tool builds on converted nixpkgs commands when
   })
   const casPinned = newCas()
   const pinned = await imagePackages(casPinned, { index, readFile, toolBuilds: builtIndex })
-  const pinnedPkg = decodePackageNode(present(await casPinned.get(pinned.nano.slice('cas:sha256-'.length), 'public')).bytes)
+  const pinnedPkg = decodePackageNode(present(await casPinned.get(present(pinned.nano).slice('cas:sha256-'.length), 'public')).bytes)
   const key = toolBuildKey(minimalWasm, COMMAND_MEMORY_BYTES)
   assert.deepEqual(pinnedPkg.tool?.builds, { [key]: casRef(present(builtIndex.programs[key]).root) })
 

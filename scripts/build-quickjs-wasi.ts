@@ -918,22 +918,22 @@ header(modules.join('') + 'static const struct { const char *name; const uint8_t
 /** Ensure exported `__indirect_function_table` has no fixed maximum (growable for `dlopen`). */
 function makeTableGrowable(bytes: Uint8Array): Uint8Array {
   let pos = 8
-  const readU32 = () => { let v = 0, s = 0, b; do { b = bytes[pos++]; v |= (b & 0x7f) << s; s += 7 } while (b & 0x80); return v }
+  const readU32 = () => { let v = 0, s = 0, b: number; do { b = bytes[pos++] ?? 0; v |= (b & 0x7f) << s; s += 7 } while (b & 0x80); return v }
   const encU32 = (n: number) => { const o: number[] = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b) } while (n); return o }
   const out = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
   while (pos < bytes.length) {
-    const id = bytes[pos++], size = readU32(), start = pos, end = pos + size
+    const id = bytes[pos++] ?? 0, size = readU32(), start = pos, end = pos + size
     if (id === 4) {
       const count = readU32(), body: number[] = [...encU32(count)]
       for (let i = 0; i < count; i++) {
-        const reftype = bytes[pos++], flags = bytes[pos++], min = readU32()
+        const reftype = bytes[pos++] ?? 0, flags = bytes[pos++] ?? 0, min = readU32()
         if (flags & 1) readU32() // drop fixed max so table can grow on dlopen
         body.push(reftype, flags & ~1, ...encU32(min))
       }
       out.push(id, ...encU32(body.length), ...body)
     } else {
       out.push(id, ...encU32(size))
-      for (let k = start; k < end; k++) out.push(bytes[k])
+      for (let k = start; k < end; k++) out.push(bytes[k] ?? 0)
     }
     pos = end
   }

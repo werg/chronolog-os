@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { likelyReadOnlyShellCommand, readRunOutput, runOnOs } from '../packages/wasm-os/src/os-browser.ts'
+import { present } from './present.ts'
 import {
   isCanonicalVfsPath,
   sameProcBasis,
@@ -177,11 +178,11 @@ test('slimProcessTree and slimStepHistory preserve references when unchanged and
   const slimmed = slimProcessTree(dirtyTree)
   assert.notEqual(slimmed, dirtyTree)
   assert.equal(slimmed.p1, cleanProc, 'unchanged sibling keeps reference identity')
-  assert.deepEqual(slimmed.p2.stepHistory, [
+  assert.deepEqual(present(slimmed.p2).stepHistory, [
     { step: 1, stepId: 's1', timeMs: 10 },
     { step: 2, checkpointRoot: 'cas:sha256-' + 'b'.repeat(64), ramRoot: 'cas:sha256-' + 'c'.repeat(64) },
   ])
-  assert.equal(slimmed.p2.stdout, 'live-2')
+  assert.equal(present(slimmed.p2).stdout, 'live-2')
   // Second pass over already-slimmed tree is a zero-copy identity no-op
   assert.equal(slimProcessTree(slimmed), slimmed)
 })

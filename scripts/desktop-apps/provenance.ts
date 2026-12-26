@@ -112,7 +112,7 @@ export function scanSource(input: string) {
     let j = i + 1
     let inClass = false
     for (; j < n; j++) {
-      const c = src[j]
+      const c = src[j]!
       if (isNewline(c)) return null
       if (c === '\\') j++
       else if (c === '[') inClass = true
@@ -128,7 +128,7 @@ export function scanSource(input: string) {
   }
   const readString = (quote: string) => {
     let j = i + 1
-    for (; j < n && src[j] !== quote && !isNewline(src[j]); j++) if (src[j] === '\\') j++
+    for (; j < n && src[j] !== quote && !isNewline(src[j]!); j++) if (src[j] === '\\') j++
     const raw = src.slice(i, Math.min(j + 1, n))
     i = Math.min(j + 1, n)
     strings.push(raw.slice(1, -1))
@@ -154,11 +154,11 @@ export function scanSource(input: string) {
   function scanCode(inTemplate: boolean) {
     let depth = 0
     while (i < n) {
-      const c = src[i]
+      const c = src[i]!
       if (isSpace(c)) { space(isNewline(c)); i++; continue }
       if (c === '/') {
         const next = src[i + 1]
-        if (next === '/') { while (i < n && !isNewline(src[i])) i++; space(false); continue }
+        if (next === '/') { while (i < n && !isNewline(src[i]!)) i++; space(false); continue }
         if (next === '*') {
           const end = src.indexOf('*/', i + 2)
           const stop = end < 0 ? n : end + 2
@@ -181,14 +181,14 @@ export function scanSource(input: string) {
   scanCode(false)
 
   const specifiers: string[] = []
-  const named = (text: RegExpMatchArray[]) => text.map(([, index]) => strings[Number(index)])
+  const named = (text: RegExpMatchArray[]) => text.map(([, index]) => strings[Number(index)]).filter((s): s is string => s !== undefined)
   for (const pattern of [/\bfrom\s*\u0001(\d+)\u0001/g, /\bimport\s*\u0001(\d+)\u0001/g, /\bimport\s*\(\s*\u0001(\d+)\u0001\s*\)/g])
     specifiers.push(...named([...skeleton.matchAll(pattern)]))
   return { code, specifiers }
 }
 
 const isJs = (path: string) => /\.(?:m?js|cjs|m?ts)$/.test(path)
-const packageName = (specifier: string) => specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0]
+const packageName = (specifier: string) => specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : (specifier.split('/')[0] ?? specifier)
 const isBuiltin = (specifier: string) => specifier.startsWith('node:') || builtinModules.includes(specifier)
 
 /** The version a lockfile resolves `name` to. */

@@ -46,7 +46,7 @@ const GIT_NETWORK_SUBCMDS = new Set(['clone', 'fetch', 'push'])
 
 /** Declared external effects for a registered job command name. */
 export function effectsForJob(program: unknown): readonly string[] {
-  const name = String(program ?? '').replace(/^\/pkg\//u, '')
+  const name = (typeof program === 'string' ? program : '').replace(/^\/pkg\//u, '')
   if (Object.hasOwn(EXTERNAL_EFFECT_TOOL_JOBS, name)) {
     const entry = (EXTERNAL_EFFECT_TOOL_JOBS as Record<string, { effects: readonly string[] }>)[name]
     if (entry) return entry.effects

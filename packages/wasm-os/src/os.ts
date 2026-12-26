@@ -50,6 +50,10 @@ import {
   osTopicConfig,
   osTopicState,
   osVfsPolicy,
+  isLedgerTopic,
+  bindOsLedgerTopic,
+  LEDGER_TOPIC_FORMAT,
+  ledgerTopicState,
   prepareOsServiceBindingsFromBytes,
   readRunOutput,
   runOnOs,
@@ -87,6 +91,10 @@ export {
   osTopicConfig,
   osTopicState,
   osVfsPolicy,
+  isLedgerTopic,
+  bindOsLedgerTopic,
+  LEDGER_TOPIC_FORMAT,
+  ledgerTopicState,
   prepareOsServiceBindingsFromBytes,
   readRunOutput,
   runOnOs,
@@ -98,6 +106,18 @@ export {
 }
 
 export { createDefaultJetRegistry, ensureDefaultJets, jetStatus } from './jets.ts'
+export {
+  createVerifiableCoprocessor,
+  createVerifiableEnv,
+  createLedgerOsBridge,
+  createVerifiedUiBuild,
+  verifyUiPublication,
+  createAgentAxiomSet,
+  createAgentSession,
+  runVerifiableProgram,
+  verifyVerifiableArtifact,
+  assessWasmVerifiability,
+} from './verifiable.ts'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.ts'
 export {
   execOnOs,
@@ -990,7 +1010,7 @@ export async function createSandbox(app: OsBindApp & OsApp, {
   if (preset !== null && preset !== undefined) {
     const manifest = typeof preset === 'string' ? (ENV_PRESETS as Record<string, import('./env.ts').EnvManifest | undefined>)[preset] : preset
     if (!manifest) {
-      throw Object.assign(new Error(`Unknown sandbox preset: ${String(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })
+      throw Object.assign(new Error(`Unknown sandbox preset: ${typeof preset === 'string' ? preset : JSON.stringify(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })
     }
     await applyEnv(app, { manifest, osName: name, domain: resolvedDomain, ...envOptions })
   }

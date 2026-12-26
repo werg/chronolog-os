@@ -25,7 +25,11 @@ export class SqlError extends Error {
  * failed: t.id`, `reducer:crash: SQLITE_PREPARE_ERROR(1): no such table: x`) into a `SqlError`.
  */
 export function sqlErrorFrom(reason: unknown, { readOnly = false } = {}) {
-  const text = String((reason as { message?: unknown } | null | undefined)?.message ?? reason ?? 'unknown error')
+  const raw = (reason as { message?: unknown } | null | undefined)?.message ?? reason ?? 'unknown error'
+  const text = typeof raw === 'string' ? raw
+    : typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'bigint' ? String(raw)
+      : raw instanceof Error ? raw.message
+        : JSON.stringify(raw) ?? 'unknown error'
   if (text.includes('UNKNOWN_TOPIC')) {
     return new SqlError('db:no_database', `${text.replace(/^.*UNKNOWN_TOPIC:?/u, '') || 'this'} is not a database in this log`)
   }
@@ -55,8 +59,9 @@ export const ROW_FORMATS = Object.freeze(['table', 'json', 'jsonl', 'csv', 'tsv'
 
 function cellText(v: unknown) {
   if (v === null || v === undefined) return ''
-  if (typeof v === 'object') return JSON.stringify(v)
-  return String(v)
+  if (typeof v === 'string') return v
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint' || typeof v === 'symbol') return String(v)
+  return JSON.stringify(v) ?? ''
 }
 
 function csvField(text: string, sep: string) {

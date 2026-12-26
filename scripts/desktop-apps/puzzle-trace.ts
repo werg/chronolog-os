@@ -60,7 +60,7 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
     if (!shape) return null
     const width = Number(shape[1]), height = Number(shape[2])
     const rows = text.slice(0, -1).split('\n')
-    const step = (rows[0].length + 1) / width
+    const step = ((rows[0]?.length ?? 0) + 1) / width
     if (!Number.isInteger(step) || rows.length !== height) return null
     const tiles = rows.flatMap(row => Array.from({ length: width }, (_, index) =>
       Number(row.slice(index * step, (index + 1) * step).trim())))
@@ -89,9 +89,11 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
     if ((dx === 0) === (dy === 0)) return null
     const steps = Math.abs(dx || dy)
     const direction = dx ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up')
+    const tileNum = tiles[from]
+    if (tileNum === undefined) return null
     return {
-      summary: 'Slide ' + (steps === 1 ? tiles[from] : steps + ' tiles') + ' ' + direction,
-      command: ['slide', tiles[from]],
+      summary: 'Slide ' + (steps === 1 ? tileNum : steps + ' tiles') + ' ' + direction,
+      command: ['slide', tileNum],
     }
   }
 
@@ -113,7 +115,7 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
       }
       if (transition?.[1] === 'SOLVE') return { summary: menus.solve, command }
     }
-    const tile = transition?.[1] === 'MOVE' && slide(previous.board, next.board, transition[2])
+    const tile = transition?.[1] === 'MOVE' && transition[2] !== undefined && slide(previous.board, next.board, transition[2])
     if (tile) return tile
     if (hint.kind === 'key') {
       const modifiers = (hint.ctrl ? 'Ctrl+' : '') + (hint.shift ? 'Shift+' : '')

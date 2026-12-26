@@ -36,13 +36,15 @@ export function mulberry32(seed: number): SeededRng {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }) as SeededRng
   next.int = (n: number) => Math.floor(next() * n)
-  next.pick = <T>(arr: readonly T[]) => arr[Math.floor(next() * arr.length)]
+  next.pick = <T>(arr: readonly T[]) => present(arr[Math.floor(next() * arr.length)], 'cannot pick from empty array')
   next.chance = (p: number) => next() < p
   next.shuffle = <T>(arr: readonly T[]) => {
     const out = arr.slice()
     for (let i = out.length - 1; i > 0; i--) {
       const j = Math.floor(next() * (i + 1))
-      ;[out[i], out[j]] = [out[j], out[i]]
+      const tmp = present(out[i])
+      out[i] = present(out[j])
+      out[j] = tmp
     }
     return out
   }
@@ -113,7 +115,7 @@ export class ChaosNet {
       throw new ChaosFault('DROP_REQUEST', method)
     }
     const svc = this.service as unknown as Record<string, (...a: unknown[]) => unknown>
-    const invoke = () => svc[method](...args)
+    const invoke = () => present(svc[method])(...args)
     let result = await invoke()
     // Deterministically cut a writer off after the host commits its batch.
     // Block automatic retries until the test heals or restarts that writer.
@@ -313,7 +315,7 @@ export async function healAndConverge(peers: readonly ChaosPeer[], net: ChaosNet
     }
     const agreed = pending === 0 && roots.every(r => r === roots[0])
     stableRounds = agreed && roots[0] === last ? stableRounds + 1 : agreed ? 1 : 0
-    last = roots[0]
+    last = roots[0] ?? null
     if (pending > 0) await new Promise(resolve => setTimeout(resolve, 100))
     if (stableRounds >= 2) {
       return { rounds: round + 1, snapshots: await Promise.all(peers.map(p => vfsSnapshot(p.app, topic))) }

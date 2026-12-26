@@ -12,7 +12,7 @@ export { validateWasiAbi }
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n')
 
-function filesUnder(dir: string, prefix = ''): Record<string, Buffer<ArrayBuffer>> {
+function filesUnder(dir: string, prefix = ''): Record<string, Buffer> {
   if (!lstatSync(dir).isDirectory()) throw new Error('Expected directory: ' + dir)
   const files = Object.create(null)
   for (const name of readdirSync(dir).sort()) {
@@ -33,14 +33,14 @@ export interface WasiPackageFilesOptions {
   allow?: readonly string[]
   libFiles?: Record<string, Uint8Array>
 }
-export async function wasiPackageFiles(bytes: Buffer<ArrayBuffer>, { name, version, recipe, allow = [], libFiles = {} }: WasiPackageFilesOptions): Promise<Record<string, Buffer<ArrayBuffer>>> {
+export async function wasiPackageFiles(bytes: Buffer, { name, version, recipe, allow = [], libFiles = {} }: WasiPackageFilesOptions): Promise<Record<string, Buffer>> {
   if (typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u.test(name) ||
       typeof version !== 'string' || !version || typeof recipe !== 'string' || !recipe) {
     throw new Error('Expected --name, --version and --recipe (pinned build identity)')
   }
   admitWasmProgram(bytes, { allow })
   const entry = `bin/${name}.wasm`
-  const files: Record<string, Buffer<ArrayBuffer>> = { [entry]: bytes }
+  const files: Record<string, Buffer> = { [entry]: bytes }
   // Use the canonical CAS chunking and tree encoders, without persisting a second copy.
   const cas = { put: computeCasHash } as unknown as Parameters<typeof putTreeDag>[0] & Parameters<typeof putPackageDag>[0]
   const tool: { bin: Record<string, string>, libRoot?: string } = { bin: { [name]: entry } }
@@ -55,7 +55,9 @@ export async function wasiPackageFiles(bytes: Buffer<ArrayBuffer>, { name, versi
   const drv = { abi, allow: [...allow].sort(), format: 'chronolog-drv/v1', name, recipe, version }
   files['pkg.json'] = json(manifest)
   files['drv.json'] = json({ ...drv, drvHash: sha256(JSON.stringify(drv)), outputSha256: sha256(bytes) })
-  files.SHA256SUMS = Buffer.from(Object.keys(files).sort().map(path => `${sha256(files[path])}  ${path}\n`).join(''))
+  files.SHA256SUMS = Buffer.from(
+    Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, data]) => `${sha256(data)}  ${path}\n`).join(''),
+  )
   return files
 }
 
@@ -70,13 +72,16 @@ if (import.meta.main) {
     const { name, version, recipe } = JSON.parse(String(actual['drv.json']))
     const libFiles = Object.fromEntries(Object.entries(actual).filter(([path]) => path.startsWith('lib/'))
       .map(([path, bytes]) => [path.slice(4), bytes]))
-    const expected = await wasiPackageFiles(actual[`bin/${name}.wasm`], { name, version, recipe, allow: values.allow, libFiles })
+    const wasmBytes = actual[`bin/${name}.wasm`]
+    if (!wasmBytes) throw new Error(`Missing bin/${name}.wasm`)
+    const expected = await wasiPackageFiles(wasmBytes, { name, version, recipe, allow: values.allow, libFiles })
     for (const file of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
       if (!actual[file] || !expected[file]?.equals(actual[file])) throw new Error('Package mismatch: ' + file)
     }
   } else {
-    if (positionals.length !== 1) throw new Error('Expected one .wasm file')
-    const bytes = readFileSync(positionals[0])
+    const target = positionals[0]
+    if (positionals.length !== 1 || !target) throw new Error('Expected one .wasm file')
+    const bytes = readFileSync(target)
     if (!values.emit) admitWasmProgram(bytes, { allow: values.allow })
     else {
       const libFiles = values['lib-root'] ? filesUnder(values['lib-root']) : {}

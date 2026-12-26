@@ -26,8 +26,8 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
-    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[module], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']] as const) {
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: present(imports[module]), imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   }
   await app.sync()
   await createOs(app, { name: 'dev' })
@@ -67,8 +67,9 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.deepEqual(watcher.capabilities, { vfsAllow: ['/mnt/work'], topicWrites: [], fuelBudget: 50000 })
   const changed = structuredClone(lock)
   assert.ok(changed.daemons)
-  assert.ok(changed.daemons.watcher.capabilities)
-  changed.daemons.watcher.capabilities.vfsAllow = ['/mnt']
+  const watcherDaemon = present(changed.daemons.watcher)
+  assert.ok(watcherDaemon.capabilities)
+  watcherDaemon.capabilities.vfsAllow = ['/mnt']
   await assert.rejects(diffEnv(app, { lock: changed }), /ENV_DAEMON_CONFLICT/)
   assert.equal((await runOnOs(app, { name: 'dev', cmd: 'echo 1', writes: ['db'] })).code, 'os:write_denied')
   assert.equal(present((await run('echo edited > work/first')).result).exitCode, 0)
@@ -77,11 +78,11 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.equal(present((await run('cat work/first')).result).stdout, 'edited\n')
   const stale = await app.submit({ updates: before.updates.slice(0, 1) })
   assert.notEqual((await stale.materialized()).outcome, 'accepted')
-  const smaller = { ...lock, packages: { jq: lock.packages.jq } }
+  const smaller = { ...lock, packages: { jq: present(lock.packages.jq) } }
   assert.equal((await diffEnv(app, { lock: smaller })).changed, false)
   assert.deepEqual((await applyEnv(app, { lock: smaller, prune: true })).removed, ['json'])
   assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages as Record<string, unknown>), ['jq'])
-  assert.equal((await listDueProcs(app))[0].pid, 'watcher')
+  assert.equal(present((await listDueProcs(app))[0]).pid, 'watcher')
   assert.equal(present((await stepProc(app, { pid: 'watcher', attest: true } as Parameters<typeof stepProc>[1]))).status, 'exited')
 })
 

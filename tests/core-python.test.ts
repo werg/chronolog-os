@@ -24,9 +24,9 @@ test('Core CPython renders YAML, runs pytest and factors an integer without nati
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
   const releases = await buildPython(cas as unknown as Parameters<typeof buildPython>[0], present(process.env.CORE_PYTHON_DIR))
   const packages = Object.fromEntries(Object.entries(releases).map(([name, p]) => [name, p.ref]))
-  packages.python3 = packages.cpython
+  packages.python3 = present(packages.cpython)
   const descriptor = {
-    format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program: packages.cpython,
+    format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program: present(packages.cpython),
     packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 8_000_000_000,
   }
   // The environment a preset's lock gives every run: its libraries' /pkg/<name>/lib, which the

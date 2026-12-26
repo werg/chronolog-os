@@ -14,6 +14,9 @@
     "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true,
     "maxNodeModuleJsDepth": 0,
-    "strict": true
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true
   }
 }

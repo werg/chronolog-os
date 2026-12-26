@@ -9,6 +9,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { bindProcTree, deliverToProc, spawnProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.ts'
+import { present } from './present.ts'
 import type { CodedError } from '../packages/wasm-os/src/proc-coprocessor.ts'
 import { createTypedInput, INPUT_PIECE_BYTES, isLongInput } from '../packages/wasm-os/src/typed-input.ts'
 import { quickSettlement } from './helpers.ts'
@@ -111,8 +112,8 @@ test('a program that ends before it read everything: the rest is not sent, and t
   await p.settled()
   assert.deepEqual([p.sent.length, p.refusals], [1, 0])
   assert.equal(p.stops.length, 1)
-  assert.equal(p.stops[0].unsent, text.slice(INPUT_PIECE_BYTES))
-  assert.equal(explainFailure(p.stops[0].error)?.title, 'The program ended before it read all of your input.')
+  assert.equal(present(p.stops[0]).unsent, text.slice(INPUT_PIECE_BYTES))
+  assert.equal(explainFailure(present(p.stops[0]).error)?.title, 'The program ended before it read all of your input.')
 })
 
 test('a program with little room of its own gets smaller pieces, and one with none a refusal', async () => {
@@ -151,14 +152,14 @@ test('200 KB delivered to a running process, again under the same id, and stoppe
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const module = binaryen.parseText(CAT)
   module.setFeatures(binaryen.Features.All)
   const wasmBytes = module.emitBinary()
   module.dispose()
   const bound = await bindProcTree(app, { maxMemoryBytes: 262144, programs: [{ name: 'cat', wasmBytes, maxMemoryBytes: 262144 }] })
-  await spawnProc(app, { pid: 'cat', descriptorRef: bound.programs.cat.descriptorRef })
+  await spawnProc(app, { pid: 'cat', descriptorRef: present(bound.programs.cat).descriptorRef })
 
   const text = Array.from({ length: 10_000 }, (_, i) => `line ${i} é "quoted"\n`).join('')
   const options = ({ pid: 'cat', kind: 'stdin', data: text, step: true, operationId: 'paste-1' } as const)

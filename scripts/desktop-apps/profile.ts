@@ -40,8 +40,8 @@ export function portableVocabulary({ width, height, buttons }: { width: number, 
   const classes = [{ name:'Tap', when:[-1, null, null] as (number | null)[], args:['x', 'y'] },
     ...buttons.map((name, i) => ({ name, when:[i + 1, 0, 0] as (number | null)[] }))]
   const edges = [[width >> 1, height >> 1], [0, 0], [width - 1, height - 1], [width >> 1, 0], [0, height >> 1]]
-  const generate = (index: number, rand: (n: number) => number, t: number) => index ? classes[index].when.slice()
-    : [-1, ...(t < edges.length ? edges[t] : [rand(width), rand(height)])]
+  const generate = (index: number, rand: (n: number) => number, t: number) => index ? (classes[index]?.when.slice() ?? [])
+    : [-1, ...(edges[t] ?? [rand(width), rand(height)])]
   return { classes, generate }
 }
 
@@ -104,7 +104,7 @@ interface CommutationProfile {
 }
 
 function summary(profile: CommutationProfile) {
-  const name = (i: number) => profile.classes[i].name
+  const name = (i: number) => profile.classes[i]?.name ?? String(i)
   for (const row of profile.pairs) {
     const { same, different, identical, skipped } = row.samples
     console.log([name(row.a) + ' · ' + name(row.b), row.outcome, ...(row.when ? [JSON.stringify(row.when)] : []),

@@ -63,13 +63,13 @@ async function imagePackages(cas: ContentAddressedStore) {
     jobBuilds: committed.jobBuilds,
   }
   const readFile = async (path: string) => {
-    if (path.startsWith('python3/')) return new Uint8Array(slot.files[path.slice('python3/'.length)])
-    if (path.startsWith('python-wheels/')) return new Uint8Array(house.files[path.slice('python-wheels/'.length)])
+    if (path.startsWith('python3/')) return new Uint8Array(present(slot.files[path.slice('python3/'.length)]))
+    if (path.startsWith('python-wheels/')) return new Uint8Array(present(house.files[path.slice('python-wheels/'.length)]))
     return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
   }
   const map = await pythonImagePackages(cas, { index, readFile })
   assert.ok(map.python3 && map.pip && map.wheels && map['wheel-files'], Object.keys(map).join(','))
-  return { packages: map, wasm: new Uint8Array(slot.files['bin/python3.wasm']) }
+  return { packages: map, wasm: new Uint8Array(present(slot.files['bin/python3.wasm'])) }
 }
 
 const text = (reply: KernelReply | null | undefined) => (reply?.outputs ?? []).map(out => {
@@ -81,7 +81,7 @@ const text = (reply: KernelReply | null | undefined) => (reply?.outputs ?? []).m
 test('%pip install numpy puts the wheels in the shared venv on the drive; the next cell, a second peer and a fresh peer import it', { timeout }, async t => {
   const shared = new MemoryBytesStore(), cas = new ContentAddressedStore({ store: shared })
   const { packages, wasm } = await imagePackages(cas)
-  const wheelFiles = decodeTreeNode(present(await cas.get(parseCasRef(packages['wheel-files']), 'public')).bytes).entries
+  const wheelFiles = decodeTreeNode(present(await cas.get(parseCasRef(present(packages['wheel-files'])), 'public')).bytes).entries
   const builds = (Object.values(committed.jobBuilds.programs) as { root: string }[]).map(program => program.root)
   await storeImageBuilds(cas, builds)
   const descriptor = await putJobProgram(cas, await interpreterJobProgram(wasm), { image: await putWasiImage(cas, packages), maxFuel: CELL_FUEL })

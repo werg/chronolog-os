@@ -48,7 +48,7 @@ export async function imagePython(script: string, { files = {}, args = [], stdin
   const { output } = await executeWasiProcV3({
     cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['python3', '-S', '-B', '-c', RUN], env: { HOME: '/tmp' }, stdin: JSON.stringify(job), timeMs: 1_765_720_000_000 },
     descriptor: {
-      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3 ?? '',
       packages, processes: 'posix-processes-v1', maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 20_000_000_000,
     },
   }) as { output: WasiRunOutput }

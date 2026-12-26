@@ -85,8 +85,8 @@ export function sdl2Adapter({ canvas, width = 640, height = 480 }: { canvas?: Sd
   }
   const size = (pointer: number, setter: 'setInt32' | 'setFloat64', w: () => number, h: () => number) => (context: AdapterContext) => (...a: number[]) => {
     const v = context.view()
-    v[setter](a[pointer], w(), true)
-    v[setter](a[pointer + 1], h(), true)
+    v[setter](a[pointer] ?? 0, w(), true)
+    v[setter](a[pointer + 1] ?? 0, h(), true)
     return 0
   }
   const zero = (bytes: number, result = 0) => (context: AdapterContext) => (pointer: number) => {

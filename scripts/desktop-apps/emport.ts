@@ -21,19 +21,25 @@ import { sdl2Adapter, sdl2Profile } from './emport/sdl2.ts'
 
 const families: Record<string, { runtime: typeof sdl2Adapter, profile: typeof sdl2Profile }> = { sdl2: { runtime: sdl2Adapter, profile: sdl2Profile } }
 
+const familyOf = (name: string) => {
+  const family = families[name]
+  if (!family) throw new Error(`Unknown adapter ${name}; known: ${Object.keys(families).join(', ')}`)
+  return family
+}
+
 export function parseArguments(argv: string[]) {
   const [command, ...rest] = argv
   const options: { adapters: string[], args: string[], files: string[], allowTraps: boolean, json: boolean,
      title?: string, width?: number, height?: number, seed?: number, fps?: number } = { adapters: [], args: [], files: [], allowTraps: false, json: false }
   for (let i = 0; i < rest.length; i++) {
-    const flag = rest[i]
-    const value = () => {
+    const flag = rest[i]!
+    const value = (): string => {
       if (i + 1 >= rest.length) throw new Error(`${flag} needs a value`)
-      return rest[++i]
+      return rest[++i]!
     }
     if (flag === '--adapter') {
       const name = value()
-      if (!families[name]) throw new Error(`Unknown adapter ${name}; known: ${Object.keys(families).join(', ')}`)
+      familyOf(name)
       options.adapters.push(name)
     } else if (flag === '--title') options.title = value()
     else if (flag === '--width' || flag === '--height' || flag === '--seed' || flag === '--fps') {
@@ -48,7 +54,7 @@ export function parseArguments(argv: string[]) {
     else options.files.push(flag)
   }
   if (command === 'check' && (options.files.length < 1 || options.files.length > 2)) throw new Error('Use check <module.wasm> [glue.js]')
-  if (command === 'wrap' && (options.files.length !== 3 || !options.files[2].endsWith('.json'))) {
+  if (command === 'wrap' && (options.files.length !== 3 || !options.files[2]?.endsWith('.json'))) {
     throw new Error('Use wrap <module.wasm> <glue.js> <out.json>')
   }
   if (command !== 'check' && command !== 'wrap') throw new Error('Use check or wrap')
@@ -59,7 +65,7 @@ export function check(wasm: Uint8Array, glue = '', adapters: string[] = []) {
   // Checkpoints export mutable globals; check the module as it will run.
   let binary = wasm
   try { binary = exposeWasmGlobals(wasm).binary } catch {}
-  return classifyModule({ wasm: binary, glue, adapters: adapters.map(name => families[name].profile) })
+  return classifyModule({ wasm: binary, glue, adapters: adapters.map(name => familyOf(name).profile) })
 }
 
 const policy = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"
@@ -71,15 +77,15 @@ export function wrap(wasm: Uint8Array, glue: string, { adapters = [], title = 'E
   if (!Number.isSafeInteger(fps) || fps < 1 || fps > 240) throw new Error('emport: fps must be 1 through 240')
   const { text, build, report } = captureModule({
     glue, wasm, name: 'capturedModule', allowTraps,
-    runtimes: [...adapters.map(name => families[name].runtime), runCapturedPage],
-    profiles: adapters.map(name => families[name].profile),
+    runtimes: [...adapters.map(name => familyOf(name).runtime), runCapturedPage],
+    profiles: adapters.map(name => familyOf(name).profile),
   })
   const config = { seed, frameMs: 1000 / fps, args: ['./this.program', ...args] }
   const start = `
 const canvas = document.getElementById('canvas')
 runCapturedPage({
   capture: emscriptenCapture({ ...capturedModule, ...${JSON.stringify(config)},
-    adapters: [${adapters.map(name => `${families[name].runtime.name}({ canvas })`).join(', ')}] }),
+    adapters: [${adapters.map(name => `${familyOf(name).runtime.name}({ canvas })`).join(', ')}] }),
   factory: ${factory}, canvas, label: ${JSON.stringify(title)}, frameMs: ${config.frameMs},
 })
 `
@@ -105,6 +111,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     process.exit(1)
   }
   const [wasmPath, gluePath, out] = options.files
+  if (!wasmPath) throw new Error('Missing module.wasm path')
   const wasm = await readFile(wasmPath)
   const glue = gluePath ? await readFile(gluePath, 'utf8') : ''
   if (options.command === 'check') {
@@ -112,6 +119,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     console.log(options.json ? JSON.stringify(report, null, 2) : formatReport(report))
     process.exitCode = report.verdict === 'convertible' ? 0 : report.verdict === 'guarded' ? 2 : 1
   } else {
+    if (!out) throw new Error('Missing out.json path')
     try {
       const { asset, build } = wrap(wasm, glue, options)
       await writeFile(out, JSON.stringify(asset) + '\n')

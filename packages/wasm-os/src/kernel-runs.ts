@@ -51,7 +51,7 @@ function normalizedOutput(output: unknown) {
   if (!record(output)) return null
   const type = output.output_type
   if (type === 'stream') return { output_type: type, name: output.name === 'stderr' ? 'stderr' : 'stdout', text: multiline(output.text) }
-  if (type === 'error') return { output_type: type, ename: String(output.ename ?? ''), evalue: String(output.evalue ?? ''),
+  if (type === 'error') return { output_type: type, ename: typeof output.ename === 'string' ? output.ename : '', evalue: typeof output.evalue === 'string' ? output.evalue : '',
     traceback: Array.isArray(output.traceback) ? output.traceback.map(String) : [] }
   if (type !== 'display_data' && type !== 'execute_result') return null
   const data: Record<string, unknown> = {}

@@ -39,7 +39,7 @@ async function proved({ stdout, ...options }: { name: string, file: string, args
   assert.deepEqual(statement, run.statement)
   assert.deepEqual(bundle.certificate.executables, run.invocation.executables)
   const { receiptRef } = bundle.certificate.proof, receipt = Buffer.from(bundle.blobs[receiptRef], 'base64')
-  receipt[receipt.length - 9] ^= 1
+  receipt[receipt.length - 9] = (receipt[receipt.length - 9] ?? 0) ^ 1
   const ref = await put(new Uint8Array(receipt)), { [receiptRef]: _, ...blobs } = bundle.blobs
   const changed = { certificate: { ...bundle.certificate, proof: { ...bundle.certificate.proof, receiptRef: ref } }, blobs: { ...blobs, [ref]: receipt.toString('base64') } }
   await assert.rejects(verifyProcessProof(changed), /ZK_PROOF_INVALID: WASI_PROCESS_PROOF_INVALID/u)

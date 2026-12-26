@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pythonBytecode } from '../packages/wasm-os/src/python-libs.ts'
 import { imagePython } from './image-python.ts'
+import { present } from './present.ts'
 import { tempDir } from './temp-dir.ts'
 
 const PYC = '__pycache__/demo.cpython-313.pyc'
@@ -26,8 +27,8 @@ test('the image\'s Python runs the bytecode it compiled, and a file has the same
   assert.deepEqual(among.demo, demo)
   // Hash-based and unchecked: the import takes it even beside a source that says otherwise
   const printed = await imagePython('import demo, deep\nprint(demo.VALUE, deep.total)', { files: {
-    'demo.py': 'VALUE = 2\n', [PYC]: demo[PYC],
-    'deep.py': '', '__pycache__/deep.cpython-313.pyc': among.other['__pycache__/deep.cpython-313.pyc'],
+    'demo.py': 'VALUE = 2\n', [PYC]: present(present(demo)[PYC]),
+    'deep.py': '', '__pycache__/deep.cpython-313.pyc': present(present(among.other)['__pycache__/deep.cpython-313.pyc']),
   } })
   assert.equal(printed, '1 2001\n')
 })
@@ -38,5 +39,5 @@ test('a source that does not compile is refused by name, and nothing of that run
   await assert.rejects(pythonBytecode({ demo: { ...good, 'bad.py': Buffer.from('def (:\n') } }),
     /PYTHON_PRECOMPILE_FAILED:[^]*\/pkg\/demo\/lib\/bad\.py/u)
   const { demo } = await pythonBytecode({ demo: good })
-  assert.equal(demo['__pycache__/good.cpython-313.pyc'].readUInt32LE(4), 1, 'hash-based, unchecked')
+  assert.equal(present(present(demo)['__pycache__/good.cpython-313.pyc']).readUInt32LE(4), 1, 'hash-based, unchecked')
 })

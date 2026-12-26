@@ -59,7 +59,7 @@ test('the image\'s build of an extension module is the one a job would make; the
 })
 
 test('a build is kept until the job\'s limits change, and a file that is not the build is refused', async () => {
-  const before = readIndex().jobBuilds, [[key, { root }]] = Object.entries(before.programs) as [string, { root: string }][]
+  const before = readIndex().jobBuilds, [key, { root }] = present((Object.entries(before.programs) as [string, { root: string }][])[0])
   const refuse = async () => { throw new Error('compiled again') }
   assert.deepEqual(await refreshPythonJobBuilds({ dir, compile: refuse }), before)
   job({ ...main, maxMemoryBytes: 128 << 20 })

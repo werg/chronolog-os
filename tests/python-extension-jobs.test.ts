@@ -29,7 +29,7 @@ const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers',
 test('a CPython job imports a C extension written after it started, waits inside it, forks there, and both copies resume', { timeout: 1_800_000 }, async t => {
   const g = await openJobOs(t, async cas => {
     const image = await putPythonImage(cas, imageDir)
-    const program = await interpreterJobProgram(new Uint8Array(imageSlot(imageDir).files['bin/python3.wasm']))
+    const program = await interpreterJobProgram(new Uint8Array(present(imageSlot(imageDir).files['bin/python3.wasm'])))
     const descriptor = await putJobProgram(cas, program, { packages: { python3: image.ref }, maxFuel: PYTHON_FUEL })
     return { python: { descriptor, argv: [PYTHON_EXECUTABLE], env: { ...PYTHON_ENV }, maxFuel: PYTHON_FUEL } }
   })

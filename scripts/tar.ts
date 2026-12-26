@@ -19,9 +19,9 @@ const text = (block: Uint8Array, at: number, length: number): string => {
 }
 
 function octal(block: Uint8Array, at: number, length: number, prefix: string): number {
-  if (block[at] & 0x80) { // base-256, for sizes past 8 GiB
+  if ((block[at] ?? 0) & 0x80) { // base-256, for sizes past 8 GiB
     let n = 0n
-    for (let i = at + 1; i < at + length; i++) n = (n << 8n) | BigInt(block[i])
+    for (let i = at + 1; i < at + length; i++) n = (n << 8n) | BigInt(block[i] ?? 0)
     return Number(n)
   }
   const digits = text(block, at, length).trim()

@@ -41,7 +41,7 @@ export function isImageFile(path: string) {
   if (path.startsWith('jobs/')) return true
   if (!path.startsWith('artifacts/')) return false
   const top = path.split('/')[1]
-  return top !== 'clang' && !top.includes('.fetch-')
+  return top !== undefined && top !== 'clang' && !top.includes('.fetch-')
 }
 
 export type ImageFilesIndex = { format: string, archive: { name: string, url: string, sha256: string, bytes: number }, files: Record<string, string> }

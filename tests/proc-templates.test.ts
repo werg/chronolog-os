@@ -2,6 +2,7 @@
 // Process templates: a booted program kept write-protected and forked for each launch.
 import assert from 'node:assert/strict'
 import { imagePython } from './image-python.ts'
+import { present } from './present.ts'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -147,9 +148,9 @@ test('the process template pool boots once, write-protects templates, forks atom
   assert.equal(first.proc.permissions.deliver, 'writers', 'forked child restores interactive deliver permissions')
   assert.equal(tx.procs.get(first.templatePid)?.permissions.deliver, 'admins', 'template stays write-protected')
   assert.equal(tx.ops.length, 2, '1 template spawn + 1 atomic fork+setPermissions+resize fact')
-  assert.deepEqual(tx.ops[1].map(u => u.command), ['fork', 'setPermissions', 'resize'])
+  assert.deepEqual(present(tx.ops[1]).map(u => u.command), ['fork', 'setPermissions', 'resize'])
 
-  assert.equal(tx.ops[1].at(-1)?.input.arguments.signal, false, 'a cooked child should stay asleep')
+  assert.equal(present(tx.ops[1]).at(-1)?.input.arguments.signal, false, 'a cooked child should stay asleep')
 
   // Second launch reuses the exact same template with ZERO extra spawns and distinct deterministic reseed
   const second = await pool.forkOrSpawn(specA, {
@@ -284,7 +285,7 @@ function readyGuest() {
 test('a fork finds and reuses the warm templates its parent booted, and writes to them there', async () => {
   const { app } = await createOsTestSession()
   const bind = (options: Partial<Parameters<typeof bindProcTree>[1]>) => bindProcTree(app, { programs: [{ name: 'repl', wasmBytes: readyGuest(), maxMemoryBytes: 65536 }], maxMemoryBytes: 65536, ...options })
-  const { descriptorRef } = (await bind({})).programs.repl
+  const { descriptorRef } = present((await bind({})).programs.repl)
   const job = { descriptor: descriptorRef, argv: ['repl', '-i'], env: { A: '1' } }
   await createOs(app, { name: 'dev', packages: {}, jobs: { repl: job, python3: job } })
   const kernelPid = 'tpl-python-kernel-' + descriptorRef.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)
@@ -302,7 +303,7 @@ test('a fork finds and reuses the warm templates its parent booted, and writes t
   const fork = await app.branch({ domain: 'os' })
   const widened = { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' }
   for (const [i, warm] of ensure.entries()) {
-    const { pid } = booted[i]
+    const { pid } = present(booted[i])
     const get = (on: OsApp) => on.query('proc-tree/' + pid, { query: 'get', arguments: { pid } }) as Promise<KernelProc>
     const before = await get(app)
     const written = fork.pending.length

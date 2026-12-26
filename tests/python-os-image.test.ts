@@ -95,7 +95,7 @@ test('every Chronolog module the slot adds is bytes, and a slot with a file that
     assert.equal(new Uint8Array(bytes).length, bytes.length, path)
   }
   const dir = imageDir(t, await interpreter({ exported: true }))
-  assert.equal(imageSlot(dir).files['lib/python3.13/chronolog.py'].length, PYTHON_DRIVERS['python3.13/chronolog.py'].length)
+  assert.equal(present(imageSlot(dir).files['lib/python3.13/chronolog.py']).length, present(PYTHON_DRIVERS['python3.13/chronolog.py']).length)
   assert.throws(() => imageSlot(dir, { drivers: { ...PYTHON_DRIVERS, 'python3.13/chronolog.py': 'def link(source, target): pass\n' as unknown as Uint8Array } }), // deliberately not bytes
     /PYTHON_IMAGE_FILE_NOT_BYTES:lib\/python3\.13\/chronolog\.py/u, 'a slot file that is not bytes is refused')
 })
@@ -111,7 +111,7 @@ test('the index mounts one interpreter as python3, python and py and each librar
   assert.deepEqual(Object.keys(map).sort(), ['demo', ...PYTHON_COMMANDS].sort())
   assert.equal(map.python, map.python3)
   assert.equal(map.py, map.python3)
-  const python = await pkgNode(cas, map.python3)
+  const python = await pkgNode(cas, present(map.python3))
   assert.ok(python.tool)
   assert.ok(python.tool.libRoot)
   assert.equal(python.name, 'python3')
@@ -120,7 +120,7 @@ test('the index mounts one interpreter as python3, python and py and each librar
   const lib = decodeTreeNode(present((await cas.get(parseCasRef(python.tool.libRoot)))).bytes)
   assert.deepEqual(Object.keys(lib.entries).sort(), Object.keys(index.python.files).filter(p => p.startsWith('lib/')).map(p => p.slice(4)).sort(),
     'lib/ is the library root, mounted at /pkg/python3/lib')
-  const demo = await pkgNode(cas, map.demo)
+  const demo = await pkgNode(cas, present(map.demo))
   assert.ok(demo.tool)
   assert.ok(demo.tool.libRoot)
   // A wheelhouse is DX12's directory as it is, at /pkg/wheels, where pip looks first.
@@ -146,7 +146,7 @@ test('the index mounts one interpreter as python3, python and py and each librar
     files: Object.fromEntries(Object.entries(read.files).map(([path, bytes]) => [path, sha256(bytes)])) } }, readFile: reader(files) })
   assert.deepEqual(Object.keys(housed).sort(), ['demo', ...PYTHON_COMMANDS, 'wheels'].sort())
   assert.equal(housed.python3, map.python3)
-  assert.deepEqual(Object.keys(decodeTreeNode(present((await houseCas.get(parseCasRef(housed.wheels)))).bytes).entries).sort(),
+  assert.deepEqual(Object.keys(decodeTreeNode(present((await houseCas.get(parseCasRef(present(housed.wheels))))).bytes).entries).sort(),
     [wheel, `${wheel}.metadata`, 'simple/demo/index.html', 'simple/index.html', 'wheelhouse.json'], 'the wheelhouse is mounted as it is')
   // A wheel that does not match its pin is refused on copy.
   write({ [wheel]: 'other bytes' })
@@ -194,7 +194,7 @@ test('the index names each one-shot build next to its source\'s digest, and the 
   const cas = newCas()
   const read: string[] = []
   const readFile = async (path: string) => { read.push(path); return reader(files)(path) }
-  const ref = (await pythonImagePackages(cas, { index, readFile })).python3
+  const ref = present((await pythonImagePackages(cas, { index, readFile })).python3)
   const node = present(await cas.get(parseCasRef(ref)))
   assert.deepEqual(present(decodePackageNode(node.bytes).tool).builds, { [key]: `cas:sha256-${root}` }, 'the interpreter package pins its builds')
   assert.ok(!(await cas.reachable([parseCasRef(ref)])).has(root))
@@ -250,7 +250,7 @@ test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole
   assert.deepEqual(Object.keys(entries).sort(), ['demo-1.0-py3-none-any.whl/demo-1.0.dist-info/METADATA',
     'demo-1.0-py3-none-any.whl/demo/__init__.py', 'demo-1.0-py3-none-any.whl/demo/data.bin'],
   'each wheel whole but its RECORD; one with a .data directory, or that does not read, not at all')
-  const read = async (path: string) => new TextDecoder().decode(present(await readBlobDag(cas, parseCasRef(entries[path]), 'public')))
+  const read = async (path: string) => new TextDecoder().decode(present(await readBlobDag(cas, parseCasRef(present(entries[path])), 'public')))
   assert.equal(await read('demo-1.0-py3-none-any.whl/demo/__init__.py'), source, 'a deflated file, inflated')
   assert.equal(await read('demo-1.0-py3-none-any.whl/demo/data.bin'), '\x00\x01', 'a stored file, as it is')
   assert.equal(await wheelFilesTree(newCas(), wheels as unknown as Record<string, Uint8Array>), ref, 'the same wheels give the same tree')

@@ -14,8 +14,9 @@ const sourceInfo = [
 
 function assetName(files: string[], pattern: RegExp): string {
   const matches = files.filter(name => pattern.test(name))
-  if (matches.length !== 1) throw Error('Expected exactly one NetHack asset matching ' + pattern)
-  return matches[0]
+  const first = matches[0]
+  if (matches.length !== 1 || !first) throw Error('Expected exactly one NetHack asset matching ' + pattern)
+  return first
 }
 
 export async function embed(directory: string, destination: string) {

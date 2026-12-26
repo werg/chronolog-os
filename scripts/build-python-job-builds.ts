@@ -96,11 +96,14 @@ export async function buildPythonJobBuilds({
     const missing: { key: string; source: string; bytes: Uint8Array }[] = []
     const add = (key: string, wasm: Uint8Array, manifest: Uint8Array) => { files[`${key}.wasm`] = sha256(wasm); files[`${key}.json`] = sha256(manifest) }
     for (const { source, bytes } of extensionModules(index, dir)) {
+      if (!bytes) continue
       const sourceSha256 = sha256(bytes), key = sideBuildKey(main, sourceSha256)
       if (Object.hasOwn(programs, key)) continue
-      programs[key] = { source, sourceSha256, root: index.jobBuilds?.programs[key]?.root }
-      const [keptWasm, keptJson] = ['wasm', 'json'].map(type => join(out, `${key}.${type}`))
-      if (programs[key].root !== undefined && existsSync(keptWasm) && existsSync(keptJson)) add(key, readFileSync(keptWasm), readFileSync(keptJson))
+      const entry = { source, sourceSha256, root: index.jobBuilds?.programs[key]?.root }
+      programs[key] = entry
+      const keptWasm = join(out, `${key}.wasm`)
+      const keptJson = join(out, `${key}.json`)
+      if (entry.root !== undefined && existsSync(keptWasm) && existsSync(keptJson)) add(key, readFileSync(keptWasm), readFileSync(keptJson))
       else missing.push({ key, source, bytes })
     }
     log(`${Object.keys(programs).length} modules, ${missing.length} to build`)
@@ -112,7 +115,8 @@ export async function buildPythonJobBuilds({
         const { wasm, manifest: rest } = await build(source, bytes)
         assertCompileBudget(wasm.subarray(0, rest.moduleBytes), 'PYTHON_IMAGE_TOO_COMPLEX', `${source} (job build)`)
         const manifest = Buffer.from(JSON.stringify(rest))
-        programs[key].root = await buildRoot(wasm, rest as unknown as Parameters<typeof buildRoot>[1])
+        const prog = programs[key]
+        if (prog) prog.root = await buildRoot(wasm, rest as unknown as Parameters<typeof buildRoot>[1])
         writeFileSync(join(out, `${key}.wasm`), wasm)
         writeFileSync(join(out, `${key}.json`), manifest)
         add(key, wasm, manifest)
@@ -163,7 +167,12 @@ export const compileJobs = (asked: string | undefined) => asked !== undefined ? 
   : Math.max(1, Math.min(availableParallelism(), Math.floor(process.availableMemory() / COMPILE_MEMORY_BYTES)))
 
 if (process.argv[1] === import.meta.filename) {
-  if (process.argv[2] === '--one') compileOne(process.argv[3], process.argv[4])
+  if (process.argv[2] === '--one') {
+    const mainArg = process.argv[3]
+    const baseArg = process.argv[4]
+    if (!mainArg || !baseArg) throw new Error('Expected main and base arguments for --one')
+    compileOne(mainArg, baseArg)
+  }
   else {
     const { values } = parseArgs({ options: { jobs: { type: 'string' } } })
     await refreshPythonJobBuilds({ jobs: compileJobs(values.jobs), log: line => console.log(line) })

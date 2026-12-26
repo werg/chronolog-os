@@ -47,7 +47,9 @@ function inspectWad(wad: Buffer) {
   if (map < 0 || !mapLumps.every((name, i) => lumps[map + i + 1]?.name === name)) {
     throw new Error('Incomplete Freedoom MAP01')
   }
-  const {offset, length} = lumps[map + 1]
+  const things = lumps[map + 1]
+  if (!things) throw new Error('Incomplete Freedoom MAP01')
+  const {offset, length} = things
   if (length % 10 !== 0) throw new Error('Invalid Freedoom MAP01 THINGS records')
   const playerStarts: { player: number, x: number, y: number, angle: number, flags: number }[] = []
   for (let cursor = offset; cursor < offset + length; cursor += 10) {

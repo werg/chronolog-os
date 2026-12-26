@@ -77,7 +77,7 @@ const toyClasses = [{ name:'add', when:['add', null], args:['n'] }, { name:'hide
 const toyProfile = (options = {}) => profileCommutation({
   process:toy(options), build:digest('toy'), classes:toyClasses, start:{ build:'toy', state:{ n:2, hidden:0 } },
   generate:(index, rand): ToyCommand => index === 3 ? ['mul', 1 + rand(3)] :
-    index ? [toyClasses[index].when[0] as string] : ['add', [0, 2, rand(3)][rand(3)]],
+    index ? [present(toyClasses[index]).when[0] as string] : ['add', [0, 2, rand(3)][rand(3)]],
   seeds:[1, 2], walk:0, samples:6, minSamples:2,
 })
 
@@ -96,7 +96,7 @@ test('the profiler keeps the shortest follow-up, learns conditions and ignores r
   assert.equal(present(row(0, 0)).outcome, 'always')
   const refused = await profileCommutation({
     process:toy(), build:digest('toy'), classes:toyClasses, start:{ build:'toy', state:{ n:3, hidden:0 } },
-    generate:(index): ToyCommand => index ? toyClasses[index].when.slice() as ToyCommand : ['add', 1], seeds:[1], walk:0, samples:2, minSamples:1,
+    generate:(index): ToyCommand => index ? present(toyClasses[index]).when.slice() as ToyCommand : ['add', 1], seeds:[1], walk:0, samples:2, minSamples:1,
   })
   assert.deepEqual(present(refused.pairs.find(r => r.a === 1 && r.b === 2)).samples,
     { same:0, different:0, identical:0, skipped:2 }, 'an input refused alone is not evidence')

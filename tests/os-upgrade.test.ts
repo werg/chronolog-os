@@ -137,7 +137,8 @@ test('template reuse requires the original protected boot and launch profile', {
   const cold = present(await start('cold'))
   assert.ok(cold.children)
   assert.equal(cold.children.length, 1, JSON.stringify(cold).slice(0, 1000))
-  const [pid] = cold.children
+  const [pidRaw] = cold.children
+  const pid = present(pidRaw)
   assert.equal(present((await start('warm'))).parentPid, pid)
   assert.equal(present((await start('cwd', { cwd: '/mnt/other' }))).parentPid, null, 'changed cwd must cold boot')
   await g.send(pid, 'changed\r')
@@ -170,7 +171,7 @@ test('template reuse requires the original protected boot and launch profile', {
   assert.equal(guestCold.parentPid, null)
   const guestWarm = present(await launch('guest-warm'))
   assert.ok(guestWarm.permissions)
-  assert.equal(guestWarm.parentPid, guestCold.children[0])
+  assert.equal(guestWarm.parentPid, present(guestCold.children[0]))
   assert.equal(guestWarm.permissions.deliver, 'anyone')
   const refused = await (await other.submit({ updates: [{ topic: 'procs', command: 'deliver',
     input: { command: 'deliver', arguments: { pid: guestWarm.parentPid, kind: 'stdin', data: 'n=1\r', step: true } } }] })).materialized()
@@ -222,12 +223,12 @@ test('a tree keeps seeding warm templates: an ended one leaves the list and the 
     assert.ok(cold.children)
     assert.equal(cold.parentPid, null, `drive ${i} cold boots`)
     assert.equal(cold.children.length, 1, `drive ${i} still seeds a template`)
-    templates.push(cold.children[0])
+    templates.push(present(cold.children[0]))
   }
   assert.equal(present((await start('warm-9'))).parentPid, templates[9], 'the newest template is kept and used')
   // Nearest refused case: an ended template is never forked; its profile boots cold and seeds anew.
   const killed = await (await g.app.submit({ attest: true, updates: [{ topic: 'procs', command: 'signal',
-    input: { command: 'signal', arguments: { pid: templates[9], signal: 'SIGKILL' } } }] })).materialized()
+    input: { command: 'signal', arguments: { pid: present(templates[9]), signal: 'SIGKILL' } } }] })).materialized()
   assert.equal(killed.outcome, 'accepted', killed.rejectionCode ?? undefined)
   const again = present(await start('again-9'))
   assert.ok(again.children)

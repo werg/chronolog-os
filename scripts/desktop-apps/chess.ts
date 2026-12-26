@@ -84,7 +84,9 @@ async function bundle(tendriller: string) {
   })
   const packages = new Set(Object.keys(result.metafile.inputs).flatMap(name =>
     name.match(/^node_modules\/(?:@[^/]+\/)?[^/]+/) ?? []))
-  return { code: result.outputFiles[0].text, packages: [...packages].sort() }
+  const outFile = result.outputFiles[0]
+  if (!outFile) throw Error('Missing esbuild output')
+  return { code: outFile.text, packages: [...packages].sort() }
 }
 
 async function notices(packages: string[], license: string) {
@@ -127,8 +129,12 @@ export async function buildChess(tendriller: string, files: ChessUpstreamFiles) 
     if (!view.packages.includes(name)) throw Error('Missing bundled package ' + name)
   const board = join(repo, 'node_modules/cm-chessboard/assets')
   const [css, markersCss, promotionCss, pieces, markers] = await Promise.all([
-    'chessboard.css', 'extensions/markers/markers.css', 'extensions/promotion-dialog/promotion-dialog.css',
-    'pieces/standard.svg', 'extensions/markers/markers.svg'].map(file => readFile(join(board, file), 'utf8')))
+    readFile(join(board, 'chessboard.css'), 'utf8'),
+    readFile(join(board, 'extensions/markers/markers.css'), 'utf8'),
+    readFile(join(board, 'extensions/promotion-dialog/promotion-dialog.css'), 'utf8'),
+    readFile(join(board, 'pieces/standard.svg'), 'utf8'),
+    readFile(join(board, 'extensions/markers/markers.svg'), 'utf8'),
+  ])
   const assets = {
     glue: files.glue.bytes.toString('utf8'),
     wasm: files.wasm.bytes.toString('base64'),

@@ -222,7 +222,7 @@ test('a restored window shows its point and runs frames again only after local i
   const frames: string[][] = []
   const capture = { frameNumber: 0, exited: null, start: async () => {}, save: () => new Uint8Array([1]),
     frame(events: { type: string }[]) { capture.frameNumber++; frames.push(events.map(e => e.type)) },
-    restore(bytes: Uint8Array) { capture.frameNumber = 100 + bytes[0] } }
+    restore(bytes: Uint8Array) { capture.frameNumber = 100 + present(bytes[0]) } }
    // the page's host, set by register below
   let registered: { restore(bytes: Uint8Array): Promise<unknown> } | undefined
   const saved = { document: globalThis.document, raf: globalThis.requestAnimationFrame, now: performance.now, desktop: (globalThis as Record<string, unknown>).chronologDesktop }
@@ -240,11 +240,11 @@ test('a restored window shows its point and runs frames again only after local i
     for (let i = 0; i < 30; i++) tick()
     assert.equal(frames.length, 3, 'a restored point is shown, not run')
     assert.equal(callbacks.length, 0, 'and no frame loop is left waiting')
-    listeners.mousemove({ clientX: 5, clientY: 5 })
+    present(listeners.mousemove)({ clientX: 5, clientY: 5 })
     tick()
     assert.equal(frames.length, 3, 'a pointer passing over is not input')
-    listeners.keydown({ code: 'KeyA', key: 'a', keyCode: 65, location: 0, preventDefault() {} })
-    listeners.keydown({ code: 'KeyB', key: 'b', keyCode: 66, location: 0, preventDefault() {} })
+    present(listeners.keydown)({ code: 'KeyA', key: 'a', keyCode: 65, location: 0, preventDefault() {} })
+    present(listeners.keydown)({ code: 'KeyB', key: 'b', keyCode: 66, location: 0, preventDefault() {} })
     assert.equal(callbacks.length, 1, 'input schedules one frame loop')
     tick()
     assert.deepEqual(frames[3], ['mousemove', 'keydown', 'text', 'keydown', 'text'], 'the next frame takes the queued input')

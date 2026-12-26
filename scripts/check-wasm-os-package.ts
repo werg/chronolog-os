@@ -249,6 +249,7 @@ function checkPackages(destination?: string) {
     const smoke = (code: string) => runConsumer(cwd, code)
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }))
     const [core, ...companions] = packs
+    assert.ok(core)
     assert.equal(core.name, '@chronolog/wasm-os')
     install([core])
     const pkg = JSON.parse(readFileSync(join(cwd, 'node_modules/@chronolog/wasm-os/package.json'), 'utf8'))
@@ -291,7 +292,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   checkPythonImage()
   const release = process.argv.indexOf('--release-dir')
   if (release !== -1) {
-    assert.ok(process.argv[release + 1] && !process.argv.includes('--artifacts-only'), 'Release requires a fresh directory and the consumer test')
-    checkPackages(resolve(process.argv[release + 1]))
+    const releaseDir = process.argv[release + 1]
+    assert.ok(releaseDir && !process.argv.includes('--artifacts-only'), 'Release requires a fresh directory and the consumer test')
+    checkPackages(resolve(releaseDir))
   } else if (!process.argv.includes('--artifacts-only')) checkPackages()
 }

@@ -28,7 +28,7 @@ test('!cmd in IPython runs through subprocess: its output joins the cell and _ex
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   // IPython's start takes billions of instructions: the OS's ceiling is the Python budget.
   await createOs(app, { name: 'dev', maxFuel: PYTHON_FUEL })

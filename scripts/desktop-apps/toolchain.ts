@@ -43,10 +43,10 @@ export async function activateEmscripten({ env = process.env, home = homedir(), 
     via = script
   }
   const { stdout } = await exec('emcc', ['--version'], { env, encoding: 'utf8' })
-  const found = stdout.split('\n')[0]
+  const found = stdout.split('\n')[0] ?? ''
   if (pin && !found.endsWith(pin)) {
     throw Error(`The builders pin Emscripten ${pin}, but ${via === 'PATH' ? 'the emcc on PATH' : via} gives "${found}". ` +
-      INSTALL_EMSDK.replaceAll('PIN', pin.split(' ')[0]))
+      INSTALL_EMSDK.replaceAll('PIN', pin.split(' ')[0] ?? pin))
   }
   return { via, version: found }
 }

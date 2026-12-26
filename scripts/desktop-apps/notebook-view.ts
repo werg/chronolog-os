@@ -136,13 +136,15 @@ export function ansiToHtml(text: unknown) {
   }
   const parts = String(text).split(/\x1b\[([0-9;]*)m/u)
   for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] ?? ''
     if (i % 2 === 0) {
-      if (parts[i]) { const tag = open(); out += tag + escape(parts[i].replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, '')) + (tag ? '</span>' : '') }
+      if (part) { const tag = open(); out += tag + escape(part.replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, '')) + (tag ? '</span>' : '') }
       continue
     }
-    const codes = parts[i] === '' ? [0] : parts[i].split(';').map(Number)
+    const codes = part === '' ? [0] : part.split(';').map(Number)
     for (let j = 0; j < codes.length; j++) {
       const code = codes[j]
+      if (code === undefined) continue
       if (code === 0) style = {}
       else if (code === 1) style.bold = true
       else if (code === 3) style.italic = true
@@ -168,7 +170,9 @@ const lazy = typeof IntersectionObserver === 'function'
   ? new IntersectionObserver((entries, observer) => { for (const entry of entries) if (entry.isIntersecting) { observer.unobserve(entry.target); void loadStored(entry.target as HTMLElement) } })
   : null
 function storedView(output: NotebookOutputLike) {
-  const [mime, ref] = outputFiles(output as Parameters<typeof outputFiles>[0])[0]
+  const firstFile = outputFiles(output as Parameters<typeof outputFiles>[0])[0]
+  if (!firstFile) return document.createElement('div')
+  const [mime, ref] = firstFile
   const box = document.createElement('div')
   box.className = 'rich stored'
   box.dataset.mime = mime
@@ -1293,7 +1297,9 @@ function move(delta: number) {
   if (index < 0 || target < 0 || target >= doc.cells.length) return
   const cells = [...doc.cells]
   // The moved cell alone takes a new order key, between its new neighbours (the lens places it)
-  const [{ order, ...cell }] = cells.splice(index, 1)
+  const [moved] = cells.splice(index, 1)
+  if (!moved) return
+  const { order, ...cell } = moved
   cells.splice(target, 0, cell)
   setDoc({ ...doc, cells })
 }
@@ -1437,8 +1443,8 @@ function bind() {
       event.preventDefault()
       const view = views.get(selected)!
       if (cell.cell_type === 'markdown') { view.editing = true; markdownView(cell, view) } else view.editorView?.focus()
-    } else if (event.key === 'ArrowUp' && index > 0) select(doc.cells[index - 1].id)
-    else if (event.key === 'ArrowDown' && index < doc.cells.length - 1) select(doc.cells[index + 1].id)
+    } else if (event.key === 'ArrowUp' && index > 0) { const prev = doc.cells[index - 1]; if (prev) select(prev.id) }
+    else if (event.key === 'ArrowDown' && index < doc.cells.length - 1) { const next = doc.cells[index + 1]; if (next) select(next.id) }
     else if (event.key === 'a') insert('code', 0)
     else if (event.key === 'b') insert('code', 1)
     else if (event.key === 'm') changeType('markdown')

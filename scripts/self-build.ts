@@ -47,7 +47,9 @@ async function scratch() {
     if (!tool) throw new Error(`the catalogue has no ${attr}`)
     const commands = Object.fromEntries(tool.commands.map(c => [c.name, c.ref]))
     await provideNixPackages(app.cas, source, Object.values(commands))
-    const installed = await installPackageBuild(app, { name: attr, version: tool.version, ref: tool.commands[0].ref, commands } as unknown as Parameters<typeof installPackageBuild>[1])
+    const primaryCmd = tool.commands[0]
+    if (!primaryCmd) throw new Error(`${attr} has no commands`)
+    const installed = await installPackageBuild(app, { name: attr, version: tool.version, ref: primaryCmd.ref, commands } as unknown as Parameters<typeof installPackageBuild>[1])
     if (installed.outcome !== 'accepted') throw new Error(`${attr} was not installed: ${installed.code}`)
   }
   const builder = await createPackageBuilder(app, { approve: () => 'once', fetchFn: fetchOnce, maxFuel: Number(values.fuel),

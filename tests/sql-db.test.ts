@@ -7,6 +7,7 @@ import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 import type { LogSubmission } from '@chronolog/peer-session'
 type LogSubmissionUpdate = LogSubmission['updates'][number]
 import { createOsTestSession } from './helpers.ts'
+import { present } from './present.ts'
 
 test('SQL reads the rest of the log: topic state, topic queries and the topic list, in reads and writes', async () => {
   const { app } = await createOsTestSession()
@@ -106,7 +107,7 @@ test('persistent text splices preserve independent edits and require explicit ov
   assert.equal((overlap.proposal as import('../packages/wasm-os/src/persistent-surface.ts').TextSurface).text, (mine as import('../packages/wasm-os/src/persistent-surface.ts').TextSurface).text)
   await assert.rejects(planSurfaceChange({ id: 'unsafe-text', before: overlap.basis, after: overlap }), /unresolved/u)
   const conflict = reconcileSurface(text('xy'), text('x1y'), text('x2y'))
-  assert.equal(conflict.conflicts[0].kind, 'text', 'different insertions at the same anchor must be preserved as conflict')
+  assert.equal(present(conflict.conflicts[0]).kind, 'text', 'different insertions at the same anchor must be preserved as conflict')
   const plan = await planSurfaceChange({ id: 'merge-note', before: theirs, after: merged })
   const other = await planSurfaceChange({ id: 'another-edit', before: theirs, after: text('different') })
   assert.throws(() => planOperations([plan, other]), /unordered access/u)
@@ -116,7 +117,7 @@ test('persistent text splices preserve independent edits and require explicit ov
   const remove = paths({})
   const edit = paths({ ...tree.entries, '/dir/old.txt': { kind: 'file', ref: 'b' } })
   const treeConflict = reconcileSurface(tree, remove, edit)
-  assert.equal(treeConflict.conflicts[0].kind, 'ancestor')
+  assert.equal(present(treeConflict.conflicts[0]).kind, 'ancestor')
   assert.deepEqual((treeConflict.value as import('../packages/wasm-os/src/persistent-surface.ts').PathSurface).entries, (edit as import('../packages/wasm-os/src/persistent-surface.ts').PathSurface).entries)
   const competing = await Promise.all([
     planSurfaceChange({ id: 'remove-directory', before: tree, after: remove }),

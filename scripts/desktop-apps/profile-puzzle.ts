@@ -19,16 +19,6 @@ import { replayableProcess } from '../../packages/wasm-os/src/interaction.ts'
 
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
-interface ProfileAdapter {
-  save: () => Uint8Array | Promise<Uint8Array>
-  restore: (bytes: Uint8Array) => unknown | Promise<unknown>
-  observe: () => string | Promise<string>
-  perform: (command: unknown) => unknown | Promise<unknown>
-}
-type ProfileWindow = Window & {
-  chronologDesktop?: { connected: boolean, branchId: string, changed: () => void, register: (api: ProfileAdapter) => void }
-  profileAdapter?: ProfileAdapter
-}
 interface PwProfilePage {
   addInitScript: (fn: () => void) => Promise<void>
   route: (url: string, handler: (route: { fulfill: (opts: { contentType: string, body: string }) => void }) => void) => Promise<void>
@@ -73,7 +63,7 @@ export async function driver([asset, tendriller = resolve(import.meta.dirname, '
   const settle = async (page: PwProfilePage) => sha256(await page.evaluate(async () => {
     let previous: string | undefined
     for (let i = 0; i < 16; i++) {
-      const value = String(await (window as unknown as ProfileWindow).profileAdapter!.observe())
+      const value = String(await window.profileAdapter!.observe())
       if (value === previous) return value
       previous = value
       await new Promise(done => setTimeout(done, 55))
@@ -87,18 +77,17 @@ export async function driver([asset, tendriller = resolve(import.meta.dirname, '
     const page: PwProfilePage = await browser.newPage()
     try {
       await page.addInitScript(() => {
-        const w = window as unknown as ProfileWindow
-        w.chronologDesktop = { connected:true, branchId:'profile', changed() {},
-          register(api) { w.profileAdapter = api } }
+        window.chronologDesktop = { connected:true, branchId:'profile', changed() {},
+          register(api) { window.profileAdapter = api } }
       })
       // An https origin is a secure context, like the Desktop page.
       await page.route(origin, route => route.fulfill({ contentType:'text/html', body:document }))
       await page.goto(origin, { waitUntil:'load' })
-      await page.waitForFunction(() => !!(window as unknown as ProfileWindow).profileAdapter, null, { timeout:60_000 })
+      await page.waitForFunction(() => !!window.profileAdapter, null, { timeout:60_000 })
       return page
     } catch (error) { await page.close(); throw error }
   }
-  const save = async (page: PwProfilePage) => Uint8Array.from(await page.evaluate(async () => Array.from(await (window as unknown as ProfileWindow).profileAdapter!.save())))
+  const save = async (page: PwProfilePage) => Uint8Array.from(await page.evaluate(async () => Array.from(await window.profileAdapter!.save())))
   const process = replayableProcess({
     build, surface:'Application observation', discover:() => [['menu', 'undo'], ['menu', 'redo']],
     async open() {
@@ -106,12 +95,12 @@ export async function driver([asset, tendriller = resolve(import.meta.dirname, '
       let observed!: string
       return {
         async restore(bytes: Uint8Array) {
-          await page.evaluate(async (b: number[]) => (window as unknown as ProfileWindow).profileAdapter!.restore(Uint8Array.from(b)), Array.from(bytes))
+          await page.evaluate(async (b: number[]) => window.profileAdapter!.restore(Uint8Array.from(b)), Array.from(bytes))
           observed = await settle(page)
           return boundary(0)
         },
         async apply(command: unknown) {
-          await page.evaluate((c: unknown) => (window as unknown as ProfileWindow).profileAdapter!.perform(c), command)
+          await page.evaluate((c: unknown) => window.profileAdapter!.perform(c), command)
           observed = await settle(page)
           return boundary(1)
         },

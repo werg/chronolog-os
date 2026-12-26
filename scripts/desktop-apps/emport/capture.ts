@@ -77,7 +77,7 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
     seed = 1, frameMs = 1000 / 60, epochMs = 0, callStepMs = 0.001, env = {}, args = ['./this.program'],
     record = true,
   } = config
-  const fail = (message: string): never => { throw new Error('emport: ' + message) }
+  function fail(message: string): never { throw new Error('emport: ' + message) }
   if (typeof build !== 'string' || !/^[0-9a-f]{64}$/.test(build)) fail('build must be a SHA-256 hex digest')
   if (!(binary instanceof Uint8Array)) fail('binary must be a Uint8Array')
   if (!Array.isArray(descriptors) || !descriptors.every(([name, type]) => typeof name === 'string' &&
@@ -178,7 +178,7 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
     const field = (index: number) => v.getInt32(tm + index * 4, true)
     return Date.UTC(field(5) + 1900, field(4), field(3), field(2), field(1), field(0)) / 1000
   }
-  const seconds = (parts: number[]) => parts.length === 2 ? Number(parts[0]) : parts[0] + parts[1] * 4294967296
+  const seconds = (parts: number[]) => parts.length === 2 ? Number(parts[0] ?? 0) : (parts[0] ?? 0) + (parts[1] ?? 0) * 4294967296
   const clockImports: Record<string, (...args: number[]) => number | bigint | void> = {
     emscripten_get_now: () => now(),
     emscripten_date_now: () => epochMs + now(),
@@ -186,8 +186,10 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
     _emscripten_get_now_is_monotonic: () => 1,
     emscripten_get_now_is_monotonic: () => 1,
     clock_time_get: (...a: number[]) => {
-      if (a[0] < 0 || a[0] > 3) return 28
-      view().setBigUint64(a[a.length - 1], nowNanoseconds(a[0]), true)
+      const clock = a[0] ?? -1
+      const ptr = a[a.length - 1] ?? 0
+      if (clock < 0 || clock > 3) return 28
+      view().setBigUint64(ptr, nowNanoseconds(clock), true)
       return 0
     },
     clock_res_get: (clock: number, pointer: number) => {
@@ -201,8 +203,8 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
       writeString(standard, 'UTC', 7)
       writeString(summer, 'UTC', 7)
     },
-    _localtime_js: (...a: number[]) => writeTm(a[a.length - 1], seconds(a.slice(0, -1))),
-    _gmtime_js: (...a: number[]) => writeTm(a[a.length - 1], seconds(a.slice(0, -1))),
+    _localtime_js: (...a: number[]) => writeTm(a[a.length - 1] ?? 0, seconds(a.slice(0, -1))),
+    _gmtime_js: (...a: number[]) => writeTm(a[a.length - 1] ?? 0, seconds(a.slice(0, -1))),
     _mktime_js: (tm: number) => { const time = readTm(tm); writeTm(tm, time); return BigInt(Math.floor(time)) },
     _timegm_js: (tm: number) => { const time = readTm(tm); writeTm(tm, time); return BigInt(Math.floor(time)) },
   }
@@ -211,10 +213,11 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
   function random32() {
     const s = host.rng
     const rotl = (x: number, k: number) => (x << k) | (x >>> (32 - k))
-    const result = Math.imul(rotl(Math.imul(s[1], 5), 7), 9) >>> 0
-    const t = s[1] << 9
-    s[2] ^= s[0]; s[3] ^= s[1]; s[1] ^= s[2]; s[0] ^= s[3]; s[2] ^= t; s[3] = rotl(s[3], 11)
-    for (let i = 0; i < 4; i++) s[i] >>>= 0
+    let s0 = s[0] ?? 0, s1 = s[1] ?? 0, s2 = s[2] ?? 0, s3 = s[3] ?? 0
+    const result = Math.imul(rotl(Math.imul(s1, 5), 7), 9) >>> 0
+    const t = s1 << 9
+    s2 ^= s0; s3 ^= s1; s1 ^= s2; s0 ^= s3; s2 ^= t; s3 = rotl(s3, 11)
+    s[0] = s0 >>> 0; s[1] = s1 >>> 0; s[2] = s2 >>> 0; s[3] = s3 >>> 0
     return result
   }
   function randomFill(target: Uint8Array, offset: number, length: number) {
@@ -291,8 +294,8 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
     emscripten_resume_main_loop: () => { if (host.loop) host.loop.paused = false },
     emscripten_set_main_loop_timing: (mode: number, value: number) => { host.timing = [mode, value]; return 0 },
     emscripten_get_main_loop_timing: (mode: number, value: number) => {
-      if (mode) view().setInt32(mode, host.timing[0], true)
-      if (value) view().setInt32(value, host.timing[1], true)
+      if (mode) view().setInt32(mode, host.timing[0] ?? 0, true)
+      if (value) view().setInt32(value, host.timing[1] ?? 0, true)
     },
     emscripten_set_timeout: (func: number, ms: number, arg: number) => addTimer('timeout', func, arg, ms),
     emscripten_set_timeout_loop: (func: number, ms: number, arg: number) => addTimer('timeoutLoop', func, arg, ms, ms),
@@ -445,7 +448,7 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
     })
   }
   function mouseFill(p: number, v: DataView) {
-    const [x, y, buttons] = host.pointer
+    const [x = 0, y = 0, buttons = 0] = host.pointer
     v.setFloat64(p, host.frame * frameMs, true)
     for (const offset of [8, 16, 40, 48]) { v.setInt32(p + offset, x, true); v.setInt32(p + offset + 4, y, true) }
     ;[modifier('Control'), modifier('Shift'), modifier('Alt'), modifier('Meta')]
@@ -458,29 +461,29 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
       const code = event.code ?? ''
       const repeat = type === 'keydown' && held(code)
       if (type === 'keydown' && !repeat) host.held.push(code)
-      keyEvent(eventTypes[type], { ...event, repeat })
+      keyEvent(eventTypes[type] ?? 0, { ...event, repeat })
       if (type === 'keyup') host.held = host.held.filter(c => c !== code)
     } else if (type === 'text') {
       for (const character of event.text ?? '') {
         const charCode = character.codePointAt(0) ?? 0
-        keyEvent(eventTypes.keypress, { key: character, code: '', keyCode: charCode, location: 0, charCode })
+        keyEvent(eventTypes.keypress ?? 0, { key: character, code: '', keyCode: charCode, location: 0, charCode })
       }
     } else if (type === 'wheel') {
-      dispatch(eventTypes.wheel, 96, (p, v) => {
+      dispatch(eventTypes.wheel ?? 0, 96, (p, v) => {
         mouseFill(p, v)
         v.setFloat64(p + 64, event.deltaX ?? 0, true)
         v.setFloat64(p + 72, event.deltaY ?? 0, true)
         v.setUint32(p + 88, event.deltaMode ?? 0, true)
       })
     } else if (type === 'focus' || type === 'blur') {
-      dispatch(eventTypes[type], 256, () => {})
+      dispatch(eventTypes[type] ?? 0, 256, () => {})
     } else {
-      const [x0, y0] = host.pointer
+      const [x0 = 0, y0 = 0, prevButtons = 0] = host.pointer
       const ex = event.x ?? 0, ey = event.y ?? 0
-      const bit = 1 << [0, 2, 1, 3, 4][event.button ?? 0]
-      host.pointer = [ex, ey, type === 'mousedown' ? host.pointer[2] | bit
-        : type === 'mouseup' ? host.pointer[2] & ~bit : host.pointer[2]]
-      dispatch(eventTypes[type], 64, (p, v) => {
+      const bit = 1 << ([0, 2, 1, 3, 4][event.button ?? 0] ?? 0)
+      host.pointer = [ex, ey, type === 'mousedown' ? prevButtons | bit
+        : type === 'mouseup' ? prevButtons & ~bit : prevButtons]
+      dispatch(eventTypes[type] ?? 0, 64, (p, v) => {
         mouseFill(p, v)
         v.setUint16(p + 28, event.button ?? 0, true)
         v.setInt32(p + 32, ex - x0, true)
@@ -493,7 +496,8 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
   function scrubStat(original: (...args: number[]) => number, argument: number) {
     return (...a: number[]) => {
       const result = original(...a)
-      if (result === 0) u8().fill(0, a[argument] + 40, a[argument] + 88)
+      const ptr = a[argument] ?? 0
+      if (result === 0) u8().fill(0, ptr + 40, ptr + 88)
       return result
     }
   }
@@ -509,10 +513,10 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
     const category = plan[qualified]
     const missing = () => fail(`${qualified} (${name}) has no Emscripten implementation`)
     const pass = () => typeof original === 'function' ? original as (...args: number[]) => number : trap(qualified, 'missing')
-    if (['pure', 'output', 'memory', 'frontend'].includes(category)) return pass()
+    if (category !== undefined && ['pure', 'output', 'memory', 'frontend'].includes(category)) return pass()
     if (category === 'fs') return statArgument[name] ? scrubStat(pass(), statArgument[name]) : pass()
-    const group = ({ clock: clockImports, random: randomImports, environment: environmentImports,
-      mainloop: loopImports, html5: html5Imports } as Record<string, Record<string, (...args: number[]) => number | bigint | void> | undefined>)[category]
+    const group = category !== undefined ? ({ clock: clockImports, random: randomImports, environment: environmentImports,
+      mainloop: loopImports, html5: html5Imports } as Record<string, Record<string, (...args: number[]) => number | bigint | void> | undefined>)[category] : undefined
     // Registrations for events the tape never produces succeed and stay silent.
     if (category === 'html5' && group && !group[name] && /_callback_on_thread$/.test(name)) return () => 0
     if (group) return group[name] ?? missing()
@@ -537,8 +541,8 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
       const linked: WebAssembly.Imports = {}
       for (const entry of WebAssembly.Module.imports(module)) {
         if (entry.kind !== 'function') fail(`${entry.module}.${entry.name} must be a function import`)
-        linked[entry.module] ??= {}
-        linked[entry.module][entry.name] = shim(entry.module, entry.name, imports[entry.module]?.[entry.name])
+        const ns = (linked[entry.module] ??= {})
+        ns[entry.name] = shim(entry.module, entry.name, imports[entry.module]?.[entry.name])
       }
       instance = await WebAssembly.instantiate(module, linked)
       // Exports by their Emscripten names, also when the build renamed them.
@@ -707,7 +711,9 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
         const found = fs.analyzePath(path, true)
         if (type === 'd' && !found.exists) fs.mkdir(path, mode & 0o7777)
         else if (type === 'f') {
-          fs.writeFile(path, blobs[blob++])
+          const fileBlob = blobs[blob++]
+          if (!fileBlob) fail(`missing blob for ${path}`)
+          fs.writeFile(path, fileBlob)
           inputs.delete(path)
         } else if (type === 'i' && (!found.exists || inputs.get(path) !== extra)) fail(`missing input ${path} with digest ${extra}`)
         else if (type === 'l' && (!found.exists || fs.readlink(path) !== extra)) {
@@ -752,7 +758,7 @@ export function emscriptenCapture(config: EmscriptenCaptureConfig = {}) {
     for (let p = 0; p < pages; p++) {
       let used = false
       for (let i = p * step, end = i + step; i < end; i += 8) {
-        if (words[i] | words[i + 1] | words[i + 2] | words[i + 3] | words[i + 4] | words[i + 5] | words[i + 6] | words[i + 7]) {
+        if ((words[i] ?? 0) | (words[i + 1] ?? 0) | (words[i + 2] ?? 0) | (words[i + 3] ?? 0) | (words[i + 4] ?? 0) | (words[i + 5] ?? 0) | (words[i + 6] ?? 0) | (words[i + 7] ?? 0)) {
           used = true
           break
         }

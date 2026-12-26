@@ -138,7 +138,11 @@ async function libraries(
 ) {
   const cache = process.env.CHRONOLOG_WHEEL_CACHE
   const fetchFn: typeof fetch = cache ? async url => new Response(readFileSync(join(cache, basename(new URL(String(url)).pathname)))) : fetch
-  const fetched = await pythonLibraryFiles(names.map(name => [name, pythonPackages[name as keyof typeof pythonPackages]]), fetchFn)
+  const fetched = await pythonLibraryFiles(names.map((name): [string, string] => {
+    const spec = pythonPackages[name as keyof typeof pythonPackages]
+    if (!spec) throw new Error(`PYTHON_IMAGE_UNKNOWN_LIBRARY:${name}`)
+    return [name, spec]
+  }), fetchFn)
   for (const { name, paths } of fetched) if (paths.length) throw new Error(`PYTHON_IMAGE_LIBRARY_NOT_PURE:${name}`)
   const made = await pythonBytecode({
     ...Object.fromEntries(fetched.map(({ name, files }) => [name, compiledSources(files)])),
@@ -176,7 +180,9 @@ export function readWheelhouse(dir: string) {
   for (const path of Object.keys(files)) {
     if (!known.has(path) && !/^simple\/(?:[a-z0-9-]+\/)?index\.html$/u.test(path)) throw new Error(`PYTHON_IMAGE_WHEELHOUSE_EXTRA:${path}`)
   }
-  return { source: { format: pins.format, platform: pins.platform, sha256: sha256(files['wheelhouse.json']) }, files }
+  const wheelhouseJson = files['wheelhouse.json']
+  if (!wheelhouseJson) throw new Error('PYTHON_IMAGE_WHEELHOUSE_INVALID')
+  return { source: { format: pins.format, platform: pins.platform, sha256: sha256(wheelhouseJson) }, files }
 }
 
 /**
@@ -201,15 +207,24 @@ export function pythonModuleBuilds(
   house: { files?: Record<string, Uint8Array> } | null,
   { maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes } = {},
 ): PythonModuleBuildEntry[] {
-  const sources: [string, Uint8Array, 'main' | 'static' | 'side'][] = [[`${PYTHON_DIR}/bin/python3.wasm`, slot.files['bin/python3.wasm'],
+  const pythonWasm = slot.files['bin/python3.wasm']
+  if (!pythonWasm) throw new Error('PYTHON_IMAGE_MISSING_INTERPRETER')
+  const sources: [string, Uint8Array, 'main' | 'static' | 'side'][] = [[`${PYTHON_DIR}/bin/python3.wasm`, pythonWasm,
     slot.linking === 'dynamic' ? 'main' : 'static']]
   if (slot.linking === 'dynamic') {
-    for (const path of Object.keys(slot.files).sort()) if (path.endsWith('.so')) sources.push([`${PYTHON_DIR}/${path}`, slot.files[path], 'side'])
+    for (const path of Object.keys(slot.files).sort()) {
+      const bytes = slot.files[path]
+      if (path.endsWith('.so') && bytes) sources.push([`${PYTHON_DIR}/${path}`, bytes, 'side'])
+    }
     for (const file of Object.keys(house?.files ?? {}).sort()) {
-      if (!file.endsWith('.whl')) continue
+      const wheelBytes = house?.files?.[file]
+      if (!file.endsWith('.whl') || !wheelBytes) continue
       // Only the extension modules are inflated: a wheel's Python and data need not fit in memory too.
-      const modules = extractZipEntries(house!.files![file], { select: path => path.endsWith('.so') })
-      for (const path of Object.keys(modules).sort()) sources.push([`${WHEELS_DIR}/${file}!${path}`, modules[path], 'side'])
+      const modules = extractZipEntries(wheelBytes, { select: path => path.endsWith('.so') })
+      for (const path of Object.keys(modules).sort()) {
+        const modBytes = modules[path]
+        if (modBytes) sources.push([`${WHEELS_DIR}/${file}!${path}`, modBytes, 'side'])
+      }
     }
   }
   const made = new Map<string, Uint8Array>()
@@ -242,7 +257,9 @@ export function auditCompileBudget(builds: readonly Pick<PythonModuleBuildEntry,
  * `programs`, its lowering, its source, the source's sha256 and the build's blob root.
  */
 export function pythonBuilds(modules: readonly PythonModuleBuildEntry[]) {
-  const { maxMemoryBytes } = modules[0]
+  const first = modules[0]
+  if (!first) throw new Error('PYTHON_IMAGE_NO_MODULES')
+  const { maxMemoryBytes } = first
   const programs: Record<string, { lowering: string; source: string; sourceSha256: string; root: string }> = {}
   const files: Record<string, Uint8Array> = {}
   for (const { source, lowering, sourceSha256, key, build } of modules) {
@@ -276,7 +293,9 @@ export async function buildPythonImage({
   // What a run compiles, made once: audited, and shipped when `builds`
   const modules = pythonModuleBuilds(slot, house)
   auditCompileBudget(modules)
-  const { libs, driverBytecode } = await libraries(libraryNames, { home: from, wasm: slot.files['bin/python3.wasm'] }, slot.version, bytecode)
+  const pythonWasm = slot.files['bin/python3.wasm']
+  if (!pythonWasm) throw new Error('PYTHON_IMAGE_MISSING_INTERPRETER')
+  const { libs, driverBytecode } = await libraries(libraryNames, { home: from, wasm: pythonWasm }, slot.version, bytecode)
   if (bytecode) Object.assign(slot.files, driverFiles(driverBytecode))
   // site puts every library on the path, so each import and pip see it, from one place.
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(libraryNames)
@@ -320,17 +339,19 @@ async function refreshDrivers(modules: Record<string, Uint8Array> = {}) {
     entry.files = sorted({ ...entry.files, [name]: sha256(bytes) })
   }
   const added = assertSlotBytes(under('lib/', modules))
-  const compiled = (await pythonBytecode({ [PYTHON_DIR]: PYTHON_DRIVERS }))[PYTHON_DIR]
+  const compiled = (await pythonBytecode({ [PYTHON_DIR]: PYTHON_DRIVERS }))[PYTHON_DIR] ?? {}
   for (const [name, bytes] of Object.entries({ ...driverFiles(compiled), ...added })) put(index.python, name, bytes)
   const sides = Object.keys(added).filter(name => name.endsWith('.so'))
   if (index.builds && sides.length) {
     const { maxMemoryBytes } = index.builds
     for (const name of sides) {
+      const modBytes = added[name]
+      if (!modBytes) continue
       const source = `${index.python.dir}/${name}`
-      const sourceSha256 = sha256(added[name])
-      const build = wasiProcV3Build(added[name], { maxMemoryBytes, lowering: 'side' })
+      const sourceSha256 = sha256(modBytes)
+      const build = wasiProcV3Build(modBytes, { maxMemoryBytes, lowering: 'side' })
       assertCompileBudget(build, 'PYTHON_IMAGE_TOO_COMPLEX', source)
-      const key = wasiProcV3BuildKey(wasiProcV3BuildSource(added[name], 'side'), { maxMemoryBytes, lowering: 'side' })
+      const key = wasiProcV3BuildKey(wasiProcV3BuildSource(modBytes, 'side'), { maxMemoryBytes, lowering: 'side' })
       // A module that was here before under the same path takes its build with it.
       for (const [old, program] of Object.entries(index.builds.programs) as [string, { source: string }][]) {
         if (program.source !== source || old === key) continue

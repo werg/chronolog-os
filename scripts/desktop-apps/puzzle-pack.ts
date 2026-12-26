@@ -26,7 +26,7 @@ const styles = `<style>
 </style>`
 
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
-const unescapeHtml = (text: string) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name: string) => entities[name])
+const unescapeHtml = (text: string) => text.replace(/&(amp|lt|gt|quot|#39);/g, (match, name: string) => entities[name] ?? match)
 const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 function replaceOnce(text: string, marker: string, replacement: string, id: string) {
@@ -40,16 +40,19 @@ function replaceOnce(text: string, marker: string, replacement: string, id: stri
 // The bundles go to the page's external assets directory (`destination`); the catalog the page
 // imports goes beside the page's modules (`pageDirectory`: its sibling desktop/ by default).
 export async function bundlePuzzles(directory: string, destination: string, pageDirectory = join(destination, '../desktop')) {
-  const [index, manual, notices] = await Promise.all(['index.html', 'manual.html', 'licenses.txt']
-    .map(name => readFile(join(directory, name), 'utf8')))
+  const [index, manual, notices] = await Promise.all([
+    readFile(join(directory, 'index.html'), 'utf8'),
+    readFile(join(directory, 'manual.html'), 'utf8'),
+    readFile(join(directory, 'licenses.txt'), 'utf8'),
+  ])
   const games = [...index.matchAll(/<a href="play\/([a-z]+)\.html"><strong>([^<]+)<\/strong><span>([^<]+)<\/span>/g)]
-    .map(([, slug, title, goal]) => ({ slug, id: `puzzle-${slug}`, title: unescapeHtml(title),
+    .map(([, slug = '', title = '', goal = '']) => ({ slug, id: `puzzle-${slug}`, title: unescapeHtml(title),
       description: unescapeHtml(goal), file: `puzzle-${slug}.json` }))
   if (games.length !== 40 || new Set(games.map(game => game.id)).size !== 40) {
     throw new Error('Expected 40 distinct upstream puzzle games')
   }
   const chapters = new Map([...manual.matchAll(/<section><h2 id="([a-z-]+)">[^<]+<\/h2>(<pre>[\s\S]*?<\/pre>)<\/section>/g)]
-    .map(([, slug, pre]) => [slug, pre]))
+    .map(([, slug = '', pre = '']) => [slug, pre] as const))
   const common = chapters.get('common-features')
   if (!common) throw new Error('Missing the common puzzle instructions')
   const escapedNotices = notices.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')

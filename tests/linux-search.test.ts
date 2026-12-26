@@ -5,6 +5,7 @@ import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/k
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.ts'
 import { quickSettlement } from './helpers.ts'
+import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronolog pkg|env CLI', async () => {
@@ -26,14 +27,14 @@ test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronol
   try {
     await app.sync()
     const std = await seedStandardModules(app.cas)
-    await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })
+    await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })
     await app.sync()
 
     const os = await createOs(app, { name: 'search', domain: 'os', drive: 'vfs' })
     await app.session.bindTopic({
       domain: 'os',
       topic: 'procs',
-      module: std['chronolog/proc-tree'],
+      module: present(std['chronolog/proc-tree']),
       imports: std,
       config: { derive: { descriptors: [os.descriptor] } },
     })

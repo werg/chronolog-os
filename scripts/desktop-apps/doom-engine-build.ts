@@ -119,7 +119,7 @@ export async function buildDoomEngine(out: string, template?: string) {
   const work = ownedTempDir('chronolog-doom-engine-')
   try {
     const { stdout } = await execFile('emcc', ['--version'])
-    if (!stdout.split('\n')[0].endsWith(sdk)) throw Error(`Activate Emscripten ${sdk}`)
+    if (!(stdout.split('\n')[0] ?? '').endsWith(sdk)) throw Error(`Activate Emscripten ${sdk}`)
     const archive = join(work, 'doomgeneric-source.tar.gz')
     if (process.env.CHRONOLOG_DOOM_SOURCE) await copyFile(process.env.CHRONOLOG_DOOM_SOURCE, archive)
     else await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '60', '--silent', '--show-error', '--output', archive, url])
@@ -130,7 +130,7 @@ export async function buildDoomEngine(out: string, template?: string) {
     const engine = join(source, 'doomgeneric')
     await patch(engine)
     const make = await readFile(join(engine, 'Makefile.emscripten'), 'utf8')
-    const names = /^SRC_DOOM = (.+)$/m.exec(make)?.[1].split(' ').map(name => name.replace(/\.o$/, '.c'))
+    const names = /^SRC_DOOM = (.+)$/m.exec(make)?.[1]?.split(' ').map(name => name.replace(/\.o$/, '.c'))
     if (!names?.includes('doomgeneric_emscripten.c')) throw Error('Missing Doomgeneric compilation units')
     const compile = names.filter(name => !['doomgeneric_emscripten.c', 'i_sdlmusic.c', 'i_sdlsound.c', 'mus2mid.c'].includes(name))
     await copyFile(join(import.meta.dirname, 'doom-engine-port.c'), join(engine, 'chronolog-port.c'))

@@ -55,7 +55,10 @@ async function main() {
   }
   let failed = false
   for (const name of attrs) {
-    const [, target, attr] = (name.match(/^(?:(wasi|wasi-posix)\.)?(.+)$/u) as RegExpMatchArray)
+    const match = name.match(/^(?:(wasi|wasi-posix)\.)?(.+)$/u)
+    const target = match?.[1]
+    const attr = match?.[2]
+    if (!attr) throw new Error(`Invalid attribute name: ${name}`)
     const row = await convertOne(attr, { cwd: ROOT, target: target ?? values.target ?? null, log: line => console.log('# ' + line) })
     if (row.validation?.ok) await smokeRows([row])
     const { built, smoke } = row
@@ -118,11 +121,14 @@ async function main() {
     const { pkg: entry, tag, release } = await nixCataloguePackage(cas)
     const { pkg, archive } = await ownArchive(cas, entry, release)
     const { name } = (pkg.objects?.archive as { name: string })
-    const files = [name, NIX_SOURCE_FILE, 'COPYING'].map(file => join(values.out, file))
-    writeFileSync(files[0], archive)
+    const archiveFile = join(values.out, name)
+    const sourceFile = join(values.out, NIX_SOURCE_FILE)
+    const copyingFile = join(values.out, 'COPYING')
+    const files = [archiveFile, sourceFile, copyingFile]
+    writeFileSync(archiveFile, archive)
     if (cache) writeFileSync(join(cache, name), archive, { mode: 0o600 })
-    copyFileSync(join(NIX_ARTIFACTS, NIX_SOURCE_FILE), files[1])
-    copyFileSync(join(NIX_ARTIFACTS, '../COPYING'), files[2])
+    copyFileSync(join(NIX_ARTIFACTS, NIX_SOURCE_FILE), sourceFile)
+    copyFileSync(join(NIX_ARTIFACTS, '../COPYING'), copyingFile)
     packages.set(pkg.attr, pkg)
     console.log(`nix ${pkg.version}: ${(archive.length / 2 ** 20).toFixed(1)} MiB, nixpkgs ${pkg.nixpkgsRev}`)
     releases.push(`gh release create ${tag} --repo ${values.repo} --title "Nix in the sandbox ${pkg.version}" ` +

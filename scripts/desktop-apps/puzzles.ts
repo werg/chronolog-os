@@ -54,7 +54,7 @@ function manualPage(manual: string, games: PuzzleGameMeta[]) {
   const idsByTitle = new Map(games.map(game => [game.name, game.id]))
   const chapters = [...manual.matchAll(/^((?:Chapter \d+|Appendix [A-Z]): (.*))\n-+\n/gm)]
   const rendered = chapters.map((chapter, index) => {
-    const [label, heading, name] = chapter
+    const [label, heading = '', name = ''] = chapter
     const id = idsByTitle.get(name) ?? name.toLowerCase().replace(/[^a-z]+/g, '-')
     const body = manual.slice(chapter.index + label.length, chapters[index + 1]?.index)
     const paragraphs = body.trimEnd().replace(/^ {7}/gm, '').trimStart()
@@ -106,7 +106,7 @@ async function sourceArchive(work: string) {
 async function writeLicenses(output: string, source: string) {
   const { stdout } = await execFile('em-config', ['EMSCRIPTEN_ROOT'])
   const sdk = stdout.trim()
-  const notices = [
+  const notices: [string, string][] = [
     ['Simon Tatham’s Portable Puzzle Collection', join(source, 'LICENCE')],
     ['Emscripten', join(sdk, 'LICENSE')],
     ['Emscripten authors', join(sdk, 'AUTHORS')],
@@ -124,8 +124,8 @@ export async function build(out: string) {
   try {
     const archive = await sourceArchive(work)
     const { stdout } = await execFile('emcc', ['--version'])
-    if (!stdout.split('\n')[0].endsWith(emscripten)) {
-      throw new Error(`Puzzles require Emscripten ${emscripten}, found ${stdout.split('\n')[0]}`)
+    if (!(stdout.split('\n')[0] ?? '').endsWith(emscripten)) {
+      throw new Error(`Puzzles require Emscripten ${emscripten}, found ${stdout.split('\n')[0] ?? ''}`)
     }
     const source = join(work, 'source')
     const compiled = join(work, 'compiled')
@@ -137,7 +137,7 @@ export async function build(out: string) {
 
     const entries = await readFile(join(source, 'CMakeLists.txt'), 'utf8')
     const games = [...entries.matchAll(/^puzzle\(([a-z]+)\n[\s\S]*?^  DISPLAYNAME "([^"]+)"[\s\S]*?^  OBJECTIVE "([^"]+)"\)/gm)]
-      .map(([, id, name, goal]) => ({ id, name, goal: goal.replace(/\\?\n\s*/g, ' ').replace(/ {2,}/g, ' ') }))
+      .map(([, id = '', name = '', goal = '']) => ({ id, name, goal: goal.replace(/\\?\n\s*/g, ' ').replace(/ {2,}/g, ' ') }))
     if (games.length !== 40 || new Set(games.map(game => game.id)).size !== 40) {
       throw new Error(`Expected 40 distinct upstream puzzles, found ${games.length}`)
     }

@@ -60,7 +60,7 @@ test('a prebuilt tool build is pinned under its build key, and a program that ca
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const builds = present(await prebuildWasiToolBuilds(cas, GROW, { maxMemoryBytes: 64 * MIB }))
   assert.deepEqual(Object.keys(builds), [wasiProcV3BuildKey(wasiProcV3BuildSource(GROW, 'stopping'), { maxMemoryBytes: 64 * MIB, lowering: 'stopping' })])
-  assert.match(builds[Object.keys(builds)[0]], /^cas:sha256-[0-9a-f]{64}$/u)
+  assert.match(present(builds[present(Object.keys(builds)[0])]), /^cas:sha256-[0-9a-f]{64}$/u)
   // Nearest rejected case: bytes that are no Wasm module never yield a package without its pins.
   await assert.rejects(prebuildWasiToolBuilds(cas, new Uint8Array([0, 97, 115, 109, 9, 9, 9, 9])), /^Error: WASI_PREBUILD_FAILED:[0-9a-f]{64}: /u)
 })
@@ -70,7 +70,7 @@ test('the image gives a command its index\'s limits, else 1 GiB and, when it can
   const files: Record<string, Uint8Array<ArrayBuffer>> = { 'leaf/bin/grow': GROW, 'spawner/bin/make': runner('cc'), 'big/bin/spin': SPIN }
   const pkg = (attr: string, name: string, limits?: { maxMemoryBytes?: number, maxFuel?: number }) => ({ attr, pname: attr, version: '1', data: [], commands: [{ name, ...(limits ? { limits } : {}) }] })
   const index = { format: PREINSTALLED_FORMAT, packages: [pkg('leaf', 'grow'), pkg('spawner', 'make'), pkg('big', 'spin', { maxFuel: 7 })] }
-  const map = await imagePackages(cas, { index, readFile: async (path: string) => files[path] ?? null })
+  const map = await imagePackages(cas, { index, readFile: async (path: string) => present(files[path]) })
   const expected = async (attr: string, name: string, bytes: Uint8Array<ArrayBuffer>, limits: { maxMemoryBytes?: number, maxFuel?: number }) => (await putWasiToolPackage(cas, { name, version: '1', wasmBytes: bytes, binName: name,
     description: `${attr} 1 (nixpkgs ${attr})`, limits })).ref
   assert.equal(map.grow, await expected('leaf', 'grow', GROW, { maxMemoryBytes: COMMAND_MEMORY_BYTES, maxFuel: LEAF_COMMAND_FUEL }))
@@ -89,7 +89,7 @@ test('each program runs within its package\'s limits wherever it starts, clamped
   t.after(() => app.close())
   await app.sync()
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   const ref = async (name: string, wasmBytes: Uint8Array<ArrayBuffer>, limits: { maxFuel?: number, maxMemoryBytes?: number } | null = null) => (await putWasiToolPackage(app.cas, { name, wasmBytes, limits })).ref
   const packages = {

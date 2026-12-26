@@ -331,7 +331,7 @@ export async function createPackageBuilder(app: Session, {
     const spec = await nixBuildSpec({ derivation, uses, image: JSON.stringify(image), packages, check, fromSource })
     const key = buildKey(spec)
     const builds = await app.session.programBuilds({ domain: resolvedDomain, topic })
-    const known = await builds.find(key)
+    const known = builds.find(key)
     const taken = known && await stored(known)
     if (taken) {
       return { derivation, key, ref: casRef(known), name: taken.name ?? '', version: taken.version ?? '', commands: ({ ...taken.files } as Record<string, CasRef>),
@@ -382,7 +382,7 @@ export async function createPackageBuilder(app: Session, {
         tool: { description: `Headers and libraries of ${pname} ${version}` } }, 'public')).ref
     }
     const { hash, ref } = await putPackageDag(app.cas, { name: made.name, version: made.version, runtime: 'wasi-proc-v3', fileRefs: commands }, 'public')
-    await builds.built(key, ref, spec.format)
+    builds.built(key, ref, spec.format)
     return { derivation, key, ref: casRef(hash), name: made.name, version: made.version, commands: (commands as Record<string, CasRef>), built: true, log: ran.stdout, fuel, ms: performance.now() - started, leftOut: made.leftOut }
   }
 

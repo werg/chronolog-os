@@ -80,7 +80,7 @@ async function page(t: test.TestContext, visibility: 'public' | 'private') {
   const { descriptorRef } = await bindProcTree(app, { wasmBytes: stubKernel(), maxMemoryBytes: MEMORY, maxFuel: 50_000_000 })
   return { app, bob: () => open(bob, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }), descriptorRef }
 }
-const plot = (reply: KernelReply | null | undefined) => present(present(reply).outputs[0].data)['image/png']
+const plot = (reply: KernelReply | null | undefined) => present(present(present(reply).outputs[0]).data)['image/png']
 const kernelOf = (app: OsApp, descriptorRef: string) => createKernelSession({ window: 'nb', descriptorRef, cellFuel: 40_000_000,
   transport: procTreeKernelTransport(app, { simulate: input => app.simulate!(input) }) })
 
@@ -116,7 +116,7 @@ test('plots of 100 KB and 200 KB show, for who ran the cell and for another memb
 test('the same on a private page, where every member runs the step itself', { timeout: 120_000 }, async t => {
   const { app, bob, descriptorRef } = await page(t, 'private')
   const run = await kernelOf(app, present(descriptorRef)).execute({ cell: 'c', source: 'plot()', requestId: 'r' })
-  assert.equal(plot(run.reply), 'A'.repeat(SIZES[0]))
+  assert.equal(plot(run.reply), 'A'.repeat(present(SIZES[0])))
   const seen = present(await procTreeKernelTransport(await bob()).get(run.kernel.pid))
-  assert.equal(plot(kernelReply(seen, 'r')), 'A'.repeat(SIZES[0]))
+  assert.equal(plot(kernelReply(seen, 'r')), 'A'.repeat(present(SIZES[0])))
 })

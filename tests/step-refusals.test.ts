@@ -48,11 +48,11 @@ async function page(t: test.TestContext, programs: Record<string, string>) {
   t.after(() => app.close())
   await app.sync()
   const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(std['chronolog/vfs']), imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   const bound = await bindProcTree(app, { maxMemoryBytes: 262144,
     programs: Object.entries(programs).map(([name, text]) => ({ name, wasmBytes: wasm(text), maxMemoryBytes: 262144 })) })
-  const spawn = (name: string) => spawnProc(app, { pid: name, descriptorRef: bound.programs[name].descriptorRef })
+  const spawn = (name: string) => spawnProc(app, { pid: name, descriptorRef: present(bound.programs[name]).descriptorRef })
   const get = (pid: string) => app.query('procs', { query: 'get', arguments: { pid } }) as Promise<ProcRecord>
   let writes = 0
   return { app, spawn, get, /** Another write of the page. */ update: () => app.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/note', text: String(writes++) } }) }
@@ -94,11 +94,12 @@ test('a program whose step the page can never record is ended once, with a messa
   const app = { // a page that can't pay for what `much` wrote
     caughtUp: async () => {},
     query: async (_topic: string, { query, arguments: { pid } }: { query: string, arguments: { pid: string } }) => query === 'list' ? { procs } : procs[pid],
-    submit: async ({ updates: [{ input: { command, arguments: args } }] }: { updates: { input: { command: string, arguments: { pid: string } } }[] }) => {
+    submit: async ({ updates }: { updates: { input: { command: string, arguments: { pid: string } } }[] }) => {
+      const { command, arguments: args } = present(updates[0]).input
       sent.push([command, args.pid])
       if (command === 'step' && args.pid === 'much') return { accepted: false, outcomes: [{ status: 'rejected', reason: 'vm:fuel_exhausted: budget 1000000 exceeded (totalFuel=1000000)' }] }
-      if (command === 'signal') assert.deepEqual(args, { pid: 'much', signal: 'SIGKILL', step: false, expectedProcess: { incarnation: 1, stateRoot: procs.much.stateRoot } })
-      procs[args.pid].status = command === 'signal' ? 'killed' : 'exited'
+      if (command === 'signal') assert.deepEqual(args, { pid: 'much', signal: 'SIGKILL', step: false, expectedProcess: { incarnation: 1, stateRoot: present(procs.much).stateRoot } })
+      present(procs[args.pid]).status = command === 'signal' ? 'killed' : 'exited'
       return { accepted: true }
     },
   } as unknown as OsApp
@@ -140,7 +141,7 @@ test('an answer the program can never take in ends its request with an error, an
   const receipt = JSON.parse(done.stdout)
   assert.deepEqual([receipt.error, receipt.approval, receipt.via, receipt.status], ['undeliverable', 'origin', 'direct', undefined])
   assert.deepEqual([stepFacts(app), calls.length, errors.length], [['large', 'large'], 1, 1], 'the answer once, the error once, one fetch')
-  assert.match(String(errors[0].reason ?? ''), /^proc:wasi:/u)
+  assert.match(String(present(errors[0]).reason ?? ''), /^proc:wasi:/u)
   assert.equal(explainFailure('curl: http:undeliverable')?.title, 'The program could not take in the answer.')
   // Nearest success: an answer it can take
   gateway.stop()
@@ -186,7 +187,7 @@ test('a refused answer that may pass later goes in again as a new write, once, w
   await gateway.idle()
   assert.equal(JSON.parse((await get('small')).stdout).base64, 'b2s=', 'the answer itself, not an error')
   assert.deepEqual([errors.length, submitted.length, new Set(submitted).size, calls.length], [1, 2, 2, 1])
-  assert.match(String(errors[0].reason ?? ''), /^vfs:/u)
+  assert.match(String(present(errors[0]).reason ?? ''), /^vfs:/u)
 })
 
 test('a coprocessor stops at a step that always fails until the process moves, and goes on at one that may pass', async () => {

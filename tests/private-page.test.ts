@@ -9,6 +9,7 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { installWasiToolPackage } from '../packages/wasm-os/src/os-browser.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 import { quickSettlement } from './helpers.ts'
+import { present } from './present.ts'
 
 const GROUP = 'a1'.repeat(32)
 
@@ -29,7 +30,7 @@ async function privatePage(t: test.TestContext) {
   }
   const app = await open(ann)
   const imports = await seedStandardModules(app.cas)
-  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', packages: {} })
   return { host, app, bob: () => open(bob) }

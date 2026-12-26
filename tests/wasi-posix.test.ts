@@ -178,7 +178,7 @@ async function terminalLog(t: test.TestContext) {
     })
   }
   const bound = await app.session.bindTopic({
-    domain: 'os', topic: 'procs', module: std['chronolog/proc-tree'], imports: std,
+    domain: 'os', topic: 'procs', module: present(std['chronolog/proc-tree']), imports: std,
     config: { derive: { descriptors: Object.values(descriptors) } },
   })
   assert.equal(bound.ok, true)
@@ -215,7 +215,7 @@ const ttyTranscript = [
 
 test('termios modes change what the terminal delivers; size, SIGWINCH and SIGINT reach the program', { timeout: 300_000 }, async t => {
   const { app, descriptors, open } = await terminalLog(t)
-  const retained = await ttySession(app, descriptors.tty, 'tty-retained', 50_000_000)
+  const retained = await ttySession(app, present(descriptors.tty), 'tty-retained', 50_000_000)
   assert.ok(retained.proc)
   assert.equal(retained.proc.status, 'exited')
   assert.equal(retained.proc.exitCode, 0)
@@ -225,7 +225,7 @@ test('termios modes change what the terminal delivers; size, SIGWINCH and SIGINT
     { raw: false, echo: true }, { raw: false, echo: true }, { raw: true, echo: false }, { raw: true, echo: false },
   ])
   // Restored: quanta so small that every few thousand instructions resume from a checkpoint.
-  const restored = await ttySession(app, descriptors.tty, 'tty-restored', Math.max(1000, Math.floor(Number(retained.proc.fuelUsed) / 40)))
+  const restored = await ttySession(app, present(descriptors.tty), 'tty-restored', Math.max(1000, Math.floor(Number(retained.proc.fuelUsed) / 40)))
   assert.ok(restored.proc)
   assert.equal(restored.proc.stdout, retained.proc.stdout)
   assert.equal(restored.proc.exitCode, retained.proc.exitCode)

@@ -55,7 +55,7 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering and
 
   // Tamper check: flipping 1 byte in a packed node body causes verification to fail & unlinks bad pack
   const bytes = Buffer.from(readFileSync(packFile))
-  bytes[bytes.length - 1] ^= 0xff
+  bytes[bytes.length - 1] = present(bytes[bytes.length - 1]) ^ 0xff
   writeFileSync(packFile, bytes, { mode: 0o600 })
   const cas3 = new ContentAddressedStore({ store: new MemoryBytesStore() })
   assert.equal(await loadImageCasPack(cas3, key, { cacheDir }), null, 'tampered pack must be rejected')

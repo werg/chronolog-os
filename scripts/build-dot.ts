@@ -13,18 +13,19 @@ const url = 'https://github.com/pablormier/wasi-graphviz/releases/download/v0.1.
 const hash = '8669ed553e371ca1e5c0f20864235d8998493f3a7182e8d0efd36f12e614d352'
 function loadEngine(args: string[]): Buffer {
   if (args[0] === '--from-source') {
-    if (args.length !== 3) throw new Error('Expected Graphviz and wasi-graphviz source archives')
+    const [, graphvizSrc, wasiSrc] = args
+    if (args.length !== 3 || !graphvizSrc || !wasiSrc) throw new Error('Expected Graphviz and wasi-graphviz source archives')
     const script = fileURLToPath(new URL('../packages/specialty/graphviz.py', import.meta.url))
     const dir = ownedTempDir('chronolog-graphviz-')
     try {
-      execFileSync('python3', [script, args[1], args[2], dir], { stdio: 'inherit' })
+      execFileSync('python3', [script, graphvizSrc, wasiSrc, dir], { stdio: 'inherit' })
       return readFileSync(join(dir, 'graphviz.wasm'))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   }
   if (args.length > 1) throw new Error('Expected a single pinned Graphviz module')
-  const bytes = args.length ? readFileSync(args[0]) :
+  const bytes = args[0] !== undefined ? readFileSync(args[0]) :
     execFileSync('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', url], { maxBuffer: 1024 * 1024 })
   if (createHash('sha256').update(bytes).digest('hex') !== hash) throw new Error('GRAPHVIZ_HASH_MISMATCH')
   return bytes
@@ -43,10 +44,15 @@ for (let i = 0; i < mod.getNumFunctions(); i++) {
   const fn = binaryen.getFunctionInfo(mod.getFunctionByIndex(i))
   if (fn.module === 'wasi_snapshot_preview1' && fn.base) imports[fn.base] = fn.name
 }
-const check = (cond: binaryen.ExpressionRef) => mod.if(cond, mod.call(imports.proc_exit, [n(1)], none))
+const reqImport = (name: string): string => {
+  const fn = imports[name]
+  if (!fn) throw new Error(`Missing WASI import: ${name}`)
+  return fn
+}
+const check = (cond: binaryen.ExpressionRef) => mod.if(cond, mod.call(reqImport('proc_exit'), [n(1)], none))
 const load = (off: number) => i32.load(off, 4, get(0))
 const store = (off: number, val: binaryen.ExpressionRef) => i32.store(off, 4, get(0), val)
-const io = (name: string, fd: number) => check(mod.call(imports[name], [n(fd), get(0), n(1), address(8)], type))
+const io = (name: string, fd: number) => check(mod.call(reqImport(name), [n(fd), get(0), n(1), address(8)], type))
 const cap = 1024 * 1024
 // [iovec, count, format, engine, render length, input bytes, trailing NUL]
 mod.addFunction('dot_main', none, none, [type, type], mod.block(null, [

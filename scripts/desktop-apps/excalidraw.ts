@@ -185,7 +185,7 @@ async function notices(staging: string, inputsUsed: string[], fonts: FontsTracke
   const packages = new Set<string>()
   for (const input of inputsUsed) {
     const match = input.replaceAll('\\', '/').match(/node_modules\/((?:@[^/]+\/)?[^/]+)\//)
-    if (match) packages.add(match[1])
+    if (match?.[1]) packages.add(match[1])
   }
   const sections = ['Excalidraw for Chronolog Desktop',
     'Source: https://github.com/excalidraw/excalidraw (npm @excalidraw/excalidraw 0.18.1)',

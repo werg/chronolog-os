@@ -10,6 +10,7 @@ import binaryen from 'binaryen'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore, putTreeDag } from '@chronolog/peer-session/kernel'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.ts'
+import { present } from './present.ts'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { runProvenance } from '../packages/wasm-os/src/provenance.ts'
 import { quickSettlement } from './helpers.ts'
@@ -342,7 +343,7 @@ test('a builtin leaves what it does not support to the installed program, and sa
   const passed = (name: string) => ({ exitCode: 0, stdout: `package:${name}\0--horizon-lines=100\0a\0b\0`, stderr: '' })
   for (const cmd of [`diff ${args}`, `sh -c 'diff ${args}'`, `/pkg/sh -c 'diff ${args}'`, `echo ${args} | xargs diff`]) assert.deepEqual(await run(app, cmd), passed('diff'), cmd)
   for (const [cmd, name] of [['/bin/diff', '/bin/diff'], ['/usr/bin/diff', '/usr/bin/diff'], ['/pkg/diff', 'diff']]) {
-    assert.deepEqual(await run(app, `${cmd} ${args}`), passed(name))
+    assert.deepEqual(await run(app, `${cmd} ${args}`), passed(present(name)))
     assert.equal((await run(app, `${cmd} a b`)).stdout, `package:${name}\0a\0b\0`)
   }
   assert.deepEqual(await run(app, 'cat a | sort -R'), { exitCode: 0, stdout: 'package:sort\0-R\0b\na\n', stderr: '' })

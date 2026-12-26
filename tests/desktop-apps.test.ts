@@ -168,18 +168,19 @@ test('fresh Wasm checkpoint grows memory and restores mutable globals only after
   const first = make(), next = make()
   first.ex.memory.grow(1)
   new Uint8Array(first.ex.memory.buffer)[65536] = 77
-  ;(first.ex[globals[0][0]] as WebAssembly.Global).value = -3
-  ;(first.ex[globals[1][0]] as WebAssembly.Global).value = 123456789012345678n
+  const g0 = present(present(globals[0])[0]), g1 = present(present(globals[1])[0])
+  ;(first.ex[g0] as WebAssembly.Global).value = -3
+  ;(first.ex[g1] as WebAssembly.Global).value = 123456789012345678n
   const snapshot = first.api.save()
-  ;(first.ex[globals[0][0]] as WebAssembly.Global).value = 55
+  ;(first.ex[g0] as WebAssembly.Global).value = 55
   new Uint8Array(first.ex.memory.buffer)[65536] = 0
   assert.throws(() => next.api.restore(snapshot.memory, snapshot.globals.slice(1)), /Invalid Wasm/)
   assert.equal(next.ex.memory.buffer.byteLength,65536)
-  assert.equal((next.ex[globals[0][0]] as WebAssembly.Global).value,0)
+  assert.equal((next.ex[g0] as WebAssembly.Global).value,0)
   next.api.restore(snapshot.memory,snapshot.globals)
   assert.equal(present(next.reader())[65536],77)
-  assert.equal((next.ex[globals[0][0]] as WebAssembly.Global).value,-3)
-  assert.equal((next.ex[globals[1][0]] as WebAssembly.Global).value,123456789012345678n)
+  assert.equal((next.ex[g0] as WebAssembly.Global).value,-3)
+  assert.equal((next.ex[g1] as WebAssembly.Global).value,123456789012345678n)
   assert.deepEqual(next.api.save(),snapshot)
 })
 
@@ -202,7 +203,7 @@ test('settled observations verify compact commands and reject divergence or unfi
   present(window.chronologDesktop).register({
     observe:() => ++probes === 1 ? 'moving' : String(joint),
     describe:() => ({summary:'Set angle',command:['set',joint],scope:'Angle'}),
-    label:() => 'Demo', save:() => Uint8Array.of(joint), restore:(bytes: Uint8Array) => {joint=bytes[0]},
+    label:() => 'Demo', save:() => Uint8Array.of(joint), restore:(bytes: Uint8Array) => {joint=present(bytes[0])},
     perform:([,n]: [string, number]) => {joint=n},
   })
   await once(peer,'message')

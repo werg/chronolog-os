@@ -55,7 +55,7 @@ export function installDesktopBridge() {
     if (body && !document.querySelector('main, [role="main"]')) {
       const parts = ([...body.children] as HTMLElement[]).filter(el => el !== speech && !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) &&
         !el.hidden && el.getAttribute('aria-hidden') !== 'true')
-      if (parts.length === 1 && !parts[0].getAttribute('role')) parts[0].setAttribute('role', 'main')
+      if (parts.length === 1 && parts[0] && !parts[0].getAttribute('role')) parts[0].setAttribute('role', 'main')
     }
     const title = document.title.trim().slice(0, 100)
     if (title !== labelled) { labelled = title; send({ type: 'label', title }) }
@@ -232,6 +232,7 @@ export function installDesktopBridge() {
       const i = seatCalls.findIndex(call => call.slot === data.slot && call.join === data.join)
       if (i < 0) return
       const [call] = seatCalls.splice(i, 1)
+      if (!call) return
       return typeof data.error === 'string' ? call.reject(Error(data.error)) : call.resolve()
     }
     if (type === 'presence' || type === 'history' || type === 'seats') {

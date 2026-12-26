@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cleanStart, followOutput, OUTPUT_NOT_KEPT, readStepOutput } from '../packages/wasm-os/src/run-output.ts'
 import { isCleanKernelTemplate, kernelReady, kernelReply } from '../packages/wasm-os/src/notebook-kernel.ts'
+import { present } from './present.ts'
 
 const KEPT = 32_768
 /** The record of a process that printed `bytes`, as Chronolog keeps it. */
@@ -12,7 +13,7 @@ function record(printed: string | Uint8Array, kept = KEPT, tty = (null as { raw?
   const stdout = new TextDecoder().decode(bytes)
   if (stdout.length <= kept) return { stdout, tty }
   const at = stdout.length - kept
-  return { stdout: stdout.slice(/[\udc00-\udfff]/u.test(stdout[at]) ? at + 1 : at), stdoutBytes: bytes.length, tty }
+  return { stdout: stdout.slice(/[\udc00-\udfff]/u.test(present(stdout[at])) ? at + 1 : at), stdoutBytes: bytes.length, tty }
 }
 const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `line ${from + i} – ünï 🖥\r\n`).join('')
 
@@ -73,7 +74,7 @@ test('another history starts over, and a preview taken back leaves what was read
 
 test('a control sequence cut in two does not reach the screen', () => {
   for (const [cut, shown] of [['[31mred', 'red'], ['8;5;12mblue', 'blue'], ['?25hcursor', 'cursor'], [' title\x07text', 'text'], ['itle\x1b\\text', 'text'], ['(Bplain', 'plain'],
-    ['plain \x1b[1mbold', 'plain \x1b[1mbold'], ['word\nnext', 'word\nnext'], ['\x1b[2J', '\x1b[2J']]) assert.equal(cleanStart(cut), shown)
+    ['plain \x1b[1mbold', 'plain \x1b[1mbold'], ['word\nnext', 'word\nnext'], ['\x1b[2J', '\x1b[2J']]) assert.equal(cleanStart(present(cut)), shown)
 })
 
 test('a step cut short is read from its blob', async () => {

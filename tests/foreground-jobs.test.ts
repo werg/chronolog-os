@@ -128,7 +128,7 @@ test('exec refuses a program with no job build, a write that does not start it a
 
 test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', { timeout: 240_000 }, async t => {
   // The job's descriptor mounts the image's hello; tree is installed afterwards, and exec mounts it.
-  const g = await openJobOs(t, { sqlite3: program('sqlite', 'sqlite3') }, async cas => ({ hello: (await preinstalledPackages(cas)).hello }))
+  const g = await openJobOs(t, { sqlite3: program('sqlite', 'sqlite3') }, async cas => ({ hello: present((await preinstalledPackages(cas)).hello) }))
   const tree = (await preinstalledPackages(g.app.cas)).tree
   const installed = await (await g.app.submit({ attest: true, updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
   assert.equal(installed.outcome, 'accepted', installed.rejectionCode ?? undefined)
@@ -273,14 +273,15 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
     assert.ok(bad.outcomes.some(o => o.reason === 'proc:prompt_changed'), 'unexpected transition must be refused ' + i)
   }
   const long = steps(save, '/note.txt')
-  const sequence = long[0].input.arguments.steps as unknown[]
+  const long0 = present(long[0])
+  const sequence = long0.input.arguments.steps as unknown[]
   sequence.unshift(...Array(13).fill(sequence[0]))
   const oversized = await g.app.simulate({ ...spec, operationId: 'too.long', updates: long })
-  assert.equal(oversized.outcomes[0].reason, 'proc:prompt_changed', 'a conversation must not exceed sixteen deliveries')
+  assert.equal(present(oversized.outcomes[0]).reason, 'proc:prompt_changed', 'a conversation must not exceed sixteen deliveries')
   const moved = steps(save, '/note.txt')
-  moved[0].input.arguments.inputAfter = 'different'
+  present(moved[0]).input.arguments.inputAfter = 'different'
   const staleInput = await g.app.simulate({ ...spec, operationId: 'moved', updates: moved })
-  assert.equal(staleInput.outcomes[0].reason, 'proc:state_moved', 'check the predecessor before delivering any input')
+  assert.equal(present(staleInput.outcomes[0]).reason, 'proc:state_moved', 'check the predecessor before delivering any input')
   assert.equal((await g.proc(pid)).stateRoot, start.stateRoot)
   await g.writeFile('/unrelated', 'still here')
   const result = await (await g.app.submit(spec)).materialized()
@@ -294,8 +295,8 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   await g.writeFile('/note.txt', 'peer')
   const stale = steps(save, '/note.txt')
   for (const u of stale) u.input.arguments.pid = 'stale'
-  stale[0].input.arguments.expectedProcess = { incarnation: again.incarnation, stateRoot: again.stateRoot }
-  stale[0].input.arguments.inputAfter = again.lastInput ?? null
+  present(stale[0]).input.arguments.expectedProcess = { incarnation: again.incarnation, stateRoot: again.stateRoot }
+  present(stale[0]).input.arguments.inputAfter = again.lastInput ?? null
   const conflict = await (await g.app.submit({ ...spec, authorTimeMs: Date.now(), operationId: "stale.save", updates: stale })).materialized()
   assert.equal(conflict.rejectionCode, 'proc:file_changed', 'concurrent destination changes abort the entire save')
   await g.app.sync()

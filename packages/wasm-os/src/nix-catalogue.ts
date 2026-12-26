@@ -74,7 +74,7 @@ const isRef = (v: unknown) => { try { parseCasRef((v as string)); return true } 
 
 function validPackage(v: unknown): v is CataloguePackage {
   return object(v) && ['attr', 'pname', 'version', 'primary', 'nixpkgsRev'].every(key => text(v[key])) &&
-    (v.drvPath === undefined || (DRV_PATH.test(String(v.drvPath)) && ['program', 'overlaySha256', 'narHash'].every(key => text(v[key])))) &&
+    (v.drvPath === undefined || (typeof v.drvPath === 'string' && DRV_PATH.test(v.drvPath) && ['program', 'overlaySha256', 'narHash'].every(key => text(v[key])))) &&
     typeof v.description === 'string' && Array.isArray(v.license) && (v.target === 'wasi' || v.target === 'wasi-posix') &&
     (v.imports === undefined || (Array.isArray(v.imports) && v.imports.every(text))) &&
     (v.data === null || (object(v.data) && isRef(v.data.ref))) &&

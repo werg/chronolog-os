@@ -10,6 +10,7 @@ import { buildDesktopApps, checkBundles } from '../scripts/desktop-apps/bundles.
 import type { AppEntry } from '../scripts/desktop-apps/bundles.ts'
 import { templateDirs } from '../scripts/desktop-apps/layout.ts'
 import { manifestMismatches, readManifest } from '../scripts/desktop-apps/manifest.ts'
+import { present } from './present.ts'
 import { tempDir } from './temp-dir.ts'
 
 const document = (text: string) => ({ digest: text.length.toString(16).padStart(64, '0'), data: Buffer.from(text).toString('base64') })
@@ -88,7 +89,7 @@ test('a bundle whose sources changed is named stale, with the command that rebui
   await write(w.repo, { 'src/shared.mjs': 'export const shared = 2\n' })
   const findings = await checkBundles(w.options)
   assert.deepEqual(findings.map(f => [f.app, f.file, f.kind]), [['chess', 'chess.json', 'stale'], ['fifteen', 'fifteen.json', 'stale']])
-  assert.match(findings[0].detail, /changed: chronolog-os\/src\/shared\.mjs/)
+  assert.match(present(findings[0]).detail, /changed: chronolog-os\/src\/shared\.mjs/)
   // Only the stale app is rebuilt on request, and then it is fresh
   await buildDesktopApps({ ...w.options, ids: ['chess'] })
   assert.deepEqual((await checkBundles(w.options)).map(f => f.file), ['fifteen.json'])

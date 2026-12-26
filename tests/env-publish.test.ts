@@ -34,9 +34,9 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const name = 'filter'
   const prepare = (source: string) => lockEnv({ format, packages: { [name]: source } }, { cas: newCas() })
   const lock = await prepare('starter:jq')
-  const { ref, version } = lock.packages[name]
+  const { ref, version } = present(lock.packages[name])
   const publish = (lock: Parameters<typeof publishLockedStarter>[1]['lock']) => publishLockedStarter(app, { name, topic, lock })
-  await assert.rejects(publish({ ...lock, packages: { [name]: { ...lock.packages[name], version: '9.0.0' } } }), /STARTER_MISMATCH/)
+  await assert.rejects(publish({ ...lock, packages: { [name]: { ...present(lock.packages[name]), version: '9.0.0' } } }), /STARTER_MISMATCH/)
   await writeFile(file, JSON.stringify(lock))
   const channels = { core: { app, topic } }
   const owner = { openSession: async () => ({ channels } as unknown as import('../packages/wasm-os/src/shapes.ts').Session) }
@@ -48,7 +48,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
     format, packages: { filter: 'core:filter@' + version },
     channels: [{ name: 'core', logId: app.logId, publisher: app.publicKeyHex }],
   }, { channels, cas: newCas() })
-  assert.equal(installed.packages.filter.ref, ref)
+  assert.equal(present(installed.packages.filter).ref, ref)
   await assert.rejects(publish(await prepare('starter:js')), /REGISTRY_VERSION_CONFLICT/)
   const op = await app.submit({ updates: [{
     topic, command: 'revoke', input: { command: 'revoke', arguments: { name, version } },
@@ -75,7 +75,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   await createPackageRegistry(app, { domain, topic })
   const name = 'filter'
   const lock = await lockEnv({ format, packages: { [name]: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
-  const { ref, version } = lock.packages[name]
+  const { ref, version } = present(lock.packages[name])
   const operationId = publishOperationId({ topic, name, version: present(version), pkgRef: ref })
 
   // Nothing waits for finality: the publish returns as soon as this device folds the claim, pending,

@@ -95,7 +95,7 @@ export function installResult(outputs: NotebookOutputLike[] | null | undefined, 
   const already = /^Requirement already satisfied: (\S+)/mu.exec(text)
   const fetched = fetches?.requests ? ' Downloaded ' + (fetches.wheels?.length ?? 0) + ((fetches.wheels?.length ?? 0) === 1 ? ' wheel' : ' wheels') +
     ' (' + size(fetches.bytes ?? 0) + ') through the owner\'s browser.' : ''
-  if (done) return 'Installed ' + done[1].trim().split(/\s+/u).join(', ') + '.' + fetched
+  if (done?.[1]) return 'Installed ' + done[1].trim().split(/\s+/u).join(', ') + '.' + fetched
   if (already && !fetches?.requests) return 'Already installed: ' + already[1] + '.'
   return fetches?.requests ? fetched.trim() : null
 }

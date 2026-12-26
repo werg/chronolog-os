@@ -74,7 +74,8 @@ test('a page stopped at a command answers what follows, and taking that command 
   const { app, open, member } = await openPage(t)
   const own = await failureOf(run(app, STOPS))
   assert.equal(own.code, 'FOLD_STOPPED')
-  const [at, ...rest] = stoppedCommands(app)
+  const [atRaw, ...rest] = stoppedCommands(app)
+  const at = present(atRaw)
   assert.deepEqual(rest, [])
   assert.equal(at.what, STOPS)
   assert.deepEqual([at.author?.name, at.author?.you], ['Ann', true])
@@ -98,7 +99,8 @@ test('a page stopped at a command answers what follows, and taking that command 
 
   // A writer reads who can take it back, and cannot
   const writer = await member()
-  const [seen] = stoppedCommands(writer)
+  const [seenRaw] = stoppedCommands(writer)
+  const seen = present(seenRaw)
   assert.deepEqual([seen.factId, seen.author?.name, seen.author?.you, seen.takeBack.allowed], [at.factId, 'Ann', false, false])
   assert.match(seen.next, /Ann can take this one command back/u)
   const factId = present(at.factId)
@@ -167,17 +169,17 @@ test('an attachment of the page answers with the words of the session it is serv
 test('the command line and an agent see the stop, ask before taking it back, and take it back', async t => {
   const { app, member } = await openPage(t)
   await failureOf(run(app, STOPS))
-  const factId = present(stoppedCommands(app)[0].factId)
+  const factId = present(present(stoppedCommands(app)[0]).factId)
   const writer = await member()
   const cli = (session: LogApplicationSession, ...args: string[]) => runCli(['os', ...args], { openSession: () => ({ app: session }) })
-  assert.equal((await cli(app, 'stopped') as { factId: string }[])[0].factId, factId)
+  assert.equal(present((await cli(app, 'stopped') as { factId: string }[])[0]).factId, factId)
   await assert.rejects(cli(app, 'take-back', factId), /cannot be undone.*--yes/su)
   await assert.rejects(cli(writer, 'take-back', factId, '--yes'), /Ann can take/u)
 
   const tools = new Map((await openSandbox(app, { name: 'dev' })).agentTools().map(tool => [tool.name, tool]))
   const execute = (name: string, input: Record<string, unknown>) => present(tools.get(name)).execute(input)
   await assert.rejects(async () => execute('sandbox_exec', { cmd: 'echo x > /mnt/x' }), /check > \/mnt\/checked/u)
-  assert.equal((await execute('sandbox_diagnostics', {}) as { stopped: { factId: string }[] }).stopped[0].factId, factId)
+  assert.equal(present((await execute('sandbox_diagnostics', {}) as { stopped: { factId: string }[] }).stopped[0]).factId, factId)
   await assert.rejects(async () => execute('sandbox_take_back_command', { factId }), /cannot be undone/u)
   assert.equal(stoppedCommands(app).length, 1)
   assert.deepEqual((await cli(app, 'take-back', factId, '--yes') as { stopped: unknown[] }).stopped, [])
@@ -217,11 +219,12 @@ test('a shell session keeps its directory and variables past output that is not 
   const simulate = app.simulate.bind(app)
   app.simulate = (async (...args: Parameters<typeof simulate>) => {
     const sim = await simulate(...args) as unknown as { outcomes: { result: { result: RunResult } }[] }
-    const { stdout, ...result } = sim.outcomes[0].result.result
+    const firstOutcome = present(sim.outcomes[0])
+    const { stdout, ...result } = firstOutcome.result.result
     const [before, after] = stdout.split('BIN')
     if (after === undefined) return sim
-    const { hash } = await putBlobDag(app.cas, Buffer.concat([Buffer.from(before), Uint8Array.of(0xff, 0, 0xfe), Buffer.from(after)]), 'public')
-    return { ...sim, outcomes: [{ ...sim.outcomes[0], result: { ...sim.outcomes[0].result, result: { ...result, stdout: '', stdoutRef: `cas:sha256-${hash}` } } }] }
+    const { hash } = await putBlobDag(app.cas, Buffer.concat([Buffer.from(present(before)), Uint8Array.of(0xff, 0, 0xfe), Buffer.from(after)]), 'public')
+    return { ...sim, outcomes: [{ ...firstOutcome, result: { ...firstOutcome.result, result: { ...result, stdout: '', stdoutRef: `cas:sha256-${hash}` } } }] }
   }) as unknown as typeof app.simulate
   const shell = (await openSandbox(app, { name: 'dev' })).shell()
   const printed = await shell.exec('cd /pkg; export WORD=größe; echo BIN', { ephemeral: 'always' })

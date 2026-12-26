@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { WASI } from 'node:wasi'
 
 const [wasm, tree, work] = process.argv.slice(2)
-const [stdout, stderr] = ['out', 'err'].map(name => openSync(join(work, name), 'w'))
+if (!wasm || !tree || !work) throw new Error('Usage: nix-trace-reads.ts <nix.wasm> <tree> <work>')
+const stdout = openSync(join(work, 'out'), 'w')
+const stderr = openSync(join(work, 'err'), 'w')
 const wasi = new WASI({ version: 'preview1', args: ['nix', 'eval', '--no-eval-cache', '--json', '-f', '/mnt/usual.nix'],
   env: { PWD: '/mnt', NIX_TRACE_READS: '1' }, preopens: { '/pkg/nixpkgs': tree, '/mnt': work }, stdout, stderr, returnOnExit: true })
 /** Node starts no programs of an OS: every call answers ENOSYS. */

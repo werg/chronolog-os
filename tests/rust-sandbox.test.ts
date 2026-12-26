@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { present } from './present.ts'
 import { join } from 'node:path'
 import test from 'node:test'
 import { gunzipSync } from 'node:zlib'
@@ -52,7 +53,7 @@ test.before(async () => {
   await app.sync()
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({
-    domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS },
+    domain: 'os', topic: 'vfs', module: present(imports['chronolog/vfs']), imports, config: { takesFrom: COMMAND_SENDERS },
   })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })
@@ -228,7 +229,7 @@ test('rustc 1.90.0 compiles real Rust std to deterministic Wasm inside Chronolog
   })
   assert.equal(build1.exitCode, 0, build1.stderr)
   const [hashLine, outLine] = build1.stdout.trim().split('\n')
-  const sha1 = hashLine.split(/\s+/u)[0]
+  const sha1 = present(present(hashLine).split(/\s+/u)[0])
   assert.match(sha1, /^[0-9a-f]{64}$/u)
   assert.equal(
     outLine,

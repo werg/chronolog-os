@@ -75,12 +75,14 @@ async function recordOs(catalogPath: string) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [cmd, a, b] = process.argv.slice(2)
   if (cmd === 'catalog') {
+    if (!a || !b) throw new Error('Usage: node scripts/record-release.ts catalog <dir> <commit>')
     const out = buildOsCatalog(a, b)
     if (process.env.GITHUB_OUTPUT) {
       appendFileSync(process.env.GITHUB_OUTPUT, `tag=${out.tag}\ndigest=${out.digest}\n`)
     }
     process.stdout.write(out.text)
   } else if (cmd === 'record') {
+    if (!a) throw new Error('Usage: node scripts/record-release.ts record <os.json>')
     await recordOs(a)
   } else {
     throw new Error('Usage: node scripts/record-release.ts <catalog <dir> <commit> | record <os.json>>')

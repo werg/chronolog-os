@@ -110,10 +110,13 @@ export async function checkBuiltin(page: PwPage, screenshot?: string) {
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
-    const db = await read(indexedDB.open((matches[0].name as string))) as IDBDatabase
+    const firstDb = matches[0]
+    if (!firstDb?.name) throw Error('Missing database name.')
+    const db = await read(indexedDB.open(firstDb.name)) as IDBDatabase
     const tx = db.transaction(['branches','frames'],'readwrite')
     const branch = await read(tx.objectStore('branches').get(id!)) as { entries: { id: string, size: number }[] }
     const older = branch.entries[0]
+    if (!older) throw Error('Missing older checkpoint entry.')
     await read(tx.objectStore('frames').put(new Blob([new Uint8Array(older.size)]), older.id))
     db.close()
   }, id)
@@ -240,9 +243,11 @@ export async function checkProjectEdits(directory = new URL('../../../tendriller
   const encode = (obj: unknown) => new TextEncoder().encode(JSON.stringify(obj))
   const base = {active:0,version:1,documents:[{text:'A'.repeat(500),cursor:500,anchor:500,modified:true}]}
   const typed = structuredClone(base)
-  typed.documents[0].text += '🌱'
-  typed.documents[0].cursor++
-  typed.documents[0].anchor++
+  const doc = typed.documents[0]
+  assert.ok(doc)
+  doc.text += '🌱'
+  doc.cursor++
+  doc.anchor++
   const before = encode(base), after = encode(typed)
   const edit = await planAction({project:'json'}, null,'Document',after,before,async () => before)
   assert.equal(edit.summary,'Insert 1 character')
@@ -257,6 +262,7 @@ export async function checkProjectEdits(directory = new URL('../../../tendriller
   const history = [{id:'root',action:{start:[]}}, {id:'a',parent:'root',action:{verdict:'matched',command:['slide',9]}},
     {id:'b',parent:'root',action:{verdict:'matched',command:['slide',5]}}]
   assert.deepEqual(tilePath(history,2),[5])
+  assert.ok(history[2])
   history[2].action.verdict = 'fallback'
   assert.equal(tilePath(history,2),null)
 }

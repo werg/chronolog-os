@@ -76,9 +76,9 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
   const search = await sb.fs.search('const value', { path: '/mnt/proj' })
   assert.equal(search.ok, true)
   assert.equal(search.matches.length, 1)
-  assert.equal(search.matches[0].line, 1)
+  assert.equal(present(search.matches[0]).line, 1)
   // A search of one file still says which, and a pattern may start with a dash
-  const one = await sb.fs.search('const value', { path: search.matches[0].path ?? '' })
+  const one = await sb.fs.search('const value', { path: present(search.matches[0]).path ?? '' })
   assert.deepEqual(one.matches, search.matches)
   assert.equal((await sb.fs.search('-no-such-flag', { path: '/mnt/proj' })).exitCode, 1)
 
@@ -344,7 +344,7 @@ test('a forked sandbox warms a process template and forks from it, and the paren
   const { programs } = await bindProcTree(app, { programs: [{ name: 'repl', wasmBytes: stdinGuest(), maxMemoryBytes: 65536 }], maxMemoryBytes: 65536 })
   const fork = await (await openSandbox(app, { name: 'dev' })).fork()
   const templates = fork.templates()
-  const overrides = { descriptorRef: programs.repl.descriptorRef }
+  const overrides = { descriptorRef: present(programs.repl).descriptorRef }
   const warm = await templates.warm('repl', overrides)
   assert.equal(warm.reused, false)
   const child = await templates.forkOrSpawn('repl', { ...overrides, childPid: 'repl-1', policy: 'always' })
