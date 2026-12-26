@@ -178,7 +178,7 @@ fn csplit(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
                 Some(d) => {
                     let Some((body, offset)) = pattern[1..].rsplit_once(d) else { break 'split Some(format!("{pattern}: closing delimiter '{d}' missing")) };
                     let Ok(offset) = (if offset.is_empty() { Ok(0) } else { offset.parse::<i64>() }) else { break 'split Some(format!("{pattern}: integer expected after delimiter")) };
-                    match regex::bytes::Regex::new(&regex_of(body, false)) {
+                    match regex::Regex::new(&regex_of(body, false)) {
                         Ok(regex) => Some((regex, offset, d == '%')),
                         Err(_) => break 'split Some(format!("{pattern}: invalid regular expression")),
                     }
@@ -194,7 +194,10 @@ fn csplit(args: &[String], cwd: &str, stdin: &Input, stdout: &mut Vec<u8>, stder
                 let (to, skip) = match &search {
                     Some((regex, offset, skip)) => {
                         let from = at + usize::from(matched);
-                        let found = (from..all.len()).find(|&n| regex.is_match(all[n].strip_suffix(b"\n").unwrap_or(all[n])));
+                        let found = (from..all.len()).find(|&n| {
+                            let line = all[n].strip_suffix(b"\n").unwrap_or(all[n]);
+                            regex.is_match(&String::from_utf8_lossy(line))
+                        });
                         let Some(found) = found else {
                             if times.is_none() {
                                 if *skip { at = all.len(); }

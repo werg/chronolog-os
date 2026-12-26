@@ -39,7 +39,12 @@ export const procBasis = proc => ({
 export const expectedProcess = (/** @type {Partial<ExpectedProcess>} */ { stateRoot, incarnation }) => ({ stateRoot, incarnation })
 
 /** @param {ProcBasis} left @param {ProcBasis} right */
-export const sameProcBasis = (left, right) => /** @type {(keyof ProcBasis)[]} */ (Object.keys(left)).every(key => left[key] === right[key])
+export function sameProcBasis(left, right) {
+  for (const key in left) {
+    if (Object.hasOwn(left, key) && left[/** @type {keyof ProcBasis} */ (key)] !== right[/** @type {keyof ProcBasis} */ (key)]) return false
+  }
+  return true
+}
 const success = (/** @type {{ outcome?: string } | null | undefined} */ result) => result?.outcome === 'accepted'
 
 /** @param {string} reason @returns {Error & { outcome: 'rejected' }} */
@@ -54,8 +59,20 @@ export function processNotSent(error) {
 
 /** @param {unknown} path @returns {path is string} */
 export function isCanonicalVfsPath(path) {
-  return typeof path === 'string' && path.startsWith('/') && !/[\\\0]/u.test(path) &&
-    path.slice(1).split('/').every(part => part && part !== '.' && part !== '..' && part.length <= 255)
+  if (typeof path !== 'string' || path.length < 2 || path.charCodeAt(0) !== 47) return false
+  let segStart = 1
+  for (let i = 1; i <= path.length; i += 1) {
+    const code = i < path.length ? path.charCodeAt(i) : 47
+    if (code === 0 || code === 92) return false
+    if (code === 47) {
+      const segLen = i - segStart
+      if (segLen === 0 || segLen > 255) return false
+      if (segLen === 1 && path.charCodeAt(segStart) === 46) return false
+      if (segLen === 2 && path.charCodeAt(segStart) === 46 && path.charCodeAt(segStart + 1) === 46) return false
+      segStart = i + 1
+    }
+  }
+  return true
 }
 
 const GUARDED_VFS_COMMANDS = new Set(['writeFile', 'writeRange', 'truncate', 'append', 'mkdir', 'symlink', 'chmod', 'delete'])
@@ -66,6 +83,13 @@ export function fileGuard(entry) {
   const { version, opId, pageRoot } = entry
   if (!Number.isSafeInteger(version) || version < 1) throw processRefusal('vfs:stale_read')
   return { version, ...(opId != null && { opId }), ...(pageRoot != null && { pageRoot }) }
+}
+
+/** @param {FileGuard | null} left @param {FileGuard | null} right */
+function sameFileGuard(left, right) {
+  if (left === right) return true
+  if (left === null || right === null) return false
+  return left.version === right.version && left.opId === right.opId && left.pageRoot === right.pageRoot
 }
 
 // The drive takes the process's actual writes right after the step, and ignores their own basedOnReads.
@@ -80,13 +104,14 @@ export function guardSave(commands, expected, reads) {
     const paths = /** @type {string[]} */ (command === 'move' ? [args.from, args.to] : command === 'utimes' ? Object.keys(/** @type {object} */ (args.times ?? {})) : GUARDED_VFS_COMMANDS.has(command) ? [args.path] : []) // each checked below
     if (!paths.length) throw processRefusal('vfs:unsupported_draft_write')
     for (let path of paths) {
-      if (!isCanonicalVfsPath(path) || (['delete', 'move'].includes(command) && expected[path]?.kind === 'dir')) {
+      if (!isCanonicalVfsPath(path) || ((command === 'delete' || command === 'move') && expected[path]?.kind === 'dir')) {
         throw processRefusal('vfs:unsupported_draft_write')
       }
       for (; path; path = path.slice(0, path.lastIndexOf('/'))) {
+        if (Object.hasOwn(basedOnReads, path)) break
         const entry = expected[path]
         const guard = fileGuard(entry)
-        if (entry?.kind !== reads[path]?.kind || JSON.stringify(guard) !== JSON.stringify(fileGuard(reads[path]))) {
+        if (entry?.kind !== reads[path]?.kind || !sameFileGuard(guard, fileGuard(reads[path]))) {
           throw processRefusal('vfs:stale_read')
         }
         basedOnReads[path] = guard
@@ -304,13 +329,17 @@ export function validProcSubmission(task, processTopic) {
       if (input?.command !== command) return false
       if (topic === 'vfs') {
         const basedOnReads = /** @type {Record<string, unknown> | undefined} */ (input.arguments?.basedOnReads)
-        if (index !== 0 || updates.length < 2 || !basedOnReads || !Object.keys(basedOnReads).length || !Object.keys(basedOnReads).every(isCanonicalVfsPath)) return false
-        return command === 'assertReads' && Object.keys(basedOnReads).every(path => {
+        if (command !== 'assertReads' || index !== 0 || updates.length < 2 || !basedOnReads) return false
+        let count = 0
+        for (const path in basedOnReads) {
+          if (!Object.hasOwn(basedOnReads, path)) continue
+          count += 1
+          if (!isCanonicalVfsPath(path)) return false
           for (let parent = path.slice(0, path.lastIndexOf('/')); parent; parent = parent.slice(0, parent.lastIndexOf('/'))) {
             if (!Object.hasOwn(basedOnReads, parent)) return false
           }
-          return true
-        })
+        }
+        return count > 0
       }
       return topic === processTopic && input.arguments?.pid === pid && ['deliver', 'resize', 'signal', 'interact'].includes(command)
     })
@@ -484,13 +513,13 @@ export function slimStepHistory(history) {
     if (!item || typeof item !== 'object') continue
     if (Object.hasOwn(item, 'stdout') || Object.hasOwn(item, 'frame')) {
       out ??= history.slice()
-      out[i] = {
-        step: item.step,
-        ...(item.stepId !== undefined ? { stepId: item.stepId } : {}),
-        ...(item.checkpointRoot !== undefined ? { checkpointRoot: item.checkpointRoot } : {}),
-        ...(item.ramRoot !== undefined ? { ramRoot: item.ramRoot } : {}),
-        ...(item.timeMs !== undefined ? { timeMs: item.timeMs } : {}),
-      }
+      /** @type {ProcStep} */
+      const next = { step: item.step }
+      if (item.stepId !== undefined) next.stepId = item.stepId
+      if (item.checkpointRoot !== undefined) next.checkpointRoot = item.checkpointRoot
+      if (item.ramRoot !== undefined) next.ramRoot = item.ramRoot
+      if (item.timeMs !== undefined) next.timeMs = item.timeMs
+      out[i] = next
     }
   }
   return out ?? history
@@ -508,13 +537,16 @@ export function slimProcessRecord(proc) {
 /** Project every process in a `proc-tree` map to slim `stepHistory` refs. @template {ProcView} P @param {Record<string, P> | null | undefined} procs @returns {Record<string, P>} */
 export function slimProcessTree(procs) {
   if (!procs || typeof procs !== 'object') return {}
-  let changed = false
-  /** @type {typeof procs} */
-  const out = {}
-  for (const [pid, proc] of Object.entries(procs)) {
+  /** @type {Record<string, P> | null} */
+  let out = null
+  for (const pid in procs) {
+    if (!Object.hasOwn(procs, pid)) continue
+    const proc = procs[pid]
     const slim = slimProcessRecord(proc)
-    if (slim !== proc) changed = true
-    out[pid] = slim
+    if (slim !== proc) {
+      out ??= { ...procs }
+      out[pid] = slim
+    }
   }
-  return changed ? out : procs
+  return out ?? procs
 }

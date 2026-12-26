@@ -118,38 +118,69 @@ impl Change {
     }
 }
 
+fn take_varint(data: &mut &[u8]) -> Option<u64> {
+    let (mut v, mut shift) = (0u64, 0u32);
+    loop {
+        let (&b, rest) = data.split_first()?;
+        *data = rest;
+        v |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 { return Some(v); }
+        shift += 7;
+    }
+}
+
 fn table(wanted: &str) -> Option<Zone> {
     let count = u32::from_le_bytes(TABLE[..4].try_into().ok()?);
-    let (mut rest, mut found) = (&TABLE[4..], None);
+    let index_len = u32::from_le_bytes(TABLE[4..8].try_into().ok()?) as usize;
+    let mut rest = TABLE.get(8..8 + index_len)?;
+    let mut found = None;
+    let mut cur = Vec::with_capacity(64);
+    let target = wanted.as_bytes();
     for _ in 0..count {
-        let end = rest.iter().position(|b| *b == 0)?;
-        if &rest[..end] == wanted.as_bytes() {
-            found = Some(u32::from_le_bytes(rest[end + 1..end + 5].try_into().ok()?) as usize);
+        let common = usize::from(*rest.first()?);
+        let tail_len = usize::from(*rest.get(1)?);
+        rest = rest.get(2..)?;
+        let tail = rest.get(..tail_len)?;
+        rest = &rest[tail_len..];
+        let at = take_varint(&mut rest)? as usize;
+        cur.truncate(common);
+        cur.extend_from_slice(tail);
+        if cur.as_slice() == target {
+            found = Some(at);
+            break;
         }
-        rest = &rest[end + 5..];
     }
-    let mut data = &rest[found?..];
-    let mut take = |n: usize| {
-        let (head, tail) = data.split_at(n);
-        data = tail;
-        head
-    };
+    let mut data = TABLE.get(8 + index_len + found?..)?;
+    fn take<'a>(data: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = data.split_at_checked(n)?;
+        *data = tail;
+        Some(head)
+    }
     let mut zone = Zone::utc();
-    for _ in 0..take(1)[0] {
-        let offset = i64::from(i32::from_le_bytes(take(4).try_into().ok()?));
-        let dst = take(1)[0] != 0;
-        let length = take(1)[0];
-        zone.types.push(Local { offset, dst, name: String::from_utf8_lossy(take(length.into())).into_owned() });
+    let type_count = take(&mut data, 1)?[0];
+    zone.types.reserve(usize::from(type_count));
+    for _ in 0..type_count {
+        let offset = i64::from(i32::from_le_bytes(take(&mut data, 4)?.try_into().ok()?));
+        let dst = take(&mut data, 1)?[0] != 0;
+        let length = take(&mut data, 1)?[0];
+        zone.types.push(Local { offset, dst, name: String::from_utf8_lossy(take(&mut data, length.into())?).into_owned() });
     }
-    let changes = take(2);
-    for _ in 0..u16::from_le_bytes([changes[0], changes[1]]) {
-        let mut at = [0; 8];
-        at[3..].copy_from_slice(take(5));
-        // Shifted down again, the sign with it
-        zone.changes.push((i64::from_le_bytes(at) >> 24, take(1)[0].into()));
+    let changes = take_varint(&mut data)? as usize;
+    zone.changes.reserve(changes);
+    let mut at = 0i64;
+    for _ in 0..changes {
+        let raw = take_varint(&mut data)?;
+        let delta = if raw & 1 == 0 {
+            ((raw >> 1) as i64) * 3600
+        } else {
+            let zig = raw >> 1;
+            ((zig >> 1) as i64) ^ -((zig & 1) as i64)
+        };
+        at += delta;
+        zone.changes.push((at, take(&mut data, 1)?[0].into()));
     }
-    let length = take(1)[0];
-    zone.rule = rule(&String::from_utf8_lossy(take(length.into())));
+    let length = take(&mut data, 1)?[0];
+    zone.rule = rule(&String::from_utf8_lossy(take(&mut data, length.into())?));
     Some(zone)
 }
 
@@ -228,4 +259,36 @@ fn rule(mut text: &str) -> Option<Rule> {
         (summer, start, end)
     });
     Some(Rule { standard, summer })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_table_decodes_major_zones_and_transitions() {
+        let ny = Zone::named("America/New_York");
+        // Winter (2024-01-15T12:00:00Z) -> EST (-5h, dst=false)
+        assert_eq!(ny.at(1_705_320_000), Local { offset: -18_000, dst: false, name: "EST".into() });
+        // Summer (2024-07-15T12:00:00Z) -> EDT (-4h, dst=true)
+        assert_eq!(ny.at(1_721_044_800), Local { offset: -14_400, dst: true, name: "EDT".into() });
+        // Far future (2090-07-15T12:00:00Z) -> POSIX rule EDT (-4h, dst=true)
+        assert_eq!(ny.at(3_803_803_200), Local { offset: -14_400, dst: true, name: "EDT".into() });
+
+        let berlin = Zone::named("Europe/Berlin");
+        assert_eq!(berlin.at(1_705_320_000), Local { offset: 3_600, dst: false, name: "CET".into() });
+        assert_eq!(berlin.at(1_721_044_800), Local { offset: 7_200, dst: true, name: "CEST".into() });
+
+        // Southern hemisphere & half-hour offset & historical LMT (non-hour delta)
+        let sydney = Zone::named("Australia/Sydney");
+        assert_eq!(sydney.at(1_705_320_000), Local { offset: 39_600, dst: true, name: "AEDT".into() });
+        assert_eq!(sydney.at(1_721_044_800), Local { offset: 36_000, dst: false, name: "AEST".into() });
+
+        let kolkata = Zone::named("Asia/Kolkata");
+        assert_eq!(kolkata.at(1_705_320_000), Local { offset: 19_800, dst: false, name: "IST".into() });
+
+        // Early negative timestamp (before 1900)
+        assert!(ny.at(-2_500_000_000).offset != 0);
+        assert!(table("No/Such_Zone").is_none());
+    }
 }

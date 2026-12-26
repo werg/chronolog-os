@@ -197,12 +197,14 @@ export function osTopicConfig(descriptor, {
   }
 }
 
-/** Whether `cas` holds the whole DAG under `hash` (in its store, not only in this process's index). @param {Cas} cas @param {string} hash @returns {Promise<boolean>} */
-async function holdsDag(cas, hash) {
+/** Whether `cas` holds the whole DAG under `hash` (in its store, not only in this process's index). @param {Cas} cas @param {string} hash @param {Set<string>} [seen] @returns {Promise<boolean>} */
+async function holdsDag(cas, hash, seen = new Set()) {
+  if (seen.has(hash)) return true
+  seen.add(hash)
   if (!await cas.ensureLoaded(hash, 'public')) return false
   const node = await cas.get(hash, 'public')
   if (node === null) return false
-  return (await Promise.all(node.links.map(link => holdsDag(cas, link)))).every(Boolean)
+  return (await Promise.all(node.links.map(link => holdsDag(cas, link, seen)))).every(Boolean)
 }
 
 /**
@@ -250,21 +252,25 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell
   packages = null, image = null, maxFuel = MEMBER_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
   if ((shell === null) === (shellWasmBytes === null)) throw new Error('OS_SHELL_REQUIRED')
-  const { REDUCERS } = await import('./reducers.generated.mjs')
-  const [{ hash: shellHash }, topicPkg, imports] = await Promise.all([
-    shell === null ? putBlobOnce(cas, /** @type {Uint8Array} */ (shellWasmBytes)) : { hash: null },
-    putPackageDag(cas, {
+  const [shellResult, topicPkg, imports] = await Promise.all([
+    shell === null
+      ? putBlobOnce(cas, /** @type {Uint8Array} */ (shellWasmBytes)).then(async ({ hash }) => {
+        const ref = casRef(hash)
+        return { shellHash: hash, shellRef: ref, shell: await putShellPackage(cas, ref, { builds: shellBuilds }) }
+      })
+      : { shellHash: null, shellRef: null, shell },
+    import('./reducers.generated.mjs').then(({ REDUCERS }) => putPackageDag(cas, {
       name: 'chronolog-os/os-topic',
       version: '1.0.0',
       runtime: 'esm-quickjs',
       files: { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'] },
       exports: { '.': 'index.mjs' },
       builtins: ['chronolog:derive', 'chronolog:crypto'],
-    }, 'public'),
+    }, 'public')),
     seedStandardModules(cas),
   ])
-  const shellRef = shellHash === null ? null : casRef(shellHash)
-  shell ??= await putShellPackage(cas, /** @type {CasRef} */ (shellRef), { builds: shellBuilds })
+  const { shellHash, shellRef } = shellResult
+  shell = shellResult.shell
   const descriptor = await putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
@@ -539,13 +545,14 @@ const canonicalJson = (/** @type {unknown} */ value) => JSON.stringify(value, (_
 
 /** @param {Pick<OsBindApp, 'cas'>} app */
 async function putOsServices(app) {
-  const { REDUCERS } = await import('./reducers.generated.mjs')
-  const imports = await seedStandardModules(app.cas)
-  const { ref: module } = await putPackageDag(app.cas, {
-    name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
-    files: { 'index.mjs': REDUCERS['os-services-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'], 'staged-topic.mjs': REDUCERS['staged-topic.mjs'] },
-    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
-  }, 'public')
+  const [imports, { ref: module }] = await Promise.all([
+    seedStandardModules(app.cas),
+    import('./reducers.generated.mjs').then(({ REDUCERS }) => putPackageDag(app.cas, {
+      name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
+      files: { 'index.mjs': REDUCERS['os-services-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'], 'staged-topic.mjs': REDUCERS['staged-topic.mjs'] },
+      exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
+    }, 'public')),
+  ])
   return { module, imports }
 }
 
@@ -705,6 +712,229 @@ const markCommittedAccount = (/** @type {OsApp} */ app, /** @type {string} */ to
 const hasCommittedAccount = (/** @type {OsApp} */ app, /** @type {string} */ topic) => COMMITTED_ACCOUNTS.get(app)?.has(topic) === true
 
 /**
+ * Cached O(1) lookup index for `READ_ONLY_COMMANDS` (or a caller-supplied command table).
+ * @typedef {{ programs: Set<string>, findWrites: Set<string>, fdWrites: Set<string>, versionTools: Set<string>, subcommands: Map<string, Set<string>> }} ReadOnlyIndex
+ */
+/** @type {WeakMap<object, ReadOnlyIndex>} */
+const READ_ONLY_INDEX = new WeakMap()
+
+/** @param {typeof READ_ONLY_COMMANDS} commands @returns {ReadOnlyIndex} */
+function readOnlyIndex(commands) {
+  let index = READ_ONLY_INDEX.get(commands)
+  if (!index) {
+    /** @type {Map<string, Set<string>>} */
+    const subcommands = new Map()
+    if (commands.subcommands && typeof commands.subcommands === 'object') {
+      for (const [bin, list] of Object.entries(commands.subcommands)) subcommands.set(bin, new Set(list))
+    }
+    index = {
+      programs: new Set(commands.programs ?? []),
+      findWrites: new Set(commands.findWrites ?? []),
+      fdWrites: new Set(commands.fdWrites ?? READ_ONLY_COMMANDS.fdWrites),
+      versionTools: new Set(commands.versionTools ?? READ_ONLY_COMMANDS.versionTools),
+      subcommands,
+    }
+    READ_ONLY_INDEX.set(commands, index)
+  }
+  return index
+}
+
+const GIT_GLOBAL_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env'])
+const GIT_GLOBAL_BOOL_FLAGS = new Set([
+  '--no-pager', '-P', '--paginate', '-p', '--bare', '--no-replace-objects',
+  '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs',
+  '--no-optional-locks', '--no-advice',
+])
+const GIT_BRANCH_BOOL_FLAGS = new Set([
+  '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--show-current',
+  '-l', '--list', '--color', '--no-color', '--abbrev', '--no-abbrev', '--no-column', '-i', '--ignore-case',
+  '--merged', '--no-merged', '--contains', '--no-contains', '--points-at',
+])
+const GIT_BRANCH_VALUE_FLAGS = new Set(['--contains', '--no-contains', '--points-at', '--merged', '--no-merged', '--sort', '--format'])
+const GIT_BRANCH_PREFIX_RE = /^--(?:format|sort|color|abbrev|contains|no-contains|points-at|merged|no-merged|column)=/u
+
+/** @param {readonly string[]} args */
+function isReadOnlyGitBranch(args) {
+  let listing = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--') return listing
+    if (arg === '-l' || arg === '--list') { listing = true; continue }
+    if (GIT_BRANCH_PREFIX_RE.test(arg)) continue
+    if (GIT_BRANCH_VALUE_FLAGS.has(arg)) {
+      // `--merged [commit]` / `--contains [commit]` optionally take a commit ref; consume it if non-flag
+      if (i + 1 < args.length && !args[i + 1].startsWith('-')) i++
+      continue
+    }
+    if (GIT_BRANCH_BOOL_FLAGS.has(arg)) continue
+    if (arg.startsWith('-')) return false
+    // Positional args without `--list` create a branch (`git branch <name>`)
+    if (!listing) return false
+  }
+  return true
+}
+
+/** @param {readonly string[]} args */
+function isReadOnlyGitTag(args) {
+  if (args.length === 0) return true
+  let listing = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '-l' || arg === '--list') { listing = true; continue }
+    if (arg === '-n' || /^-(?:n[0-9]*|i)$/u.test(arg) || arg === '--ignore-case' || arg === '--color' || arg === '--no-color' ||
+        /^--(?:sort|format|color|contains|no-contains|merged|no-merged|points-at)=/u.test(arg)) continue
+    if (arg === '--contains' || arg === '--no-contains' || arg === '--merged' || arg === '--no-merged' || arg === '--points-at' || arg === '--sort' || arg === '--format') {
+      if (i + 1 < args.length && !args[i + 1].startsWith('-')) i++
+      continue
+    }
+    if (arg.startsWith('-')) return false
+    if (!listing) return false
+  }
+  return listing
+}
+
+/** @param {readonly string[]} args */
+function isReadOnlyGitRemote(args) {
+  if (args.length === 0) return true
+  if (args.length === 1) return args[0] === '-v' || args[0] === '--verbose'
+  return args[0] === 'show' || args[0] === 'get-url'
+}
+
+/** @param {string} bin @param {readonly string[]} tokens @param {Set<string>} versionTools */
+function isVersionOrHelpOnly(bin, tokens, versionTools) {
+  if (tokens.length !== 2 || !versionTools.has(bin)) return false
+  const flag = tokens[1]
+  if (flag === '--version' || flag === '--help') return true
+  if (flag === '-V') return bin === 'python' || bin === 'python3' || bin === 'py' || bin === 'rg' || bin === 'fd' || bin === 'jq'
+  if (flag === '-v') return bin === 'node' || bin === 'js' || bin === 'git'
+  if (flag === '-version') return bin === 'sqlite3'
+  return false
+}
+
+/**
+ * Quote-aware shell splitter for `likelyReadOnlyShellCommand`.
+ * Splits on unquoted `&&`, `||`, `;`, `|`, and newlines while rejecting command substitution,
+ * process substitution, read-write redirects (`<>`), heredocs (`<<`), subshells, background `&`,
+ * unclosed quotes, and any output redirection other than `/dev/null` or `&<fd>`.
+ * @param {string} text
+ * @returns {string[][] | null}
+ */
+function splitReadOnlySegments(text) {
+  /** @type {string[][]} */
+  const segments = []
+  /** @type {string[]} */
+  let segment = []
+  let token = ''
+  let hasToken = false
+  /** @type {0 | 39 | 34} */
+  let quote = 0
+  const flushToken = () => {
+    if (hasToken) { segment.push(token); token = ''; hasToken = false }
+  }
+  const flushSegment = () => {
+    flushToken()
+    if (segment.length > 0) { segments.push(segment); segment = [] }
+  }
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    const ch = text.charCodeAt(i)
+    if (quote === 39) {
+      if (ch === 39) quote = 0
+      else token += text[i]
+      continue
+    }
+    if (quote === 34) {
+      if (ch === 34) { quote = 0; continue }
+      if (ch === 96) return null // `...`
+      if (ch === 36 && i + 1 < len && text.charCodeAt(i + 1) === 40) return null // $(
+      if (ch === 92) {
+        if (i + 1 >= len) return null
+        token += text[++i]
+        continue
+      }
+      token += text[i]
+      continue
+    }
+    // Unquoted
+    if (ch === 32 || ch === 9 || ch === 13) { flushToken(); continue }
+    if (ch === 10 || ch === 59) { flushSegment(); continue } // \n or ;
+    if (ch === 35 && !hasToken) { // # comment to end of line
+      while (i + 1 < len && text.charCodeAt(i + 1) !== 10) i++
+      continue
+    }
+    if (ch === 39 || ch === 34) { quote = ch; hasToken = true; continue }
+    if (ch === 92) {
+      if (i + 1 >= len) return null
+      token += text[++i]
+      hasToken = true
+      continue
+    }
+    if (ch === 96) return null // `
+    if (ch === 36 && i + 1 < len && text.charCodeAt(i + 1) === 40) return null // $(
+    if (ch === 40 || ch === 41) return null // ( or )
+    if (ch === 124) { // | or ||
+      if (i + 1 < len && text.charCodeAt(i + 1) === 124) i++
+      flushSegment()
+      continue
+    }
+    if (ch === 38) { // && or &> or background &
+      if (i + 1 < len && text.charCodeAt(i + 1) === 38) { i++; flushSegment(); continue }
+      if (i + 1 < len && text.charCodeAt(i + 1) === 62) {
+        flushToken()
+        i++
+        if (i + 1 < len && (text.charCodeAt(i + 1) === 62 || text.charCodeAt(i + 1) === 124)) i++
+        while (i + 1 < len && (text.charCodeAt(i + 1) === 32 || text.charCodeAt(i + 1) === 9)) i++
+        let target = ''
+        while (i + 1 < len) {
+          const nc = text.charCodeAt(i + 1)
+          if (nc === 32 || nc === 9 || nc === 10 || nc === 13 || nc === 59 || nc === 124 || (nc === 38 && target.length > 0) || nc === 40 || nc === 41) break
+          target += text[++i]
+        }
+        if (target !== '/dev/null' && !/^&[0-9]$/u.test(target)) return null
+        continue
+      }
+      return null // background &
+    }
+    if (ch === 60) { // <
+      if (i + 1 < len) {
+        const next = text.charCodeAt(i + 1)
+        if (next === 62 || next === 40) return null // <> or <(
+        if (next === 60) {
+          // Allow <<< here-string, reject << heredoc
+          if (i + 2 >= len || text.charCodeAt(i + 2) !== 60) return null
+          i += 2
+          flushToken()
+          continue
+        }
+      }
+      flushToken()
+      continue
+    }
+    if (ch === 62) { // >
+      if (i + 1 < len && text.charCodeAt(i + 1) === 40) return null // >(
+      // Drop standalone fd prefix like `2` in `2>/dev/null`
+      if (hasToken && /^[0-9]+$/u.test(token)) { token = ''; hasToken = false }
+      else flushToken()
+      if (i + 1 < len && (text.charCodeAt(i + 1) === 62 || text.charCodeAt(i + 1) === 124)) i++ // >> or >|
+      while (i + 1 < len && (text.charCodeAt(i + 1) === 32 || text.charCodeAt(i + 1) === 9)) i++
+      let target = ''
+      while (i + 1 < len) {
+        const nc = text.charCodeAt(i + 1)
+        if (nc === 32 || nc === 9 || nc === 10 || nc === 13 || nc === 59 || nc === 124 || (nc === 38 && target.length > 0) || nc === 40 || nc === 41) break
+        target += text[++i]
+      }
+      if (target !== '/dev/null' && !/^&[0-9]$/u.test(target)) return null
+      continue
+    }
+    token += text[i]
+    hasToken = true
+  }
+  if (quote !== 0) return null
+  flushSegment()
+  return segments.length > 0 ? segments : null
+}
+
+/**
  * Whether a shell command only reads, by its programs (`read-only-commands.mjs`: plain data
  * clients can read too) and the absence of output redirection, `find -delete|-exec` and command
  * substitution. Conservative: anything it does not know is not read-only. It never decides what a
@@ -712,30 +942,66 @@ const hasCommittedAccount = (/** @type {OsApp} */ app, /** @type {string} */ top
  */
 /** @param {string | null} [cmd] @param {readonly unknown[] | null} [argv] @param {typeof READ_ONLY_COMMANDS} [commands] */
 export function likelyReadOnlyShellCommand(cmd = null, argv = null, commands = READ_ONLY_COMMANDS) {
+  const index = readOnlyIndex(commands)
   const readOnly = (/** @type {readonly string[]} */ tokens) => {
     const bin = String(tokens[0] ?? '').split('/').at(-1) ?? ''
-    if (commands.programs.includes(bin)) return true
-    if (bin === 'find') return !tokens.some(t => commands.findWrites.includes(t))
-    // `sort -o FILE` (also `-ro FILE`, `--output=FILE`) and `uniq IN OUT` write a file
-    if (bin === 'sort') return !tokens.some(t => /^(?:-[a-z]*o|--o)/iu.test(t))
-    if (bin === 'uniq') return tokens.slice(1).filter(t => !t.startsWith('-')).length < 2
-    if (bin === 'sqlite3') return tokens.some(t => t === '-readonly' || t === '--readonly' || t === '--version')
-    const sub = Object.hasOwn(commands.subcommands, bin) ? /** @type {Readonly<Record<string, readonly string[]>>} */ (commands.subcommands)[bin] : undefined
-    return sub !== undefined && tokens.length > 1 && sub.includes(String(tokens[1]))
+    if (!bin) return false
+    if (isVersionOrHelpOnly(bin, tokens, index.versionTools)) return true
+    if (bin === 'jq') {
+      return !tokens.slice(1).some(t => t === '-i' || t === '--in-place' || /^-[A-Za-z]*i/u.test(t))
+    }
+    if (index.programs.has(bin)) return true
+    if (bin === 'env') return tokens.length === 1
+    if (bin === 'command') return tokens.length >= 3 && (tokens[1] === '-v' || tokens[1] === '-V')
+    if (bin === 'find') return !tokens.some(t => index.findWrites.has(t))
+    if (bin === 'fd') {
+      return !tokens.slice(1).some(t => index.fdWrites.has(t) || t.startsWith('--exec=') || t.startsWith('--exec-batch=') || /^-[A-Za-z]*[xX]/u.test(t))
+    }
+    // `sort -o FILE` (also `-ro FILE`, `--output=FILE`), `shuf -o FILE`, and `uniq IN OUT` write a file
+    if (bin === 'sort' || bin === 'shuf') return !tokens.some(t => /^(?:-[a-z]*o|--o)/iu.test(t))
+    if (bin === 'uniq') {
+      let pos = 0
+      for (let i = 1; i < tokens.length; i++) if (!tokens[i].startsWith('-')) pos++
+      return pos < 2
+    }
+    if (bin === 'sed') {
+      return !tokens.slice(1).some(t =>
+        t === '-i' || t === '--in-place' || t.startsWith('--in-place=') || /^-[A-Za-z]*i/u.test(t) ||
+        t === '-f' || t === '--file' || t.startsWith('--file=') || /^-[A-Za-z]*f/u.test(t) ||
+        /(?:^|[;\s0-9$,/])w\s+\S/iu.test(t))
+    }
+    if (bin === 'sqlite3') return tokens.some(t => t === '-readonly' || t === '--readonly' || t === '--version' || t === '-version')
+    if (bin === 'git') {
+      let i = 1
+      while (i < tokens.length) {
+        const t = tokens[i]
+        if (t === '--version' || t === '-v' || t === '--help') return i === tokens.length - 1
+        if (GIT_GLOBAL_BOOL_FLAGS.has(t) || /^--(?:git-dir|work-tree|namespace|config-env)=/u.test(t)) { i++; continue }
+        if (GIT_GLOBAL_VALUE_FLAGS.has(t) && i + 1 < tokens.length) { i += 2; continue }
+        break
+      }
+      if (i >= tokens.length) return false
+      const subcmd = tokens[i]
+      const rest = tokens.slice(i + 1)
+      if (rest.some(t => t === '--output' || t.startsWith('--output='))) return false
+      if (subcmd === 'branch') return isReadOnlyGitBranch(rest)
+      if (subcmd === 'tag') return isReadOnlyGitTag(rest)
+      if (subcmd === 'remote') return isReadOnlyGitRemote(rest)
+      if (subcmd === 'reflog') return rest.length === 0 || rest[0] === 'show' || rest[0].startsWith('-')
+      return index.subcommands.get('git')?.has(subcmd) === true
+    }
+    const sub = index.subcommands.get(bin)
+    return sub !== undefined && tokens.length > 1 && sub.has(String(tokens[1]))
   }
   const checkCmd = (/** @type {string | null | undefined} */ raw) => {
     const text = String(raw ?? '').trim()
-    if (!text || /`|\$\(|<\(|>\(/u.test(text)) return false
-    // Output redirection (`>`, `>>`, `2>`, `&>`, `>|`) anywhere but to /dev/null or another descriptor
-    if (/(?:^|[^<>])(?:[0-9&]?>[>|]?)\s*(?!\/dev\/null\b|&[0-9]\b)\S/u.test(text)) return false
-    for (const segment of text.split(/&&|\|\||[;|\n]/u)) {
-      const tokens = segment.trim().split(/\s+/u).filter(Boolean)
+    if (!text) return false
+    const segments = splitReadOnlySegments(text)
+    if (segments === null) return false
+    for (const tokens of segments) {
       let i = 0
       while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[i])) i++
-      if (i >= tokens.length) {
-        if (tokens.length > 0) return false
-        continue
-      }
+      if (i >= tokens.length) return false
       if (!readOnly(tokens.slice(i))) return false
     }
     return true
@@ -743,7 +1009,7 @@ export function likelyReadOnlyShellCommand(cmd = null, argv = null, commands = R
   if (Array.isArray(argv) && argv.length > 0) {
     const tokens = argv.map(String)
     const bin = tokens[0].split('/').at(-1)
-    if (bin === 'sh' && tokens[1] === '-c' && tokens.length >= 3) {
+    if ((bin === 'sh' || bin === 'bash') && tokens[1] === '-c' && tokens.length >= 3) {
       if (tokens.length >= 5 && tokens[2].includes('eval "$1"')) return checkCmd(tokens[4])
       if (tokens.length === 3) return checkCmd(tokens[2])
     }
@@ -899,7 +1165,16 @@ async function runCommand(app, {
     ...(env !== null ? { env } : {}),
     ...(accountName !== null ? { name: accountName } : {}),
   }
-  const capability = await osWriteCapability(app, topic, domain, writes)
+  const isBranch = typeof app.sync !== 'function'
+  const simulateFirst = !isBranch && typeof app.simulate === 'function' && (ephemeral === 'always' ||
+    (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
+  const skipAccountCount = !simulateFirst || ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
+  const [capability, before] = skipAccountCount
+    ? [await osWriteCapability(app, topic, domain, writes), null]
+    : await Promise.all([
+      osWriteCapability(app, topic, domain, writes),
+      /** @type {Promise<{ count: number } | null>} */ (app.query(topic, { query: 'accountCount' })),
+    ])
   const runInput = {
     command,
     ...(capability.length > 0 ? { writes: capability } : {}),
@@ -912,7 +1187,7 @@ async function runCommand(app, {
   const updates = [{ topic, command: 'run', input: runInput }]
   const stoppable = signal === undefined ? {} : { signal }
   let tried = {}
-  if (typeof app.sync !== 'function') {
+  if (isBranch) {
     const preview = await submitOperation(app, { operationId: id, updates, ...stoppable })
     if (!preview.accepted) {
       return { operationId: id, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
@@ -921,11 +1196,7 @@ async function runCommand(app, {
     const run = /** @type {RunRecord | undefined} */ (preview.outcomes?.[0]?.result)
     return { operationId: id, result: run?.result ?? null, wrote: run?.wrote, ephemeral: true, modified: isOsRunModifying(st, /** @type {RanOutcome | undefined} */ (preview.outcomes?.[0])) }
   }
-  const simulateFirst = typeof app.simulate === 'function' && (ephemeral === 'always' ||
-    (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
   if (simulateFirst && app.simulate) {
-    const skipAccountCount = ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
-    const before = skipAccountCount ? null : /** @type {{ count: number } | null} */ (await app.query(topic, { query: 'accountCount' }))
     const sim = await app.simulate({ updates, operationId: id, ...stoppable })
       .catch(async error => { throw await notRecorded(app, error, id) })
     const simState = /** @type {OsState | undefined} */ (sim.states?.[topic]), ran = /** @type {RunRecord | undefined} */ (sim.outcomes?.[0]?.result)
