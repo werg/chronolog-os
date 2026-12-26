@@ -152,6 +152,8 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   // Reopened with an empty store by a peer that believes who submitted, as the desktop's devices do:
   // it reads the log afresh, runs none of the steps, and imports numpy in a kernel of its own.
   open = false
+  // What a step came to can be 14 MB, which goes to the host after the write. Whoever finds only the claim runs the step.
+  await other.session.publishContent([...new Set(other.session.derivationAnswers().flatMap(answer => [answer.outputRoot, answer.readsRoot]).map(root => parseCasRef(root)))])
   await other.close()
   const reopened = await g.open({ policy: { mode: 'trust', trustedSigners: '*', threshold: 1 }, attest: 'own' })
   t.after(() => reopened.close())
