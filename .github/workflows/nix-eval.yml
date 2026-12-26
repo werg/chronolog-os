@@ -8,9 +8,9 @@ on:
       - 'flake.lock'
       - 'rust-toolchain.toml'
       - 'packages/nix-eval/**'
-      - 'scripts/build-nix-eval.mjs'
-      - 'scripts/nix-trace-reads.mjs'
-      - 'tests/nix-eval.test.mjs'
+      - 'scripts/build-nix-eval.ts'
+      - 'scripts/nix-trace-reads.ts'
+      - 'tests/nix-eval.test.ts'
       - '.github/workflows/nix-eval.yml'
   push:
     branches: [main]
@@ -18,9 +18,9 @@ on:
       - 'flake.lock'
       - 'rust-toolchain.toml'
       - 'packages/nix-eval/**'
-      - 'scripts/build-nix-eval.mjs'
-      - 'scripts/nix-trace-reads.mjs'
-      - 'tests/nix-eval.test.mjs'
+      - 'scripts/build-nix-eval.ts'
+      - 'scripts/nix-trace-reads.ts'
+      - 'tests/nix-eval.test.ts'
       - '.github/workflows/nix-eval.yml'
 
 concurrency:
@@ -46,6 +46,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Build nix.wasm and pack nixpkgs
-        run: node scripts/build-nix-eval.mjs
+        run: node scripts/build-nix-eval.ts
       - name: Evaluate in an OS
-        run: node scripts/test-strict.mjs --group nix-eval
+        run: node scripts/test-strict.ts --group nix-eval

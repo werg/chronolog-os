@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+// Run on a third runner. Recompute every digest from both artifacts, without
+// relying on a builder-provided manifest or loading any guest code.
+import { createHash } from 'node:crypto'
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { admitWasmProgram } from '../packages/wasm-os/src/wasm-admit.ts'
+
+export const starter = ['chronolog-shell', 'chronolog-tools', 'pkg-build', 'jq', 'wasm-tools', 'rg', 'fd', 'rustc', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
+export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']
+/** What scripts/build-tools-job.mjs makes a job program of: no command itself. */
+export const jobSources = ['js-job']
+export const expectedFiles = [...starter, ...specialty, ...jobSources].map(name => name + '.wasm').concat('dot.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
+
+function inspect(dir: string, filename: string) {
+  const path = resolve(dir, filename)
+  if (!lstatSync(path).isFile()) throw new Error('Expected a regular file ' + filename)
+  const bytes = readFileSync(path)
+  if (filename.endsWith('.wasm')) {
+    try { admitWasmProgram(bytes, { profile: 'runtime' }) } catch (cause) { throw new Error('Unexpected command ABI in ' + filename, { cause }) }
+  }
+  return { bytes, hash: createHash('sha256').update(bytes).digest('hex') }
+}
+
+export function verifyWasiBuilds(left: string, right: string, output: string) {
+  for (const dir of [left, right]) {
+    if (JSON.stringify(readdirSync(dir).sort()) !== JSON.stringify(expectedFiles)) {
+      throw new Error('Unexpected or missing artifacts in ' + dir)
+    }
+  }
+  const differences: string[] = []
+  const lines = expectedFiles.map(filename => {
+    const a = inspect(left, filename)
+    const b = inspect(right, filename)
+    if (!a.bytes.equals(b.bytes)) {
+      const common = Math.min(a.bytes.length, b.bytes.length)
+      let offset = 0
+      while (offset < common && a.bytes[offset] === b.bytes[offset]) offset++
+      differences.push(`Non-reproducible output ${filename} at byte offset ${offset}\n` +
+        `  ${left}  ${a.bytes.length} bytes  sha256=${a.hash}\n` +
+        `  ${right}  ${b.bytes.length} bytes  sha256=${b.hash}`)
+    }
+    return a.hash + '  ' + filename + '\n'
+  })
+  if (differences.length) throw new Error(differences.join('\n'))
+  // Emit nothing on mismatch. A stale release directory cannot be reused.
+  mkdirSync(output)
+  for (const name of expectedFiles) copyFileSync(resolve(left, name), resolve(output, name))
+  writeFileSync(resolve(output, 'SHA256SUMS'), lines.join(''))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.length !== 5) throw new Error('Usage: verify-wasi-builds.mjs first second output')
+  const [left, right, output] = (process.argv.slice(2) as [string, string, string])
+  verifyWasiBuilds(left, right, output)
+}

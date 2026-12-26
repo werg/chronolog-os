@@ -4,7 +4,7 @@
     "noImplicitAny": true,
     "tsBuildInfoFile": ".cache/typecheck/strict.tsbuildinfo"
   },
-  "include": ["packages/*/src", "packages/nix-autoport/*.mjs", "packages/nix-eval/*.mjs", "packages/core", "types/*.d.ts"],
+  "include": ["packages/*/src", "packages/nix-autoport/*.ts", "packages/nix-autoport/clang/*.ts", "packages/nix-eval/*.ts", "packages/core", "types/*.d.ts"],
   // Build inputs of the published image, hashed whole into its recipe: a comment there would rebuild it.
   "exclude": ["**/node_modules", "**/artifacts", "**/target", "**/build", "**/dist", "packages/nix-autoport/postprocess.mjs", "packages/nix-autoport/python"]
 }

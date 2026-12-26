@@ -42,8 +42,8 @@ jobs:
           if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- \
             'flake.*' rust-toolchain.toml package-lock.json packages/specialty packages/wasi-posix/include \
             packages/wasm-os/crates 'packages/wasm-os/Cargo.*' 'packages/wasm-os/*.nix' \
-            packages/nix-autoport/python packages/nix-autoport/clang tests/fixtures/python-extension \
-            'scripts/build-*.mjs' scripts/package_notices.py scripts/verify-wasi-builds.mjs \
+            packages/nix-autoport/python packages/nix-autoport/clang packages/nix-autoport/rust-toolchain tests/fixtures/python-extension \
+            'scripts/build-*.ts' scripts/package_notices.py scripts/verify-wasi-builds.ts \
             .github/actions/wasi-output .github/workflows/reproducible-wasi.yml; then
             echo 'verify=true' >> "$GITHUB_OUTPUT"
           fi
@@ -128,16 +128,16 @@ jobs:
           done
           mkdir -p packages/wasm-os/target
           cp verified/js-job.wasm packages/wasm-os/target/
-          node scripts/build-tools-job.mjs
+          node scripts/build-tools-job.ts
       - run: npm run chronolog:check
       - run: npm run check:consistency
       - name: Fetch and verify the indexed compiler before packing
         if: hashFiles('packages/nix-autoport/clang.json') != ''
-        run: node scripts/fetch-clang-image.mjs
+        run: node scripts/fetch-clang-image.ts
       - name: Test and retain all four Wasm OS archives
         run: |
           set -euo pipefail
-          node scripts/check-wasm-os-package.mjs --release-dir dist
+          node scripts/check-wasm-os-package.ts --release-dir dist
           archives=(dist/chronolog-wasm-os-*.tgz)
           test "${#archives[@]}" -eq 4
           for archive in "${archives[@]}"; do
@@ -145,7 +145,7 @@ jobs:
           done
       - name: Reject a conflicting npm version before publishing to any destination
         if: github.event_name != 'workflow_dispatch' || inputs.publish
-        run: node scripts/check-npm-release.mjs dist/chronolog-wasm-os-{[0-9]*,apps-*,tools-*}.tgz
+        run: node scripts/check-npm-release.ts dist/chronolog-wasm-os-{[0-9]*,apps-*,tools-*}.tgz
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/chronolog-wasm-os-*.tgz
@@ -178,7 +178,7 @@ jobs:
           path: dist
       - name: Build canonical OS catalog
         id: catalog
-        run: node scripts/record-release.mjs catalog dist "$GITHUB_SHA" > os.json
+        run: node scripts/record-release.ts catalog dist "$GITHUB_SHA" > os.json
       - uses: actions/upload-artifact@v7
         with:
           name: os-catalog-${{ github.sha }}
@@ -307,7 +307,7 @@ jobs:
           echo '{"name":"consumer","private":true}' > "$consumer/package.json"
           npm install --prefix "$consumer" --ignore-scripts --registry=https://registry.npmjs.org \
             "${specs[@]}" "@chronolog/peer-session@${session_ver}" "$PWD"/dist/chronolog-wasm-os-nixpkgs-*.tgz
-          node --input-type=module -e 'import { checkInstalled } from "./scripts/check-wasm-os-package.mjs"; checkInstalled(process.argv[1])' "$consumer"
+          node --input-type=module -e 'import { checkInstalled } from "./scripts/check-wasm-os-package.ts"; checkInstalled(process.argv[1])' "$consumer"
 
   # Runs after publication and registry verification, so a failure cannot block either; it fails
   # the run so an unrecorded catalog is visible and re-running this job records it.
@@ -331,7 +331,7 @@ jobs:
       - name: Record verified OS catalog on Chronolog release log
         env:
           RELEASE_CHANNELS: ${{ vars.RELEASE_CHANNELS }}
-        run: node scripts/record-release.mjs record os.json
+        run: node scripts/record-release.ts record os.json
 
   publish-canary:
     if: (startsWith(github.ref, 'refs/heads/canary/') || (github.event_name == 'workflow_dispatch' && inputs.canary)) && github.repository == 'werg/chronolog-os'

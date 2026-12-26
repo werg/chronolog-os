@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+// What a test's host vouches for (`sharedImageContent`). A list that left out a descriptor's image
+// once made the host refuse every write that linked a file of it.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { ContentAddressedStore, MemoryBytesStore, parseCasRef, putWasiImage } from '@chronolog/peer-session/kernel'
+import { putJobProgram } from '../packages/wasm-os/src/jobs.ts'
+import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.ts'
+import { continuationProgram, sharedImageContent } from './job-helpers.ts'
+
+test('a host that holds a descriptor vouches for the files of the image it names, and never for an image with a file missing', async () => {
+  const store = new MemoryBytesStore(), cas = new ContentAddressedStore({ store })
+  const program = join(PREINSTALLED_DIR, 'jobs/bc-dc.continuation')
+  const stored = continuationProgram(program)
+  const file = await cas.put(new TextEncoder().encode('a file of the image'), [], 'public')
+  const describe = async (links: string[]) => {
+    const tree = `cas:sha256-${await cas.put(new TextEncoder().encode(`a package of ${links.length}`), links, 'public')}`
+    return putJobProgram(cas, stored, { image: await putWasiImage(cas, { tool: tree }) })
+  }
+  const descriptor = await describe([file])
+  const { whole } = await sharedImageContent(store, { descriptors: [descriptor] })
+  assert.deepEqual(await whole([file, parseCasRef(descriptor), '0'.repeat(64)]), [true, true, false])
+  const absent = 'e'.repeat(64)
+  await assert.rejects(sharedImageContent(store, { descriptors: [await describe([file, absent])] }), new RegExp(`SHARED_IMAGE_INCOMPLETE:1 of \\d+ nodes are not in the store, such as ${absent}`, 'u'))
+})

@@ -31,7 +31,8 @@ clang-image-*.tar.zst
 
 # TypeScript incremental state (npm run typecheck)
 /.cache/
-# Declarations generated from the source (scripts/build-types.mjs)
+# Built JS and declarations generated from the source (scripts/build-types.ts)
 /packages/wasm-os/types/
+/packages/wasm-os/dist/
 # CPython's own test suite, fetched by scripts/cpython-tests.mjs
 /.cpython-tests/

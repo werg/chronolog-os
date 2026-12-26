@@ -8,9 +8,9 @@
   "include": ["scripts", "tests", "packages", "verification", "types/*.d.ts"],
   "exclude": [
     "**/node_modules", "**/artifacts", "**/target", "**/build", "**/dist",
-    "scripts/desktop-apps/*-view.mjs", "scripts/desktop-apps/emport/page.mjs",
+    "scripts/desktop-apps/*-view.ts", "scripts/desktop-apps/emport/page.ts",
     "packages/nix-autoport/jobs",
-    // Node steps of the Python image recipe, hashed into the published image; typed in tests/python-recipe.d.mts
+    // Node steps of the Python image recipe, hashed into the published image; typed in sibling .d.mts files
     "packages/nix-autoport/python/collect.mjs", "packages/nix-autoport/python/image.mjs",
     "packages/nix-autoport/python/pyext-link.mjs", "packages/nix-autoport/python/pyext-object.mjs", "packages/nix-autoport/python/smoke.mjs", "packages/nix-autoport/python/wheel.mjs", "packages/wasm-os/crates"
   ]

@@ -24,21 +24,25 @@ jobs:
       # The image's C/C++ toolchain is not committed: fetch the archive clang.json names, checked by
       # its sha256 and file by file (fails until CLANG_IMAGE_ARCHIVE is pinned). With no clang.json
       # the image has no toolchain to fetch, and the clang group below fails on its absence.
-      - name: Fetch the image's Clang (scripts/fetch-clang-image.mjs)
-        run: if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.mjs; fi
-      - run: node scripts/check-wasm-os-package.mjs
+      - name: Fetch the image's Clang (scripts/fetch-clang-image.ts)
+        run: if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.ts; fi
+      - name: Verify the image's Rust 1.90.0 toolchain index is present
+        run: test -f packages/nix-autoport/rust.json && test -f packages/nix-autoport/artifacts/rust/bin/mrustc.wasm
+      - name: Populate Cargo registry cache for in-sandbox Rust crate tests
+        run: cargo metadata --locked --manifest-path packages/wasm-os/Cargo.toml --format-version 1 >/dev/null
+      - run: node scripts/check-wasm-os-package.ts
       - run: npm run check:consistency
-      - run: node scripts/test-strict.mjs --group portable
+      - run: node scripts/test-strict.ts --group portable
       - name: Re-run engine moves with the pinned Stockfish build the Desktop Chess app ships
         env:
           CHESS_UPSTREAM_DIR: ${{ runner.temp }}/chess-upstream
         run: |
-          node scripts/desktop-apps/chess.mjs fetch
-          node scripts/test-strict.mjs --group chess-engine
+          node scripts/desktop-apps/chess.ts fetch
+          node scripts/test-strict.ts --group chess-engine
       - name: Compile, link and run C and C++ in the OS with the image's Clang (packages/nix-autoport/clang.json)
-        run: node scripts/test-strict.mjs --group clang
+        run: node scripts/test-strict.ts --group clang
       - name: Run the image's CPython through the shell and signed VFS
-        run: node scripts/test-strict.mjs --group python
+        run: node scripts/test-strict.ts --group python
 
   bench-os:
     # Its own job, so a failure elsewhere never skips the performance budgets. OS flows run on
@@ -53,7 +57,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
-      - run: node scripts/fetch-clang-image.mjs
+      - run: node scripts/fetch-clang-image.ts
       - name: Require the OS performance budgets (finality waits 0)
         shell: bash
         run: npm run bench:os:check 2>&1 | tee bench-os.log

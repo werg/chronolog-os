@@ -35,7 +35,7 @@ jobs:
         env:
           CHAOS_SEEDS: ${{ github.event_name == 'schedule' && '7,31,13,23,91' || '7,31' }}
           CHAOS_STEPS: ${{ github.event_name == 'schedule' && '100' || '45' }}
-        run: node scripts/test-strict.mjs --group chaos
+        run: node scripts/test-strict.ts --group chaos
 
   rust:
     runs-on: ubuntu-24.04

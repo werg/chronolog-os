@@ -1,5 +1,5 @@
 name: OS image files
-description: Fetch and check the preinstalled image's files (scripts/fetch-os-image.mjs), with the archive cached by its index
+description: Fetch and check the preinstalled image's files (scripts/fetch-os-image.ts), with the archive cached by its index
 runs:
   using: composite
   steps:
@@ -9,4 +9,4 @@ runs:
         key: os-image-${{ hashFiles('**/packages/nix-autoport/image-files.json') }}
     - shell: bash
       working-directory: ${{ github.action_path }}/../../..
-      run: node scripts/fetch-os-image.mjs
+      run: node scripts/fetch-os-image.ts

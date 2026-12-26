@@ -17,21 +17,21 @@ on:
       - 'packages/wasi-posix/include/**'
       - 'packages/wasi-posix/src/**'
       - 'packages/wasi-posix/Makefile'
-      - 'packages/wasm-os/src/cpython.mjs'
-      - 'packages/wasm-os/src/python-libs.mjs'
-      - 'packages/wasm-os/src/python-node.mjs'
-      - 'packages/wasm-os/src/jobs.mjs'
-      - 'packages/wasm-os/src/env.mjs'
-      - 'packages/wasm-os/src/preinstalled.mjs'
-      - 'scripts/build-python-image.mjs'
-      - 'scripts/build-job-programs.mjs'
-      - 'scripts/build-python-job-builds.mjs'
-      - 'scripts/fetch-clang-image.mjs'
-      - 'tests/python-extension-jobs.test.mjs'
-      - 'tests/python-wheels-runtime.test.mjs'
-      - 'tests/python-pip-drive.test.mjs'
+      - 'packages/wasm-os/src/cpython.ts'
+      - 'packages/wasm-os/src/python-libs.ts'
+      - 'packages/wasm-os/src/python-node.ts'
+      - 'packages/wasm-os/src/jobs.ts'
+      - 'packages/wasm-os/src/env.ts'
+      - 'packages/wasm-os/src/preinstalled.ts'
+      - 'scripts/build-python-image.ts'
+      - 'scripts/build-job-programs.ts'
+      - 'scripts/build-python-job-builds.ts'
+      - 'scripts/fetch-clang-image.ts'
+      - 'tests/python-extension-jobs.test.ts'
+      - 'tests/python-wheels-runtime.test.ts'
+      - 'tests/python-pip-drive.test.ts'
       - 'tests/fixtures/python-extension/**'
-      - 'tests/python-sdist-build.test.mjs'
+      - 'tests/python-sdist-build.test.ts'
       - 'tests/fixtures/python-sdist/**'
       - '.github/workflows/python-image.yml'
   push:
@@ -46,21 +46,21 @@ on:
       - 'packages/wasi-posix/include/**'
       - 'packages/wasi-posix/src/**'
       - 'packages/wasi-posix/Makefile'
-      - 'packages/wasm-os/src/cpython.mjs'
-      - 'packages/wasm-os/src/python-libs.mjs'
-      - 'packages/wasm-os/src/python-node.mjs'
-      - 'packages/wasm-os/src/jobs.mjs'
-      - 'packages/wasm-os/src/env.mjs'
-      - 'packages/wasm-os/src/preinstalled.mjs'
-      - 'scripts/build-python-image.mjs'
-      - 'scripts/build-job-programs.mjs'
-      - 'scripts/build-python-job-builds.mjs'
-      - 'scripts/fetch-clang-image.mjs'
-      - 'tests/python-extension-jobs.test.mjs'
-      - 'tests/python-wheels-runtime.test.mjs'
-      - 'tests/python-pip-drive.test.mjs'
+      - 'packages/wasm-os/src/cpython.ts'
+      - 'packages/wasm-os/src/python-libs.ts'
+      - 'packages/wasm-os/src/python-node.ts'
+      - 'packages/wasm-os/src/jobs.ts'
+      - 'packages/wasm-os/src/env.ts'
+      - 'packages/wasm-os/src/preinstalled.ts'
+      - 'scripts/build-python-image.ts'
+      - 'scripts/build-job-programs.ts'
+      - 'scripts/build-python-job-builds.ts'
+      - 'scripts/fetch-clang-image.ts'
+      - 'tests/python-extension-jobs.test.ts'
+      - 'tests/python-wheels-runtime.test.ts'
+      - 'tests/python-pip-drive.test.ts'
       - 'tests/fixtures/python-extension/**'
-      - 'tests/python-sdist-build.test.mjs'
+      - 'tests/python-sdist-build.test.ts'
       - 'tests/fixtures/python-sdist/**'
       - '.github/workflows/python-image.yml'
 
@@ -100,7 +100,7 @@ jobs:
         with:
           package: extension
       - name: Import a C extension in a CPython job on the dynamic interpreter, run the wheelhouse's numpy, pandas, scipy and matplotlib, and %pip install numpy onto the drive
-        run: node scripts/test-strict.mjs --group python-dynamic
+        run: node scripts/test-strict.ts --group python-dynamic
 
   python-build:
     runs-on: ubuntu-24.04
@@ -131,12 +131,12 @@ jobs:
             {
               cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
               cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
-              sha256sum scripts/build-python-image.mjs scripts/build-python-job-builds.mjs scripts/build-job-programs.mjs \
+              sha256sum scripts/build-python-image.ts scripts/build-python-job-builds.ts scripts/build-job-programs.ts \
                 packages/nix-autoport/jobs.json packages/nix-autoport/python.json \
-                packages/wasm-os/src/python-libs.mjs packages/wasm-os/src/python-node.mjs \
-                packages/wasm-os/src/cpython.mjs \
-                packages/wasm-os/src/jobs.mjs packages/wasm-os/src/preinstalled.mjs \
-                packages/wasm-os/src/env.mjs package-lock.json
+                packages/wasm-os/src/python-libs.ts packages/wasm-os/src/python-node.ts \
+                packages/wasm-os/src/cpython.ts \
+                packages/wasm-os/src/jobs.ts packages/wasm-os/src/preinstalled.ts \
+                packages/wasm-os/src/env.ts package-lock.json
             } | sha256sum | cut -d' ' -f1
           )
           echo "key=python-image-v2-$digest" >> "$GITHUB_OUTPUT"
@@ -153,10 +153,10 @@ jobs:
           key: ${{ steps.python-image-key.outputs.key }}
       - name: Build python.json and pre-lowered extension modules on cache miss
         if: steps.python-image-cache.outputs.cache-hit != 'true'
-        run: node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
+        run: node scripts/build-python-image.ts --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
         run: |
           # The index names the committed image's files; this image was just built.
-          node scripts/pack-os-image.mjs --no-tool-builds --out "$RUNNER_TEMP/image"
-          node scripts/fetch-clang-image.mjs
-          node scripts/test-strict.mjs --group python-build
+          node scripts/pack-os-image.ts --no-tool-builds --out "$RUNNER_TEMP/image"
+          node scripts/fetch-clang-image.ts
+          node scripts/test-strict.ts --group python-build

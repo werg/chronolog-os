@@ -6,8 +6,8 @@
     "tsBuildInfoFile": ".cache/typecheck/browser.tsbuildinfo"
   },
   "include": [
-    "scripts/desktop-apps/*-view.mjs", "scripts/desktop-apps/emport/page.mjs",
-    "scripts/desktop-apps/bridge.mjs", "scripts/desktop-apps/history.mjs", "scripts/desktop-apps/puzzle-theme.mjs",
+    "scripts/desktop-apps/*-view.ts", "scripts/desktop-apps/emport/page.ts",
+    "scripts/desktop-apps/bridge.ts", "scripts/desktop-apps/history.ts", "scripts/desktop-apps/puzzle-theme.ts",
     "types/browser", "types/es-next.d.ts", "types/injected-globals.d.ts"
   ]
 }

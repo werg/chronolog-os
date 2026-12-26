@@ -3,11 +3,11 @@
   "compilerOptions": {
     "noEmit": false,
     "declaration": true,
-    "emitDeclarationOnly": true,
+    "emitDeclarationOnly": false,
     "incremental": false,
     "tsBuildInfoFile": null,
     "rootDir": "packages/wasm-os/src",
-    "outDir": "packages/wasm-os/types"
+    "outDir": "packages/wasm-os/dist"
   },
   "include": ["packages/wasm-os/src", "types/*.d.ts"]
 }

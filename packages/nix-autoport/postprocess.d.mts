@@ -1,6 +1,6 @@
 // Handwritten because postprocess.mjs is hashed into the published image's recipe, so it cannot carry JSDoc.
 
-import type { Dropped, OutputBinary, OutputManifest } from '../wasm-os/src/nix/binary.mjs'
+import type { Dropped, OutputBinary, OutputManifest } from '../wasm-os/src/nix/binary.ts'
 export type { Dropped, OutputBinary, OutputManifest }
 
 export function fileKind(bytes: Uint8Array): 'wasm' | 'elf' | 'script' | null

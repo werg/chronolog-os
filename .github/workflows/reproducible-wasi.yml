@@ -16,23 +16,25 @@ on:
       - 'packages/wasm-os/artifacts/**'
       - 'packages/wasm-os-tools/**'
       - 'packages/wasm-os-apps/**'
-      - 'scripts/check-wasm-os-package.mjs'
+      - 'scripts/check-wasm-os-package.ts'
       - 'package*.json'
       - 'packages/wasm-os/Cargo.*'
       - 'packages/wasm-os/*.nix'
-      - 'scripts/build-*.mjs'
-      - 'scripts/fetch-clang-image.mjs'
-      - 'scripts/fetch-os-image.mjs'
-      - 'scripts/tar.mjs'
+      - 'scripts/build-*.ts'
+      - 'scripts/fetch-clang-image.ts'
+      - 'scripts/fetch-os-image.ts'
+      - 'scripts/tar.ts'
       - 'packages/nix-autoport/image-files.json'
       - '.github/actions/os-image/**'
       - 'scripts/package_notices.py'
-      - 'tests/specialty*.test.mjs'
-      - 'tests/core-*.test.mjs'
+      - 'tests/specialty*.test.ts'
+      - 'tests/core-*.test.ts'
       - 'packages/nix-autoport/clang/**'
       - 'packages/nix-autoport/python/**'
-      - 'scripts/verify-wasi-builds.mjs'
-      - 'scripts/test-strict.mjs'
+      - 'packages/nix-autoport/rust-toolchain/**'
+      - 'packages/nix-autoport/rust.json'
+      - 'scripts/verify-wasi-builds.ts'
+      - 'scripts/test-strict.ts'
       - '.github/workflows/reproducible-wasi.yml'
 
 concurrency:
@@ -89,10 +91,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Compare all interactive applications and manifests with their checked-in bytes
-        run: node scripts/build-interactive-apps.mjs --check --prebuilt interactive
+        run: node scripts/build-interactive-apps.ts --check --prebuilt interactive
       - name: Prepare pinned Python libraries and interpreter
         run: |
-          node packages/core/python.mjs python
+          node packages/core/python.ts python
           (cd python && sha256sum *.zip cpython.wasm > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
@@ -145,7 +147,7 @@ jobs:
       - uses: ./.github/actions/os-image
       - name: Require a byte-identical and complete command set
         run: |
-          node scripts/verify-wasi-builds.mjs first second verified
+          node scripts/verify-wasi-builds.ts first second verified
       - name: Exercise the verified builds in the log
         run: |
           mkdir -p packages/specialty/artifacts
@@ -155,20 +157,20 @@ jobs:
           cp verified/{chronolog-tools,pkg-build,jq,wasm-tools,rg,fd,tendril-build,sqlite3,tree-sitter,js,wcc}.wasm packages/wasm-os-tools/artifacts/
           mkdir -p packages/wasm-os/target
           cp verified/js-job.wasm packages/wasm-os/target/
-          node scripts/build-tools-job.mjs
-          node scripts/fetch-clang-image.mjs
-          node scripts/check-wasm-os-package.mjs --artifacts-only
+          node scripts/build-tools-job.ts
+          node scripts/fetch-clang-image.ts
+          node scripts/check-wasm-os-package.ts --artifacts-only
           cp verified/{dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
           unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
-          node scripts/test-strict.mjs --group specialty
-          node packages/specialty/duckdb/build.mjs --test-native
+          node scripts/test-strict.ts --group specialty
+          node packages/specialty/duckdb/build.ts --test-native
           # The same bytes as in the commit: the workflow "Wasm apps and OS performance" runs these tests on it.
           if ! git diff --stat --exit-code -- packages/wasm-os/artifacts packages/wasm-os-tools/artifacts; then
-            node scripts/test-strict.mjs --group portable
+            node scripts/test-strict.ts --group portable
           fi
-          CORE_PYTHON_DIR=python node scripts/test-strict.mjs --group core-python
-          node packages/core/release.mjs --verified verified --python python --version 0.0.0-test --presets web,python,systems --out trial-locks
+          CORE_PYTHON_DIR=python node scripts/test-strict.ts --group core-python
+          node packages/core/release.ts --verified verified --python python --version 0.0.0-test --presets web,python,systems --out trial-locks
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wasi-verified-${{ github.sha }}

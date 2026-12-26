@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: MIT
+// Root by consensus: the sudo vote reducer's guards (run as plain JS with its builtins stubbed),
+// then the whole path on a real log: shell `sudo`, votes from other accounts, and the requester's
+// single root run that installs a package no non-administrator could install directly.
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import test from 'node:test'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { casRef, putBlobDag, putPackageDag } from '@chronolog/peer-session/kernel'
+import { MemoryBytesStore } from '@chronolog/records'
+import { bindOsServices, claimOsAccount, createOs, prepareOsServiceBindings, runOnOs, setSudoRules, upgradeOsServices } from '../packages/wasm-os/src/os.ts'
+import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.ts'
+import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS, type SudoRequest } from '../packages/wasm-os/src/accounts.ts'
+import { openGuestWrites, quickSettlement } from './helpers.ts'
+import { present } from './present.ts'
+
+const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
+const href = file => pathToFileURL(resolve(src, file)).href
+globalThis.__sudoTopicStubs = {
+  sha256: text => createHash('sha256').update(text).digest('hex'),
+  componentProgram: component => component,
+}
+const stubbed = stripTypeScriptTypes(readFileSync(resolve(src, 'os-services-topic.ts'), 'utf8'), { mode: 'strip' })
+  .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__sudoTopicStubs')
+  .replace("import { componentProgram } from 'chronolog/reducer'", 'const { componentProgram } = globalThis.__sudoTopicStubs')
+  .replace("from './accounts.ts'", `from '${href('accounts.ts')}'`)
+  .replace("from './staged-topic.ts'", `from '${href('staged-topic.ts')}'`)
+const { sudo } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
+
+const T0 = 1_000_000
+const accounts = { ann: { user: 'ann', uid: 1001 }, bob: { user: 'bob', uid: 1002 }, cat: { user: 'cat', uid: 1003 }, dan: { user: 'dan', uid: 1004 } }
+const argv = ['chronolog', 'pkg', 'install', 'hello', `cas:sha256-${'1'.repeat(64)}`]
+
+// A unit harness: `os` is the OS topic state the sudo reducer reads in the same fact.
+function harness({ minQuorum, voters }: { minQuorum?: any, voters?: any } = {}) {
+  let state: { requests: Record<string, SudoRequest & { id: string, quorum?: number, [key: string]: unknown }> } | null = null
+  const os = { accounts }
+  let ran: any = null
+  const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
+  /** The deadlines this topic named, as the fold keeps them */
+  const deadlines: Set<number> = new Set()
+  const ctx = (at: number) => ({ config, topic: name => name === 'os/dev' ? os : null, resultOf: i => i === 0 ? ran : null,
+    deadline: (time: number) => { deadlines.add(time); return time },
+    before: (time: number) => {
+      assert.ok(deadlines.has(time), 'a rule goes only by a deadline the topic named')
+      return at < time
+    } })
+  const act = (account, action, args, extra: { opId?: string, operationId?: string, at?: number, tx?: Record<string, unknown> } = {}) => {
+    const tx = { author: 'k'.repeat(64), account, opId: extra.opId ?? `op-${account}-${action}`, operationId: extra.operationId ?? 'o',
+      authorTimestampMs: extra.at ?? T0, clockMs: T0, updateIndex: 0, payload: { action, ...args }, ...extra.tx }
+    const result = sudo.reduce(state, tx, ctx(tx.authorTimestampMs))
+    if (result.ok) state = result.state
+    return result.ok ? 'ok' : result.code
+  }
+  const request = (account, quorum, extra?) => {
+    assert.equal(act(account, 'request', { argv, cwd: '/mnt', quorum }, extra), 'ok')
+    return Object.values(present(state).requests).at(-1)!.id
+  }
+  // The fact a requester's tab submits: [os/dev run, sudo execute]. `row` is the
+  // OS topic's record of that run, as a granted root run answers it.
+  const execute = (account, id, { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index }: { row?: Record<string, any>, at?: any, opId?: string, updates?: any, index?: any } = {}) => {
+    const root = { opId, principal: account, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
+    ran = root
+    updates ??= [{ topic: 'os/dev', input: { command: root.command } }, { topic: 'sudo', input: { command: 'execute', arguments: { id } } }]
+    return act(account, 'execute', { id }, { opId, operationId: opId, at, tx: { updates, updateIndex: index ?? updates.length - 1 } })
+  }
+  return { act, request, execute, get: id => present(state).requests[id] }
+}
+
+test('a sudo vote closes at its deadline, and the bound minimum quorum raises a low one', () => {
+  const h = harness()
+  const late = h.request('ann', 2)
+  assert.equal(h.act('bob', 'vote', { id: late, approve: true }, { at: T0 + SUDO_VOTE_MS }), 'sudo:expired', 'no vote at or after the deadline')
+  assert.equal(present(sudoView(h.get(late), T0 + SUDO_VOTE_MS)).status, 'expired')
+  assert.equal(h.act('bob', 'vote', { id: late, approve: true }, { at: T0 + SUDO_VOTE_MS - 1 }), 'ok')
+  assert.equal(h.act('bob', 'request', { argv, cwd: '/mnt', quorum: 2, requestedBy: 'ann' }), 'sudo:invalid_request',
+    'a caller-supplied requester is rejected')
+  const high = harness({ minQuorum: 3 })
+  assert.equal(high.get(high.request('ann', 1)).quorum, 3)
+})
+
+test('an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', () => {
+  // The runtime marks a guest's fact with tx.guest: account null when it carries no sign-in
+  const anon = { tx: { guest: { account: null } } }
+  const signedIn = { tx: { guest: { account: 'github:cat' } } }
+  const ask = (h, account, quorum, extra?) => h.act(account, 'request', { argv, cwd: '/mnt', quorum }, extra)
+
+  // Default (signed-in): alone and anonymous, quorum 1 was instant root; now it is refused
+  const h = harness()
+  assert.equal(ask(h, 'dan', 1, anon), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root by default')
+  const id = h.request('ann', 3)
+  assert.equal(h.act('dan', 'vote', { id, approve: true }, anon), 'sudo:voter_not_allowed', 'an anonymous ballot does not count by default')
+  assert.equal(h.get(id).yes, 1)
+  assert.equal(h.act('cat', 'vote', { id, approve: true }, signedIn), 'ok')
+  assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
+  assert.equal(h.get(id).status, 'approved')
+  assert.equal(h.act('dan', 'vote', { id, approve: false }), 'sudo:voting_closed', 'a settled vote stays settled')
+
+  // The Desktop's binding: members only, at least two yes votes
+  const desk = harness({ voters: 'members', minQuorum: 2 })
+  assert.equal(ask(desk, 'cat', 2, signedIn), 'sudo:voter_not_allowed', 'a members-only vote refuses a signed-in guest')
+  const own = desk.request('ann', 1)
+  assert.deepEqual([desk.get(own).quorum, desk.get(own).status], [2, 'voting'], 'no member approves their own root alone')
+  assert.equal(desk.act('cat', 'vote', { id: own, approve: true }, signedIn), 'sudo:voter_not_allowed')
+  assert.equal(desk.act('dan', 'vote', { id: own, approve: true }, anon), 'sudo:voter_not_allowed')
+  assert.equal(desk.act('bob', 'vote', { id: own, approve: true }), 'ok')
+  assert.equal(desk.get(own).status, 'approved')
+
+  // Only an explicit opt-in counts anonymous ballots; an unknown policy admits nobody
+  const open = harness({ voters: 'anyone' })
+  assert.equal(ask(open, 'dan', 2, anon), 'ok', 'anyone means anonymous guests too')
+  assert.equal(ask(harness({ voters: 'everyone' }), 'ann', 2), 'sudo:voter_not_allowed', 'an unknown voter policy admits nobody')
+})
+
+test('an approval executes only at the end of its own root run, and only for a bounded time', () => {
+  const h = harness()
+  const id = h.request('ann', 2)
+  assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
+  assert.equal(h.execute('ann', id, { row: { user: 'ann' } }), 'sudo:execute_outside_run', 'the run must have been granted root')
+  assert.equal(h.execute('ann', id, { row: { sudo: 'other' } }), 'sudo:execute_outside_run')
+  const executeUpdate = { topic: 'sudo', input: { command: 'execute', arguments: { id } } }
+  assert.equal(h.execute('ann', id, { updates: [{ topic: 'os/dev', input: {} }, executeUpdate, { topic: 'vfs', input: {} }], index: 1 }),
+    'sudo:execute_outside_run', 'execute is the last update of the fact')
+  assert.equal(h.act('ann', 'execute', { id }), 'sudo:execute_outside_run', 'execute alone does nothing')
+  assert.equal(h.execute('ann', id, { at: T0 + SUDO_VOTE_MS + SUDO_EXECUTE_MS }), 'sudo:expired', 'an approval is usable for a bounded time')
+  assert.equal(h.execute('ann', id), 'ok')
+})
+
+// ---- The whole path on a real log ----
+
+const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+
+async function openRoom(t, now = Date.now): Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }> {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
+  const open = async (identity, policy: import('./helpers.ts').DerivePolicy = { mode: 'execute' }) => {
+    const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
+      syncIntervalMs: 0, prefetch: false, now, derive: { policy } })
+    t.after(() => app.close())
+    await app.sync()
+    return app
+  }
+  const admin = await open(creator)
+  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
+  await bindOsServices(admin, { name: 'dev', mail: null })
+  await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
+  const peers = ({} as Record<string, any>) // bob and cat
+  const keys: Record<string, string> = {}
+  for (const name of ['bob', 'cat']) {
+    const identity = createLogIdentity()
+    keys[name] = identity.id
+    await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: identity.publicKeyHex, role: 'writer' })
+    peers[name] = await open(identity)
+    await claimOsAccount(peers[name], { name: 'dev', accountName: name })
+  }
+  for (const app of [admin, ...Object.values(peers)]) await app.sync()
+  // A replica that re-executes every command, and one that trusts bob's signed execution claims.
+  return ({ admin, ...peers, open: () => open(creator), stranger: () => open(createLogIdentity()),
+    trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) } as any)
+}
+
+test('a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['mail', 'sudo'] }] })
+  const open = async () => {
+    const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
+    t.after(() => app.close())
+    return app
+  }
+  const admin = await open()
+  await assert.rejects(() => bindOsServices(admin), /OS_SERVICE_TOPICS_INVALID/)
+  const module = casRef(await admin.cas.put(new TextEncoder().encode(
+    'export default { reduce(state) { return { ok: true, state }; }, query(state) { return state; } }'
+  ), [], 'public'))
+  const options = { minQuorum: 2, voters: 'members', pendingAccounts: true }
+  const batches: (string | readonly string[])[][] = []
+  const bindTopics = admin.session.bindTopics.bind(admin.session)
+  admin.session.bindTopics = async list => {
+    batches.push(list.map(binding => binding.topic))
+    return bindTopics(list)
+  }
+  await bindInstalledOs(admin, ({ topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
+    alsoBind: () => prepareOsServiceBindings(admin, options) } as any))
+  assert.deepEqual(batches, [['os/dev', 'mail', 'sudo']])
+  await assert.rejects(() => prepareOsServiceBindings(admin, options), /OS_SERVICE_TOPICS_INVALID/)
+  const read = app => [...app.session.authority.latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
+    .map(([topic, { config }]) => [topic, { ...config }])
+  const expected = [
+    ['mail', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], clockBehindMs: 86_400_000 }], ['sudo', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], clockBehindMs: 86_400_000, minQuorum: 2, voters: 'members' }],
+  ]
+  assert.deepEqual(read(admin), expected)
+  await admin.close()
+  const reopened = await open()
+  await reopened.caughtUp()
+  assert.deepEqual(read(reopened), expected)
+})
+
+async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
+  const done = await (await app.submit({ operationId, updates, attest: true })).materialized()
+  await app.sync()
+  return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
+}
+
+// The fact the requester's tab submits once the vote passes.
+const rootRun = (app, request, { argv = request.argv, cwd = request.cwd, id = request.id } = {}, operationId?) => settle(app, [
+  { topic: 'os/dev', command: 'run', input: { command: { argv, cwd } } },
+  update('sudo', 'execute', { id }),
+], operationId)
+
+test('a passed vote lets its requester run the voted command as root once, which installs a package', async t => {
+  const room = await openRoom(t)
+  const { admin, bob, cat } = room
+  const { hash } = await putBlobDag(bob.cas, new TextEncoder().encode('hello package\n'), 'public')
+  const ref = casRef(hash)
+  const script = `whoami; id; echo "$HOME $SUDO_USER"; chronolog pkg install hello ${ref} greeter`
+
+  // A non-administrator can neither install directly nor stage a package change without root.
+  assert.equal(await settle(bob, [{ topic: 'os/dev', command: 'installPackage', input: { name: 'hello', ref } }]), 'os:admin_only')
+  const plain = await runOnOs(bob, { name: 'dev', cmd: `chronolog pkg install hello ${ref}` })
+  assert.ok(plain.result)
+  assert.equal(plain.result.exitCode, 1)
+  assert.match(plain.result.stderr, /needs root; ask the people present with: sudo chronolog pkg install hello/u)
+
+  const asked = await runOnOs(bob, { name: 'dev', cwd: '/mnt', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' },
+    cmd: `sudo sh -c '${script}'` })
+  assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
+  assert.equal(asked.result.stdout, `sudo: asked 2 other people present to approve \`sh -c ${script}\`; waiting for votes (2 of 3 needed, yours included)\n`)
+  await admin.sync()
+  await cat.sync()
+  const [request] = await admin.query('sudo', { query: 'recent', arguments: {} })
+  assert.deepEqual([request.argv, request.cwd, request.quorum, request.status, request.requestedBy.user], [['sh', '-c', script], '/mnt', 2, 'voting', 'bob'])
+
+  assert.equal(await rootRun(bob, request), 'os:sudo_not_approved', 'no root run before approval')
+  assert.equal(await settle(cat, [update('sudo', 'vote', { id: request.id, approve: true })]), 'accepted')
+  await bob.sync()
+  assert.equal((await bob.query('sudo', { query: 'get', arguments: { id: request.id } })).status, 'approved')
+
+  assert.equal(await rootRun(cat, request), 'os:sudo_not_requester', 'a voter cannot use the approval')
+  assert.equal(await rootRun(bob, request, { argv: ['sh', '-c', 'whoami'] }), 'os:sudo_command_mismatch', 'only the voted argv runs as root')
+  assert.equal(await rootRun(bob, request, { cwd: '/tmp' }), 'os:sudo_command_mismatch')
+  assert.equal((await admin.query('os/dev', null)).packages.hello, undefined)
+
+  assert.equal(await rootRun(bob, request, {}, 'root-run'), 'accepted', 'the voted root run commits')
+  const ran = await bob.query('os/dev', { query: 'result', operationId: 'root-run' })
+  assert.equal(ran.result.exitCode, 0, ran.result.stderr)
+  assert.equal(ran.result.stdout, 'root\nuid=0(root) gid=0(root) groups=0(root)\n/root bob\nroot installs hello when this command commits\n')
+  assert.deepEqual([ran.user, ran.result.user, ran.sudo], ['root', 'root', request.id])
+  const installed = (await bob.query('os/dev', null)).packages.hello
+  assert.deepEqual({ ...installed, addedBy: undefined, addedAtMs: undefined },
+    { ref, description: 'greeter', sudo: request.id, addedBy: undefined, addedAtMs: undefined }, 'the root run installed the package')
+  assert.equal((await bob.query('sudo', { query: 'get', arguments: { id: request.id } })).executed.operationId, 'root-run')
+
+  const before = await bob.query('os/dev', null)
+  assert.equal(await rootRun(bob, request, {}, 'root-run'), 'accepted', 'a retry with the same operation ID returns the original outcome')
+  assert.deepEqual(await bob.query('os/dev', null), before, 'a retry does not run again')
+  assert.equal(await rootRun(bob, request), 'os:sudo_already_executed', 'an approval runs once')
+  const after = await runOnOs(bob, { name: 'dev', cmd: 'whoami; chronolog pkg list' })
+  assert.ok(after.result)
+  assert.equal(after.result.stdout, `bob\nhello\t${ref}\n`, 'later runs are the account again, with the package mounted')
+
+  await admin.sync()
+  for (const replica of [await room.open(), await room.trusting()]) {
+    assert.deepEqual(await replica.query('sudo', null), await admin.query('sudo', null))
+    assert.deepEqual(await replica.query('os/dev', null), await bob.query('os/dev', null))
+    assert.deepEqual(await replica.query('os/dev', { query: 'result', operationId: 'root-run' }), ran)
+  }
+})
+
+test('where anyone may write, an anonymous guest cannot ask for root on any replica; a member can', async t => {
+  const room = await openRoom(t)
+  const { admin, bob } = room
+  await openGuestWrites(admin)
+  const anon = await room.stranger()
+  // Its first run gives it an anon-* account, as on the Desktop
+  const ran = await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
+  assert.match(ran.result?.stdout ?? '', /^anon-[a-z]+-[a-z]+\n$/u, ran.code ?? ran.result?.stderr)
+  const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
+  assert.equal(await ask(anon, 'anon-root'), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root on the log')
+  assert.equal(await ask(bob, 'member-root'), 'accepted')
+  for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) {
+    await replica.caughtUp()
+    const requests = await replica.query('sudo', { query: 'recent', arguments: {} })
+    assert.deepEqual(requests.map(r => [r.argv[0], r.requestedBy.identity]), [['member-root', 'member']])
+  }
+})
+
+test('a denied or expired request never runs as root, and shell votes are signed by the voter', async t => {
+  const { admin, bob, cat } = await openRoom(t)
+  const ask = async cmd => {
+    const asked = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: `sudo ${cmd}` })
+    assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
+    await Promise.all([admin.sync(), cat.sync()])
+    return (await admin.query('sudo', { query: 'recent', arguments: {} })).find(request => request.argv.join(' ') === cmd)
+  }
+  const vote = (app, id, verdict) => runOnOs(app, { name: 'dev', writes: ['sudo'], cmd: `sudo --vote ${id} ${verdict}` })
+
+  const denied = await ask('chronolog pkg remove hello')
+  const shellVote = await vote(cat, denied.id, 'no')
+  assert.equal(shellVote.result?.exitCode, 0, shellVote.code)
+  assert.equal(shellVote.result.stdout, 'sudo: your no vote is cast when this command commits\n')
+  assert.equal((await vote(cat, denied.id, 'yes')).code, 'sudo:already_voted: topic sudo', 'one ballot per account, also from the shell')
+  assert.equal((await vote(admin, denied.id, 'no')).result?.exitCode, 0)
+  await bob.sync()
+  const settled = await bob.query('sudo', { query: 'get', arguments: { id: denied.id } })
+  assert.deepEqual([settled.status, settled.ballots[settled.requestedBy.principal].approve, settled.no],
+    ['denied', true, 2])
+  assert.deepEqual((Object.values(settled.ballots) as { user: string }[]).map(b => b.user).sort(), ['ann', 'bob', 'cat'])
+  assert.equal(await rootRun(bob, settled), 'os:sudo_not_approved', 'a denied request never runs as root')
+
+  // A live request expires for every replica once its period passes, and then never runs as root.
+  const live = await ask('whoami')
+  assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs } })).status, 'expired')
+  assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
+})
+
+test('when only the approval refuses, nothing of the finished root run stays', async t => {
+  const room = await openRoom(t)
+  const { admin, bob } = room
+  // An approval whose time limits its program never named: such a run could still be dated back into them
+  const { domain, exportName, imports, builtins, config } = (admin.session.authority?.latest().registers.bindings.get('sudo') as any)
+  const read = file => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
+    .replace(/(from\s+['"]\.\/[^'"]+)\.ts(['"])/gu, '$1.mjs$2')
+  const unnamed = read('os-services-topic.mjs').replaceAll('ctx.deadline(', 'Number(')
+  assert.notEqual(unnamed, read('os-services-topic.mjs'))
+  const { ref: module } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
+    files: { 'index.mjs': unnamed, 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
+  assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module, exportName, imports, builtins, config })).ok, true)
+  await admin.sync()
+  await bob.sync()
+  assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', 'echo root > /mnt/left'], cwd: '/mnt', quorum: 1 })]), 'accepted')
+  await admin.sync()
+  assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
+  await bob.sync()
+  const [request] = await bob.query('sudo', { query: 'recent', arguments: {} })
+  assert.equal(request.status, 'approved')
+  const before = await bob.query('os/dev', null)
+
+  assert.match(await rootRun(bob, request, {}, 'refused-root'), /DEADLINE_NOT_SET:sudo/u)
+  await admin.sync()
+  for (const replica of [bob, admin, await room.trusting()]) {
+    assert.deepEqual(await replica.query('os/dev', null), before, 'no packages, account or run of it')
+    assert.equal(await replica.query('os/dev', { query: 'result', operationId: 'refused-root' }), null)
+    assert.equal(await replica.query('vfs', { query: 'readRange', arguments: { path: '/left' } }), null, 'and no file')
+    assert.equal((await replica.query('sudo', { query: 'get', arguments: { id: request.id } })).executed, null)
+  }
+})
+
+test('an approval that runs out during its root run leaves nothing of the run; one that ends in time counts', async t => {
+  const clock = { ms: Date.now() }
+  const room = await openRoom(t, () => clock.ms)
+  const { admin, bob } = room
+  // Where the clock stands once the program of a root run has begun
+  let during: number | null = null
+  let begun = 0
+  const Instance = WebAssembly.Instance
+  WebAssembly.Instance = new Proxy(Instance, {
+    construct(target, args) {
+      if (during !== null && WebAssembly.Module.imports(args[0]).some(i => i.module === 'wasi_snapshot_preview1' && i.name === 'args_get')) {
+        begun++
+        clock.ms = during
+      }
+      return Reflect.construct(target, args)
+    },
+  })
+  t.after(() => { WebAssembly.Instance = Instance })
+  /** Asks for root and runs `cmd` with it: the run ends `beforeEnd` ms before the approval does. */
+  const run = async (cmd: string, beforeEnd: number) => {
+    clock.ms += 1000
+    assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', cmd], cwd: '/mnt', quorum: 1 })]), 'accepted')
+    const request = (await bob.query('sudo', { query: 'recent', arguments: {} })).find(r => r.argv[2] === cmd)
+    assert.equal(request.status, 'approved')
+    during = request.deadlineMs + SUDO_EXECUTE_MS - beforeEnd
+    begun = 0
+    const operationId = `root-${beforeEnd}`
+    const outcome = await rootRun(bob, request, {}, operationId)
+    during = null
+    assert.equal(begun, 1, 'the program ran, and once')
+    await admin.sync()
+    return { outcome, request, operationId }
+  }
+  const file = async (replica, path) => (await replica.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }))?.text ?? null
+
+  const intime = await run('echo root > /mnt/intime', 1000)
+  assert.equal(intime.outcome, 'accepted')
+  const before = await bob.query('os/dev', null)
+  const late = await run('echo root > /mnt/late', 0)
+  assert.match(late.outcome, /sudo[:_]expired/u)
+  for (const replica of [bob, admin, await room.trusting()]) {
+    assert.equal(await file(replica, '/intime'), 'root\n')
+    assert.equal(await file(replica, '/late'), null)
+    assert.deepEqual(await replica.query('os/dev', null), before)
+    assert.equal(await replica.query('os/dev', { query: 'result', operationId: late.operationId }), null)
+    assert.equal((await replica.query('sudo', { query: 'get', arguments: { id: late.request.id } })).executed, null)
+  }
+})
+
+test('upgradeOsServices binds an earlier sudo program again and keeps its requests and its rules', async t => {
+  const { admin } = await openRoom(t)
+  const bound = () => (admin.session.authority?.latest().registers.bindings.get('sudo') as any)
+  const { domain, module: current, exportName, imports, builtins, config } = bound()
+  const read = file => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
+    .replace(/(from\s+['"]\.\/[^'"]+)\.ts(['"])/gu, '$1.mjs$2')
+  const { ref: earlier } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
+    files: { 'index.mjs': read('os-services-topic.mjs') + '\n// earlier\n', 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
+  assert.equal((await admin.session.bindTopic({ domain, topic: 'sudo', module: earlier, exportName, imports, builtins, config })).ok, true)
+  await admin.sync()
+  assert.equal(await settle(admin, [update('sudo', 'request', { argv: ['kept'], cwd: '/mnt', quorum: 1 })]), 'accepted')
+  // The page asks for two votes; a rule that isn't one changes nothing
+  assert.equal(await setSudoRules(admin, { minQuorum: 2 }), true)
+  assert.equal(await setSudoRules(admin, { minQuorum: 2 }), false)
+  await assert.rejects(setSudoRules(admin, { voters: 'nobody' }), /OS_SUDO_VOTERS_INVALID/u)
+  assert.equal(bound().module, earlier, 'the rules change, and not the program')
+  assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
+  assert.deepEqual([bound().config.minQuorum, bound().config.voters], [2, undefined], 'an update keeps the rules')
+  assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: [] })
+  assert.notEqual(bound().module, earlier)
+  assert.equal(bound().module, current)
+  assert.deepEqual((await admin.query('sudo', { query: 'recent', arguments: {} })).map(r => r.argv[0]), ['kept'])
+})
