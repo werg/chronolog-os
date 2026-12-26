@@ -115,16 +115,15 @@ jobs:
         run: |
           (cd verified && sha256sum --check SHA256SUMS)
           for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
-            # These two prebuilt assets come from Chronolog. The tools archive
-            # contains its own verifier. Runtime verification uses peer-session.
             case "${file##*/}" in
-              zk.wasm) source=6aff757dfd6acfea1c0b5e65ee10220cfaa2e24d/packages/materializer/assets/wasi-process-zk.wasm ;;
-              sequence-verifier.wasm) source=d044cea554c6f3d8f0bf45b2d0e6e60186aabe4a/packages/materializer/assets/sequence-verifier.wasm ;;
-              *.continuation.wasm) continue ;;
-              *) cp "verified/${file##*/}" "$file"; continue ;;
+              # Chronolog's own build, from the commit of the pinned peer-session
+              zk.wasm)
+                commit=$(jq -er .source node_modules/@chronolog/peer-session/provenance.json)
+                curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$commit/packages/materializer/assets/wasi-process-zk.wasm" -o upstream.wasm
+                cmp upstream.wasm "$file" ;;
+              *.continuation.wasm) ;;
+              *) cp "verified/${file##*/}" "$file" ;;
             esac
-            curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$source" -o upstream.wasm
-            cmp upstream.wasm "$file"
           done
           mkdir -p packages/wasm-os/target
           cp verified/js-job.wasm packages/wasm-os/target/
