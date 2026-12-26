@@ -123,21 +123,9 @@ Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification gu
 
 For a shell, package installs and a log drive without building Linux, see the [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md). `npm run test:portable` exercises the checked-in commands. The [`@chronolog/wasm-os` README](packages/wasm-os/README.md) lists the shipping packages.
 
-### Build a WASI command with Nix
-
-The [flake](flake.nix) and [lock file](flake.lock) pin Nixpkgs and the Rust overlay. A port builder takes a pinned source, cross-compiles it, optimizes the module and checks its imports. For example, the CommonMark reference implementation:
-
-```sh
-nix build .#wasi.cmark
-node scripts/validate-wasi-abi.ts --verify "$(readlink -f result)"
-cat result/drv.json result/pkg.json
-```
-
-The recipe hash (`drvHash`) identifies what you asked for; the output hash (`outputSha256`) identifies what you got. Run the same recipe on a second machine and compare both values in `drv.json`. `pkg.json` says what the program needs from its host.
-
 ### Convert packages from nixpkgs
 
-[`packages/nix-autoport`](packages/nix-autoport) checks whether a nixpkgs attribute can become a WASI command or a static RISC-V machine command. It builds the package unmodified, validates it, smoke-runs it and publishes it to a signed registry log that pages install from. Programs that use processes, pipes or terminals link against `libchronolog-posix` ([POSIX programs on Chronolog OS](docs/POSIX_ON_WASM.md)).
+[`packages/nix-autoport`](packages/nix-autoport) checks whether a nixpkgs attribute can become a WASI command or a static RISC-V machine command. It builds the package unmodified, validates it, smoke-runs it and publishes it to a signed registry log that pages install from. The [flake](flake.nix) and its [lock file](flake.lock) pin nixpkgs and the Rust toolchain, so a second machine gets the same bytes: `nix build .#autoport.wasi.hello`. Programs that use processes, pipes or terminals link against `libchronolog-posix` ([POSIX programs on Chronolog OS](docs/POSIX_ON_WASM.md)).
 
 ```sh
 node scripts/nix-autoport.ts check gawk          # verdict and reasons, eval only

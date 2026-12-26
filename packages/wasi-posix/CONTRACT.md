@@ -49,8 +49,8 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
 
 ## Admission profile
 
-A module that uses the library imports these functions, which the package's ABI grant
-(`lib/mkWasiChronologPkg.nix` `allow`, checked by `scripts/validate-wasi-abi.ts`) must list:
+A module that uses the library imports these functions, and no program may import others
+(`POSIX_IMPORTS`, checked by `scripts/validate-wasi-abi.ts`):
 
 | Import | Pulled in by |
 | --- | --- |

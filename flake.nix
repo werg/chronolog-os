@@ -88,7 +88,6 @@
           '';
         };
     in {
-      lib.mkWasiChronologPkg = import ./lib/mkWasiChronologPkg.nix;
       legacyPackages = forEach (system: {
         # nix build .#autoport.wasi.hello (see docs/NIX_DERIVATION_ARCHITECTURE.md)
         autoport = let

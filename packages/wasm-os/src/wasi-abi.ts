@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// No imports: lib/mkWasiChronologPkg.nix copies this file beside scripts/validate-wasi-abi.ts.
 export const WASI_ABI = 'wasi-proc-v3'
 const preview1 = new Set(`args_get args_sizes_get environ_get environ_sizes_get clock_res_get clock_time_get
   fd_advise fd_allocate fd_close fd_datasync fd_fdstat_get fd_fdstat_set_flags fd_fdstat_set_rights

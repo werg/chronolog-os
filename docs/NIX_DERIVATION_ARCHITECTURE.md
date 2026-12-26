@@ -335,15 +335,15 @@ These are samples, not the corpus. `packages/nix-autoport/corpus.json` lists 180
 
 ### Why so few WASI ports came from nixpkgs before
 
-The repository history gives no reason. The earlier recipes (`lib/mkWasiChronologPkg.nix`, `packages/wasi-ports`) borrowed nixpkgs sources but not nixpkgs builds: each port re-described its build system by hand, so each new package cost a recipe, and only three C programs (cmark, xxd, brotli) were written. Building nixpkgs attributes unmodified with `pkgsCross.wasi32` fails for other reasons, and fixing those once in the overlay is what this converter does:
+The repository history gives no reason. The earlier recipes (`packages/wasi-ports`) borrowed nixpkgs sources but not nixpkgs builds: each port re-described its build system by hand, so each new package cost a recipe, and only three C programs (cmark, xxd, brotli) were written. Building nixpkgs attributes unmodified with `pkgsCross.wasi32` fails for other reasons, and fixing those once in the overlay is what this converter does:
 
 - **Platform metadata.** Most packages declare `platforms = unix` or `linux`, so nixpkgs refuses to evaluate them for wasi32. The overlay evaluates them anyway and lets the build decide.
 - **Dependency closures.** A package that builds alone fails because a dependency does: ncurses has no termios to configure against, jq pulled in tzdata, coreutils and bash through its test and patch phases, and every autotools package pulls perl. The overlay takes interpreters from the build platform and drops scripts.
 - **POSIX gaps.** Preview 1 has no processes, pipes, terminals, signals or user database. On the plain `wasi` target most remaining failures are gnulib refusing to build without `pipe` or `dup2`, or programs calling `fork`, `system` and `tcgetattr`. The `wasi-posix` target links libchronolog-posix, whose pipes, children, signals and terminal modes are runtime state checkpointed with the process, rather than stubs that pretend.
 
-### Hand-written ports that remain
+### What is not converted
 
-cmark, xxd and brotli are now nixpkgs conversions in the preinstalled image; their recipes are gone. The ports left in `packages/wasi-ports` are Chronolog's own Rust programs and adapters (`jq` is jaq with Chronolog bindings, `rg`/`fd` are a shared search crate, `wasm-tools`, `tendril-build`, `resvg`, `ruff`, `biome`, `typst`), compiled from this repository's Cargo workspaces. nixpkgs cannot produce them: they are not nixpkgs packages, and nixpkgs' Rust and Go builds do not cross-compile those crates to wasip1 unmodified. `lib.mkWasiChronologPkg` stays as the way to build them.
+The shell, `jq` (jaq with Chronolog bindings), `rg` and `fd` (one search crate), `wasm-tools` and `tendril-build` are Chronolog's own Rust programs, built from this repository's Cargo workspaces (`nix build .#wasm-tools`); `resvg`, `ruff`, `biome` and `typst` are in `packages/specialty`.
 
 ## Trusting a release
 
