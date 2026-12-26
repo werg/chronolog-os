@@ -2,82 +2,82 @@
  "format": "chronolog-os-tool-builds/v1",
  "dir": "tool-builds",
  "programs": {
-  "175de35f11bd754e0235fd014feabe25e1a2e1719c117fd02f6b360e0b56c9b6": {
-   "tool": "js",
-   "sourceHash": "edf19a53e345851ddf808243a0197967181a5d575f5849d1c27ae81ed531ab30",
-   "maxMemoryBytes": 2147483648,
-   "bytes": 4549422,
-   "root": "3a632fcf6fe83d46adcc725669756c02b8e45a32111cf9c3deeeb364355c48cb"
-  },
-  "2d2400fb091518a29d1ca5923f9d9bba4d6c470167af3b281ebf553ab00f639a": {
-   "tool": "oxc",
-   "sourceHash": "e364d934d04a46f24ab071008db6f4ce1fed0acfea4758a183245c97bb3eb65e",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 6479759,
-   "root": "5c1dfae595686f90ffdd914523bd5f8037b110a13315f9c3e1f728b6e8c57374"
-  },
-  "5af7a37dbce62fd91c2a8e016d4d6b7ebbd93c6999f7c3900d062f1c72b53556": {
-   "tool": "wasm-tools",
-   "sourceHash": "5fc4002fb1f33da429908e24d576e13158a36fa18dcaa621c02a146ee3fa65e0",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 3394052,
-   "root": "87f6e5db8188ae1abe825fcbabc615d73833565cd3ef0bd4ad1a12f839587d25"
-  },
-  "640768917fce8114c465e4a2c79f955868aa551d532b35e6b5c4f95fc4a1eded": {
-   "tool": "sqlite3",
-   "sourceHash": "183dc1263e85d8852e81da47e0f80df24f367304546f9441d76503b835e450eb",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 5846372,
-   "root": "2fd5b82c2ed9135da7e16984bd7d35e7274ad38b7f7947ceb474154cf17c8a6b"
-  },
-  "8e59ab4e91c9104cec3718f387eca7f7c17ed1c5726f1c182dd373017b5a9629": {
-   "tool": "sh",
-   "sourceHash": "790dfb01e273f507f7068e94f54731bc8a6658b8ce397e2e801b2bace5cd05d1",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 11237163,
-   "root": "b323974760a23f4dcde68c01805cb3df8444457eea49ffd45a781ad0b6298a50"
-  },
-  "90e5274c15b26b9b99a25398aee511af9d9b7ea946c2ba42333498f35e6f0a33": {
-   "tool": "rg",
-   "sourceHash": "3016c3a7abcb3932021993617a4bb0db8b1632db594d705c48c97c66ab64fb5a",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 1845426,
-   "root": "396af48393c563c513a3f2b33a324b19c5972c25012f1edc0c3759c8ae86dbfc"
-  },
-  "a7126ed0ca03c0d926b67b49882c0fefb885e335fde9578d50075eaca4739e11": {
-   "tool": "jq",
-   "sourceHash": "a872d63f9504b0119e62e83dd39ffab819c597fea9e9b8329b4c49afccf62fe5",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 2439153,
-   "root": "c51a52dd3cffe63e59eaf533d09c1733a920ce74be2b1dfb7362715b1c72c04c"
-  },
-  "ae9cb0adfa5fa5ddc5344f2349e211eabe650bed6567a808e0ca3961d37215ff": {
-   "tool": "zk",
-   "sourceHash": "0e195a7568f22e7bc6eed9ebd5823369d4439b11e706bf40de6d13e7e7f8492a",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 3484067,
-   "root": "01127aad9d6cd1d4c7983b59c6ca8d3bbf6eb1f2990c0a0cf6267be898c1ff18"
-  },
-  "c6103a53fb3290f2103ee48f4e893ab8e353f44fd4c705bd89ff1b2d67433474": {
+  "351eac535907d8cd2bf9f5e93049adf4886a0ff13fc880b7b50690ed42aa4258": {
    "tool": "fd",
    "sourceHash": "544e0d387d18ad44e7ff9e512165266d15064089a6916e4fb4d64e015f6052d3",
    "maxMemoryBytes": 1073741824,
-   "bytes": 1589699,
-   "root": "5a17f27b318fe5fbc5aeb44b00680f6330b6b484e9b5bcfb8754c45e665c9b54"
+   "bytes": 1589876,
+   "root": "96f075023f5016e761bfb6c701ef0144e6834930fe2f656443e2e2368e680737"
   },
-  "dec00d3e8ee324e639e9ded98941e2be4b850ff5e54d00ae566c9f6e4b0ae283": {
+  "41bdf194884e09ad22f7fd6f5184fa4452eda2cf5fa34564aeb6ca0277dc7e6f": {
    "tool": "tree-sitter",
    "sourceHash": "ccee4a85452a77fb3eda57a699dc1716fd038065b4648c2beaf810680a83e2e3",
    "maxMemoryBytes": 1073741824,
-   "bytes": 9111701,
-   "root": "ca0582407a007de5d4a2b486af7dff6d2524f9b5569616b2c1fa3092b1f3a5b4"
+   "bytes": 9111674,
+   "root": "c16f6adb61d4f19adcedc09fe3714f5797638fb31c9e6cb9b472cf82ab82e4db"
   },
-  "f9610ff4c45cd4769b12b2da228c40f95aafbc99496cbc4b443a4db39d4e6595": {
-   "tool": "nano",
-   "sourceHash": "8f5ebf87cc7e522d3646e0aa90d0c914053386929583f4816dbd6144a29bde84",
+  "588370eb0301a6a160aa28500be9fc738adf02eef9a2cc199f7ba44a2af46383": {
+   "tool": "wasm-tools",
+   "sourceHash": "5fc4002fb1f33da429908e24d576e13158a36fa18dcaa621c02a146ee3fa65e0",
    "maxMemoryBytes": 1073741824,
-   "bytes": 2215832,
-   "root": "cddc25453b7a90064fbe6c5c44b5ce97d088a80f48da11a94ae049b4258e9c62"
+   "bytes": 3396756,
+   "root": "db267b55a3784c471e3fe3ba644c6b65bcf688890759ad4cdf851f92eeeba1bf"
+  },
+  "5ac728f5d8bcdcebc968d531455bd524cfc581cfc58ec530047429378abee4b3": {
+   "tool": "rg",
+   "sourceHash": "3016c3a7abcb3932021993617a4bb0db8b1632db594d705c48c97c66ab64fb5a",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 1845591,
+   "root": "c0cabfc518c429f57f1045efc069ad8282b3523cc188c0083c0fc7abdf332fe0"
+  },
+  "5cf1ddacbf633f69c6a1faf2f8d4e5f2f889963722e1e70cc475b8e2dfd7ae59": {
+   "tool": "sh",
+   "sourceHash": "600f99d25ca53368b8286a4c51c42a6320c4b91075051c0e6c1931ecc8ca4eb4",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 9314146,
+   "root": "d46f8f26bed083d386d3dca8dff7f6e3a5498647754d770d33b2baca814083ed"
+  },
+  "6323217adaa1dd21c45f1fc8d53353d40e669addea1a1739ea452af3f0d15dd8": {
+   "tool": "sqlite3",
+   "sourceHash": "3645b4fc14e7362f444a1be6112708d424d9aba831478e26bb761c88942b8829",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 5861366,
+   "root": "586cafe07153542d26e9ce8f3018826293daedba0578b8677b70779ef1c5e6d9"
+  },
+  "7c726f1806dbefe549bf2f0ceaf347338feac2b5515132be37876a7eb0dfc021": {
+   "tool": "js",
+   "sourceHash": "a21e9bc21f3392d11e67b8c0c600d5874e0779ed8ece793fa402781b86eb2cb0",
+   "maxMemoryBytes": 2147483648,
+   "bytes": 4552452,
+   "root": "0ff35daa3e488fb4533771cb3f09d8c4b6805cfc862a8e8ba0893a37c0e8cce4"
+  },
+  "97482a53ffabe2ef2e57ab7590880e8ccb9a2d696cc43b9dae1187609a50fd05": {
+   "tool": "jq",
+   "sourceHash": "235ff13b81f3050700a97010379df95b07472cc19ee7371dfa162df2c713ac1f",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 2439342,
+   "root": "25cf58d317a8d38e47938d149078d7cbb720cf5cfc7431511af1ce4c8a3167ec"
+  },
+  "a45be62901e8de28ac37a58fd30f885083c7f3b6c9980ac2aaafce533b73f48c": {
+   "tool": "zk",
+   "sourceHash": "ee5351901128a15cce747742dce89da668e787176b6149426b6d7dd82b2e20bf",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 3484211,
+   "root": "c716afae5bd82367bf3bb4da508866b507c04e6e5a337b5aa420ec3f23f18ba5"
+  },
+  "c26c8e1560854773722e5fe0bccc0265ad500517711f433281cf099ef3837c1b": {
+   "tool": "nano",
+   "sourceHash": "895c63d6c0d66b780fc451055ffd15d480694314070ac5da5be4bdccc40ebd0a",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 2228529,
+   "root": "09be8af4873ef562c1e126286e6d6c63a6c5df4736ced492371af7a07eae51c0"
+  },
+  "da8039e888b8fffe1bb870463321bcb79f85711e6a45f2d4585d7a57d81122b0": {
+   "tool": "oxc",
+   "sourceHash": "e364d934d04a46f24ab071008db6f4ce1fed0acfea4758a183245c97bb3eb65e",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 6479853,
+   "root": "6f5b29bb44ebcc043e95a95474dcd1fc05916832495c9f640239af771c1e34d4"
   }
  }
 }
