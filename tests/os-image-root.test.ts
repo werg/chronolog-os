@@ -12,7 +12,7 @@ import test from 'node:test'
 import { createLogIdentity, LogService } from '@chronolog/peer-session'
 import { contentInStore } from '@chronolog/peer-session/log-service'
 import { ContentAddressedStore, MemoryBytesStore, readWasiImage } from '@chronolog/peer-session/kernel'
-import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.ts'
+import { createOs, installOsHost, osImageRoot, preinstalledPackages, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.ts'
 import type { OsConfig } from '../packages/wasm-os/src/shapes.ts'
 import { createOsTestSession } from './helpers.ts'
 import { tempDir } from './temp-dir.ts'
@@ -138,4 +138,22 @@ test('a device without the image creates an OS from the root alone, uploading on
   const lone = await createOsTestSession({ host: new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() }) })
   t.after(() => lone.app.close())
   await assert.rejects(createOs(lone.app, { name: 'dev', image: root.ref }), /OS_IMAGE_ROOT_MISSING|CONTENT/u)
+})
+
+test('an OS takes the preinstalled packages with more of its own, past what one descriptor pins', { timeout: 300_000 }, async t => {
+  const { app } = await createOsTestSession()
+  t.after(() => app.close())
+  const image = await preinstalledPackages(app.cas)
+  const own = Object.fromEntries(Array.from({ length: 256 }, (_, i) => [`own${i}`, present(image.hello)]))
+  await createOs(app, { name: 'many', packages: { ...image, ...own } })
+  for (const cmd of ['hello', 'own0', 'own255', 'sh -c own255']) {
+    const { result } = await runOnOs(app, { name: 'many', cmd })
+    assert.equal(present(result).stdout, 'Hello, world!\n', cmd)
+  }
+  // A map that a descriptor holds stays in it, and a name that is no package's is refused in both.
+  const few = await installOsHost(app.cas, { packages: { hello: present(image.hello) } })
+  assert.equal(few.osImage, undefined)
+  for (const packages of [{ 'no/name': present(image.hello) }, { ...image, ...own, 'no/name': present(image.hello) }]) {
+    await assert.rejects(installOsHost(app.cas, { packages }), /PACKAGES_INVALID|WASI_IMAGE_INVALID/u)
+  }
 })
