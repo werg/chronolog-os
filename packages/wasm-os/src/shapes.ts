@@ -286,6 +286,7 @@ export interface OsConfig {
   procs?: string
   image?: string
   osImage?: CasRef
+  packagesImage?: CasRef // an image of the creator's own packages, when they are more than a descriptor pins
   chronologFs?: JsonObject | null
 }
 export type OsOwner = { account: string, key?: undefined } | { key: string, account?: undefined }

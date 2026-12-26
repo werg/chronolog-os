@@ -602,9 +602,10 @@ export interface InstallOsHostOptions {
   maxFuel?: number
   maxMemoryBytes?: number
 }
-export type OsHost = import('./os-browser.ts').InstalledOsHost & { jobs: JobMap, osImage?: CasRef }
+export type OsHost = import('./os-browser.ts').InstalledOsHost & { jobs: JobMap, osImage?: CasRef, packagesImage?: CasRef }
 // A descriptor pins at most 256 packages, `sh` among them. The preinstalled image alone has as many,
-// so a map with that and more goes into an image of its own, which the descriptor names.
+// so a map with that and more goes into an image of its own, which the descriptor names. It doesn't
+// link it: the binding names it too (`config.packagesImage`), or no other device would get the packages.
 const ownPackages = async (cas: Cas, packages: PackageRefs) => Object.keys(packages).length < 256
   ? { packages } : { image: await putWasiImage(cas, packages) as CasRef }
 
@@ -629,17 +630,23 @@ export async function installOsHost(cas: Cas, { packages, shellWasmBytes = null,
     }
     const bytes = shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH))
     const shellBuilds = await pinnedShellBuilds(installedToolBuilds(PREINSTALLED_DIR), bytes)
+    const own = root === null ? await ownPackages(cas, packages ?? {}) : {}
     const [host] = await Promise.all([installOsHostFromBytes(cas, {
       shellWasmBytes: bytes,
       shellBuilds,
-      ...(root !== null ? { image: root.image } : await ownPackages(cas, packages ?? {})),
+      ...(root !== null ? { image: root.image } : own),
       maxFuel, maxMemoryBytes,
     }), storeShellBuild(cas, shellBuilds, PREINSTALLED_DIR)])
-    return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref } : { ...host, jobs: {} }
+    return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref }
+      : { ...host, jobs: {}, ...('image' in own ? { packagesImage: own.image } : {}) }
   })()
   if (useCache) installed.set(cas, promise)
   return promise
 }
+
+/** The images that a host's descriptor names, as the binding declares them for other devices. */
+const namedImages = ({ osImage, packagesImage }: Pick<OsHost, 'osImage' | 'packagesImage'>) =>
+  ({ ...(osImage !== undefined ? { osImage } : {}), ...(packagesImage !== undefined ? { packagesImage } : {}) })
 
 /** jobs over the image's; null removes one */
 export type JobChanges = Record<string, CasRef | JobSpec | null>
@@ -691,14 +698,14 @@ export async function createOs(app: OsBindApp, {
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
   const digest = osImageDigest({ packages, shellWasmBytes, maxFuel, maxMemoryBytes, jobs })
   return bindInstalledOs(app, { ...host, topic, drive, domain: resolvedDomain, drivePolicy, alsoBind,
-    config: { ...config, ...(host.osImage !== undefined ? { osImage: host.osImage } : {}), image: digest } })
+    config: { ...config, ...namedImages(host), image: digest } })
 }
 
 // The parts of an OS binding that come from its image (the reducer, its descriptors, the job
 // builds and the image root, `osImage`; `programs`, the per-command descriptors of older images, which packages' own limits
 // replaced, so an upgrade drops it); every other config key is a setting of the log (owners,
 // accounts, anonymous names, sudo, process tree, fuel ceiling) that an upgrade keeps.
-const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage', 'results'])
+const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage', 'packagesImage', 'results'])
 
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 // The OS sources that turn an image into packages, descriptors and a reducer (a reducer's as stored,
@@ -811,7 +818,7 @@ export async function upgradeOs(app: OsBindApp, {
       ? await installOsHostFromImage(app.cas, { image: root, fetchNode: fetchNodeAlone(app), maxFuel, maxMemoryBytes })
       : await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
     const allJobs = (Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null)) as JobMap)
-    const fresh = { ...osTopicConfig(host.descriptor, { jobs: allJobs, maxFuel }), ...(host.osImage !== undefined ? { osImage: host.osImage } : {}) }
+    const fresh = { ...osTopicConfig(host.descriptor, { jobs: allJobs, maxFuel }), ...namedImages(host) }
     config = Object.fromEntries(Object.entries({
       ...Object.fromEntries(Object.entries(boundConfig ?? {}).filter(([k]) => !IMAGE_KEYS.includes(k))),
       ...Object.fromEntries(Object.entries(fresh).filter(([k]) => IMAGE_KEYS.includes(k))),
