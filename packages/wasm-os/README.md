@@ -6,7 +6,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 
 | Package | Contents |
 |---|---|
-| `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 3.8 MiB) |
+| `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 3 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
 | `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.ts`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` or an image root (below) |
@@ -29,6 +29,23 @@ await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
 
 It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
 nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
+
+### From 0.15.0 to 0.16.0
+
+0.16.0 needs Chronolog 0.7.0 or a later 0.x, and goes with `@chronolog/wasm-os-tools` 0.12.0, `@chronolog/wasm-os-apps` 0.9.0 and
+`@chronolog/wasm-os-nixpkgs` 0.7.0. Take all of them together.
+
+- The package holds compiled JavaScript with its types in `dist/`. `src/*.mjs` and `types/` are gone; the names to import are the same.
+- Compiled builds and checkpoints of Chronolog 0.6 don't fit, and a device makes or fetches them again.
+- Loops and functions that calculate are compiled while they run, in Python and in JavaScript, with the interpreter's results.
+  `CHRONOLOG_JIT=0` turns it off, and so does `node --no-jit`. They use other amounts of fuel than before.
+- The image has Rust 1.90 (`rustc`, `cargo`), with the standard library, tests and procedural macros.
+- `pkg build` installs libraries where `cc`, pkg-config and CMake find them, and takes sources that a trusted key signed from
+  nixpkgs' cache. `--from-source` builds everything.
+- Programs pass descriptors over Unix sockets, sockets have timeouts, `setrlimit` holds, and a started program inherits the
+  signal mask and what is ignored.
+- `exec*p` and `posix_spawnp` look for programs along `PATH`.
+- The shell is almost a fifth smaller.
 
 ### From 0.14.0 to 0.15.0
 
@@ -227,7 +244,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 
 ## Wasm runtimes and tools
 
-- **`chronolog-shell.wasm`** (~3.8 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
+- **`chronolog-shell.wasm`** (~3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
 - **`js.wasm`** (1.6 MiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node's everyday modules (`crates/chronolog-js/lib`), a compiler for hot functions ([below](#compiled-javascript)), and `chronolog.*` for the log. `js.continuation.wasm` (4.2 MiB) is the same as a job program, for a terminal.
 - **`jq.wasm`** (997 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (626 KiB) & **`fd.wasm`** (537 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
