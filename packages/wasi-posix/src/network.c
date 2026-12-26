@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/utsname.h>
 #include <syslog.h>
@@ -130,6 +131,8 @@ const char *inet_ntop(int af, const void *restrict a0, char *restrict s, socklen
     for (int i = 0; i < 8; i++) g[i] = (uint16_t)((a[2 * i] << 8) | a[2 * i + 1]);
     if (!g[0] && !g[1] && !g[2] && !g[3] && !g[4] && g[5] == 0xffff) {
       n = snprintf(buf, sizeof buf, "::ffff:%u.%u.%u.%u", a[12], a[13], a[14], a[15]);
+    } else if (!g[0] && !g[1] && !g[2] && !g[3] && !g[4] && !g[5] && g[6]) {
+      n = snprintf(buf, sizeof buf, "::%u.%u.%u.%u", a[12], a[13], a[14], a[15]);
     } else {
       int best_pos = -1, best_len = 1, cur_pos = -1, cur_len = 0;
       for (int i = 0; i < 8; i++) {
@@ -174,11 +177,11 @@ static int port_of(const char *service, int numeric) {
 
 /* This machine by its names, or any address by its number. */
 static int host_of(const char *name, struct in_addr *at) {
-  if (!strcmp(name, "localhost") || !strcmp(name, HOSTNAME) || !strcmp(name, "localhost.localdomain")) { at->s_addr = htonl(INADDR_LOOPBACK); return 1; }
+  if (!strcasecmp(name, "localhost") || !strcasecmp(name, HOSTNAME) || !strcasecmp(name, "localhost.localdomain")) { at->s_addr = htonl(INADDR_LOOPBACK); return 1; }
   return inet_aton(name, at);
 }
 
-struct found { struct addrinfo info; struct sockaddr_in at; };
+struct found { struct addrinfo info; union { struct sockaddr_in v4; struct sockaddr_in6 v6; } at; };
 
 /* What has no number and is not this machine cannot be looked up: EAI_AGAIN, as on Linux without a network. */
 W int getaddrinfo(const char *restrict host, const char *restrict service, const struct addrinfo *restrict hints, struct addrinfo **restrict out) {
@@ -187,10 +190,13 @@ W int getaddrinfo(const char *restrict host, const char *restrict service, const
   int type = hints ? hints->ai_socktype : 0, protocol = hints ? hints->ai_protocol : 0;
   struct in_addr at = {.s_addr = htonl(flags & AI_PASSIVE ? INADDR_ANY : INADDR_LOOPBACK)};
   if (!host && !service) return EAI_NONAME;
-  if (family == AF_INET6) return EAI_NONAME;
-  if (family != AF_UNSPEC && family != AF_INET) return EAI_FAMILY;
+  if (family != AF_UNSPEC && family != AF_INET && family != AF_INET6) return EAI_FAMILY;
   if (port < 0) return flags & AI_NUMERICSERV ? EAI_NONAME : EAI_SERVICE;
-  if (host && !host_of(host, &at)) {
+  /* An IPv6 address by its number says what it is, though no socket here has one */
+  struct in6_addr wide;
+  int six = host && family != AF_INET && inet_pton(AF_INET6, host, &wide) == 1;
+  if (family == AF_INET6 && !six) return EAI_NONAME;
+  if (host && !six && !(flags & AI_NUMERICHOST ? inet_aton(host, &at) : host_of(host, &at))) {
     return flags & AI_NUMERICHOST || !*host ? EAI_NONAME : EAI_AGAIN;
   }
   struct addrinfo *first = NULL, **next = &first;
@@ -198,9 +204,10 @@ W int getaddrinfo(const char *restrict host, const char *restrict service, const
     if ((type && type != kinds[i].type) || (protocol && protocol != kinds[i].protocol)) continue;
     struct found *f = calloc(1, sizeof *f + (first || !(flags & AI_CANONNAME) ? 0 : strlen(host ? host : "") + 1));
     if (!f) { freeaddrinfo(first); return EAI_MEMORY; }
-    f->at = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(port), .sin_addr = at};
-    f->info = (struct addrinfo){.ai_family = AF_INET, .ai_socktype = kinds[i].type, .ai_protocol = kinds[i].protocol,
-      .ai_addrlen = sizeof f->at, .ai_addr = (struct sockaddr *)&f->at};
+    if (six) f->at.v6 = (struct sockaddr_in6){.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = wide};
+    else f->at.v4 = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(port), .sin_addr = at};
+    f->info = (struct addrinfo){.ai_family = six ? AF_INET6 : AF_INET, .ai_socktype = kinds[i].type, .ai_protocol = kinds[i].protocol,
+      .ai_addrlen = six ? sizeof f->at.v6 : sizeof f->at.v4, .ai_addr = (struct sockaddr *)&f->at};
     if (!first && flags & AI_CANONNAME) f->info.ai_canonname = strcpy((char *)(f + 1), host ? host : "");
     *next = &f->info;
     next = &f->info.ai_next;

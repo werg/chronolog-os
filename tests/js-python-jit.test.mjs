@@ -491,3 +491,213 @@ test('a Python prompt compiles a hot function; the next inputs, a reopened proce
     await replica.close()
   }
 })
+
+test('Python OSR accelerates a single top-level loop and a 1-call function loop with exact parity and >5x fuel reduction', { timeout: 180_000 }, async () => {
+  const topLevelScript = `
+import json, sys
+s = 0
+for i in range(1500000):
+    s += i * 3 + 1
+w = 0
+k = 0
+while k < 1000000:
+    w += (k & 255) + 1
+    k += 1
+jit = sys.modules.get("chronolog_jit")
+st = jit.stats() if jit else None
+print(json.dumps({"s": s, "i": i, "w": w, "k": k, "osr": st and st["osr"], "osr_runs": st and st["osr_runs"]}))
+`
+  const [topOn, topOff] = [
+    await runPyProc(topLevelScript),
+    await runPyProc(topLevelScript, { env: { HOME: '/tmp', CHRONOLOG_JIT: '0' } }),
+  ]
+  const topCompiled = JSON.parse(topOn.stdout), topInterp = JSON.parse(topOff.stdout)
+  assert.deepEqual(
+    [topCompiled.s, topCompiled.i, topCompiled.w, topCompiled.k],
+    [topInterp.s, topInterp.i, topInterp.w, topInterp.k],
+  )
+  assert.ok(topCompiled.osr >= 2 && topCompiled.osr_runs >= 2, `expected top-level OSR: ${topOn.stdout}`)
+  assert.equal(topInterp.osr, null)
+  const topRatio = topOff.usage.wasmOps / topOn.usage.wasmOps
+  assert.ok(topRatio > 5, `Python top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${topOn.usage.wasmOps} vs ${topOff.usage.wasmOps})`)
+
+  const singleCallScript = `
+import json, sys
+def compute_once(n):
+    acc = 0
+    for i in range(n):
+        acc += i * 5 - 2
+    j = 0
+    while j < n // 2:
+        acc += j & 15
+        j += 1
+    return acc, i, j
+
+res = compute_once(1500000)
+jit = sys.modules.get("chronolog_jit")
+st = jit.stats() if jit else None
+print(json.dumps({"res": list(res), "osr": st and st["osr"], "osr_runs": st and st["osr_runs"]}))
+`
+  const [fnOn, fnOff] = [
+    await runPyProc(singleCallScript),
+    await runPyProc(singleCallScript, { env: { HOME: '/tmp', CHRONOLOG_JIT: '0' } }),
+  ]
+  const fnCompiled = JSON.parse(fnOn.stdout), fnInterp = JSON.parse(fnOff.stdout)
+  assert.deepEqual(fnCompiled.res, fnInterp.res)
+  assert.ok(fnCompiled.osr >= 2 && fnCompiled.osr_runs >= 2, `expected 1-call function OSR: ${fnOn.stdout}`)
+  const fnRatio = fnOff.usage.wasmOps / fnOn.usage.wasmOps
+  assert.ok(fnRatio > 5, `Python 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${fnOn.usage.wasmOps} vs ${fnOff.usage.wasmOps})`)
+})
+
+// A loop that is compiled while it runs shares its variables with the rest of the program
+const PY_LOOPS = {
+  'a function that a module\'s loop calls sees and sets its globals': { says: '1000 1000 999', source: `
+n = 0; seen = 0
+def bump():
+    global n, seen
+    n += 1; seen = i
+for i in range(1000):
+    bump(); last = n
+print(last, n, seen)` },
+  'an exception leaves the variables as they were at it': { says: '500 501 501 1', source: `
+import sys
+def f(a):
+    s = 0
+    for i in range(1000):
+        s += 1; a.append(i); 1 // (500 - i)
+a = []
+try: f(a)
+except ZeroDivisionError as e:
+    t = e.__traceback__.tb_next; v = t.tb_frame.f_locals
+    depth = 0
+    while t: depth += 1; t = t.tb_next
+    print(v['i'], v['s'], len(a), depth)` },
+  'a list that grows in place grows once a turn': { says: '1000', source: `
+def f(n):
+    out = []; i = 0
+    while i < n:
+        out += [i]; i += 1
+    return len(out)
+print(f(1000))` },
+  'the iterator goes on after a loop that was left': { says: '[101, 102, 103] 4950', source: `
+def f():
+    it = iter(range(200)); t = 0
+    for x in it:
+        if x == 100: break
+        t += x
+    return list(it)[:3], t
+print(*f())` },
+  'a variable that is deleted and set again': { says: '200', source: `
+def f():
+    a = 0; i = 0
+    while i < 200:
+        a = i; del a; a = i
+        i += 1
+    return i
+print(f())` },
+  'the same code with other globals': { says: '200 400 300 600', source: `
+c = compile("s=0\\nfor i in range(200): s += k()", "m", "exec"); d = compile("s=0\\nfor i in range(100): s += k", "m", "exec"); out = []
+for k in (lambda: 1), (lambda: 2): g = {"k": k}; exec(c, g); out.append(g["s"])
+for k in 3, 6: g = {"k": k}; exec(d, g); out.append(g["s"])
+print(*out)` },
+}
+for (const [name, { source, says }] of Object.entries(PY_LOOPS)) {
+  test(`Python loops compiled while they run: ${name}`, { timeout: 120_000 }, async () => {
+    for (const env of [{ HOME: '/tmp' }, { HOME: '/tmp', CHRONOLOG_JIT: '0' }]) assert.equal((await runPyProc(source, { env })).stdout.trim(), says, JSON.stringify(env))
+  })
+}
+
+const JS_LOOPS = {
+  'each function has its own, also where a freed one was': { says: '0,1000,2000,3000,4000,5000,6000,7000,8000,9000,10000,11000', source: `
+const out = []
+for (let k = 0; k < 12; k++) out.push((0, eval)('var s = 0; for (var i = 0; i < 1000; i++) s += ' + k + '; s'))
+console.log(out.join())` },
+  'operators that throw keep nothing': { says: '3000 true', source: `
+function f(o) { 'use strict'; delete o.length }
+function g(o) { return 'x' in o }
+function h(o) { return o instanceof 3 }
+let thrown = 0
+const refs = []
+for (const run of [f, g, h]) for (let i = 0; i < 1000; i++) { const o = run === g ? 'text' + i : [i]; if (i % 100 === 0 && run !== g) refs.push(new WeakRef(o)); try { run(o) } catch { thrown++ } }
+setTimeout(() => { globalThis.gc?.(); console.log(thrown, refs.filter(r => r.deref()).length <= 2) }, 0)` },
+}
+for (const [name, { source, says }] of Object.entries(JS_LOOPS)) {
+  test(`JavaScript compiled while it runs: ${name}`, { timeout: 120_000 }, async () => {
+    for (const CHRONOLOG_JIT of ['1', 'eager', '0']) assert.equal((await runJs(source, { env: { PWD: '/tmp', CHRONOLOG_JIT } })).stdout.trim(), says, CHRONOLOG_JIT)
+  })
+}
+
+test('JavaScript OSR accelerates a single top-level loop and a 1-call function loop with exact parity and >5x fuel reduction', { timeout: 120_000 }, async () => {
+  const topLevelScript = `
+    let s = 0
+    for (let i = 0; i < 1500000; i++) s += i * 3 + 1
+    let w = 0, k = 0
+    while (k < 1000000) { w += (k & 255) + 1; k++ }
+    const st = chronolog.jit.stats()
+    console.log(JSON.stringify({ s, w, k, osr: st.osr, osrLoops: st.osrLoops }))
+  `
+  const [topOn, topOff] = [
+    await runJs(topLevelScript),
+    await runJs(topLevelScript, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } }),
+  ]
+  const topCompiled = JSON.parse(topOn.stdout), topInterp = JSON.parse(topOff.stdout)
+  assert.deepEqual([topCompiled.s, topCompiled.w, topCompiled.k], [topInterp.s, topInterp.w, topInterp.k])
+  assert.ok(topCompiled.osr >= 2, `expected JS top-level OSR: ${topOn.stdout}`)
+  assert.equal(topInterp.osr, 0)
+  const topRatio = topOff.usage.wasmOps / topOn.usage.wasmOps
+  assert.ok(topRatio > 5, `JS top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${topOn.usage.wasmOps} vs ${topOff.usage.wasmOps})`)
+
+  const singleCallScript = `
+    function computeOnce(n) {
+      let acc = 0
+      for (let i = 0; i < n; i++) acc += i * 5 - 2
+      let j = 0
+      while (j < (n >> 1)) { acc += j & 15; j++ }
+      return [acc, j]
+    }
+    const res = computeOnce(1500000)
+    const st = chronolog.jit.stats()
+    console.log(JSON.stringify({ res, osr: st.osr, osrLoops: st.osrLoops }))
+  `
+  const [fnOn, fnOff] = [
+    await runJs(singleCallScript),
+    await runJs(singleCallScript, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } }),
+  ]
+  const fnCompiled = JSON.parse(fnOn.stdout), fnInterp = JSON.parse(fnOff.stdout)
+  assert.deepEqual(fnCompiled.res, fnInterp.res)
+  assert.ok(fnCompiled.osr >= 2, `expected JS 1-call function OSR: ${fnOn.stdout}`)
+  assert.equal(fnInterp.osr, 0)
+  const fnRatio = fnOff.usage.wasmOps / fnOn.usage.wasmOps
+  assert.ok(fnRatio > 5, `JS 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${fnOn.usage.wasmOps} vs ${fnOff.usage.wasmOps})`)
+})
+
+test('CHRONOLOG_PROVING=1 disables JIT and runs both Python and JS cleanly without dlopen or warnings', { timeout: 120_000 }, async () => {
+  const pyCode = `
+import json, sys
+def total(n):
+    s = 0
+    for i in range(n):
+        s += i * 2 + 1
+    return s
+out = [total(5), total(10), total(500)]
+s = 0
+for i in range(500):
+    s += i
+print(json.dumps({"out": out, "s": s, "jit_loaded": "chronolog_jit" in sys.modules}))
+`
+  const pyRes = await runPyProc(pyCode, { env: { HOME: '/tmp', CHRONOLOG_PROVING: '1' } })
+  assert.equal(pyRes.stderr, '', 'CHRONOLOG_PROVING=1 must emit zero Python stderr warnings')
+  assert.deepEqual(JSON.parse(pyRes.stdout), { out: [25, 100, 250000], s: 124750, jit_loaded: false })
+
+  const jsCode = `
+    function sum(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 2 + 1; return s }
+    let top = 0
+    for (let i = 0; i < 500; i++) top += i
+    const out = [sum(5), sum(10), sum(500), top]
+    const st = chronolog.jit.stats()
+    console.log(JSON.stringify({ out, enabled: chronolog.jit.isEnabled(), compiled: st.compiled, osr: st.osr }))
+  `
+  const jsRes = await runJs(jsCode, { env: { PWD: '/tmp', CHRONOLOG_PROVING: '1', CHRONOLOG_JIT: 'eager' } })
+  assert.equal(jsRes.stderr, '', 'CHRONOLOG_PROVING=1 must emit zero JS stderr warnings')
+  assert.deepEqual(JSON.parse(jsRes.stdout), { out: [25, 100, 250000, 124750], enabled: false, compiled: 0, osr: 0 })
+})

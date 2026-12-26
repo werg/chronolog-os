@@ -97,9 +97,35 @@ change('    int pc2line_len;\n    uint8_t *pc2line_buf;\n    char *source;\n} JS
     uint8_t jit_tried; /* fast code: it is not for this function */
     uint8_t jit_gave_up; /* calls that the fast code gave back */
 } JSFunctionBytecode;`)
-// The jumps of loops, by which a function is found to be worth compiling
+// The jumps of loops, by which a function is found to be worth compiling, plus OSR on single-call / top-level loops
 for (const [op, offset] of [['goto', '(int32_t)get_u32(pc)'], ['goto16', '(int16_t)get_u16(pc)'], ['goto8', '(int8_t)pc[0]']]) {
-  change(`        CASE(OP_${op}):\n            pc += ${offset};\n`, `        CASE(OP_${op}):\n            b->jit_loops += (uint32_t)(int32_t)${offset} >> 31;\n            pc += ${offset};\n`)
+  change(`        CASE(OP_${op}):\n            pc += ${offset};\n`, `        CASE(OP_${op}): {
+            int32_t _jit_off = ${offset};
+            pc += _jit_off;
+#ifndef EMIT_BYTECODE
+            if (_jit_off < 0) {
+                b->jit_loops++;
+                if (unlikely(++osr_backedges == 64) && chronolog_jit_enabled && sp == stack_buf
+                    && !(flags & (JS_CALL_FLAG_CONSTRUCTOR | JS_CALL_FLAG_GENERATOR | JS_CALL_FLAG_NO_JIT))
+                    && b->func_kind == JS_FUNC_NORMAL && b->var_ref_count == 0) {
+                    uint32_t _exit_off = 0, _iters = 0;
+                    sf->cur_pc = pc;
+                    sf->jit_this = unsafe_unconst(this_obj);
+                    int _osr_rc = chronolog_jit_try_osr(ctx, vc(&sf->cur_func), vc(&sf->jit_this), b,
+                                                        (uint32_t)(pc - b->byte_code_buf),
+                                                        arg_buf, sf->arg_count, var_buf, stack_buf,
+                                                        &_exit_off, &_iters);
+                    if (_osr_rc > 0) {
+                        pc = b->byte_code_buf + _exit_off;
+                        b->jit_loops += _iters;
+                        osr_backedges = 0;
+                    } else if (_osr_rc < 0) {
+                        goto exception;
+                    }
+                }
+            }
+#endif
+        }\n`)
 }
 for (const taken of ['res', '!res']) {
   for (const offset of ['(int32_t)get_u32(pc - 4) - 4', '(int8_t)pc[-1] - 1']) {
@@ -120,6 +146,11 @@ extern int chronolog_jit_eager;
 extern int chronolog_jit_general;
 extern void chronolog_jit_try_compile(JSContext *ctx, JSValueConst func_obj,
                                       void *bc_ptr, int argc, JSValueConst *argv, int general);
+extern void chronolog_jit_osr_forget(void *bc_ptr);
+extern int chronolog_jit_try_osr(JSContext *ctx, JSValueConst *func_ptr, JSValueConst *this_ptr,
+                                 void *bc_ptr, uint32_t target_pc,
+                                 JSValue *arg_buf, int argc, JSValue *var_buf, JSValue *stack_buf,
+                                 uint32_t *exit_pc_out, uint32_t *iters_out);
 /* Compiling costs what interpreting some 16,000 small calls more than running their fast code costs, or
  * 4,000 rounds of a loop; general code costs three times as much and saves a little less. It runs without
  * loops hardly faster than the interpreter. Counted, not timed: every replica compiles at the same call. */
@@ -195,6 +226,15 @@ static no_inline JSValue js_jit_run(JSFunctionBytecode *b, JSStackFrame *sf,
 }
 #endif
 static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,`)
+change('    int opcode, arg_allocated_size, i;\n', '    int opcode, arg_allocated_size, i;\n    uint32_t osr_backedges = 0;\n')
+change('    int i;\n\n    if (b->byte_code_buf)\n        free_bytecode_atoms(rt, b->byte_code_buf, b->byte_code_len, true);\n', `    int i;
+
+#ifndef EMIT_BYTECODE
+    chronolog_jit_osr_forget(b);
+#endif
+    if (b->byte_code_buf)
+        free_bytecode_atoms(rt, b->byte_code_buf, b->byte_code_len, true);
+`)
 change('    local_buf = alloca(alloca_size);\n    if (unlikely(arg_allocated_size)) {', `    local_buf = alloca(alloca_size);
     /* a share of the stack for the frames of a compiled call; an interpreted one takes the same, so that
        a program nests as deep either way */
@@ -305,6 +345,123 @@ JSValue jit_js_call(JSContext *ctx, JSValue func, JSValue this_val, int32_t argc
     JS_FreeValue(ctx, this_val);
     for (int32_t i = 0; i < argc; i++) JS_FreeValue(ctx, argv[i]);
     return ret;
+}
+
+__attribute__((export_name("jit_js_call_ctor")))
+JSValue jit_js_call_ctor(JSContext *ctx, JSValue func, JSValue new_target, int32_t argc, JSValue *argv) {
+    JSValue ret = JS_CallConstructorInternal(ctx, func, new_target, argc, vc(argv), 0);
+    JS_FreeValue(ctx, func);
+    JS_FreeValue(ctx, new_target);
+    for (int32_t i = 0; i < argc; i++) JS_FreeValue(ctx, argv[i]);
+    return ret;
+}
+
+/* Operators that take two operands leave them where they are when they throw: the interpreter frees its whole stack then. */
+static JSValue js_jit_result(JSContext *ctx, JSValue *ops, int failed) {
+    if (!failed) return ops[0];
+    JS_FreeValue(ctx, ops[0]);
+    JS_FreeValue(ctx, ops[1]);
+    return JS_EXCEPTION;
+}
+
+__attribute__((export_name("jit_js_delete")))
+JSValue jit_js_delete(JSContext *ctx, JSValue obj, JSValue key) {
+    JSValue *ops = ctx->rt->current_stack_frame->var_buf;
+    ops[0] = obj;
+    ops[1] = key;
+    return js_jit_result(ctx, ops, js_operator_delete(ctx, ops + 2));
+}
+
+__attribute__((export_name("jit_js_define_array_el")))
+int jit_js_define_array_el(JSContext *ctx, JSValue arr, JSValue key, JSValue val) {
+    int ret = JS_DefinePropertyValueValue(ctx, arr, js_dup(key), val, JS_PROP_C_W_E | JS_PROP_THROW);
+    return ret < 0 ? -1 : 0;
+}
+
+__attribute__((export_name("jit_js_make_var_ref")))
+int jit_js_make_var_ref(JSContext *ctx, JSAtom atom, JSValue *out_pair) {
+    return JS_GetGlobalVarRef(ctx, atom, out_pair) ? -1 : 0;
+}
+
+__attribute__((export_name("jit_js_get_ref_value")))
+JSValue jit_js_get_ref_value(JSContext *ctx, JSValue obj, JSValue key) {
+    if (unlikely(JS_IsUndefined(obj))) {
+        JSAtom atom = JS_ValueToAtom(ctx, key);
+        if (atom != JS_ATOM_NULL) {
+            JS_ThrowReferenceErrorNotDefined(ctx, atom);
+            JS_FreeAtom(ctx, atom);
+        }
+        return JS_EXCEPTION;
+    }
+    return JS_GetPropertyValue(ctx, obj, js_dup(key));
+}
+
+__attribute__((export_name("jit_js_put_ref_value")))
+int jit_js_put_ref_value(JSContext *ctx, JSValue obj, JSValue key, JSValue val, int is_strict) {
+    int flags = is_strict ? JS_PROP_THROW : 0;
+    if (unlikely(JS_IsUndefined(obj))) {
+        if (is_strict) {
+            JSAtom atom = JS_ValueToAtom(ctx, key);
+            if (atom != JS_ATOM_NULL) {
+                JS_ThrowReferenceErrorNotDefined(ctx, atom);
+                JS_FreeAtom(ctx, atom);
+            }
+            JS_FreeValue(ctx, key);
+            JS_FreeValue(ctx, val);
+            return -1;
+        } else {
+            obj = js_dup(ctx->global_obj);
+        }
+    } else if (is_strict) {
+        flags |= JS_PROP_NO_ADD;
+    }
+    int ret = JS_SetPropertyValue(ctx, obj, key, val, flags);
+    JS_FreeValue(ctx, obj);
+    return ret < 0 ? -1 : 0;
+}
+
+/* Fast OSR helpers: read/write plain own data-property global vars & stack/local slots */
+__attribute__((export_name("js_jit_global_get_f64")))
+int32_t js_jit_global_get_f64(JSContext *ctx, JSAtom atom, int32_t need_writable, double *out) {
+    JSObject *objs[2] = { JS_VALUE_GET_OBJ(ctx->global_var_obj), JS_VALUE_GET_OBJ(ctx->global_obj) };
+    for (int k = 0; k < 2; k++) {
+        JSProperty *pr;
+        JSShapeProperty *prs = find_own_property(&pr, objs[k], atom);
+        if (!prs) continue;
+        if ((prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL) return 0;
+        if (need_writable && !(prs->flags & JS_PROP_WRITABLE)) return 0;
+        JSValueConst v = pr->u.value;
+        if (!JS_IsNumber(v)) return 0;
+        return JS_ToFloat64(ctx, out, v) == 0 ? 1 : 0;
+    }
+    return 0;
+}
+
+__attribute__((export_name("js_jit_global_set_f64")))
+void js_jit_global_set_f64(JSContext *ctx, JSAtom atom, double v) {
+    JS_SetGlobalVar(ctx, atom, JS_NewNumber(ctx, v), 0);
+}
+
+__attribute__((export_name("js_jit_cpool_f64")))
+int32_t js_jit_cpool_f64(JSContext *ctx, const JSValueConst *fn, uint32_t idx, double *out) {
+    JSFunctionBytecode *b = JS_VALUE_GET_OBJ(*fn)->u.func.function_bytecode;
+    if (idx >= (uint32_t)b->cpool_count || !JS_IsNumber(b->cpool[idx])) return 0;
+    return JS_ToFloat64(ctx, out, b->cpool[idx]) == 0 ? 1 : 0;
+}
+
+void js_jit_osr_enter_frame(JSContext *ctx, JSValue *scratch_buf, void *bc_ptr,
+                            JSValue **saved_var_buf, uint8_t **saved_pc) {
+    JSStackFrame *sf = ctx->rt->current_stack_frame;
+    *saved_var_buf = sf->var_buf;
+    *saved_pc = sf->cur_pc;
+    sf->var_buf = scratch_buf;
+    sf->cur_pc = ((JSFunctionBytecode *)bc_ptr)->byte_code_buf;
+}
+
+void js_jit_osr_leave_frame(JSContext *ctx, JSValue *saved_var_buf, uint8_t *saved_pc, int restore_pc) {
+    JSStackFrame *sf = ctx->rt->current_stack_frame;
+    sf->var_buf = saved_var_buf;
+    if (restore_pc) sf->cur_pc = saved_pc;
 }
 
 /* No stack trace is made (nor \`Error.prepareStackTrace\` called) for what is thrown while compiling. */
@@ -617,15 +774,13 @@ JSValue js_jit_op_unary_raw(JSContext *ctx, JSValue a, int op) {
 __attribute__((export_name("jit_js_in")))
 JSValue js_jit_op_in_raw(JSContext *ctx, JSValue a, JSValue b) {
     JSValue *ops = js_jit_operands(ctx, a, b);
-    if (js_operator_in(ctx, ops + 2)) return JS_EXCEPTION;
-    return ops[0];
+    return js_jit_result(ctx, ops, js_operator_in(ctx, ops + 2));
 }
 
 __attribute__((export_name("jit_js_instanceof")))
 JSValue js_jit_op_instanceof_raw(JSContext *ctx, JSValue a, JSValue b) {
     JSValue *ops = js_jit_operands(ctx, a, b);
-    if (js_operator_instanceof(ctx, ops + 2)) return JS_EXCEPTION;
-    return ops[0];
+    return js_jit_result(ctx, ops, js_operator_instanceof(ctx, ops + 2));
 }
 
 __attribute__((export_name("jit_js_to_bool")))

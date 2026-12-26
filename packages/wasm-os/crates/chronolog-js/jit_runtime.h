@@ -102,6 +102,7 @@ typedef struct {
 } JSJitOsrSlot;
 static JSJitOsrSlot jit_osr_cache[JIT_OSR_CACHE_SIZE];
 static int jit_osr_count = 0;
+static int jit_osr_made = 0; /* also those whose function is gone */
 
 static JSJitOsrSlot *jit_osr_find(void *bc_ptr, uint32_t target_pc) {
     for (int i = 0; i < jit_osr_count; i++) {
@@ -124,6 +125,13 @@ static JSJitOsrSlot *jit_osr_alloc(void *bc_ptr, uint32_t target_pc) {
     return slot;
 }
 
+/* The function with this bytecode is gone, and another one's can be put there. */
+void chronolog_jit_osr_forget(void *bc_ptr) {
+    for (int i = jit_osr_count; i-- > 0;) {
+        if (jit_osr_cache[i].bc_ptr == bc_ptr) jit_osr_cache[i] = jit_osr_cache[--jit_osr_count];
+    }
+}
+
 int chronolog_jit_try_osr(JSContext *ctx, JSValueConst *func_ptr, JSValueConst *this_ptr,
                           void *bc_ptr, uint32_t target_pc,
                           JSValue *arg_buf, int argc, JSValue *var_buf, JSValue *stack_buf,
@@ -132,6 +140,7 @@ int chronolog_jit_try_osr(JSContext *ctx, JSValueConst *func_ptr, JSValueConst *
         return 0;
     JSJitOsrSlot *slot = jit_osr_find(bc_ptr, target_pc);
     if (!slot) {
+        if (jit_osr_made >= JIT_OSR_CACHE_SIZE || jit_osr_count >= JIT_OSR_CACHE_SIZE) return 0;
         if (js_jit_is_internal_bc(ctx, bc_ptr) || !js_jit_builtins_raw(ctx)) {
             slot = jit_osr_alloc(bc_ptr, target_pc);
             if (slot) slot->state = 2;
@@ -155,14 +164,17 @@ int chronolog_jit_try_osr(JSContext *ctx, JSValueConst *func_ptr, JSValueConst *
         }
     }
     if (slot->state != 1 || !slot->entry) return 0;
+    /* What the loop runs may free other functions, which moves the slots */
+    JSJitOsrEntry entry = slot->entry;
+    uint32_t exit_pc = slot->exit_pc;
     JSValue *saved_var_buf = NULL;
     uint8_t *saved_pc = NULL;
     js_jit_osr_enter_frame(ctx, stack_buf, bc_ptr, &saved_var_buf, &saved_pc);
     uint32_t iters = 0;
-    int32_t rc = slot->entry(ctx, func_ptr, this_ptr, argc, arg_buf, var_buf, stack_buf, &iters);
+    int32_t rc = entry(ctx, func_ptr, this_ptr, argc, arg_buf, var_buf, stack_buf, &iters);
     js_jit_osr_leave_frame(ctx, saved_var_buf, saved_pc, rc >= 0);
     if (rc > 0) {
-        *exit_pc_out = slot->exit_pc;
+        *exit_pc_out = exit_pc;
         *iters_out = iters;
         return 1;
     }
@@ -510,6 +522,7 @@ static JSValue js_jit_attach_osr(JSContext *ctx, JSValueConst this_val, int argc
     slot->exit_pc = exit_pc;
     slot->entry = (JSJitOsrEntry)entry;
     slot->state = 1;
+    jit_osr_made++;
     return JS_TRUE;
 }
 

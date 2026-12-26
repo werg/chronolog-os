@@ -1487,7 +1487,7 @@ def compile_functions(fns: list[Callable[..., Any]], hints: list[dict[str, str]]
     return fns
 
 
-def _compile_general(fn: types.FunctionType, *, osr: bool = False) -> None:
+def _compile_general(fn: types.FunctionType) -> None:
     code = fn.__code__
     # What the compiled function has in it; everything else it takes from the function it is called for
     said = (code.co_code, code.co_varnames, code.co_freevars, code.co_argcount, code.co_flags, list(code.co_lines()), len(code.co_names) and _FRAME_USERS & set(code.co_names))
@@ -1498,14 +1498,10 @@ def _compile_general(fn: types.FunctionType, *, osr: bool = False) -> None:
     else:
         wasm_bytes, info = _build_tier2_wasm("_cjit2", fn)
         mod = _LOADED_MODULES[key] = _load_or_cache_so("_cjit2", wasm_bytes)
-        if osr:
-            _STATS["osr"] += 1
-            _STATS["wasm_bytes"] += len(wasm_bytes)
-        else:
-            _STATS["compiled"] += 1
-            _STATS["tier2"] += 1
-            _STATS["wasm_bytes"] += len(wasm_bytes)
-            _STATS["functions"][fn.__qualname__] = info
+        _STATS["compiled"] += 1
+        _STATS["tier2"] += 1
+        _STATS["wasm_bytes"] += len(wasm_bytes)
+        _STATS["functions"][fn.__qualname__] = info
     if not mod._attach(fn):  # type: ignore[attr-defined]
         raise CompileError("Tier 2: too many functions of the same code")
 
@@ -1635,7 +1631,7 @@ def tier_up(code: types.CodeType, frame: types.FrameType) -> bool:
 _RANGE_ITER_TYPE = type(iter(range(1)))
 _OSR_HELPER: types.ModuleType | None = None
 _OSR_HELPER_FAILED = False
-_OSR_CACHE: dict[tuple[int, int, tuple[str, ...]], tuple[Any, ...]] = {}
+_OSR_CACHE: dict[tuple[int, int, int], tuple[Any, ...]] = {}
 _OSR_TEMPLATE = (lambda: None).__code__
 
 
@@ -1682,9 +1678,11 @@ def _build_osr_helper_wasm(mod_name: str) -> bytes:
         # cand = *(iframe + FRAME_LOCALSPLUS + (top - 1) * 4)
         bc += bytes([0x20]) + uleb(l_iframe) + bytes([0x41]) + sleb(FRAME_LOCALSPLUS) + bytes([0x6A])
         bc += bytes([0x20]) + uleb(l_top) + bytes([0x41, 1, 0x6B, 0x41, 2, 0x74, 0x6A, 0x28, 0x02, 0x00, 0x22]) + uleb(l_obj)
-        # if cand == 0 or *(cand + OB_TYPE) != l_ty: l_obj = 0
+        # if cand == 0 or *(cand + OB_TYPE) != l_ty or *(cand + OB_REFCNT) != 1: l_obj = 0
+        # (the program could see how far one is that something else holds too)
         bc += bytes([0x45, 0x04, VOID, 0x05])
-        bc += bytes([0x20]) + uleb(l_obj) + bytes([0x28, 0x02, PYOBJECT_OB_TYPE, 0x20]) + uleb(l_ty) + bytes([0x47, 0x04, VOID])
+        bc += bytes([0x20]) + uleb(l_obj) + bytes([0x28, 0x02, PYOBJECT_OB_TYPE, 0x20]) + uleb(l_ty) + bytes([0x47])
+        bc += bytes([0x20]) + uleb(l_obj) + bytes([0x28, 0x02, 0x00, 0x41, 1, 0x47, 0x72, 0x04, VOID])
         bc += bytes([0x41, 0, 0x21]) + uleb(l_obj)
         bc += bytes([0x0B, 0x0B, 0x0B, 0x0B])
 
@@ -1845,7 +1843,13 @@ def _osr_compile_loop(
     dst: int,
     is_for: bool,
 ) -> tuple[Any, ...] | None:
-    """Analyze loop at `dst` in `code`, synthesize a CPython 3.13 OSR code object, and compile it."""
+    """Compile the loop at `dst` in `code` as a function of the variables it uses, at Tier 1. None: it stays in the interpreter.
+
+    Tier 1 only: such a kernel computes with numbers and sequences of them, calls nothing of the
+    program, and where it cannot go on it has changed nothing. One that worked on objects would run the
+    program's code beside copies of its variables: what that code reads or sets of them, a list that
+    grows in place, and what a frame holds when an exception leaves the loop would all be different.
+    """
     if code.co_exceptiontable or code.co_freevars or code.co_cellvars:
         return None
     insns = list(dis.get_instructions(code))
@@ -1894,7 +1898,7 @@ def _osr_compile_loop(
     has_break = False
     for i, ins in enumerate(loop_slice):
         op = ins.opname
-        if op in ("RETURN_VALUE", "RETURN_CONST", "RAISE_VARARGS", "RERAISE", "YIELD_VALUE", "SEND"):
+        if op in ("RETURN_VALUE", "RETURN_CONST", "RAISE_VARARGS", "RERAISE", "YIELD_VALUE", "SEND") or op.startswith("DELETE_"):
             return None
         if op in _JUMP_OPS:
             tgt = ins.jump_target
@@ -2014,30 +2018,26 @@ def _osr_compile_loop(
 
     mut_list = [v for v in read_vars if v in written_vars]
 
-    # Classify variable types for Tier 1 vs Tier 2
     import chronolog_kernels
 
-    t1_possible = True
-    t1_kinds: list[str] = []
+    param_types: list[str] = []
     out_i_vars: list[str] = []
     out_f_vars: list[str] = []
     for vname in read_vars:
         val = f_locals[vname]
         kind = TY_NONE if val is None else _runtime_val_to_type(val)
         if kind is None:
-            t1_possible = False
-            break
-        t1_kinds.append(chronolog_kernels.SCALARS.get(kind, kind))
+            return None
+        param_types.append(chronolog_kernels.SCALARS.get(kind, kind))
         if vname in written_vars:
             if type(val) is int:
                 out_i_vars.append(vname)
             elif type(val) is float:
                 out_f_vars.append(vname)
             else:
-                t1_possible = False
-                break
+                return None
 
-    def _synthesize(use_tier1: bool) -> tuple[types.FunctionType, list[str]]:
+    def _synthesize() -> tuple[types.FunctionType, list[str]]:
         consts: list[Any] = list(code.co_consts)
         names: list[str] = list(code.co_names)
 
@@ -2063,24 +2063,17 @@ def _osr_compile_loop(
         for idx_v, vname in enumerate(read_vars):
             var_slot[vname] = len(varnames)
             varnames.append(vname)
-            if use_tier1:
-                param_kinds.append(t1_kinds[idx_v])
+            param_kinds.append(param_types[idx_v])
         out_i_slot = -1
         out_f_slot = -1
-        out_any_slot = -1
-        if use_tier1:
-            if out_i_vars:
-                out_i_slot = len(varnames)
-                varnames.append("_osr_out_i")
-                param_kinds.append(TY_LIST_INT)
-            if out_f_vars:
-                out_f_slot = len(varnames)
-                varnames.append("_osr_out_f")
-                param_kinds.append(TY_LIST_FLOAT)
-        else:
-            if mut_list:
-                out_any_slot = len(varnames)
-                varnames.append("_osr_out")
+        if out_i_vars:
+            out_i_slot = len(varnames)
+            varnames.append("_osr_out_i")
+            param_kinds.append(TY_LIST_INT)
+        if out_f_vars:
+            out_f_slot = len(varnames)
+            varnames.append("_osr_out_f")
+            param_kinds.append(TY_LIST_FLOAT)
 
         # For CPython 3.13 rotated while loops, reserve pure-local snapshot slots for mutated vars
         # (not parameters!) so we can restore the pre-final-iteration values before returning to CPython.
@@ -2182,21 +2175,10 @@ def _osr_compile_loop(
             for vname in mut_list:
                 ops.append(("LOAD_FAST", prev_slots[vname]))
                 ops.append(("STORE_FAST", var_slot[vname]))
-        if use_tier1:
-            for k, vname in enumerate(out_i_vars):
+        for out_slot, out_vars in ((out_i_slot, out_i_vars), (out_f_slot, out_f_vars)):
+            for k, vname in enumerate(out_vars):
                 ops.append(("LOAD_FAST", var_slot[vname]))
-                ops.append(("LOAD_FAST", out_i_slot))
-                ops.append(("LOAD_CONST", add_const(k)))
-                ops.append(("STORE_SUBSCR", 0))
-            for k, vname in enumerate(out_f_vars):
-                ops.append(("LOAD_FAST", var_slot[vname]))
-                ops.append(("LOAD_FAST", out_f_slot))
-                ops.append(("LOAD_CONST", add_const(k)))
-                ops.append(("STORE_SUBSCR", 0))
-        else:
-            for k, vname in enumerate(mut_list):
-                ops.append(("LOAD_FAST", var_slot[vname]))
-                ops.append(("LOAD_FAST", out_any_slot))
+                ops.append(("LOAD_FAST", out_slot))
                 ops.append(("LOAD_CONST", add_const(k)))
                 ops.append(("STORE_SUBSCR", 0))
         ops.append(("LOAD_CONST", add_const(True)))
@@ -2225,20 +2207,10 @@ def _osr_compile_loop(
         )
         return types.FunctionType(new_code, f_globals, new_code.co_name), param_kinds
 
-    # Try Tier 1 fast unboxed OSR kernel first!
-    if t1_possible:
-        try:
-            osr_fn, param_kinds = _synthesize(True)
-            chronolog_kernels.compile_kernels([osr_fn], [param_kinds], no_fallback=True, osr=True)
-            return (1, osr_fn, read_vars, out_i_vars, out_f_vars, mut_list)
-        except CompileError:
-            pass
-
-    # Fallback: Tier 2 general dynamic OSR kernel!
     try:
-        osr_fn, _ = _synthesize(False)
-        _compile_general(osr_fn, osr=True)
-        return (2, osr_fn, read_vars, [], [], mut_list)
+        osr_fn, param_kinds = _synthesize()
+        chronolog_kernels.compile_kernels([osr_fn], [param_kinds], no_fallback=True, osr=True)
+        return (osr_fn, read_vars, out_i_vars, out_f_vars)
     except CompileError:
         return None
 
@@ -2274,8 +2246,9 @@ def osr_loop(code: types.CodeType, frame: types.FrameType, dst: int) -> bool:
             return False
 
     f_locals = frame.f_locals
-    # Key by (id(code), dst, is_for); keep `code` inside the cached value so id(code) is never reused
-    cache_key = (id(code), dst, (f"for:{is_for}",))
+    # The same code can run with other globals (`exec`), and a kernel is made for those it was compiled with.
+    # The cached value holds both, so that nothing else gets their ids
+    cache_key = (id(code), id(frame.f_globals), dst)
     entry = _OSR_CACHE.get(cache_key)
     if entry is None:
         if _STATS["osr"] >= _MAX_OSR:
@@ -2287,7 +2260,7 @@ def osr_loop(code: types.CodeType, frame: types.FrameType, dst: int) -> bool:
         if len(_OSR_CACHE) < _MAX_OSR:
             _OSR_CACHE[cache_key] = entry
 
-    _cached_code, tier, osr_fn, read_vars, out_i_vars, out_f_vars, mut_list = entry
+    _cached_code, osr_fn, read_vars, out_i_vars, out_f_vars = entry
     # Verify all required vars still exist in frame.f_locals
     call_args: list[Any] = []
     if is_for:
@@ -2299,32 +2272,24 @@ def osr_loop(code: types.CodeType, frame: types.FrameType, dst: int) -> bool:
             return False
         call_args.append(f_locals[vname])
 
-    out_i: list[int] = [0] * len(out_i_vars) if tier == 1 and out_i_vars else []
-    out_f: list[float] = [0.0] * len(out_f_vars) if tier == 1 and out_f_vars else []
-    out_any: list[Any] = [None] * len(mut_list) if tier == 2 and mut_list else []
-    if tier == 1:
-        if out_i_vars:
-            call_args.append(out_i)
-        if out_f_vars:
-            call_args.append(out_f)
-    elif mut_list:
-        call_args.append(out_any)
+    out_i: list[int] = [0] * len(out_i_vars)
+    out_f: list[float] = [0.0] * len(out_f_vars)
+    if out_i_vars:
+        call_args.append(out_i)
+    if out_f_vars:
+        call_args.append(out_f)
 
     res = osr_fn(*call_args)
     if res is not True:
-        # Tier 1 kernel deopted cleanly (e.g. >64-bit int overflow / ZeroDivisionError / type mismatch):
+        # The kernel deopted cleanly (e.g. >64-bit int overflow / ZeroDivisionError / type mismatch):
         # all sequence stores were already undone, frame and rangeiter remain untouched!
         return False
 
     # Write back mutated variables directly into frame.f_locals (PEP 667 updates fast locals & globals!)
-    if tier == 1:
-        for k, vname in enumerate(out_i_vars):
-            f_locals[vname] = out_i[k]
-        for k, vname in enumerate(out_f_vars):
-            f_locals[vname] = out_f[k]
-    else:
-        for k, vname in enumerate(mut_list):
-            f_locals[vname] = out_any[k]
+    for k, vname in enumerate(out_i_vars):
+        f_locals[vname] = out_i[k]
+    for k, vname in enumerate(out_f_vars):
+        f_locals[vname] = out_f[k]
 
     if is_for:
         assert helper is not None and range_info is not None

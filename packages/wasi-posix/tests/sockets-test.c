@@ -609,14 +609,20 @@ static int passing(void) {
   return 0;
 }
 
-/* Empty Unix bind addresses are rejected; AF_* match Linux numbers and inet_pton/inet_ntop agree. */
+/* A local socket bound to no name has one of its own; the families have Linux's numbers; addresses as text and names. */
 static int empty(void) {
   int u = socket(AF_UNIX, SOCK_STREAM, 0), s = socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = ""};
   int dom_u = 0, dom_i = 0;
   socklen_t len = sizeof dom_u;
-  printf("%d %d ", bind(u, (struct sockaddr *)&a, offsetof(struct sockaddr_un, sun_path)) < 0 && errno == EINVAL,
-    bind(u, (struct sockaddr *)&a, offsetof(struct sockaddr_un, sun_path) + 1) < 0 && errno == EINVAL);
+  struct sockaddr_un is[2] = {0};
+  socklen_t ln[2] = {sizeof *is, sizeof *is};
+  int other = socket(AF_UNIX, SOCK_STREAM, 0);
+  printf("%d %d ", bind(u, (struct sockaddr *)&a, sizeof a.sun_family), bind(other, (struct sockaddr *)&a, sizeof a.sun_family));
+  getsockname(u, (struct sockaddr *)is, ln);
+  getsockname(other, (struct sockaddr *)(is + 1), ln + 1);
+  printf("%d %d %d ", ln[0] > sizeof a.sun_family + 1, is->sun_path[0], ln[0] == ln[1] && !memcmp(is, is + 1, ln[0]));
+  close(other);
   getsockopt(u, SOL_SOCKET, SO_DOMAIN, &dom_u, &len);
   getsockopt(s, SOL_SOCKET, SO_DOMAIN, &dom_i, &len);
   printf("%d %d %d ", AF_UNIX == 1 && dom_u == 1, AF_INET == 2 && dom_i == 2, AF_INET6 == 10);
@@ -625,6 +631,20 @@ static int empty(void) {
   printf("%d %d ", inet_pton(AF_INET, "127.0.0.1", v4) == 1 && inet_ntop(AF_INET, v4, txt, sizeof txt) && !strcmp(txt, "127.0.0.1"),
     inet_pton(AF_INET6, "2001:db8::1", v6) == 1 && inet_ntop(AF_INET6, v6, txt, sizeof txt) && !strcmp(txt, "2001:db8::1"));
   printf("%d\n", inet_pton(AF_INET6, "::ffff:1.2.3.4", v6) == 1 && inet_ntop(AF_INET6, v6, txt, sizeof txt) && !strcmp(txt, "::ffff:1.2.3.4"));
+  static const char *const wide[] = {"::1.2.3.4", "::1", "::", "::2", "::1:0", "1::", "0:0:1::", "fe80::1:0:0:1"};
+  for (size_t i = 0; i < sizeof wide / sizeof *wide; i++) printf("%s ", inet_pton(AF_INET6, wide[i], v6) == 1 ? inet_ntop(AF_INET6, v6, txt, sizeof txt) : "?");
+  static const struct { const char *name; int family, flags; } asked[] = {{"LocalHost", AF_INET, 0}, {"::1", AF_UNSPEC, 0}, {"::1", AF_INET6, AI_NUMERICHOST},
+    {"127.0.0.1", AF_UNSPEC, AI_NUMERICHOST}, {"localhost", AF_INET, AI_NUMERICHOST}};
+  for (size_t i = 0; i < sizeof asked / sizeof *asked; i++) {
+    struct addrinfo hints = {.ai_family = asked[i].family, .ai_flags = asked[i].flags, .ai_socktype = SOCK_STREAM}, *to = NULL;
+    int rc = getaddrinfo(asked[i].name, "80", &hints, &to);
+    if (rc) { printf("%s ", rc == EAI_NONAME ? "noname" : "other"); continue; }
+    const struct sockaddr_in6 *six = (const void *)to->ai_addr;
+    const struct sockaddr_in *four = (const void *)to->ai_addr;
+    printf("%d:%s:%d ", to->ai_family, to->ai_family == AF_INET6 ? inet_ntop(AF_INET6, &six->sin6_addr, txt, sizeof txt) : inet_ntop(AF_INET, &four->sin_addr, txt, sizeof txt), ntohs(to->ai_family == AF_INET6 ? six->sin6_port : four->sin_port));
+    freeaddrinfo(to);
+  }
+  printf("\n");
   close(u);
   close(s);
   return 0;

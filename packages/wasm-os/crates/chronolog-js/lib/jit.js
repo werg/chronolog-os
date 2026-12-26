@@ -2488,6 +2488,7 @@ function compileFastOsrToWasm(info, loop, pollInterrupts) {
 
   const lPc = alloc(I32)
   const lIters = alloc(I32)
+  const lStatus = alloc(I32)
   const tmpF64A = alloc(F64), tmpF64B = alloc(F64)
   const tmpI32A = alloc(I32), tmpI32B = alloc(I32)
 
@@ -2539,6 +2540,7 @@ function compileFastOsrToWasm(info, loop, pollInterrupts) {
     lget(6); e(0x2b, 0x03, 0x00); lset(cpoolLoc.get(ci))
   }
 
+  i32c(1); lset(lStatus)
   const N = blocks.length
   e(0x02, VOID) // $exit
   e(0x03, VOID) // $dispatch
@@ -2563,8 +2565,9 @@ function compileFastOsrToWasm(info, loop, pollInterrupts) {
         lget(lIters); i32c(1); e(0x6a); ltee(lIters)
         if (pollInterrupts) {
           i32c(65535); e(0x71, 0x45, 0x04, VOID)
+          // Interrupted: it throws, and the variables are as the loop left them
           lget(0); callF(imp.pollInt)
-          e(0x04, VOID); i32c(0); e(0x0f, 0x0b, 0x0b)
+          e(0x04, VOID); i32c(-1); lset(lStatus); e(0x0c, ...uleb(brExit + extraD + 2)); e(0x0b, 0x0b)
         } else {
           e(0x1a)
         }
@@ -2698,7 +2701,7 @@ function compileFastOsrToWasm(info, loop, pollInterrupts) {
     if (meta.written) { lget(0); i32c(at); lget(globLoc.get(at)); callF(imp.globSetF64) }
   }
   lget(7); lget(lIters); e(0x36, 0x02, 0x00) // *iters_out = lIters
-  i32c(1) // success: advance pc to exitPc
+  lget(lStatus) // 1: goes on at exitPc, -1: threw
   m.defineFunc(entryIdx, extra, code)
   m.exportFunc('jit_osr', entryIdx)
   return m.build(16)
