@@ -6,8 +6,9 @@ import assert from 'node:assert/strict'
 import { globSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { WASM_CONTINUATION_COMPILER } from '@chronolog/materializer'
+import { WASI_SP1_REFERENCE_VK, WASM_CONTINUATION_COMPILER } from '@chronolog/materializer'
 import { requireImageFiles } from '../packages/wasm-os/src/os.ts'
+import { madeForAnother } from '../scripts/chronolog-pin.ts'
 
 test('every shipped program that can be stopped is made by the compiler that runs it', () => {
   requireImageFiles()
@@ -16,4 +17,14 @@ test('every shipped program that can be stopped is made by the compiler that run
   for (const place of ['nix-autoport/jobs', 'wasm-os-tools', 'wasm-os-apps']) assert.ok(manifests.some(file => file.startsWith(place)), place)
   const others = manifests.filter(file => JSON.parse(readFileSync(join(cwd, file), 'utf8')).profile.compiler !== WASM_CONTINUATION_COMPILER)
   assert.deepEqual(others, [], `made for another Chronolog than ${WASM_CONTINUATION_COMPILER}: run scripts/build-job-programs.ts, build-tools-job.ts or build-interactive-apps.ts`)
+})
+
+test('the pin check names each committed program and example proof that another Chronolog made', () => {
+  const pinned = { compiler: WASM_CONTINUATION_COMPILER, guest: WASI_SP1_REFERENCE_VK }
+  assert.deepEqual(madeForAnother(pinned), [])
+  const programs = madeForAnother({ ...pinned, compiler: 'chronolog-pausing-compiler/v0' })
+  assert.ok(programs.some(line => line.startsWith('packages/wasm-os-apps/artifacts/pi.continuation.json: made by another compiler')), programs.join('\n'))
+  const proofs = madeForAnother({ ...pinned, guest: '0'.repeat(64) }).map(line => line.split(':')[0])
+  // The proof by an earlier guest, of another profile, is there to be refused
+  assert.deepEqual(proofs, ['tests/fixtures/zk/base64.reference.bundle.json', 'tests/fixtures/zk/cxx.reference.bundle.json'])
 })
