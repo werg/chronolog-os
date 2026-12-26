@@ -51,7 +51,6 @@ in pkgs.stdenvNoCC.mkDerivation {
     root = ../..;
     fileset = lib.fileset.unions [
       ../../scripts/build-quickjs-wasi.mjs
-      ../../scripts/stack-by-depth.mjs
       ../../scripts/build-sqlite-wasi.mjs
       ../../scripts/build-tree-sitter.mjs
       ./crates/chronolog-js

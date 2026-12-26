@@ -8,6 +8,7 @@
 //                  (which the driver runs), wasm-ld, ar, ranlib, nm, objdump, objcopy, strip, size
 //                  and readelf.
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { withCasBatch } from './internal/util.mjs'
 import { toolLimits } from './wasi-package.mjs'
 
 /** @import { ContentAddressedStore } from '@chronolog/peer-session/kernel' */
@@ -38,8 +39,8 @@ export const CLANG_LIMITS = Object.freeze({ maxFuel: 1_000_000_000_000, maxMemor
 // reproducible archive (a tar.zst of artifacts/clang/), fetched and checked by
 // scripts/fetch-clang-image.mjs: the archive by its sha256, then every file against clang.json.
 export const CLANG_IMAGE_ARCHIVE = Object.freeze({
-  url: 'https://github.com/werg/chronolog-os/releases/download/clang-wasi-23.1.0-c8470c47e6be/clang-image-23.1.0-c8470c47e6be.tar.zst',
-  sha256: 'c8470c47e6be4e217ca1a38ffc2533da9dfdf5457c2bc57794b060c862e767bd',
+  url: 'https://github.com/werg/chronolog-os/releases/download/clang-wasi-23.1.0-a114ffc18c8e/clang-image-23.1.0-a114ffc18c8e.tar.zst',
+  sha256: 'a114ffc18c8eb2b985f491cdc8f4a70a1e5034ed1d583aaee5ab53be7389bb6f',
 })
 
 /**
@@ -92,21 +93,5 @@ export async function clangImagePackages(cas, { index, readFile } = /** @type {{
     ])
     return { ...ccPkgs, ...llvmPkgs }
   }
-  if (typeof cas?.beginBatch !== 'function' || typeof cas?.flushBatch !== 'function') return run(cas)
-  const batch = cas.beginBatch()
-  const staged = new Proxy(cas, {
-    get(target, prop) {
-      if (prop === 'put') return (/** @type {Parameters<ContentAddressedStore['put']>} */ ...[bytes, links = [], partition = 'public', opts = {}]) => target.put(bytes, links, partition, { ...opts, staged: true })
-      const value = Reflect.get(target, prop, target)
-      return typeof value === 'function' ? value.bind(target) : value
-    },
-  })
-  try {
-    const result = await run(staged)
-    await cas.flushBatch(batch)
-    return result
-  } catch (error) {
-    cas.rollbackBatch?.(batch)
-    throw error
-  }
+  return withCasBatch(cas, run)
 }
