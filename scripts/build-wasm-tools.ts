@@ -40,24 +40,52 @@ const sourceDirs = process.env.CHRONOLOG_CARGO_VENDOR
   : readdirSync(registry).sort().map(dir => resolve(registry, dir))
 const remaps = [...sourceDirs.map(dir => `--remap-path-prefix=${dir}=/cargo/src`), `--remap-path-prefix=${cwd}=/workspace`]
 // SIMD of fixed width: the searches of `memchr`, which grep, rg and the regular expressions are built on, use it
-const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: [...remaps, '-Ctarget-feature=+simd128'].join('\x1f'), SOURCE_DATE_EPOCH: '1' }
+const rustflags = [...remaps, '-Ctarget-feature=+simd128']
+// Every OS stores the shell, and most of it seldom runs: with less inlining it is a sixth smaller, and a loop in a script does 5 % more instructions
+const own = new Map([['chronolog-shell', ['-Cllvm-args=-inline-threshold=75']]])
 // Cargo gives a dependency the features of every crate built with it, so each crate is built by
 // itself: a tool's bytes are the same whatever else is asked for.
-for (const crate of crates) execFileSync('cargo', ['build', '--release', '--locked', '--target', target, '-p', crate], { cwd, env, stdio: 'inherit' })
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+for (const crate of crates) execFileSync('cargo', ['build', '--release', '--locked', '--target', target, '-p', crate], { cwd, stdio: 'inherit',
+  env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: [...rustflags, ...own.get(crate) ?? []].join('\x1f'), SOURCE_DATE_EPOCH: '1' } })
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 // The pinned Binaryen JS entry embeds its Wasm. Hash it and the entire recipe
 // once without initializing the optimizer. Cargo still resolves and builds
 // every requested crate, so the raw bytes capture all compiler inputs.
 function recipeId() {
   const entry = new URL(import.meta.resolve('binaryen'))
-  return sha256([process.version, process.platform, process.arch, sha256(readFileSync(import.meta.filename)),
-    sha256(readFileSync(entry)), sha256(readFileSync(new URL('package.json', entry)))].join('\n'))
+  return sha256(Buffer.from([process.version, process.platform, process.arch, sha256(readFileSync(import.meta.filename)),
+    sha256(readFileSync(entry)), sha256(readFileSync(new URL('package.json', entry)))].join('\n')))
 }
 
-async function shrinkWasm(raw) {
+interface BinaryenModule {
+  setFeatures(features: number): void
+  optimize(): void
+  validate(): boolean
+  emitBinary(): Uint8Array
+  dispose(): void
+}
+interface BinaryenRuntime {
+  Features: {
+    MVP: number
+    MutableGlobals: number
+    SignExt: number
+    BulkMemory: number
+    BulkMemoryOpt: number
+    NontrappingFPToInt: number
+    SIMD128: number
+  }
+  readBinary(raw: Uint8Array): BinaryenModule
+  setOptimizeLevel(level: number): void
+  setShrinkLevel(level: number): void
+  setDebugInfo(on: boolean): void
+  setFastMath(on: boolean): void
+  setTrapsNeverHappen(on: boolean): void
+}
+
+async function shrinkWasm(raw: Uint8Array) {
   // binaryen's typings lack BulkMemoryOpt and setTrapsNeverHappen, which its runtime has
-  const { default: binaryen } = (await import('binaryen') as { default: any })
+  const { default: binaryen } = (await import('binaryen') as unknown as { default: BinaryenRuntime })
   const SAFE_FEATURES = binaryen.Features.MVP
     | binaryen.Features.MutableGlobals
     | binaryen.Features.SignExt
@@ -95,7 +123,7 @@ for (const name of names) {
   const key = check ? '' : [recipe, file, sha256(raw)].join(' ')
   const installed = !check && existsSync(stamp) && existsSync(dest) ? readFileSync(dest) : null
   const installedDigest = installed ? sha256(installed) : ''
-  const reuse = installed && readFileSync(stamp, 'utf8') === sha256(key + installedDigest)
+  const reuse = installed && readFileSync(stamp, 'utf8') === sha256(Buffer.from(key + installedDigest))
   const bytes = reuse ? installed : await shrinkWasm(raw)
   if (!WebAssembly.validate(bytes)) throw new Error('Invalid module ' + file)
   const digest = reuse ? installedDigest : sha256(bytes)
@@ -104,7 +132,7 @@ for (const name of names) {
   } else {
     if (!reuse) {
       writeFileSync(dest, bytes)
-      writeFileSync(stamp, sha256(key + digest))
+      writeFileSync(stamp, sha256(Buffer.from(key + digest)))
     }
     if (!reuse || (statSync(dest).mode & 0o777) !== 0o755) chmodSync(dest, 0o755)
   }

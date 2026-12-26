@@ -12,13 +12,13 @@ const sourceInfo = [
   'NetHackWeb: https://github.com/guillaumebrunerie/nethackweb/tree/ce394bbc4686d07db14fdacc6f14ab559e85acb4',
 ].join('\n')
 
-function assetName(files, pattern) {
+function assetName(files: string[], pattern: RegExp): string {
   const matches = files.filter(name => pattern.test(name))
   if (matches.length !== 1) throw Error('Expected exactly one NetHack asset matching ' + pattern)
   return matches[0]
 }
 
-export async function embed(directory, destination) {
+export async function embed(directory: string, destination: string) {
   const assetDir = join(directory, 'assets')
   const files = await readdir(assetDir)
   const script = await readFile(join(assetDir, assetName(files, /^index-.*\.js$/)), 'utf8')

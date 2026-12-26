@@ -21,6 +21,7 @@
 // image's pip library (packages/nix-autoport/artifacts/python-libs/pip).
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { present } from './present.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
@@ -41,11 +42,11 @@ const SCI = '/pkg/sci/lib'
 const timeout = 1_800_000
 
 /** The files of a wheel (a zip of stored or deflated members). */
-function unzip(bytes) {
+function unzip(bytes: Uint8Array) {
   const buf = Buffer.from(bytes)
   const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
   assert.ok(end >= 0, 'a zip file')
-  const files = {}
+  const files: Record<string, Uint8Array> = {}
   for (let i = 0, p = buf.readUInt32LE(end + 16); i < buf.readUInt16LE(end + 10); i++) {
     assert.equal(buf.readUInt32LE(p), 0x02014b50)
     const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), local = buf.readUInt32LE(p + 42)
@@ -62,11 +63,11 @@ function unzip(bytes) {
 }
 
 /** site-packages with every wheel of the wheelhouse installed as pip lays it out. */
-function sitePackages(house) {
+function sitePackages(house: ReturnType<typeof readWheelhouse>) {
   const tree: Record<string, Uint8Array> = {}
   for (const [file, bytes] of Object.entries(house.files)) {
     if (!file.endsWith('.whl')) continue
-    for (const [path, data] of Object.entries(unzip(bytes)) as [string, Uint8Array][]) {
+    for (const [path, data] of Object.entries(unzip(bytes as Uint8Array))) {
       if (/^[^/]+\.data\//u.test(path) && !/^[^/]+\.data\/(?:purelib|platlib)\//u.test(path)) continue
       tree[path.replace(/^[^/]+\.data\/(?:purelib|platlib)\//u, '')] = data
     }
@@ -74,36 +75,38 @@ function sitePackages(house) {
   return tree
 }
 
-let setup: Promise<{ cas: any, map: Record<string, string> }> | null = null
+type RuntimeCas = Parameters<typeof executeWasiProcV3>[0]['cas']
+let setup: Promise<{ cas: RuntimeCas, map: Record<string, string> }> | null = null
 /** The packages every run mounts: python3 (the dynamic image), pip, /pkg/wheels and /pkg/sci. */
 function packages() {
   setup ??= (async () => {
-    const cas = (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 1024 * 1024 * 1024 }) as any) // each vendored package declares its own copy of the class
+    const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 1024 * 1024 * 1024 }) as unknown as RuntimeCas // each vendored package declares its own copy of the class
     requireImageFiles()
     const committed = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
-    const pip = committed.libraries.find(lib => lib.name === 'pip')
+    const pip = committed.libraries.find((lib: { name: string }) => lib.name === 'pip')
     assert.ok(pip, 'the image index lists pip')
-    const slot = imageSlot(imageDir)
+    const slot = imageSlot(present(imageDir))
     slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(['pip'])
-    const house = readWheelhouse(wheelhouseDir)
-    const listed = files => Object.fromEntries(Object.keys(files).map(path => [path, '']))
+    const house = readWheelhouse(present(wheelhouseDir))
+    const listed = (files: Record<string, unknown>) => Object.fromEntries(Object.keys(files).map(path => [path, '']))
     const index = {
       format: PYTHON_IMAGE_FORMAT,
       python: { dir: 'python3', version: slot.version, source: slot.source, files: listed(slot.files) },
       libraries: [pip],
       wheelhouse: { dir: 'python-wheels', source: house.source, files: listed(house.files) },
     }
-    const readFile = async path => {
+    const readFile = async (path: string) => {
       if (path.startsWith('python3/')) return new Uint8Array(slot.files[path.slice('python3/'.length)])
       if (path.startsWith('python-wheels/')) return new Uint8Array(house.files[path.slice('python-wheels/'.length)])
       return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
     }
-    const map = await pythonImagePackages(cas, { index, readFile })
+    const peerCas = cas as unknown as Parameters<typeof pythonImagePackages>[0]
+    const map = await pythonImagePackages(peerCas, { index, readFile })
     assert.ok(map.python3 && map.pip && map.wheels, Object.keys(map).join(','))
-    map.sci = (await putPackageDag(cas, {
+    map.sci = (await putPackageDag(peerCas, {
       name: 'sci', version: '1', runtime: 'wasi-proc-v3',
       files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: 'sci', version: '1' }) },
-      tool: { libRoot: (await putTreeDag(cas, sitePackages(house), 'public')).ref, description: 'the wheelhouse, unpacked' },
+      tool: { libRoot: (await putTreeDag(peerCas, sitePackages(house), 'public')).ref, description: 'the wheelhouse, unpacked' },
     }, 'public')).ref
     return { cas, map }
   })()
@@ -111,7 +114,7 @@ function packages() {
 }
 
 /** One run of the dynamic interpreter: `python -c source`, with a job's fuel unless `maxFuel` says otherwise. */
-async function python(source, env = {}, { maxFuel = PYTHON_FUEL, processes = ('posix-processes-v1' as 'posix-processes-v1' | null), workers = (undefined as any) } = {}) {
+async function python(source: string, env: Record<string, string> = {}, { maxFuel = PYTHON_FUEL, processes = ('posix-processes-v1' as 'posix-processes-v1' | null), workers }: { maxFuel?: number, processes?: 'posix-processes-v1' | null, workers?: Parameters<typeof executeWasiProcV3>[0]['workers'] } = {}) {
   const { cas, map } = await packages()
   const result = await executeWasiProcV3({
     cas, partition: 'public', context: {}, ...(workers === undefined ? {} : { workers }),
@@ -127,7 +130,7 @@ async function python(source, env = {}, { maxFuel = PYTHON_FUEL, processes = ('p
   return { ...out, stdout }
 }
 /** A run's outcome for an assertion message: a refusal (`rejected`), or its exit, ops and output. */
-const ran = (out, label) => out.rejected !== undefined ? `${label}: rejected ${out.rejected}`
+const ran = (out: import('./helpers.ts').WasiRunOutput, label: string) => out.rejected !== undefined ? `${label}: rejected ${out.rejected}`
   : `${label}: exit ${out.exitCode}, ${out.usage?.wasmOps} ops\n${String(out.stdout ?? '').slice(-2000)}\n${String(out.stderr ?? '').slice(-4000)}`
 
 const NUMPY = `import sys
@@ -243,7 +246,7 @@ for t in ('i2', 'u2', 'i4', 'u4', 'i8', 'u8', 'f2', 'f4', 'f8'):
 })
 
 test('a large product goes in parts to helper processes, with the bits of one process, and in one where they cannot start', { timeout }, async () => {
-  const source = count => `import sys, os
+  const source = (count: number) => `import sys, os
 sys.path.insert(0, ${JSON.stringify(SCI)})
 ${count === 1 ? 'os.environ["OPENBLAS_NUM_THREADS"] = "1"' : ''}
 import numpy as np, hashlib

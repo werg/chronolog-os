@@ -3,9 +3,11 @@
 // with the plots inside it. Nothing on the page runs; it says when and by whom it was published
 // and which kernel state the outputs came from. The live notebook stays in the log.
 
-const escape = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
-const plain = text => escape(String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, ''))
-const lines = value => Array.isArray(value) ? value.join('') : String(value ?? '')
+import type { NotebookDocLike, NotebookOutputLike } from './notebook-preview.ts'
+
+const escape = (text: unknown) => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+const plain = (text: unknown) => escape(String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, ''))
+const lines = (value: unknown) => Array.isArray(value) ? value.join('') : String(value ?? '')
 
 // The published page loads nothing and runs nothing.
 export const PUBLISHED_POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
@@ -17,7 +19,7 @@ header{border-bottom:1px solid #8884;margin-bottom:14px;padding-bottom:8px}heade
 .stderr,.error{background:#d4433322;border-radius:4px;padding:2px 6px}.out img{max-width:100%;background:#fff;border-radius:4px}
 .missing{color:#888;font-style:italic}table{border-collapse:collapse}td,th{border:1px solid #8884;padding:2px 8px}`
 
-function output(item, { sanitize }: { sanitize?: any }) {
+function output(item: NotebookOutputLike, { sanitize }: { sanitize: (html: string) => string }) {
   if (item.output_type === 'stream') return `<div class="out"><pre class="${item.name === 'stderr' ? 'stderr' : 'stdout'}">${plain(lines(item.text))}</pre></div>`
   if (item.output_type === 'error') {
     const trace = Array.isArray(item.traceback) && item.traceback.length ? item.traceback.join('\n') : `${item.ename}: ${item.evalue}`
@@ -38,11 +40,11 @@ function output(item, { sanitize }: { sanitize?: any }) {
 
 export interface NotebookPageHtmlOptions {
   title?: string
-  publishedAt?: any
-  by?: any
+  publishedAt: number | string | Date
+  by?: string | null
   signers?: Record<string, string> // who signed each cell's run, by cell id: the names the Desktop read from the runs' records
-  markdown?: any
-  sanitize?: any
+  markdown: (text: string) => string
+  sanitize: (html: string) => string
 }
 /**
  * The page for `doc` ({ cells, kernel }). Stored plots must be read back into the outputs first
@@ -51,14 +53,15 @@ export interface NotebookPageHtmlOptions {
  * display name) go in the header. A cell names who ran it only from `signers`, never from the
  * document's own word.
  */
-export function notebookPageHtml(doc, { title = 'Notebook', publishedAt, by = null, signers = {}, markdown, sanitize }: NotebookPageHtmlOptions) {
+export function notebookPageHtml(doc: NotebookDocLike, { title = 'Notebook', publishedAt, by = null, signers = {}, markdown, sanitize }: NotebookPageHtmlOptions) {
   const cells = (doc.cells ?? []).map(cell => {
     if (cell.cell_type === 'markdown') return `<section class="cell text">${sanitize(markdown(lines(cell.source)))}</section>`
     if (cell.cell_type !== 'code') return `<section class="cell"><pre class="source">${plain(lines(cell.source))}</pre></section>`
     const count = cell.execution_count ?? ' '
     const run = cell.run
-    const signer = Object.hasOwn(signers, cell.id) && typeof signers[cell.id] === 'string' ? signers[cell.id] : null
-    const ran = signer ? ` · ran by ${escape(signer)}${Number.isFinite(run?.at) ? ' at ' + escape(new Date(run.at).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC' : ''}` : ''
+    const id = cell.id ?? ''
+    const signer = id && Object.hasOwn(signers, id) && typeof signers[id] === 'string' ? signers[id] : null
+    const ran = signer ? ` · ran by ${escape(signer)}${typeof run?.at === 'number' && Number.isFinite(run.at) ? ' at ' + escape(new Date(run.at).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC' : ''}` : ''
     return `<section class="cell code"><div class="prompt">[${escape(count)}]${ran}</div><pre class="source">${escape(lines(cell.source))}</pre>` +
       (cell.outputs ?? []).map(item => output(item, { sanitize })).join('') + '</section>'
   }).join('\n')

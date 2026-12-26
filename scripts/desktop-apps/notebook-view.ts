@@ -22,22 +22,86 @@ import { inlineOutputs, outputFiles, sha256Hex } from '../../packages/wasm-os/sr
 import { replyText } from '../../packages/wasm-os/src/kernel-runs.ts'
 import { notebookPageHtml } from './notebook-publish.ts'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from './notebook-preview.ts'
+import type { NotebookCellLike, NotebookDocLike, NotebookOutputLike } from './notebook-preview.ts'
 import { cellLabel, editorLabel, installResult, kernelLine, keyboardScroll, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size, trustEpochOf, trustMark, TRUST_WAITING } from './notebook-status.ts'
+import type { KernelProgress, KernelStatus } from './notebook-status.ts'
 import { highlightSpecs } from './notebook-theme.ts'
 
-const notices = globalThis.chronologNotebookNotices ?? ''
-const $ = selector => document.querySelector(selector)
-const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('')
-const escape = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-const sanitize = html => DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['action'] })
+interface NotebookCell extends NotebookCellLike {
+  id: string
+  metadata?: Record<string, unknown>
+  outputs?: NotebookOutputLike[]
+  conflict?: { of: string }
+  order?: unknown
+  attachments?: unknown
+}
+interface NotebookDoc extends NotebookDocLike {
+  cells: NotebookCell[]
+}
+interface NotebookTrust {
+  state: string
+  label: string
+  tone?: string | null
+  detail?: string | null
+  signer?: string | null
+}
+interface NotebookCompare {
+  label: string
+  outputs?: NotebookOutputLike[]
+  error?: string
+}
+interface NotebookCellView {
+  el: HTMLElement
+  prompt: HTMLElement
+  editor: HTMLElement
+  rendered: HTMLElement
+  outputs: HTMLElement
+  note: HTMLElement
+  ran: HTMLElement
+  compare: HTMLElement
+  conflict: HTMLElement
+  tool: (name: string) => HTMLElement & { disabled: boolean; value: string }
+  editing: boolean
+  editorView: EditorView | null
+  type: string
+  naming?: Compartment
+  editorName?: string
+  lastMarkdownSource?: string
+  lastOutputsKey?: string | null
+  lastRunKey?: string
+  lastConflictKey?: string
+  lastCompareRef?: NotebookCompare | null
+}
+interface NotebookKernelResult {
+  reply: { outputs: NotebookOutputLike[], executionCount: number | null, status: string }
+  kernel: NotebookDoc['kernel']
+  decision?: string
+  requeued?: boolean
+  run?: Record<string, unknown>
+  fetches?: KernelProgress
+  trust?: NotebookTrust
+  cell?: string | null
+  point?: { timeMs: number, step: number }
+  value?: string
+}
+interface NotebookConnection {
+  link: (cellId: string) => void
+  kernel: (request: Record<string, unknown>, options?: { signal?: AbortSignal, onProgress?: (progress: KernelProgress & { step?: number, streams?: { name?: string, text?: string }[] }) => void }) => Promise<NotebookKernelResult>
+}
 
-let doc = fromIpynb(EXPLORE_NOTEBOOK)
-let selected = doc.cells.find(cell => cell.cell_type === 'code')?.id ?? doc.cells[0]?.id ?? null
+const notices = (globalThis as typeof globalThis & { chronologNotebookNotices?: string }).chronologNotebookNotices ?? ''
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector(selector) as T
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('')
+const escape = (text: unknown) => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const sanitize = (html: string) => DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['action'] })
+
+let doc: NotebookDoc = fromIpynb(EXPLORE_NOTEBOOK)
+let selected: string | null = doc.cells.find(cell => cell.cell_type === 'code')?.id ?? doc.cells[0]?.id ?? null
 let notify = () => {}
-let connection: ReturnType<typeof connectNotebook> = null
+let connection: NotebookConnection | null = null
 let running: { id: string, stop: AbortController, startedAt: number, stage: string, progressMsg: string } | null = null // { id, stop }
 let rewound = false
-let peerStatus: Record<string, any> | null = null // live shared kernel status from Desktop ({ state, canContinue, waitingForOtherOwner, running, ... })
+let peerStatus: (KernelStatus & { streams?: { name?: string, text?: string }[], activeCell?: string }) | null = null // live shared kernel status from Desktop ({ state, canContinue, waitingForOtherOwner, running, ... })
 let peers: { label?: string }[] = [] // active peers in this notebook window from Desktop presence
 let statusUnsupported = false
 let continuing = false
@@ -47,22 +111,22 @@ const docWaiters = new Set<() => void>()
 const MULTI_STEP_QUANTA = 8
 const queue: string[] = []
 const peerQueuedNotes = new Set<string>() // cell ids whose note is a transient peer-queue status
-const views = new Map()
-const notes = new Map() // id -> { text, kind } shown under a cell, never saved
-const liveStreams = new Map() // id -> [{ output_type: 'stream', name, text }] live streaming output while running
-const stored = new Map() // sha256 -> a stored output's value, read once from the drive
-const trusted = new Map() // trustKey(cell) -> { state, label } from the Desktop, asked per run, outputs and source, and again when its trustEpoch moves
-const asked = new Map() // trust key -> the latest ask for it: only its answer is kept
+const views = new Map<string, NotebookCellView>()
+const notes = new Map<string, { text: string, kind: string }>() // id -> { text, kind } shown under a cell, never saved
+const liveStreams = new Map<string, NotebookOutputLike[]>() // id -> [{ output_type: 'stream', name, text }] live streaming output while running
+const stored = new Map<string, string>() // sha256 -> a stored output's value, read once from the drive
+const trusted = new Map<string, NotebookTrust>() // trustKey(cell) -> { state, label } from the Desktop, asked per run, outputs and source, and again when its trustEpoch moves
+const asked = new Map<string, object>() // trust key -> the latest ask for it: only its answer is kept
 let trustEpoch = 0 // the Desktop's last trustEpoch (what its browser checked changed when it moves)
 let revealed: string | null = null // the cell a link just opened, marked for a moment
-const compares = new Map() // id -> { label, outputs, error } from a run as of an earlier time, never saved
+const compares = new Map<string, NotebookCompare>() // id -> { label, outputs, error } from a run as of an earlier time, never saved
 // Re-run a cell against the kernel as it was this long ago.
 const AS_OF_MINUTES = 5
 
 // ANSI SGR colors as used by IPython tracebacks, rendered as escaped HTML.
 const palette = ['#000', '#c4302b', '#2f7d32', '#a6750b', '#2f6fd0', '#9c3fb0', '#11808a', '#888',
   '#555', '#e5534b', '#57ab5a', '#c69026', '#539bf5', '#b083f0', '#39c5cf', '#bbb']
-export function ansiToHtml(text) {
+export function ansiToHtml(text: unknown) {
   let out = ''
   let style: { bold?: boolean, italic?: boolean, underline?: boolean, color?: string | null, background?: string | null } = {}
   const open = () => {
@@ -101,56 +165,58 @@ export function ansiToHtml(text) {
 
 // A plot stored on the shared drive: read when it scrolls into view, then kept.
 const lazy = typeof IntersectionObserver === 'function'
-  ? new IntersectionObserver((entries, observer) => { for (const entry of entries) if (entry.isIntersecting) { observer.unobserve(entry.target); void loadStored(entry.target) } })
+  ? new IntersectionObserver((entries, observer) => { for (const entry of entries) if (entry.isIntersecting) { observer.unobserve(entry.target); void loadStored(entry.target as HTMLElement) } })
   : null
-function storedView(output) {
-  const [mime, ref] = outputFiles(output)[0]
+function storedView(output: NotebookOutputLike) {
+  const [mime, ref] = outputFiles(output as Parameters<typeof outputFiles>[0])[0]
   const box = document.createElement('div')
   box.className = 'rich stored'
   box.dataset.mime = mime
   box.dataset.ref = JSON.stringify(ref)
-  box.dataset.alt = output.data?.['text/plain'] ?? 'Plot'
-  if (stored.has(ref.sha256)) showStored(box, stored.get(ref.sha256))
+  box.dataset.alt = String(output.data?.['text/plain'] ?? 'Plot')
+  if (stored.has(ref.sha256)) showStored(box, stored.get(ref.sha256)!)
   else {
     box.textContent = 'Plot (' + size(ref.bytes) + '), stored on the shared drive' + (connection ? ': loading…' : '. Open this notebook in a Desktop window to see it.')
     if (connection) lazy ? lazy.observe(box) : void loadStored(box)
   }
   return box
 }
-function showStored(box, value) {
+function showStored(box: HTMLElement, value: string) {
   const image = new Image()
-  image.alt = box.dataset.alt
+  image.alt = box.dataset.alt ?? 'Plot'
   image.src = box.dataset.mime === 'image/svg+xml' ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(value)
     : 'data:' + box.dataset.mime + ';base64,' + value
   box.replaceChildren(image)
 }
-async function loadStored(box) {
-  const ref = JSON.parse(box.dataset.ref)
+async function loadStored(box: HTMLElement) {
+  const ref = JSON.parse(box.dataset.ref ?? '{}')
   try {
-    const { value } = await connection.kernel({ op: 'output', mime: box.dataset.mime, ...ref })
-    stored.set(ref.sha256, value)
-    showStored(box, value)
+    const { value } = await connection!.kernel({ op: 'output', mime: box.dataset.mime, ...ref })
+    if (typeof value === 'string') {
+      stored.set(ref.sha256, value)
+      showStored(box, value)
+    }
   } catch (error) {
     box.textContent = 'This plot could not be read: ' + ((error as Partial<Error> | undefined)?.message ?? error)
   }
 }
 
 // The richest representation of a display or result output, as Jupyter picks it.
-function renderData(data, output: Parameters<typeof outputFiles>[0] | null = null) {
+function renderData(data: Record<string, unknown>, output: Parameters<typeof outputFiles>[0] | null = null) {
   if (output && outputFiles(output).some(([mime]) => data[mime] === undefined)) return storedView(output)
   const box = document.createElement('div')
   box.className = 'rich'
   if (typeof data['text/html'] === 'string') box.innerHTML = sanitize(data['text/html'])
   else if (typeof data['image/svg+xml'] === 'string') {
     const image = new Image()
-    image.alt = data['text/plain'] ?? 'SVG output'
+    image.alt = String(data['text/plain'] ?? 'SVG output')
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data['image/svg+xml'])
     box.append(image)
   } else if (typeof data['image/png'] === 'string' || typeof data['image/jpeg'] === 'string') {
     const image = new Image()
     const png = typeof data['image/png'] === 'string'
-    image.alt = data['text/plain'] ?? 'Image output'
-    image.src = 'data:image/' + (png ? 'png' : 'jpeg') + ';base64,' + (png ? data['image/png'] : data['image/jpeg']).replace(/\s/gu, '')
+    image.alt = String(data['text/plain'] ?? 'Image output')
+    image.src = 'data:image/' + (png ? 'png' : 'jpeg') + ';base64,' + String(png ? data['image/png'] : data['image/jpeg']).replace(/\s/gu, '')
     box.append(image)
   } else if (typeof data['text/markdown'] === 'string') box.innerHTML = sanitize(marked.parse(data['text/markdown'], { async: false }))
   else if (data['application/json'] !== undefined) {
@@ -160,47 +226,53 @@ function renderData(data, output: Parameters<typeof outputFiles>[0] | null = nul
   return box
 }
 
-function outputNodes(outputs) {
+function outputNodes(outputs: NotebookOutputLike[]) {
   const box = document.createElement('div')
   renderOutputs({ outputs }, box)
   return box
 }
 
 // A run names the source it executed (run.of): outputs of an earlier source are kept and say so.
-const staleRun = cell => cell.cell_type === 'code' && typeof cell.run?.of === 'string' && cell.run.of !== sourceStamp(cell.source)
+const staleRun = (cell: NotebookCell) => {
+  const of = (cell.run as { of?: unknown } | undefined)?.of
+  return cell.cell_type === 'code' && typeof of === 'string' && of !== sourceStamp(String(cell.source ?? ''))
+}
 // The run record a cell keeps: which run it shows (its kernel and request, the process tree's
 // record of it: kernel-runs.ts), when, and the source it ran, when known. Who ran it is never the
 // document's word: the Desktop reads it from the run's signed record.
-const runRecord = (run, source) => ({ ...(run ?? {}), ...(typeof source === 'string' && { of: sourceStamp(source) }) })
-const namesRun = run => typeof run?.pid === 'string' && typeof run?.request === 'string'
+const runRecord = (run: Record<string, unknown> | undefined, source: string | null): NotebookCell['run'] => ({ ...(run ?? {}), ...(typeof source === 'string' && { of: sourceStamp(source) }) })
+const namesRun = (run: unknown): run is { pid: string, request: string, at?: number } => {
+  const r = run as { pid?: unknown, request?: unknown } | null | undefined
+  return typeof r?.pid === 'string' && typeof r?.request === 'string'
+}
 
 // The trust answer's key: the run, and what the cell shows now (its outputs and source)
-const outputStamps = new WeakMap()
-function trustKey(cell) {
+const outputStamps = new WeakMap<object, string>()
+function trustKey(cell: NotebookCell | null | undefined): string | null {
   const run = cell?.run
-  if (!namesRun(run)) return null
+  if (!cell || !namesRun(run)) return null
   const outputs = cell.outputs ?? []
   let stamp = outputStamps.get(outputs)
   if (stamp === undefined) outputStamps.set(outputs, stamp = sourceStamp(JSON.stringify(outputs)))
-  return `${run.pid}|${run.request}|${stamp}|${sourceStamp(cell.source)}`
+  return `${run.pid}|${run.request}|${stamp}|${sourceStamp(String(cell.source ?? ''))}`
 }
 
 // What the Desktop compares with the run's record: sha256 of the cell's outputs, its stored plots
 // read back in (null when one cannot be read), and of its source.
-const sha = text => sha256Hex(new TextEncoder().encode(text))
-async function runDigests(cell) {
-  const outputs = await inlineOutputs(cell.outputs ?? [], readStored)
+const sha = (text: string) => sha256Hex(new TextEncoder().encode(text))
+async function runDigests(cell: NotebookCell) {
+  const outputs = await inlineOutputs((cell.outputs ?? []) as Parameters<typeof inlineOutputs>[0], readStored)
   const complete = outputs.every(output => outputFiles(output).length === 0)
   return { outputs: complete ? await sha(replyText(outputs)) : null, source: await sha(String(cell.source ?? '')) }
 }
 
 // When the cell ran, with who signed the run and whether its output is what the run printed.
-function renderRun(cell, into) {
+function renderRun(cell: NotebookCell, into: HTMLElement) {
   into.replaceChildren()
   const run = cell.run
   if (cell.cell_type !== 'code' || !run) return
   if (namesRun(run)) {
-    const when = Number.isFinite(run.at) ? new Date(run.at) : null
+    const when = typeof run.at === 'number' && Number.isFinite(run.at) ? new Date(run.at) : null
     const text = document.createElement('span')
     text.textContent = 'Ran' + (when ? ' ' + when.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '')
     if (when) text.title = when.toISOString()
@@ -217,7 +289,7 @@ function renderRun(cell, into) {
 
 // A cell kept beside another because both were edited in the same place at once: keep this one
 // (it replaces the other) or discard it.
-function renderConflict(cell, into) {
+function renderConflict(cell: NotebookCell, into: HTMLElement) {
   into.replaceChildren()
   into.hidden = !cell.conflict
   if (!cell.conflict) return
@@ -240,28 +312,29 @@ function renderConflict(cell, into) {
   }
 }
 
-function resolveConflict(id, keep) {
+function resolveConflict(id: string, keep: boolean) {
   const cell = find(id)
   if (!cell?.conflict || running?.id === id || running?.id === cell.conflict.of) return
   commitAll()
-  const { conflict, ...kept } = find(id)
+  const { conflict, ...kept } = find(id)!
   const cells = keep
-    ? doc.cells.filter(item => item.id !== conflict.of).map(item => item.id === id ? kept : item)
+    ? doc.cells.filter(item => item.id !== conflict!.of).map(item => item.id === id ? kept : item)
     : doc.cells.filter(item => item.id !== id)
-  selected = keep || !find(conflict.of) ? id : conflict.of
+  selected = keep || !find(conflict!.of) ? id : conflict!.of
   setDoc({ ...doc, cells })
 }
 
-function recordTrust(cell, trust) {
+function recordTrust(cell: NotebookCell | null | undefined, trust: unknown) {
   const key = trustKey(cell)
   if (!key || !trust || typeof trust !== 'object') return
+  const t = trust as Record<string, unknown>
   trusted.set(key, {
-    state: String(trust.state ?? 'unknown'),
-    label: String(trust.label ?? 'Not checked'),
-    tone: typeof trust.tone === 'string' ? trust.tone : null,
-    detail: typeof trust.detail === 'string' ? trust.detail : null,
+    state: String(t.state ?? 'unknown'),
+    label: String(t.label ?? 'Not checked'),
+    tone: typeof t.tone === 'string' ? t.tone : null,
+    detail: typeof t.detail === 'string' ? t.detail : null,
     // who signed the run, as the Desktop read it from the run's record (a published page names them)
-    signer: typeof trust.signer === 'string' && trust.signer ? trust.signer : null,
+    signer: typeof t.signer === 'string' && t.signer ? t.signer : null,
   })
 }
 
@@ -269,14 +342,15 @@ function recordTrust(cell, trust) {
 function runSigners() {
   const signers: Record<string, string> = {}
   for (const cell of doc.cells) {
-    const known = trusted.get(trustKey(cell))
+    const key = trustKey(cell)
+    const known = key ? trusted.get(key) : undefined
     if (known?.signer && known.state !== 'differs') signers[cell.id] = known.signer
   }
   return signers
 }
 
 // A quiet badge (trustMark) shows a mark; its tooltip and accessible name keep the same words.
-function paintTrust(badge, { state, label, tone = null, detail = null }: { state?: any, label?: any, tone?: any, detail?: any }) {
+function paintTrust(badge: HTMLElement, { state, label, tone = null, detail = null }: NotebookTrust) {
   badge.dataset.state = state
   if (tone) badge.dataset.tone = tone
   badge.title = detail ? label + ' · ' + detail : label
@@ -295,7 +369,7 @@ function paintTrust(badge, { state, label, tone = null, detail = null }: { state
 // The Desktop's trust badge for the cell's run (UX2's trustBadge, answered by the host from the
 // run's record): who signed it, whether this window ran it, what this browser checked, and whether
 // the cell shows what the run printed. Nothing is claimed until it answers.
-function trustBadge(cell) {
+function trustBadge(cell: NotebookCell) {
   const badge = document.createElement('span')
   badge.className = 'trust'
   const key = trustKey(cell)
@@ -312,18 +386,20 @@ function trustBadge(cell) {
 }
 
 // Ask the Desktop for the cell's badge (again with `again`, which drops the answer of an ask still out).
-function askTrust(cell, key, again = false) {
+function askTrust(cell: NotebookCell, key: string, again = false) {
   if (asked.has(key) && !again) return
+  const run = cell.run
+  if (!namesRun(run) || !connection) return
   const ask = {}
   asked.set(key, ask)
   const latest = () => asked.get(key) === ask
-  runDigests(cell).then(digests => connection.kernel({ op: 'trust', pid: cell.run.pid, request: cell.run.request, ...digests })).then(
+  runDigests(cell).then(digests => connection!.kernel({ op: 'trust', pid: run.pid, request: run.request, ...digests })).then(
     answer => { if (latest()) recordTrust(cell, answer) },
     () => { if (latest()) trusted.set(key, { state: 'unknown', label: 'Not checked' }) },
   ).finally(() => { if (latest()) asked.delete(key); render() })
 }
 
-function renderCompare(cell, into) {
+function renderCompare(cell: NotebookCell, into: HTMLElement) {
   into.replaceChildren()
   const compare = compares.get(cell.id)
   if (!compare) return
@@ -346,7 +422,7 @@ function renderCompare(cell, into) {
   into.append(now, then, close)
 }
 
-function renderOutputs(cell, into) {
+function renderOutputs(cell: { outputs?: NotebookOutputLike[] }, into: HTMLElement) {
   into.replaceChildren()
   for (const output of cell.outputs ?? []) {
     let node
@@ -359,7 +435,7 @@ function renderOutputs(cell, into) {
       node.className = 'error'
       node.innerHTML = ansiToHtml(output.traceback?.length ? output.traceback.join('\n') : output.ename + ': ' + output.evalue)
     } else {
-      node = renderData(output.data ?? {}, output)
+      node = renderData(output.data ?? {}, output as Parameters<typeof outputFiles>[0])
       if (output.output_type === 'execute_result') node.classList.add('result')
     }
     into.append(node)
@@ -367,29 +443,29 @@ function renderOutputs(cell, into) {
 }
 
 // Code colours: CSS variables with a light and a dark value, each 4.5:1 on the editor (notebook-theme.ts)
-const codeColours = HighlightStyle.define(highlightSpecs(tags))
+const codeColours = HighlightStyle.define(highlightSpecs(tags) as Parameters<typeof HighlightStyle.define>[0])
 // An editor is a text box with a name ("Cell 3 code"), and it is focusable itself: its scroller scrolls
 // sideways on a long line, and a scrolling region must be reachable from the keyboard (axe: aria-input-field-name,
 // scrollable-region-focusable). The cell's number changes as cells move, so the name sits in a compartment.
-const editorNaming = label => EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' })
-function nameEditor(cell, view, number) {
+const editorNaming = (label: string) => EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' })
+function nameEditor(cell: NotebookCell, view: NotebookCellView, number: number) {
   const label = editorLabel(cell, number)
-  if (!view.editorView || view.editorName === label) return
+  if (!view.editorView || view.editorName === label || !view.naming) return
   view.editorName = label
   view.editorView.dispatch({ effects: view.naming.reconfigure(editorNaming(label)) })
 }
 
 // Each cell's editor keeps its text until the cell is left, run or idle;
 // only then does the shared document change.
-function editorFor(cell, view) {
-  let idle
+function editorFor(cell: NotebookCell, view: NotebookCellView) {
+  let idle: ReturnType<typeof setTimeout> | undefined
   const commitSoon = () => { clearTimeout(idle); idle = setTimeout(() => commit(cell.id), 900) }
   view.naming = new Compartment()
   view.editorName = editorLabel(cell, position(cell.id) + 1)
   return new EditorView({
     parent: view.editor,
     state: EditorState.create({
-      doc: cell.source,
+      doc: String(cell.source ?? ''),
       extensions: [
         view.naming.of(editorNaming(view.editorName)),
         history(), drawSelection(), highlightSpecialChars(), indentOnInput(), bracketMatching(),
@@ -399,7 +475,7 @@ function editorFor(cell, view) {
           { key: 'Shift-Enter', run: () => { void runAndAdvance(cell.id); return true } },
           { key: 'Mod-Enter', run: () => { void runCell(cell.id); return true } },
           { key: 'Alt-Enter', run: () => { void runCell(cell.id).then(() => insert('code', 1)); return true } },
-          { key: 'Escape', run: () => { commit(cell.id); view.editorView.contentDOM.blur(); return true } },
+          { key: 'Escape', run: () => { commit(cell.id); view.editorView?.contentDOM.blur(); return true } },
           indentWithTab, ...defaultKeymap, ...historyKeymap,
         ]),
         EditorView.updateListener.of(update => {
@@ -413,16 +489,16 @@ function editorFor(cell, view) {
   })
 }
 
-const find = id => doc.cells.find(cell => cell.id === id)
-const position = id => doc.cells.findIndex(cell => cell.id === id)
+const find = (id: string | null | undefined) => doc.cells.find(cell => cell.id === id)
+const position = (id: string | null | undefined) => doc.cells.findIndex(cell => cell.id === id)
 
-function setDoc(next, { save = true } = {}) {
+function setDoc(next: NotebookDoc, { save = true } = {}) {
   doc = ipynbLens.document(next)
   render()
   if (save) notify()
 }
 
-function commit(id, { save = true } = {}) {
+function commit(id: string, { save = true } = {}) {
   const view = views.get(id)
   const cell = find(id)
   if (!view?.editorView || !cell) return false
@@ -437,20 +513,20 @@ const commitAll = ({ save = true } = {}) => {
   return changed
 }
 
-function select(id, focus = true) {
+function select(id: string, focus = true) {
   if (!find(id)) return
   selected = id
   for (const [cellId, view] of views) view.el.classList.toggle('selected', cellId === id)
   if (focus) views.get(id)?.el.focus({ preventScroll: false })
 }
 
-function markdownView(cell, view) {
+function markdownView(cell: NotebookCell, view: NotebookCellView) {
   view.rendered.hidden = view.editing
   view.editor.hidden = !view.editing
   if (!view.editing) {
     if (view.lastMarkdownSource !== cell.source) {
-      view.lastMarkdownSource = cell.source
-      view.rendered.innerHTML = sanitize(marked.parse(cell.source || '*Empty text cell. Double-click to write.*', { async: false }))
+      view.lastMarkdownSource = String(cell.source ?? '')
+      view.rendered.innerHTML = sanitize(marked.parse(view.lastMarkdownSource || '*Empty text cell. Double-click to write.*', { async: false }))
     }
     view.editorView?.destroy()
     view.editorView = null
@@ -460,7 +536,7 @@ function markdownView(cell, view) {
   }
 }
 
-function cellView(cell) {
+function cellView(cell: NotebookCell): NotebookCellView {
   const el = document.createElement('section')
   el.className = 'cell'
   el.tabIndex = -1
@@ -473,12 +549,22 @@ function cellView(cell) {
     '<select data-cell="type" aria-label="Cell type" title="Cell type (M: text, Y: code)"><option value="code">Code</option><option value="markdown">Text</option><option value="raw">Raw</option></select>' +
     '<button type="button" data-cell="link" class="cell-link" title="Copy link to this cell" aria-label="Copy link to this cell">Link</button>' +
     '<button type="button" data-cell="delete" title="Delete cell" aria-label="Delete cell">✕</button></div>'
-  const tools = (el.querySelector('.cell-tools') as HTMLElement)
-  const view = { el, prompt: el.querySelector('.prompt'), editor: el.querySelector('.editor'),
-    rendered: (el.querySelector('.rendered') as HTMLElement), outputs: el.querySelector('.outputs'), note: el.querySelector('.note'),
-    ran: el.querySelector('.ran'), compare: el.querySelector('.compare'), conflict: el.querySelector('.conflict'),
-    tool: name => (tools.querySelector(`[data-cell="${name}"]`) as HTMLElement),
-    editing: false, editorView: null, type: cell.cell_type }
+  const tools = el.querySelector('.cell-tools') as HTMLElement
+  const view: NotebookCellView = {
+    el,
+    prompt: el.querySelector('.prompt') as HTMLElement,
+    editor: el.querySelector('.editor') as HTMLElement,
+    rendered: el.querySelector('.rendered') as HTMLElement,
+    outputs: el.querySelector('.outputs') as HTMLElement,
+    note: el.querySelector('.note') as HTMLElement,
+    ran: el.querySelector('.ran') as HTMLElement,
+    compare: el.querySelector('.compare') as HTMLElement,
+    conflict: el.querySelector('.conflict') as HTMLElement,
+    tool: name => tools.querySelector(`[data-cell="${name}"]`) as HTMLButtonElement & HTMLSelectElement,
+    editing: false,
+    editorView: null,
+    type: cell.cell_type,
+  }
   // The cell's own actions act on it; pressing one does not move focus into its editor
   tools.addEventListener('mousedown', event => event.stopPropagation())
   tools.addEventListener('click', event => {
@@ -486,7 +572,7 @@ function cellView(cell) {
     if (!act) return
     if (act === 'link') {
       // The Desktop builds the cell's link, copies it and says so.
-      try { connection.link(cell.id) } catch (error) { note(cell.id, 'No link: ' + ((error as Partial<Error> | undefined)?.message ?? error), 'warn') }
+      try { connection!.link(cell.id) } catch (error) { note(cell.id, 'No link: ' + ((error as Partial<Error> | undefined)?.message ?? error), 'warn') }
       return
     }
     select(cell.id, false)
@@ -502,7 +588,7 @@ function cellView(cell) {
   })
   view.tool('type').addEventListener('change', event => { select(cell.id, false); changeType((event.target as HTMLSelectElement).value) })
   el.addEventListener('mousedown', () => select(cell.id, false))
-  view.rendered.addEventListener('dblclick', () => { view.editing = true; markdownView(find(cell.id), view) })
+  view.rendered.addEventListener('dblclick', () => { view.editing = true; const c = find(cell.id); if (c) markdownView(c, view) })
   return view
 }
 
@@ -511,7 +597,7 @@ function remoteRunner() {
   return r && !r.mine && typeof r.by === 'string' ? r : null
 }
 
-function remoteRunningFor(cellId) {
+function remoteRunningFor(cellId: string) {
   const r = remoteRunner()
   return r && r.cell === cellId && running?.id !== cellId ? r : null
 }
@@ -552,7 +638,7 @@ function drainQueueIfIdle() {
   void execute(next, rewound ? 'restore' : 'run')
 }
 
-function updateView(cell, view) {
+function updateView(cell: NotebookCell, view: NotebookCellView) {
   if (view.type !== cell.cell_type) {
     view.editorView?.destroy()
     view.editorView = null
@@ -585,7 +671,7 @@ function updateView(cell, view) {
     view.editor.hidden = false
     if (!view.editorView) view.editorView = editorFor(cell, view)
     else if (view.editorView.state.doc.toString() !== cell.source && !view.editorView.hasFocus) {
-      view.editorView.dispatch({ changes: { from: 0, to: view.editorView.state.doc.length, insert: cell.source } })
+      view.editorView.dispatch({ changes: { from: 0, to: view.editorView.state.doc.length, insert: String(cell.source ?? '') } })
     }
   }
   nameEditor(cell, view, number)
@@ -635,7 +721,7 @@ function updateView(cell, view) {
       view.note.textContent = cellNote.text ?? ''
     }
   } else if (remoteRun) {
-    const elapsed = Number.isFinite(remoteRun.at) ? formatElapsed(remoteRun.at) : ''
+    const elapsed = typeof remoteRun.at === 'number' && Number.isFinite(remoteRun.at) ? formatElapsed(remoteRun.at) : ''
     const verb = remoteRun.starting ? 'is starting Python & running this cell…' : 'is running this cell…'
     view.note.className = 'note running'
     view.note.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>' + escape(`${remoteRun.by} ${verb}${elapsed}`) + '</span>'
@@ -668,7 +754,7 @@ function scrollableOutputs() {
   }
 }
 
-function formatElapsed(startedAt) {
+function formatElapsed(startedAt: number) {
   const secs = Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
   return secs > 0 ? ` (${secs}s)` : ''
 }
@@ -677,7 +763,7 @@ function formatElapsed(startedAt) {
 // moment instead of in the cell's outputs, which hold only what the code produced.
 let kernelNotice = ''
 let kernelNoticeTimer: ReturnType<typeof setTimeout> | undefined
-function setKernelNotice(text) {
+function setKernelNotice(text: string) {
   clearTimeout(kernelNoticeTimer)
   kernelNotice = text
   if (text) kernelNoticeTimer = setTimeout(() => { kernelNotice = ''; renderKernel() }, 8000)
@@ -699,7 +785,7 @@ function renderKernel() {
     viewers: peers.map(p => p?.label), notice: kernelNotice,
   })
   line.dataset.state = isBusy ? 'running' : state
-  for (const [key, value] of [['pid', kernel?.pid], ['step', kernel?.step], ['forkedFrom', kernel?.forkedFrom?.pid]]) {
+  for (const [key, value] of [['pid', kernel?.pid], ['step', kernel?.step], ['forkedFrom', kernel?.forkedFrom?.pid]] as const) {
     if (value != null && value !== '') line.dataset[key] = String(value); else delete line.dataset[key]
   }
   line.title = [details || summary, debug].filter(Boolean).join('\n')
@@ -743,7 +829,7 @@ async function copyProcessId() {
   setTimeout(() => { button.textContent = 'Copy process id' }, 1500)
 }
 
-function banner(text, actions: [string, () => void][] = []) {
+function banner(text: string, actions: [string, () => void][] = []) {
   const box = $('#banner')
   box.hidden = !text
   box.replaceChildren()
@@ -759,13 +845,13 @@ function banner(text, actions: [string, () => void][] = []) {
   }
 }
 
-function note(id, text, kind = '') {
+function note(id: string, text: string, kind = '') {
   if (text) notes.set(id, { text, kind }); else notes.delete(id)
   const cell = find(id), view = views.get(id)
   if (cell && view) updateView(cell, view)
 }
 
-function enqueueCell(id) {
+function enqueueCell(id: string): Promise<boolean> {
   if (!queue.includes(id)) queue.push(id)
   return new Promise(resolve => {
     const prev = queued.get(id)
@@ -778,7 +864,7 @@ function clearPeerQueuedNotes() {
   peerQueuedNotes.clear()
 }
 
-async function runCell(id, intent = rewound ? 'restore' : 'run', { maxQuanta = 1, unsavedEdits: preDirty = false } = {}) {
+async function runCell(id: string, intent = rewound ? 'restore' : 'run', { maxQuanta = 1, unsavedEdits: preDirty = false } = {}): Promise<boolean> {
   const initialCell = find(id)
   if (!initialCell) return false
   if (initialCell.cell_type === 'markdown') {
@@ -817,7 +903,7 @@ async function runCell(id, intent = rewound ? 'restore' : 'run', { maxQuanta = 1
   }
   return execute(id, intent, { maxQuanta, unsavedEdits })
 }
-const queued = new Map()
+const queued = new Map<string, (ok: boolean) => void>()
 
 async function continueSharedKernel() {
   if (!connection || !doc.kernel?.pid || running || continuing) return
@@ -862,7 +948,7 @@ async function continueSharedKernel() {
   }
 }
 
-function applyLiveStreams(cellId, streams) {
+function applyLiveStreams(cellId: string, streams: { name?: string, text?: string }[]) {
   if (!cellId) return
   if (Array.isArray(streams) && streams.length > 0) {
     liveStreams.set(cellId, streams.map(s => ({ output_type: 'stream', name: s.name === 'stderr' ? 'stderr' : 'stdout', text: String(s.text ?? '') })))
@@ -873,7 +959,7 @@ function applyLiveStreams(cellId, streams) {
   if (cell && view) updateView(cell, view)
 }
 
-function applyKernelStatus(status) {
+function applyKernelStatus(status: (KernelStatus & { streams?: { name?: string, text?: string }[], activeCell?: string }) | null | undefined) {
   // What the Desktop's browser checked changed: each badge held is asked for again, and stays as it was until it answers
   const epoch = trustEpochOf(status, trustEpoch)
   trustEpoch = epoch.epoch
@@ -893,7 +979,7 @@ function applyKernelStatus(status) {
     }
   }
   // Update affected cell views immediately when a peer starts, switches, or finishes a cell run.
-  for (const cellId of new Set([prevRemoteCell, nextRemoteCell].filter(Boolean))) {
+  for (const cellId of new Set([prevRemoteCell, nextRemoteCell].filter((id): id is string => Boolean(id)))) {
     const cell = find(cellId), view = views.get(cellId)
     if (cell && view) updateView(cell, view)
   }
@@ -923,13 +1009,13 @@ async function refreshKernelStatus() {
   if (!connection || statusUnsupported || running || continuing || !doc.kernel?.pid) return
   if (typeof document !== 'undefined' && document.hidden) return
   try {
-    applyKernelStatus(await connection.kernel({ op: 'status', pid: doc.kernel.pid }))
+    applyKernelStatus(await connection.kernel({ op: 'status', pid: doc.kernel.pid }) as unknown as Parameters<typeof applyKernelStatus>[0])
   } catch (error) {
     if ((error as { code?: string } | undefined)?.code === 'kernel:invalid_request') statusUnsupported = true
   }
 }
 
-async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRetried = false } = {}) {
+async function execute(id: string, intent: string, { maxQuanta = 1, unsavedEdits = false, autoRetried = false } = {}): Promise<boolean> {
   const stop = new AbortController()
   const baseStage = doc.kernel ? 'Running cell…' : 'Starting Python kernel…'
   const startCell = find(id)
@@ -967,7 +1053,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
   let retryOnLatest: { intent: string, maxQuanta: number } | null = null // { intent, maxQuanta }
   try {
     if (!connection) throw Object.assign(Error('This notebook is not open in a Desktop window, so it has no kernel.'), { code: 'kernel:none' })
-    const cell = find(id)
+    const cell = find(id)!
     const request = { op: 'execute', cell: id, source: cell.source, named: doc.kernel ?? null, intent, stream: true, ...(maxQuanta > 1 && { maxQuanta }) }
     const result = await connection.kernel(request,
       {
@@ -1003,8 +1089,8 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
         retryOnLatest = { intent: 'run', maxQuanta }
       } else {
         rewound = false
-        const ranCell = item => ({ ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) })
-        if (find(id)) recordTrust(ranCell(find(id)), trust)
+        const ranCell = (item: NotebookCell): NotebookCell => ({ ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, String(request.source ?? '')) })
+        if (find(id)) recordTrust(ranCell(find(id)!), trust)
         clearInterval(elapsedTimer)
         liveStreams.delete(id)
         running = null
@@ -1016,8 +1102,8 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
     } else {
       rewound = false
       // Seed trust badge and final note BEFORE setDoc so everything paints in one DOM pass with zero follow-up trust RPC.
-      const ranCell = item => ({ ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) })
-      if (find(id)) recordTrust(ranCell(find(id)), trust)
+      const ranCell = (item: NotebookCell): NotebookCell => ({ ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, String(request.source ?? '')) })
+      if (find(id)) recordTrust(ranCell(find(id)!), trust)
       clearInterval(elapsedTimer)
       liveStreams.delete(id)
       running = null
@@ -1048,7 +1134,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
           note(id, 'Another run of this cell came first.')
           ok = true
         } else if (!autoRetried) {
-          const synced = Boolean(doc.kernel && (!error.head || (doc.kernel.pid === error.head.pid && doc.kernel.step >= error.head.step)))
+          const synced = Boolean(doc.kernel && (!error.head || (doc.kernel.pid === error.head.pid && (doc.kernel.step ?? 0) >= error.head.step)))
           note(id, 'Another run finished first — running on the latest kernel…', 'running')
           retryOnLatest = { intent: synced ? 'run' : 'run-anyway', maxQuanta }
         } else {
@@ -1091,7 +1177,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
 }
 
 // Closing a comparison ends its kernel fork; comparing again forks anew.
-async function closeCompare(id) {
+async function closeCompare(id: string) {
   compares.delete(id)
   render()
   if (!connection) return
@@ -1104,7 +1190,7 @@ async function closeCompare(id) {
 
 // Run the cell against a fork of the kernel as it was AS_OF_MINUTES ago, beside the present one,
 // which it does not touch. The result is shown, not saved.
-async function runAsOf(id) {
+async function runAsOf(id: string) {
   commitAll()
   const cell = find(id)
   if (!cell || cell.cell_type !== 'code') return
@@ -1116,8 +1202,8 @@ async function runAsOf(id) {
   render()
   try {
     const result = await connection.kernel({ op: 'execute-as-of', cell: id, source: cell.source, named: doc.kernel, minutesAgo: AS_OF_MINUTES })
-    const at = new Date(result.point.timeMs)
-    compares.set(id, { label: 'As of ' + at.toLocaleTimeString([], { timeStyle: 'short' }) + ' (kernel state ' + result.point.step + ', a fork)',
+    const at = new Date(result.point!.timeMs)
+    compares.set(id, { label: 'As of ' + at.toLocaleTimeString([], { timeStyle: 'short' }) + ' (kernel state ' + result.point!.step + ', a fork)',
       outputs: result.reply.outputs })
   } catch (error) {
     compares.set(id, { label: 'As of ' + AS_OF_MINUTES + ' minutes ago', error: (error as Partial<Error> | undefined)?.message ?? String(error) })
@@ -1126,12 +1212,12 @@ async function runAsOf(id) {
 }
 
 // A stored plot's bytes, read once from the drive (inlineOutputs' `read`), or null.
-async function readStored(path) {
-  const found = doc.cells.flatMap(item => item.outputs ?? []).flatMap(outputFiles).find(([, ref]) => ref.path === path)
+async function readStored(path: string) {
+  const found = doc.cells.flatMap(item => item.outputs ?? []).flatMap(output => outputFiles(output as Parameters<typeof outputFiles>[0])).find(([, ref]) => ref.path === path)
   if (!found) return null
   const [mime, ref] = found
   let value = stored.get(ref.sha256)
-  if (value === undefined && connection) value = (await connection.kernel({ op: 'output', mime, ...ref }).catch(() => ({}))).value
+  if (value === undefined && connection) value = (await connection.kernel({ op: 'output', mime, ...ref }).catch(() => ({ value: undefined }))).value
   if (typeof value !== 'string') return null
   stored.set(ref.sha256, value)
   return mime === 'image/svg+xml' ? new TextEncoder().encode(value) : Uint8Array.from(atob(value), c => c.charCodeAt(0))
@@ -1141,7 +1227,7 @@ async function readStored(path) {
 async function withStoredOutputs() {
   commitAll()
   const cells: typeof doc.cells = []
-  for (const cell of doc.cells) cells.push(cell.outputs ? { ...cell, outputs: await inlineOutputs(cell.outputs, readStored) } : cell)
+  for (const cell of doc.cells) cells.push(cell.outputs ? { ...cell, outputs: await inlineOutputs(cell.outputs as Parameters<typeof inlineOutputs>[0], readStored) } : cell)
   return { ...doc, cells }
 }
 
@@ -1149,12 +1235,12 @@ async function withStoredOutputs() {
 async function publish() {
   const html = notebookPageHtml(await withStoredOutputs(), {
     title: 'Explore the notebook', publishedAt: Date.now(), signers: runSigners(),
-    markdown: text => marked.parse(text, { async: false }), sanitize,
+    markdown: (text: string) => marked.parse(text, { async: false }), sanitize,
   })
   download('explore.html', html, 'text/html')
 }
 
-async function runAndAdvance(id) {
+async function runAndAdvance(id: string) {
   const index = position(id)
   const cell = find(id)
   // Coalesce pending source edits before moving focus off the editor so blur does not trigger a separate save.
@@ -1185,10 +1271,10 @@ function interrupt() {
   running.stop.abort()
 }
 
-function insert(type, offset) {
+function insert(type: 'code' | 'markdown', offset: number) {
   commitAll()
   const id = newId()
-  const cell = type === 'code'
+  const cell: NotebookCell = type === 'code'
     ? { id, cell_type: 'code', source: '', metadata: {}, outputs: [], execution_count: null }
     : { id, cell_type: 'markdown', source: '', metadata: {} }
   const cells = [...doc.cells]
@@ -1196,11 +1282,11 @@ function insert(type, offset) {
   cells.splice(Math.max(0, at), 0, cell)
   selected = id
   setDoc({ ...doc, cells })
-  const view = views.get(id)
-  if (type === 'markdown') { view.editing = true; markdownView(find(id), view) } else view.editorView?.focus()
+  const view = views.get(id)!
+  if (type === 'markdown') { view.editing = true; markdownView(find(id)!, view) } else view.editorView?.focus()
 }
 
-function move(delta) {
+function move(delta: number) {
   commitAll()
   const index = position(selected)
   const target = index + delta
@@ -1226,29 +1312,29 @@ function remove() {
   setDoc({ ...doc, cells })
 }
 
-function changeType(type) {
+function changeType(type: string) {
   const cell = find(selected)
   if (!cell || cell.cell_type === type || running?.id === cell.id) return
   commitAll()
-  const { outputs, execution_count, attachments, ...rest } = find(selected)
+  const { outputs, execution_count, attachments, ...rest } = find(selected)!
   setDoc({ ...doc, cells: doc.cells.map(item => item.id === selected
     ? type === 'code' ? { ...rest, cell_type: type, outputs: [], execution_count: null } : { ...rest, cell_type: type } : item) })
 }
 
-function download(name, text, type) {
+function download(name: string, text: string, type: string) {
   const link = document.createElement('a')
   link.download = name
   link.href = 'data:' + type + ';charset=utf-8,' + encodeURIComponent(text)
   link.click()
 }
 
-function load(next) {
-  const incoming = fromIpynb(next)
+function load(next: unknown) {
+  const incoming: NotebookDoc = fromIpynb(next)
   const before = doc.kernel, after = incoming.kernel
   // Choosing an earlier point names an older state of the same kernel: the
   // next run restores it. A peer's newer run moves forward and clears this.
   const kernelMoved = Boolean(after && (!before || after.pid !== before.pid || after.step !== before.step))
-  if (before && after && before.pid === after.pid) rewound = after.step < before.step || (rewound && after.step === before.step)
+  if (before && after && before.pid === after.pid) rewound = (after.step ?? 0) < (before.step ?? 0) || (rewound && after.step === before.step)
   else if (after?.pid !== before?.pid) rewound = false
   // Advance the selected cell cursor together when a cell was freshly run, without stealing active editor focus.
   const isEditing = Boolean(document.activeElement?.closest?.('.cm-editor'))
@@ -1278,11 +1364,11 @@ function closeMenu(refocus = true) {
   trigger.setAttribute('aria-expanded', 'false')
   if (refocus) trigger.focus()
 }
-function openMenu(trigger) {
+function openMenu(trigger: HTMLElement) {
   const wasOpen = openedMenu?.trigger === trigger
   closeMenu(false)
   if (wasOpen) return
-  const menu = (document.getElementById(trigger.dataset.menu) as HTMLElement)
+  const menu = document.getElementById(trigger.dataset.menu ?? '') as HTMLElement
   openedMenu = { menu, trigger }
   menu.hidden = false
   trigger.setAttribute('aria-expanded', 'true')
@@ -1303,7 +1389,7 @@ function openMenu(trigger) {
 }
 
 function bind() {
-  const actions = {
+  const actions: Record<string, () => unknown> = {
     run: () => selected && runAndAdvance(selected),
     'run-all': runAll,
     interrupt,
@@ -1334,8 +1420,8 @@ function bind() {
   $('#kernel-copy').addEventListener('click', () => void copyProcessId())
   // Links in rendered Markdown would replace the notebook in this frame.
   $('#cells').addEventListener('click', event => {
-    const link = event.target.closest?.('a[href]')
-    if (link && !link.getAttribute('href').startsWith('#')) event.preventDefault()
+    const link = (event.target as Element).closest?.('a[href]')
+    if (link && !(link.getAttribute('href') ?? '').startsWith('#')) event.preventDefault()
   })
   addEventListener('pointerdown', event => { if (openedMenu && (!(event.target instanceof Node) || !openedMenu.menu.contains(event.target)) && event.target !== openedMenu.trigger) closeMenu(false) }, true)
   addEventListener('keydown', event => {
@@ -1344,12 +1430,12 @@ function bind() {
     if (target.closest?.('.cm-editor, select, input, [role=menu]')) return
     if (target.closest?.('button') && (event.key === 'Enter' || event.key === ' ')) return
     const cell = selected && find(selected)
-    if (!cell) return
+    if (!cell || !selected) return
     const index = position(selected)
     if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); void runAndAdvance(selected) }
     else if (event.key === 'Enter') {
       event.preventDefault()
-      const view = views.get(selected)
+      const view = views.get(selected)!
       if (cell.cell_type === 'markdown') { view.editing = true; markdownView(cell, view) } else view.editorView?.focus()
     } else if (event.key === 'ArrowUp' && index > 0) select(doc.cells[index - 1].id)
     else if (event.key === 'ArrowDown' && index < doc.cells.length - 1) select(doc.cells[index + 1].id)
@@ -1375,12 +1461,12 @@ async function preview() {
     image.src = plotUrl(model)
     await image.decode()
   }
-  drawPreview(canvas.getContext('2d'), model, image)
+  drawPreview(canvas.getContext('2d')!, model, image)
   return canvas
 }
 
 // A link to a cell (the Desktop's c= links): select it, scroll to it and mark it for a moment.
-function reveal(ref) {
+function reveal(ref: string | number) {
   const cell = linkedCell(doc.cells, ref)
   const view = cell && views.get(cell.id)
   if (!view) return false
@@ -1398,15 +1484,15 @@ function reveal(ref) {
 connection = connectNotebook({
   serialize: () => doc,
   load,
-  subscribe(callback) { notify = () => callback() },
+  subscribe(callback: () => void) { notify = () => callback() },
   preview,
   reveal,
-  presence(viewers) {
+  presence(viewers: { label?: string }[]) {
     peers = Array.isArray(viewers) ? viewers : []
     renderKernel()
   },
   kernelStatus: applyKernelStatus,
-})
+}) as unknown as NotebookConnection | null
 // A narrower window can make an output scroll, a wider one stop it
 if (typeof ResizeObserver === 'function') new ResizeObserver(() => scrollableOutputs()).observe($('#cells'))
 if (!connection) banner('This notebook is not open in a Desktop window. You can read and edit it, but not run it.')

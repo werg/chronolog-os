@@ -11,7 +11,7 @@ import { ownedTempDir } from './owned-temp-dir.ts'
 
 const url = 'https://github.com/pablormier/wasi-graphviz/releases/download/v0.1.7/graphviz.wasm'
 const hash = '8669ed553e371ca1e5c0f20864235d8998493f3a7182e8d0efd36f12e614d352'
-function loadEngine(args) {
+function loadEngine(args: string[]): Buffer {
   if (args[0] === '--from-source') {
     if (args.length !== 3) throw new Error('Expected Graphviz and wasi-graphviz source archives')
     const script = fileURLToPath(new URL('../packages/specialty/graphviz.py', import.meta.url))
@@ -35,18 +35,18 @@ mod.setFeatures(binaryen.Features.All)
 const { i32, local } = mod
 const { i32: type, none } = binaryen
 const n = i32.const
-const get = i => local.get(i, type)
-const address = off => i32.add(get(0), n(off))
-const symbol = name => binaryen.getExportInfo(mod.getExport(name)).value
+const get = (i: number) => local.get(i, type)
+const address = (off: number) => i32.add(get(0), n(off))
+const symbol = (name: string) => binaryen.getExportInfo(mod.getExport(name)).value
 const imports: Record<string, string> = {}
 for (let i = 0; i < mod.getNumFunctions(); i++) {
   const fn = binaryen.getFunctionInfo(mod.getFunctionByIndex(i))
   if (fn.module === 'wasi_snapshot_preview1' && fn.base) imports[fn.base] = fn.name
 }
-const check = cond => mod.if(cond, mod.call(imports.proc_exit, [n(1)], none))
-const load = off => i32.load(off, 4, get(0))
-const store = (off, val) => i32.store(off, 4, get(0), val)
-const io = (name, fd) => check(mod.call(imports[name], [n(fd), get(0), n(1), address(8)], type))
+const check = (cond: binaryen.ExpressionRef) => mod.if(cond, mod.call(imports.proc_exit, [n(1)], none))
+const load = (off: number) => i32.load(off, 4, get(0))
+const store = (off: number, val: binaryen.ExpressionRef) => i32.store(off, 4, get(0), val)
+const io = (name: string, fd: number) => check(mod.call(imports[name], [n(fd), get(0), n(1), address(8)], type))
 const cap = 1024 * 1024
 // [iovec, count, format, engine, render length, input bytes, trailing NUL]
 mod.addFunction('dot_main', none, none, [type, type], mod.block(null, [

@@ -4,21 +4,21 @@
 import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 
 /** The bytes of a tar, from a zstd, gzip or plain archive. */
-export function decompress(bytes) {
+export function decompress(bytes: Uint8Array): Uint8Array {
   if (bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd) return new Uint8Array(zstdDecompressSync(bytes))
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) return new Uint8Array(gunzipSync(bytes))
   return bytes
 }
 
-const fail = code => { throw new Error(code) }
+const fail = (code: string): never => { throw new Error(code) }
 
-const text = (block, at, length) => {
+const text = (block: Uint8Array, at: number, length: number): string => {
   const field = block.subarray(at, at + length)
   const end = field.indexOf(0)
   return new TextDecoder().decode(end < 0 ? field : field.subarray(0, end))
 }
 
-function octal(block, at, length, prefix) {
+function octal(block: Uint8Array, at: number, length: number, prefix: string): number {
   if (block[at] & 0x80) { // base-256, for sizes past 8 GiB
     let n = 0n
     for (let i = at + 1; i < at + length; i++) n = (n << 8n) | BigInt(block[i])

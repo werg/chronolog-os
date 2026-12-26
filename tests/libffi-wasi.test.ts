@@ -21,7 +21,7 @@ assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PR
 const SOURCES = ['ffi.h', 'ffi_wasm.h', 'ffi.c', 'gen-dispatch.py', 'ffi-test.c']
 
 /** An OS with the image's Python and Clang. */
-async function openOs(t) {
+async function openOs(t: { after(run: () => unknown): void }) {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
   const image = (await osImageRoot(cas)).ref
@@ -39,7 +39,7 @@ async function openOs(t) {
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })
-  return async (cmd, stdin?) => {
+  return async (cmd: string, stdin?: string) => {
     const run = await runOnOs(app, { name: 'dev', cmd, ...(stdin !== undefined && { stdin }) })
     assert.ok(run.result, run.code)
     assert.equal(run.result.exitCode, 0, run.result.stderr || run.result.stdout)

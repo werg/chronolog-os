@@ -17,19 +17,30 @@ const repo = resolve(import.meta.dirname, '..')
 const root = join(repo, 'packages/nix-autoport')
 const DIR = 'rust'
 
-function walk(dir) {
-  return readdirSync(dir).sort().flatMap(name => {
+function walk(dir: string): string[] {
+  return readdirSync(dir).sort().flatMap((name): string[] => {
     const path = join(dir, name)
     return statSync(path).isDirectory() ? walk(path) : [path]
   })
 }
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+interface ImageIndex {
+  format?: string
+  rustc?: string
+  mrustcRev?: string
+  wasiSdk?: string
+  dir?: string
+  limits?: unknown
+  files?: Record<string, string>
+  [key: string]: unknown
+}
 
 /** The index and files of the Rust toolchain in `tree`. */
-export function buildRustImage(tree) {
-  const meta = JSON.parse(readFileSync(join(tree, 'rust.json'), 'utf8'))
-  const files = new Map()
+export function buildRustImage(tree: string) {
+  const meta = JSON.parse(readFileSync(join(tree, 'rust.json'), 'utf8')) as { rustc: string; mrustcRev: string; wasiSdk: string }
+  const files = new Map<string, Uint8Array>()
   for (const path of walk(tree)) {
     const rel = relative(tree, path)
     if (rel === 'rust.json') continue
@@ -64,7 +75,7 @@ export function buildRustImage(tree) {
   return { index, files }
 }
 
-export function firstIndexDifference(committed, rebuilt) {
+export function firstIndexDifference(committed: ImageIndex, rebuilt: ImageIndex) {
   for (const key of new Set([...Object.keys(committed), ...Object.keys(rebuilt)])) {
     if (key === 'files') continue
     const [a, b] = [JSON.stringify(committed[key]), JSON.stringify(rebuilt[key])]
@@ -90,7 +101,7 @@ async function main() {
   if (values.check) {
     const committed = readFileSync(join(root, 'rust.json'), 'utf8')
     if (committed !== text) throw new Error('RUST_IMAGE_INDEX_DRIFT:' + firstIndexDifference(JSON.parse(committed), index))
-    const extra = walk(out).map(path => relative(out, path)).filter(path => !files.has(path))
+    const extra = walk(out).map((path: string) => relative(out, path)).filter((path: string) => !files.has(path))
     if (extra.length) throw new Error(`RUST_IMAGE_EXTRA_FILE:${extra[0]}`)
     for (const [path, data] of files) {
       if (!readFileSync(join(out, path)).equals(Buffer.from(data))) throw new Error(`RUST_IMAGE_FILE_DRIFT:${path}`)

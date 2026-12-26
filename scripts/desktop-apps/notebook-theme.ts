@@ -48,10 +48,10 @@ export const syntaxVariables = () => Object.entries(SYNTAX).map(([role, [light, 
  * The style specs for `HighlightStyle.define`, from Lezer's `tags` (@lezer/highlight): every colour is a
  * --syn-* variable, so the editor follows the page's scheme. `special(string)` and the like are tag modifiers.
  */
-export function highlightSpecs(tags) {
-  const tag = name => {
+export function highlightSpecs(tags: Record<string, unknown>) {
+  const tag = (name: string) => {
     const modified = /^(\w+)\((\w+)\)$/u.exec(name)
-    const found = modified ? tags[modified[1]]?.(tags[modified[2]]) : tags[name]
+    const found = modified ? (tags[modified[1]] as ((t: unknown) => unknown) | undefined)?.(tags[modified[2]]) : tags[name]
     if (!found) throw Error('Unknown highlight tag ' + name)
     return found
   }

@@ -95,7 +95,7 @@ const WAT = String.raw`(module
       (br $wait))))
 )`
 
-let compiled
+let compiled: ReturnType<typeof compileWasmContinuation> | undefined
 /** The fixture as a resumable continuation program (`compiledProgram`), compiled once per process. */
 export async function canvasFixtureProgram() {
   if (!compiled) {

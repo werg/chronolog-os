@@ -8,20 +8,51 @@ import { PromotionDialog, PROMOTION_DIALOG_RESULT_TYPE } from 'cm-chessboard/src
 import { canonicalText } from 'chronolog-format-lens'
 import { chessLens } from 'chronolog-chess-lens'
 import * as chess from './chess-game.ts'
+import type { ChessAction, ChessSearchRequest, ChessSeat, EngineAnalysis, Game, Move } from './chess-game.ts'
+import type { DesktopBridgeApi } from './bridge.ts'
 import { boardText, findMove, moveText, plyColor } from './chess-text.ts'
 // The Desktop's words for trust (kit helpers/trust.mjs) and its design system, bundled from the
 // Tendriller checkout the app is built for (chess.ts aliases), so a badge reads the same here
 import { runVerify, trustBadge, verifySummary } from 'chronolog-trust'
 import { badge, button, installDesign } from 'chronolog-desktop-design'
 
-// The shared checkpoint is the chess lens document; PGN is the export.
-const documentText = game => canonicalText(chessLens.document(chess.gameDocument(game)))
+interface ChessAssets {
+  wasm: string
+  glue: string
+  source: string
+  sourceName: string
+  notices: string
+}
+type ChessGlobal = typeof globalThis & {
+  chessAssets: ChessAssets
+  chronologDesktop?: DesktopBridgeApi
+}
+type CheckEntry = { status: 'here' | 'reproduced' | 'differs' | 'checking', found?: string }
+interface ChessJsInstance {
+  turn: () => 'w' | 'b'
+  isCheckmate: () => boolean
+  isStalemate: () => boolean
+  isInsufficientMaterial: () => boolean
+  isThreefoldRepetition: () => boolean
+  isDraw: () => boolean
+  isGameOver: () => boolean
+  inCheck: () => boolean
+  findPiece: (query: { type: string, color: string }) => string[]
+  moves: (opts: { square?: string, verbose: true }) => { to: string, lan: string, san: string, promotion?: string }[]
+}
 
-const assets = globalThis.chessAssets
-const $ = selector => document.querySelector(selector)
-const decode = base64 => Uint8Array.fromBase64 ? Uint8Array.fromBase64(base64)
-  : Uint8Array.from(atob(base64), char => char.charCodeAt(0))
-const number = n => n.toLocaleString('en-US')
+// The shared checkpoint is the chess lens document; PGN is the export.
+const documentText = (game: Game) => canonicalText(chessLens.document(chess.gameDocument(game)))
+
+const desktop = (globalThis as ChessGlobal).chronologDesktop
+const assets = (globalThis as ChessGlobal).chessAssets
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector(selector) as T
+const decode = (base64: string): Uint8Array => {
+  const fromBase64 = (Uint8Array as unknown as { fromBase64?: (value: string) => Uint8Array }).fromBase64
+  return fromBase64 ? fromBase64(base64)
+    : Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+}
+const number = (n: number) => n.toLocaleString('en-US')
 
 class Engine {
   #worker: Worker | null = null
@@ -29,7 +60,7 @@ class Engine {
   #heard: string[] = []
   #queue: Promise<unknown> = Promise.resolve()
   #wasm: Uint8Array | null = null
-  #listen(pattern, ms) {
+  #listen(pattern: RegExp, ms: number): Promise<string[]> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.stop(); reject(Error('The engine did not answer in time.')) }, ms)
       this.#heard = []
@@ -47,16 +78,16 @@ class Engine {
     this.#wasm ??= decode(assets.wasm)
     const source = chess.engineWorkerSource(assets.glue)
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
-    let worker
+    let worker: Worker
     try { worker = this.#worker = new Worker(url) } finally { URL.revokeObjectURL(url) }
-    worker.onmessage = ({ data }: { data?: any }) => { if (typeof data === 'string') this.#lines?.(data) }
+    worker.onmessage = ({ data }: MessageEvent<unknown>) => { if (typeof data === 'string') this.#lines?.(data) }
     worker.onerror = () => this.stop()
     const ready = this.#listen(/^uciok/, 20000)
     worker.postMessage(this.#wasm.slice())
     worker.postMessage('uci')
     await ready
   }
-  search(request) {
+  search(request: ChessSearchRequest): Promise<{ uci: string, analysis: EngineAnalysis | null }> {
     const run = async () => {
       await this.#start()
       const { setup, search } = chess.engineCommands(request)
@@ -80,16 +111,16 @@ class Engine {
 }
 
 const engine = new Engine()
-const search = request => engine.search(request)
+const search = (request: ChessSearchRequest) => engine.search(request)
 
-let state = chess.newGame(chess.DEMO_OPENING)
-let base = state, pending: Record<string, unknown>[] = [], described: { summary?: string, scope?: string, command?: unknown } = {}
+let state: Game = chess.newGame(chess.DEMO_OPENING)
+let base: Game = state, pending: ChessAction[] = [], described: { summary?: string, scope?: string, command?: unknown } = {}
 let revision = 0, savedRevision = 0, generation = 0
-let thinking = false, autoplay = false, notice = '', noticeTimer
+let thinking = false, autoplay = false, notice = '', noticeTimer: ReturnType<typeof setTimeout> | undefined
 let orientation = COLOR.white
 // Local, per-browser knowledge of engine moves, by chess.checkKey (the line, the settings and the
 // analysis that were checked). Never part of the document.
-const checks = new Map()
+const checks = new Map<string, CheckEntry>()
 
 const board = new Chessboard($('#board'), {
   position: chess.view(state).fen,
@@ -99,21 +130,21 @@ const board = new Chessboard($('#board'), {
   extensions: [{ class: Markers, props: { autoMarkers: MARKER_TYPE.frame } }, { class: PromotionDialog }],
 })
 
-function say(text) {
+function say(text: string) {
   notice = text
   clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => { notice = ''; render() }, 3500)
   render()
 }
 
-function sideOf(color) { return color === 'w' ? 'white' : 'black' }
-function engineSide(white, black) {
+function sideOf(color: string) { return color === 'w' ? 'white' : 'black' }
+function engineSide(white: boolean, black: boolean) {
   return white && black ? 'both' : white ? 'white' : black ? 'black' : 'none'
 }
-function engineOwns(color) { return state.engineSide === 'both' || state.engineSide === sideOf(color) }
+function engineOwns(color: string) { return state.engineSide === 'both' || state.engineSide === sideOf(color) }
 
-function local(action, { trigger = true } = {}) {
-  let next
+function local(action: ChessAction, { trigger = true } = {}) {
+  let next!: Game
   try {
     if (action.type === 'move') next = chess.playMove(state, action.uci)
     else if (action.type === 'engine') next = chess.playMove(state, action.uci, action)
@@ -131,7 +162,7 @@ function local(action, { trigger = true } = {}) {
   revision++
   if (action.type !== 'engine') autoplay = false
   render(true)
-  globalThis.chronologDesktop?.changed()
+  desktop?.changed()
   if (trigger && chess.engineToMove(state)) void think({ auto: true })
   return true
 }
@@ -151,13 +182,13 @@ async function think({ auto = false } = {}) {
   render()
   try {
     const found = await search(request)
-    const connected = !!globalThis.chronologDesktop
+    const connected = !!desktop
     for (let waited = 0; connected && savedRevision < waitFor && waited < 8000; waited += 60)
       await new Promise(resolve => setTimeout(resolve, 60))
     if (token !== generation || chess.view(state).position !== from) return
     thinking = false
     played = local({ type: 'engine', uci: found.uci, nodes, hash: chess.ENGINE.hash, ...found.analysis }, { trigger: false })
-    if (played) checks.set(chess.checkKey(chess.view(state).position, state.moves.at(-1)), { status: 'here' })
+    if (played) checks.set(chess.checkKey(chess.view(state).position, state.moves.at(-1)!), { status: 'here' })
   } catch (error) {
     if (token === generation) say((error as Error).message)
   } finally {
@@ -169,7 +200,7 @@ async function think({ auto = false } = {}) {
   }, 650)
 }
 
-function moveInput(event) {
+function moveInput(event: { type: string, piece?: string, squareFrom: string, squareTo: string }) {
   const { game } = chess.view(state)
   switch (event.type) {
     case INPUT_EVENT_TYPE.moveInputStarted: {
@@ -186,14 +217,14 @@ function moveInput(event) {
       return true
     }
     case INPUT_EVENT_TYPE.validateMoveInput: {
-      const moves = game.moves({ square: event.squareFrom, verbose: true }).filter(move => move.to === event.squareTo)
+      const moves = game.moves({ square: event.squareFrom as Parameters<typeof game.moves>[0] extends { square?: infer S } ? S : never, verbose: true }).filter((move: { to: string }) => move.to === event.squareTo)
       if (!moves.length) {
         say(`Illegal move: ${event.squareFrom}–${event.squareTo}.`)
         return false
       }
       if (moves[0].promotion) {
-        board.showPromotionDialog(event.squareTo, game.turn() === 'w' ? COLOR.white : COLOR.black, result => {
-          if (result?.type === PROMOTION_DIALOG_RESULT_TYPE.pieceSelected)
+        board.showPromotionDialog(event.squareTo, game.turn() === 'w' ? COLOR.white : COLOR.black, (result: { type: string, piece: string } | null) => {
+          if (result && result.type === PROMOTION_DIALOG_RESULT_TYPE.pieceSelected)
             local({ type: 'move', uci: event.squareFrom + event.squareTo + result.piece.charAt(1) })
           else render(true)
         })
@@ -207,9 +238,10 @@ function moveInput(event) {
 board.enableMoveInput(moveInput)
 
 // Keyboard and screen-reader play: type a move in algebraic notation (e4, Nf3, O-O, e7e8q)
-$('#move-entry').addEventListener('keydown', event => {
+$<HTMLInputElement>('#move-entry').addEventListener('keydown', event => {
   if (event.key !== 'Enter') return
   event.preventDefault()
+  const input = event.target as HTMLInputElement
   const { game } = chess.view(state)
   const turn = game.turn()
   if (thinking) return say('Stockfish is thinking.')
@@ -217,9 +249,9 @@ $('#move-entry').addEventListener('keydown', event => {
   const gate = chess.seatGate(seats, turn)
   if (!gate.move && !engineOwns(turn)) return say(gate.reason)
   if (engineOwns(turn)) return say(`Stockfish plays ${turn === 'w' ? 'White' : 'Black'}. Press Engine move, or change the players.`)
-  const move = findMove(game.moves({ verbose: true }), event.target.value)
-  if (!move) return say(`Not a legal move here: ${event.target.value.trim() || 'nothing typed'}.`)
-  event.target.value = ''
+  const move = findMove(game.moves({ verbose: true }), input.value)
+  if (!move) return say(`Not a legal move here: ${input.value.trim() || 'nothing typed'}.`)
+  input.value = ''
   local({ type: 'move', uci: move.lan })
 })
 
@@ -227,16 +259,16 @@ $('#move-entry').addEventListener('keydown', event => {
 // the others in the window from its presence (chess-game.ts moveAuthors)
 let history: unknown[] = [], viewers: { label?: unknown }[] = []
 // White and Black seats when the window has them (the Desktop's `seats`): null means anyone moves
-let seats: ({ held?: boolean, mine?: boolean, by?: string, idleAt: number } | null)[] | null = null
+let seats: (ChessSeat | null)[] | null = null
 
-function engineBadge(entry, move, signer) {
+function engineBadge(entry: CheckEntry | undefined, move: Move, signer: string | undefined) {
   return trustBadge({ signer, ...chess.engineEvidence(move, entry?.status) })
 }
 
-function verificationText(entry, move, signer): [kind: string, text: string, badge: ReturnType<typeof engineBadge>] {
-  const params = `${chess.ENGINE.name} · ${number(move.engine.nodes)} nodes · ${move.engine.hash} MB hash · 1 thread`
+function verificationText(entry: CheckEntry | undefined, move: Move, signer: string | undefined): [kind: string, text: string, badge: ReturnType<typeof engineBadge>] {
+  const params = `${chess.ENGINE.name} · ${number(move.engine!.nodes)} nodes · ${move.engine!.hash} MB hash · 1 thread`
   const b = engineBadge(entry, move, signer)
-  if (move.engine.build !== chess.engineBuild) return ['other', 'Recorded by another engine build, so this browser cannot run it again. ' + params, b]
+  if (move.engine!.build !== chess.engineBuild) return ['other', 'Recorded by another engine build, so this browser cannot run it again. ' + params, b]
   switch (entry?.status) {
     case 'here': return ['here', 'Played in this browser. Other browsers can re-run the search to check it. ' + params, b]
     case 'reproduced': return ['ok', `Verified in this browser: ${chess.reproducedText(move)}. ` + params, b]
@@ -246,7 +278,7 @@ function verificationText(entry, move, signer): [kind: string, text: string, bad
   }
 }
 
-function status(game) {
+function status(game: ChessJsInstance) {
   if (thinking) return `Stockfish is thinking · ${number(state.engineNodes)} nodes`
   const side = game.turn() === 'w' ? 'White' : 'Black', other = game.turn() === 'w' ? 'Black' : 'White'
   if (game.isCheckmate()) return `Checkmate · ${other} wins`
@@ -269,7 +301,7 @@ function render(animate = false) {
     const king = game.findPiece({ type: 'k', color: game.turn() })[0]
     if (king) board.addMarker(MARKER_TYPE.circleDanger, king)
   }
-  $('#status').textContent = notice || status(game)
+  $('#status').textContent = notice || status(game as unknown as ChessJsInstance)
   // In words for screen readers: the board on request, the last move once when it is made
   $('#board-text').textContent = boardText(fen)
   if (state.moves.length !== spokenMoves) {
@@ -278,14 +310,14 @@ function render(animate = false) {
   }
   $('#status').classList.toggle('notice', !!notice)
   document.body.classList.toggle('thinking', thinking)
-  $('#white-player').value = engineOwns('w') ? 'engine' : 'human'
-  $('#black-player').value = engineOwns('b') ? 'engine' : 'human'
-  $('#nodes').value = String(state.engineNodes)
+  $<HTMLSelectElement>('#white-player').value = engineOwns('w') ? 'engine' : 'human'
+  $<HTMLSelectElement>('#black-player').value = engineOwns('b') ? 'engine' : 'human'
+  $<HTMLSelectElement>('#nodes').value = String(state.engineNodes)
   const gate = chess.seatGate(seats, game.turn())
-  $('#engine-move').disabled = thinking || game.isGameOver() || !gate.act
+  $<HTMLButtonElement>('#engine-move').disabled = thinking || game.isGameOver() || !gate.act
   $('#engine-move').title = gate.act ? '' : 'Play White or Black to ask the engine'
   for (const control of ['#white-player', '#black-player', '#nodes', '#new-game']) {
-    $(control).disabled = !gate.act
+    $<HTMLSelectElement>(control).disabled = !gate.act
     $(control).title = gate.act ? '' : 'Play White or Black to change the game'
   }
   $('#engine-move').textContent = thinking ? 'Thinking…' : 'Engine move'
@@ -302,7 +334,7 @@ function render(animate = false) {
   list.replaceChildren()
   const authors = chess.moveAuthors(state, history)
   const startParts = state.start.split(' ')
-  let moveNumber = Number(startParts[5]), white = startParts[1] === 'w', row
+  let moveNumber = Number(startParts[5]), white = startParts[1] === 'w', row: HTMLLIElement | undefined
   state.moves.forEach((move, i) => {
     if (white || !row) {
       row = document.createElement('li')
@@ -324,8 +356,8 @@ function render(animate = false) {
       const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[i + 1], move)), move, authors[i])
       const mark = document.createElement('span')
       mark.className = 'sf ' + kind
-      mark.dataset.trust = b.state
-      mark.textContent = { ok: 'SF ✓', bad: 'SF ✗', here: 'SF', wait: 'SF …', other: 'SF ?' }[kind] ?? 'SF'
+      mark.dataset.trust = String(b.state ?? '')
+      mark.textContent = ({ ok: 'SF ✓', bad: 'SF ✗', here: 'SF', wait: 'SF …', other: 'SF ?' } as Record<string, string>)[kind] ?? 'SF'
       mark.title = b.text + ' · ' + text
       cell.append(mark)
     }
@@ -344,17 +376,17 @@ function render(animate = false) {
     const move = state.moves[lastEngine]
     const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[lastEngine + 1], move)), move, authors[lastEngine])
     proof.className = 'proof ' + kind
-    proof.dataset.trust = b.state
-    proof.querySelector('b').textContent = 'Engine: ' + move.san
+    proof.dataset.trust = String(b.state ?? '')
+    proof.querySelector('b')!.textContent = 'Engine: ' + move.san
     // An element's dataset is read-only: assigning it throws, and the throw stopped local() before
     // it told the Desktop, so an engine move was never saved
     const trust = badge(b.text, b.tone, { title: b.detail })
-    trust.dataset.trust = b.state
-    proof.querySelector('.trust').replaceChildren(trust)
-    proof.querySelector('.detail').textContent = text
+    trust.dataset.trust = String(b.state ?? '')
+    proof.querySelector('.trust')!.replaceChildren(trust)
+    proof.querySelector('.detail')!.textContent = text
     // The search's own view of the position it moved from: the score, how deep, the line it expects
     const analysis = chess.analysisView(state, lastEngine)
-    proof.querySelector('.analysis').hidden = !analysis
+    ;(proof.querySelector('.analysis') as HTMLElement).hidden = !analysis
     const bar = $('#eval')
     bar.hidden = !analysis
     if (analysis) {
@@ -363,21 +395,21 @@ function render(animate = false) {
       $('#pv').textContent = analysis.line
       bar.style.setProperty('--white', analysis.white + '%')
       bar.setAttribute('aria-label', `Stockfish before ${move.san}: ${analysis.score}, depth ${analysis.depth}`)
-      bar.title = bar.getAttribute('aria-label')
+      bar.title = bar.getAttribute('aria-label') ?? ''
     }
-    canVerify = b.canVerify && kind !== 'other' && kind !== 'wait'
+    canVerify = Boolean(b.canVerify) && kind !== 'other' && kind !== 'wait'
   } else $('#eval').hidden = true
   verifyButton.hidden = !canVerify
 }
 
 // "White: Ada · Black: Stockfish (run by Bo) · Also here: Cy", from the signed history and the
 // window's other viewers. Names who moved; it does not reserve a side for anyone.
-function renderPlayers(authors) {
+function renderPlayers(authors: (string | undefined)[]) {
   const sides = { w: new Set<string>(), b: new Set<string>() }
   const first = chess.view({ ...state, moves: [] }).turn
   state.moves.forEach((move, i) => {
     if (!authors[i]) return
-    sides[plyColor(first, i)].add(move.engine ? `Stockfish (run by ${authors[i]})` : authors[i])
+    sides[plyColor(first, i) as 'w' | 'b'].add(move.engine ? `Stockfish (run by ${authors[i]})` : authors[i]!)
   })
   const playing = new Set([...sides.w, ...sides.b].map(name => name.replace(/^Stockfish \(run by (.*)\)$/u, '$1')))
   const watching = [...new Set(viewers.map(v => typeof v?.label === 'string' ? v.label.slice(0, 40) : '').filter(name => name && !playing.has(name)))]
@@ -398,7 +430,7 @@ function renderPlayers(authors) {
 // seats it), so Play shows only to someone who watches; whoever plays a side sees no Play or
 // Take over, only one Stop playing.
 let idleTimer: ReturnType<typeof setTimeout> | undefined
-function renderSeats(node, watching) {
+function renderSeats(node: HTMLElement, watching: string[]) {
   if (!seats) return
   node.hidden = false
   const now = Date.now()
@@ -421,7 +453,7 @@ function renderSeats(node, watching) {
           : take ? `Play ${name}: only you move its pieces until you stop playing` : `Stop playing ${name}`,
         onClick: async () => {
           b.disabled = true
-          try { await globalThis.chronologDesktop?.seat(slot, take) } catch (error) { say((error as Error).message) } finally { b.disabled = false }
+          try { await desktop?.seat(slot, take) } catch (error) { say((error as Error).message) } finally { b.disabled = false }
         } })
       b.dataset.seat = String(slot)
       row.append(b)
@@ -442,7 +474,7 @@ verifyButton.hidden = true
 async function verifyRecent() {
   const token = generation
   const authors = chess.moveAuthors(state, history)
-  const todo = chess.engineMoves(state).filter(item => !checks.has(item.key) && item.move.engine.build === chess.engineBuild)
+  const todo = chess.engineMoves(state).filter(item => !checks.has(item.key) && item.move.engine!.build === chess.engineBuild)
     .reverse().slice(0, 6)
   const signer = [...new Set(todo.map(item => authors[item.index]).filter(Boolean))].join(' and ') || null
   verifyButton.disabled = true
@@ -450,7 +482,7 @@ async function verifyRecent() {
   type Differs = { move: string, found: string, same: boolean }
   let differs = (null as Differs | null)
   const run = await runVerify({
-    onProgress: p => { verifyProgress.textContent = `Running the search again · ${(p.elapsedMs / 1000).toFixed(1)} s` },
+    onProgress: (p: { elapsedMs: number }) => { verifyProgress.textContent = `Running the search again · ${(p.elapsedMs / 1000).toFixed(1)} s` },
     async verify() {
       let verified = 0, overturned = 0
       for (const item of todo) {
@@ -460,7 +492,7 @@ async function verifyRecent() {
         try {
           const found = await search(item.request)
           let san = found.uci
-          try { san = chess.playMove({ ...state, moves: state.moves.slice(0, item.index) }, found.uci).moves.at(-1).san } catch { /* raw */ }
+          try { san = chess.playMove({ ...state, moves: state.moves.slice(0, item.index) }, found.uci).moves.at(-1)!.san } catch { /* raw */ }
           const status = chess.compareSearch(item.move, found)
           checks.set(item.key, status === 'reproduced' ? { status } : { status, found: san })
           if (status === 'reproduced') verified++
@@ -481,7 +513,7 @@ async function verifyRecent() {
   if (token === generation) render()
 }
 
-function reset(next) {
+function reset(next: Game) {
   generation++
   thinking = false
   autoplay = false
@@ -491,7 +523,7 @@ function reset(next) {
   render()
 }
 
-globalThis.chronologDesktop?.register({
+desktop?.register({
   mode: 'state',
   observe: () => documentText(state),
   save() {
@@ -504,11 +536,11 @@ globalThis.chronologDesktop?.register({
   },
   label: () => described.summary || 'Chess',
   describe: () => described,
-  restore(bytes) {
-    const next = chess.gameFromDocument(chessLens.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
+  restore(bytes: Uint8Array) {
+    const next = chess.gameFromDocument(chessLens.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as Parameters<typeof chess.gameFromDocument>[0])
     reset(next)
   },
-  async perform(command) {
+  async perform(command: unknown) {
     generation++
     thinking = false
     autoplay = false
@@ -516,23 +548,23 @@ globalThis.chronologDesktop?.register({
     const next = await chess.performCommand(state, command, { search })
     // performCommand re-ran every engine step and found the recorded move.
     const ids = chess.lineIds(next.start, next.moves)
-    if (command.slice(2).some(step => step.startsWith('e:')))
+    if (Array.isArray(command) && command.slice(2).some(step => typeof step === 'string' && step.startsWith('e:')))
       for (let i = before.moves.length; i < next.moves.length; i++)
         if (next.moves[i].engine) checks.set(chess.checkKey(ids[i + 1], next.moves[i]), { status: 'reproduced' })
     reset(next)
   },
   // Who signed each saved step, and who else is in the window (the Desktop's bridge)
-  history(entries) { history = entries; render() },
-  seats(list) { seats = Array.isArray(list) ? list : null; render() },
-  presence(list) { viewers = list; render() },
+  history(entries: unknown[]) { history = entries; render() },
+  seats(list: unknown[]) { seats = Array.isArray(list) ? list as (ChessSeat | null)[] : null; render() },
+  presence(list: unknown[]) { viewers = list as { label?: unknown }[]; render() },
   // A small picture of the board for others' window summaries, from the position itself
   preview: () => boardPicture(chess.view(state).fen),
 })
 
-function boardPicture(fen, size = 192) {
+function boardPicture(fen: string, size = 192) {
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size })
   const ctx = (canvas.getContext('2d') as CanvasRenderingContext2D), cell = size / 8
-  const glyphs = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
+  const glyphs: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
   const rows = fen.split(' ')[0].split('/')
   const flipped = orientation === COLOR.black
   ctx.textAlign = 'center'
@@ -545,7 +577,7 @@ function boardPicture(fen, size = 192) {
       square(r, f++, ch)
     }
   })
-  function square(r, f, piece) {
+  function square(r: number, f: number, piece: string | null) {
     const x = (flipped ? 7 - f : f) * cell, y = (flipped ? 7 - r : r) * cell
     ctx.fillStyle = (r + f) % 2 ? '#769656' : '#eeeed2'
     ctx.fillRect(x, y, cell, cell)
@@ -562,14 +594,14 @@ function boardPicture(fen, size = 192) {
 }
 
 $('#engine-move').onclick = () => void think()
-$('#white-player').onchange = $('#black-player').onchange = () => {
-  local({ type: 'side', side: engineSide($('#white-player').value === 'engine', $('#black-player').value === 'engine') })
+$<HTMLSelectElement>('#white-player').onchange = $<HTMLSelectElement>('#black-player').onchange = () => {
+  local({ type: 'side', side: engineSide($<HTMLSelectElement>('#white-player').value === 'engine', $<HTMLSelectElement>('#black-player').value === 'engine') })
 }
-$('#nodes').onchange = () => local({ type: 'nodes', nodes: Number($('#nodes').value) }, { trigger: false })
-for (const opening of chess.OPENINGS) $('#new-game').append(new Option(opening.name, opening.id))
-$('#new-game').onchange = () => {
-  const opening = $('#new-game').value
-  $('#new-game').value = ''
+$<HTMLSelectElement>('#nodes').onchange = () => local({ type: 'nodes', nodes: Number($<HTMLSelectElement>('#nodes').value) }, { trigger: false })
+for (const opening of chess.OPENINGS) $<HTMLSelectElement>('#new-game').append(new Option(opening.name, opening.id))
+$<HTMLSelectElement>('#new-game').onchange = () => {
+  const opening = $<HTMLSelectElement>('#new-game').value
+  $<HTMLSelectElement>('#new-game').value = ''
   if (opening) local({ type: 'new', opening }, { trigger: false })
 }
 $('#proof .verify-row').append(verifyButton, verifyProgress)
@@ -583,7 +615,7 @@ $('#flip').onclick = () => {
   orientation = orientation === COLOR.white ? COLOR.black : COLOR.white
   void board.setOrientation(orientation, true)
 }
-function download(name, bytes, type) {
+function download(name: string, bytes: BlobPart, type: string) {
   const url = URL.createObjectURL(new Blob([bytes], { type }))
   const link = Object.assign(document.createElement('a'), { href: url, download: name })
   document.body.append(link)
@@ -592,9 +624,9 @@ function download(name, bytes, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 $('#pgn').onclick = () => download('chronolog-game.pgn', chess.serializePgn(state), 'application/x-chess-pgn')
-$('#engine-source').onclick = () => download(assets.sourceName, decode(assets.source), 'application/gzip')
+$('#engine-source').onclick = () => download(assets.sourceName, new Uint8Array(decode(assets.source)), 'application/gzip')
 $('#engine-network').onclick = () => {
-  try { download(chess.ENGINE.network.name, chess.embeddedNetwork(decode(assets.wasm)), 'application/octet-stream') }
+  try { download(chess.ENGINE.network.name, new Uint8Array(chess.embeddedNetwork(decode(assets.wasm))), 'application/octet-stream') }
   catch (error) { say((error as Error).message) }
 }
 $('#notices').textContent = assets.notices

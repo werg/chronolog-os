@@ -31,7 +31,8 @@ assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PR
 
 // Publish the full toolchain once. Every test starts with its own log
 // and an empty device store, loading the packages the command reads.
-let image, sharedContent
+let image: string
+let sharedContent: ReturnType<typeof contentInStore>
 test.before(async () => {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
@@ -40,7 +41,7 @@ test.before(async () => {
   sharedContent = contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
 }, { timeout: 300_000 })
 
-async function openOs(t) {
+async function openOs(t: { after(run: () => unknown): void }) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content: [sharedContent] })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
@@ -60,7 +61,7 @@ async function openOs(t) {
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })
-  const sh = async (cmd, { stdin = null, files = {} as Record<string, string | Uint8Array> } = {}) => {
+  const sh = async (cmd: string, { stdin = null, files = {} as Record<string, string | Uint8Array> }: { stdin?: string | null, files?: Record<string, string | Uint8Array> } = {}) => {
     const put = Object.entries(files).map(([path, text]) => `printf '%s' '${Buffer.from(text).toString('base64')}' | base64 -d > ${path}`)
     const run = await runOnOs(app, { name: 'dev', cmd: [...put, cmd].join(' && '), ...(stdin !== null ? { stdin } : {}) })
     assert.ok(run.result, run.code)
@@ -238,7 +239,7 @@ exclusive File exists
 
 test('processor time, process groups and FIFOs are as on Linux', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
-  const names = Object.keys(AS_LINUX)
+  const names = Object.keys(AS_LINUX) as (keyof typeof AS_LINUX)[]
   const c = await sh(`cd /mnt && for c in ${names.join(' ')}; do echo "== $c"; cc -O2 -Wall -Werror $c.c -o $c && ./$c; echo $?; done`,
     { files: Object.fromEntries(names.map(name => [`/mnt/${name}.c`, readFileSync(new URL(`../packages/wasi-posix/tests/${name}-test.c`, import.meta.url), 'utf8')])) })
   assert.equal(c.stdout, names.map(name => `== ${name}\n${AS_LINUX[name]}0\n`).join(''), JSON.stringify(c).slice(0, 2000))
@@ -246,7 +247,7 @@ test('processor time, process groups and FIFOs are as on Linux', { timeout: 600_
 
 test('programs of one job talk over sockets as on Linux', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
-  const names = Object.keys(SOCKETS)
+  const names = Object.keys(SOCKETS) as (keyof typeof SOCKETS)[]
   const c = await sh(`cd /mnt && cc -O2 -Wall -Werror -pthread s.c -o s -lpthread && for c in ${names.join(' ')}; do echo "== $c"; ./s $c; echo $?; done; ./s other; echo $?`,
     { files: { '/mnt/s.c': readFileSync(new URL('../packages/wasi-posix/tests/sockets-test.c', import.meta.url), 'utf8') } })
   assert.equal(c.exitCode, 0, JSON.stringify(c).slice(0, 2000))
@@ -255,7 +256,7 @@ test('programs of one job talk over sockets as on Linux', { timeout: 600_000 }, 
 
 test('programs with threads build and do what they do on Linux, in C and in C++', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
-  const names = Object.keys(THREADS)
+  const names = Object.keys(THREADS) as (keyof typeof THREADS)[]
   const c = await sh(`cd /mnt && cc -O2 -Wall -Werror -pthread t.c -o t -lpthread && for c in ${names.join(' ')}; do echo "== $c"; ./t $c; echo $?; done; ./t other; echo $?`,
     { files: { '/mnt/t.c': readFileSync(new URL('../packages/wasi-posix/tests/threads-test.c', import.meta.url), 'utf8') } })
   assert.equal(c.exitCode, 0, JSON.stringify(c).slice(0, 2000))
@@ -361,12 +362,12 @@ for wrong in 'loose.one(1)', 'loose.plain()', 'thing.one(1)', 'del thing.kept', 
 
 test('cc builds a dynamic main and cc -shared its library; the main runs as a job and loads the library while it runs', { timeout: 900_000 }, async t => {
   const { sh } = await openOs(t)
-  const source = name => readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url), 'utf8')
+  const source = (name: string) => readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url), 'utf8')
   const built = await sh('cd /mnt && cc -Oz main.c -o main.wasm && cc -shared -Oz libprompt.c -o libprompt.so && echo built', {
     files: { '/mnt/main.c': source('main.c'), '/mnt/libprompt.c': source('libprompt.c') } })
   assert.equal(built.exitCode, 0, built.stderr)
   assert.equal(built.stdout, 'built\n')
-  const bytes = async path => new Uint8Array(Buffer.from((await sh(`base64 ${path}`)).stdout.replace(/\s+/gu, ''), 'base64'))
+  const bytes = async (path: string) => new Uint8Array(Buffer.from((await sh(`base64 ${path}`)).stdout.replace(/\s+/gu, ''), 'base64'))
   const main = await bytes('/mnt/main.wasm')
   const lib = await bytes('/mnt/libprompt.so')
   assert.equal(sideModuleInfo(lib, { name: 'libprompt.so' }).exceptions, null)

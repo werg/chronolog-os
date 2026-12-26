@@ -15,15 +15,15 @@ const revision = 'e257a09527062bfb986b6e5e0780839b6cbd5b71'
 const url = `https://codeload.github.com/ozkl/doomgeneric/tar.gz/${revision}`
 const expected = '26f8f60daa6c6e4d3c01e5eac9fb700d592dede803d13ac848154ff356b2a2e7'
 export const sdk = '4.0.20 (6913738ec5371a88c4af5a80db0ab42bad3de681)'
-const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
-function once(text, fragment, replacement) {
+function once(text: string, fragment: string, replacement: string) {
   const i = text.indexOf(fragment)
   if (i < 0 || text.indexOf(fragment, i + fragment.length) >= 0) throw Error(`Upstream port marker changed ${fragment}`)
   return text.slice(0, i) + replacement + text.slice(i + fragment.length)
 }
 
-async function patch(source) {
+async function patch(source: string) {
   const main = join(source, 'd_main.c')
   let text = await readFile(main, 'utf8')
   text = once(text, '    main_loop_started = true;\n\n    TryRunTics();',
@@ -114,7 +114,7 @@ uint64_t chronolog_digest(void)
   await writeFile(save, text)
 }
 
-export async function buildDoomEngine(out, template) {
+export async function buildDoomEngine(out: string, template?: string) {
   const output = resolve(out)
   const work = ownedTempDir('chronolog-doom-engine-')
   try {

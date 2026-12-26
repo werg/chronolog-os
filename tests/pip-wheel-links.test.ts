@@ -98,7 +98,7 @@ print(json.dumps({'calls': calls, 'installed': installed, 'rewritten': rewritten
 `
 const CHRONOLOG = 'import sys\n\n\nclass ChronologError(RuntimeError):\n    pass\n\n\n'
   + 'def link(source, target):\n    return sys.modules["__main__"].link(source, target)\n'
-async function probe(mode) {
+async function probe(mode: string) {
   const out = await imagePython(PROBE, { files: { 'root/chronolog_pip.py': SOURCE, 'root/chronolog.py': CHRONOLOG }, args: ['/tmp/test/root', PIP_LIB, mode] })
   return JSON.parse(present(out.trim().split('\n').at(-1)))
 }
@@ -229,7 +229,7 @@ with contextlib.redirect_stderr(errors):
     status = main(['install', '-q', '--target', target, 'top' if mode != 'missing' else 'nothing'])
 print(json.dumps({'status': status, 'stderr': errors.getvalue(), 'asked': asked, 'installed': sorted(n for n in os.listdir(target) if n.endswith('.dist-info')) if os.path.isdir(target) else []}))
 `
-async function together(mode) {
+async function together(mode: string) {
   const out = await imagePython(TOGETHER, { args: ['/tmp/test/root', PIP_LIB, '/tmp/test/target', mode],
     files: { 'root/chronolog_pip.py': SOURCE, 'root/chronolog.py': readFileSync(new URL('../packages/wasm-os/src/chronolog.py', import.meta.url), 'utf8') } })
   return JSON.parse(present(out.trim().split('\n').at(-1)))
@@ -240,7 +240,7 @@ test('pip asks together for the pages, the metadata and the wheels of a tree, an
   assert.equal(run.status, 0, run.stderr)
   const tree = ['leaf-1.0.dist-info', 'left-1.0.dist-info', 'right-1.0.dist-info', 'shared-1.0.dist-info', 'top-1.0.dist-info']
   assert.deepEqual(run.installed, tree, 'the shared package both can use')
-  const metadata = name => `${name}-1.0-py3-none-any.whl.metadata`
+  const metadata = (name: string) => `${name}-1.0-py3-none-any.whl.metadata`
   assert.deepEqual(run.asked.slice(0, -1), [['top'], [metadata('top')], ['left', 'right'], ['left', 'right'].map(metadata),
     ['shared', 'leaf'], ['shared', 'leaf'].map(metadata)])
   assert.deepEqual(run.asked.at(-1).sort(), ['leaf', 'left', 'right', 'shared', 'top'].map(name => `${name}-1.0-py3-none-any.whl`), 'every wheel in one request')

@@ -442,7 +442,7 @@ export interface RunMachineCommandOptions {
   machine: string
   name: string
   args?: unknown[]
-  runOnMachine: (app: Session, options: { name: string, argv: string[], domain: string, [option: string]: unknown }) => Promise<any> // its answer is handed back unread
+  runOnMachine: (app: Session, options: { name: string, argv: string[], domain: string, [option: string]: unknown }) => Promise<unknown> // its answer is handed back unread
   drive?: string
   domain?: string
 }

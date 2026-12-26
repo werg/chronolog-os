@@ -20,7 +20,7 @@ const check = process.argv.includes('--check')
 if (!/^0\.14\.[01]$/u.test(execFileSync(ZIG, ['version'], { encoding: 'utf8' }).trim())) throw new Error('Expected Zig 0.14.x')
 
 /** A source archive from GitHub, unpacked in `dir`: these bytes or an error. */
-function source(dir, url, sha256) {
+function source(dir: string, url: string, sha256: string) {
   mkdirSync(dir, { recursive: true })
   const archive = join(dir, 'source.tar.gz')
   if (!existsSync(archive)) execFileSync('curl', ['-fsSL', url, '-o', archive], { stdio: 'inherit' })
@@ -33,7 +33,7 @@ source(ZLIB_DIR, 'https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz
 
 const engine = join(CACHE_DIR, 'quickjs.c')
 let text = readFileSync(engine, 'utf8')
-const change = (from, to) => {
+const change = (from: string, to: string) => {
   if (text.split(from).length !== 2) throw new Error('QUICKJS_CHANGED: ' + from)
   text = text.replace(from, () => to)
 }
@@ -75,7 +75,7 @@ change('        args[4] = value;\n        JS_EnqueueJob(ctx, promise_reaction_jo
 // The frames of nested calls lie in a memory of their own (compileDeepCalls below), which must not
 // fill before the stack that JS_SetMaxStackSize bounds: then a program gets its RangeError. These
 // functions keep nearly all they need in locals, so each takes a share of the stack that counts.
-const counts = (before, bytes) => change(before, `${before}    char counted[${bytes}];\n    __asm__ volatile("" : : "r"(counted) : "memory");\n`)
+const counts = (before: string, bytes: number) => change(before, `${before}    char counted[${bytes}];\n    __asm__ volatile("" : : "r"(counted) : "memory");\n`)
 counts('static JSValue json_parse_value(JSParseState *s, JSONParseRecord *pr)\n{\n', 32)
 counts('static JSValue internalize_json_property(JSContext *ctx, JSValueConst holder,\n                                         JSAtom name, JSValueConst reviver,\n                                         const char *text_str, JSONParseRecord *pr)\n{\n', 512)
 counts('                          JSValueConst holder, JSValue val,\n                          JSValueConst indent)\n{\n', 512)
@@ -883,10 +883,10 @@ const args = [
 // The Node modules (lib/*.js): each a script whose value is its function. `core` runs at every
 // start, the rest when first asked for.
 const lib = readdirSync(LIB_DIR).filter(f => f.endsWith('.js')).sort()
-const script = file => file === 'core.js' ? readFileSync(join(LIB_DIR, file), 'utf8')
+const script = (file: string) => file === 'core.js' ? readFileSync(join(LIB_DIR, file), 'utf8')
   : `(function(module,exports,load,native,internal){${readFileSync(join(LIB_DIR, file), 'utf8')}\n})`
-const literal = text => '"' + Buffer.from(text).toString('latin1').replace(/[^ !#->@-[\]-~]/g, c => '\\' + c.charCodeAt(0).toString(8).padStart(3, '0')) + '"'
-const header = text => writeFileSync(join(CACHE_DIR, 'node-lib.h'), text)
+const literal = (text: string) => '"' + Buffer.from(text).toString('latin1').replace(/[^ !#->@-[\]-~]/g, c => '\\' + c.charCodeAt(0).toString(8).padStart(3, '0')) + '"'
+const header = (text: string) => writeFileSync(join(CACHE_DIR, 'node-lib.h'), text)
 
 // Compile them once, with this same engine built to do only that, and embed the bytecode: a
 // program then loads a module many times faster than it would parse it.
@@ -916,10 +916,10 @@ header(modules.join('') + 'static const struct { const char *name; const uint8_t
   lib.map((f, i) => `  {"${f.slice(0, -3)}", NODE_LIB_${i}, sizeof NODE_LIB_${i}},\n`).join('') + '};\n')
 
 /** Ensure exported `__indirect_function_table` has no fixed maximum (growable for `dlopen`). */
-function makeTableGrowable(bytes) {
+function makeTableGrowable(bytes: Uint8Array): Uint8Array {
   let pos = 8
   const readU32 = () => { let v = 0, s = 0, b; do { b = bytes[pos++]; v |= (b & 0x7f) << s; s += 7 } while (b & 0x80); return v }
-  const encU32 = n => { const o: number[] = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b) } while (n); return o }
+  const encU32 = (n: number) => { const o: number[] = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b) } while (n); return o }
   const out = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
   while (pos < bytes.length) {
     const id = bytes[pos++], size = readU32(), start = pos, end = pos + size
@@ -952,7 +952,7 @@ execFileSync(ZIG, [...args, ...dynLinkArgs, '-o', tmp], { stdio: 'inherit' })
 // `main` lowering (`compileWasmPausing`), which moves deep call frames off the engine stack
 // and supports deterministic Wasm side modules loaded via `dlopen`.
 const bytes = makeTableGrowable(new Uint8Array(readFileSync(tmp)))
-if (!WebAssembly.validate(bytes)) throw new Error('Invalid QuickJS artifact')
+if (!WebAssembly.validate(new Uint8Array(bytes))) throw new Error('Invalid QuickJS artifact')
 if (check) {
   if (!existsSync(OUT_WASM) || !readFileSync(OUT_WASM).equals(bytes)) throw new Error('QuickJS artifact mismatch')
 } else {

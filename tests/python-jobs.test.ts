@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.ts'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.ts'
-import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.ts'
+import { createKernelSession, procTreeKernelTransport, type KernelReply } from '../packages/wasm-os/src/notebook-kernel.ts'
+import type { ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { pythonJobs } from '../scripts/build-job-programs.ts'
 import { imagePythonPackages, openJobOs, osDevConfig, plain, pythonJobProgram } from './job-helpers.ts'
 import { present } from './present.ts'
@@ -31,7 +32,7 @@ const REPL_FUEL = 1_500_000_000
  * its banner, prompts and tracebacks to stderr, which a terminal shows; the first REPL test holds
  * the banner to stdout, which the Desktop shows.
  */
-async function pythonOs(t, { fuel = REPL_FUEL } = {}) {
+async function pythonOs(t: test.TestContext, { fuel = REPL_FUEL } = {}) {
   const program = pythonJobProgram()
   const g = await openJobOs(t, async cas => {
     const packages = await imagePythonPackages(cas)
@@ -44,12 +45,12 @@ async function pythonOs(t, { fuel = REPL_FUEL } = {}) {
     }
   })
   const withScreen = (p: Awaited<ReturnType<typeof g.settle>>, errBefore: number) => {
-    const proc = present(p, 'the process record')
+    const proc = present(p, 'the process record') as unknown as ProcRecord
     return { ...proc, screen: (proc.stdoutDelta ?? '') + (proc.stderr ?? '').slice(errBefore) }
   }
   return { ...g,
-    exec: async (argv, pid, extra?) => withScreen(await g.settle(pid, await g.exec(argv, pid, extra)), 0),
-    send: async (pid, data) => {
+    exec: async (argv: string[], pid: string, extra?: Parameters<typeof g.exec>[2]) => withScreen(await g.settle(pid, await g.exec(argv, pid, extra) as Awaited<ReturnType<typeof g.proc>> | null), 0),
+    send: async (pid: string, data: string) => {
       const errBefore = (await g.proc(pid))?.stderr?.length ?? 0
       return withScreen(await g.settle(pid, await g.send(pid, data)), errBefore)
     },
@@ -120,8 +121,8 @@ test('a runaway input runs in slices until Ctrl-C raises KeyboardInterrupt at th
   // The blank line ends the compound statement, so the loop starts in this input.
   const spinning = await g.sendOnly('py', 'while True: pass\r\r')
   assert.deepEqual([spinning.status, spinning.waitReason], ['yielded', 'quantum'], 'the loop stops at its slice')
-  const next = await g.step('py')
-  assert.deepEqual([next.status, next.step], ['yielded', spinning.step + 1], 'and runs on in the next one')
+  const next = present(await g.step('py'))
+  assert.deepEqual([next.status, next.step], ['yielded', Number(spinning.step) + 1], 'and runs on in the next one')
   const stopped = await g.send('py', '\x03')
   assert.equal(stopped.status, 'waiting')
   assert.match(plain(stopped.screen), /KeyboardInterrupt\s+>>> $/u, 'Ctrl-C lands at the slice boundary')
@@ -149,11 +150,15 @@ test('ipython runs cells on the terminal, input() waits inside a cell, and %time
 
 test('a notebook kernel runs on the same CPython process program, and a forked notebook forks it', gate, async t => {
   const g = await pythonOs(t)
-  const descriptorRef = osDevConfig(g.app).jobs.python.descriptor
+  const descriptorRef = (present(osDevConfig(g.app).jobs).python as import('../packages/wasm-os/src/shapes.ts').JobSpec).descriptor
   const transport = procTreeKernelTransport(g.app, { simulate: input => g.app.simulate(input) })
   // The default cell budget (PYTHON_FUEL) runs the kernel with IPython mounted.
-  const kernel = window => createKernelSession({ transport, window, descriptorRef })
-  const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? out.evalue).join('')
+  const kernel = (window: string) => createKernelSession({ transport, window, descriptorRef })
+  const text = (reply: KernelReply | null | undefined) => (reply?.outputs ?? []).map(out => {
+    if (out.output_type === 'stream') return out.text
+    if (out.output_type === 'error') return out.evalue
+    return String(out.data?.['text/plain'] ?? '')
+  }).join('')
   const original = kernel('win-1'), copy = kernel('win-2')
   const setup = await original.execute({ cell: 'c1', source: 'walk = 10' })
   const forked = await copy.execute({ named: setup.kernel, cell: 'c2', source: 'walk = walk + 5\nwalk' })
@@ -168,7 +173,7 @@ test('a notebook kernel runs on the same CPython process program, and a forked n
 test('a shared Python prompt forks only a clean template on the same drive', gate, async t => {
   const g = await pythonOs(t)
   const permissions = { compute: 'anyone', deliver: 'anyone', signal: 'owner', fork: 'anyone' }
-  const start = async pid => {
+  const start = async (pid: string) => {
     const before = performance.now()
     const proc = await g.exec(['python'], pid, { permissions, useTemplate: true })
     t.diagnostic(pid + ' launch ms ' + Math.round(performance.now() - before))
@@ -177,13 +182,13 @@ test('a shared Python prompt forks only a clean template on the same drive', gat
     return proc
   }
   const cold = await start('cold')
-  assert.deepEqual((await g.app.query('procs', {query:'describe',arguments:{}})).templatePrograms, ['python', 'python3', 'sqlite3', 'node', 'js', 'ipython', 'pi'])
+  assert.deepEqual((await g.app.query<{ templatePrograms: string[] }>('procs', {query:'describe',arguments:{}})).templatePrograms, ['python', 'python3', 'sqlite3', 'node', 'js', 'ipython', 'pi'])
   assert.equal(present(cold.children).length, 1, JSON.stringify({step:cold.step,argv:cold.argv,children:cold.children,reason:cold.waitReason,stdout:cold.stdout}))
   const warm = await start('warm')
   assert.match(warm.parentPid ?? '', /^tpl-/, 'second Python is a real fork')
-  const template = await g.proc(warm.parentPid)
-  assert.deepEqual((await g.app.query('os/dev', null)).results.at(-1).result.job, { topic: 'procs', pid: 'warm' })
-  for (const key of ['checkpointRoot', 'ramRoot', 'stdout', 'stderr', 'fuelUsed', 'step', 'waitReason', 'env', 'tty', 'argv']) {
+  const template = present(await g.proc(warm.parentPid!)) as unknown as ProcRecord
+  assert.deepEqual((await g.app.query<{ results: { result: { job: unknown } }[] }>('os/dev', null)).results.at(-1)?.result.job, { topic: 'procs', pid: 'warm' })
+  for (const key of ['checkpointRoot', 'ramRoot', 'stdout', 'stderr', 'fuelUsed', 'step', 'waitReason', 'env', 'tty', 'argv'] as (keyof ProcRecord)[]) {
     assert.deepEqual(warm[key], cold[key], key)
   }
   assert.notEqual(warm.vmgenid, cold.vmgenid)

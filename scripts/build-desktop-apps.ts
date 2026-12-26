@@ -36,7 +36,7 @@ const { values, positionals } = parseArgs({
 })
 const tendriller = resolve(values.tendriller)
 const dirs = templateDirs(tendriller)
-const here = path => relative(process.cwd(), path) || '.'
+const here = (path: string) => relative(process.cwd(), path) || '.'
 
 if (values.help) {
   console.log('Usage: npm run desktop-apps:build -- [ids…] [--tendriller DIR] [--check | --manifest | --force | --adopt-artifacts | --list]')

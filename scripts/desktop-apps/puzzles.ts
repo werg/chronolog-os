@@ -14,11 +14,17 @@ const archiveDigest = '6692bd2f089c92a7fa912c5c6de32a595d20eafe422cc130f027c0349
 export const emscripten = '4.0.20 (6913738ec5371a88c4af5a80db0ab42bad3de681)'
 const collection = 'Simon Tatham’s Portable Puzzle Collection'
 
-function escapeHtml(text) {
+interface PuzzleGameMeta {
+  id: string
+  name: string
+  goal: string
+}
+
+function escapeHtml(text: string) {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-function document(title, content) {
+function document(title: string, content: string) {
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -32,7 +38,7 @@ ${content}
 `
 }
 
-function library(games) {
+function library(games: PuzzleGameMeta[]) {
   return document(collection, `<header class="collection-header">
   <h1>${collection}</h1>
   <nav aria-label="Collection"><a href="manual.html">Instructions</a><a href="licenses.txt">Licenses</a></nav>
@@ -44,7 +50,7 @@ ${games.map(({ id, name, goal }) => `    <li><a href="play/${id}.html"><strong>$
 </main>`)
 }
 
-function manualPage(manual, games) {
+function manualPage(manual: string, games: PuzzleGameMeta[]) {
   const idsByTitle = new Map(games.map(game => [game.name, game.id]))
   const chapters = [...manual.matchAll(/^((?:Chapter \d+|Appendix [A-Z]): (.*))\n-+\n/gm)]
   const rendered = chapters.map((chapter, index) => {
@@ -82,7 +88,7 @@ const styles = `
 .game-nav { font: 14px/1.5 system-ui, sans-serif; margin: .75rem 0; }
 `
 
-async function sourceArchive(work) {
+async function sourceArchive(work: string) {
   const archive = join(work, 'puzzles.tar.gz')
   const cached = process.env.CHRONOLOG_PUZZLES_ARCHIVE
   if (cached) {
@@ -97,7 +103,7 @@ async function sourceArchive(work) {
   return archive
 }
 
-async function writeLicenses(output, source) {
+async function writeLicenses(output: string, source: string) {
   const { stdout } = await execFile('em-config', ['EMSCRIPTEN_ROOT'])
   const sdk = stdout.trim()
   const notices = [
@@ -111,7 +117,7 @@ async function writeLicenses(output, source) {
   await writeFile(join(output, 'licenses.txt'), `Puzzles ${version}\nSource: ${archiveUrl}\nSource SHA-256: ${archiveDigest}\nEmscripten ${emscripten}\n\n${licenseTexts.join('\n----------------------------------------\n\n')}`)
 }
 
-export async function build(out) {
+export async function build(out: string) {
   const destination = resolve(out)
   await mkdir(destination, { recursive: true })
   const work = await mkdtemp(join(destination, '.build-puzzles-'))

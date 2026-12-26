@@ -20,40 +20,50 @@ import { CLANG_IMAGE_ARCHIVE, CLANG_IMAGE_FORMAT } from '../packages/wasm-os/src
 
 const repo = resolve(import.meta.dirname, '..')
 const HEX64 = /^[0-9a-f]{64}$/u
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const fail = code => { throw new Error(code) }
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const fail = (code: string): never => { throw new Error(code) }
 
 export { decompress } from './tar.ts'
 
 /** The entries of a tar (`readTar` in tar.ts), refusals coded CLANG_IMAGE_ARCHIVE_*. */
-export const readTar = tar => readTarEntries(tar, 'CLANG_IMAGE')
+export const readTar = (tar: Uint8Array) => readTarEntries(tar, 'CLANG_IMAGE')
+
+export interface ClangImageIndex {
+  format?: string
+  llvm?: string
+  dir?: string
+  files?: Record<string, string>
+}
 
 /**
  * The toolchain's files in `archive` (bytes), checked: the archive against `sha256`, then each file
  * below `index.dir` against `index.files`. Returns Map(path below the dir → bytes).
  */
-export function unpackClangImage(archive, { index, sha256: expected }: { index?: any, sha256?: string | null }) {
+export function unpackClangImage(archive: Uint8Array, { index, sha256: expected }: { index?: ClangImageIndex, sha256?: string | null }) {
   if (typeof expected !== 'string' || !HEX64.test(expected)) fail('CLANG_IMAGE_ARCHIVE_UNPINNED')
   if (sha256(archive) !== expected) fail('CLANG_IMAGE_ARCHIVE_DIGEST_MISMATCH')
-  if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(index.dir) || !index.files || typeof index.files !== 'object') {
+  if (!index || index.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(index.dir) || !index.files || typeof index.files !== 'object') {
     fail('CLANG_IMAGE_INDEX_INVALID')
   }
-  const files = new Map()
+  const checkedIndex = index!
+  const indexDir = checkedIndex.dir!
+  const indexFiles = checkedIndex.files!
+  const files = new Map<string, Uint8Array>()
   for (const entry of readTar(decompress(archive))) {
-    if (entry.path === index.dir && entry.type === 'dir') continue
-    if (!entry.path.startsWith(`${index.dir}/`)) fail(`CLANG_IMAGE_EXTRA_FILE:${entry.path}`)
+    if (entry.path === indexDir && entry.type === 'dir') continue
+    if (!entry.path.startsWith(`${indexDir}/`)) fail(`CLANG_IMAGE_EXTRA_FILE:${entry.path}`)
     if (entry.type === 'dir') continue
-    const path = entry.path.slice(index.dir.length + 1)
-    if (!Object.hasOwn(index.files, path) || files.has(path)) fail(`CLANG_IMAGE_EXTRA_FILE:${path}`)
-    if (sha256(entry.data) !== index.files[path]) fail(`CLANG_IMAGE_FILE_DRIFT:${path}`)
+    const path = entry.path.slice(indexDir.length + 1)
+    if (!Object.hasOwn(indexFiles, path) || files.has(path)) fail(`CLANG_IMAGE_EXTRA_FILE:${path}`)
+    if (sha256(entry.data) !== indexFiles[path]) fail(`CLANG_IMAGE_FILE_DRIFT:${path}`)
     files.set(path, entry.data)
   }
-  for (const path of Object.keys(index.files)) if (!files.has(path)) fail(`CLANG_IMAGE_FILE_MISSING:${path}`)
+  for (const path of Object.keys(indexFiles)) if (!files.has(path)) fail(`CLANG_IMAGE_FILE_MISSING:${path}`)
   return files
 }
 
 /** Replace `out` with `files`, written beside it first, so a failure leaves `out` as it was. */
-export function installClangImage(files, out) {
+export function installClangImage(files: Map<string, Uint8Array>, out: string) {
   const staging = `${out}.fetch-${process.pid}`
   rmSync(staging, { recursive: true, force: true })
   try {
@@ -69,7 +79,7 @@ export function installClangImage(files, out) {
   }
 }
 
-async function readArchive(source) {
+async function readArchive(source: string): Promise<Uint8Array> {
   if (!/^https:\/\//u.test(source)) return new Uint8Array(readFileSync(resolve(source)))
   const response = await fetch(source)
   if (!response.ok) fail(`CLANG_IMAGE_ARCHIVE_FETCH:${response.status}`)

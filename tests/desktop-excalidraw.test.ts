@@ -11,7 +11,7 @@ const chunk = 'var a="./fonts/Excalifont/Excalifont-Regular-349fac6ca4700ffec595
 
 test('Excalidraw fonts become data URIs and the CJK fallback makes no request', () => {
   const reads: string[] = []
-  const { js, families } = inlineFonts(chunk, file => { reads.push(file); return Buffer.from('wOF2' + file) })
+  const { js, families } = inlineFonts(chunk, (file: string) => { reads.push(file); return Buffer.from('wOF2' + file) })
   assert.deepEqual(families, ['Excalifont', 'Virgil', 'Xiaolai'])
   assert.deepEqual(reads, ['Excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2', 'Virgil/Virgil-Regular.woff2'])
   assert.ok(!js.includes('./fonts/'))
@@ -76,7 +76,7 @@ test('overlapping restores during one gesture each resume once, and one timing o
   const drawing = { newElement: {} }
   const settled: string[] = []
   const flush = () => new Promise(resolve => setImmediate(resolve))
-  const wait = name => present(gate.waitForGesture(drawing)).then(() => settled.push(name), error => settled.push(name + ': ' + error.message))
+  const wait = (name: string) => present(gate.waitForGesture(drawing)).then(() => settled.push(name), error => settled.push(name + ': ' + error.message))
   gate.change(drawing)
   const first = wait('first')
   t.mock.timers.tick(20000)
@@ -122,9 +122,9 @@ test('the focus a press causes does not end its stroke; any other focus reaches 
   const win = new EventTarget()
   let focused = false
   let seen = 0
-  keepPressThroughFocus(win, () => focused)
+  keepPressThroughFocus(win as unknown as Window, () => focused)
   win.addEventListener('focus', () => { seen++ })
-  const fire = type => win.dispatchEvent(new Event(type))
+  const fire = (type: string) => win.dispatchEvent(new Event(type))
   fire('pointerdown')
   fire('focus')
   assert.equal(seen, 0, 'the press that focuses the window keeps its stroke')

@@ -11,8 +11,16 @@ export const fixtures = {
   'in.parquet': Buffer.from('UEFSMRUAFTgVOCwVBhUAFQYVBgAAAgAAAAYBAwAAAHJlZAQAAABibHVlAwAAAHJlZBUAFSQVJCwVBhUAFQYVBgAAAgAAAAYBAwAAAAEAAAACAAAAFQIZPDUAGA1kdWNrZGJfc2NoZW1hFQQAFQwlAhgCaWQlAAAVAiUCGAFuJSIAFgYZHBksJgAcFQwZFQAZGAJpZBUAFgYWWhZaJgg8GANyZWQYBGJsdWUWACgDcmVkGARibHVlEREAAAAmABwVAhkVABkYAW4VABYGFkYWRiZiPBgEAwAAABgEAQAAABYAKAQDAAAAGAQBAAAAEREAAAAWoAEWBiYIFqABACgoRHVja0RCIHZlcnNpb24gdjEuNC40IChidWlsZCA2ZGRhYzgwMmZmKQDUAAAAUEFSMQ==', 'base64'),
 }
 
-export async function checkQueries(dir, run) {
-  const check = async (args, stdout, exit = 0, input = '') => {
+export interface QueryResult {
+  exitCode: number
+  stdout: string
+  stderr: string
+}
+
+export type QueryRunner = (args: string[], input: string) => QueryResult | Promise<QueryResult>
+
+export async function checkQueries(dir: string, run: QueryRunner) {
+  const check = async (args: string[], stdout: string, exit = 0, input = '') => {
     const result = await run(args, input)
     assert.equal(result.exitCode, exit, JSON.stringify(result).slice(0, 700))
     assert.equal(result.stdout, stdout)
@@ -33,12 +41,12 @@ export async function checkQueries(dir, run) {
   await check([], '', 2, 'SELECT 1\0')
 }
 
-export async function checkWasi(bytes, { jetRegistry }: { jetRegistry?: any } = {}) {
+export async function checkWasi(bytes: Uint8Array, { jetRegistry }: { jetRegistry?: Parameters<(typeof import('@chronolog/peer-session/kernel'))['executeWasiProcV3']>[0]['jetRegistry'] } = {}) {
   const { ContentAddressedStore, MemoryBytesStore, WASI_PROC_V3_DESCRIPTOR_FORMAT, casRef, putBlobDag,
     executeWasiProcV3, instrumentWasmModule, lowerWasmExceptions } = await import('@chronolog/peer-session/kernel')
   const { putWasiToolPackage } = await import('../../wasm-os/src/registry.ts')
   const maxMemoryBytes = 256 * 1024 * 1024
-  const module = new WebAssembly.Module(bytes)
+  const module = new WebAssembly.Module(new Uint8Array(bytes))
   assert.ok(WebAssembly.Module.imports(module).every(i => i.module === 'wasi_snapshot_preview1' && i.kind === 'function'))
   assert.ok(WebAssembly.Module.exports(module).some(e => e.name === '_start' && e.kind === 'function'))
   assert.ok(WebAssembly.Module.exports(module).every(e => (e.kind as string) !== 'tag')) // `tag` (exception handling) is not in the DOM lib's ImportExportKind
@@ -52,12 +60,12 @@ export async function checkWasi(bytes, { jetRegistry }: { jetRegistry?: any } = 
   // Exercise the package in the guest shell against an invocation-local /mnt overlay.
   const setup = Object.entries(fixtures).map(([name, data]) =>
     'printf %s ' + data.toString('base64') + ' | base64 -d > /mnt/' + name)
-  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
-  await checkQueries('/mnt', async (args, stdin) => {
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
+  await checkQueries('/mnt', async (args: string[], stdin: string) => {
     const cmd = [...setup, ['duckdb', ...args.map(quote)].join(' ')].join(' && ')
     const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {},
       ...(jetRegistry ? { jetRegistry } : {}),
       inputs: { args: ['sh', '-c', cmd], stdin, env: { PWD: '/mnt' } } })
-    return output
+    return output as unknown as QueryResult
   })
 }

@@ -20,7 +20,7 @@ test('CLI init never overwrites a manifest, and its execution policy reaches the
   await assert.rejects(runCli([...init, '--execution-policy', 'linux-arm64']), /EINVAL/)
   await runCli([...init, '--execution-policy', 'wasm-only'])
   await assert.rejects(runCli(init), /EEXIST/)
-  const lock = (await runCli(['env', 'lock', ...args]) as any)
+  const lock = await runCli(['env', 'lock', ...args]) as { policy: { env: Record<string, string> } }
   assert.equal(lock.policy.env.CHRONOLOG_EXECUTION_BACKEND, 'wasm-only')
 })
 
@@ -34,7 +34,7 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
   let syncs = 0
   const app = {
     logId: 'log:core', cas, sync: async () => { syncs++ },
-    query: async (topic, { query, arguments: { name, version } }: { query?: any, arguments?: any }) => {
+    query: async (_topic: string, { query, arguments: { name, version } }: { query: string, arguments: { name: string, version?: string } }) => {
       if (query === 'versions') return ['1.0.0', '1.10.0', '1.2.9', '1.9.0', '2.0.0'].map(v =>
         ({ version: v, runtime, name, pkgRef: ref, drvRef, revoked: v === '1.10.0' }))
       return { name, version, publisher, runtime, pkgRef: ref, drvRef, attestations: [audit, audit] }
@@ -42,7 +42,7 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
   }
   const channel = { name: 'core', logId: app.logId, publisher, auditors: ['a'], auditQuorum: 1 }
   const manifest = { format, channels: [channel], packages: { lib: 'lib@^1', lib2: 'core:lib@^1' } }
-  const options = { cas: store(), channels: { core: (app as any) } }
+  const options = { cas: store(), channels: { core: app as unknown as import('../packages/wasm-os/src/shapes.ts').OsApp } }
   const result = await lockEnv(manifest, options)
   assert.equal(syncs, 1)
   assert.equal(result.packages.lib.version, '1.9.0')
@@ -68,31 +68,31 @@ test('inferred library paths retain the configured environment and ceilings', as
 test('host-only OCI routes preserve content and lock provenance for both import and lock', async t => {
   const dir = ownedTempDir('chronolog-mirror-')
   t.after(() => rm(dir, { force: true, recursive: true }))
-  const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+  const digest = (bytes: Uint8Array | string) => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
   const wasm = Buffer.from('0061736d01000000', 'hex')
   const layer = { digest: digest(wasm), size: wasm.length, mediaType: 'application/wasm' }
   const bytes = JSON.stringify({ schemaVersion: 2, layers: [layer] })
   const source = 'public.example/team/tool'
   const spec = 'oci://' + source + '@' + digest(bytes)
   const manifest = { format, packages: { tool: spec } }
-  const reply = async url => new Response(url.includes('/manifests/') ? bytes : wasm)
-  const direct = await lockEnv(manifest, { cas: store(), fetchFn: reply })
+  const reply = async (url: string) => new Response(url.includes('/manifests/') ? bytes : wasm)
+  const direct = await lockEnv(manifest, { cas: store(), fetchFn: (url: string | URL | Request) => reply(String(url)) })
   const base = 'https://mirror.example:8443/v2/cache/team/tool'
   const requests: string[] = []
-  const route: { repository: string, fetchFn: (url: string, init?: any) => Response | Promise<Response> } = {
+  const route: { repository: string, fetchFn: (url: string, init?: RequestInit) => Response | Promise<Response> } = {
     repository: 'mirror.example:8443/cache/team/tool',
     fetchFn: async (url, init) => {
-      assert.equal(init.redirect, 'error')
+      assert.equal(init?.redirect, 'error')
       requests.push(url)
       return reply(url)
     },
   }
-  const ociMirrors = new Map([[source, route]])
-  const host = { openSession: async () => ({ ociMirrors } as any) }
+  const ociMirrors = new Map([[source, route]]) as unknown as import('../packages/wasm-os/src/env.ts').LockEnvOptions['ociMirrors']
+  const host = { openSession: async () => ({ ociMirrors } as unknown as import('../packages/wasm-os/src/shapes.ts').Session) }
   const args = ['pkg', 'import', spec, '--name', 'tool', '--store', join(dir, 'cache')]
   assert.deepEqual(await runCli(args, host), direct.packages.tool)
   assert.deepEqual(requests, [base + '/manifests/' + digest(bytes), base + '/blobs/' + layer.digest])
-  const lock = (opts?) => lockEnv(({ ...manifest, ociMirrors: {} } as any), {
+  const lock = (opts: Record<string, unknown> = {}) => lockEnv({ ...manifest, ociMirrors: {} } as unknown as import('../packages/wasm-os/src/env.ts').EnvManifest, {
     cas: store(), ociMirrors, fetchFn: () => assert.fail('unexpected origin request'), ...opts,
   })
   assert.deepEqual(await lock(), direct)
@@ -110,9 +110,9 @@ test('channel ranges recheck the selected package and derivation across registry
   const release = { name: 'lib', version: '1.999.0', pkgRef, drvRef, runtime: 'wasi-proc-v3', publisher: 'p' }
   const versions = [...Array.from({ length: 100 }, (_, i) => '1.' + i + '.0'), release.version].sort()
   const manifest = { format, packages: { lib: 'core:lib@^1' } }
-  const lock = entry => lockEnv(manifest, {
+  const lock = (entry: typeof release | null) => lockEnv(manifest, {
     cas: store(),
-    channels: { core: { cas, query: async (topic, { query, arguments: args }: { query?: any, arguments?: any }) => {
+    channels: { core: { cas, query: async (_topic: string, { query, arguments: args }: { query: string, arguments: { after: string, limit: number, version?: string } }) => {
       if (query === 'versions') return versions.filter(v => v > args.after).slice(0, args.limit)
         .map(version => ({ ...release, version, revoked: false }))
       assert.equal(args.version, release.version)
@@ -124,15 +124,15 @@ test('channel ranges recheck the selected package and derivation across registry
 })
 
 test('OCI command with a library rejects a modified or duplicate sysroot', async () => {
-  const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+  const digest = (bytes: Uint8Array | string) => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
   const wasm = Buffer.from('0061736d01000000', 'hex')
   const archive = Buffer.from('invalid')
   const bin = { digest: digest(wasm), size: wasm.length, mediaType: 'application/vnd.wasm.content.layer.v1+wasm' }
   const lib = { digest: digest('content'), size: archive.length, mediaType: 'application/vnd.chronolog.library.v1+zip' }
   const layers = [bin, lib]
   const request = () => lockEnv({ format, packages: { cc: 'oci://mirror.example/core/cc:1' } }, {
-    cas: store(), fetchFn: async url => new Response(url.includes('/manifests/') ? JSON.stringify({ schemaVersion: 2, layers })
-      : url.endsWith(bin.digest) ? wasm : archive),
+    cas: store(), fetchFn: async (url: string | URL | Request) => new Response(String(url).includes('/manifests/') ? JSON.stringify({ schemaVersion: 2, layers })
+      : String(url).endsWith(bin.digest) ? wasm : archive),
   })
   await assert.rejects(request(), /OCI_LIBRARY_DIGEST_MISMATCH/)
 })

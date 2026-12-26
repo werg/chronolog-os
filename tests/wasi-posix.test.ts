@@ -14,11 +14,12 @@ import * as kernel from '@chronolog/peer-session/kernel'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
+import type { OsApp, ProcHalt, ProcPermissions, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
 const artifacts = new URL('../packages/wasi-posix/artifacts/', import.meta.url)
-const artifact = name => new Uint8Array(readFileSync(new URL(name, artifacts)))
+const artifact = (name: string) => new Uint8Array(readFileSync(new URL(name, artifacts)))
 const posixTest = artifact('posix-test.wasm')
 const ttyTest = artifact('tty-test.wasm')
 const cursesDemo = artifact('curses-demo.wasm')
@@ -29,7 +30,7 @@ async function batch() {
   const sh = casRef(await cas.put(new Uint8Array(readFileSync(SHELL_WASM_PATH)), [], 'public'))
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program,
     packages: { child: program, sh }, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000 }
-  return async (name, { shell = true, processes = false } = {}) => {
+  return async (name: string, { shell = true, processes = false } = {}) => {
     const result = await executeWasiProcV3({ cas, descriptor: { ...descriptor, ...(shell ? {} : { packages: { child: program } }), ...(processes ? { processes: 'posix-processes-v1' } : {}) },
       partition: 'public', context: {}, inputs: { args: ['posix-test', name], env: { PATH: '/pkg' }, cwd: '/tmp' } })
     const output = (result.output as import('./helpers.ts').WasiRunOutput)
@@ -80,7 +81,7 @@ const expected = {
   semaphore: 'init 0, wait 0, trywait -1 EAGAIN, timedwait -1 ETIMEDOUT\nposted by a handler: 0, left 0\npost 0, then 1, destroy 0\n',
   suspend: 'blocked: got=0\nsigsuspend: -1 EINTR got=10\nsigwait: 0 signal 10, handler ran 0\nnothing to wait for: -1 EDEADLK\nposix-test: cannot open it: No such file or directory\n',
 }
-const exits = { signals: 128 + 15, suspend: 4 }
+const exits: Record<string, number> = { signals: 128 + 15, suspend: 4 }
 
 test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {
   const run = await batch()
@@ -151,7 +152,7 @@ test('bad descriptors, non-children, missing programs and non-terminals are reje
   assert.equal(noShell.stdout, 'system: WIFEXITED=1 WEXITSTATUS=127\nsystem(NULL)=1\n')
 })
 
-async function terminalLog(t) {
+async function terminalLog(t: test.TestContext) {
   const alice = createLogIdentity()
   const store = new MemoryBytesStore()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -185,21 +186,21 @@ async function terminalLog(t) {
   return { app, descriptors, open }
 }
 
-const halt = (quantumFuel: number) => ({ mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel } as import('../packages/wasm-os/src/shapes.ts').ProcHalt)
-const permissions = ({ compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } as import('../packages/wasm-os/src/shapes.ts').ProcPermissions)
+const halt = (quantumFuel: number): ProcHalt => ({ mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel })
+const permissions: ProcPermissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
 
 /** Run the tty-test session; every step continues until the process waits for input or exits. */
-async function ttySession(app, descriptorRef, pid, quantumFuel) {
-  let proc = present(await spawnProc(app, { pid, descriptorRef, tty: { cols: 80, rows: 24 }, halt: halt(quantumFuel), permissions }))
+async function ttySession(app: OsApp, descriptorRef: string, pid: string, quantumFuel: number) {
+  let proc = present(await spawnProc(app, { pid, descriptorRef, tty: { cols: 80, rows: 24 }, halt: halt(quantumFuel), permissions })) as ProcRecord
   const settle = async () => {
-    while (proc.status === 'yielded') proc = present(await stepProc(app, { pid, proc }))
+    while (proc.status === 'yielded') proc = present(await stepProc(app, { pid, proc })) as ProcRecord
     return proc
   }
   const seen = [{ status: present((await settle())).status, wait: proc.waitReason, tty: proc.tty }]
   for (const [kind, data] of [['stdin', 'ab\x7fc\r'], ['stdin', '\x03'], ['stdin', 'x'], ['resize'], ['stdin', '\x03'],
-    ['stdin', 'q'], ['stdin', 'bye\r']]) {
-    if (kind === 'resize') proc = present(await resizeProc(app, { pid, cols: 100, rows: 30, step: true }))
-    else proc = present(await deliverToProc(app, { pid, kind, data, step: true }))
+    ['stdin', 'q'], ['stdin', 'bye\r']] as const) {
+    if (kind === 'resize') proc = present(await resizeProc(app, { pid, cols: 100, rows: 30, step: true })) as ProcRecord
+    else proc = present(await deliverToProc(app, { pid, kind, data, step: true })) as ProcRecord
     seen.push({ status: present((await settle())).status, wait: proc.waitReason, tty: proc.tty })
   }
   return { proc, seen }

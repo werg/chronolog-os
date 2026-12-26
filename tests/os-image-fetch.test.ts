@@ -13,8 +13,8 @@ import { requireImageFiles } from '../packages/wasm-os/src/os.ts'
 import { tempDir } from './temp-dir.ts'
 
 const root = tempDir(test, 'os-image-fetch-')
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const utf8 = text => new TextEncoder().encode(text)
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const utf8 = (text: string) => new TextEncoder().encode(text)
 
 export type ImageFile = [path: string, data: Uint8Array, mode: number]
 
@@ -41,7 +41,7 @@ const FILES: ImageFile[] = [
 ]
 
 /** An image directory with its index, and the archive the index pins. */
-function image(name, files = FILES, pinned = files) {
+function image(name: string, files = FILES, pinned = files) {
   const dir = join(root, name)
   mkdirSync(dir, { recursive: true })
   const archive = zstdCompressSync(tar(files))

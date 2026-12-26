@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { installDesktopBridge } from './bridge.ts'
 import { createControlSurface } from '../../packages/wasm-os/src/control-surface.ts'
 
-export function packControlApp(html) {
+export function packControlApp(html: string) {
   if (typeof html !== 'string' || !html.trim() || Buffer.byteLength(html) > 16 * 1024 * 1024)
     throw Error('Expected a self-contained HTML document of at most 16 MiB.')
   const policy = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'"

@@ -15,7 +15,7 @@ export const repo = resolve(import.meta.dirname, '../..')
 /** Tendriller as a sibling of this checkout, unless told otherwise. */
 export const defaultTendriller = resolve(repo, '../tendriller')
 
-export function templateDirs(tendriller) {
+export function templateDirs(tendriller: string) {
   const templates = join(resolve(tendriller), 'docs/tutorial/templates')
   return Object.freeze({
     inline: join(templates, 'desktop'),

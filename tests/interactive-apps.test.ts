@@ -90,7 +90,7 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
   // Deliver semantic actions -> Canvas2D frame updates deterministically
   const c2 = present(await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'add' }), step: true }))
   assert.equal(c2.frame?.count, 1)
-  assert.equal((c2.frame as any)?.ops.some(op => op.op === 'rect' && op.x === 1 && op.y === 0), true)
+  assert.equal((c2.frame as { ops: { op: string, x: number, y: number }[] } | null)?.ops.some(op => op.op === 'rect' && op.x === 1 && op.y === 0), true)
   const c3 = present(await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true }))
   assert.equal(c3.frame?.step, 1)
 
@@ -98,14 +98,14 @@ test('a Canvas2D program suspends, resumes and forks', { timeout: 120_000 }, asy
   await forkProc(app, { pid: 'canvas-1', childPid: 'canvas-fork' })
   const cf = present(await deliverToProc(app, { pid: 'canvas-fork', kind: 'message', data: JSON.stringify({ type: 'burst' }), step: true }))
   assert.equal(cf.frame?.step, 1)
-  assert.equal((cf.frame as any)?.count, (c3.frame as any).count + 8)
+  assert.equal((cf.frame as { count: number } | null)?.count, (c3.frame as { count: number }).count + 8)
   const origCanvas = await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })
-  assert.equal(origCanvas.frame?.count, c3.frame.count, 'original canvas must be unaffected by forked canvas edits')
+  assert.equal((origCanvas.frame as { count?: number } | null)?.count, (c3.frame as { count: number }).count, 'original canvas must be unaffected by forked canvas edits')
   assert.equal(present((await signalProc(app, { pid: 'canvas-fork', signal: 'SIGTERM', step: true }))).status, 'exited')
   assert.equal((await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })).status, 'waiting')
 })
 
-async function openGuests(t, programs) {
+async function openGuests(t: { after(run: () => unknown): void }, programs: [string, NonNullable<ReturnType<typeof readInteractiveAppProgram>>][]) {
   const identity = createLogIdentity()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -126,20 +126,20 @@ async function openGuests(t, programs) {
       return { name, compiledProgram, maxMemoryBytes: compiledProgram.maxMemoryBytes, maxFuel: 30_000_000 }
     }),
   })
-  const readFile = (session, path) => session.query('vfs', {
+  const readFile = (session: LogApplicationSession, path: string) => session.query<import('../packages/wasm-os/src/shapes.ts').VfsRange>('vfs', {
     query: 'readRange', arguments: { path, encoding: 'utf8' },
   })
-  const proc = pid => app.query('procs', { query: 'get', arguments: { pid } })
-  const settle = async next => {
+  const proc = (pid: string) => app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid } })
+  const settle = async (next: import('../packages/wasm-os/src/shapes.ts').ProcRecord) => {
     for (let steps = 0; next.status === 'yielded' && steps < 20; steps++) {
-      next = await stepProc(app, { pid: next.pid, attest: true })
+      next = present(await stepProc(app, { pid: next.pid, attest: true }))
     }
     assert.ok(['waiting', 'exited'].includes(next.status), JSON.stringify({
       status: next.status, stderr: next.stderr, waitReason: next.waitReason,
     }))
     return next
   }
-  const reopen = async (read, trust = true) => {
+  const reopen = async <T>(read: (replica: LogApplicationSession) => Promise<T>, trust = true): Promise<T> => {
     const replica = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
       derive: { policy: trust ? { mode: 'trust', trustedSigners: new Set([identity.id]), threshold: 1 } : { mode: 'execute' } },
@@ -155,16 +155,16 @@ async function openGuests(t, programs) {
       await app.sync()
       return op.materialized()
     },
-    spawn: (pid, name = pid, argv = [name], tty: { cols: number, rows: number, raw?: boolean } | null = null, stdin = '') => spawnProc(app, {
+    spawn: (pid: string, name = pid, argv = [name], tty: { cols: number, rows: number, raw?: boolean } | null = null, stdin = '') => spawnProc(app, {
       pid, descriptorRef: descriptors[name].descriptorRef, argv, tty, stdin,
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
-    }).then(settle),
-    send: (pid, kind, data) => deliverToProc(app, { pid, kind, data, step: true }).then(settle),
-    signal: (pid, signal) => signalProc(app, { pid, signal, step: true }).then(settle),
-    resize: (pid, cols, rows) => resizeProc(app, { pid, cols, rows }).then(settle),
-    file: path => readFile(app, path),
-    reopenFile: path => reopen(replica => readFile(replica, path)),
-    fork: async (pid, childPid) => {
+    }).then(p => settle(present(p))),
+    send: (pid: string, kind: 'stdin' | 'message', data: unknown) => deliverToProc(app, { pid, kind, data, step: true }).then(p => settle(present(p))),
+    signal: (pid: string, signal: string) => signalProc(app, { pid, signal, step: true }).then(p => settle(present(p))),
+    resize: (pid: string, cols: number, rows: number) => resizeProc(app, { pid, cols, rows }).then(p => settle(present(p))),
+    file: (path: string) => readFile(app, path),
+    reopenFile: (path: string) => reopen(replica => readFile(replica, path)),
+    fork: async (pid: string, childPid: string) => {
       const parent = await proc(pid)
       assert.equal(parent.status, 'waiting')
       assert.ok(parent.checkpointRoot)
@@ -178,12 +178,12 @@ async function openGuests(t, programs) {
 }
 
 const tty = { cols: 80, rows: 24, raw: true }
-const plain = text => text.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, '')
+const plain = (text: string) => text.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, '')
 
 test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and forks', { timeout: 120_000 }, async t => {
-  const g = await openGuests(t, [['pi', readInteractiveAppProgram('pi')]])
+  const g = await openGuests(t, [['pi', present(readInteractiveAppProgram('pi'))]])
   await g.spawn('pi', 'pi', ['pi', '/mnt/shared'], tty)
-  const keys = (pid, data) => g.send(pid, 'stdin', data)
+  const keys = (pid: string, data: string) => g.send(pid, 'stdin', data)
   // Left arrow, backspace and a multi-byte character edit the line before Enter.
   const edited = await keys('pi', '/model caf\x1b[D\x7fXé\r')
   assert.match(plain(edited.stdoutDelta), /Switched model to cXéf/u)
@@ -196,7 +196,7 @@ test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and
   const saved = await keys('pi', 'remember café\r')
   assert.equal(saved.status, 'waiting', 'a prompt must flush the session to /mnt while pi stays suspended')
   assert.equal(saved.frame?.format, 'chronolog-virtual-http/v1')
-  const session = (await g.file('/shared/.pi/session.jsonl')).text
+  const session = (await g.file('/shared/.pi/session.jsonl')).text ?? ''
   assert.match(session, /"role":"user"[^\n]*remember café/u)
   assert.match(session, /"model":"cXéf"/u)
   assert.equal((await g.reopenFile('/shared/.pi/session.jsonl')).text, session)
@@ -210,7 +210,7 @@ test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and
 })
 
 test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeout: 120_000 }, async t => {
-  const g = await openGuests(t, [['pi', readInteractiveAppProgram('pi')]])
+  const g = await openGuests(t, [['pi', present(readInteractiveAppProgram('pi'))]])
   const started = await g.spawn('pi', 'pi', ['pi', '/mnt/shared'], tty)
   assert.equal(started.status, 'waiting')
   assert.match(plain(started.stdout), /pi\s+model:lfm3-1\.7b/u)
@@ -220,12 +220,12 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeo
   assert.equal(asked.frame?.format, 'chronolog-virtual-http/v1')
   assert.equal(asked.frame?.request?.method, 'POST')
   assert.equal(asked.frame?.request?.url, 'http://llm.local/v1/chat/completions')
-  assert.equal(asked.frame?.request?.body?.model, 'lfm3-1.7b')
-  assert.ok(Array.isArray(asked.frame?.request?.body?.tools))
+  assert.equal((asked.frame?.request?.body as { model?: string } | undefined)?.model, 'lfm3-1.7b')
+  assert.ok(Array.isArray((asked.frame?.request?.body as { tools?: unknown[] } | undefined)?.tools))
   const reqId1 = asked.frame.request.id
-  const hash = value => createHash('sha256').update(canonicalJson(value)).digest('hex')
-  const claim = proc => ({ pid: proc.pid,
-    effectId: hash([proc.pid, proc.incarnation, hash(proc.frame.request)]), claimToken: '1'.repeat(32) })
+  const hash = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex')
+  const claim = (proc: import('../packages/wasm-os/src/shapes.ts').ProcRecord) => ({ pid: proc.pid,
+    effectId: hash([proc.pid, proc.incarnation, hash(proc.frame?.request)]), claimToken: '1'.repeat(32) })
   const firstClaim = claim(asked)
   const watch = { pid: asked.pid, incarnation: asked.incarnation, subject: 'vfs', prefix: '/shared', digest: 'a'.repeat(64), sequence: -1 }
   assert.equal((await g.command('watch', watch)).outcome, 'accepted')
@@ -234,7 +234,7 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeo
   assert.equal((await g.command('watch', changed)).rejectionCode, 'proc:watch_cursor_changed', 'a cursor can consume each observation only once')
   const observed = (await g.proc('pi')).inbox
   assert.equal(observed.length, 1)
-  assert.equal(JSON.parse(observed[0].data).sequence, 1)
+  assert.equal(JSON.parse(observed[0].data as string).sequence, 1)
   assert.equal((await g.command('claimVirtualHttp', firstClaim)).outcome, 'accepted')
   const otherClaim = { ...firstClaim, claimToken: '2'.repeat(32) }
   assert.equal((await g.command('claimVirtualHttp', otherClaim)).rejectionCode,
@@ -277,9 +277,9 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeo
   assert.equal((await g.file('/shared/hello.txt')).text, 'Hello from pi.rs!\n')
   assert.equal(afterTool.frame?.format, 'chronolog-virtual-http/v1')
   assert.ok(afterTool.frame?.request?.id && afterTool.frame.request.id !== reqId1)
-  const msgs2 = afterTool.frame.request.body.messages
+  const msgs2 = (afterTool.frame.request.body as unknown as { messages: { role: string, content: string }[] }).messages
   assert.equal(msgs2.at(-1)?.role, 'tool')
-  assert.match(msgs2.at(-1)?.content, /wrote 18 bytes/u)
+  assert.match(msgs2.at(-1)?.content ?? '', /wrote 18 bytes/u)
 
   // Deliver final assistant message -> pi clears pending request and logs session JSONL
   const finalResp = {
@@ -299,12 +299,12 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS', { timeo
   const done = await g.proc('pi')
   assert.equal(done.frame?.request, null)
   assert.match(plain(done.stdoutDelta), /Created \/mnt\/shared\/hello\.txt\./u)
-  assert.match((await g.file('/shared/.pi/session.jsonl')).text, /Created \/mnt\/shared\/hello\.txt/u)
+  assert.match((await g.file('/shared/.pi/session.jsonl')).text ?? '', /Created \/mnt\/shared\/hello\.txt/u)
   for (const trust of [true, false]) {
-    const copied = await g.reopen(async replica => ({
-      receipt: await replica.query('procs', { query: 'virtualHttp', arguments: { pid: 'pi' } }),
-      cursor: await replica.query('procs', { query: 'watchCursor', arguments: watch }),
-      proc: await replica.query('procs', { query: 'get', arguments: { pid: 'pi' } }),
+    const copied = await g.reopen(async (replica: LogApplicationSession) => ({
+      receipt: await replica.query<{ receiptDigest?: string }>('procs', { query: 'virtualHttp', arguments: { pid: 'pi' } }),
+      cursor: await replica.query<{ sequence?: number }>('procs', { query: 'watchCursor', arguments: watch }),
+      proc: await replica.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid: 'pi' } }),
     }), trust)
     assert.equal(copied.receipt.receiptDigest, hash(finalResp))
     assert.equal(copied.cursor.sequence, 1)

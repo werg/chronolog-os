@@ -14,7 +14,8 @@ import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
-async function registry(releases) {
+type ReleaseSpec = [string, string, Record<string, string>, string?, Record<string, unknown>?]
+async function registry(releases: ReleaseSpec[]) {
   const indexes = new Map()
   const archives = new Map()
   const reads = new Map()
@@ -34,11 +35,12 @@ async function registry(releases) {
     // The registry's summary is deliberately different from the package bytes.
     indexes.get(url).versions[version] = { dist: { tarball, integrity }, dependencies: { unrelated: '*' } }
   }
-  const fetchFn = async url => {
-    reads.set(url, (reads.get(url) ?? 0) + 1)
-    if (archives.has(url)) return new Response(archives.get(url))
-    assert.ok(indexes.has(url), url)
-    return Response.json(indexes.get(url))
+  const fetchFn = async (url: string | URL | Request) => {
+    const u = String(url)
+    reads.set(u, (reads.get(u) ?? 0) + 1)
+    if (archives.has(u)) return new Response(archives.get(u))
+    assert.ok(indexes.has(u), u)
+    return Response.json(indexes.get(u))
   }
   return { archives, fetchFn, reads }
 }
@@ -112,7 +114,7 @@ test('an incompatible range, a mount collision or a failed dependency digest sto
     ['app', '1.0.0', { lib: '^1' }], ['lib', '1.0.0', {}], ['lib', '1.1.0', {}],
     ['app2', '1.0.0', { lib: '^2' }],
   ])
-  const lock = packages => lockEnv({ format, packages }, { cas: store(), fetchFn })
+  const lock = (packages: Record<string, string>) => lockEnv({ format, packages }, { cas: store(), fetchFn })
   const app = 'npm:app@1'
   await assert.rejects(lock({ app, app2: 'npm:app2@1' }), /NPM_VERSION_MISSING:lib/)
   await assert.rejects(lock({ app, lib: 'starter:jq' }), /ENV_DUPLICATE_MOUNT:lib/)

@@ -8,6 +8,7 @@ import { createOs, createSandbox } from '../packages/wasm-os/src/os.ts'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.ts'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
 import { normalizeDrivePath, openSandbox } from '../packages/wasm-os/src/sandbox.ts'
+import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 import { createOsTestSession } from './helpers.ts'
 import { present } from './present.ts'
 
@@ -48,7 +49,7 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
   await sb.fs.write('/proj/app.js', 'const value = 100\nconsole.log(value)\n')
   await assert.rejects(
     () => sb.fs.write('/proj/app.js', 'stale', { expectedVersion: stBefore.version }),
-    (err: any) => String(err.code).startsWith('SANDBOX_WRITE_REFUSED:'),
+    (err: Error & { code?: string }) => String(err.code).startsWith('SANDBOX_WRITE_REFUSED:'),
     'stale expectedVersion must be refused',
   )
 
@@ -195,7 +196,7 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
   // Nearest rejection: stale/mismatched context refuses cleanly with SANDBOX_PATCH_FAILED
   await assert.rejects(
     sb.fs.applyPatch(patch),
-    (error: any) => error.code === 'SANDBOX_PATCH_FAILED',
+    (error: Error & { code?: string }) => error.code === 'SANDBOX_PATCH_FAILED',
     'SANDBOX_PATCH_FAILED',
   )
 
@@ -216,19 +217,19 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
 
 test('headless agents can distinguish failed reads from absence and inspect background errors', async () => {
   const failure = Object.assign(new Error('drive offline'), { code: 'OFFLINE' })
-  const app = ({ // a stand-in app: only what the sandbox reads
+  const app: { status: Record<string, string>, query: (...args: unknown[]) => Promise<unknown> } = { // a stand-in app: only what the sandbox reads
     status: { syncError: 'link lost', lastPrefetchError: 'bad block', contentPublishError: 'upload refused' },
     async query() { throw failure },
-  } as { status: any, query: (...args: any[]) => Promise<any> })
-  const sb = await openSandbox((app as any))
+  }
+  const sb = await openSandbox(app as unknown as OsApp)
   const tools = new Map(sb.agentTools().map(t => [t.name, t]))
   for (const read of ([() => sb.fs.exists('/a'), () => sb.fs.list(), () => sb.leases.list(),
     () => present(tools.get('sandbox_inspect')).execute(), () => sb.templates().warmDefaults()] as (() => Promise<unknown>)[])) {
     await assert.rejects(read, error => error === failure)
   }
-  let resolve
+  let resolve: (value: unknown) => void = () => {}
   const reported = new Promise(done => { resolve = done })
-  const runner = await sb.kernel({ pid: 'kernel-a', transport: ({ async get() { throw failure } } as any) })
+  const runner = await sb.kernel({ pid: 'kernel-a', transport: { async get() { throw failure }, async apply() { return {} } } })
     .coprocess({ onError: resolve })
   runner.start()
   assert.equal(await reported, failure)
@@ -246,7 +247,7 @@ test('headless agents can distinguish failed reads from absence and inspect back
 })
 
 test('agent writes expose the actual atomic refusal and retain their retry id', async () => {
-  const sb = await openSandbox(({
+  const sb = await openSandbox({
     async submit() {
       return { accepted: false, outcomes: [
         { outcome: 'rejected', reason: 'ATOMIC_FACT_ROLLED_BACK' },
@@ -254,25 +255,25 @@ test('agent writes expose the actual atomic refusal and retain their retry id', 
       ] }
     },
     async query() { return null },
-  } as any))
+  } as unknown as OsApp)
   await assert.rejects(sb.fs.write('/work/a', 'a', { mkdirp: true, operationId: 'retry-1' }),
-    (error: any) => error.reason === 'vfs:path_locked' && error.operationId === 'retry-1')
+    (error: Error & { reason?: string, operationId?: string }) => error.reason === 'vfs:path_locked' && error.operationId === 'retry-1')
 })
 
 test('uncertain sandbox writes expose the same retry id at every stage', async () => {
   for (const phase of ['submit', 'materialized', 'caughtUp']) {
     const ids: (string | undefined)[] = []
     let fail = true
-    const fault = at => { if (fail && at === phase) throw Error('lost response') }
-    const sb = await openSandbox(({
+    const fault = (at: string) => { if (fail && at === phase) throw Error('lost response') }
+    const sb = await openSandbox({
       sync() {},
-      async submit({ operationId }: { operationId?: any }) {
+      async submit({ operationId }: { operationId?: string }) {
         ids.push(operationId)
         fault('submit')
         return { async materialized() { fault('materialized'); return { outcome: 'accepted' } } }
       },
       async caughtUp() { fault('caughtUp') },
-    } as any), { caughtUp: false })
+    } as unknown as OsApp, { caughtUp: false })
     const error = await sb.fs.write('/file', 'body').catch(e => e)
     assert.equal(error.operationId, ids[0], 'a lost response retains the submitted operation id')
     assert.equal(error.phase, phase)
@@ -313,7 +314,7 @@ test('kernel state says when another owner\'s device must release the HTTP reque
   const { app } = await createOsTestSession()
   await createOs(app, { name: 'dev', packages: {} })
   const sb = await openSandbox(app, { name: 'dev' })
-  const waiting = ownerKey => sb.kernel({ pid: 'kernel-a', transport: {
+  const waiting = (ownerKey: string) => sb.kernel({ pid: 'kernel-a', transport: {
     async get() { return { pid: 'kernel-a', status: 'waiting', waitReason: 'http:1', ownerKey, step: 1 } },
     async apply() { return {} },
   } })

@@ -32,7 +32,7 @@ export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
 export const PYTHON_JOB_PROGRAM = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
 
 /** The config of the `os/dev` binding (JSON: its `jobs`, its `derive` descriptors), as a log session reads it. */
-export const osDevConfig = (app: OsApp) => (present(present(app.session.authority).latest().registers.bindings.get('os/dev')).config as any)
+export const osDevConfig = (app: OsApp) => present(present(app.session.authority).latest().registers.bindings.get('os/dev')).config as import('../packages/wasm-os/src/shapes.ts').OsConfig
 
 /** /pkg/python3, py, python and the image's libraries (IPython's and pip), from the image. */
 export async function imagePythonPackages(cas: Parameters<typeof preinstalledPython>[0]) {
@@ -74,7 +74,19 @@ export async function sharedImageContent(store: import('@chronolog/records').Byt
  * (`packages: {}`); `{}` binds the preinstalled image with its job builds. `shared` is what the host holds for every page
  * (`LogService` `content`), as it holds the OS image and the builds the image pins.
  */
-export async function openJobOs(t: { after(run: () => unknown): void }, jobs: (cas: Cas) => any, { os: osOptions = { packages: {} }, factFuel, shared }: { os?: Record<string, any>, factFuel?: any, shared?: import('@chronolog/peer-session/log-service').ContentHost } = {}) {
+export async function openJobOs(
+  t: { after(run: () => unknown): void },
+  jobs: (cas: Cas) => Promise<import('../packages/wasm-os/src/shapes.ts').JobMap> | import('../packages/wasm-os/src/shapes.ts').JobMap,
+  {
+    os: osOptions = { packages: {} },
+    factFuel,
+    shared,
+  }: {
+    os?: Partial<Parameters<typeof createOs>[1]>
+    factFuel?: NonNullable<Parameters<typeof createLog>[1]['domains']>[number]['factFuel']
+    shared?: import('@chronolog/peer-session/log-service').ContentHost
+  } = {},
+) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), ...(shared === undefined ? {} : { content: [shared] }) })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
@@ -92,7 +104,7 @@ export async function openJobOs(t: { after(run: () => unknown): void }, jobs: (c
   const descriptors = jobDescriptors((config as import('../packages/wasm-os/src/shapes.ts').OsConfig))
   // An OS without terminal programs needs no process tree
   if (descriptors.length) await bindProcTree(app, { descriptors })
-  const proc = (pid: string, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
+  const proc = (pid: string, session = app) => session.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid } })
   const deliver = (pid: string, data: unknown) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
   // Each input is one signed operation, with the files its step writes.
   const send = (pid: string, data: unknown, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) =>
@@ -109,10 +121,11 @@ export async function openJobOs(t: { after(run: () => unknown): void }, jobs: (c
     if (!c?.stepId) return null
     const sleeping = cur.status === 'waiting' && !String(cur.waitReason).startsWith('http:') && Number.isSafeInteger(cur.nextDeadlineMs)
     if (cur.status !== 'yielded' && cur.status !== 'ready' && !sleeping) return null
+    const deadlineMs = sleeping ? cur.nextDeadlineMs as number : undefined
     // A timer may end a millisecond before the clock says so
-    while (sleeping && Date.now() < cur.nextDeadlineMs) await new Promise(resolve => setTimeout(resolve, cur.nextDeadlineMs - Date.now()))
+    while (deadlineMs !== undefined && Date.now() < deadlineMs) await new Promise(resolve => setTimeout(resolve, deadlineMs - Date.now()))
     const fence = { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId }
-    const deadline = sleeping ? { deadlineMs: cur.nextDeadlineMs } : {}
+    const deadline = deadlineMs !== undefined ? { deadlineMs } : {}
     const operationId = 'wake.' + createHash('sha256').update(JSON.stringify([pid, fence, cur.stateRoot ?? null, deadline])).digest('hex')
     return submitStep(pid, [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid, fence, ...deadline } } }], operationId)
   }
@@ -121,7 +134,7 @@ export async function openJobOs(t: { after(run: () => unknown): void }, jobs: (c
    * does. `stdoutDelta` is what all of them wrote, from `first` (an input's or exec's state) on.
    */
   const settle = async (pid: string, first = (null as Awaited<ReturnType<typeof proc>> | null), { slices = 64 } = {}) => {
-    let cur = first ?? await proc(pid)
+    let cur: Awaited<ReturnType<typeof proc>> | null = first ?? await proc(pid)
     let delta = cur?.stdoutDelta ?? ''
     for (let i = 0; i < slices && (cur?.status === 'yielded' || cur?.status === 'ready'); i++) {
       cur = await step(pid)
@@ -129,7 +142,7 @@ export async function openJobOs(t: { after(run: () => unknown): void }, jobs: (c
     }
     return cur && { ...cur, stdoutDelta: delta }
   }
-  const submitStep = async (pid: string, updates: any[], operationId: string) => {
+  const submitStep = async (pid: string, updates: import('../packages/wasm-os/src/shapes.ts').LogTopicUpdate[], operationId: string) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
     const done = await (await app.submit({ operationId, attest: true, updates, from: preview })).materialized()
@@ -140,7 +153,7 @@ export async function openJobOs(t: { after(run: () => unknown): void }, jobs: (c
   /** The outcome of an input that is only previewed: refused inputs are never signed. */
   const preview = async (pid: string, data: unknown) => (await app.simulate({ updates: deliver(pid, data) })).outcomes
   const exec = (argv: string[], pid: string, extra = {}) => execOnOs(app, { name: 'dev', argv, pid, tty: TTY, cwd: '/mnt', ...extra })
-  const file = (path: string, session = app) => session.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
+  const file = (path: string, session = app) => session.query<import('../packages/wasm-os/src/shapes.ts').VfsRange>('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
   const writeFile = async (path: string, text: string) => {
     const done = await (await app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, text } } }] })).materialized()

@@ -43,7 +43,7 @@ export function fakeNpmRegistry({ count = 60, delayMs = 0, bytes = 20_000, files
   const pages: Map<string, { body: Uint8Array | string, type: string }> = new Map()
   for (let i = 0; i < count; i++) {
     const name = 'p' + i
-    const versions: Record<string, any> = {}
+    const versions: Record<string, unknown> = {}
     for (const major of [1, 2]) {
       for (let minor = 0; minor < 12; minor++) {
         const version = `${major}.${minor}.0`

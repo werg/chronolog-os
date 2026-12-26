@@ -18,7 +18,7 @@ const sha = isNpmVersion
     { cwd: resolve(target), encoding: 'utf8' }).trim()
 if (sha !== null) assert.match(sha, /^[a-f0-9]{40}$/)
 const work = ownedTempDir('chronolog-os-compat-')
-const node = (...args) => execFileSync(process.execPath, args, {
+const node = (...args: string[]) => execFileSync(process.execPath, args, {
   cwd: work, stdio: 'inherit', env: { ...process.env, npm_config_ignore_scripts: 'true' },
 })
 try {

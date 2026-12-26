@@ -51,7 +51,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   await assert.rejects(publishCore(app, {
     releases, selected: ['web'], mirror: { pushSubgraph: async () => true, fetchNode: async () => null },
   }), /CORE_MIRROR_READBACK_FAILED/)
-  const mirror = { fetchNode: client.fetchNode, async pushSubgraph(root, nodes) {
+  const mirror = { fetchNode: client.fetchNode, async pushSubgraph(root: string, nodes: { hash: string, bytes: Uint8Array }[]) {
     assert.equal(root, nodes[0].hash)
     for (const { hash, bytes } of nodes) {
       assert.equal(seen.has(hash), false)

@@ -22,10 +22,12 @@ import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-o
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
 import { pythonJobs } from '../scripts/build-job-programs.ts'
 import { continuationProgram, imagePythonPackages, openJobOs, osDevConfig } from './job-helpers.ts'
+import type { WasiRunOutput } from './helpers.ts'
+import type { ProcView } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
 
 // --- Fixture wheels: stored zip files with a RECORD, as a build backend writes them. ---
-function zip(entries) {
+function zip(entries: [string, Uint8Array][]) {
   const local: Buffer[] = [], central: Buffer[] = []
   let offset = 0
   for (const [name, data] of entries) {
@@ -33,7 +35,7 @@ function zip(entries) {
     const head = Buffer.alloc(30)
     head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x21, 12)
     head.writeUInt32LE(crc, 14); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(path.length, 26)
-    local.push(head, path, data)
+    local.push(head, path, Buffer.from(data))
     const entry = Buffer.alloc(46)
     entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6); entry.writeUInt16LE(0x21, 14)
     entry.writeUInt32LE(crc, 16); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(path.length, 28)
@@ -47,10 +49,10 @@ function zip(entries) {
   end.writeUInt32LE(size, 12); end.writeUInt32LE(offset, 16)
   return new Uint8Array(Buffer.concat([...local, ...central, end]))
 }
-const recordHash = data => 'sha256=' + createHash('sha256').update(data).digest('base64url')
-function wheel(name, version, tag): [string, Uint8Array<ArrayBuffer>] {
+const recordHash = (data: Uint8Array) => 'sha256=' + createHash('sha256').update(data).digest('base64url')
+function wheel(name: string, version: string, tag: string): [string, Uint8Array<ArrayBuffer>] {
   const info = `${name}-${version}.dist-info`
-  const files = [
+  const files: [string, Buffer][] = [
     [`${name}/__init__.py`, Buffer.from(`def hello():\n    return "hello from ${name}"\n`)],
     [`${info}/METADATA`, Buffer.from(`Metadata-Version: 2.1\nName: ${name}\nVersion: ${version}\n`)],
     [`${info}/WHEEL`, Buffer.from(`Wheel-Version: 1.0\nGenerator: chronolog-test\nRoot-Is-Purelib: ${tag.endsWith('-none-any')}\nTag: ${tag}\n`)],
@@ -63,17 +65,17 @@ const [tinyName, tinyWheel] = wheel('tinyhello', '1.0', 'py3-none-any')
 
 // --- The image's Python: python.json, which ships pip. ---
 const gate = { timeout: 900_000 }
-const imagePackages = cas => imagePythonPackages(cas)
+const imagePackages = (cas: ContentAddressedStore) => imagePythonPackages(cas as unknown as Parameters<typeof imagePythonPackages>[0])
 
 /** One run of the image's python3 with `packages` mounted; the drive writes are its commands. */
-async function python(cas, packages, source) {
+async function python(cas: ContentAddressedStore, packages: Record<string, string>, source: string) {
   const result = await executeWasiProcV3({
-    cas, partition: 'public', context: {},
+    cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {},
     inputs: { args: ['python3', '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice' } },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3, packages,
       maxMemoryBytes: 256 * 1024 * 1024, maxFuel: PYTHON_FUEL },
   })
-  const out = ((result.output ?? result) as import('./helpers.ts').WasiRunOutput)
+  const out = (result.output ?? result) as WasiRunOutput
   return { exitCode: out.exitCode, stdout: out.stdout ?? '', stderr: out.stderr ?? '', commands: out.commands ?? [] }
 }
 
@@ -141,19 +143,19 @@ function pypi() {
     [WHEEL_URL]: () => new Response(tinyWheel, { headers: { 'content-type': 'application/octet-stream' } }),
   }
   const calls: string[] = []
-  const fetchFn = async (url, init) => {
+  const fetchFn = async (url: string | URL | Request, _init?: RequestInit) => {
     calls.push(String(url))
     return routes[String(url)]?.() ?? new Response('not found', { status: 404 })
   }
   return Object.assign(fetchFn, { calls })
 }
 
-async function pipOs(t) {
+async function pipOs(t: test.TestContext) {
   const g = await openJobOs(t, async cas => {
-    const packages = await imagePackages(cas)
+    const packages = await imagePackages(cas as unknown as ContentAddressedStore)
     const descriptor = await putJobProgram(cas, continuationProgram(program), { packages, maxFuel: PYTHON_FUEL })
-    const entries = pythonJobs('unused', 'unused')
-    const entry = name => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
+    const entries = pythonJobs('unused', 'unused') as Record<string, { argv: string[], env: Record<string, string>, maxFuel: number }>
+    const entry = (name: string) => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
     return { python: entry('python'), pip: entry('pip') }
   })
   const fetchFn = pypi()
@@ -166,7 +168,7 @@ async function pipOs(t) {
     await g.app.sync()
   }
   /** Release requests and run slices until the process `pid` satisfies `done`. */
-  const until = async (pid, done) => {
+  const until = async (pid: string, done: (proc: ProcView | null | undefined) => boolean) => {
     for (let round = 0; round < Math.ceil(PYTHON_FUEL / 1_000_000_000) + 32; round++) {
       const proc = await g.proc(pid)
       if (done(proc)) return proc
@@ -176,28 +178,28 @@ async function pipOs(t) {
       if (await g.step(pid) === null) await release()
     }
     const { status, waitReason, exitCode, fuelUsed, step, stderr } = await g.proc(pid) ?? {}
-    assert.fail(`${pid} did not finish: ${JSON.stringify({ status, waitReason, exitCode, fuelUsed, step, stderr: stderr?.slice(-400) })}`)
+    assert.fail(`${pid} did not finish: ${JSON.stringify({ status, waitReason, exitCode, fuelUsed, step, stderr: String(stderr ?? '').slice(-400) })}`)
   }
   return { ...g, fetchFn, gateway, until }
 }
-const trusting = g => g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } })
+const trusting = (g: Awaited<ReturnType<typeof pipOs>>) => g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } })
 
 test('pip install in a job fetches from PyPI through the owner\'s receipts; pip list and a new Python see it, and so does a trusting replica', deviceGate, async t => {
   const g = await pipOs(t)
   await g.exec(['pip', 'install', 'tinyhello'], 'pip-1', { operationId: 'exec.pip-1' })
-  const installed = await g.until('pip-1', proc => proc?.status === 'exited')
+  const installed = present(await g.until('pip-1', proc => proc?.status === 'exited')) as ProcView
   assert.equal(installed.exitCode, 0, installed.stderr)
-  assert.match(installed.stdout, /Successfully installed tinyhello-1\.0/u)
+  assert.match(installed.stdout ?? '', /Successfully installed tinyhello-1\.0/u)
   assert.deepEqual(g.fetchFn.calls, [INDEX_URL, WHEEL_URL], 'the index page, then the wheel; each fetched once, by the owner')
   const site = SITE.replace(/^\/mnt/u, '')
   const source = await g.file(`${site}/tinyhello/__init__.py`)
   assert.equal(source.text, 'def hello():\n    return "hello from tinyhello"\n', 'the wheel is unpacked on the shared drive')
 
   await g.exec(['pip', 'list'], 'pip-2', { operationId: 'exec.pip-2' })
-  const listed = await g.until('pip-2', proc => proc?.status === 'exited')
-  assert.match(listed.stdout, /^tinyhello +1\.0\r?$/mu)
+  const listed = present(await g.until('pip-2', proc => proc?.status === 'exited')) as ProcView
+  assert.match(listed.stdout ?? '', /^tinyhello +1\.0\r?$/mu)
   await g.exec(['python', '-c', 'import tinyhello; print(tinyhello.hello())'], 'py-1', { operationId: 'exec.py-1' })
-  assert.match((await g.until('py-1', proc => proc?.status === 'exited')).stdout, /hello from tinyhello/u)
+  assert.match(present(await g.until('py-1', proc => proc?.status === 'exited')).stdout as string, /hello from tinyhello/u)
 
   // The receipts are in the log: a trusting replica reads the same process and files, fetching nothing.
   const truster = await trusting(g)
@@ -214,10 +216,14 @@ test('pip install in a job fetches from PyPI through the owner\'s receipts; pip 
 
 test('%pip in a notebook kernel waits for the receipts, the next cell imports it, a fork sees it, and a trusting replica agrees', deviceGate, async t => {
   const g = await pipOs(t)
-  const descriptorRef = osDevConfig(g.app).jobs.python.descriptor
+  const descriptorRef = (present(osDevConfig(g.app).jobs).python as import('../packages/wasm-os/src/shapes.ts').JobSpec).descriptor
   const transport = procTreeKernelTransport(g.app, { simulate: input => g.app.simulate(input) })
-  const kernel = window => createKernelSession({ transport, window, descriptorRef })
-  const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? out.evalue).join('')
+  const kernel = (window: string) => createKernelSession({ transport, window, descriptorRef })
+  const text = (reply: import('../packages/wasm-os/src/notebook-kernel.ts').KernelReply | null | undefined) => (reply?.outputs ?? []).map(out => {
+    if (out.output_type === 'stream') return out.text
+    if (out.output_type === 'error') return out.evalue
+    return String(out.data?.['text/plain'] ?? '')
+  }).join('')
   const notebook = kernel('nb-1')
   // The owner's device releases requests beside the cell, which waits for its receipts.
   // Use the same change-driven gateway as the page. A polling sync can

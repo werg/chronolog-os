@@ -7,11 +7,12 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { buildDesktopApps, checkBundles } from '../scripts/desktop-apps/bundles.ts'
+import type { AppEntry } from '../scripts/desktop-apps/bundles.ts'
 import { templateDirs } from '../scripts/desktop-apps/layout.ts'
 import { manifestMismatches, readManifest } from '../scripts/desktop-apps/manifest.ts'
 import { tempDir } from './temp-dir.ts'
 
-const document = text => ({ digest: text.length.toString(16).padStart(64, '0'), data: Buffer.from(text).toString('base64') })
+const document = (text: string) => ({ digest: text.length.toString(16).padStart(64, '0'), data: Buffer.from(text).toString('base64') })
 
 async function write(root: string, files: Record<string, string | Uint8Array>) {
   for (const [name, text] of Object.entries(files)) {
@@ -19,10 +20,13 @@ async function write(root: string, files: Record<string, string | Uint8Array>) {
     await writeFile(join(root, name), text)
   }
 }
-const written = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value) + '\n')
+const written = (dir: string, name: string, value: unknown) => writeFile(join(dir, name), JSON.stringify(value) + '\n')
+
+type Dirs = ReturnType<typeof templateDirs>
+type BuildCtx = { dirs: Dirs }
 
 /** A tiny checkout pair and a registry of apps whose builders write where the test says. */
-async function world(t, { builders = {} }: { builders?: Record<string, any> } = {}) {
+async function world(t: { after(run: () => unknown): void }, { builders = {} }: { builders?: Record<string, (ctx: BuildCtx) => Promise<void>> } = {}) {
   const root = tempDir(t, 'desktop-bundles-')
   const repo = join(root, 'os')
   const tendriller = join(root, 'tendriller')
@@ -37,16 +41,16 @@ async function world(t, { builders = {} }: { builders?: Record<string, any> } = 
     'src/compile.mjs': 'export const compile = 1\n',
   })
   const calls: string[] = []
-  const apps = [
+  const apps: AppEntry[] = [
     { id: 'chess', title: 'Chess', dir: 'external', bundle: { match: /^chess\.json$/, count: 1 }, parts: /^chess-\d+\.json$/,
       inputs: { modules: ['src/chess.mjs'] },
-      build: async ctx => { calls.push('chess'); await (builders.chess ?? (async ({ dirs }) => written(dirs.external, 'chess.json', document('chess'))))(ctx) } },
+      build: async (ctx: BuildCtx) => { calls.push('chess'); await (builders.chess ?? (async ({ dirs }: BuildCtx) => written(dirs.external, 'chess.json', document('chess'))))(ctx) } },
     { id: 'fifteen', title: 'Fifteen', dir: 'inline', bundle: { match: /^fifteen\.json$/, count: 1 }, generated: ['catalog.mjs'],
       compile: 'native', inputs: { modules: ['src/fifteen.mjs'] },
-      build: async ({ dirs }) => { calls.push('fifteen'); await written(dirs.inline, 'fifteen.json', document('fifteen')); await write(dirs.inline, { 'catalog.mjs': 'export {}\n' }) } },
+      build: async ({ dirs }: BuildCtx) => { calls.push('fifteen'); await written(dirs.inline, 'fifteen.json', document('fifteen')); await write(dirs.inline, { 'catalog.mjs': 'export {}\n' }) } },
   ]
   const compiles = { native: { artifact: 'native', inputs: { modules: ['src/compile.mjs'] }, needs: { tools: ['cc'] },
-    build: async ({ artifacts }) => { calls.push('compile'); await write(artifacts, { 'native/out.txt': 'built' }) } } }
+    build: async ({ artifacts }: { artifacts: string }) => { calls.push('compile'); await write(artifacts, { 'native/out.txt': 'built' }) } } }
   const options = { tendriller, repo, artifacts, apps, compiles, log: () => {}, missing: () => [] }
   return { root, repo, tendriller, artifacts, dirs, apps, compiles, calls, options }
 }
@@ -91,7 +95,7 @@ test('a bundle whose sources changed is named stale, with the command that rebui
 })
 
 test('a builder that writes to the wrong directory fails the build instead of changing nothing', async t => {
-  const w = await world(t, { builders: { chess: async ({ dirs }) => written(dirs.inline, 'chess.json', document('chess')) } })
+  const w = await world(t, { builders: { chess: async ({ dirs }: BuildCtx) => written(dirs.inline, 'chess.json', document('chess')) } })
   // The bundle the page loads is from an earlier build
   await written(w.dirs.external, 'chess.json', { ...document('old chess'), source: { stale: true } })
   const old = new Date(Date.now() - 3 * 24 * 3600 * 1000)

@@ -29,7 +29,7 @@ if (!values.prebuilt) execFileSync('cargo', [
 })
 
 if (!values.check) mkdirSync(ARTIFACTS, { recursive: true })
-function emit(file, bytes) {
+function emit(file: string, bytes: string | Uint8Array): void {
   const path = join(ARTIFACTS, file)
   if (values.check) {
     if (!readFileSync(path).equals(Buffer.from(bytes))) throw new Error('Interactive artifact mismatch ' + file)

@@ -33,7 +33,7 @@ const IMAGE = join(ROOT, 'packages/nix-autoport')
 /** What a conversion's result depends on: a change to these is a new converter revision. */
 const CONVERTER = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'packages/wasi-posix', ...['*.nix', 'postprocess.mjs', 'compat', 'compat-stubs.json', 'patches']
   .map(path => 'packages/nix-autoport/' + path)]
-const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim()
+const git = (...args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim()
 
 async function main() {
   const { values, positionals: attrs } = parseArgs({ allowPositionals: true, options: {
@@ -46,7 +46,9 @@ async function main() {
   const converted: [pkg: import('../packages/wasm-os/src/nix/convert.ts').ConvertedPackage, include: (name: string) => boolean][] = []
 
   requireImageFiles(IMAGE)
-  const image = JSON.parse(readFileSync(join(IMAGE, 'preinstalled.json'), 'utf8'))
+  const image = JSON.parse(readFileSync(join(IMAGE, 'preinstalled.json'), 'utf8')) as {
+    packages: { attr: string; narHash: string; commands: { name: string }[] }[]
+  }
   for (const entry of image.packages) {
     const names = new Set(entry.commands.map(c => c.name))
     converted.push([await packageOutput(cas, join(IMAGE, 'artifacts', entry.attr), { build: { drvPath: '', outPath: '', narHash: entry.narHash } }), name => names.has(name)])

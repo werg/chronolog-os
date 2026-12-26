@@ -104,11 +104,12 @@ export async function proveProcess({
   const dir = resolve(workDir)
   await mkdir(dir, { recursive: true })
   // Run once with Chronolog's runtime: the statement the proof must commit and the guest witness.
-  const cas: any = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const matCas = cas as unknown as Parameters<typeof runWasiProcessForProof>[0]['cas']
   const program = casRef((await putBlobDag(cas, wasmBytes, 'public')).hash)
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes }
   const inputs = { args, env, cwd, stdinBase64: Buffer.from(stdin).toString('base64'), timeMs, intentId }
-  const recorded = await runWasiProcessForProof({ cas, descriptor, inputs, context: {}, partition: 'public', ...(salt ? { salt } : {}) })
+  const recorded = await runWasiProcessForProof({ cas: matCas, descriptor, inputs, context: {}, partition: 'public', ...(salt ? { salt } : {}) })
   // What the proof is about: of a program that throws or catches, the plain module the runtime runs in its place
   await writeFile(join(dir, 'module.wasm'), wasiProcessProofModule(wasmBytes).bytes)
   await writeFile(join(dir, 'request.json'), JSON.stringify(recorded.input))
@@ -126,24 +127,24 @@ export async function proveProcess({
   const journal = await readFile(join(out, 'journal.json'), 'utf8')
   if (journal !== recorded.journal) throw new Error('ZK_PROOF_STATEMENT_MISMATCH: the prover committed another statement')
   const proof = JSON.parse(await readFile(join(out, 'proof.json'), 'utf8'))
-  const certificate = await putWasiProcessProof(cas, {
+  const certificate = await putWasiProcessProof(matCas, {
     engine: proof.engine, image: proof.image, receipt: new Uint8Array(await readFile(join(out, 'receipt.bin'))), journal,
     executables: recorded.invocation.executables, output: recorded.output, reads: recorded.observed,
     ...(proof.jet === undefined ? {} : { jet: proof.jet }),
   })
-  return { bundle: await wasiProcessProofBundle(cas, certificate), stats: JSON.parse(stdout.trim().split('\n').at(-1) ?? '') }
+  return { bundle: await wasiProcessProofBundle(matCas, certificate), stats: JSON.parse(stdout.trim().split('\n').at(-1) ?? '') }
 }
 
 /** Parse a bundle and load its blobs into a fresh store, checking each against its reference. */
 async function loadBundle(bundle: string | object) {
   const parsed = typeof bundle === 'string' ? JSON.parse(bundle) : bundle
   if (parsed?.certificate?.format !== ZK_PROOF_FORMAT || typeof parsed.blobs !== 'object' || parsed.blobs === null) throw new Error('ZK_PROOF_FORMAT')
-  const cas: any = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   for (const [ref, base64] of Object.entries(parsed.blobs)) {
     const { hash } = await putBlobDag(cas, new Uint8Array(Buffer.from((base64 as string), 'base64')), 'public')
     if (casRef(hash) !== ref) throw new Error('ZK_PROOF_BLOB_MISMATCH')
   }
-  return { cas, certificate: parsed.certificate }
+  return { cas: cas as unknown as Parameters<typeof verifyWasiProcessProof>[0], certificate: parsed.certificate }
 }
 
 /**
@@ -175,10 +176,10 @@ export async function verifyProcessProof(bundle: string | object, { trustedJetIm
  */
 export async function verifyProcessProofInProcess(bundle: string | object, { trustedJetImage, maxFuel = ZK_VERIFY_FUEL }: { trustedJetImage?: string, maxFuel?: number } = {}) {
   const text = typeof bundle === 'string' ? bundle : JSON.stringify(bundle)
-  const cas: any = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef((await putBlobDag(cas, zkWasm(), 'public')).hash)
   const ran = await executeWasiProcV3({
-    cas, partition: 'public', context: {},
+    cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {},
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes: ZK_VERIFY_MEMORY },
     inputs: { args: ['zk', 'verify', '-', ...(trustedJetImage ? ['--jet-image', trustedJetImage] : [])], stdin: text },
   })

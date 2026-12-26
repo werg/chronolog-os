@@ -7,9 +7,26 @@ import { gzipSync } from 'node:zlib'
 
 const [modulePath = fileURLToPath(new URL('../../artifacts/desktop/doom-engine/engine.mjs', import.meta.url)),
   wadPath = fileURLToPath(new URL('../../artifacts/desktop/doom-data/freedoom2.wad', import.meta.url))] = process.argv.slice(2)
-const { createEngine, ticRate, width, height } = await import(pathToFileURL(resolve(modulePath)).href)
+interface DoomPlayer { x: number, y: number, alive: boolean, health: number, ammo: number }
+interface DoomSound { name: string, x?: number, y?: number }
+interface DoomEngine {
+  tic: number
+  tick: (opts: { inputs: Record<string, unknown>[], render?: boolean }) => number
+  save: () => Uint8Array
+  restore: (bytes: Uint8Array) => number
+  frame: () => { rgba: Uint8ClampedArray }
+  stateDigest: () => string
+  sounds: () => DoomSound[]
+  players: () => DoomPlayer[]
+}
+const { createEngine, ticRate, width, height } = (await import(pathToFileURL(resolve(modulePath)).href)) as {
+  createEngine: (opts: { wad: Uint8Array, seat?: number, seats?: number }) => Promise<DoomEngine>
+  ticRate: number
+  width: number
+  height: number
+}
 const wad = await readFile(wadPath)
-const create = seat => createEngine({ wad, seat })
+const create = (seat: number) => createEngine({ wad, seat })
 const left = await create(0)
 const right = await create(1)
 const start = left.players()
@@ -30,8 +47,8 @@ assert.throws(() => left.tick({ inputs: [{}] }), /needs 2 inputs/)
 assert.equal(left.tic, 0)
 assert.equal(left.stateDigest(), before)
 
-let first, saved
-const script = i => i < 35 ? [{ forward: 25 }, { side: 16 }]
+let first: string | undefined, saved!: Uint8Array
+const script = (i: number) => i < 35 ? [{ forward: 25 }, { side: 16 }]
   : i < 70 ? [{ turn: 320, fire: true }, { forward: 25 }] : [{}, {}]
 const later: string[] = []
 // The sounds each tic started: output for the page, the same whichever seat is shown, and never
@@ -97,7 +114,7 @@ await assert.rejects(createEngine({ wad: Uint8Array.of(0, 0) }), /IWAD/)
 // Four marines from MAP01's four co-op starts, each driven differently.
 await assert.rejects(createEngine({ wad, seats: 5 }), /seats must be an integer from 2 through 4/)
 await assert.rejects(createEngine({ wad, seats: 4, seat: 4 }), /seat must be an integer from 0 through 3/)
-const four = seat => createEngine({ wad, seat, seats: 4 })
+const four = (seat: number) => createEngine({ wad, seat, seats: 4 })
 const [north, south] = await Promise.all([four(0), four(3)])
 const opening = north.players()
 assert.deepEqual(opening.map(player => [player.x, player.y]), [[-192, -192], [-192, -240], [-192, -144], [-192, -96]])
@@ -106,13 +123,13 @@ assert.equal(north.stateDigest(), south.stateDigest())
 assert.ok(north.frame().rgba.some((byte, index) => byte !== south.frame().rgba[index]), 'seat 3 sees its own view')
 assert.throws(() => north.tick({ inputs: [{}, {}] }), /needs 4 inputs/)
 assert.throws(() => joined.restore(north.save()), /4 seats, this engine 2/)
-const squad = i => [
+const squad = (i: number) => [
   { forward: 25, turn: i < 70 ? 0 : 160 },
   { side: 16, forward: i < 35 ? 25 : 0 },
   { forward: 25, turn: i % 70 < 35 ? 200 : -200, fire: i % 9 === 0 },
   { forward: i < 50 ? 25 : -25, side: -16, use: i % 40 === 0 },
 ]
-let squadSave
+let squadSave!: Uint8Array
 const squadLater: string[] = []
 for (let i = 0; i < 280; i++) {
   if (i === 60) squadSave = south.save()

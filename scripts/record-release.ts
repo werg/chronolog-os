@@ -9,9 +9,9 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const OS_NAMES = ['', '-apps', '-nixpkgs', '-tools'].map(suffix => '@chronolog/wasm-os' + suffix)
-const sha256 = data => createHash('sha256').update(data).digest('hex')
+const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-export function buildOsCatalog(dir, commit) {
+export function buildOsCatalog(dir: string, commit: string) {
   if (!/^[a-f0-9]{40}$/u.test(commit ?? '')) throw new Error('Invalid OS source commit')
   const files = readdirSync(dir).filter(f => f.endsWith('.tgz')).sort()
   const archives = files.map(file => {
@@ -36,14 +36,14 @@ export function buildOsCatalog(dir, commit) {
   return { catalog, text, tag, digest: sha256(text) }
 }
 
-async function fetchJson(url, options = {}) {
+async function fetchJson(url: string | URL, options: RequestInit = {}) {
   const res = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: 'error', cache: 'no-store', ...options })
   const data = await res.json()
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${typeof data?.error === 'string' ? data.error : JSON.stringify(data)}`)
   return data
 }
 
-async function recordOs(catalogPath) {
+async function recordOs(catalogPath: string) {
   const text = readFileSync(catalogPath, 'utf8')
   if (!process.env.RELEASE_CHANNELS) {
     console.log('RELEASE_CHANNELS not configured; skipping Chronolog OS release log record.')

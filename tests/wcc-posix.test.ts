@@ -99,7 +99,7 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
     libFiles: extractZipEntries(readFileSync(new URL('wcc.lib.zip', tools))),
   })
   await installOsPackage(app, { name, pkgName: 'wcc', ref })
-  const run = async (cmd, stdin?) => (await runOnOs(app, { name, cmd, stdin })).result
+  const run = async (cmd: string, stdin?: string) => (await runOnOs(app, { name, cmd, stdin })).result
 
   assert.equal(present((await run('base64 -d > proc.c', Buffer.from(program).toString('base64')))).exitCode, 0)
   const built = present(await run('wcc proc.c -o proc.wasm'))
@@ -122,7 +122,7 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
   const pipeDeath = '#include <unistd.h>\nint main(void) { int fds[2]; pipe(fds); close(fds[0]); write(fds[1], "x", 1); return 0; }\n'
   assert.equal(present((await run('base64 -d > sigpipe.c', Buffer.from(pipeDeath).toString('base64')))).exitCode, 0)
   assert.equal(present((await run('wcc sigpipe.c -o sigpipe.wasm'))).exitCode, 0)
-  const died = await app.query('vfs', { query: 'readRange', arguments: { path: '/sigpipe.wasm', length: 1 << 20 } })
+  const died = await app.query<{ base64: string }>('vfs', { query: 'readRange', arguments: { path: '/sigpipe.wasm', length: 1 << 20 } })
   const diedBytes = Buffer.from(died.base64, 'base64')
   await installOsPackageFromVfs(app, { name, pkgName: 'sigpipe', path: '/mnt/sigpipe.wasm', sha256: createHash('sha256').update(diedBytes).digest('hex') })
   assert.equal(present((await run('sigpipe'))).exitCode, 141)

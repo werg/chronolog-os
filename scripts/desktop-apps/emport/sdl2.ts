@@ -12,33 +12,65 @@
 //   frame(context) -> { width, height, rgba } | null  the presented picture
 // and a build-time profile with the same import names (provides), imports
 // its configuration never reaches (disable) and an inline-JavaScript rule (asm).
+import type { AdapterProfile } from './classify.ts'
+
+export interface AdapterContext {
+  view: () => DataView
+  u8: () => Uint8Array
+  fail: (message: string) => never
+}
 export interface EmportAdapter {
   name: string
   env: Record<string, string>
-  moduleOptions: (context?: any) => Record<string, any>
-  imports: Record<string, (context: any) => (...args: any[]) => any>
-  save: (context?: any) => any
-  restore: (state: any, context: any) => void
-  frame: (context?: any) => { width: number, height: number, rgba: any } | null
+  moduleOptions: (context?: AdapterContext) => Record<string, unknown>
+  imports: Record<string, (context: AdapterContext) => (...args: number[]) => number | void>
+  attach?: (context: AdapterContext) => void
+  afterFrame?: (context: AdapterContext) => void
+  save: (context?: AdapterContext) => Record<string, unknown>
+  restore: (state: unknown, context: AdapterContext) => void
+  frame: (context?: AdapterContext) => { width: number, height: number, rgba: Uint8ClampedArray } | null
 }
-export function sdl2Adapter({ canvas, width = 640, height = 480 }: { canvas?: any, width?: number, height?: number } = {}): EmportAdapter {
+interface Sdl2Canvas {
+  width: number
+  height: number
+  style: Record<string, unknown>
+  addEventListener: (...args: unknown[]) => void
+  removeEventListener: (...args: unknown[]) => void
+  focus: () => void
+  getBoundingClientRect: () => { left: number, top: number, width: number, height: number }
+  getContext: (kind: string, options?: unknown) => Sdl2Context2D | null
+}
+interface Sdl2Context2D {
+  chronologPresent?: boolean
+  createImageData: (w: number, h: number) => { width: number, height: number, data: Uint8ClampedArray }
+  putImageData: (image: { width: number, height: number, data: Uint8ClampedArray }, ...rest: unknown[]) => void
+  drawImage: (...args: unknown[]) => void
+  fillRect: (...args: unknown[]) => void
+  clearRect: (...args: unknown[]) => void
+  save: () => void
+  restore: () => void
+  setTransform: (...args: unknown[]) => void
+}
+export function sdl2Adapter({ canvas, width = 640, height = 480 }: { canvas?: Sdl2Canvas, width?: number, height?: number } = {}): EmportAdapter {
   let shown: { width: number, height: number, data: Uint8ClampedArray } | null = null
   if (!canvas) {
     // Headless canvas for workers, tests and replay experiments.
-    const context = {
-      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    const context: Sdl2Context2D = {
+      createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
       putImageData() {}, drawImage() {}, fillRect() {}, clearRect() {}, save() {}, restore() {}, setTransform() {},
     }
-    canvas = {
+    const headless: Sdl2Canvas = {
       width, height, style: {}, addEventListener() {}, removeEventListener() {}, focus() {},
-      getBoundingClientRect: () => ({ left: 0, top: 0, width: canvas.width, height: canvas.height }),
-      getContext: kind => kind === '2d' ? context : null,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: headless.width, height: headless.height }),
+      getContext: (kind: string) => kind === '2d' ? context : null,
     }
+    canvas = headless
   }
+  const target = canvas
   // SDL2 presents with putImageData on a 2D context. WebGL contexts are
   // refused so SDL keeps its software renderer.
-  const getContext = canvas.getContext.bind(canvas)
-  canvas.getContext = (kind, options) => {
+  const getContext = target.getContext.bind(target)
+  target.getContext = (kind: string, options?: unknown) => {
     if (kind !== '2d') return null
     const context = getContext(kind, options)
     if (context && !context.chronologPresent) {
@@ -51,39 +83,39 @@ export function sdl2Adapter({ canvas, width = 640, height = 480 }: { canvas?: an
     }
     return context
   }
-  const size = (pointer, setter, w, h) => context => (...a) => {
+  const size = (pointer: number, setter: 'setInt32' | 'setFloat64', w: () => number, h: () => number) => (context: AdapterContext) => (...a: number[]) => {
     const v = context.view()
     v[setter](a[pointer], w(), true)
     v[setter](a[pointer + 1], h(), true)
     return 0
   }
-  const zero = (bytes, result = 0) => context => pointer => {
+  const zero = (bytes: number, result = 0) => (context: AdapterContext) => (pointer: number) => {
     context.u8().fill(0, pointer, pointer + bytes)
     return result
   }
-  const constant = value => () => () => value
+  const constant = (value: number | undefined) => () => () => value
   return {
     name: 'sdl2',
     env: { SDL_AUDIODRIVER: 'dummy', SDL_RENDER_DRIVER: 'software' },
-    moduleOptions: () => ({ canvas, createContext: target => target.getContext('2d') }),
+    moduleOptions: () => ({ canvas: target, createContext: (c: Sdl2Canvas) => c.getContext('2d') }),
     imports: {
-      emscripten_get_canvas_element_size: size(1, 'setInt32', () => canvas.width, () => canvas.height),
-      emscripten_set_canvas_element_size: () => (target, w, h) => {
-        canvas.width = w
-        canvas.height = h
+      emscripten_get_canvas_element_size: size(1, 'setInt32', () => target.width, () => target.height),
+      emscripten_set_canvas_element_size: () => (_t: number, w: number, h: number) => {
+        target.width = w
+        target.height = h
         return 0
       },
-      emscripten_get_element_css_size: size(1, 'setFloat64', () => canvas.width, () => canvas.height),
+      emscripten_get_element_css_size: size(1, 'setFloat64', () => target.width, () => target.height),
       emscripten_set_element_css_size: constant(0),
       emscripten_get_device_pixel_ratio: constant(1),
-      emscripten_get_screen_size: size(0, 'setInt32', () => canvas.width, () => canvas.height),
-      emscripten_get_canvas_size: context => (w, h, fullscreen) => {
+      emscripten_get_screen_size: size(0, 'setInt32', () => target.width, () => target.height),
+      emscripten_get_canvas_size: (context: AdapterContext) => (w: number, h: number, fullscreen: number) => {
         const v = context.view()
-        v.setInt32(w, canvas.width, true)
-        v.setInt32(h, canvas.height, true)
+        v.setInt32(w, target.width, true)
+        v.setInt32(h, target.height, true)
         v.setInt32(fullscreen, 0, true)
       },
-      emscripten_set_canvas_size: () => (w, h) => { canvas.width = w; canvas.height = h },
+      emscripten_set_canvas_size: () => (w: number, h: number) => { target.width = w; target.height = h },
       emscripten_get_fullscreen_status: zero(276),
       emscripten_get_pointerlock_status: zero(260),
       emscripten_request_fullscreen: constant(-1),
@@ -96,14 +128,15 @@ export function sdl2Adapter({ canvas, width = 640, height = 480 }: { canvas?: an
       emscripten_hide_mouse: constant(undefined),
       emscripten_set_window_title: constant(undefined),
     },
-    save: () => ({ width: canvas.width, height: canvas.height }),
-    restore(state, context) {
-      if (!state || !Number.isInteger(state.width) || !Number.isInteger(state.height) ||
-        state.width < 0 || state.height < 0 || state.width > 16384 || state.height > 16384) {
+    save: () => ({ width: target.width, height: target.height }),
+    restore(state: unknown, context: AdapterContext) {
+      const s = state as { width?: unknown, height?: unknown } | null
+      if (!s || !Number.isInteger(s.width) || !Number.isInteger(s.height) ||
+        (s.width as number) < 0 || (s.height as number) < 0 || (s.width as number) > 16384 || (s.height as number) > 16384) {
         context.fail('invalid SDL2 canvas state')
       }
-      canvas.width = state.width
-      canvas.height = state.height
+      target.width = s.width as number
+      target.height = s.height as number
       shown = null
     },
     frame: () => shown && { width: shown.width, height: shown.height, rgba: shown.data },
@@ -111,14 +144,14 @@ export function sdl2Adapter({ canvas, width = 640, height = 480 }: { canvas?: an
 }
 
 // Build-time rules for the same adapter.
-export const sdl2Profile = {
+export const sdl2Profile: AdapterProfile = {
   name: 'sdl2',
   provides: Object.keys(sdl2Adapter().imports),
   disable: [
     [/^((emscripten_)?gl[A-Z]|emscripten_webgl_|egl[A-Z]|emscripten_gl)/, 'SDL2 uses its software renderer: the canvas refuses WebGL'],
     [/^(alc?[A-Z]|emscripten_.*audio)/i, 'SDL_AUDIODRIVER=dummy: audio is never opened'],
   ],
-  asm(body) {
+  asm(body: string) {
     if (/AudioContext|webkitAudioContext|createScriptProcessor|audioWorklet|SDL2\.audio/.test(body)) return 'audio'
     if (/\b(Date|performance|Math\.random|navigator|fetch|XMLHttpRequest|setTimeout|setInterval|requestAnimationFrame|localStorage|location)\b/.test(body)) return null
     if (/putImageData|createImageData|SDL2\.ctx|SDL2\.image|\.style\.cursor/.test(body)) return 'display'

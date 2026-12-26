@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib'
 import { extract } from 'tar-stream'
 
 /** The file `name` of the gzipped tar `bytes`, as text. */
-async function member(bytes, name) {
+async function member(bytes: Uint8Array, name: string): Promise<string> {
   const tar = extract()
   tar.end(gunzipSync(bytes))
   for await (const entry of tar) {
@@ -19,7 +19,7 @@ async function member(bytes, name) {
   throw new Error('Not in the archive: ' + name)
 }
 
-export async function checkNpmRelease(archive, fetchFn = fetch) {
+export async function checkNpmRelease(archive: string, fetchFn: typeof fetch = fetch) {
   const manifest = await member(readFileSync(archive), 'package/package.json')
   const { name, version } = JSON.parse(manifest)
   if (!/^@chronolog\/wasm-os(?:-apps|-tools)?$/u.test(name) || typeof version !== 'string' ||

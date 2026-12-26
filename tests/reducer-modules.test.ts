@@ -17,10 +17,10 @@ import { present } from './present.ts'
 const root = resolve(import.meta.dirname, '..')
 
 /** The comments of a module, by TypeScript's parser: those before and after each of its tokens. */
-function commentsOf(text) {
+function commentsOf(text: string) {
   const file = ts.createSourceFile('m.mjs', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-  const found = new Set()
-  const visit = node => {
+  const found = new Set<string>()
+  const visit = (node: ts.Node) => {
     for (const range of [...ts.getLeadingCommentRanges(text, node.pos) ?? [], ...ts.getTrailingCommentRanges(text, node.end) ?? []]) found.add(text.slice(range.pos, range.end))
     if (!ts.isTokenKind(node.kind)) node.getChildren(file).forEach(visit)
   }
@@ -45,7 +45,7 @@ test('stripping removes every comment and nothing that only looks like one; the 
   assert.ok(commentsOf(source).length >= 10, 'the check sees the comments of the source')
   assert.deepEqual(programOf(stripped), programOf(source))
   assert.notDeepEqual(programOf(stripped.replace('half = 8 / 2', 'half = 8 * 2')), programOf(source), 'an operator is part of the program')
-  const run = async text => (await import('data:text/javascript,' + encodeURIComponent(text))).out
+  const run = async (text: string) => (await import('data:text/javascript,' + encodeURIComponent(text))).out
   const want = ['http://x/*no*/', "[/*]\\/\\/ '`", 4, '// kept http://x/*no*//* kept 4 */ \n  indented // kept', true, undefined, undefined, 2, '16']
   assert.deepEqual(await run(source), want)
   assert.deepEqual(await run(stripped), want, 'the stripped module does the same, and an error names the same line')
@@ -57,14 +57,14 @@ test('Node and the browser build store one OS program, whose files are the comme
   const node = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const browser = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const shellWasmBytes = new Uint8Array(readFileSync(resolve(root, 'packages/wasm-os/artifacts/chronolog-shell.wasm')))
-  const { module } = await installOsHost((node as any), { packages: {} })
-  assert.equal((await installOsHostFromBytes((browser as any), { shellWasmBytes })).module, module)
-  const filesOf = async (cas, ref) => {
+  const { module } = await installOsHost(node as unknown as Parameters<typeof installOsHost>[0], { packages: {} })
+  assert.equal((await installOsHostFromBytes(browser as unknown as Parameters<typeof installOsHostFromBytes>[0], { shellWasmBytes })).module, module)
+  const filesOf = async (cas: ContentAddressedStore, ref: string) => {
     const { files } = decodePackageNode(present(await cas.get(ref.slice('cas:sha256-'.length), 'public')).bytes)
     return Object.fromEntries(await Promise.all(Object.entries(present(files)).map(async ([name, file]) =>
       [name, new TextDecoder().decode(present(await readBlobDag(cas, String(file).replace(/^cas:sha256-/u, ''), 'public')))])))
   }
   assert.deepEqual(await filesOf(browser, module), { 'index.mjs': REDUCERS['os-topic.mjs'], 'accounts.mjs': REDUCERS['accounts.mjs'] })
-  assert.deepEqual(await filesOf(node, await putProcTreeProgram((node as any))),
+  assert.deepEqual(await filesOf(node, await putProcTreeProgram(node as unknown as Parameters<typeof putProcTreeProgram>[0])),
     { 'index.mjs': REDUCERS['proc-tree-topic.mjs'], 'staged-topic.mjs': REDUCERS['staged-topic.mjs'], 'kernel-runs.mjs': REDUCERS['kernel-runs.mjs'] })
 })

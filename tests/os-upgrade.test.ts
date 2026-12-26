@@ -11,12 +11,13 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { bindJobTree, jobDescriptors, osImageDigest, upgradeOs } from '../packages/wasm-os/src/os.ts'
 import { buildJobProgram } from '../scripts/build-job-programs.ts'
+import type { Cas, OsConfig } from '../packages/wasm-os/src/shapes.ts'
 import { openJobOs, plain } from './job-helpers.ts'
-import { openGuestWrites } from './helpers.ts'
+import { openGuestWrites, type DeriveOptions } from './helpers.ts'
 import { present } from './present.ts'
 
 // Echoes each line it reads, after a two-letter tag; exits at end of input.
-const echo = (tag, prompt = false) => {
+const echo = (tag: string, prompt = false) => {
   const module = binaryen.parseText(`(module
     (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
@@ -43,16 +44,17 @@ const echo = (tag, prompt = false) => {
 test('an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', { timeout: 180_000 }, async t => {
   const [a1, a2, b] = await Promise.all([echo('a:'), echo('A:'), echo('b:')])
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, a1) }))
-  // a binding's config is a JSON value the tests read by field
-  const binding = topic => (present(g.app.session.authority).latest().registers.bindings.get(topic) as any)
+  const binding = (topic: string) => present(present(g.app.session.authority).latest().registers.bindings.get(topic))
+  const cfg = (topic: string) => binding(topic).config as OsConfig
   const before = binding('os/dev')
-  assert.equal(await g.app.query('os/dev', { query: 'image' }), before.config.image)
-  assert.equal(before.config.image, osImageDigest({ packages: {}, jobs: { ...before.config.jobs } }), 'createOs records the image it binds')
+  const beforeCfg = before.config as OsConfig
+  assert.equal(await g.app.query('os/dev', { query: 'image' }), beforeCfg.image)
+  assert.equal(beforeCfg.image, osImageDigest({ packages: {}, jobs: { ...beforeCfg.jobs } }), 'createOs records the image it binds')
 
   const old = present(await g.exec(['echo'], 'old'))
   assert.equal(old.status, 'waiting')
   assert.match(plain((await g.send('old', 'one\r')).stdout), /a:one/u)
-  const runs = (await g.app.query('os/dev', null)).results.length
+  const runs = (await g.app.query<{ results: unknown[] }>('os/dev', null)).results.length
 
   // A device without the bind right (a guest the log lets write) cannot upgrade the OS.
   await openGuestWrites(g.app)
@@ -61,7 +63,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
     store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
   t.after(() => guest.close())
   await guest.caughtUp()
-  const shipped = async cas => ({ echo: await putJobProgram(cas, a2), echo2: await putJobProgram(cas, b) })
+  const shipped = async (cas: Cas) => ({ echo: await putJobProgram(cas, a2), echo2: await putJobProgram(cas, b) })
   await assert.rejects(upgradeOs(guest, { name: 'dev', packages: {}, jobs: await shipped(guest.cas) }), /OS_UPGRADE_REFUSED:os\/dev:/u)
   await g.app.sync()
   assert.equal(binding('os/dev').programHash, before.programHash, 'a refused upgrade changes nothing')
@@ -70,14 +72,15 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   const done = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
   assert.equal(done.upgraded, true)
   const after = binding('os/dev')
+  const afterCfg = after.config as OsConfig
   assert.notEqual(after.programHash, before.programHash)
-  assert.deepEqual({ ...after.config.jobs }, jobs)
-  assert.equal(after.config.image, done.image)
+  assert.deepEqual({ ...afterCfg.jobs }, jobs)
+  assert.equal(afterCfg.image, done.image)
   assert.equal(osImageDigest({ packages: {}, jobs }), done.image, 'a page can compute the image it ships')
   assert.equal(await g.app.query('os/dev', { query: 'image' }), done.image)
-  assert.deepEqual(binding('procs').config.derive.descriptors.slice().sort(),
-    [...new Set([...jobDescriptors(before.config), ...jobDescriptors(after.config)])].sort(), 'the process tree keeps the old job build')
-  const state = await g.app.query('os/dev', null)
+  assert.deepEqual([...present(cfg('procs').derive?.descriptors)].sort(),
+    [...new Set([...jobDescriptors(beforeCfg), ...jobDescriptors(afterCfg)])].sort(), 'the process tree keeps the old job build')
+  const state = await g.app.query<{ results: unknown[] }>('os/dev', null)
   assert.equal(state.results.length, runs, 'the OS keeps its state')
 
   // The same image again submits nothing.
@@ -97,13 +100,13 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   assert.match(plain((await g.send('second', 'four\r')).stdoutDelta), /b:four/u)
 
   // A replica folding the log from the start, executing or trusting, reaches the same processes.
-  const procs = async session => Object.fromEntries(await Promise.all(['old', 'new', 'second'].map(async pid => {
+  const procs = async (session: LogApplicationSession) => Object.fromEntries(await Promise.all(['old', 'new', 'second'].map(async pid => {
     const p = await g.proc(pid, session)
     return [pid, { status: p?.status, stdout: p?.stdout, stateRoot: p?.stateRoot ?? null }]
   })))
   const expected = await procs(g.app)
   for (const derive of ([{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }] as import('./helpers.ts').DeriveOptions[])) {
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }] as DeriveOptions[])) {
     const replica = await g.open(derive)
     assert.ok(replica.session.authority)
     t.after(() => replica.close())
@@ -127,10 +130,10 @@ test('the image digest reads the indexes, not the image, so an owner device chec
 test('template reuse requires the original protected boot and launch profile', { timeout: 120_000 }, async t => {
   // A tiny waiting WASI guest for mutation coverage. The complete CPython
   // equivalence test runs the committed interpreter in python-jobs.test.mjs.
-  const guest = async (cas, tag) => ({ python: { descriptor: await putJobProgram(cas, await echo(tag, true)),
+  const guest = async (cas: Cas, tag: string) => ({ python: { descriptor: await putJobProgram(cas, await echo(tag, true)),
     argv: ['/pkg/python3/bin/python3.wasm'], env: { PYTHON_BASIC_REPL: '1', PYTHONUSERBASE: '/mnt/shared/.venv' } } })
   const g = await openJobOs(t, cas => guest(cas, 'a:'))
-  const start = (pid, options = {}) => g.exec(['python'], pid, { useTemplate: true, ...options })
+  const start = (pid: string, options: Record<string, unknown> = {}) => g.exec(['python'], pid, { useTemplate: true, ...options })
   const cold = present(await start('cold'))
   assert.ok(cold.children)
   assert.equal(cold.children.length, 1, JSON.stringify(cold).slice(0, 1000))
@@ -143,7 +146,7 @@ test('template reuse requires the original protected boot and launch profile', {
   assert.equal(present((await start('changed'))).parentPid, null, 'changed drive must cold boot')
   await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: await guest(g.app.cas, 'b:') })
   assert.equal(present((await start('new-image'))).parentPid, null, 'replacement job must cold boot')
-  assert.match((await g.send('new-image', 'line\r')).stdout, /b:line/u)
+  assert.match(String((await g.send('new-image', 'line\r')).stdout), /b:line/u)
   for (const derive of ([{ policy: { mode: 'execute' } },
     { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }] as import('./helpers.ts').DeriveOptions[])) {
     const replica = await g.open(derive)
@@ -160,7 +163,7 @@ test('template reuse requires the original protected boot and launch profile', {
     store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
   t.after(() => other.close())
   await other.caughtUp()
-  const launch = pid => execOnOs(other, { name: 'dev', argv: ['python'], pid, useTemplate: true, cwd: '/mnt',
+  const launch = (pid: string) => execOnOs(other, { name: 'dev', argv: ['python'], pid, useTemplate: true, cwd: '/mnt',
     tty: { cols: 80, rows: 24 }, permissions: { compute: 'anyone', deliver: 'anyone', fork: 'anyone', signal: 'owner' } })
   const guestCold = present(await launch('guest-cold'))
   assert.ok(guestCold.children)
@@ -187,19 +190,19 @@ test('foreground exec routes to the root binding and rejects a different signed 
     { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
   for (const rootPid of ['one', 'two']) await bindJobTree(g.app, { name: 'dev', rootPid })
   await assert.rejects(bindJobTree(g.app, { name: 'dev', rootPid: 'one' }), /OS_TREE_ALREADY_BOUND/)
-  const launch = (pid, procs = PROCESS_TREE_PREFIX) => g.exec(['echo'], pid, { procs })
+  const launch = (pid: string, procs = PROCESS_TREE_PREFIX) => g.exec(['echo'], pid, { procs })
   await assert.rejects(launch('one', processTreeTopic('two')), /os:exec_unstarted/, 'exec must not redirect a spawn')
   await launch('one')
   const other = await launch('two')
   await deliverToProc(g.app, { topic: processTreeTopic('one'), pid: 'one', kind: 'stdin', data: 'hi\n', step: true })
-  const get = pid => g.app.query(processTreeTopic(pid), { query: 'get', arguments: { pid } })
+  const get = (pid: string) => g.app.query<{ stdout: string }>(processTreeTopic(pid), { query: 'get', arguments: { pid } })
   assert.match((await get('one')).stdout, /a:hi/)
   assert.deepEqual(await get('two'), other)
   const jobs = { echo: await putJobProgram(g.app.cas, await echo('b:')) }
-  const bindings = () => (present(g.app.session.authority).latest().registers.bindings as ReadonlyMap<string, any>) // configs are JSON values
-  const before = bindings().get(processTreeTopic('one')).programHash
+  const bindings = () => present(g.app.session.authority).latest().registers.bindings
+  const before = present(bindings().get(processTreeTopic('one'))).programHash
   await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
-  assert.equal(bindings().get(processTreeTopic('one')).programHash, before)
+  assert.equal(present(bindings().get(processTreeTopic('one'))).programHash, before)
   await bindJobTree(g.app, { name: 'dev', rootPid: 'three' })
   await launch('three')
   await deliverToProc(g.app, { topic: processTreeTopic('three'), pid: 'three', kind: 'stdin', data: 'hi\n', step: true })
@@ -207,10 +210,10 @@ test('foreground exec routes to the root binding and rejects a different signed 
 })
 
 test('a tree keeps seeding warm templates: an ended one leaves the list and the least recently used is forgotten', { timeout: 180_000 }, async t => {
-  const guest = async cas => ({ python: { descriptor: await putJobProgram(cas, await echo('a:', true)),
+  const guest = async (cas: Cas) => ({ python: { descriptor: await putJobProgram(cas, await echo('a:', true)),
     argv: ['/pkg/python3/bin/python3.wasm'], env: { PYTHON_BASIC_REPL: '1' } } })
   const g = await openJobOs(t, guest)
-  const start = pid => g.exec(['python'], pid, { useTemplate: true })
+  const start = (pid: string) => g.exec(['python'], pid, { useTemplate: true })
   // Each drive state is its own launch profile, so each seeds its own template: more than the 8 kept.
   const templates: string[] = []
   for (let i = 0; i < 10; i++) {
@@ -237,8 +240,8 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   const { COMMAND_SENDERS, processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.ts')
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
     { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
-  const bindings = () => (present(g.app.session.authority).latest().registers.bindings as ReadonlyMap<string, any>) // configs are JSON values
-  const oldDesc = bindings().get('os/dev').config.jobs.echo
+  const bindings = () => present(g.app.session.authority).latest().registers.bindings
+  const oldDesc = String((present(bindings().get('os/dev')).config as OsConfig).jobs?.echo)
   const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
   const module = await putProcTreeProgram(g.app.cas)
   const std = await seedStandardModules(g.app.cas)
@@ -252,22 +255,22 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   assert.equal(bound.ok, true, bound.ok === false ? bound.code : undefined)
   await g.exec(['echo'], 'before-up', { procs: PROCESS_TREE_PREFIX })
   await deliverToProc(g.app, { topic: processTreeTopic('before-up'), pid: 'before-up', kind: 'stdin', data: 'hi\n', step: true })
-  assert.match((await g.app.query(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:hi/)
+  assert.match((await g.app.query<{ stdout: string }>(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:hi/)
 
   const newDesc = await putJobProgram(g.app.cas, await echo('b:'))
   const up = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: { echo: newDesc } })
   assert.equal(up.upgraded, true)
-  const descs = bindings().get('proc-tree/*')?.config?.derive?.descriptors ?? []
+  const descs = (bindings().get('proc-tree/*')?.config as OsConfig | undefined)?.derive?.descriptors ?? []
   assert.ok(descs.includes(oldDesc), 'proc-tree keeps old descriptor for existing jobs')
   assert.ok(descs.includes(newDesc), 'proc-tree gains new descriptor after upgradeOs')
 
   await g.exec(['echo'], 'after-up', { procs: PROCESS_TREE_PREFIX })
   await deliverToProc(g.app, { topic: processTreeTopic('after-up'), pid: 'after-up', kind: 'stdin', data: 'hi\n', step: true })
-  assert.match((await g.app.query(processTreeTopic('after-up'), { query: 'get', arguments: { pid: 'after-up' } })).stdout, /b:hi/)
+  assert.match((await g.app.query<{ stdout: string }>(processTreeTopic('after-up'), { query: 'get', arguments: { pid: 'after-up' } })).stdout, /b:hi/)
 
   // A tree instantiated before the template was rebound keeps running on its own (old) build.
   await deliverToProc(g.app, { topic: processTreeTopic('before-up'), pid: 'before-up', kind: 'stdin', data: 'again\n', step: true })
-  assert.match((await g.app.query(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:again/)
+  assert.match((await g.app.query<{ stdout: string }>(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:again/)
 })
 
 test('upgradeOs grants job builds only to the process-tree reducer bound at the tree address', { timeout: 120_000 }, async t => {
@@ -275,8 +278,8 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
   const { PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.ts')
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
     { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
-  const bindings = () => (present(g.app.session.authority).latest().registers.bindings as ReadonlyMap<string, any>) // configs are JSON values
-  const oldDesc = bindings().get('os/dev').config.jobs.echo
+  const bindings = () => present(g.app.session.authority).latest().registers.bindings
+  const oldDesc = String((present(bindings().get('os/dev')).config as OsConfig).jobs?.echo)
   // Some other program the owner bound at the template address: never granted the OS's job builds.
   const module = (await putPackageDag(g.app.cas, {
     name: 'unrelated/keeper', version: '1.0.0', runtime: 'esm-quickjs',
@@ -290,7 +293,7 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
   const newDesc = await putJobProgram(g.app.cas, await echo('b:'))
   const up = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: { echo: newDesc } })
   assert.equal(up.upgraded, true, 'the OS itself is still upgraded')
-  assert.equal(bindings().get('os/dev').config.jobs.echo, newDesc)
-  assert.equal(bindings().get('proc-tree/*').module, module)
-  assert.deepEqual([...bindings().get('proc-tree/*').config.derive.descriptors], [oldDesc], 'an unrelated program gains no job build')
+  assert.equal((present(bindings().get('os/dev')).config as OsConfig).jobs?.echo, newDesc)
+  assert.equal(present(bindings().get('proc-tree/*')).module, module)
+  assert.deepEqual([...present((present(bindings().get('proc-tree/*')).config as OsConfig).derive).descriptors], [oldDesc], 'an unrelated program gains no job build')
 })

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { resolve, relative } from 'node:path'
 import { globSync } from 'node:fs'
 
-const tests = (...names) => names.map(name => 'tests/' + name + '.test.ts')
+const tests = (...names: string[]) => names.map(name => 'tests/' + name + '.test.ts')
 // What needs more than a checkout with Node: each group names the files its environment runs.
 // `portable` is every other test file.
 const special = {
@@ -34,7 +34,10 @@ export const groups = {
     .filter(file => !elsewhere.has(file)).sort(),
 }
 
-export async function checkTests(paths, { testNamePatterns, cwd = process.cwd(), quiet = false }: { testNamePatterns?: any, cwd?: any, quiet?: boolean } = {}) {
+export async function checkTests(
+  paths: string[],
+  { testNamePatterns, cwd = process.cwd(), quiet = false }: { testNamePatterns?: string | RegExp | readonly (string | RegExp)[]; cwd?: string; quiet?: boolean } = {},
+) {
   const files = paths.map(file => resolve(cwd, file))
   if (!files.length || new Set(files).size !== files.length) throw new Error('Expected distinct test files')
   const seen = new Set()
@@ -69,8 +72,9 @@ export async function checkTests(paths, { testNamePatterns, cwd = process.cwd(),
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let files = process.argv.slice(2)
   if (files[0] === '--group') {
-    if (files.length !== 2 || !Object.hasOwn(groups, files[1])) throw new Error('Expected one known test group')
-    files = groups[files[1]]
+    const group = files[1] as keyof typeof groups
+    if (files.length !== 2 || !Object.hasOwn(groups, group)) throw new Error('Expected one known test group')
+    files = groups[group]
   }
   if (!(await checkTests(files)).ok) process.exitCode = 1
 }

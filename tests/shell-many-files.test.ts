@@ -6,12 +6,12 @@ import { createOs } from '../packages/wasm-os/src/os.ts'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
 import { createOsTestSession } from './helpers.ts'
 
-async function shell(t) {
+async function shell(t: test.TestContext) {
   const { app } = await createOsTestSession()
   t.after(() => app.close())
   await createOs(app, { name: 'dev', packages: {} })
   const sandbox = await openSandbox(app, { name: 'dev' })
-  return async cmd => {
+  return async (cmd: string) => {
     const ran = await sandbox.exec(`cd /mnt; ${cmd}`)
     assert.equal(ran.code ?? null, null, `${cmd}: ${ran.code}`)
     return ran.stdout + ran.stderr

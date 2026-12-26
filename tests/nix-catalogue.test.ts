@@ -24,6 +24,7 @@ import { quickSettlement } from './helpers.ts'
 import { tempDir } from './temp-dir.ts'
 
 import type { TestContext } from 'node:test'
+import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const REV = 'a'.repeat(40)
@@ -31,10 +32,10 @@ requireImageFiles()
 const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
 
 /** A catalogue of real conversions (the image's files), renamed so that the image does not have them itself. */
-async function smallCatalogue(cas, attrs = ['figlet', 'dos2unix', 'gawk']) {
+async function smallCatalogue(cas: ContentAddressedStore, attrs = ['figlet', 'dos2unix', 'gawk']) {
   const packages: ReturnType<typeof catalogueEntry>[] = []
   for (const attr of attrs) {
-    const { narHash } = index.packages.find(p => p.attr === attr)
+    const { narHash } = index.packages.find((p: { attr: string }) => p.attr === attr)
     const pkg = await packageOutput(cas, resolve(PREINSTALLED_DIR, 'artifacts', attr), { build: { drvPath: '', outPath: '', narHash } })
     packages.push({ ...catalogueEntry(pkg, { description: `The ${attr} of the test`, homepage: null, license: ['MIT'], program: attr, drvPath: `/nix/store/${'0'.repeat(32)}-${attr}.drv` }), attr: 'test-' + attr })
   }
@@ -43,7 +44,7 @@ async function smallCatalogue(cas, attrs = ['figlet', 'dos2unix', 'gawk']) {
 }
 
 /** The catalogue as files beside each other: `{ catalogue, dir }`, what `loadNixCatalogue` gives for a local index. */
-async function catalogueFiles(t, attrs?) {
+async function catalogueFiles(t: TestContext, attrs?: string[]) {
   const { catalogue, archive } = await smallCatalogue(store(), attrs)
   const dir = tempDir(t, 'nix-catalogue-')
   writeFileSync(join(dir, 'nix-catalogue.json'), JSON.stringify(catalogue))
@@ -160,7 +161,7 @@ test('a host that holds the catalogue gets refs alone; any other host gets the p
   const figlet = parseCasRef(nixCatalogue.catalogue.packages[1].commands[1].ref)
   const shared = new MemoryBytesStore()
   const { whole } = await storeNixCatalogue(new ContentAddressedStore({ store: shared }), { source: nixCatalogue, cacheDir: null })
-  const letters = async (app: any) => {
+  const letters = async (app: OsApp) => {
     const run = await runOnOs(app, { name: 'dev', cmd: 'figlet Hi' })
     assert.equal(run.result?.exitCode, 0, run.result?.stderr)
     return run.result?.stdout ?? ''
@@ -208,9 +209,9 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   assert.deepEqual([missing.exitCode, missing.stderr], [127, 'sh: re2go: command not found\nre2go: use re2c --lang go\n'])
   const asked = await sh('pkg add test-figlet')
   assert.equal(asked.exitCode, 0, asked.stderr)
-  assert.equal((await bob.query('os/dev', null)).packages.figlet, undefined, 'asking installs nothing')
+  assert.equal((await bob.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages.figlet, undefined, 'asking installs nothing')
 
-  const [{ id, argv }] = await bob.query('sudo', { query: 'recent', arguments: {} })
+  const [{ id, argv }] = await bob.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} })
   const refs = Object.fromEntries(source.catalogue.packages[1].commands.map(c => [c.name, c.ref]))
   assert.deepEqual(argv, ['chronolog', 'pkg', 'install', `chkfont=${refs.chkfont}`, `figlet=${refs.figlet}`], 'the room votes on the refs')
   const provide = (wanted: string[]) => provideNixPackages(bob.cas, source, wanted)
@@ -220,14 +221,14 @@ test('`pkg add` in the terminal asks the room, and the approved run installs exa
   await ann.sync() // (this room syncs by hand: the vote goes out)
   assert.equal((await runApproved(ann, { id, operationId: 'other' })).outcome, 'rejected', 'the vote is for the one who asked')
   assert.deepEqual(await runApproved(bob, { id, provide }), { outcome: 'accepted', code: null })
-  const { packages } = await bob.query('os/dev', null)
+  const { packages } = await bob.query<{ packages: Record<string, { ref: string, description?: string }> }>('os/dev', null)
   assert.deepEqual([packages.figlet.ref, packages.chkfont.ref, packages.figlet.description], [refs.figlet, refs.chkfont, 'The figlet of the test'])
   await ann.sync()
   assert.deepEqual((await ann.query('os/dev', null)).packages, packages, 'a device that ran it itself has the same state')
   assert.equal((await sh('figlet Hi')).exitCode, 0)
   assert.match((await sh('pkg add test-figlet')).stdout, /already installed/u)
   assert.equal((await sh('pkg remove test-figlet')).exitCode, 0)
-  assert.deepEqual((await bob.query('sudo', { query: 'recent', arguments: {} }))[0].argv.slice(0, 3), ['chronolog', 'pkg', 'remove'])
+  assert.deepEqual((await bob.query<{ argv: string[] }[]>('sudo', { query: 'recent', arguments: {} }))[0].argv.slice(0, 3), ['chronolog', 'pkg', 'remove'])
 })
 
 test('an approved run without the packages is refused by a host that lacks them, and needs nothing from one that has them', { timeout: 120_000 }, async t => {
@@ -241,9 +242,9 @@ test('an approved run without the packages is refused by a host that lacks them,
     await bindOsServices(app, { name: 'dev', mail: null })
     await claimOsAccount(app, { name: 'dev', accountName: 'ann' })
     assert.equal((await runOnOs(app, { name: 'dev', cmd: 'pkg add test-figlet', writes: ['sudo'] })).result?.exitCode, 0)
-    const [{ id }] = await app.query('sudo', { query: 'recent', arguments: {} })
+    const [{ id }] = await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} })
     assert.deepEqual(await runApproved(app, { id }), content.length > 0 ? { outcome: 'accepted', code: null } : { outcome: 'rejected', code: 'CONTENT_UNAVAILABLE' })
-    assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages), content.length > 0 ? ['chkfont', 'figlet'] : [])
+    assert.deepEqual(Object.keys((await app.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages), content.length > 0 ? ['chkfont', 'figlet'] : [])
     assert.equal(await app.cas.get(figlet, 'public'), null, 'this device never had them')
   }
 })
@@ -258,13 +259,13 @@ test('`pkg remove` asks the room to remove also what came only with a package', 
   const lock = (why: Record<string, string[] | undefined>) => ({ format: 'chronolog-env-lock/v1',
     packages: Object.fromEntries(Object.entries(why).map(([name, requiredBy]) => [name, { ref: figlet.ref, ...(requiredBy ? { requiredBy } : {}) }])) })
   await provideNixPackages(ann.cas, source, [figlet.ref])
-  const installed = async () => Object.keys((await ann.query('os/dev', null)).packages).sort()
+  const installed = async () => Object.keys((await ann.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages).sort()
   const rich = { rich: undefined, 'markdown-it-py': ['rich'], mdurl: ['markdown-it-py'] }
   await applyLock(ann, { lock: lock(rich) })
   assert.equal((await applyLock(ann, { lock: lock(rich) })).changed, false)
   // Somebody else's environment asks for mdurl itself, and does not make it less needed
   assert.equal((await applyLock(ann, { lock: lock({ mdurl: undefined }) })).changed, true)
-  assert.deepEqual((await ann.query('os/dev', null)).packages.mdurl.requiredBy, ['*', 'markdown-it-py'])
+  assert.deepEqual((await ann.query<{ packages: { mdurl: { requiredBy?: string[] } } }>('os/dev', null)).packages.mdurl.requiredBy, ['*', 'markdown-it-py'])
 
   const sh = async (cmd: string) => {
     const run = await runOnOs(ann, { name: 'dev', cmd, writes: ['sudo'] })
@@ -274,7 +275,7 @@ test('`pkg remove` asks the room to remove also what came only with a package', 
   assert.match((await sh('pkg remove mdurl')).stderr, /mdurl stays: markdown-it-py needs it/u)
   const asked = await sh('pkg remove rich')
   assert.match(asked.stdout, /^markdown-it-py goes with rich: nothing else needs it$/mu)
-  const [{ id, argv }] = await ann.query('sudo', { query: 'recent', arguments: {} })
+  const [{ id, argv }] = await ann.query<{ id: string, argv: string[] }[]>('sudo', { query: 'recent', arguments: {} })
   assert.deepEqual(argv, ['chronolog', 'pkg', 'remove', 'markdown-it-py', 'rich'], 'the room votes on every name')
   assert.deepEqual(await runApproved(ann, { id }), { outcome: 'accepted', code: null })
   assert.deepEqual(await installed(), ['mdurl'])
@@ -288,10 +289,10 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   const work = tempDir(t, 'nix-env-')
   mkdirSync(join(work, 'store'))
   const files = ['--manifest', join(work, 'env.json'), '--lock', join(work, 'lock.json'), '--store', join(work, 'store/packages.sqlite')]
-  const env = (...args: string[]) => (runCli(['env', ...args, ...files]) as Promise<any>)
+  const env = (...args: string[]) => runCli(['env', ...args, ...files])
   const file = (name: string) => JSON.parse(readFileSync(join(work, name), 'utf8'))
 
-  assert.deepEqual((await env('search', 'dos')).map(p => p.spec), ['nixpkgs:test-dos2unix'])
+  assert.deepEqual((await env('search', 'dos') as { spec: string }[]).map(p => p.spec), ['nixpkgs:test-dos2unix'])
   await env('add', 'test-figlet', 'starter:jq')
   assert.deepEqual(file('env.json').packages, { jq: 'starter:jq', 'test-figlet': 'nixpkgs:test-figlet' })
   assert.deepEqual(Object.keys(file('lock.json').packages), ['chkfont', 'figlet', 'jq'])
@@ -300,7 +301,7 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
 
   const [app] = await openRoom(t, ['ann'])
   await createOs(app, { name: 'dev', packages: {} })
-  const apply = () => (runCli(['env', 'apply', '--prune', ...files], { openSession: () => ({ app }) }) as Promise<any>)
+  const apply = () => runCli(['env', 'apply', '--prune', ...files], { openSession: () => ({ app }) }) as Promise<{ installed: { name: string }[], changed: boolean, removed: string[] }>
   assert.deepEqual((await apply()).installed.map(i => i.name), ['chkfont', 'figlet', 'jq'])
   assert.equal((await apply()).changed, false)
   // An edited manifest is locked again by apply itself
@@ -308,7 +309,7 @@ test('chronolog env add, remove and apply keep the manifest and the lock', { tim
   const next = await apply()
   assert.ok(next.installed.some(i => i.name === 'dos2unix'))
   assert.deepEqual(next.removed, ['chkfont', 'figlet', 'jq'])
-  const taken = await (runCli(['env', 'remove', 'nixpkgs:test-dos2unix', '--apply', ...files], { openSession: () => ({ app }) }) as Promise<any>)
+  const taken = await runCli(['env', 'remove', 'nixpkgs:test-dos2unix', '--apply', ...files], { openSession: () => ({ app }) }) as { removed: unknown, applied: { removed: string[] } }
   assert.deepEqual([taken.removed, taken.applied.removed.includes('dos2unix')], [{ d: 'nixpkgs:test-dos2unix' }, true])
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
 })
@@ -338,7 +339,7 @@ test('a package that needs a newer runtime is refused where it is locked, applie
   // A request made elsewhere, by an OS that has the runtime
   const asked = await sh(`sudo chronolog pkg install sed=${lock.packages.sed.ref}`)
   assert.equal(asked.result?.exitCode, 0, asked.result?.stderr)
-  const [{ id }] = await app.query('sudo', { query: 'recent', arguments: {} })
+  const [{ id }] = await app.query<{ id: string }[]>('sudo', { query: 'recent', arguments: {} })
   await assert.rejects(runApproved(app, { id }), lacks)
   assert.deepEqual((await app.query('os/dev', null)).packages, {})
 })

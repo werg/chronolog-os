@@ -3,14 +3,16 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { adaptPortableNetHack } from './nethack-portable.ts'
 
-async function edit(root, path, from, to) {
+export type TextEditFn = (root: string, path: string, from: string, to: string) => Promise<void>
+
+async function edit(root: string, path: string, from: string, to: string) {
   const file = join(root, path)
   const source = await readFile(file, 'utf8')
   if (!source.includes(from)) throw new Error(`NetHackWeb upstream changed ${path}`)
   await writeFile(file, source.replace(from, to))
 }
 
-export async function adaptNethackCheckpoints(project) {
+export async function adaptNethackCheckpoints(project: string) {
   await writeFile(join(project, 'src/desktop-checkpoint.ts'), `
 import type { NetHack } from './nethack';
 import { loadSettings, saveSettings, type Settings } from './settings';

@@ -46,7 +46,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   }, { cas: sourceCas })
   let submits = 0
   const counted = { cas: app.cas, query: app.query.bind(app), sync: app.sync.bind(app),
-    submit: request => { ++submits; return app.submit(request) } }
+    submit: (request: Parameters<typeof app.submit>[0]) => { ++submits; return app.submit(request) } }
   const before = await diffEnv(app, { lock })
   assert.deepEqual(before.updates.map(u => u.topic), ['os/dev', 'db', 'procs'])
   assert.ok(present(before.task).writes.includes('vfs'), 'the drive takes the seeds in the same write')
@@ -59,11 +59,11 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   const result = await applyEnv(counted, { lock, sourceCas })
   assert.equal(result.installed.length, 2)
   assert.equal(submits, 1)
-  const run = cmd => runOnOs(app, { name: 'dev', cmd })
+  const run = (cmd: string) => runOnOs(app, { name: 'dev', cmd })
   assert.equal((await run('echo "$PROJECT"; cat work/first work/second')).result?.stdout, 'dev\nhelloworld')
   assert.equal((await run('chronolog sql "SELECT v FROM setup"')).result?.stdout.trim(), 'v\nboot')
-  assert.equal((await app.query('procs', { query: 'get', arguments: { pid: 'watcher' } })).permissions.deliver, 'writers')
-  const watcher = await app.query('procs', { query: 'get', arguments: { pid: 'watcher' } })
+  assert.equal((await app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid: 'watcher' } })).permissions.deliver, 'writers')
+  const watcher = await app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid: 'watcher' } })
   assert.deepEqual(watcher.capabilities, { vfsAllow: ['/mnt/work'], topicWrites: [], fuelBudget: 50000 })
   const changed = structuredClone(lock)
   assert.ok(changed.daemons)
@@ -80,9 +80,9 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   const smaller = { ...lock, packages: { jq: lock.packages.jq } }
   assert.equal((await diffEnv(app, { lock: smaller })).changed, false)
   assert.deepEqual((await applyEnv(app, { lock: smaller, prune: true })).removed, ['json'])
-  assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages), ['jq'])
+  assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages as Record<string, unknown>), ['jq'])
   assert.equal((await listDueProcs(app))[0].pid, 'watcher')
-  assert.equal(present((await stepProc(app, { pid: 'watcher', attest: true }))).status, 'exited')
+  assert.equal(present((await stepProc(app, { pid: 'watcher', attest: true } as Parameters<typeof stepProc>[1]))).status, 'exited')
 })
 
 test('verified transfer walks past the single collectSubgraph page and deduplicates aliases', async () => {
@@ -100,7 +100,7 @@ test('verified transfer walks past the single collectSubgraph page and deduplica
 
 test('environment operations preserve complete mount records and require a signed write', async () => {
   const { mergeLocks } = await import('../packages/wasm-os/src/converge.ts')
-  const pkg = n => ({ ref: 'cas:sha256-' + n.repeat(64) })
+  const pkg = (n: string) => ({ ref: 'cas:sha256-' + n.repeat(64) })
   const base = { format: 'chronolog-env-lock/v1', packages: { core: pkg('a') } }
   const mine = { ...base, packages: { core: pkg('b'), mine: pkg('d') } }
   const theirs = { ...base, packages: { core: { ...pkg('a'), description: 'original' }, theirs: pkg('e') } }
@@ -109,16 +109,16 @@ test('environment operations preserve complete mount records and require a signe
   assert.deepEqual(merged.value.packages, { ...theirs.packages, mine: pkg('d') })
   assert.deepEqual(mergeLocks(base, mine, base), { value: mine, conflicts: [] })
    // a stub session: `submit` answers a preview first, then a recorded conflict
-  const app: any = {
+  const app: { query: () => Promise<unknown>, submit: (sub: { operationId?: string }) => Promise<unknown> } = {
     query: async () => ({ envRevision: 7, packages: base.packages }),
-    submit: async ({ operationId }: { operationId?: any }) => {
+    submit: async ({ operationId }: { operationId?: string }) => {
       assert.equal(operationId, 'edit-policy')
       // A preview: accepted, but nothing was written
       return { accepted: true, outcomes: [{ outcome: 'accepted' }] }
     },
   }
   const options = { lock: { ...base, policy: { maxFuel: 42 } }, operationId: 'edit-policy' }
-  await assert.rejects(applyEnv(app, options), /ENV_WRITE_REQUIRED/, 'a preview must never acknowledge installation')
+  await assert.rejects(applyEnv(app as unknown as Parameters<typeof applyEnv>[0], options), /ENV_WRITE_REQUIRED/, 'a preview must never acknowledge installation')
   app.submit = async () => ({ materialized: async () => ({ outcome:'accepted', conflictRecorded:true }) })
-  await assert.rejects(applyEnv(app, options), /ENV_APPLY_CONFLICT/, 'a conflict fact must never acknowledge installation')
+  await assert.rejects(applyEnv(app as unknown as Parameters<typeof applyEnv>[0], options), /ENV_APPLY_CONFLICT/, 'a conflict fact must never acknowledge installation')
 })

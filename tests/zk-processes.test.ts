@@ -14,8 +14,8 @@ import {
 } from '../packages/wasm-os/src/zk.ts'
 import { ownedTempDir } from './temp-dir.ts'
 
-const fixture = name => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.url), 'utf8')
-const path = name => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
+const fixture = (name: string) => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.url), 'utf8')
+const path = (name: string) => new URL(`fixtures/zk/${name}`, import.meta.url).pathname
 const proof = JSON.parse(fixture('base64.reference.bundle.json'))
 const earlier = JSON.parse(fixture('pipeline.reference.bundle.json'))
 const jet = JSON.parse(fixture('notes.jet.bundle.json'))
@@ -24,7 +24,7 @@ const JET_IMAGE = '12bf71e8eee40e847b9ee8a2c1b04670b6eb3e3d0c771e05bbea87fe2981f
 const MODULE = proof.certificate.executables[0].module
 const STDOUT = 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n'
 /** A copy of a bundle with one blob's bytes changed (and re-keyed, so only the content is wrong). */
-function withBlob(bundle, ref, edit) {
+function withBlob(bundle: typeof proof, ref: string, edit: (bytes: Buffer) => Uint8Array) {
   const bytes = Buffer.from(bundle.blobs[ref], 'base64')
   return { ...bundle, blobs: { ...bundle.blobs, [ref]: Buffer.from(edit(bytes)).toString('base64') } }
 }

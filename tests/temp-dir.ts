@@ -10,7 +10,7 @@ import { ownedTempDir } from '../scripts/owned-temp-dir.ts'
 export { ownedTempDir }
 
 /** A fresh owned directory `<TMPDIR>/<prefix><pid>-XXXXXX` that the test context `t` removes when it ends. */
-export function tempDir(t, prefix) {
+export function tempDir(t: { after: (fn: () => void) => void }, prefix: string) {
   const dir = ownedTempDir(prefix)
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir

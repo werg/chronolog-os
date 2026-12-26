@@ -8,9 +8,9 @@ import { dirname, join } from 'node:path'
 import { compareRecords, scanSource, sourceInputs, sourceRecord } from '../scripts/desktop-apps/provenance.ts'
 import { tempDir } from './temp-dir.ts'
 
-const code = text => scanSource(text).code
+const code = (text: string) => scanSource(text).code
 
-async function write(root, files) {
+async function write(root: string, files: Record<string, string | Record<string, unknown>>) {
   for (const [name, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, name)), { recursive: true })
     await writeFile(join(root, name), typeof text === 'string' ? text : JSON.stringify(text))
@@ -53,7 +53,7 @@ test('what is a string, a regular expression or a template is code, whatever it 
 })
 
 const tendrillerRoot = 'tendriller'
-async function fixture(t) {
+async function fixture(t: { after(run: () => unknown): void }) {
   const root = tempDir(t, 'provenance-')
   const repoRoot = join(root, 'os')
   const tendriller = join(root, tendrillerRoot)

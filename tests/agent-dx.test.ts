@@ -18,7 +18,7 @@ import { openSandbox, parseDiagnostics } from '../packages/wasm-os/src/sandbox.t
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-async function openTestSandbox(t, { packages = ['js', 'node'] } = {}) {
+async function openTestSandbox(t: { after(run: () => unknown): void }, { packages = ['js', 'node'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, {
@@ -75,7 +75,10 @@ test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry,
   // 2. Fuzzy-match error on edit mismatch
   await assert.rejects(
     () => sb.fs.edit('/mnt/math.mjs', { oldText: 'return a + c', newText: 'return a + b' }),
-    (err: any) => err.code === 'SANDBOX_EDIT_NOT_FOUND' && err.closestMatch?.startLine === 2 && /closest match at lines/u.test(err.message),
+    (err: unknown) => {
+      const e = err as { code?: string, closestMatch?: { startLine?: number }, message?: string }
+      return e.code === 'SANDBOX_EDIT_NOT_FOUND' && e.closestMatch?.startLine === 2 && /closest match at lines/u.test(e.message ?? '')
+    },
   )
 
   // 3. Smart stdout spillover + telemetry receipt
@@ -125,7 +128,7 @@ test('checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(),
   assert.deepEqual(rewound.deleted, ['/extra.txt'])
   assert.equal(await sb.fs.read('/mnt/app.mjs'), 'export const val = 10\n')
   assert.equal(await sb.fs.exists('/mnt/extra.txt'), false)
-  await assert.rejects(() => sb.rewind('no-such-cp'), (err: any) => err.code === 'SANDBOX_CHECKPOINT_NOT_FOUND', 'SANDBOX_CHECKPOINT_NOT_FOUND')
+  await assert.rejects(() => sb.rewind('no-such-cp'), (err: unknown) => (err as { code?: string }).code === 'SANDBOX_CHECKPOINT_NOT_FOUND', 'SANDBOX_CHECKPOINT_NOT_FOUND')
 
   // 2. Parallel hypothesis racing with tryAll() — publishes winning branch atomically
   const race = await sb.tryAll([
@@ -164,7 +167,10 @@ test('checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(),
   assert.equal(leaseA.agent, 'agent-a')
   await assert.rejects(
     () => sb.leases.claim(['/mnt/app.mjs'], { agent: 'agent-b', intent: 'parallel edit' }),
-    (err: any) => err.code === 'SANDBOX_LEASE_CONFLICT' && err.conflicts[0].agent === 'agent-a',
+    (err: unknown) => {
+      const e = err as { code?: string, conflicts?: { agent?: string }[] }
+      return e.code === 'SANDBOX_LEASE_CONFLICT' && e.conflicts?.[0]?.agent === 'agent-a'
+    },
     'SANDBOX_LEASE_CONFLICT',
   )
   assert.equal((await sb.leases.list()).length, 1)

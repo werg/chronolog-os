@@ -47,7 +47,7 @@ import { present } from './present.ts';
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 /** Build a valid minimal ZIP/wheel archive in memory (STORE + DEFLATE entries) for testing PyPI `.whl` ingestion. */
-function buildTestZip(entries) {
+function buildTestZip(entries: [string, string | Buffer, boolean?][]) {
   const localParts: Buffer[] = []
   const centralParts: Buffer[] = []
   let offset = 0
@@ -144,7 +144,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     assert.equal(pubJs.runtime, 'wasi-proc-v3')
 
     // Verify FTS5 full-text search on `chronolog/registry`!
-    const hits = await searchRegistry(regApp, { query: 'QuickJS' })
+    const hits = await searchRegistry(regApp, { query: 'QuickJS' }) as unknown as { name: string }[]
     assert.equal(hits.length, 1)
     assert.equal(hits[0].name, 'quickjs-ng')
 
@@ -278,8 +278,8 @@ EOF
     assert.equal(rLintBad.result?.exitCode, 1)
     const lintBad = JSON.parse(rLintBad.result.stdout)
     assert.equal(lintBad.ok, false)
-    assert.ok(lintBad.files[0].violations.some(v => v.symbol === 'Date.now'))
-    assert.ok(lintBad.files[0].violations.some(v => v.symbol === 'Math.random'))
+    assert.ok(lintBad.files[0].violations.some((v: { symbol: string }) => v.symbol === 'Date.now'))
+    assert.ok(lintBad.files[0].violations.some((v: { symbol: string }) => v.symbol === 'Math.random'))
 
     // 6c. Full ON-SANDBOX Tendriller page build (TS/TSX -> ES2022 minified, auto-generated worker.mjs, injected CAS importmap!)
     const rPage = await runOnOs(app, {
@@ -358,7 +358,7 @@ EOF
       schemaVersion: 2,
       layers: [{ mediaType: 'application/vnd.wasm.content.layer.v1+wasm', digest: jqDigest, size: jqBytes.byteLength }],
     })
-    const mockFetch = async url => new Response(url.includes('/manifests/') ? ociManifest : jqBytes)
+    const mockFetch = async (url: string | URL | Request) => new Response(String(url).includes('/manifests/') ? ociManifest : jqBytes)
     const manifestDigest = 'sha256:' + createHash('sha256').update(ociManifest).digest('hex')
     const imageRef = 'oci://registry.example:8443/agent/jq@' + manifestDigest
     const pinned = await importOciWasmToCas(app.cas, { imageRef, fetchFn: mockFetch })
@@ -373,7 +373,7 @@ EOF
     await assert.rejects(
       () => importOciWasmToCas(app.cas, {
         imageRef: 'oci://ghcr.io/chronolog/jq:2.2.1',
-        fetchFn: async (url) => url.includes('/manifests/')
+        fetchFn: async (url) => String(url).includes('/manifests/')
           ? mockFetch(url)
           : new Response(Uint8Array.of(0, 1, 2, 3)),
       }),

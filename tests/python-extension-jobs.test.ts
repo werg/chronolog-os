@@ -17,6 +17,7 @@ import { putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL } from '../packages/wasm-
 import { forkProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { imageSlot } from '../scripts/build-python-image.ts'
 import { interpreterJobProgram, openJobOs, plain } from './job-helpers.ts'
+import type { ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
@@ -36,7 +37,7 @@ test('a CPython job imports a C extension written after it started, waits inside
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
   assert.match(plain(started.stdout), /Python 3\.13[\s\S]*>>> $/u)
 
-  const put = async (path, bytes) => {
+  const put = async (path: string, bytes: Uint8Array) => {
     const done = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64') } } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
@@ -67,8 +68,8 @@ test('a CPython job imports a C extension written after it started, waits inside
   // Each copy keeps the module's own count.
   await g.send('py', "hello.ask('again? ')\r")
   assert.match(plain((await g.send('py', 'x\r')).stdoutDelta), /'x from C #2'/u)
-  const parent = await g.send('py', 'raise SystemExit(4)\r')
-  const child = await g.send('py-fork', 'raise SystemExit(5)\r')
+  const parent = present(await g.send('py', 'raise SystemExit(4)\r')) as unknown as ProcRecord
+  const child = present(await g.send('py-fork', 'raise SystemExit(5)\r')) as unknown as ProcRecord
   assert.deepEqual([parent.status, parent.exitCode], ['exited', 4])
   assert.deepEqual([child.status, child.exitCode], ['exited', 5])
 
@@ -77,7 +78,7 @@ test('a CPython job imports a C extension written after it started, waits inside
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
-      for (const [pid, done] of [['py', parent], ['py-fork', child]]) {
+      for (const [pid, done] of [['py', parent], ['py-fork', child]] as const) {
         const again = await g.proc(pid, replica)
         assert.equal(again.exitCode, done.exitCode, pid)
         assert.equal(again.stdout, done.stdout, pid)

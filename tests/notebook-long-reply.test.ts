@@ -12,15 +12,16 @@ import {
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
 import { kernelRunOf, replyText } from '../packages/wasm-os/src/kernel-runs.ts'
-import { createKernelSession, kernelReply, kernelRunReply, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.ts'
+import { createKernelSession, kernelReply, kernelRunReply, procTreeKernelTransport, type KernelName, type KernelReply } from '../packages/wasm-os/src/notebook-kernel.ts'
 import { stepOutputReader } from '../packages/wasm-os/src/run-output.ts'
-import { quickSettlement } from './helpers.ts'
+import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
+import { quickSettlement, type DeriveOptions } from './helpers.ts'
 import { present } from './present.ts'
 
 const MARK = '\x1echronolog-kernel/1 '
 const SIZES = [100_000, 200_000, 1000]
 const MEMORY = 8 << 20
-const hex = text => [...new TextEncoder().encode(text)].map(b => '\\' + b.toString(16).padStart(2, '0')).join('')
+const hex = (text: string) => [...new TextEncoder().encode(text)].map(b => '\\' + b.toString(16).padStart(2, '0')).join('')
 
 /** A kernel without Python: it answers each request line with a reply that holds a "plot" of the next of SIZES. */
 function stubKernel() {
@@ -59,7 +60,7 @@ function stubKernel() {
   return bytes
 }
 
-async function page(t, visibility) {
+async function page(t: test.TestContext, visibility: 'public' | 'private') {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity(), bob = createLogIdentity()
   const group = 'a1'.repeat(32), key = generateEpochKey()
@@ -68,7 +69,7 @@ async function page(t, visibility) {
       ...(visibility === 'private' && { privacy: { content: { group } } }) }],
     ...(visibility === 'private' && { initialGroups: [groupEpoch(group, key)] }) })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
-  const open = async (identity, derive: any) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, derive: DeriveOptions) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
     t.after(() => app.close())
     if (visibility === 'private') app.session.setGroupKey(group, key)
@@ -79,19 +80,19 @@ async function page(t, visibility) {
   const { descriptorRef } = await bindProcTree(app, { wasmBytes: stubKernel(), maxMemoryBytes: MEMORY, maxFuel: 50_000_000 })
   return { app, bob: () => open(bob, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }), descriptorRef }
 }
-const plot = reply => present(reply).outputs[0].data['image/png']
-const kernelOf = (app, descriptorRef) => createKernelSession({ window: 'nb', descriptorRef, cellFuel: 40_000_000,
-  transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }) })
+const plot = (reply: KernelReply | null | undefined) => present(present(reply).outputs[0].data)['image/png']
+const kernelOf = (app: OsApp, descriptorRef: string) => createKernelSession({ window: 'nb', descriptorRef, cellFuel: 40_000_000,
+  transport: procTreeKernelTransport(app, { simulate: input => present(app.simulate)(input) }) })
 
 test('plots of 100 KB and 200 KB show, for who ran the cell and for another member', { timeout: 120_000 }, async t => {
   const { app, bob, descriptorRef } = await page(t, 'public')
-  let named: import('../packages/wasm-os/src/notebook-kernel.ts').KernelName | null = null
+  let named: KernelName | null = null
   for (const [i, size] of SIZES.entries()) {
-    const run = await kernelOf(app, descriptorRef).execute({ named, cell: 'c' + i, source: 'plot()', requestId: 'r' + i })
+    const run = await kernelOf(app, present(descriptorRef)).execute({ named, cell: 'c' + i, source: 'plot()', requestId: 'r' + i })
     named = run.kernel
     assert.equal(plot(run.reply), 'A'.repeat(size))
-    const record = await app.query('procs', { query: 'get', arguments: { pid: named.pid } })
-    const entry = present(kernelRunOf(record, 'r' + i))
+    const record = await app.query<{ stdoutDelta: string, stdoutDeltaBytes: number, stdoutDeltaRef?: string }>('procs', { query: 'get', arguments: { pid: named.pid } })
+    const entry = present(kernelRunOf(record as unknown as Parameters<typeof kernelRunOf>[0], 'r' + i))
     if (size < 32_000) {
       // One that fits is in the record itself, and the ledger holds its digest.
       assert.deepEqual([record.stdoutDeltaRef, entry.replyRef], [undefined, undefined])
@@ -114,7 +115,7 @@ test('plots of 100 KB and 200 KB show, for who ran the cell and for another memb
 
 test('the same on a private page, where every member runs the step itself', { timeout: 120_000 }, async t => {
   const { app, bob, descriptorRef } = await page(t, 'private')
-  const run = await kernelOf(app, descriptorRef).execute({ cell: 'c', source: 'plot()', requestId: 'r' })
+  const run = await kernelOf(app, present(descriptorRef)).execute({ cell: 'c', source: 'plot()', requestId: 'r' })
   assert.equal(plot(run.reply), 'A'.repeat(SIZES[0]))
   const seen = present(await procTreeKernelTransport(await bob()).get(run.kernel.pid))
   assert.equal(plot(kernelReply(seen, 'r')), 'A'.repeat(SIZES[0]))

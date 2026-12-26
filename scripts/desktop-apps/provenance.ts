@@ -25,15 +25,48 @@ import { builtinModules } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
 export const SCHEME = 1
-const sha256 = data => createHash('sha256').update(data).digest('hex')
+export interface SourceInputsSpec {
+  modules?: string[]
+  files?: string[]
+  aliases?: Record<string, string>
+  packages?: string[]
+  tendrillerPackages?: string[]
+  lock?: string
+  locks?: string[]
+}
+export interface MergedSourceInputs {
+  modules: string[]
+  files: string[]
+  aliases: Record<string, string>
+  packages: string[]
+  tendrillerPackages: string[]
+  locks: string[]
+}
+export interface SourceRecordFiles {
+  files: Record<string, string>
+  packages: Record<string, string>
+}
+export interface SourceRecord extends SourceRecordFiles {
+  scheme: number
+  sha256: string
+}
+export interface RecordDifference {
+  fresh: boolean
+  changed: string[]
+  added: string[]
+  removed: string[]
+  packages: string[]
+}
+
+const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
 // Build plumbing that cannot change what a bundle contains: temporary directories, and which
 // directory a bundle is written to (layout.mjs; the build command checks that).
 const NOT_INPUTS = new Set(['scripts/owned-temp-dir.ts', 'scripts/desktop-apps/layout.ts', 'scripts/owned-temp-dir.mjs', 'scripts/desktop-apps/layout.mjs'])
 
-const isSpace = c => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\v' || c === '\f' ||
+const isSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\v' || c === '\f' ||
   c === '\u00a0' || c === '\u2028' || c === '\u2029' || c === '\ufeff'
-const isNewline = c => c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029'
+const isNewline = (c: string) => c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029'
 const AFTER_KEYWORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw',
   'case', 'do', 'else', 'yield', 'await'])
 
@@ -48,7 +81,7 @@ const AFTER_KEYWORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'ne
  * operand: the usual tokenizer rule, which is also what keeps a quote inside a regular expression
  * from opening a string.
  */
-export function scanSource(input) {
+export function scanSource(input: string) {
   const src = input.replace(/^\ufeff/, '')
   const n = src.length
   let i = 0
@@ -57,13 +90,13 @@ export function scanSource(input) {
   let gap = ''
   const strings: string[] = []
 
-  const put = (text, skel = text) => {
+  const put = (text: string, skel: string = text) => {
     if (gap && code) { code += gap; skeleton += gap }
     gap = ''
     code += text
     skeleton += skel
   }
-  const space = lineBreak => { if (lineBreak) gap = '\n'; else if (!gap) gap = ' ' }
+  const space = (lineBreak: boolean) => { if (lineBreak) gap = '\n'; else if (!gap) gap = ' ' }
   const regexAllowed = () => {
     if (!code) return true
     const last = (code.at(-1) as string)
@@ -93,7 +126,7 @@ export function scanSource(input) {
     i = j
     return raw
   }
-  const readString = quote => {
+  const readString = (quote: string) => {
     let j = i + 1
     for (; j < n && src[j] !== quote && !isNewline(src[j]); j++) if (src[j] === '\\') j++
     const raw = src.slice(i, Math.min(j + 1, n))
@@ -118,7 +151,7 @@ export function scanSource(input) {
     }
     put(raw, '``')
   }
-  function scanCode(inTemplate) {
+  function scanCode(inTemplate: boolean) {
     let depth = 0
     while (i < n) {
       const c = src[i]
@@ -148,18 +181,18 @@ export function scanSource(input) {
   scanCode(false)
 
   const specifiers: string[] = []
-  const named = text => text.map(([, index]) => strings[Number(index)])
+  const named = (text: RegExpMatchArray[]) => text.map(([, index]) => strings[Number(index)])
   for (const pattern of [/\bfrom\s*\u0001(\d+)\u0001/g, /\bimport\s*\u0001(\d+)\u0001/g, /\bimport\s*\(\s*\u0001(\d+)\u0001\s*\)/g])
     specifiers.push(...named([...skeleton.matchAll(pattern)]))
   return { code, specifiers }
 }
 
-const isJs = path => /\.(?:m?js|cjs|m?ts)$/.test(path)
-const packageName = specifier => specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0]
-const isBuiltin = specifier => specifier.startsWith('node:') || builtinModules.includes(specifier)
+const isJs = (path: string) => /\.(?:m?js|cjs|m?ts)$/.test(path)
+const packageName = (specifier: string) => specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0]
+const isBuiltin = (specifier: string) => specifier.startsWith('node:') || builtinModules.includes(specifier)
 
 /** The version a lockfile resolves `name` to. */
-export async function lockedVersion(lockFile, name) {
+export async function lockedVersion(lockFile: string, name: string): Promise<string> {
   const lock = JSON.parse(await readFile(lockFile, 'utf8'))
   const version = lock.packages?.[`node_modules/${name}`]?.version
   if (typeof version !== 'string') throw Error(`${lockFile} does not lock ${name}`)
@@ -167,9 +200,9 @@ export async function lockedVersion(lockFile, name) {
 }
 
 /** Concatenates input specs (see registry.mjs): modules, files, aliases, packages, tendrillerPackages, lock. */
-export function mergeInputs(...specs) {
-  const merged: { modules: string[], files: string[], aliases: Record<string, string>, packages: string[], tendrillerPackages: string[], locks: string[] } = { modules: [], files: [], aliases: {}, packages: [], tendrillerPackages: [], locks: [] }
-  for (const spec of specs.filter(Boolean)) {
+export function mergeInputs(...specs: (SourceInputsSpec | undefined)[]): MergedSourceInputs {
+  const merged: MergedSourceInputs = { modules: [], files: [], aliases: {}, packages: [], tendrillerPackages: [], locks: [] }
+  for (const spec of specs.filter((s): s is SourceInputsSpec => Boolean(s))) {
     merged.modules.push(...(spec.modules ?? []))
     merged.files.push(...(spec.files ?? []))
     Object.assign(merged.aliases, spec.aliases)
@@ -185,10 +218,10 @@ export function mergeInputs(...specs) {
  * Hashes every input of one app: `{ files, packages }`, both sorted by name.
  * `repo` is this checkout; `tendriller` the checkout whose helpers and design the bundler inlines.
  */
-export async function sourceInputs(spec, { repo, tendriller }: { repo: string, tendriller?: string }) {
+export async function sourceInputs(spec: SourceInputsSpec | undefined, { repo, tendriller }: { repo: string, tendriller?: string }): Promise<SourceRecordFiles> {
   const { modules, files, aliases, packages, tendrillerPackages, locks } = mergeInputs(spec)
-  const roots = [['chronolog-os', resolve(repo)], ['tendriller', tendriller ? resolve(tendriller) : null]]
-  const keyOf = path => {
+  const roots: [string, string | null][] = [['chronolog-os', resolve(repo)], ['tendriller', tendriller ? resolve(tendriller) : null]]
+  const keyOf = (path: string) => {
     for (const [name, root] of roots) {
       if (root && path.startsWith(root + sep)) return `${name}/${relative(root, path).split(sep).join('/')}`
     }
@@ -199,9 +232,9 @@ export async function sourceInputs(spec, { repo, tendriller }: { repo: string, t
     return resolve(tendriller)
   }
 
-  const digests = new Map()
+  const digests = new Map<string, string>()
   const bare = new Set([...Object.keys(aliases), ...packages, ...tendrillerPackages])
-  const versions = {}
+  const versions: Record<string, string> = {}
   for (const dir of locks) {
     const manifest = JSON.parse(await readFile(join(repo, dir, 'package.json'), 'utf8'))
     for (const name of Object.keys(manifest.dependencies ?? {})) {
@@ -212,9 +245,9 @@ export async function sourceInputs(spec, { repo, tendriller }: { repo: string, t
   for (const name of packages) versions[name] = await lockedVersion(join(repo, 'package-lock.json'), name)
   for (const name of tendrillerPackages) versions[`tendriller:${name}`] = await lockedVersion(join(tendrillerRoot(), 'package-lock.json'), name)
 
-  const visit = async (path, importer) => {
+  const visit = async (path: string, importer: string | null) => {
     if (digests.has(path) || NOT_INPUTS.has(relative(repo, path).split(sep).join('/'))) return
-    let bytes
+    let bytes: Buffer
     try { bytes = await readFile(path) } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       throw Error(`${importer ? `${keyOf(importer)} imports` : 'The registry lists'} ${path}, which does not exist`)
@@ -233,7 +266,7 @@ export async function sourceInputs(spec, { repo, tendriller }: { repo: string, t
   for (const dir of locks) for (const file of ['package.json', 'package-lock.json']) await visit(resolve(repo, dir, file), null)
   for (const target of Object.values(aliases)) await visit(resolve(tendrillerRoot(), target), null)
 
-  const sorted = entries => Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+  const sorted = (entries: [string, string][]) => Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
   return {
     files: sorted([...digests].map(([path, digest]) => [keyOf(path), digest])),
     packages: sorted(Object.entries(versions)),
@@ -241,18 +274,21 @@ export async function sourceInputs(spec, { repo, tendriller }: { repo: string, t
 }
 
 /** The record a bundle carries: the inputs and one hash over them. */
-export function sourceRecord({ files, packages }) {
+export function sourceRecord({ files, packages }: SourceRecordFiles): SourceRecord {
   return { scheme: SCHEME, sha256: sha256(JSON.stringify({ scheme: SCHEME, files, packages })), files, packages }
 }
 
 /** Whether a record's hash is the hash of its own files and packages (nobody edited one without the other). */
-export function recordIsConsistent(record) {
-  return record?.scheme === SCHEME && typeof record.files === 'object' && typeof record.packages === 'object' &&
-    sourceRecord(record).sha256 === record.sha256
+export function recordIsConsistent(record: unknown): record is SourceRecord {
+  if (!record || typeof record !== 'object') return false
+  const rec = record as Record<string, unknown>
+  return rec.scheme === SCHEME && typeof rec.files === 'object' && rec.files !== null &&
+    typeof rec.packages === 'object' && rec.packages !== null &&
+    sourceRecord(rec as unknown as SourceRecordFiles).sha256 === rec.sha256
 }
 
 /** What differs between the record a bundle carries and the one its inputs give now. */
-export function compareRecords(recorded, current) {
+export function compareRecords(recorded: SourceRecord, current: SourceRecord): RecordDifference {
   const changed: string[] = []
   const added: string[] = []
   const removed: string[] = []
@@ -270,7 +306,7 @@ export function compareRecords(recorded, current) {
 }
 
 /** One line a person can act on. */
-export function describeDifference({ changed, added, removed, packages }) {
+export function describeDifference({ changed, added, removed, packages }: RecordDifference): string {
   const parts: string[] = []
   if (changed.length) parts.push(`changed: ${changed.join(', ')}`)
   if (added.length) parts.push(`new inputs: ${added.join(', ')}`)
@@ -280,7 +316,7 @@ export function describeDifference({ changed, added, removed, packages }) {
 }
 
 /** The bundle's JSON text with its provenance beside the digest. */
-export function stampBundle(text, record) {
+export function stampBundle(text: string, record: SourceRecord): string {
   const { digest, source: _previous, ...rest } = JSON.parse(text)
   if (typeof digest !== 'string') throw Error('A bundle names the digest of its document')
   return JSON.stringify({ digest, source: record, ...rest }) + '\n'

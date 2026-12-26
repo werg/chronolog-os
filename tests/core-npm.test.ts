@@ -20,7 +20,7 @@ test('allow new npm versions and byte-identical retries before publishing to Cor
   writeFileSync(archive, gzipSync(await buffer(tar)))
   const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
   const expected = { ...pkg, integrity }
-  const check = (status, body?) => checkNpmRelease(archive, async () => Response.json(body ?? {}, { status }))
+  const check = (status: number, body?: Record<string, unknown>) => checkNpmRelease(archive, async () => Response.json(body ?? {}, { status }))
   assert.deepEqual(await check(404), { ...expected, published: false })
   assert.deepEqual(await check(200, { ...pkg, dist: { integrity } }), { ...expected, published: true })
   await assert.rejects(check(200, { ...pkg, dist: { integrity: 'sha512-other' } }), /Different archive/)

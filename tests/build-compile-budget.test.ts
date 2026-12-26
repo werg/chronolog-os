@@ -13,11 +13,11 @@ import { auditCompileBudget, pythonModuleBuilds } from '../scripts/build-python-
 
 const LOCALS = 5000
 
-const leb = n => { const out: number[] = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b) } while (n); return out }
-const section = (id, body) => [id, ...leb(body.length), ...body]
+const leb = (n: number) => { const out: number[] = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b) } while (n); return out }
+const section = (id: number, body: number[]) => [id, ...leb(body.length), ...body]
 
 /** A module whose one function has LOCALS i32 locals and `blocks` empty blocks, or loops if `loops`; a side module (with dylink.0) if `side`. */
-function module(blocks, { side = false, loops = false } = {}) {
+function module(blocks: number, { side = false, loops = false } = {}) {
   const body = [1, ...leb(LOCALS), 0x7f]
   for (let i = 0; i < blocks; i++) body.push(loops ? 0x03 : 0x02, 0x40, 0x0b)
   body.push(0x0b)
@@ -28,13 +28,13 @@ function module(blocks, { side = false, loops = false } = {}) {
 const over = module(Math.ceil(WASM_COMPILE_BUDGET / LOCALS) + 1)
 const under = module(Math.floor(WASM_COMPILE_BUDGET / LOCALS))
 // Under the budget as it is, and over it once built: a loop asks whether to stop, which takes blocks around it
-const half = blocks => Math.floor(WASM_COMPILE_BUDGET / LOCALS / blocks)
+const half = (blocks: number) => Math.floor(WASM_COMPILE_BUDGET / LOCALS / blocks)
 const builtOver = module(half(2), { loops: true }), builtOverSide = module(half(2), { side: true, loops: true })
 const builtUnder = module(half(4)), builtUnderSide = module(half(4), { side: true })
 
 /** A stored zip of `files`. */
-function zip(files) {
-  const local: Buffer[] = [], central: Buffer[] = [], end = Buffer.alloc(22)
+function zip(files: [string, Uint8Array][]) {
+  const local: Uint8Array[] = [], central: Buffer[] = [], end = Buffer.alloc(22)
   let offset = 0
   for (const [member, data] of files) {
     const name = Buffer.from(member), header = Buffer.alloc(30), cd = Buffer.alloc(46)
@@ -66,8 +66,8 @@ test('a job program build refuses a command over the compile budget and names it
 })
 
 test('the Python image refuses an interpreter, a slot module or a wheel module whose build is over the budget', () => {
-  const house = files => ({ files: { 'demo-1-cp313-cp313-wasi_0_0_0_wasm32.whl': zip(Object.entries(files)), 'wheelhouse.json': Buffer.from('{}') } })
-  const audit = (slot, wheels) => auditCompileBudget(pythonModuleBuilds(slot, wheels, { maxMemoryBytes: 1 << 20 }))
+  const house = (files: Record<string, Uint8Array>) => ({ files: { 'demo-1-cp313-cp313-wasi_0_0_0_wasm32.whl': zip(Object.entries(files)), 'wheelhouse.json': Buffer.from('{}') } })
+  const audit = (slot: { linking?: string, files: Record<string, Uint8Array> }, wheels: ReturnType<typeof house> | null) => auditCompileBudget(pythonModuleBuilds({ linking: slot.linking ?? '', files: slot.files }, wheels, { maxMemoryBytes: 1 << 20 }))
   assert.equal(wasmCompileCost(builtOver), null, 'the module itself is under the budget')
   const dynamic = { linking: 'dynamic', files: { 'bin/python3.wasm': builtUnder, 'lib/python3.13/os.py': Buffer.from('') } }
   audit(dynamic, house({ 'demo/_x.cpython-313-wasm32-wasi-threads.so': builtUnderSide, 'demo/__init__.py': Buffer.from('') }))

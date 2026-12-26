@@ -16,7 +16,7 @@ const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers',
  * drive after it started, load it, fork the process while it waits inside the library, and resume
  * both. Returns the OS and the two exited processes.
  */
-export async function runPromptJob(t, { main, lib }: { main?: any, lib?: any }) {
+export async function runPromptJob(t: { after(run: () => unknown): void }, { main, lib }: { main: Uint8Array, lib: Uint8Array }) {
   const g = await openJobOs(t, async cas => ({ dl: await putJobProgram(cas, await buildJobProgram(main)) }))
   const started = present(await g.exec(['dl'], 'dl', { permissions }))
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
@@ -61,7 +61,7 @@ export async function runPromptJob(t, { main, lib }: { main?: any, lib?: any }) 
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
-      for (const [pid, done] of [['dl', parent], ['dl-fork', child]]) {
+      for (const [pid, done] of [['dl', parent], ['dl-fork', child]] as const) {
         const again = await g.proc(pid, replica)
         assert.equal(again.exitCode, done.exitCode, pid)
         assert.equal(again.stdout, done.stdout, pid)

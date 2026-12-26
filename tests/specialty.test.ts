@@ -36,7 +36,7 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     })
     t.after(() => app.close())
     await app.sync()
-    const imports = await seedStandardModules((app.cas as any)) // each vendored package declares its own copy of the class
+    const imports = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
     assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
     await app.sync()
     const name = 'dev'
@@ -51,7 +51,7 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
       })) : null
     const { ref } = await putWasiToolPackage(app.cas, { name: pkgName, wasmBytes: readFileSync(path), libFiles })
     await installOsPackage(app, { name, pkgName, ref })
-    const run = async (cmd, exit = 0) => {
+    const run = async (cmd: string, exit = 0) => {
       const r = await runOnOs(app, { name, cmd })
       assert.equal(r.result?.exitCode, exit, [cmd, r.code, r.result?.stderr].join(' '))
       return r.result.stdout

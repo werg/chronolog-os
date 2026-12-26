@@ -26,7 +26,8 @@ import { join } from 'node:path'
 import { ContentAddressedStore, decodeTreeNode, MemoryBytesStore, parseCasRef, putWasiImage } from '@chronolog/peer-session/kernel'
 import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.ts'
 import { PYTHON_FUEL, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
-import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.ts'
+import { createKernelSession, procTreeKernelTransport, type KernelReply } from '../packages/wasm-os/src/notebook-kernel.ts'
+import type { JobSpec, OsApp } from '../packages/wasm-os/src/shapes.ts'
 import { PREINSTALLED_DIR, storeImageBuilds } from '../packages/wasm-os/src/os.ts'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.ts'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.ts'
@@ -49,11 +50,11 @@ const timeout = 3_600_000
  * interpreter as /pkg/python3, the committed libraries (pip, IPython) and the wheelhouse at
  * /pkg/wheels. Returns them and the interpreter's bytes as shipped there.
  */
-async function imagePackages(cas) {
-  const slot = imageSlot(imageDir)
-  slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(committed.libraries.map(lib => lib.name))
-  const house = readWheelhouse(wheelhouseDir)
-  const listed = files => Object.fromEntries(Object.keys(files).map(path => [path, '']))
+async function imagePackages(cas: ContentAddressedStore) {
+  const slot = imageSlot(present(imageDir))
+  slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(committed.libraries.map((lib: { name: string }) => lib.name))
+  const house = readWheelhouse(present(wheelhouseDir))
+  const listed = (files: Record<string, unknown>) => Object.fromEntries(Object.keys(files).map(path => [path, '']))
   const index = {
     format: PYTHON_IMAGE_FORMAT,
     python: { dir: 'python3', version: slot.version, source: slot.source, files: listed(slot.files) },
@@ -61,7 +62,7 @@ async function imagePackages(cas) {
     wheelhouse: { dir: 'python-wheels', source: house.source, files: listed(house.files) },
     jobBuilds: committed.jobBuilds,
   }
-  const readFile = async path => {
+  const readFile = async (path: string) => {
     if (path.startsWith('python3/')) return new Uint8Array(slot.files[path.slice('python3/'.length)])
     if (path.startsWith('python-wheels/')) return new Uint8Array(house.files[path.slice('python-wheels/'.length)])
     return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
@@ -71,7 +72,11 @@ async function imagePackages(cas) {
   return { packages: map, wasm: new Uint8Array(slot.files['bin/python3.wasm']) }
 }
 
-const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? `${out.ename}: ${out.evalue}`).join('')
+const text = (reply: KernelReply | null | undefined) => (reply?.outputs ?? []).map(out => {
+  if (out.output_type === 'stream') return out.text
+  if (out.output_type === 'error') return `${out.ename}: ${out.evalue}`
+  return String(out.data?.['text/plain'] ?? '')
+}).join('')
 
 test('%pip install numpy puts the wheels in the shared venv on the drive; the next cell, a second peer and a fresh peer import it', { timeout }, async t => {
   const shared = new MemoryBytesStore(), cas = new ContentAddressedStore({ store: shared })
@@ -90,9 +95,9 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   }] })).materialized()
   assert.equal(seeded.outcome, 'accepted')
   await g.app.sync()
-  const descriptorRef = osDevConfig(g.app).jobs.python.descriptor
-  const kernel = (app, window) => createKernelSession({
-    transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }), window, descriptorRef, cellFuel: CELL_FUEL,
+  const descriptorRef = (present(osDevConfig(g.app).jobs).python as JobSpec).descriptor
+  const kernel = (app: OsApp, window: string) => createKernelSession({
+    transport: procTreeKernelTransport(app, { simulate: input => present(app.simulate)(input) }), window, descriptorRef, cellFuel: CELL_FUEL,
   })
 
   // Nearest refusal: before the install, numpy is nowhere on the path.
@@ -118,7 +123,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
 
   // The files are on the drive, each step's as one writeTree, including the bytecode shipped in the wheel.
   const site = SITE.replace(/^\/mnt/u, '')
-  const names = async (app, path) => (await app.query('vfs', { query: 'readdir', arguments: { path } })).map(entry => entry.path.split('/').at(-1))
+  const names = async (app: OsApp, path: string) => (await app.query('vfs', { query: 'readdir', arguments: { path } }) as { path: string }[]).map(entry => entry.path.split('/').at(-1))
   assert.ok((await names(g.app, `${site}/numpy/linalg`)).includes('_umath_linalg.cpython-313-wasm32-wasi-threads.so'))
   assert.ok((await names(g.app, `${site}/scipy_openblas32`)).includes('_openblas.cpython-313-wasm32-wasi-threads.so'))
   // A freshly compiled file would have its own pages instead of the wheel's blob reference.

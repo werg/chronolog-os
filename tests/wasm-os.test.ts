@@ -80,7 +80,7 @@ function buildShoutWasm() {
 
 // Provision the host once, as a deployment does. The 60 s gate below
 // starts with a cold device and includes fetching everything it uses.
-let sharedContent, image
+let sharedContent: ReturnType<typeof contentInStore>, image: string
 test.before(async () => {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
@@ -106,7 +106,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
 
-  const open = async (identity, policy, attest = false) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, policy: NonNullable<NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>['policy']>, attest = false) => {
     const app = await LogApplicationSession.open({
       genesis,
       identity,
@@ -123,7 +123,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.id]), threshold: 1 }, false)
 
   try {
-    const std = await seedStandardModules((submitter.cas as any)) // each vendored package declares its own copy of the class
+    const std = await seedStandardModules(submitter.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
@@ -279,14 +279,14 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     // 7. Zero-exec trusting replica catches up on EVERYTHING without ever downloading chronolog-shell.wasm!
     // A write does not wait for what its claims name to reach the service, and a device that looks before it is there runs the step
     const { runs } = await submitter.exportHistory({ domain: 'os' })
-    const claims = runs.flatMap(run => run.entries).flatMap(({ entry }) => claimsIn((readEntry(decodeEntry((entry as Uint8Array))) as any)))
-    const results = [...new Set(contentResourceHashes(claims.map(({ outputRoot, context }) => ([outputRoot, context] as any))))]
+    const claims = runs.flatMap(run => run.entries).flatMap(({ entry }) => claimsIn(readEntry(decodeEntry(entry as Uint8Array)) as unknown as Parameters<typeof claimsIn>[0]))
+    const results = [...new Set(contentResourceHashes(claims.map(({ outputRoot, context }) => [outputRoot, context])))]
     assert.ok(results.length > 0, 'the writes claim what they computed')
     while ((await host.holdsContent(genesis.logId, results)).held.length < results.length) await new Promise(resolve => setTimeout(resolve, 20))
     await truster.caughtUp()
     assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
     assert.equal((await truster.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }))?.kind, 'file')
-    const trusterSql = await truster.query('db', { query: 'sql', arguments: { sql: 'SELECT COUNT(*) FROM tasks', params: [] } })
+    const trusterSql = await truster.query<{ rows: unknown[][] }>('db', { query: 'sql', arguments: { sql: 'SELECT COUNT(*) FROM tasks', params: [] } })
     assert.equal(trusterSql.rows[0][0], 2)
     assert.equal(await truster.cas.get(shellHash, 'public'), null, 'truster must NOT download chronolog-shell.wasm!')
     // 8. Shell ergonomics: heredocs (<<EOF), functions + local/return, $((...)) arithmetic, case/esac, regex grep -E, rg, awk, xargs!
@@ -382,10 +382,10 @@ test('a reopened session reuses the shell its store already holds and stores onl
   // Count writes of the shell's CAS nodes into the device's store.
   class CountingStore extends MemoryBytesStore {
     shellWrites = 0
-    note(key) { if (nodes.some(hash => key.endsWith('/' + hash))) this.shellWrites++ }
-    async put(key, bytes) { this.note(key); return super.put(key, bytes) }
-    async putMany(entries) { for (const entry of entries) this.note(entry.key); return super.putMany(entries) }
-    async conditionalBatch(condition, changes, options) { for (const change of changes) if (change.value) this.note(change.key); return super.conditionalBatch(condition, changes, options) }
+    note(key: string) { if (nodes.some(hash => key.endsWith('/' + hash))) this.shellWrites++ }
+    async put(key: string, bytes: Uint8Array) { this.note(key); return super.put(key, bytes) }
+    async putMany(entries: Parameters<MemoryBytesStore['putMany']>[0]) { for (const entry of entries) this.note(entry.key); return super.putMany(entries) }
+    async conditionalBatch(condition: Parameters<MemoryBytesStore['conditionalBatch']>[0], changes: Parameters<MemoryBytesStore['conditionalBatch']>[1], options?: Parameters<MemoryBytesStore['conditionalBatch']>[2]) { for (const change of changes) if (change.value) this.note(change.key); return super.conditionalBatch(condition, changes, options) }
   }
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
@@ -399,7 +399,7 @@ test('a reopened session reuses the shell its store already holds and stores onl
     store.shellWrites = 0
     return app
   }
-  const up = async (app, name) => {
+  const up = async (app: LogApplicationSession, name: string) => {
     const out = await runOnOs(app, { name, cmd: 'echo up' })
     assert.equal(out.result?.stdout, 'up\n', out.code ?? out.result?.stderr)
   }

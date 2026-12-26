@@ -32,13 +32,15 @@ export const upstream = Object.freeze({
     sha256: '0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b' },
 })
 export const defaultUpstreamDir = () => process.env.CHESS_UPSTREAM_DIR || join(repo, 'artifacts/desktop/chess-upstream')
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+type ChessUpstreamFiles = Record<'glue' | 'wasm' | 'source' | 'license', { path: string, bytes: Buffer }>
 
 // Reuses verified files. A mismatching download never replaces a good copy.
-export async function fetchUpstream(directory = defaultUpstreamDir()) {
+export async function fetchUpstream(directory = defaultUpstreamDir()): Promise<ChessUpstreamFiles> {
   await mkdir(directory, { recursive: true })
-  const files: Record<string, { path: string, bytes: Buffer }> = {}
-  for (const [key, { name, url, sha256: expected }] of Object.entries(upstream)) {
+  const files = {} as ChessUpstreamFiles
+  for (const [key, { name, url, sha256: expected }] of Object.entries(upstream) as [keyof ChessUpstreamFiles, (typeof upstream)[keyof typeof upstream]][]) {
     const path = join(directory, name)
     let bytes = await readFile(path).catch(() => null)
     if (!bytes || sha256(bytes) !== expected) {
@@ -56,12 +58,17 @@ export async function fetchUpstream(directory = defaultUpstreamDir()) {
   return files
 }
 
-const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-const inlineScript = code => code.replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!--')
+const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const inlineScript = (code: string) => code.replaceAll('</script', '<\\/script').replaceAll('<!--', '<\\!--')
 
-async function bundle(tendriller) {
+async function bundle(tendriller: string) {
   const helpers = resolve(tendriller, 'docs/tutorial/shared/helpers')
-  const { build } = createRequire(resolve(tendriller, 'package.json'))('esbuild')
+  const { build } = createRequire(resolve(tendriller, 'package.json'))('esbuild') as {
+    build: (options: Record<string, unknown>) => Promise<{
+      outputFiles: { text: string }[]
+      metafile: { inputs: Record<string, unknown> }
+    }>
+  }
   const result = await build({
     absWorkingDir: repo, entryPoints: [join(here, 'chess-view.ts')], bundle: true, minify: true,
     format: 'iife', target: 'es2022', write: false, metafile: true, legalComments: 'none',
@@ -80,7 +87,7 @@ async function bundle(tendriller) {
   return { code: result.outputFiles[0].text, packages: [...packages].sort() }
 }
 
-async function notices(packages, license) {
+async function notices(packages: string[], license: string) {
   const parts = [`Chess for Chronolog Desktop
 The app (scripts/desktop-apps/chess*.mjs in Chronolog OS) is MIT licensed; its
 bundled code is readable in this page. It runs offline: the engine's only
@@ -111,10 +118,10 @@ Cburnett, CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/).`]
   return parts.join('\n\n────────\n\n')
 }
 
-const sprite = (id, svg) => `<div id="${id}" aria-hidden="true" style="position:absolute;transform:scale(0)">` +
+const sprite = (id: string, svg: string) => `<div id="${id}" aria-hidden="true" style="position:absolute;transform:scale(0)">` +
   svg.replace(/^<\?xml[^>]*\?>/, '') + '</div>'
 
-export async function buildChess(tendriller, files) {
+export async function buildChess(tendriller: string, files: ChessUpstreamFiles) {
   const view = await bundle(tendriller)
   for (const name of ['node_modules/chess.js', 'node_modules/cm-chessboard'])
     if (!view.packages.includes(name)) throw Error('Missing bundled package ' + name)
@@ -241,7 +248,7 @@ pre{white-space:pre-wrap;font-size:11.5px}
 #board{width:min(100%,92dvh)}aside{padding:4px 12px 12px;overflow:visible}#moves{max-height:30dvh}}
 `
 
-export async function writeChess(tendriller, files) {
+export async function writeChess(tendriller: string, files: ChessUpstreamFiles) {
   const { page, packages } = await buildChess(tendriller, files)
   // The page's external assets directory: build.ts pins what is there by sha256 (desktop-assets.mjs)
   const destination = templateDirs(tendriller).external

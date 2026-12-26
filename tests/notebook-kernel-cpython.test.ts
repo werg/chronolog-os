@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROCESSES_V1 } from '@chronolog/materializer'
-import { KERNEL_ARGS, createKernelSession, encodeKernelRequest, kernelReply, parseKernelFrames, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.ts'
+import { KERNEL_ARGS, createKernelSession, encodeKernelRequest, kernelReply, parseKernelFrames, procTreeKernelTransport, type KernelName, type KernelReply } from '../packages/wasm-os/src/notebook-kernel.ts'
+import type { OsApp, OsConfig } from '../packages/wasm-os/src/shapes.ts'
 import { imagePythonPackages, openJobOs, pythonJobProgram } from './job-helpers.ts'
 import { PYTHON_FUEL, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { readFileSync } from 'node:fs'
@@ -40,7 +41,7 @@ const cells = [
   ['silent', '42;'],
 ]
 
-async function runKernel(cas, python3, stdin, intentId = 'a'.repeat(64), env = {}) {
+async function runKernel(cas: Parameters<typeof executeWasiProcV3>[0]['cas'], python3: string, stdin: string, intentId = 'a'.repeat(64), env: Record<string, string> = {}) {
   const { output } = (await executeWasiProcV3({
     cas, partition: 'public', context: {},
     inputs: { args: [...KERNEL_ARGS], stdin, intentId, timeMs: 1_765_720_000_000, env },
@@ -48,16 +49,16 @@ async function runKernel(cas, python3, stdin, intentId = 'a'.repeat(64), env = {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python3,
       packages: { python3 }, maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_500_000_000,
     },
-  }) as { output: any })
+  }) as unknown as { output: { exitCode: number, stdout: string, [key: string]: unknown } })
   return output
 }
 
 test('the kernel driver runs cells on the image\'s CPython and answers with nbformat outputs', {
   timeout: 240000,
 }, async () => {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 128 * 1024 * 1024 })
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 128 * 1024 * 1024 }) as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
   // Only /pkg/python3: the image's libraries (IPython among them) are not mounted.
-  const python = (await imagePythonPackages(cas)).python3
+  const python = (await imagePythonPackages(cas as unknown as Parameters<typeof imagePythonPackages>[0])).python3
   const stdin = cells.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell, source })).join('') + 'not json\n'
   const output = await runKernel(cas, python, stdin)
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
@@ -65,7 +66,7 @@ test('the kernel driver runs cells on the image\'s CPython and answers with nbfo
   assert.deepEqual(frames[0], { type: 'ready', implementation: 'python', python: imagePythonVersion(), execution_count: 0 },
     'without IPython mounted, the standard library runs the cells')
   // Each reply, read as the Desktop reads a kernel that waits for its next line.
-  const reply = i => kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i)
+  const reply = (i: number) => present(kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i))
   const [setup, stream, rich, error, after, exit, input, random, silent] = cells.map((_, i) => reply(i))
   assert.deepEqual(setup.outputs, [{ output_type: 'execute_result', execution_count: 1, data: { 'text/plain': '2' }, metadata: {} }])
   assert.deepEqual(stream.outputs, [
@@ -103,8 +104,8 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
   timeout: 240000,
 }, async () => {
   // each vendored package declares its own copy of the store class
-  const cas = (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as any)
-  const packages = await imagePythonPackages(cas)
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
+  const packages = await imagePythonPackages(cas as unknown as Parameters<typeof imagePythonPackages>[0])
   const requests = [
     ['a', 'x = 6*7\nx'],
     ['b', 'from IPython.display import HTML, display\ndisplay(HTML("<b>hi</b>"))\nprint("out")\nx + 1'],
@@ -119,10 +120,10 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3, processes: WASI_PROC_V3_PROCESSES_V1,
       packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 12_000_000_000,
     },
-  }) as { output: any })
+  }) as unknown as { output: { exitCode: number, stdout: string, [key: string]: unknown } })
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
   assert.equal(parseKernelFrames(output.stdout)[0].implementation, 'ipython')
-  const reply = i => kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i)
+  const reply = (i: number) => present(kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i))
   assert.equal(present(reply(0).outputs[0].data)['text/plain'], '42')
   assert.deepEqual(reply(1).outputs.map(out => out.output_type === 'stream' ? out.text : present(out.data)['text/html'] ?? present(out.data)['text/plain']),
     ['<b>hi</b>', 'out\n', '43'], 'display, print and the result keep their order')
@@ -136,18 +137,24 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
 }, async t => {
   const QUANTUM_FUEL = 100_000_000
   const g = await openJobOs(t, async cas => {
-    const packages = await imagePythonPackages(cas)
+    const packages = await imagePythonPackages(cas as unknown as Parameters<typeof imagePythonPackages>[0])
     const descriptor = await putJobProgram(cas, pythonJobProgram(), { packages: { python3: packages.python3 }, maxFuel: PYTHON_FUEL })
     return { python: { descriptor, maxFuel: PYTHON_FUEL } }
   })
   assert.ok(g.app.session.authority)
 
-  const descriptorRef = (present(g.app.session.authority.latest().registers.bindings.get('os/dev')).config as any).jobs.python.descriptor // the config is a JSON value
-  const makeKernel = (app, win) => createKernelSession({
-    transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }),
+  const osCfg = present(g.app.session.authority.latest().registers.bindings.get('os/dev')).config as OsConfig
+  const pyJob = present(osCfg.jobs).python
+  const descriptorRef = typeof pyJob === 'string' ? pyJob : pyJob.descriptor
+  const makeKernel = (app: OsApp, win: string) => createKernelSession({
+    transport: procTreeKernelTransport(app, { simulate: input => present(app.simulate)(input) }),
     window: win, descriptorRef, cellFuel: PYTHON_FUEL, quantumFuel: QUANTUM_FUEL,
   })
-  const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? `${out.ename}: ${out.evalue}`).join('')
+  const text = (reply: KernelReply | null | undefined) => (reply?.outputs ?? []).map(out => {
+    if (out.output_type === 'stream') return out.text
+    if (out.output_type === 'error') return `${out.ename}: ${out.evalue}`
+    return String(out.data?.['text/plain'] ?? '')
+  }).join('')
 
   // Peer A spawns the shared CPython kernel and sets state
   const peerA = makeKernel(g.app, 'shared-nb')
@@ -156,7 +163,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   assert.equal(text(first.reply), '40')
   // The process tree records the run: its signer, and the digest of the reply the cell shows
   const recorded = present(kernelRunOf(await g.app.query('procs', { query: 'get', arguments: { pid: first.kernel.pid } }), 'run-c1'))
-  const sha = text => createHash('sha256').update(text).digest('hex')
+  const sha = (input: string) => createHash('sha256').update(input).digest('hex')
   assert.deepEqual([recorded?.cell, recorded?.source, recorded?.reply], ['c1', sha('x = 40\nx'), sha(replyText(first.reply.outputs))],
     "the real process tree records the run's source and reply")
   assert.equal(typeof recorded.fact, 'string', 'and the fact that delivered it')
@@ -179,7 +186,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
   assert.equal(text(cont.reply), '42')
 
   // Peer B continues on the exact same live CPython kernel, inheriting Peer A's variables
-  const third = await peerB.execute({ named: (cont.kernel as import('../packages/wasm-os/src/notebook-kernel.ts').KernelName), cell: 'c3', source: 'x + 8' })
+  const third = await peerB.execute({ named: cont.kernel as KernelName, cell: 'c3', source: 'x + 8' })
   assert.equal(text(third.reply), '50', 'Peer B inherits Peer A heap state from the shared CPython checkpoint')
 
   // A reply longer than a step's output (a plot) shows whole (notebook-long-reply.test.ts)

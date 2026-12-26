@@ -5,14 +5,36 @@ export const width = 320
 export const height = 200
 export const ticRate = 35
 
-function validInteger(value, minimum, maximum, field) {
-  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+interface DoomRuntime {
+  _chronolog_start: (episode: number, map: number, skill: number, seat: number, seats: number) => number
+  _chronolog_tick: (...args: number[]) => number
+  _chronolog_frame: () => number
+  _chronolog_player: (seat: number) => number
+  _chronolog_digest: () => bigint
+  _chronolog_sounds: () => number
+  _chronolog_sound_name: (index: number) => number
+  HEAP32: Int32Array
+  HEAPU8: Uint8Array
+}
+interface DoomCapture {
+  start: (factory: unknown, options: Record<string, unknown>) => Promise<DoomRuntime>
+  input: (path: string, bytes: Uint8Array, digest: string) => void
+  frame: (events: unknown[], step: () => number) => number
+  save: (app: { tic: number, seats: number }) => Uint8Array
+  restore: (bytes: Uint8Array, check: (app: { tic?: number, seats?: number } | undefined) => void) => { tic: number }
+}
+declare const doomWasm: Record<string, unknown>
+declare const createDoomModule: unknown
+declare function emscriptenCapture(options: Record<string, unknown>): DoomCapture
+
+function validInteger(value: unknown, minimum: number, maximum: number, field: string): number {
+  if (!Number.isInteger(value) || (value as number) < minimum || (value as number) > maximum) {
     throw new RangeError(`${field} must be an integer from ${minimum} through ${maximum}`)
   }
-  return value
+  return value as number
 }
 
-function checkFreedoom(wad, map) {
+function checkFreedoom(wad: unknown, map: number): asserts wad is Uint8Array<ArrayBuffer> {
   if (!(wad instanceof Uint8Array) || wad.length < 12 || String.fromCharCode(...wad.subarray(0, 4)) !== 'IWAD') {
     throw new Error('Expected the Freedoom Phase 2 IWAD')
   }
@@ -34,7 +56,16 @@ function checkFreedoom(wad, map) {
   if (!freedoom || !level) throw new Error(`The Freedoom WAD must contain ${requested}`)
 }
 
-function command(input) {
+export interface DoomInput {
+  forward?: number
+  side?: number
+  turn?: number
+  weapon?: number
+  fire?: boolean
+  use?: boolean
+}
+
+function command(input: DoomInput | null | undefined) {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Expected a player input')
   const forward = validInteger(input.forward ?? 0, -50, 50, 'forward')
   const side = validInteger(input.side ?? 0, -40, 40, 'side')
@@ -51,7 +82,7 @@ function command(input) {
 // seats marines (2 to 4) play co-op from the map's player starts. seat picks
 // whose view frame() shows; the simulation is the same for every seat.
 export interface CreateEngineOptions {
-  wad?: any
+  wad?: Uint8Array | ArrayBuffer
   seat?: number
   seats?: number
   episode?: number
@@ -75,14 +106,14 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
   capture.input('/freedoom2.wad', wad, wadDigest)
   if (!runtime._chronolog_start(episode, map, skill, seat, seats)) throw new Error(`The map is missing one of its ${seats} cooperative starts`)
   let tic = 0
-  function player(seatNumber) {
+  function player(seatNumber: number) {
     const offset = runtime._chronolog_player(seatNumber) / 4
     const [x, y, z, angle, health, armor, weapon, ammo, alive, kills] = runtime.HEAP32.subarray(offset, offset + 10)
     return { x: x / 65536, y: y / 65536, z: z / 65536, angle: angle >>> 0, health, armor, weapon, ammo, alive: !!alive, kills }
   }
   // Sound names by the engine's sfx index, read once each from its table (S_sfx)
-  const soundNames = new Map()
-  function soundName(index) {
+  const soundNames = new Map<number, string>()
+  function soundName(index: number) {
     if (!soundNames.has(index)) {
       let at = runtime._chronolog_sound_name(index), name = ''
       while (runtime.HEAPU8[at] && name.length < 8) name += String.fromCharCode(runtime.HEAPU8[at++])
@@ -93,7 +124,7 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
   return {
     get tic() { return tic },
     width, height, ticRate,
-    tick({ inputs, render = true }: { inputs?: any, render?: boolean } = {}) {
+    tick({ inputs, render = true }: { inputs?: DoomInput[], render?: boolean } = {}) {
       if (!Array.isArray(inputs) || inputs.length !== seats) throw new TypeError(`Each tic needs ${seats} inputs`)
       const commands = Array.from({ length: 4 }, (_, i) => i < seats ? command(inputs[i]) : [0, 0, 0, 0]).flat()
       tic = capture.frame([], () => runtime._chronolog_tick(...commands, render ? seat : -1))
@@ -104,9 +135,9 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
     save() { return capture.save({ tic, seats }) },
     // Restores a save from any seat with the same WAD. The frame shows the
     // saved view until the next rendered tic.
-    restore(bytes) {
-      tic = capture.restore(bytes, app => {
-        if (!Number.isSafeInteger(app?.tic) || app.tic < 0) throw new Error('Invalid Freedoom checkpoint tic')
+    restore(bytes: Uint8Array) {
+      tic = capture.restore(bytes, (app: { tic?: number; seats?: number } | undefined) => {
+        if (!app || !Number.isSafeInteger(app.tic) || (app.tic as number) < 0) throw new Error('Invalid Freedoom checkpoint tic')
         if (app.seats !== seats) throw new Error(`The checkpoint has ${app.seats} seats, this engine ${seats}`)
       }).tic
       return tic

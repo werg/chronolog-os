@@ -28,7 +28,7 @@ test('Tree-sitter syntax, outlines, exact capture ranges and structural source e
   await createOs(app, { name: 'dev' })
   const wasmBytes = readFileSync(new URL('../packages/wasm-os-tools/artifacts/tree-sitter.wasm', import.meta.url))
   await installOsPackage(app, { name: 'dev', pkgName: 'tree-sitter', wasmBytes })
-  const run = async (cmd, stdin: string | null = null, code = 0) => {
+  const run = async (cmd: string, stdin: string | null = null, code = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin })
     assert.equal(op.result?.exitCode, code, [cmd, op.code, op.result?.stderr].join(' '))
     return op.result
@@ -37,7 +37,7 @@ test('Tree-sitter syntax, outlines, exact capture ranges and structural source e
   const py = '# café\nclass Task:\n    def before(self):\n        return "before"\n'
   await run('mkdir work && cat > work/example.py', py)
   const symbols = JSON.parse((await run('cd work && tree-sitter outline example.py')).stdout)
-  assert.deepEqual(symbols.map(s => [s.capture, s.text]), [['class', 'Task'], ['function', 'before']])
+  assert.deepEqual(symbols.map((s: { capture: string, text: string }) => [s.capture, s.text]), [['class', 'Task'], ['function', 'before']])
   assert.deepEqual(symbols[1].start, [2, 8])
   assert.equal(symbols[1].startByte, Buffer.byteLength(py.slice(0, py.indexOf('before'))))
   assert.equal(symbols[1].endByte - symbols[1].startByte, 6)
@@ -59,7 +59,7 @@ test('Tree-sitter syntax, outlines, exact capture ranges and structural source e
   ]
   for (const [lang, source, expected] of examples) {
     const r = await run('tree-sitter outline --lang ' + lang + ' -', source)
-    assert.deepEqual(JSON.parse(r.stdout).map(s => s.text), expected, lang)
+    assert.deepEqual(JSON.parse(r.stdout).map((s: { text: string }) => s.text), expected, lang)
   }
   assert.deepEqual(JSON.parse((await run('tree-sitter check --lang rs', 'fn main() {}')).stdout), [])
   const errors = JSON.parse((await run('tree-sitter check --lang py', 'def bad(:', 1)).stdout)

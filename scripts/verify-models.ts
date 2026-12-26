@@ -7,16 +7,16 @@ import { processWakeup } from '../verification/tla/observations.ts'
 
 // One model is checked against the real code: its expected result for every input is computed in
 // the model, and what the code really answers is appended to the configuration.
-const observations = { ProcessWakeup: processWakeup }
+const observations: Record<string, () => Promise<string>> = { ProcessWakeup: processWakeup }
 
 const dir = new URL('../verification/tla/', import.meta.url)
 const models = (await readdir(dir)).filter(f => f.endsWith('.tla')).map(f => f.slice(0, -4)).sort()
 assert.ok(models.length > 0, 'no models')
 
-function verifyBudget({ distinctStates, depth }: { distinctStates?: any, depth?: any }) {
+function verifyBudget({ distinctStates, depth }: { distinctStates: number; depth: number }) {
   assert.ok(distinctStates <= 10_000 && depth <= 64, 'TLA+ exploration exceeded its budget')
 }
-async function explore(source, config) {
+async function explore(source: string, config: ReturnType<typeof parseConfig>) {
   const result = await check({
     source, config, workers: 1, seed: 0n, coverage: 1,
     onProgress(event) {
@@ -28,7 +28,7 @@ async function explore(source, config) {
   return result
 }
 
-function detail(result) {
+function detail(result: Awaited<ReturnType<typeof explore>>) {
   return result.failure?.message ?? JSON.stringify(result.violation ?? result.status,
     (_, value) => typeof value === 'bigint' ? String(value) : value, 2)
 }

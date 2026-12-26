@@ -27,6 +27,7 @@ import { PREINSTALLED_DIR, preinstalledPackages } from '../packages/wasm-os/src/
 import { PYTHON_FUEL, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { pythonJobs } from '../scripts/build-job-programs.ts'
 import { interpreterJobProgram, openJobOs } from './job-helpers.ts'
+import type { Cas } from '../packages/wasm-os/src/shapes.ts'
 
 const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
 assert.ok(index.python.files['include/python3.13/Python.h'], 'the image\'s Python has no C headers: build it from the dynamic interpreter')
@@ -39,30 +40,30 @@ const SO = 'mmh3.cpython-313-wasm32-wasi-threads.so'
 const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
 const BUILT = /Created wheel for mmh3: filename=mmh3-5\.3\.2-cp313-cp313-wasi_0_0_0_wasm32\.whl size=\d+ sha256=([0-9a-f]{64})/u
 
-async function buildOs(t) {
-  const g = await openJobOs(t, async cas => {
+async function buildOs(t: test.TestContext) {
+  const g = await openJobOs(t, async (cas: Cas) => {
     const packages = await preinstalledPackages(cas)
     assert.ok(packages.python3 && packages.cc && packages.pip && packages.wheels, Object.keys(packages).join(' '))
     const wasm = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', index.python.dir, 'bin/python3.wasm')))
     const program = await interpreterJobProgram(wasm)
     const descriptor = await putJobProgram(cas, program, { image: await putWasiImage(cas, packages), maxFuel: PYTHON_FUEL })
-    const entries = pythonJobs('unused', 'unused')
-    const entry = name => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
+    const entries = pythonJobs('unused', 'unused') as Record<string, { argv: string[], env: Record<string, string>, maxFuel: number }>
+    const entry = (name: string) => ({ descriptor, argv: entries[name].argv, env: entries[name].env, maxFuel: entries[name].maxFuel })
     return { python: entry('python'), pip: entry('pip') }
   })
-  const put = async (path, bytes) => {
+  const put = async (path: string, bytes: Uint8Array) => {
     const done = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64') } } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
     await g.app.sync()
   }
   /** Run argv as a job to its end; returns the process. */
-  const run = async (argv, pid) => {
+  const run = async (argv: string[], pid: string) => {
     await g.exec(argv, pid, { operationId: `exec.${pid}` })
     const proc = await g.settle(pid)
     assert.equal(proc?.status, 'exited', JSON.stringify(proc)?.slice(-2000))
-    t.diagnostic(`${pid}: ${JSON.stringify(proc.usage ?? null)}`)
-    return proc
+    t.diagnostic(`${pid}: ${JSON.stringify((proc as { usage?: unknown }).usage ?? null)}`)
+    return proc as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   }
   return { ...g, put, run }
 }
@@ -75,8 +76,8 @@ test('pip builds mmh3 from its sdist in the OS with the image\'s cc; the next Py
   assert.equal(built.exitCode, 0, built.stdout + built.stderr)
   const [, wheelSha] = BUILT.exec(built.stdout) ?? assert.fail(built.stdout)
   assert.match(built.stdout, /^Successfully installed mmh3-5\.3\.2\r?$/mu)
-  const so = await g.app.query('vfs', { query: 'readRange', arguments: { path: `${SITE.replace(/^\/mnt/u, '')}/${SO}`, encoding: 'base64' } })
-  assert.ok(so?.size > 8, 'the side module is in the user site on the shared drive')
+  const so = await g.app.query<{ size: number }>('vfs', { query: 'readRange', arguments: { path: `${SITE.replace(/^\/mnt/u, '')}/${SO}`, encoding: 'base64' } })
+  assert.ok(so.size > 8, 'the side module is in the user site on the shared drive')
   // Reference-backed files carry no inline base64. Read the actual bytes in a fresh guest.
   const imported = await g.run(['python', '-c', [
     'import mmh3',

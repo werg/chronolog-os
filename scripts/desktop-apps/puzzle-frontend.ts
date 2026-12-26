@@ -8,7 +8,7 @@ import { puzzleTrace } from './puzzle-trace.ts'
 import { classifyModule, formatReport } from './emport/classify.ts'
 import { exposeWasmGlobals, wasmCheckpoint } from './emport/wasm.ts'
 
-function replaceOnce(source, marker, replacement) {
+function replaceOnce(source: string, marker: string, replacement: string) {
   const at = source.indexOf(marker)
   if (at < 0 || source.indexOf(marker, at + marker.length) >= 0) {
     throw new Error(`Unexpected upstream puzzle frontend marker ${marker}`)
@@ -189,7 +189,7 @@ const standaloneHistory = String.raw`
     }
 `
 
-export async function patchPuzzleFrontend(source) {
+export async function patchPuzzleFrontend(source: string) {
   const pre = join(source, 'emccpre.js')
   const lib = join(source, 'emcclib.js')
   const engine = join(source, 'emcc.c')
@@ -264,9 +264,9 @@ export async function patchPuzzleFrontend(source) {
 
 // The puzzle adapter saves what the frontend's js_* library touches. Any
 // other import must be one the capture knows, or the build stops.
-const puzzleFrontend = { name: 'puzzle-frontend', keep: [[/^js_/, 'Puzzle frontend: the adapter saves canvases, timer and controls']] }
+const puzzleFrontend = { name: 'puzzle-frontend', keep: [[/^js_/, 'Puzzle frontend: the adapter saves canvases, timer and controls'] as [RegExp, string]] }
 
-export function embedPuzzleExecutable(js, wasm) {
+export function embedPuzzleExecutable(js: string, wasm: Uint8Array) {
   const { binary, globals } = exposeWasmGlobals(wasm)
   const report = classifyModule({ wasm: binary, glue: js, adapters: [puzzleFrontend] })
   if (report.blockers.length || report.guarded.length) {

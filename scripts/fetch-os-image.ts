@@ -29,14 +29,14 @@ export const OS_IMAGE_FILES_FORMAT = 'chronolog-os-image-files/v1'
 export const OS_IMAGE_INDEX = 'image-files.json'
 const STAMP = '.image-fetched'
 const HEX64 = /^[0-9a-f]{64}$/u
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const fail = (code, cause?) => { throw new Error(code, cause === undefined ? undefined : { cause }) }
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const fail = (code: string, cause?: unknown): never => { throw new Error(code, cause === undefined ? undefined : { cause }) }
 
 /**
  * Whether `path` (below packages/nix-autoport/) is one of the image's fetched files: everything in
  * artifacts/ except the Clang toolchain (fetched by fetch-clang-image.ts) and the jobs.
  */
-export function isImageFile(path) {
+export function isImageFile(path: string) {
   if (path.startsWith('jobs/')) return true
   if (!path.startsWith('artifacts/')) return false
   const top = path.split('/')[1]
@@ -106,7 +106,7 @@ export function imageGap(dir: string, index: ImageFilesIndex) {
 }
 
 /** The first indexed file missing from `dir` (or, with `verify`, differing from the index), else null. */
-export function firstImageDrift(dir, index, { verify = false } = {}) {
+export function firstImageDrift(dir: string, index: Pick<ImageFilesIndex, 'files'>, { verify = false } = {}) {
   for (const [file, digest] of Object.entries(index.files)) {
     const path = join(dir, file)
     if (!existsSync(path)) return `${file} missing`
@@ -137,7 +137,7 @@ export function firstLocalChange(dir: string, indexes: readonly Pick<ImageFilesI
  * The image's files in `archive` (bytes), checked: the archive against `index.archive.sha256`, then
  * each file against `index.files`. Returns Map(path below packages/nix-autoport → { data, mode }).
  */
-export function unpackOsImage(archive, index) {
+export function unpackOsImage(archive: Uint8Array, index: Pick<ImageFilesIndex, 'archive' | 'files'>) {
   if (sha256(archive) !== index.archive.sha256) fail('OS_IMAGE_ARCHIVE_DIGEST_MISMATCH')
   const files = new Map()
   for (const entry of readTar(decompress(archive), 'OS_IMAGE')) {
@@ -155,7 +155,7 @@ export function unpackOsImage(archive, index) {
  * beside it first, so a refused archive changes nothing, and remove the image directories they do
  * not fill. Executable modes in the archive are kept.
  */
-export function installOsImage(files, dir) {
+export function installOsImage(files: Map<string, { data: Uint8Array; mode: number }>, dir: string) {
   const tops = new Map()
   for (const [path, file] of files) {
     const parts = path.split('/')
@@ -196,7 +196,7 @@ export function imageCacheDir(env = process.env) {
   return join(env.XDG_CACHE_HOME ? resolve(env.XDG_CACHE_HOME) : join(homedir(), '.cache'), 'chronolog-os', 'os-image')
 }
 
-async function readArchive(source) {
+async function readArchive(source: string): Promise<Uint8Array> {
   if (!/^https:\/\//u.test(source)) return new Uint8Array(readFileSync(resolve(source)))
   const response = await fetch(source)
   if (!response.ok) fail(`OS_IMAGE_ARCHIVE_FETCH:${response.status}:${source}`)

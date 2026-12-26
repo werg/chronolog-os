@@ -9,6 +9,10 @@ import { COMMAND_SENDERS, putJobProgram } from '../packages/wasm-os/src/jobs.ts'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.ts'
 import { createProcTreeDriver, deliverToProc, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
 import { continuationProgram, openJobOs } from './job-helpers.ts'
+import type { LogSubmission } from '@chronolog/peer-session'
+type LogSubmissionUpdate = LogSubmission['updates'][number]
+import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
+import type { DeriveOptions } from './helpers.ts'
 import { present } from './present.ts'
 
 /** awk counts for a while, writes a file and counts on. */
@@ -27,7 +31,7 @@ test('a job\'s files are saved at its start, by its steps and by the driver, on 
   assert.equal(p.status, 'yielded')
   const saved = [p.savedStep]
   for (let n = 0; n < 32 && p.status === 'yielded'; n++) {
-    p = present(await stepProc(app, { pid: 'steps', proc: (p as any), attest: true }))
+    p = present(await stepProc(app, { pid: 'steps', proc: p as ProcRecord, attest: true }))
     saved.push(p.savedStep)
   }
   assert.equal(p.status, 'exited')
@@ -45,15 +49,15 @@ test('a job\'s files are saved at its start, by its steps and by the driver, on 
   const branch = await app.branch({ domain: 'os' })
   t.after(() => branch.close())
   const { execOnOs } = await import('../packages/wasm-os/src/jobs.ts')
-  let own = present(await execOnOs((branch as any), { name: 'dev', argv: program('own.txt'), pid: 'own', tty: { cols: 80, rows: 24 }, cwd: '/mnt' }))
-  for (let n = 0; n < 32 && own.status === 'yielded'; n++) own = present(await stepProc((branch as any), { pid: 'own', proc: (own as any) }))
-  assert.equal((await file('/own.txt', (branch as any))).text, 'hi\n')
+  let own = present(await execOnOs(branch as unknown as OsApp, { name: 'dev', argv: program('own.txt'), pid: 'own', tty: { cols: 80, rows: 24 }, cwd: '/mnt' }))
+  for (let n = 0; n < 32 && own.status === 'yielded'; n++) own = present(await stepProc(branch as unknown as OsApp, { pid: 'own', proc: own as ProcRecord }))
+  assert.equal((await file('/own.txt', branch as unknown as Parameters<typeof file>[1])).text, 'hi\n')
 })
 
 test('each part of an operation brings its own files once, and a drive that refuses one refuses the step', { timeout: 300_000 }, async t => {
   const { app, open, exec, proc, file } = await openJobOs(t, jobs)
   const deliver = (data: string) => ({ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid: 'lines', kind: 'stdin', data, step: true } } })
-  const submit = async (...updates: any[]) => (await app.submit({ updates })).materialized()
+  const submit = async (...updates: LogSubmissionUpdate[]) => (await app.submit({ updates })).materialized()
   // Each line names a file, which awk writes at once
   assert.equal(present(await exec(['awk', '{ print "hi" > $1; close($1) }'], 'lines')).status, 'waiting')
   const versions = async (...paths: string[]) => Promise.all(paths.map(async path => (await file(path)).version))
@@ -76,8 +80,8 @@ test('each part of an operation brings its own files once, and a drive that refu
   assert.equal(await file('/f'), null, 'nothing of a refused operation is kept')
   assert.equal(present(await proc('lines')).stateRoot, before.stateRoot, 'the program stands where it was')
   await app.sync()
-  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }]) {
-    const replica = await open((derive as any))
+  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }] as DeriveOptions[]) {
+    const replica = await open(derive)
     t.after(() => replica.close())
     await replica.caughtUp()
     for (const path of ['/a', '/b', '/c']) assert.equal((await file(path, replica)).text, 'hi\n')
@@ -92,14 +96,14 @@ test('what a job writes to a topic arrives with the step that wrote it, its star
   await app.sync()
   const migrated = await (await app.submit({ updates: [{ topic: 'db', command: 'migrate', input: { command: 'migrate', arguments: { statements: ['CREATE TABLE t (v INTEGER)'] } } }] })).materialized()
   assert.equal(migrated.outcome, 'accepted', migrated.rejectionCode ?? undefined)
-  const rows = async (session = app) => (await session.query('db', { query: 'sql', arguments: { sql: 'SELECT v FROM t ORDER BY v' } })).rows.flat()
+  const rows = async (session = app) => (await session.query<{ rows: unknown[][] }>('db', { query: 'sql', arguments: { sql: 'SELECT v FROM t ORDER BY v' } })).rows.flat()
   const insert = (table: string, v: number) => `print "INSERT INTO ${table} VALUES (${v});" > "/db/db/exec"; close("/db/db/exec");`
   const count = 'for (i = 0; i < 1500000; i++) s += i;'
 
   let p = present(await exec(['awk', `BEGIN { ${insert('t', 1)} ${count} ${count} ${insert('t', 2)} }`], 'job', { writes: ['db'] }))
   assert.equal(p.status, 'yielded')
   assert.deepEqual(await rows(), [1], 'the job\'s start wrote it')
-  for (let n = 0; n < 32 && p.status === 'yielded'; n++) p = present(await stepProc(app, { pid: 'job', proc: (p as any), attest: true }))
+  for (let n = 0; n < 32 && p.status === 'yielded'; n++) p = present(await stepProc(app, { pid: 'job', proc: p as ProcRecord, attest: true }))
   assert.equal(p.status, 'exited')
   assert.deepEqual(await rows(), [1, 2])
 
@@ -107,8 +111,8 @@ test('what a job writes to a topic arrives with the step that wrote it, its star
   assert.deepEqual(await rows(), [1, 2, 3], 'one that ends as it starts')
   await assert.rejects(exec(['awk', `BEGIN { ${insert('nope', 4)} }`], 'refused', { writes: ['db'] }), /OS_EXEC_REFUSED/u)
   assert.equal(await proc('refused'), null, 'a job whose write is refused did not start')
-  for (const policy of [{ mode: 'execute' }, { mode: 'trust', trustedSigners: '*', threshold: 1 }]) {
-    const replica = await open(({ policy } as any))
+  for (const policy of [{ mode: 'execute' }, { mode: 'trust', trustedSigners: '*', threshold: 1 }] as NonNullable<DeriveOptions['policy']>[]) {
+    const replica = await open({ policy })
     t.after(() => replica.close())
     await replica.caughtUp()
     assert.deepEqual(await rows(replica), [1, 2, 3])

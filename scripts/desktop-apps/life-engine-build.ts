@@ -11,9 +11,19 @@ import { gzipSync } from 'node:zlib'
 // binaryen's typings lack Features.BulkMemoryOpt, which its runtime has
 import binaryenModule from 'binaryen'
 
-const binaryen = (binaryenModule as any)
+interface BinaryenModule {
+  setFeatures: (features: number) => void
+  validate: () => boolean
+  emitBinary: () => Uint8Array
+  dispose: () => void
+}
+interface BinaryenApi {
+  parseText: (text: string) => BinaryenModule
+  Features: { MVP: number, BulkMemory: number, BulkMemoryOpt: number, MutableGlobals: number }
+}
+const binaryen = binaryenModule as unknown as BinaryenApi
 
-const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 // The starting board every match shares: two gliders, a pulsar and a soup.
 export const board = Object.freeze({
@@ -33,7 +43,7 @@ export async function compileLifeWasm() {
   } finally { module.dispose() }
 }
 
-export async function buildLifeEngine(template) {
+export async function buildLifeEngine(template: string) {
   const wasm = await compileLifeWasm()
   const runtime = stripTypeScriptTypes(await readFile(join(import.meta.dirname, 'life-engine-runtime.ts'), 'utf8'), { mode: 'strip' })
   const module = Buffer.from(`const lifeWasm = '${Buffer.from(wasm).toString('base64')}'\n${runtime}`)

@@ -11,19 +11,22 @@ import { forkComputer } from '../packages/wasm-os/src/fork.ts'
 import { createOsTestSession } from './helpers.ts'
 import { present } from './present.ts'
 
-const vfs = (name, args) => ({ topic: 'vfs', input: { command: name, arguments: args } })
-const b64 = text => Buffer.from(text).toString('base64')
-const run = async (app, ...updates) => {
+type Session = import('../packages/wasm-os/src/shapes.ts').Session
+type TopicReader = import('../packages/wasm-os/src/shapes.ts').TopicReader
+
+const vfs = (name: string, args: Record<string, unknown>) => ({ topic: 'vfs', input: { command: name, arguments: args } })
+const b64 = (text: string) => Buffer.from(text).toString('base64')
+const run = async (app: Session, ...updates: import('../packages/wasm-os/src/shapes.ts').LogTopicUpdate[]) => {
   const done = await (await app.submit({ updates })).materialized()
-  assert.equal(done.outcome, 'accepted', done.rejectionCode)
+  assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
 }
-const read = async (target, path) => (await target.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }))?.text ?? null
-const root = target => target.query('vfs', { query: 'treeRoot', arguments: {} })
+const read = async (target: TopicReader, path: string) => (await target.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }) as { text?: string } | null)?.text ?? null
+const root = (target: TopicReader) => target.query('vfs', { query: 'treeRoot', arguments: {} })
 // What a drive holds, without when or by whom each entry was written (a restore writes it now)
-const contents = async target => (await target.query('vfs', { query: 'tree', arguments: { path: '/' } })).entries
+const contents = async (target: TopicReader) => ((await target.query('vfs', { query: 'tree', arguments: { path: '/' } })) as { entries: { path: string, kind: string, mode: number, size?: number | null, pageRoot?: string | null, target?: string | null }[] }).entries
   .map(({ path, kind, mode, size = null, pageRoot = null, target: link = null }) => ({ path, kind, mode, size, pageRoot, link }))
 
-async function rmRfProject(app) {
+async function rmRfProject(app: Session) {
   await run(app, vfs('mkdir', { path: '/project/src', parents: true }))
   await run(app, vfs('writeFile', { path: '/project/README.md', base64: b64('# Project\n') }))
   await run(app, vfs('writeFile', { path: '/project/src/main.py', base64: b64('print("hi")\n') }))

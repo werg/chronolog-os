@@ -19,9 +19,9 @@ import { exposeWasmGlobals } from './emport/wasm.ts'
 import { runCapturedPage } from './emport/page.ts'
 import { sdl2Adapter, sdl2Profile } from './emport/sdl2.ts'
 
-const families = { sdl2: { runtime: sdl2Adapter, profile: sdl2Profile } }
+const families: Record<string, { runtime: typeof sdl2Adapter, profile: typeof sdl2Profile }> = { sdl2: { runtime: sdl2Adapter, profile: sdl2Profile } }
 
-export function parseArguments(argv) {
+export function parseArguments(argv: string[]) {
   const [command, ...rest] = argv
   const options: { adapters: string[], args: string[], files: string[], allowTraps: boolean, json: boolean,
      title?: string, width?: number, height?: number, seed?: number, fps?: number } = { adapters: [], args: [], files: [], allowTraps: false, json: false }
@@ -36,10 +36,11 @@ export function parseArguments(argv) {
       if (!families[name]) throw new Error(`Unknown adapter ${name}; known: ${Object.keys(families).join(', ')}`)
       options.adapters.push(name)
     } else if (flag === '--title') options.title = value()
-    else if (['--width', '--height', '--seed', '--fps'].includes(flag)) {
+    else if (flag === '--width' || flag === '--height' || flag === '--seed' || flag === '--fps') {
       const number = Number(value())
       if (!Number.isSafeInteger(number) || number < 0 || number > 1e9) throw new Error(`${flag} needs a whole number`)
-      options[flag.slice(2)] = number
+      const key = flag.slice(2) as 'width' | 'height' | 'seed' | 'fps'
+      options[key] = number
     } else if (flag === '--arg') options.args.push(value())
     else if (flag === '--allow-traps') options.allowTraps = true
     else if (flag === '--json') options.json = true
@@ -54,7 +55,7 @@ export function parseArguments(argv) {
   return { command, ...options }
 }
 
-export function check(wasm, glue = '', adapters: string[] = []) {
+export function check(wasm: Uint8Array, glue = '', adapters: string[] = []) {
   // Checkpoints export mutable globals; check the module as it will run.
   let binary = wasm
   try { binary = exposeWasmGlobals(wasm).binary } catch {}
@@ -82,7 +83,7 @@ runCapturedPage({
   factory: ${factory}, canvas, label: ${JSON.stringify(title)}, frameMs: ${config.frameMs},
 })
 `
-  const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+  const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
   const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">
 <title>${escape(title)}</title>
 <script>(${installDesktopBridge})()</script>

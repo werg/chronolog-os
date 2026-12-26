@@ -6,12 +6,25 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 
+type CasStore = Parameters<typeof putPackageDag>[0]
+
+interface PythonImagePackage {
+  pname: string
+  version: string
+}
+
+interface PythonImageManifest {
+  format: string
+  python: string
+  packages: PythonImagePackage[]
+}
+
 export const PYTHON_ENV = Object.freeze({
   PYTHONHOME: '/pkg/python3', PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1',
   PYTHONNOUSERSITE: '1', MPLBACKEND: 'Agg',
 })
 
-function filesUnder(dir, prefix = '', out = {}) {
+function filesUnder(dir: string, prefix = '', out: Record<string, Uint8Array> = {}): Record<string, Uint8Array> {
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name)
     if (statSync(path).isDirectory()) filesUnder(path, `${prefix}${name}/`, out)
@@ -21,8 +34,8 @@ function filesUnder(dir, prefix = '', out = {}) {
 }
 
 /** Store an image output directory in `cas`; returns `{ ref, libRoot, manifest, wasmBytes }`. */
-export async function putPythonImage(cas, dir, { name = 'python3' } = {}) {
-  const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8'))
+export async function putPythonImage(cas: CasStore, dir: string, { name = 'python3' }: { name?: string } = {}) {
+  const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8')) as PythonImageManifest
   if (manifest.format !== 'chronolog-python-image/v1') throw new Error('PYTHON_IMAGE_FORMAT')
   const wasm = new Uint8Array(readFileSync(join(dir, 'bin', 'python3.wasm')))
   const tree = await putTreeDag(cas, filesUnder(join(dir, 'lib')), 'public')

@@ -4,23 +4,29 @@
 import assert from 'node:assert/strict'
 import { listDueProcs } from '../../packages/wasm-os/src/proc-tree.ts'
 
-const value = x => typeof x === 'boolean' ? String(x).toUpperCase() : JSON.stringify(x)
-async function observe(domains, run) {
-  const rows = domains.reduce((rows, domain) => rows.flatMap(row => domain.map(item => [...row, item])), [[]])
+const value = (x: unknown): string => typeof x === 'boolean' ? String(x).toUpperCase() : JSON.stringify(x)
+async function observe(
+  domains: readonly (readonly (string | number | boolean)[])[],
+  run: (...args: (string | number | boolean)[]) => Promise<string>,
+): Promise<string> {
+  const rows: (string | number | boolean)[][] = domains.reduce<(string | number | boolean)[][]>(
+    (acc, domain) => acc.flatMap(row => domain.map(item => [...row, item])),
+    [[]],
+  )
   const lines = await Promise.all(rows.map(async args =>
     'Actual(' + args.map(value).join(', ') + ') = ' + value(await run(...args))))
   return '\nCONSTANTS\n' + lines.join('\n') + '\n'
 }
 
 export function processWakeup() {
-  const deadlines = { none: null, before: 99, now: 100, after: 101 }
+  const deadlines: Record<string, number | null> = { none: null, before: 99, now: 100, after: 101 }
   return observe([
     ['ready', 'yielded', 'running', 'waiting', 'killed', 'exited'],
     [0, 1], [false, true], ['none', 'beside', 'only'], Object.keys(deadlines),
   ], async (status, step, inbox, http, deadline) => {
     const proc = { pid: 'worker', status, step, inbox: inbox ? ['x'] : [],
       waitReason: http === 'only' ? 'http:req' : 'stdin',
-      httpRequest: http === 'none' ? null : { id: 'req' }, nextDeadlineMs: deadlines[deadline] }
+      httpRequest: http === 'none' ? null : { id: 'req' }, nextDeadlineMs: deadlines[String(deadline)] }
     const due = await listDueProcs({ query: async () => ({ procs: { worker: proc } }) }, { nowMs: 100 })
     if (!due.length) return 'idle'
     assert.equal(due.length, 1)

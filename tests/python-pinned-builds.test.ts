@@ -12,6 +12,7 @@ import { LogService, createLogIdentity, perfCounters } from '@chronolog/peer-ses
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, runOnOs, storeImageBuilds } from '../packages/wasm-os/src/os.ts'
 import { createOsTestSession } from './helpers.ts'
+import type { ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { openJobOs, plain, PYTHON_IMAGE_INDEX, sharedImageContent } from './job-helpers.ts'
 import { present } from './present.ts'
 
@@ -32,7 +33,7 @@ async function sharedImage() {
 }
 
 /** A device that fetches what it reads of the image from its host. */
-async function imageOs(t) {
+async function imageOs(t: test.TestContext) {
   const { ref, shared } = await sharedImage()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), content: [shared] })
   const { app } = await createOsTestSession({ host })
@@ -42,7 +43,7 @@ async function imageOs(t) {
 }
 
 const programs = () => Object.entries(index.builds.programs)
-const held = async (cas, root) => (await cas.get(root, 'public')) !== null
+const held = async (cas: import('../packages/wasm-os/src/shapes.ts').Cas, root: string) => (await cas.get(root, 'public')) !== null
 
 test('python3 -c pass takes the interpreter\'s pinned build and fetches no extension module\'s', gate, async t => {
   const { app } = await imageOs(t)
@@ -61,7 +62,7 @@ test('a Python job takes the pinned build of the module it loads, and fetches no
   const { ref, shared } = await sharedImage()
   const g = await openJobOs(t, () => ({}), { os: { image: ref }, shared })
   await g.exec(['python3', '-c', 'import _sqlite3; print("SQLite", _sqlite3.sqlite_version)'], 'py')
-  const done = present(await g.settle('py'))
+  const done = present(await g.settle('py')) as unknown as ProcRecord
   assert.equal(done.exitCode, 0, plain(done.stdout) + plain(done.stderr))
   assert.match(plain(done.stdout), /SQLite 3\.\d+/u)
   const taken: (string | undefined)[] = []
@@ -76,7 +77,7 @@ test('a Python that a job starts is the image\'s job program too, with its pinne
   await g.exec(['python3', '-c', `import subprocess
 child = subprocess.run(["python3", "-c", "import _sqlite3; print(_sqlite3.sqlite_version)"], capture_output=True, text=True)
 print("child", child.returncode, child.stdout, child.stderr)`], 'py')
-  const done = present(await g.settle('py'))
+  const done = present(await g.settle('py')) as unknown as ProcRecord
   assert.match(plain(done.stdout), /child 0 3\.\d+/u, plain(done.stderr))
   assert.equal(made() - before, 0)
   const [sqlite] = (Object.values(index.jobBuilds.programs) as { source: string, root: string }[]).filter(({ source }) => /_sqlite3/u.test(source))

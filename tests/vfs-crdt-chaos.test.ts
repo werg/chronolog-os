@@ -18,10 +18,10 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createLogIdentity, LOG_SERVICE_METHODS, LogApplicationSession } from '@chronolog/peer-session'
+import { createLogIdentity, LOG_SERVICE_METHODS, LogApplicationSession, type LogServiceApi } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { ChaosNet, ChaosPeer, healAndConverge, isChaos, mulberry32, trapStrayRejections, vfsSnapshot, type VfsSnapshotEntry } from './chaos/harness.ts'
-import type { LogOperation } from '../packages/wasm-os/src/shapes.ts'
+import type { LogOperation, VfsEntry, VfsRange } from '../packages/wasm-os/src/shapes.ts'
 import { createOsTestSession } from './helpers.ts'
 import { rangeBytes } from '../packages/wasm-os/src/bytes.ts'
 import { present } from './present.ts'
@@ -43,25 +43,25 @@ const { seeds: SEEDS, steps: STEPS } = chaosPlan(process.env)
 const SHARED_DOCS = ['/shared/notes.txt', '/shared/plan.md', '/shared/todo']
 const LEDGER = '/shared/ledger.json'
 
-const vfsUpdate = (command, args) => ({ topic: 'vfs', input: { command, arguments: args } })
+const vfsUpdate = (command: string, args: Record<string, unknown>) => ({ topic: 'vfs', input: { command, arguments: args } })
 
-async function localStat(app, path) {
+async function localStat(app: LogApplicationSession, path: string) {
   const view = await app.readView()
   try {
-    const st = await view.query('vfs', { query: 'stat', arguments: { path } })
+    const st = await view.query('vfs', { query: 'stat', arguments: { path } }) as VfsEntry | null
     if (!st || st.kind !== 'file') return null
-    const rr = await view.query('vfs', { query: 'readRange', arguments: { path, offset: 0, length: Number(st.size ?? 0) } })
+    const rr = await view.query('vfs', { query: 'readRange', arguments: { path, offset: 0, length: Number(st.size ?? 0) } }) as VfsRange
     return { opId: st.opId, text: Buffer.from(rangeBytes(rr)).toString('utf8') }
   } finally {
     view.release()
   }
 }
 
-async function runChaos(seed, t) {
+async function runChaos(seed: number, t: test.TestContext) {
   const rng = mulberry32(seed)
   const { host, genesis, app: setupApp, identity: aliceId } = await createOsTestSession()
   const names = ['alice', 'bob', 'carol']
-  const ids = { alice: aliceId }
+  const ids: Record<string, ReturnType<typeof createLogIdentity>> = { alice: aliceId }
   for (const name of names.slice(1)) {
     ids[name] = createLogIdentity()
     await setupApp.admitMember({ principalHex: ids[name].publicKeyHex, role: 'writer', accountId: name })
@@ -84,23 +84,23 @@ async function runChaos(seed, t) {
   net.enabled = true
 
   const trace: string[] = []
-  const models = Object.fromEntries(names.map(n => [n, new Map()])) // own-dir path -> text, as each writer intends
+  const models: Record<string, Map<string, string>> = Object.fromEntries(names.map(n => [n, new Map<string, string>()])) // own-dir path -> text, as each writer intends
   // Each writer's submitted own-dir operations in program order. The expected tree replays only the
   // accepted ones: a write that reached the signers after its window closed is refused as `late`.
-  const history = Object.fromEntries(names.map(n => [n, ([] as { op: any, apply: (model: Map<string, string>) => void }[])]))
-  const own = (p, op, apply) => { apply(models[p.name]); history[p.name].push({ op, apply }) }
-  const uncertain = new Set() // own-dir paths whose last op's submit failed ambiguously
+  const history: Record<string, { op: LogOperation, apply: (model: Map<string, string>) => void }[]> = Object.fromEntries(names.map(n => [n, []]))
+  const own = (p: ChaosPeer, op: LogOperation, apply: (model: Map<string, string>) => void) => { apply(models[p.name]); history[p.name].push({ op, apply }) }
+  const uncertain = new Set<string>() // own-dir paths whose last op's submit failed ambiguously
   const shared: { token: string, saw: string | null, certain: boolean, op: LogOperation | null, peer: ChaosPeer }[] = [] // { token, saw }
   const ledger: { token: string, operationId: string, op: LogOperation | null, peer: ChaosPeer, early: Record<string, unknown> | null }[] = [] // { token, op }
   const counters = { submits: 0, uncertainSubmits: 0, refusedOwn: 0, crashes: 0, offline: 0, partitions: 0 }
   let seq = 0
   let currentStep = -1
-  const token = p => `${p.name}#${seed}.${++seq}.${rng.int(1e6).toString(36)}`
+  const token = (p: ChaosPeer) => `${p.name}#${seed}.${++seq}.${rng.int(1e6).toString(36)}`
 
-  const submit = async (p, updates, label, operationId?) => {
+  const submit = async (p: ChaosPeer, updates: ReturnType<typeof vfsUpdate>[], label: string, operationId?: string): Promise<LogOperation | null> => {
     counters.submits++
     try {
-      return await p.app.submit({ updates, operationId })
+      return await present(p.app).submit({ updates, operationId })
     } catch (err) {
       if (!isChaos(err)) throw err
       counters.uncertainSubmits++
@@ -109,51 +109,52 @@ async function runChaos(seed, t) {
     }
   }
 
-  const ownPath = (p, i) => `/peers/${p.name}/f${i}.txt`
-  const ownFiles = p => [...models[p.name].keys()]
+  const ownPath = (p: ChaosPeer, i: number) => `/peers/${p.name}/f${i}.txt`
+  const ownFiles = (p: ChaosPeer) => [...models[p.name].keys()]
 
-  const actions = {
-    async write(p) {
+  const actions: Record<string, (p: ChaosPeer) => Promise<void>> = {
+    async write(p: ChaosPeer) {
       const path = ownPath(p, rng.int(6))
       const text = token(p)
       const op = await submit(p, [vfsUpdate('writeFile', { path, text, concurrency: 'lww' })], `write ${path}`)
-      if (op) own(p, op, m => m.set(path, text))
+      if (op) own(p, op, (m: Map<string, string>) => m.set(path, text))
       else uncertain.add(path)
     },
-    async append(p) {
+    async append(p: ChaosPeer) {
       const files = ownFiles(p)
       if (files.length === 0) return actions.write(p)
-      const path = rng.pick(files)
+      const path = rng.pick(files) as string
       const text = `+${token(p)}`
       const op = await submit(p, [vfsUpdate('append', { path, text })], `append ${path}`)
-      if (op) own(p, op, m => m.set(path, (m.get(path) ?? '') + text))
+      if (op) own(p, op, (m: Map<string, string>) => m.set(path, (m.get(path) ?? '') + text))
       else uncertain.add(path)
     },
-    async remove(p) {
+    async remove(p: ChaosPeer) {
       const files = ownFiles(p)
       if (files.length === 0) return actions.write(p)
-      const path = rng.pick(files)
+      const path = rng.pick(files) as string
       const op = await submit(p, [vfsUpdate('delete', { path })], `delete ${path}`)
-      if (op) own(p, op, m => m.delete(path))
+      if (op) own(p, op, (m: Map<string, string>) => m.delete(path))
       else uncertain.add(path)
     },
-    async move(p) {
+    async move(p: ChaosPeer) {
       const files = ownFiles(p)
       const to = `/peers/${p.name}/moved/m${++seq}.txt`
       if (files.length === 0) return actions.write(p)
-      const from = rng.pick(files)
+      const from = rng.pick(files) as string
       const op = await submit(p, [vfsUpdate('move', { from, to, overwrite: false })], `move ${from} -> ${to}`)
       if (op) {
-        own(p, op, m => {
-          if (!m.has(from)) return
-          m.set(to, m.get(from))
+        own(p, op, (m: Map<string, string>) => {
+          const prev = m.get(from)
+          if (prev === undefined) return
+          m.set(to, prev)
           m.delete(from)
         })
       } else {
         uncertain.add(from).add(to)
       }
     },
-    async batch(p) {
+    async batch(p: ChaosPeer) {
       // one transaction, several files: all or nothing
       const a = ownPath(p, rng.int(6))
       const b = `/peers/${p.name}/batch/b${rng.int(4)}.txt`
@@ -163,14 +164,14 @@ async function runChaos(seed, t) {
         vfsUpdate('writeFile', { path: b, text: tb, concurrency: 'lww' }),
       ], `batch ${a} ${b}`)
       if (op) {
-        own(p, op, m => m.set(a, ta).set(b, tb))
+        own(p, op, (m: Map<string, string>) => m.set(a, ta).set(b, tb))
       } else {
         uncertain.add(a).add(b)
       }
     },
-    async contested(p) {
-      const path = rng.pick(SHARED_DOCS)
-      const seen = await localStat(p.app, path)
+    async contested(p: ChaosPeer) {
+      const path = rng.pick(SHARED_DOCS) as string
+      const seen = await localStat(present(p.app), path)
       const text = token(p)
       const op = await submit(p, [vfsUpdate('writeFile', {
         path,
@@ -180,9 +181,9 @@ async function runChaos(seed, t) {
       })], `contested ${path}`)
       shared.push({ token: text, saw: seen?.text ?? null, certain: op !== null, op, peer: p })
     },
-    async ledgerAppend(p) {
-      const seen = await localStat(p.app, LEDGER)
-      const list = seen ? JSON.parse(seen.text) : []
+    async ledgerAppend(p: ChaosPeer) {
+      const seen = await localStat(present(p.app), LEDGER)
+      const list: string[] = seen ? JSON.parse(seen.text) : []
       const t = token(p)
       const operationId = 'ledger-' + seed + '-' + seq
       const op = await submit(p, [vfsUpdate('writeFile', {
@@ -198,20 +199,20 @@ async function runChaos(seed, t) {
       )
       ledger.push(rec)
     },
-    async sync(p) {
+    async sync(p: ChaosPeer) {
       await p.trySync()
     },
-    async toggleOffline(p) {
+    async toggleOffline(p: ChaosPeer) {
       p.setOffline(!p.offline)
       counters.offline++
       trace.push(`${p.name} offline=${p.offline}`)
     },
-    async togglePartition(p) {
-      p.setPartitioned(!p.link.partitioned)
+    async togglePartition(p: ChaosPeer) {
+      p.setPartitioned(!present(p.link).partitioned)
       counters.partitions++
-      trace.push(`${p.name} partitioned=${p.link.partitioned}`)
+      trace.push(`${p.name} partitioned=${present(p.link).partitioned}`)
     },
-    async crash(p) {
+    async crash(p: ChaosPeer) {
       counters.crashes++
       trace.push(`${p.name} CRASH #${p.crashes + 1}`)
       await p.crashAndRestart()
@@ -244,8 +245,8 @@ async function runChaos(seed, t) {
   for (let step = 0; step < STEPS; step++) {
     currentStep = step
     // 1-3 peers act concurrently; their requests interleave through the chaos links
-    const actors = rng.shuffle(peers).slice(0, 1 + rng.int(peers.length))
-    await Promise.all(actors.map(async p => {
+    const actors = rng.shuffle(peers).slice(0, 1 + rng.int(peers.length)) as ChaosPeer[]
+    await Promise.all(actors.map(async (p: ChaosPeer) => {
       const action = chooseAction()
       trace.push(`step ${step}: ${p.name} ${action}`)
       await actions[action](p)
@@ -259,8 +260,9 @@ async function runChaos(seed, t) {
   await healAndConverge(peers, net, rng)
   for (const p of peers) await (p.app as NonNullable<typeof p.app>).whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const { rounds, snapshots } = await healAndConverge(peers, net, rng)
-  const finalOutcome = async (p, op) => {
-    const recovered = await p.app.operations.get(op.id)
+  const finalOutcome = async (p: ChaosPeer, op: LogOperation | null) => {
+    if (!op) return 'unknown'
+    const recovered = await present(p.app).operations.get(op.id)
     return recovered ? (await recovered.finalized({ signal: AbortSignal.timeout(10_000) })).outcome : 'unknown'
   }
 
@@ -296,15 +298,15 @@ async function runChaos(seed, t) {
   // 3. Conflict-fork preservation
   const sharedTexts = Object.entries(final.entries)
     .flatMap(([k, e]) => k.startsWith('/shared/') && k !== LEDGER && e.kind === 'file' ? [e.text] : [])
-  const present = new Set(sharedTexts)
+  const presentSet = new Set(sharedTexts)
   const seenBySomeone = new Set(shared.map(s => s.saw).filter(Boolean))
   const written = new Set(shared.map(s => s.token))
   for (const s of shared) {
     if (!s.certain || await finalOutcome(s.peer, s.op) !== 'accepted') continue
-    assert.ok(present.has(s.token) || seenBySomeone.has(s.token), `seed ${seed}: contested write ${s.token} lost without anyone having read it`)
+    assert.ok(presentSet.has(s.token) || seenBySomeone.has(s.token), `seed ${seed}: contested write ${s.token} lost without anyone having read it`)
   }
   for (const text of sharedTexts) assert.ok(written.has(text), `seed ${seed}: shared content nobody wrote: ${text}`)
-  assert.equal(present.size, sharedTexts.length, `seed ${seed}: duplicate shared content (double-applied write)`)
+  assert.equal(presentSet.size, sharedTexts.length, `seed ${seed}: duplicate shared content (double-applied write)`)
 
   // 4. Exactly-once strict-cas ledger
   const ledgerEntry = final.entries[LEDGER]
@@ -369,18 +371,20 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
   await alice.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
   await alice.sync()
   let dropPulls = false
-  const link = ({ address: host.address } as any) // forwards the host's service API
+  const hostMethods = host as unknown as Record<string, unknown>
+  const link: Record<string, unknown> = { address: host.address } // forwards the host's service API
   for (const m of LOG_SERVICE_METHODS) {
-    if (typeof host[m] !== 'function') continue
-    link[m] = async (...args) => {
+    const fn = hostMethods[m]
+    if (typeof fn !== 'function') continue
+    link[m] = async (...args: unknown[]) => {
       if (m === 'pullAfter' && dropPulls) throw new Error('LINK_DOWN')
-      return host[m](...args)
+      return (fn as (...a: unknown[]) => unknown).apply(host, args)
     }
   }
-  const bob = await LogApplicationSession.open({ genesis, identity: bobId, host: link, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  const bob = await LogApplicationSession.open({ genesis, identity: bobId, host: link as unknown as LogServiceApi, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   try {
     await bob.caughtUp()
-    const claim = (app, text) => app.submit({ updates: [vfsUpdate('writeFile', { path: '/claim', text, concurrency: 'strict-cas', expectedOpId: null })] })
+    const claim = (app: LogApplicationSession, text: string) => app.submit({ updates: [vfsUpdate('writeFile', { path: '/claim', text, concurrency: 'strict-cas', expectedOpId: null })] })
     bob.setOnline(false)
     const late = await claim(bob, 'bob')
     assert.equal((await late.materialized()).outcome, 'accepted', 'provisionally accepted: bob has not seen alice yet')
@@ -390,7 +394,7 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
     await bob.sync()
     assert.equal((await late.inspect()).finalized, false)
     const outcome = late.finalized().then(m => m.outcome) // awaited while the pull keeps failing
-    assert.equal(await Promise.race([outcome, new Promise(r => setTimeout(() => r('pending'), 300))]), 'pending')
+    assert.equal(await Promise.race([outcome, new Promise<string>(r => setTimeout(() => r('pending'), 300))]), 'pending')
     // the link heals and nobody calls sync(): the awaited outcome still lands, and is the canonical one
     dropPulls = false
     assert.equal(await outcome, 'rejected')
@@ -415,7 +419,7 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
   const rng = mulberry32(13)
   const net = new ChaosNet(host, rng)
   net.enabled = false // Only the scripted faults below may run.
-  async function writer(name, identity) {
+  async function writer(name: string, identity: ReturnType<typeof createLogIdentity>) {
     const peer = await new ChaosPeer({ name, identity, genesis, net, store: new MemoryBytesStore() }).open()
     assert.ok(peer.app)
     t.after(() => peer.close())
@@ -428,7 +432,7 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
   assert.ok(bob.app)
   // Alice's append is intentionally unconditional. A repeated application
   // would append twice, even if the second write replaces identical text.
-  const batch = name => ({ operationId: 'batch-' + name, updates: [
+  const batch = (name: string) => ({ operationId: 'batch-' + name, updates: [
     vfsUpdate('append', { path: '/journal', text: '+' + name }),
     vfsUpdate('writeFile', { path: '/claim', text: name, ...(name === 'alice'
       ? { concurrency: 'lww' } : { concurrency: 'strict-cas', expectedOpId: null }) }),
@@ -555,20 +559,22 @@ test('writes kept back behind one that came too late go out once its signers dec
   await app.sync()
   await app.close()
   let lost = 0, losing = false
-  const service = ({ address: host.address } as any)
+  const hostMethods = host as unknown as Record<string, unknown>
+  const service: Record<string, unknown> = { address: host.address }
   for (const m of LOG_SERVICE_METHODS) {
-    if (typeof host[m] !== 'function') continue
-    service[m] = async (...args) => {
+    const fn = hostMethods[m]
+    if (typeof fn !== 'function') continue
+    service[m] = async (...args: unknown[]) => {
       if (losing && (m === 'submitEntries' || m === 'submitTogether')) { lost++; throw new Error('REQUEST_LOST') }
-      return host[m](...args)
+      return (fn as (...a: unknown[]) => unknown).apply(host, args)
     }
   }
-  const rng = mulberry32(5), net = new ChaosNet(host, rng), bobNet = new ChaosNet(service, rng)
+  const rng = mulberry32(5), net = new ChaosNet(host, rng), bobNet = new ChaosNet(service as unknown as ConstructorParameters<typeof ChaosNet>[0], rng)
   net.enabled = bobNet.enabled = false
-  const open = (name, identity, net) => new ChaosPeer({ name, identity, genesis, net, store: new MemoryBytesStore() }).open()
+  const open = (name: string, identity: ReturnType<typeof createLogIdentity>, peerNet: ChaosNet) => new ChaosPeer({ name, identity, genesis, net: peerNet, store: new MemoryBytesStore() }).open()
   const alice = await open('alice', aliceId, net), bob = await open('bob', bobId, bobNet)
   t.after(() => Promise.all([alice.close(), bob.close()]))
-  const write = (peer, path, text) => present(peer.app).submit({ updates: [vfsUpdate('writeFile', { path, text, concurrency: 'lww' })] })
+  const write = (peer: ChaosPeer, path: string, text: string) => present(peer.app).submit({ updates: [vfsUpdate('writeFile', { path, text, concurrency: 'lww' })] })
   const moment = () => new Promise(resolve => setTimeout(resolve, 20))
   assert.ok(await alice.trySync() && await bob.trySync())
 

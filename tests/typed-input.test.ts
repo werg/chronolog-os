@@ -14,17 +14,17 @@ import { createTypedInput, INPUT_PIECE_BYTES, isLongInput } from '../packages/wa
 import { quickSettlement } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-const jsonBytes = text => Buffer.byteLength(JSON.stringify(text)) - 2
+const jsonBytes = (text: string) => Buffer.byteLength(JSON.stringify(text)) - 2
 
 /** A process that takes what waits for it when `read` is called, and refuses what it has no room for. */
 function program({ room = 48 * 1024, reads = true } = {}) {
   const sent: { offset: number; attempt: number; piece: string; }[] = [], notices: ({ left: number; } | null)[] = [], stops: { error: unknown; unsent: string; }[] = []
   let step = 0, taken = '', refusals = 0
-  let proc: any = { pid: 'p', status: 'waiting', waitReason: 'stdin', inbox: [], stateRoot: '0' }
-  const move = change => { proc = { ...proc, ...change, stateRoot: String(++step) } }
+  let proc: { pid: string, status: string, waitReason: string, inbox: { kind: string, data: string }[], stateRoot: string, signalled?: boolean } = { pid: 'p', status: 'waiting', waitReason: 'stdin', inbox: [], stateRoot: '0' }
+  const move = (change: Partial<typeof proc>) => { proc = { ...proc, ...change, stateRoot: String(++step) } }
   const read = () => { taken += proc.inbox.map(d => d.data).join(''); move({ inbox: [] }) }
   const input = createTypedInput({
-    getProc: () => proc,
+    getProc: () => proc as Partial<import('../packages/wasm-os/src/shapes.ts').ProcRecord>,
     send: async (piece, at) => {
       await turn()
       if (proc.status === 'exited') throw Object.assign(new Error('refused'), { reason: 'proc:terminated' })
@@ -41,7 +41,7 @@ function program({ room = 48 * 1024, reads = true } = {}) {
     onStop: (error, unsent) => stops.push({ error, unsent }),
   })
   const settled = async () => { for (let i = 0; i < 200; i++) await turn() }
-  return { input, sent, notices, stops, settled, read, move, fill: data => move({ inbox: [{ kind: 'stdin', data }] }),
+  return { input, sent, notices, stops, settled, read, move, fill: (data: string) => move({ inbox: [{ kind: 'stdin', data }] }),
     get proc() { return proc }, get taken() { return taken }, get refusals() { return refusals } }
 }
 
@@ -171,8 +171,9 @@ test('200 KB delivered to a running process, again under the same id, and stoppe
   const stop = new AbortController()
   const going = deliverToProc(app, { ...options, operationId: 'paste-2', signal: stop.signal })
   const off = app.onChange(() => stop.abort(new Error('Ctrl-C')))
-  const stopped = (await going.catch(error => error) as any)
+  const stopped = await going.catch(error => error as Error & { unsent: string })
   off()
+  if (!(stopped instanceof Error)) assert.fail('expected abort')
   assert.equal(stopped.message, 'Ctrl-C')
   // What it says was not delivered is just what did not arrive
   const after = await app.query('procs', { query: 'get', arguments: { pid: 'cat' } })

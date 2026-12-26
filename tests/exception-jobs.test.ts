@@ -60,7 +60,7 @@ test('a C++ job throws and catches across terminal waits, forks mid-unwind, and 
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
-      for (const [pid, done] of [['cxx', exited], ['cxx-fork', fine]]) {
+      for (const [pid, done] of [['cxx', exited], ['cxx-fork', fine]] as const) {
         const again = await g.proc(pid, replica)
         assert.equal(again.exitCode, 0, pid)
         assert.equal(again.stdout, done.stdout, pid)
@@ -78,9 +78,10 @@ test('stopped every few hundred instructions, a C++ program resumes mid-unwind w
   const g = await openJobOs(t, async cas => ({
     cxx: await putJobProgram(cas, await compileWasmContinuation(source, { maxMemoryBytes: 16 << 20, allowWasi: true })),
   }))
-  const descriptorRef = (await g.app.query('os/dev', { query: 'environment' }))?.jobs?.cxx ??
-    osDevConfig(g.app).jobs.cxx
-  const run = async (pid, quantumFuel) => {
+  const cxxJob = (await g.app.query<{ jobs?: Record<string, string> }>('os/dev', { query: 'environment' }))?.jobs?.cxx ??
+    present(osDevConfig(g.app).jobs).cxx
+  const descriptorRef = typeof cxxJob === 'string' ? cxxJob : cxxJob.descriptor
+  const run = async (pid: string, quantumFuel: number) => {
     let proc = present(await spawnProc(g.app, { pid, descriptorRef, argv: ['cxx'], stdin: 'go\nquantum\nok\n', permissions,
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel } }))
     while (proc.status === 'yielded' || proc.status === 'ready') proc = present(await stepProc(g.app, { pid, proc }))

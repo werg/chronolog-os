@@ -25,7 +25,8 @@ const requests = {
 }
 
 // Ask once, then print the receipt the owner recorded.
-function httpGuest(request) {
+type RequestKind = keyof typeof requests
+function httpGuest(request: (typeof requests)[RequestKind]) {
   const json = JSON.stringify(request)
   const m = binaryen.parseText(`(module
     (import "chronolog_proc" "await_http" (func $await (param i32 i32) (result i32)))
@@ -44,7 +45,7 @@ function httpGuest(request) {
   return bytes
 }
 
-async function setup(t, { settlement = null }: { settlement?: ReturnType<typeof quickSettlement> | null } = {}) {
+async function setup(t: { after(run: () => unknown): void }, { settlement = null }: { settlement?: ReturnType<typeof quickSettlement> | null } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity()
   const bob = createLogIdentity()
@@ -53,7 +54,7 @@ async function setup(t, { settlement = null }: { settlement?: ReturnType<typeof 
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
-  const open = async (identity: any, mode: 'execute' | 'trust' = 'execute') => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, mode: 'execute' | 'trust' = 'execute') => {
     const app = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
       derive: { policy: mode === 'execute' ? { mode } : { mode, trustedSigners: '*', threshold: 1 }, attest: true },
@@ -68,33 +69,33 @@ async function setup(t, { settlement = null }: { settlement?: ReturnType<typeof 
   await app.sync()
   const { programs } = await bindProcTree(app, {
     maxMemoryBytes: 262144,
-    programs: Object.entries(requests).map(([name, request]) => ({ name, wasmBytes: httpGuest(request), maxMemoryBytes: 262144 })),
+    programs: (Object.entries(requests) as [RequestKind, (typeof requests)[RequestKind]][]).map(([name, request]) => ({ name, wasmBytes: httpGuest(request), maxMemoryBytes: 262144 })),
   })
   const other = await open(bob)
-  const spawn = async (who, pid, kind) => {
+  const spawn = async (who: LogApplicationSession, pid: string, kind: RequestKind) => {
     const proc = present(await spawnProc(who, { pid, descriptorRef: programs[kind].descriptorRef, argv: ['fetcher'] }))
     assert.equal(proc.waitReason, 'http:' + requests[kind].id)
     await app.sync()
     await other.sync()
     return proc
   }
-  const get = async (pid, who = app) => {
+  const get = async (pid: string, who = app) => {
     await who.caughtUp()
     return who.query('procs', { query: 'get', arguments: { pid } })
   }
   return { app, other, open, spawn, get }
 }
 
-function fetchStub(handler) {
+function fetchStub(handler: (url: string | URL | Request, init?: RequestInit) => Response | Promise<Response>) {
   const calls: { url: string | URL | Request, init?: RequestInit }[] = []
-  const fn = async (url, init) => {
+  const fn = async (url: string | URL | Request, init?: RequestInit) => {
     calls.push({ url, init })
     return handler(url, init)
   }
   return Object.assign(fn, { calls })
 }
 
-const run = async gateway => {
+const run = async (gateway: ReturnType<typeof createEgressGateway>) => {
   await gateway.tick()
   await gateway.idle()
 }
@@ -122,7 +123,7 @@ test('an approved request resumes the owner\'s process with a receipt every repl
   assert.equal(init.headers.get('content-type'), null)
   const done = await get('reader')
   assert.equal(done.status, 'exited')
-  const receipt = JSON.parse(done.stdout)
+  const receipt = JSON.parse(done.stdout as string)
   assert.deepEqual(receipt, {
     format: 'chronolog-http-response/v2', id: 'news', requestDigest: await httpRequestDigest(requests.get),
     origin: 'https://api.example.org', approval: 'origin', via: 'direct', status: 200,
@@ -172,7 +173,7 @@ test('a delivery completes on a log that never settles; a refused delivery is se
   assert.equal(fetchFn.calls.length, 1, 'a refused delivery must not fetch again')
   const done = await get('reader')
   assert.equal(done.status, 'exited')
-  assert.equal(JSON.parse(done.stdout).base64, 'b2s=')
+  assert.equal(JSON.parse(done.stdout as string).base64, 'b2s=')
 })
 
 const until = async (ready: () => unknown, witness: string) => {
@@ -182,7 +183,7 @@ const until = async (ready: () => unknown, witness: string) => {
   }
   assert.fail(witness)
 }
-const keysOf = async journal => (await journal.keys()).sort()
+const keysOf = async (journal: ReturnType<typeof memoryHttpJournal>) => [...(await journal.keys())].sort()
 const kept = { owner: 'alice', watchFiles: false, approve: async () => ('origin' as const) }
 
 test('a journal row goes once its delivery is final, never while dispatching, and a view behind the log sends nothing again', { timeout: 180000 }, async t => {
@@ -261,7 +262,7 @@ test('a delivery refused as late is written again by the session under its id, w
   assert.equal(fetchFn.calls.length, 1, 'the journaled response is delivered again')
   const done = await get('writer')
   assert.equal(done.status, 'exited')
-  assert.equal(JSON.parse(done.stdout).base64, 'b2s=')
+  assert.equal(JSON.parse(done.stdout as string).base64, 'b2s=')
 })
 
 test('a denial ends the wait with an error receipt and makes no request', { timeout: 180000 }, async t => {
@@ -271,7 +272,7 @@ test('a denial ends the wait with an error receipt and makes no request', { time
   await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, fetchFn, approve: () => 'denied' }))
   const done = await get('reader')
   assert.equal(done.status, 'exited')
-  const receipt = JSON.parse(done.stdout)
+  const receipt = JSON.parse(done.stdout as string)
   assert.deepEqual([receipt.approval, receipt.error, receipt.via, receipt.status], ['denied', 'denied', undefined, undefined])
   assert.equal(fetchFn.calls.length, 0)
   await assert.rejects(readHttpBody(app, receipt), /HTTP_NO_RESPONSE:denied/)
@@ -284,14 +285,15 @@ test('a cross-origin refusal goes through the Tendriller relay, and relay refusa
   const direct = fetchStub(() => { throw new TypeError('Failed to fetch') })
   const relayed = fetchStub(async (endpoint, init) => {
     assert.equal(endpoint, 'https://host.example/s/page/_tendril/peers/fetch')
-    assert.equal(init.method, 'POST')
-    assert.equal(init.credentials, 'same-origin')
-    const target = init.headers['tendril-fetch-url']
+    assert.equal(init?.method, 'POST')
+    assert.equal(init?.credentials, 'same-origin')
+    const headers = init?.headers as Record<string, string>
+    const target = headers['tendril-fetch-url']
     if (target === requests.closed.url) return Response.json({ error: { code: 'fetch_destination_blocked', message: 'private' } }, { status: 403 })
     assert.equal(target, requests.post.url)
-    assert.equal(init.headers['tendril-fetch-method'], 'POST')
-    assert.equal(init.headers['content-type'], 'application/json')
-    assert.equal(new TextDecoder().decode(init.body), '{"title":"hi"}')
+    assert.equal(headers['tendril-fetch-method'], 'POST')
+    assert.equal(headers['content-type'], 'application/json')
+    assert.equal(new TextDecoder().decode(init?.body as BufferSource), '{"title":"hi"}')
     return new Response('created', { headers: { 'x-tendril-upstream-status': '201', 'content-type': 'text/plain' } })
   })
   await run(createEgressGateway(app, {
@@ -302,10 +304,10 @@ test('a cross-origin refusal goes through the Tendriller relay, and relay refusa
   const post = present(direct.calls.find(call => call.url === requests.post.url))
   assert.equal((post.init?.headers as Headers).get('content-type'), 'application/json')
   assert.equal(relayed.calls.length, 2)
-  const written = JSON.parse((await get('writer')).stdout)
+  const written = JSON.parse((await get('writer')).stdout as string)
   assert.deepEqual([written.via, written.approval, written.status], ['tendriller-relay', 'once', 201])
   assert.equal(new TextDecoder().decode(await readHttpBody(app, written)), 'created')
-  const blocked = JSON.parse((await get('blocked')).stdout)
+  const blocked = JSON.parse((await get('blocked')).stdout as string)
   assert.deepEqual([blocked.via, blocked.approval, blocked.error, blocked.status], ['tendriller-relay', 'once', 'blocked', undefined])
 })
 
@@ -315,14 +317,14 @@ test('a large body goes through content, a redirect is refused and an interrupte
   const large = new Uint8Array(64 * 1024).fill(65)
   const journal = memoryHttpJournal()
   await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, journal, approve: () => 'once', fetchFn: async () => new Response(large) }))
-  const receipt = JSON.parse((await get('large')).stdout)
+  const receipt = JSON.parse((await get('large')).stdout as string)
   assert.equal(receipt.base64, undefined)
   assert.equal(receipt.bodyRef, 'cas:sha256-' + receipt.content.hash)
   assert.deepEqual(await readHttpBody(app, receipt), large)
 
   // A write whose tab went away mid-flight completes as uncertain after reload.
   await spawn(app, 'writer', 'post')
-  const hanging = fetchStub((_, init) => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))))
+  const hanging = fetchStub((_, init) => new Promise((_resolve, reject) => present(init?.signal).addEventListener('abort', () => reject(present(init?.signal).reason))))
   const first = createEgressGateway(app, { owner: 'alice', watchFiles: false, journal, approve: () => 'origin', fetchFn: hanging })
   await first.tick()
   while (hanging.calls.length === 0) await new Promise(resolve => setTimeout(resolve, 10))
@@ -331,19 +333,19 @@ test('a large body goes through content, a redirect is refused and an interrupte
   assert.equal((await get('writer')).status, 'waiting')
   const again = fetchStub(() => assert.fail('an uncertain write must not be sent again'))
   await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, journal, approve: () => 'origin', fetchFn: again }))
-  const uncertain = JSON.parse((await get('writer')).stdout)
+  const uncertain = JSON.parse((await get('writer')).stdout as string)
   assert.deepEqual([uncertain.error, uncertain.approval, hanging.calls.length, again.calls.length], ['uncertain', 'once', 1, 0],
     'an uncertain write must not be sent again')
 
   await spawn(app, 'moved', 'get')
   await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, approve: () => 'once',
     fetchFn: async () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } }) }))
-  assert.equal(JSON.parse((await get('moved')).stdout).error, 'redirect')
+  assert.equal(JSON.parse((await get('moved')).stdout as string).error, 'redirect')
 })
 
 test('a staged request file is released only for the device that wrote it', { timeout: 180000 }, async t => {
   const { app, other } = await setup(t)
-  const stage = async (who, request) => {
+  const stage = async (who: LogApplicationSession, request: (typeof requests)[RequestKind]) => {
     const op = await who.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/.chronolog/requests/' + request.id + '.json', text: JSON.stringify(request) } })
     await who.sync()
     assert.equal((await op.materialized()).outcome, 'accepted')
@@ -355,9 +357,9 @@ test('a staged request file is released only for the device that wrote it', { ti
   await run(createEgressGateway(app, { owner: 'alice', fetchFn, approve: () => 'once' }))
   assert.deepEqual(fetchFn.calls.map(call => call.url), [requests.get.url])
   await app.sync()
-  const read = path => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
-  const stat = path => app.query('vfs', { query: 'stat', arguments: { path } })
-  const receipt = JSON.parse((await read('/.chronolog/responses/news.json')).text)
+  const read = (path: string) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
+  const stat = (path: string) => app.query('vfs', { query: 'stat', arguments: { path } })
+  const receipt = JSON.parse((await read('/.chronolog/responses/news.json')).text as string)
   assert.equal(receipt.via, 'direct')
   const requestEntry = await stat('/.chronolog/requests/news.json')
   assert.equal(await verifyHttpResponseFile({
@@ -392,13 +394,16 @@ test('base64 gives the same text and bytes with and without Node Buffer', async 
 test('a failed receipt scan cannot dispatch a request or report an empty queue', async () => {
   const failure = Error('drive offline')
   const app = {
-    async query(topic, input) {
+    async query(topic: string, input?: { arguments?: { path?: string } }) {
       if (topic === 'procs') throw Error('UNKNOWN_TOPIC:procs')
-      if (input.arguments.path.endsWith('/responses')) throw failure
+      if (input?.arguments?.path?.endsWith('/responses')) throw failure
       return []
     },
+    async submit() {
+      throw Error('unexpected submit')
+    },
   }
-  const gateway = createEgressGateway((app as any), { owner: 'alice', approve: () => assert.fail('unexpected dispatch') })
+  const gateway = createEgressGateway(app as unknown as Parameters<typeof createEgressGateway>[0], { owner: 'alice', approve: () => assert.fail('unexpected dispatch') })
   await assert.rejects(gateway.tick(), error => error === failure, 'a failed receipt scan must remain visible')
   Reflect.set(app, 'query', async () => null)
   assert.deepEqual(await gateway.tick(), [])
@@ -413,7 +418,7 @@ test('a fork\'s request is released into the fork, only for its owner and only w
   await spawn(other, 'bobs', 'get')
   await app.sync()
   await branch.rebase()
-  const forked = pid => (branch.query('procs', { query: 'get', arguments: { pid } }) as Promise<any>)
+  const forked = (pid: string) => branch.query('procs', { query: 'get', arguments: { pid } }) as Promise<import('../packages/wasm-os/src/shapes.ts').ProcRecord>
   const asked: (string | null)[] = []
   const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain' } }))
   const journal = memoryHttpJournal()
@@ -454,7 +459,7 @@ test('a fork\'s request is released into the fork, only for its owner and only w
   await spawn(app, 'writer', 'post')
   const second = await app.branch({ domain: 'os' })
   t.after(() => second.close())
-  const of = (pid: string) => (second.query('procs', { query: 'get', arguments: { pid } }) as Promise<any>)
+  const of = (pid: string) => second.query('procs', { query: 'get', arguments: { pid } }) as Promise<import('../packages/wasm-os/src/shapes.ts').ProcRecord>
   await run(createEgressGateway(app, { branch: second, owner: 'alice', watchFiles: false, fetchFn, approve: async () => ('denied' as const) }))
   assert.equal(JSON.parse((await of('writer')).stdout).error, 'denied')
   // The fork signs as the session: the process tree there refuses a delivery for another account.

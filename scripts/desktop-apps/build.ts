@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 const names = ['nethack', 'puzzles']
 
-export async function buildApp(root, id, build) {
+export async function buildApp(root: string, id: string, build: (staging: string) => Promise<unknown>) {
   if (!names.includes(id)) throw Error('Unknown application')
   await mkdir(root, { recursive: true })
   const staging = await mkdtemp(join(root, '.build-'))

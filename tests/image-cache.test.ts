@@ -88,27 +88,27 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering and
 test('saving a pack reads each node of the image once, with its links, and no second walk', async t => {
   const base = tempDir(t, 'chronolog-img-cache-once-')
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const utf8 = text => new TextEncoder().encode(text)
+  const utf8 = (text: string) => new TextEncoder().encode(text)
   // A diamond: two branches share a leaf, which must be read (and packed) once
   const shared = await cas.put(new Uint8Array(16_384).fill(0x33), [], 'public')
   const left = await cas.put(utf8('left'), [shared], 'public')
   const right = await cas.put(utf8('right'), [shared], 'public')
   const rootHash = await cas.put(utf8('root'), [left, right].sort(), 'public')
-  const reads = new Map()
+  const reads = new Map<string, number>()
   let walks = 0
   const counted = new Proxy(cas, {
     // The wrappers below forward whatever arguments the store's methods take
-    get(target: any, prop) {
-      if (prop === 'reachable') return (...args) => { walks++; return target.reachable(...args) }
+    get(target: ContentAddressedStore, prop: string | symbol) {
+      if (prop === 'reachable') return (...args: Parameters<ContentAddressedStore['reachable']>) => { walks++; return target.reachable(...args) }
       if (prop === 'exportOwnBodies') {
-        return async (roots, ...rest) => {
-          const out = await target.exportOwnBodies(roots, ...rest)
+        return async (...args: Parameters<ContentAddressedStore['exportOwnBodies']>) => {
+          const out = await target.exportOwnBodies(...args)
           if (out) for (const item of out) reads.set(item.hash, (reads.get(item.hash) ?? 0) + 1)
           return out
         }
       }
       if (prop === 'getTransferBodies') {
-        return (hashes, ...rest) => {
+        return (hashes: string[], ...rest: [Parameters<ContentAddressedStore['getTransferBodies']>[1]]) => {
           for (const hash of hashes) reads.set(hash, (reads.get(hash) ?? 0) + 1)
           return target.getTransferBodies(hashes, ...rest)
         }
@@ -130,8 +130,8 @@ test('saving a pack reads each node of the image once, with its links, and no se
 test('the cache keeps the most recently used packs within its budget; a hit or a repeat save marks a pack as used', async t => {
   const base = tempDir(t, 'chronolog-img-cache-lru-')
   const dir = present(privateImageCacheDir(join(base, 'cache')))
-  const at = minutesAgo => new Date(Date.now() - minutesAgo * 60_000)
-  const pack = (key, size, minutesAgo) => {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000)
+  const pack = (key: string, size: number, minutesAgo: number) => {
     const file = join(dir, `${key.repeat(64)}.cimg`)
     writeFileSync(file, new Uint8Array(size), { mode: 0o600 })
     utimesSync(file, at(minutesAgo), at(minutesAgo))
@@ -210,9 +210,9 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   const kept = await (await app.submit({ operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',
     input: { command: { cmd: 'echo kept > /mnt/kept.txt' }, applyDrive: false } }] })).materialized()
   assert.equal(kept.outcome, 'accepted', kept.rejectionCode ?? undefined)
-  const keptResult = await app.query('os/dev', { query: 'result', operationId: 'os.kept' })
+  const keptResult = await app.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'os.kept' })
   assert.equal(keptResult?.result?.exitCode, 0)
-  assert.ok(keptResult.wrote.some(p => p.endsWith('kept.txt')), 'the run wrote the file')
+  assert.ok(present(keptResult.wrote).some((p: string) => p.endsWith('kept.txt')), 'the run wrote the file')
   assert.deepEqual(keptResult.unsaved?.map(c => [c.command, c.arguments.path]), [['writeFile', '/kept.txt']])
   assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/kept.txt', encoding: 'utf8' } }).catch(() => null))?.text, undefined,
     'applyDrive: false leaves the drive')

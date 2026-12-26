@@ -4,18 +4,20 @@ import test from 'node:test'
 import { claimNote, claimsIn } from '@chronolog/derivations'
 import { decodeAnyEntry, decodeEntry, draftParts, readEntry } from '@chronolog/kernel'
 import { DerivationClaimIndex, DerivationTable, QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
-import { admitPrincipal, createLog, DEFAULT_PROGRAM_BUILTINS, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { admitPrincipal, createLog, DEFAULT_PROGRAM_BUILTINS, createLogIdentity, LogApplicationSession, LogService, type LogSubmission } from '@chronolog/peer-session'
+type LogSubmissionUpdate = LogSubmission['updates'][number]
 import { compileWasmContinuation, getDefaultJetRegistry, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.ts'
 import { bindProcTree, deliverToProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.ts'
+import type { OsApp, PermissionRule, ProcInboxItem } from '../packages/wasm-os/src/shapes.ts'
 import { canvasFixtureProgram } from './canvas-fixture.ts'
 import { openGuestWrites, promptly, quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
+async function openSession(t: test.TestContext, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -36,7 +38,8 @@ async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'proc
   return { app, host, genesis, creator, store }
 }
 
-async function openPeer(t, { host, genesis }: { host?: any, genesis?: any }, identity = createLogIdentity(), derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']> = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) {
+type LogGenesis = Parameters<typeof LogApplicationSession.open>[0]['genesis']
+async function openPeer(t: test.TestContext, { host, genesis }: { host: LogService, genesis: LogGenesis }, identity = createLogIdentity(), derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']> = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) {
   const app = await LogApplicationSession.open({ genesis, host, identity, store,
     syncIntervalMs: 0, prefetch: false, derive })
   t.after(() => app.close())
@@ -44,20 +47,20 @@ async function openPeer(t, { host, genesis }: { host?: any, genesis?: any }, ide
   return app
 }
 
-const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
-async function submitUpdates(app, updates) {
+const update = (topic: string, command: string, args: Record<string, unknown>) => ({ topic, command, input: { command, arguments: args } })
+async function submitUpdates(app: LogApplicationSession, updates: LogSubmissionUpdate[]) {
   return (await app.submit({ updates })).materialized()
 }
-const writeFile = (path, text) => update('vfs', 'writeFile', { path, text })
-const readFile = (app, path) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
+const writeFile = (path: string, text: string) => update('vfs', 'writeFile', { path, text })
+const readFile = (app: OsApp, path: string) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }) as Promise<{ text?: string } | null>
 
 /** WASI programs run, on the portable engine (an instance) or on a native jet (its own count). */
-function countShellExecutions(t) {
+function countShellExecutions(t: test.TestContext) {
   const Instance = WebAssembly.Instance
   // a jet may report `stats()`, which the jet type does not declare
-  const jetRuns = () => (getDefaultJetRegistry()?.list() ?? []).map(jet => (jet as any))
+  const jetRuns = () => (getDefaultJetRegistry()?.list() ?? []).map(jet => jet as { profileId?: string, stats?: () => { instances: number } })
     .filter(jet => jet.profileId === 'wasi-proc-v3' && typeof jet.stats === 'function')
-    .reduce((sum, jet) => sum + jet.stats().instances, 0)
+    .reduce((sum, jet) => sum + jet.stats!().instances, 0)
   const jetBefore = jetRuns()
   let executions = 0
   WebAssembly.Instance = new Proxy(Instance, {
@@ -70,13 +73,13 @@ function countShellExecutions(t) {
   return () => executions + jetRuns() - jetBefore
 }
 
-async function commandClaims(app, operationId) {
-  const operation = await app.operations.get(operationId)
+async function commandClaims(app: LogApplicationSession, operationId: string) {
+  const operation = present(await app.operations.get(operationId))
   assert.equal((await operation.materialized()).outcome, 'accepted')
   const history = await app.exportHistory({ factIds: [operation.id] })
   assert.equal(history.facts.length, 1)
   // Each vendored package declares its own copy of the entry types
-  return claimsIn((readEntry(decodeEntry(history.facts[0].entry)) as any))
+  return claimsIn(readEntry(decodeEntry(history.facts[0].entry)) as unknown as Parameters<typeof claimsIn>[0])
 }
 
 test('runOnOs submits a mutating command at once, and a read-only one that wrote reuses its simulation: one Wasm execution each', async t => {
@@ -98,7 +101,7 @@ test('runOnOs submits a mutating command at once, and a read-only one that wrote
   const claims = await commandClaims(app, 'auto-write')
   assert.equal(claims.length, 1)
   assert.equal(claims[0].runtime, 'wasi-proc-v3')
-  assert.equal((await readFile(app, '/once')).text, 'once\n')
+  assert.equal(present(await readFile(app, '/once')).text, 'once\n')
 
   const preview = await runOnOs(app, { name: 'dev', operationId: 'preview-write', cmd: 'echo ignored > /mnt/preview', ephemeral: 'always' })
   assert.equal(preview.ephemeral, true)
@@ -119,11 +122,13 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   // Hold every claim-upload path (putContent and claim-bearing submitEntries), while letting the
   // deferred command intent itself sequence first.
   const release: PromiseWithResolvers<void> = Promise.withResolvers()
-  const uploads = ['putContent', 'submitEntries'].map(method => [method, host[method]])
+  const hostRecord = host as unknown as Record<string, (...args: unknown[]) => unknown>
+  const uploads: [string, (...args: unknown[]) => unknown][] = ['putContent', 'submitEntries'].map(method => [method, hostRecord[method]])
   for (const [method, upload] of uploads) {
-    host[method] = async (...args) => {
-      if (method === 'putContent' || args[1]?.content !== undefined ||
-          args[1]?.items?.some(i => readEntry((decodeAnyEntry(i.entry) as any)).notes.some(note => note.relation === 'claim'))) {
+    hostRecord[method] = async (...args: unknown[]) => {
+      const arg1 = args[1] as { content?: unknown, items?: { entry: Uint8Array }[] } | undefined
+      if (method === 'putContent' || arg1?.content !== undefined ||
+          arg1?.items?.some(i => readEntry(decodeAnyEntry(i.entry) as unknown as Parameters<typeof readEntry>[0]).notes.some(note => note.relation === 'claim'))) {
         await release.promise
       }
       return upload.apply(host, args)
@@ -135,7 +140,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
     result = await promptly(run, 'the deferred command reports its result before uploading its execution claim', 15_000)
   } finally {
     release.resolve()
-    for (const [method, upload] of uploads) host[method] = upload
+    for (const [method, upload] of uploads) hostRecord[method] = upload
   }
   assert.equal(result.modified, true)
   assert.equal(result.result?.exitCode, 0, result.result?.stderr ?? result.code)
@@ -173,26 +178,35 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   await app.sync()
   const guest = await openPeer(t, fixture)
   const sandbox = new QuickJsSandbox()
-  const binding = (present(app.session.authority).latest().registers.bindings.get(topic) as any) // its config is a JSON value
-  const cas = (app.cas as any) // each vendored package declares its own copy of the store class
+  const binding = present(present(app.session.authority).latest().registers.bindings.get(topic))
+  const cas = app.cas as unknown as ConstructorParameters<typeof DerivationTable>[0]['cas']
   const before = await app.query(topic, null)
   const driveBefore = await app.query('vfs', null)
   await claimOsAccount(guest, { name: 'dev', accountName: 'newcomer' })
   await app.sync()
   const after = await app.query(topic, null)
   const driveAfter = await app.query('vfs', null)
-  assert.equal(Object.keys(after.accounts).length, Object.keys(before.accounts).length + 1)
+  assert.equal(Object.keys((after as { accounts: Record<string, unknown> }).accounts).length, Object.keys((before as { accounts: Record<string, unknown> }).accounts).length + 1)
 
   // Compare identical signed intent, time and input at the two cuts. The public derivation
   // key excludes context; the local execution memo also names the cut's context hash.
   const claims = new DerivationClaimIndex()
-  const invoke = async (state, drive, cmd, policy: any = { mode: 'execute' }) => {
-    let answer: any
+  type DerivationAnswer = {
+    basis?: string
+    output: { exitCode: number, stdout: string }
+    keys: { drvHash: string }
+    outputRoot: string
+    readsRoot: string
+    profile: string
+    reads: { users: Record<string, unknown> }
+  }
+  const invoke = async (state: unknown, drive: unknown, cmd: string, policy: ConstructorParameters<typeof DerivationTable>[0]['policy'] = { mode: 'execute' }): Promise<DerivationAnswer> => {
+    let answer: DerivationAnswer | undefined
     const derive = new DerivationTable({ cas, sandbox, allowed: new Set([descriptor]),
-      policy, onUse: a => { answer = a }, claims: key => claims.claims(key) })
+      policy, onUse: a => { answer = a as unknown as DerivationAnswer }, claims: key => claims.claims(key) })
     const result = await sandbox.invoke({ moduleSpecifier: binding.module, exportName: 'default',
-      imports: binding.imports, config: binding.config, builtins: DEFAULT_PROGRAM_BUILTINS, derive, method: 'reduce', state, logId: genesis.logId,
-      topics: { vfs: drive }, payload: { command: { cmd } }, tx: { intent: 'run',
+      imports: binding.imports, config: binding.config as import('@chronolog/peer-session/kernel').JsonValue, builtins: DEFAULT_PROGRAM_BUILTINS, derive, method: 'reduce', state: state as import('@chronolog/peer-session/kernel').JsonValue, logId: genesis.logId,
+      topics: { vfs: drive as import('@chronolog/peer-session/kernel').JsonValue }, payload: { command: { cmd } }, tx: { intent: 'run',
         author: creator.id, operationId: 'account-lookup', opId: 'a'.repeat(64), authorTimestampMs: 42, clockMs: 42 },
       cas, casPartition: 'public', readOnly: false, 
       maxMemoryBytes: 32 * 1024 * 1024, maxFuel: 5_000_000,
@@ -211,9 +225,9 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   assert.deepEqual(Object.keys(original.reads.users).sort(), ['user:name:alice', 'user:uid:1001'])
   // The index reads an entry that a log has already checked
   const seed = new Uint8Array(32)
-  claims.ingest((readEntry({ head: { log: Buffer.from(genesis.logId, 'hex'), domain: 'os', by: Buffer.from(creator.id, 'hex'), at: 1 }, seed,
+  claims.ingest(readEntry({ head: { log: Buffer.from(genesis.logId, 'hex'), domain: 'os', by: Buffer.from(creator.id, 'hex'), at: 1 }, seed,
     parts: draftParts({ notes: [claimNote({ kind: 'execution', derivationHash: original.keys.drvHash, outputRoot: original.outputRoot,
-      runtime: original.profile, context: { reads: original.readsRoot } })] }, seed) }) as any), 'public')
+      runtime: original.profile, context: { reads: original.readsRoot } })] }, seed) }) as unknown as Parameters<DerivationClaimIndex['ingest']>[0], 'public')
   const trusted = await invoke(after, driveAfter, cmd, { mode: 'claims-only', trustedSigners: '*', threshold: 1 })
   assert.equal(trusted.basis, 'claimed')
   assert.deepEqual(trusted.output, structuredClone(original.output))
@@ -232,8 +246,8 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
   const { app } = fixture
   const os = await createOs(app, { packages: {}, name: 'dev', anonymousNames: 'allow', drivePolicy: { maxFileBytes: 16 } })
-  const policy = (present(app.session.authority).latest().registers.bindings.get('vfs') as any) // its config is a JSON value
-  assert.equal(policy.builtins['chronolog:blob'], 'blob@2')
+  const policy = present(present(app.session.authority).latest().registers.bindings.get('vfs'))
+  assert.equal((policy.builtins as Record<string, string>)?.['chronolog:blob'], 'blob@2')
   await assert.rejects(bindOsVfs(app, { accountsTopic: os.topic }), /OS_VFS_ALREADY_BOUND/)
   for (const reserved of ['guest', 'mail', 'www-data']) {
     await assert.rejects(claimOsAccount(app, { name: 'dev', accountName: reserved }), /os:invalid_name/,
@@ -250,7 +264,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   assert.equal((await submitUpdates(guest, [writeFile('/home/visitor/large', 'x'.repeat(17))])).rejectionCode, 'vfs:file_too_large', 'native policy must enforce the configured file size limit')
   const bad = await runOnOs(guest, { name: 'dev', cmd: 'echo overwrite > /mnt/system/settings' })
   assert.equal(bad.code, 'vfs:admin_only: topic vfs', 'native policy must protect the system path from staged writes')
-  assert.equal((await readFile(guest, '/system/settings')).text, 'owner')
+  assert.equal(present(await readFile(guest, '/system/settings')).text, 'owner')
   assert.equal(await readFile(guest, '/home/alice/foreign'), null)
   const good = await runOnOs(guest, { name: 'dev', cmd: 'echo guest > /mnt/home/visitor/shell' })
   assert.equal(good.result?.exitCode, 0, good.code ?? good.result?.stderr)
@@ -318,12 +332,12 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
     { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
   ] })
-  for (const [pid, rule] of [['writer', 'writers'], ['private', 'owner'], ['open', 'anyone']]) {
+  for (const [pid, rule] of [['writer', 'writers'], ['private', 'owner'], ['open', 'anyone']] as [string, PermissionRule][]) {
     await spawnProc(app, { pid, descriptorRef: bound.programs.canvas.descriptorRef,
-      permissions: { compute: 'writers', deliver: (rule as import('../packages/wasm-os/src/shapes.ts').PermissionRule), signal: (rule as import('../packages/wasm-os/src/shapes.ts').PermissionRule) },
+      permissions: { compute: 'writers', deliver: rule, signal: rule },
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
   }
-  const get = pid => app.query('procs', { query: 'get', arguments: { pid } })
+  const get = (pid: string) => app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid } })
   const memberId = createLogIdentity()
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: memberId.publicKeyHex, role: 'writer' })
   await openGuestWrites(app)
@@ -333,7 +347,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
 
   await assert.rejects(signalProc(guest, { pid: 'private', signal: 'SIGKILL' }), /proc:signal_denied/)
   await assert.rejects(deliverToProc(guest, { pid: 'writer', kind: 'message', data: 'direct' }), /proc:deliver_denied/, 'direct guest delivery must not use a writer-only permission')
-  const run = (peer, cmd) => runOnOs(peer, { name: 'dev', cmd, writes: ['procs'] })
+  const run = (peer: OsApp, cmd: string) => runOnOs(peer, { name: 'dev', cmd, writes: ['procs'] })
   // A run that declares no `procs` write cannot send
   const undeclared = await runOnOs(app, { name: 'dev', cmd: `chronolog proc send open '{}'`, ephemeral: 'always' })
   assert.equal(undeclared.result?.exitCode, 1)
@@ -368,9 +382,9 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   await app.sync()
   const member = await openPeer(t, fixture, memberId)
   const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 }
-  const spawn = (peer, pid, extra = {}) => submitUpdates(peer, [update('procs', 'spawn', {
+  const spawn = (peer: LogApplicationSession, pid: string, extra: Record<string, unknown> = {}) => submitUpdates(peer, [update('procs', 'spawn', {
     pid, descriptorRef: bound.programs.canvas.descriptorRef, halt, runFirstQuantum: false, ...extra })])
-  const get = pid => app.query('procs', { query: 'get', arguments: { pid } })
+  const get = (pid: string) => app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid } })
 
   assert.equal((await spawn(member, 'tpl-python-repl-squat')).rejectionCode, 'proc:template_admin_required',
     'a writer must not occupy a shared template PID')
@@ -417,8 +431,8 @@ test('a process tree takes a message once, with the write that sent it, and only
   const commands = [{ command: 'deliver', arguments: { pid: 'receiver', data: 'again' } }]
   assert.equal((await submitUpdates(app, [update('os/sender', 'hold', {}), update('procs', 'applyFrom', { commands })])).rejectionCode, 'APPLY_ONLY_BY_FOLD:procs')
   assert.match((await submitUpdates(app, [update('other', 'send', {})])).rejectionCode ?? '', /^APPLY_NOT_TAKEN:procs/u)
-  const receiver = await app.query('procs', { query: 'get', arguments: { pid: 'receiver' } })
-  assert.deepEqual(receiver.inbox.map(item => item.data), ['once'])
+  const receiver = await app.query<import('../packages/wasm-os/src/shapes.ts').ProcRecord>('procs', { query: 'get', arguments: { pid: 'receiver' } })
+  assert.deepEqual(receiver.inbox.map((item: ProcInboxItem) => item.data), ['once'])
 })
 
 test('anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', async t => {
@@ -455,12 +469,12 @@ test('anonymous participants get friendly anon word-list names by default and ca
   assert.equal(runRes.result.stdout.trim().split('\n').at(-1), assigned)
   const principal = anonId.id // a signer without an account is named by its own id
   const identity = { user: assigned, uid: 1002, principal, identity: 'anonymous', author: anonId.id }
-  const mailbox = () => anonApp.query('mail', { query: 'mailbox', arguments: { to: 'bob' } })
+  const mailbox = () => anonApp.query<{ from: unknown, body: string }[]>('mail', { query: 'mailbox', arguments: { to: 'bob' } })
   const [message] = await mailbox()
   assert.deepEqual(message.from, identity)
   assert.equal(message.body, 'hello from guest')
   const sudoTopic = 'sudo/guarded'
-  const [request] = Object.values((await anonApp.query(sudoTopic, null)).requests) as { id: string, requestedBy: unknown, status: string, quorum: number, yes: number, argv: string[] }[]
+  const [request] = Object.values((await anonApp.query<{ requests: Record<string, { id: string, requestedBy: unknown, status: string, quorum: number, yes: number, argv: string[] }> }>(sudoTopic, null)).requests)
   assert.deepEqual(request.requestedBy, identity)
   assert.deepEqual([request.status, request.quorum, request.yes], ['voting', 2, 1])
   assert.deepEqual(request.argv, ['install evil'])
@@ -592,7 +606,8 @@ test('one process tree per topic isolates roots, forks and later readers', { tim
   }
   assert.throws(() => processTreeTopic('alpha/beta'), /invalid_pid/)
   const [a, b] = trees
-  const spawn = (tree, pid) => spawnProc(app, { topic: tree.topic, pid, descriptorRef: tree.descriptorRef,
+  type BoundTree = (typeof trees)[number]
+  const spawn = (tree: BoundTree, pid: string) => spawnProc(app, { topic: tree.topic, pid, descriptorRef: tree.descriptorRef,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
   await assert.rejects(spawn(a, 'beta'), /proc:wrong_tree/, 'a different root must not occupy this binding')
   await spawn(a, 'alpha')
@@ -600,14 +615,14 @@ test('one process tree per topic isolates roots, forks and later readers', { tim
   const { forkProc } = await import('../packages/wasm-os/src/proc-tree.ts')
   await forkProc(app, { topic: a.topic, pid: 'alpha', childPid: 'child' })
   await assert.rejects(spawn(a, 'extra'), /proc:wrong_tree/)
-  const get = (reader, tree, pid) => reader.query(tree.topic, { query: 'get', arguments: { pid } })
+  const get = (reader: OsApp, tree: BoundTree, pid: string) => reader.query(tree.topic, { query: 'get', arguments: { pid } }) as Promise<import('../packages/wasm-os/src/shapes.ts').ProcRecord | null>
   await app.caughtUp()
   const peer = await openPeer(t, fixture, fixture.creator)
   await peer.caughtUp()
   for (const reader of [app, peer]) {
-    assert.equal((await get(reader, a, 'child')).parentPid, 'alpha')
+    assert.equal(present(await get(reader, a, 'child')).parentPid, 'alpha')
     assert.equal(await get(reader, b, 'child'), null)
     assert.equal(await get(reader, a, 'beta'), null)
-    assert.equal((await get(reader, b, 'beta')).frame.step, 0)
+    assert.equal(present(present(await get(reader, b, 'beta')).frame).step, 0)
   }
 })

@@ -7,14 +7,14 @@ import { createOsTestSession } from './helpers.ts'
 
 test('a fork diff reads each drive with one tree query and sees what a full walk sees', async () => {
   const { app } = await createOsTestSession()
-  const write = args => app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { ...args, base64: Buffer.from(args.text).toString('base64'), text: undefined } } }] }).then(s => s.finalized())
+  const write = (args: { path: string, text: string }) => app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { ...args, base64: Buffer.from(args.text).toString('base64'), text: undefined } } }] }).then(s => s.finalized())
   await app.submit({ updates: [{ topic: 'vfs', input: { command: 'mkdir', arguments: { path: '/work/deep', parents: true } } }] }).then(s => s.finalized())
   await write({ path: '/work/a.txt', text: 'alpha\n' })
   await write({ path: '/work/deep/b.txt', text: 'beta beta\n' })
   await write({ path: '/top.txt', text: 'top\n' })
   const queries: string[] = []
-  const counted = { query: (topic, input) => { queries.push(input.query); return app.query(topic, input) } }
-  const walked = { query: (topic, input) => input.query === 'tree' ? Promise.reject(Error('no tree')) : app.query(topic, input) }
+  const counted = { query: (topic: string, input?: unknown) => { queries.push((input as { query: string }).query); return app.query(topic, input) } }
+  const walked = { query: (topic: string, input?: unknown) => (input as { query: string }).query === 'tree' ? Promise.reject(Error('no tree')) : app.query(topic, input) }
   const fromTree = await snapshotVfsEntries(counted, 'vfs')
   assert.deepEqual(queries, ['tree'], 'one query for the whole drive')
   const fromWalk = await snapshotVfsEntries(walked, 'vfs')

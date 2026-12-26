@@ -25,7 +25,7 @@ import { parseArgs } from 'node:util'
 import { cacheOsImage, IMAGE_DIR, imageGap, OS_IMAGE_FILES_FORMAT, OS_IMAGE_INDEX, isImageFile, readImageIndex } from './fetch-os-image.ts'
 
 const repo = resolve(import.meta.dirname, '..')
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 /** The image's files below `dir`, sorted (paths below packages/nix-autoport/). */
 export function imageFiles(dir = IMAGE_DIR) {
@@ -50,7 +50,7 @@ async function main() {
   } })
   if (!values['no-tool-builds']) {
     const { buildToolBuilds } = await import('./build-tool-builds.ts')
-    const index = await buildToolBuilds({ log: line => console.log(line) })
+    const index = await buildToolBuilds({ log: (line: string) => console.log(line) })
     console.log(`tool builds: ${Object.keys(index.programs).length}; commit packages/nix-autoport/tool-builds.json with image-files.json`)
   } else if (!existsSync(join(IMAGE_DIR, 'tool-builds.json'))) {
     console.log('no tool-builds.json: the image pins no tool builds, so its tools build on first use')

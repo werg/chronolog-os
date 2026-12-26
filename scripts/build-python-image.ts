@@ -56,10 +56,12 @@ export const WHEELS_DIR = 'python-wheels'
 export const BUILDS_DIR = 'python-builds'
 const INTERPRETER_IMAGE_FORMAT = 'chronolog-python-image/v1'
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const under = (prefix, files) => Object.fromEntries(Object.entries(files).map(([path, bytes]) => [prefix + path, bytes]))
-const sorted = files => Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
-function walk(dir) {
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const under = <T>(prefix: string, files: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(Object.entries(files).map(([path, bytes]) => [prefix + path, bytes]))
+const sorted = <T>(files: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+function walk(dir: string): string[] {
   const out: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
@@ -71,9 +73,9 @@ function walk(dir) {
 }
 
 /** The interpreter Ctrl-C reaches: `raise` exported, custom sections stripped. */
-function shippedWasm(wasm) {
-  const out = stripCustomSections(exportNamedFunction(wasm, 'raise'))
-  if (!WebAssembly.Module.exports(new WebAssembly.Module(out)).some(e => e.name === 'raise' && e.kind === 'function')) {
+function shippedWasm(wasm: Uint8Array) {
+  const out = stripCustomSections(exportNamedFunction(Buffer.from(wasm), 'raise'))
+  if (!WebAssembly.Module.exports(new WebAssembly.Module(new Uint8Array(out))).some(e => e.name === 'raise' && e.kind === 'function')) {
     throw new Error('PYTHON_IMAGE_NO_RAISE: export libc raise (link with -Wl,--export=raise, or keep the name section)')
   }
   return out
@@ -85,7 +87,7 @@ function shippedWasm(wasm) {
  * to disk whole, but a reader that copies it into a Uint8Array gets nothing, so the module would
  * ship empty.
  */
-export function assertSlotBytes(files) {
+export function assertSlotBytes<T extends Record<string, unknown>>(files: T): T {
   for (const [path, bytes] of Object.entries(files)) {
     if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_NOT_BYTES:${path}`)
   }
@@ -96,10 +98,14 @@ export function assertSlotBytes(files) {
  * The Chronolog modules below /pkg/python3, with their bytecode as the rest of the library has it:
  * every Python start runs sitecustomize, and compiling it took a quarter of the start.
  */
-const driverFiles = bytecode => ({ ...under('lib/', PYTHON_DRIVERS), ...under('lib/', bytecode) })
+const driverFiles = (bytecode: Record<string, Uint8Array>) => ({ ...under('lib/', PYTHON_DRIVERS), ...under('lib/', bytecode) })
 
-export function imageSlot(dir, { drivers = PYTHON_DRIVERS } = {}) {
-  const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8'))
+export function imageSlot(dir: string, { drivers = PYTHON_DRIVERS }: { drivers?: Record<string, Uint8Array | string> } = {}) {
+  const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8')) as {
+    format: string; prefix: string; name?: string; python: string; linking?: { mode?: string }
+    wasm?: { sha256?: string }; packages?: { pname: string; version: string }[]
+    source?: { kind?: string; cpython?: { version?: string } } & Record<string, unknown>
+  }
   if (manifest.format !== INTERPRETER_IMAGE_FORMAT || manifest.prefix !== '/pkg/python3') throw new Error('PYTHON_IMAGE_MANIFEST_INVALID')
   const built = manifest.source
   if (built?.kind !== 'cpython-source-build' || typeof built.cpython?.version !== 'string' || !built.cpython.version.startsWith(manifest.python + '.')) {
@@ -124,10 +130,15 @@ export function imageSlot(dir, { drivers = PYTHON_DRIVERS } = {}) {
  * The pinned libraries, each with its bytecode, and with `drivers` the Chronolog modules' own: one
  * run of `interpreter` compiles all of it.
  */
-async function libraries(names, interpreter, compiler, drivers) {
+async function libraries(
+  names: readonly string[],
+  interpreter: Parameters<typeof pythonBytecode>[1],
+  compiler: string,
+  drivers: boolean,
+) {
   const cache = process.env.CHRONOLOG_WHEEL_CACHE
-  const fetchFn = cache ? async url => new Response(readFileSync(join(cache, basename(new URL(url).pathname)))) : fetch
-  const fetched = await pythonLibraryFiles(names.map(name => [name, pythonPackages[name]]), fetchFn)
+  const fetchFn: typeof fetch = cache ? async url => new Response(readFileSync(join(cache, basename(new URL(String(url)).pathname)))) : fetch
+  const fetched = await pythonLibraryFiles(names.map(name => [name, pythonPackages[name as keyof typeof pythonPackages]]), fetchFn)
   for (const { name, paths } of fetched) if (paths.length) throw new Error(`PYTHON_IMAGE_LIBRARY_NOT_PURE:${name}`)
   const made = await pythonBytecode({
     ...Object.fromEntries(fetched.map(({ name, files }) => [name, compiledSources(files)])),
@@ -149,7 +160,7 @@ const WHEEL_NAME = /^[A-Za-z0-9_.]+-[^/-]+(-[^/-]+)?-[^/-]+-[^/-]+-[^/-]+\.whl$/
  * its PEP 658 `.whl.metadata`, and the PEP 503 `simple/` pages. Every wheel and metadata file must
  * match its pinned sha256 and size, and nothing unpinned may be in it. Returns `{ source, files }`.
  */
-export function readWheelhouse(dir) {
+export function readWheelhouse(dir: string) {
   const files = Object.fromEntries(walk(dir).map(path => [relative(dir, path), readFileSync(path)]))
   const pins = JSON.parse(String(files['wheelhouse.json'] ?? '{}'))
   if (pins.format !== WHEELHOUSE_FORMAT || pins.python !== '3.13' || !Array.isArray(pins.wheels)) throw new Error('PYTHON_IMAGE_WHEELHOUSE_INVALID')
@@ -176,19 +187,32 @@ export function readWheelhouse(dir) {
  * `<wheel dir>/<wheel>!<path in it>`. A module that appears twice (by digest and lowering) is built
  * once.
  */
-export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes } = {}) {
-  const sources = [[`${PYTHON_DIR}/bin/python3.wasm`, slot.files['bin/python3.wasm'],
+interface PythonModuleBuildEntry {
+  source: string
+  lowering: 'main' | 'static' | 'side'
+  sourceSha256: string
+  key: string
+  maxMemoryBytes: number
+  build: Uint8Array
+}
+
+export function pythonModuleBuilds(
+  slot: { files: Record<string, Uint8Array>; linking: string },
+  house: { files?: Record<string, Uint8Array> } | null,
+  { maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes } = {},
+): PythonModuleBuildEntry[] {
+  const sources: [string, Uint8Array, 'main' | 'static' | 'side'][] = [[`${PYTHON_DIR}/bin/python3.wasm`, slot.files['bin/python3.wasm'],
     slot.linking === 'dynamic' ? 'main' : 'static']]
   if (slot.linking === 'dynamic') {
     for (const path of Object.keys(slot.files).sort()) if (path.endsWith('.so')) sources.push([`${PYTHON_DIR}/${path}`, slot.files[path], 'side'])
     for (const file of Object.keys(house?.files ?? {}).sort()) {
       if (!file.endsWith('.whl')) continue
       // Only the extension modules are inflated: a wheel's Python and data need not fit in memory too.
-      const modules = extractZipEntries(house.files[file], { select: path => path.endsWith('.so') })
+      const modules = extractZipEntries(house!.files![file], { select: path => path.endsWith('.so') })
       for (const path of Object.keys(modules).sort()) sources.push([`${WHEELS_DIR}/${file}!${path}`, modules[path], 'side'])
     }
   }
-  const made = new Map()
+  const made = new Map<string, Uint8Array>()
   return sources.map(([source, bytes, lowering]) => {
     const sourceSha256 = sha256(bytes)
     const id = `${lowering}:${sourceSha256}`
@@ -199,7 +223,7 @@ export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS
         throw new Error(`PYTHON_IMAGE_MODULE_REJECTED:${source}:${(error as Error).message}`, { cause: error })
       }
     }
-    return { source, lowering, sourceSha256, key: wasiProcV3BuildKey(wasiProcV3BuildSource(bytes, lowering), { maxMemoryBytes, lowering }), maxMemoryBytes, build: made.get(id) }
+    return { source, lowering, sourceSha256, key: wasiProcV3BuildKey(wasiProcV3BuildSource(bytes, lowering), { maxMemoryBytes, lowering }), maxMemoryBytes, build: made.get(id)! }
   })
 }
 
@@ -209,7 +233,7 @@ export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS
  * may have twice the blocks of the module): every run that loads it would be refused
  * (`wasi:module_too_complex`), so the build fails first and names the module.
  */
-export function auditCompileBudget(builds) {
+export function auditCompileBudget(builds: readonly Pick<PythonModuleBuildEntry, 'source' | 'build'>[]) {
   for (const { source, build } of builds) assertCompileBudget(build, 'PYTHON_IMAGE_TOO_COMPLEX', source)
 }
 
@@ -217,10 +241,10 @@ export function auditCompileBudget(builds) {
  * The one-shot builds to ship (from `pythonModuleBuilds`), by build key: the build's file and, in
  * `programs`, its lowering, its source, the source's sha256 and the build's blob root.
  */
-export function pythonBuilds(modules) {
+export function pythonBuilds(modules: readonly PythonModuleBuildEntry[]) {
   const { maxMemoryBytes } = modules[0]
-  const programs = {}
-  const files = {}
+  const programs: Record<string, { lowering: string; source: string; sourceSha256: string; root: string }> = {}
+  const files: Record<string, Uint8Array> = {}
   for (const { source, lowering, sourceSha256, key, build } of modules) {
     if (Object.hasOwn(programs, key)) continue
     files[`${key}.wasm`] = build
@@ -233,7 +257,19 @@ export type PythonImageIndex = import('../packages/wasm-os/src/preinstalled.ts')
 /** `python.json` as this script writes it: the interpreter's source is always recorded, and builds list their files. */
 export type BuiltPythonIndex = PythonImageIndex & { python: { source: { wasmSha256: string } & Record<string, unknown> },
    builds?: { builder: string, files: Record<string, string> } }
-export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null, builds = false, bytecode = false }: { from?: any, libraryNames?: any, wheelhouse?: any, builds?: boolean, bytecode?: boolean } = {}): Promise<{ index: BuiltPythonIndex, files: Map<string, Uint8Array> }> {
+export async function buildPythonImage({
+  from,
+  libraryNames = PYTHON_IMAGE_LIBS,
+  wheelhouse = null,
+  builds = false,
+  bytecode = false,
+}: {
+  from: string
+  libraryNames?: readonly string[]
+  wheelhouse?: string | null
+  builds?: boolean
+  bytecode?: boolean
+}): Promise<{ index: BuiltPythonIndex, files: Map<string, Uint8Array> }> {
   const slot = imageSlot(from)
   wheelhouse ??= existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
   const house = wheelhouse ? readWheelhouse(wheelhouse) : null
@@ -245,8 +281,8 @@ export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS,
   // site puts every library on the path, so each import and pip see it, from one place.
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(libraryNames)
   const made = builds ? pythonBuilds(modules) : null
-  const files = new Map()
-  const listed = (dir, entries) => Object.fromEntries(Object.entries(sorted(entries)).map(([path, bytes]) => {
+  const files = new Map<string, Uint8Array>()
+  const listed = (dir: string, entries: Record<string, Uint8Array>) => Object.fromEntries(Object.entries(sorted(entries)).map(([path, bytes]) => {
     files.set(`${dir}/${path}`, bytes)
     return [path, sha256(bytes)]
   }))
@@ -266,7 +302,7 @@ export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS,
 }
 
 /** The side modules of a `.#autoport.python.sqlite3` output, by path below lib/. */
-export function sideModules(dir) {
+export function sideModules(dir: string) {
   return Object.fromEntries(walk(join(dir, 'lib')).map(path => [relative(join(dir, 'lib'), path), readFileSync(path)]))
 }
 
@@ -274,10 +310,10 @@ export function sideModules(dir) {
  * Put the Chronolog modules as they are in the source, and the side `modules` (path below lib/ ->
  * bytes) with their one-shot builds, into the committed image and its index.
  */
-async function refreshDrivers(modules = {}) {
+async function refreshDrivers(modules: Record<string, Uint8Array> = {}) {
   const path = join(root, 'python.json')
   const index = JSON.parse(readFileSync(path, 'utf8'))
-  const put = (entry, name, bytes) => {
+  const put = (entry: { dir: string; files: Record<string, string> }, name: string, bytes: Uint8Array) => {
     const file = join(root, 'artifacts', entry.dir, name)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, bytes)
@@ -313,7 +349,7 @@ async function refreshDrivers(modules = {}) {
 function refreshBuilds() {
   const path = join(root, 'python.json')
   const index = JSON.parse(readFileSync(path, 'utf8'))
-  const held = entry => ({ files: Object.fromEntries(Object.keys(entry.files).filter(name => /\.(?:wasm|so|whl)$/u.test(name))
+  const held = (entry: { dir: string; files: Record<string, string> }) => ({ files: Object.fromEntries(Object.keys(entry.files).filter(name => /\.(?:wasm|so|whl)$/u.test(name))
     .map(name => [name, readFileSync(join(root, 'artifacts', entry.dir, name))])) })
   const modules = pythonModuleBuilds({ ...held(index.python), linking: index.python.linking }, index.wheelhouse ? held(index.wheelhouse) : null)
   auditCompileBudget(modules)

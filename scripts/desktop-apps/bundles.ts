@@ -14,22 +14,32 @@ import { join, relative } from 'node:path'
 import { repo as defaultRepo, templateDirs } from './layout.ts'
 import { manifestMismatches, writeManifest } from './manifest.ts'
 import { compareRecords, describeDifference, mergeInputs, recordIsConsistent, sourceInputs, sourceRecord, stampBundle } from './provenance.ts'
+import type { SourceRecord } from './provenance.ts'
 import * as registry from './registry.ts'
+import type { AppEntry, BuildContext, CompileStage } from './registry.ts'
+export type { AppEntry }
 import { activateEmscripten, missingTools } from './toolchain.ts'
 
 const SLACK = 1000 // file times come from a coarser clock than Date.now()
 
-const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
-const jsonFiles = async directory => (await readdir(directory).catch(() => [])).filter(name => name.endsWith('.json')).sort()
-const exists = path => stat(path).then(() => true, () => false)
+const readJson = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
+const jsonFiles = async (directory: string) => (await readdir(directory).catch(() => [] as string[])).filter(name => name.endsWith('.json')).sort()
+const exists = (path: string) => stat(path).then(() => true, () => false)
+
+export interface BundleFinding {
+  app: string | null
+  file: string
+  kind: string
+  detail: string
+}
 
 /** The record an app's bundles should carry for the inputs on disk now. */
-export async function currentRecord(app, { repo = defaultRepo, tendriller, compiles = registry.compiles }: { repo?: string, tendriller?: string, compiles?: Record<string, any> }) {
-  const inputs = mergeInputs(compiles[app.compile]?.inputs, app.inputs)
+export async function currentRecord(app: AppEntry, { repo = defaultRepo, tendriller, compiles = registry.compiles }: { repo?: string, tendriller?: string, compiles?: Record<string, CompileStage> }): Promise<SourceRecord> {
+  const inputs = mergeInputs(app.compile ? compiles[app.compile]?.inputs : undefined, app.inputs)
   return sourceRecord(await sourceInputs(inputs, { repo, tendriller }))
 }
 
-const names = (app, listing) => ({
+const names = (app: AppEntry, listing: string[]) => ({
   bundles: listing.filter(name => app.bundle.match.test(name)),
   mine: listing.filter(name => app.bundle.match.test(name) || app.parts?.test(name) || app.extra?.includes(name)),
 })
@@ -43,26 +53,26 @@ export const rebuildCommand = (ids: string[], { chronologOs = '../chronolog-os',
  * every bundle is where it belongs, records its inputs and was built from the inputs on disk now.
  * kinds: misplaced, missing, unreadable, no-source, inconsistent, stale, unregistered, cannot-compute.
  */
-export async function checkBundles({ tendriller, repo = defaultRepo, apps = registry.apps, compiles = registry.compiles, ids }: { tendriller: string, repo?: string, apps?: any[], compiles?: Record<string, any>, ids?: string[] }) {
+export async function checkBundles({ tendriller, repo = defaultRepo, apps = registry.apps, compiles = registry.compiles, ids }: { tendriller: string, repo?: string, apps?: AppEntry[], compiles?: Record<string, CompileStage>, ids?: string[] }): Promise<BundleFinding[]> {
   const dirs = templateDirs(tendriller)
-  const listing = { inline: await jsonFiles(dirs.inline), external: await jsonFiles(dirs.external) }
-  const findings: { app: string | null, file: string, kind: string, detail: string }[] = []
-  const add = (app, file, kind, detail) => findings.push({ app: app?.id ?? null, file, kind, detail })
+  const listing: Record<'inline' | 'external', string[]> = { inline: await jsonFiles(dirs.inline), external: await jsonFiles(dirs.external) }
+  const findings: BundleFinding[] = []
+  const add = (app: AppEntry | null, file: string, kind: string, detail: string) => findings.push({ app: app?.id ?? null, file, kind, detail })
 
   for (const app of apps.filter(candidate => !ids || ids.includes(candidate.id))) {
-    const other = app.dir === 'inline' ? 'external' : 'inline'
+    const other: 'inline' | 'external' = app.dir === 'inline' ? 'external' : 'inline'
     for (const file of names(app, listing[other]).mine)
       add(app, file, 'misplaced', `is in ${dirs[other]}, but ${app.id} belongs in ${dirs[app.dir]}: the page loads it from there, so a copy here changes nothing`)
     const { bundles } = names(app, listing[app.dir])
     if (bundles.length !== app.bundle.count)
       add(app, String(app.bundle.match), 'missing', `${app.id} needs ${app.bundle.count} bundle(s) in ${dirs[app.dir]}, found ${bundles.length}`)
-    let current
+    let current: SourceRecord
     try { current = await currentRecord(app, { repo, tendriller, compiles }) } catch (error) {
       add(app, bundles[0] ?? app.id, 'cannot-compute', `cannot hash its inputs: ${(error as Error).message}`)
       continue
     }
     for (const file of bundles) {
-      let bundle
+      let bundle: { source?: unknown }
       try { bundle = await readJson(join(dirs[app.dir], file)) } catch (error) { add(app, file, 'unreadable', (error as Error).message); continue }
       if (!bundle.source) add(app, file, 'no-source', 'records no source (not built by the build command)')
       else if (!recordIsConsistent(bundle.source)) add(app, file, 'inconsistent', 'its recorded source does not match its own hash (edited by hand?)')
@@ -73,8 +83,8 @@ export async function checkBundles({ tendriller, repo = defaultRepo, apps = regi
     }
   }
 
-  const registered = file => apps.some(app => app.bundle.match.test(file) || app.parts?.test(file) || app.extra?.includes(file))
-  for (const dir of ['inline', 'external']) {
+  const registered = (file: string) => apps.some(app => app.bundle.match.test(file) || app.parts?.test(file) || app.extra?.includes(file))
+  for (const dir of ['inline', 'external'] as const) {
     for (const file of listing[dir].filter(name => !registered(name))) {
       const content = await readJson(join(dirs[dir], file)).catch(() => null)
       if (typeof content?.digest === 'string' && !ids)
@@ -85,9 +95,9 @@ export async function checkBundles({ tendriller, repo = defaultRepo, apps = regi
 }
 
 /** The findings as lines (one per kind of problem, naming every bundle), then the command that fixes the apps among them. */
-export function describeFindings(findings, options) {
+export function describeFindings(findings: BundleFinding[], options?: { chronologOs?: string | null, tendriller?: string }) {
   if (!findings.length) return ''
-  const groups = new Map()
+  const groups = new Map<string, BundleFinding[]>()
   for (const finding of findings) {
     const key = [finding.app, finding.kind, finding.detail].join('\0')
     groups.set(key, [...(groups.get(key) ?? []), finding])
@@ -103,7 +113,14 @@ export function describeFindings(findings, options) {
 
 // ---------------------------------------------------------------------------------------------
 
-async function artifactState(compile, context) {
+interface ArtifactState {
+  directory: string
+  record: SourceRecord
+  present: boolean
+  fresh: boolean
+}
+
+async function artifactState(compile: CompileStage, context: BuildContext): Promise<ArtifactState> {
   const directory = join(context.artifacts, compile.artifact)
   const record = sourceRecord(await sourceInputs(compile.inputs, context))
   const stored = await readJson(join(directory, '.source.json')).catch(() => null)
@@ -112,7 +129,7 @@ async function artifactState(compile, context) {
 }
 
 /** Says an artifact was built from today's inputs, when nothing it is built from is newer than it. */
-async function adoptArtifact(compile, state, context) {
+async function adoptArtifact(_compile: CompileStage, state: ArtifactState, context: BuildContext) {
   const built = (await stat(state.directory)).mtimeMs
   for (const key of Object.keys(state.record.files)) {
     const path = join(context.repo, key.replace(/^chronolog-os\//, ''))
@@ -122,9 +139,9 @@ async function adoptArtifact(compile, state, context) {
   await writeFile(join(state.directory, '.source.json'), JSON.stringify(state.record, null, 2) + '\n')
 }
 
-async function verifyWrote(app, dirs, startedAt) {
+async function verifyWrote(app: AppEntry, dirs: BuildContext['dirs'], startedAt: number) {
   const problems: string[] = []
-  const wanted = [...(app.generated ?? []).map(file => ['inline', file]), ...(app.extra ?? []).map(file => [app.dir, file])]
+  const wanted: ['inline' | 'external', string][] = [...(app.generated ?? []).map((file): ['inline' | 'external', string] => ['inline', file]), ...(app.extra ?? []).map((file): ['inline' | 'external', string] => [app.dir, file])]
   const listing = await jsonFiles(dirs[app.dir])
   const bundles = listing.filter(name => app.bundle.match.test(name))
   if (bundles.length !== app.bundle.count)
@@ -136,7 +153,7 @@ async function verifyWrote(app, dirs, startedAt) {
     else if (info.mtimeMs < startedAt - SLACK)
       problems.push(`${file} in ${dirs[dir]} was not rewritten by the build (last written ${new Date(info.mtimeMs).toISOString()})`)
   }
-  const other = app.dir === 'inline' ? 'external' : 'inline'
+  const other: 'inline' | 'external' = app.dir === 'inline' ? 'external' : 'inline'
   for (const file of names(app, await jsonFiles(dirs[other])).mine) {
     const info = await stat(join(dirs[other], file))
     if (info.mtimeMs >= startedAt - SLACK) problems.push(`${file} was written to ${dirs[other]}; ${app.id} belongs in ${dirs[app.dir]}`)
@@ -152,8 +169,8 @@ async function verifyWrote(app, dirs, startedAt) {
 export async function buildDesktopApps({
   tendriller, ids = [], repo = defaultRepo, artifacts = join(repo, 'artifacts/desktop'),
   apps = registry.apps, compiles = registry.compiles, force = false, adopt = false,
-  log = console.log, activate = activateEmscripten, missing = missingTools as (...args: any[]) => string[],
-}: { tendriller: string, ids?: string[], repo?: string, artifacts?: string, apps?: any[], compiles?: Record<string, any>, force?: boolean, adopt?: boolean, log?: (...args: any[]) => void, activate?: (...args: any[]) => any, missing?: (...args: any[]) => string[] }) {
+  log = console.log, activate = activateEmscripten, missing = missingTools,
+}: { tendriller: string, ids?: string[], repo?: string, artifacts?: string, apps?: AppEntry[], compiles?: Record<string, CompileStage>, force?: boolean, adopt?: boolean, log?: (...args: unknown[]) => void, activate?: (options?: { pin?: string }) => Promise<{ version: string }>, missing?: (tools: Iterable<string>) => string[] }) {
   const unknown = ids.filter(id => !apps.some(app => app.id === id))
   if (unknown.length) throw Error(`Unknown app ${unknown.join(', ')}. Choose from: ${apps.map(app => app.id).join(', ')}`)
   const chosen = ids.length ? apps.filter(app => ids.includes(app.id)) : apps
@@ -164,10 +181,10 @@ export async function buildDesktopApps({
   const context = { repo, tendriller, artifacts, dirs }
 
   // Plan: which compile stages are out of date, then check the machine before the first step
-  const stages = new Map()
+  const stages = new Map<string, ArtifactState>()
   for (const app of chosen) {
-    const compile = app.compile && compiles[app.compile]
-    if (compile && !stages.has(app.compile)) stages.set(app.compile, await artifactState(compile, context))
+    const compile = app.compile ? compiles[app.compile] : undefined
+    if (compile && app.compile && !stages.has(app.compile)) stages.set(app.compile, await artifactState(compile, context))
   }
   for (const [id, state] of stages) {
     if (adopt && state.present && !state.fresh) {
@@ -177,22 +194,22 @@ export async function buildDesktopApps({
     }
   }
   const rebuilding = [...stages].filter(([, state]) => force || !state.fresh).map(([id]) => id)
-  const needs = [...rebuilding.map(id => compiles[id].needs), ...chosen.map(app => app.needs)].filter(Boolean)
+  const needs = [...rebuilding.map(id => compiles[id].needs), ...chosen.map(app => app.needs)].filter((n): n is NonNullable<typeof n> => Boolean(n))
   const absent = missing(needs.flatMap(need => need.tools ?? []))
   if (absent.length) throw Error(`Missing tools: ${absent.join(', ')}. Install them and run again (nothing was built).`)
-  const pins = await Promise.all(needs.filter(need => need.emscripten).map(need => need.emscripten()))
+  const pins = await Promise.all(needs.filter((need): need is { tools?: string[], emscripten: () => Promise<string> } => Boolean(need.emscripten)).map(need => need.emscripten()))
   for (const pin of new Set(pins)) log(`emscripten ${(await activate({ pin })).version}`)
 
   const failed: { id: string | null, error: Error }[] = []
   const built: { id: string, bundles: string[], source: string }[] = []
-  const failedStages = new Set()
-  const started = new Map()
+  const failedStages = new Set<string>()
+  const started = new Map<string, boolean>()
   for (const app of chosen) {
-    const compile = app.compile && compiles[app.compile]
+    const compile = app.compile ? compiles[app.compile] : undefined
     try {
-      if (compile) {
+      if (compile && app.compile) {
         if (failedStages.has(app.compile)) throw Error(`the ${app.compile} compile stage failed`)
-        const state = stages.get(app.compile)
+        const state = stages.get(app.compile)!
         if (!started.has(app.compile) && (force || !state.fresh)) {
           log(`compiling ${app.compile} (artifacts/desktop/${compile.artifact}): ${force ? 'forced' : state.present ? 'its sources changed' : 'not built yet'}`)
           started.set(app.compile, true)

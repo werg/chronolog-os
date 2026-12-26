@@ -11,13 +11,31 @@ import '@excalidraw/excalidraw/index.css'
 import { connectLens } from 'chronolog-format-lens'
 import { excalidrawLens } from 'chronolog-excalidraw-lens'
 import { gestureGate, keepPressThroughFocus } from './excalidraw-gesture.ts'
+import type { ExcalidrawInteractionState, GestureGate } from './excalidraw-gesture.ts'
 import { seedBackground, seedScene } from './excalidraw-seed.ts'
 
-const notices = globalThis.chronologExcalidrawNotices ?? ''
+interface ExcalidrawApi {
+  addFiles: (files: unknown[]) => void
+  getAppState: () => ExcalidrawInteractionState
+  getSceneElements: () => readonly unknown[]
+  getFiles: () => Record<string, unknown>
+  updateScene: (scene: Record<string, unknown>) => void
+}
+interface ExcalidrawDoc {
+  files?: unknown[]
+  appState?: { viewBackgroundColor?: unknown, gridModeEnabled?: unknown }
+  elements: readonly unknown[]
+}
+type ExcalidrawGlobal = typeof globalThis & {
+  chronologExcalidrawNotices?: string
+  excalidrawAPI?: ExcalidrawApi
+}
+
+const notices = (globalThis as ExcalidrawGlobal).chronologExcalidrawNotices ?? ''
 const desktopTheme = () => document.documentElement.dataset.desktopTheme === 'dark' ? 'dark' : 'light'
 // A painted frame, or 100 ms: a window behind another one never paints, and must still open
 const frame: () => Promise<void> = () => new Promise(resolve => { requestAnimationFrame(() => resolve()); setTimeout(resolve, 100) })
-let sceneListener: (elements: readonly any[], appState: any, files?: any) => void = () => {}
+let sceneListener: (elements: readonly unknown[], appState: ExcalidrawInteractionState, files?: unknown) => void = () => {}
 
 function downloadNotices() {
   const link = document.createElement('a')
@@ -29,7 +47,7 @@ function downloadNotices() {
 // Register with the Desktop once the default scene font is ready, so text
 // measurement is final before the first checkpoint or restore without eagerly
 // decoding hundreds of unused unicode-range / fallback font faces into RAM.
-async function join(api, signal) {
+async function join(api: ExcalidrawApi, signal: AbortSignal) {
   await document.fonts.ready
   const eagerFamilies = new Set(['Excalifont'])
   await Promise.allSettled(
@@ -39,9 +57,9 @@ async function join(api, signal) {
   )
   for (let i = 0; i < 3; i++) await frame()
   if (signal.aborted) return
-  globalThis.excalidrawAPI = api
-  let gate
-  const applyDoc = doc => {
+  ;(globalThis as ExcalidrawGlobal).excalidrawAPI = api
+  let gate: GestureGate
+  const applyDoc = (doc: ExcalidrawDoc) => {
     if (doc.files?.length) api.addFiles(doc.files)
     const curState = api.getAppState?.() ?? {}
     const nextAppState: { viewBackgroundColor?: unknown, gridModeEnabled?: unknown } = {}
@@ -60,11 +78,11 @@ async function join(api, signal) {
   connectLens(excalidrawLens, {
     serialize: () => ({ elements: api.getSceneElements(), appState: api.getAppState(), files: api.getFiles() }),
     load: applyDoc,
-    waitForGesture: progress => gate.waitForGesture(api.getAppState(), progress),
-    subscribe(notify) {
+    waitForGesture: (progress?: () => void) => gate.waitForGesture(api.getAppState(), progress),
+    subscribe(notify: (key: string) => void) {
       gate = gestureGate(() => {
         const state = api.getAppState()
-        notify([hashElementsVersion(api.getSceneElements()), state.viewBackgroundColor,
+        notify([hashElementsVersion(api.getSceneElements() as Parameters<typeof hashElementsVersion>[0]), state.viewBackgroundColor,
           state.gridModeEnabled, Object.keys(api.getFiles()).length].join('|'))
       })
       sceneListener = (_elements, state) => gate.change(state)
@@ -76,7 +94,7 @@ async function join(api, signal) {
 }
 
 function App() {
-  const [api, setApi] = useState(null)
+  const [api, setApi] = useState<ExcalidrawApi | null>(null)
   const [theme, setTheme] = useState(desktopTheme)
   useEffect(() => {
     const observer = new MutationObserver(() => setTheme(desktopTheme()))
@@ -98,14 +116,14 @@ function App() {
     aiEnabled: false,
     // No embeds, link previews or library downloads: the window is offline.
     validateEmbeddable: () => false,
-    onLinkOpen: (_element, event) => event.preventDefault(),
+    onLinkOpen: (_element: unknown, event: Event) => event.preventDefault(),
     UIOptions: { canvasActions: { toggleTheme: false, saveToActiveFile: false }, tools: { image: true } },
     initialData: {
       elements: convertToExcalidrawElements(seedScene, { regenerateIds: false }),
       appState: { viewBackgroundColor: seedBackground },
       scrollToContent: true,
     },
-    onChange: (elements, appState, files) => sceneListener(elements, appState, files),
+    onChange: (elements: readonly unknown[], appState: ExcalidrawInteractionState, files: unknown) => sceneListener(elements, appState, files),
   }, h(MainMenu, null,
     h(MainMenu.DefaultItems.LoadScene),
     h(MainMenu.DefaultItems.Export),

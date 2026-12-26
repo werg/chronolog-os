@@ -18,13 +18,13 @@ import { tempDir } from './temp-dir.ts'
 
 const SCRIPT = new URL('../scripts/fetch-clang-image.ts', import.meta.url).pathname
 const dir = tempDir(test, 'clang-image-fetch-')
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const utf8 = text => new TextEncoder().encode(text)
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const utf8 = (text: string) => new TextEncoder().encode(text)
 
 /** A tar as GNU tar --format=posix writes it: a pax `path` record for a name past 100 bytes. */
-function tar(entries) {
+function tar(entries: { path: string, type?: string, bytes?: Uint8Array }[]) {
   const blocks: Uint8Array[] = []
-  const header = (name, size, type) => {
+  const header = (name: string, size: number, type: string) => {
     const block = new Uint8Array(512)
     block.set(utf8(name.slice(0, 100)), 0)
     block.set(utf8('0000644\0'), 100)
@@ -36,7 +36,7 @@ function tar(entries) {
     block.set(utf8(block.reduce((n, b) => n + b, 0).toString(8).padStart(6, '0') + '\0 '), 148)
     return block
   }
-  const data = bytes => {
+  const data = (bytes: Uint8Array) => {
     const padded = new Uint8Array(Math.ceil(bytes.length / 512) * 512)
     padded.set(bytes)
     return padded
@@ -80,7 +80,7 @@ test('the CLI installs a local archive with its sha256; a tampered or escaping a
   const archive = join(dir, 'clang-image.tar.zst'), index = join(dir, 'clang.json'), out = join(dir, 'cli-out')
   writeFileSync(archive, ARCHIVE)
   writeFileSync(index, JSON.stringify(INDEX))
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, '--index', index, '--out', out, ...args], { encoding: 'utf8' })
+  const run = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, '--index', index, '--out', out, ...args], { encoding: 'utf8' })
   const ok = run('--archive', archive, '--sha256', ARCHIVE_SHA)
   assert.equal(ok.status, 0, ok.stderr)
   assert.deepEqual(new Uint8Array(readFileSync(join(out, 'bin/llvm.wasm'))), FILES['bin/llvm.wasm'])
@@ -97,7 +97,7 @@ test('the CLI installs a local archive with its sha256; a tampered or escaping a
 })
 
 test('an image with clang.json but no fetched toolchain has no compilers; a fetched one has them; an incomplete one is an error', async () => {
-  const imageWith = (name, files) => {
+  const imageWith = (name: string, files: Map<string, Uint8Array> | null) => {
     const image = join(dir, name)
     mkdirSync(join(image, 'artifacts'), { recursive: true })
     writeFileSync(join(image, 'preinstalled.json'), JSON.stringify({ format: 'chronolog-autoport-preinstalled/v1', packages: [] }))

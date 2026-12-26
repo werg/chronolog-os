@@ -12,7 +12,7 @@ import { quickSettlement, TEST_QUIET_MS } from './helpers.ts'
 
 const SLOW_MS = TEST_QUIET_MS * 2
 
-async function setup(t, { claim = true } = {}) {
+async function setup(t: test.TestContext, { claim = true } = {}) {
   // One clock for the service and both devices, which the test moves forward to stand for a long run
   let offset = 0
   const now = () => Date.now() + offset
@@ -29,7 +29,7 @@ async function setup(t, { claim = true } = {}) {
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
-  const open = async identity => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), now,
       syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: true } })
     t.after(() => app.close())
@@ -66,8 +66,9 @@ async function setup(t, { claim = true } = {}) {
   return { app }
 }
 
-async function finalOutcome(app, operationId) {
+async function finalOutcome(app: LogApplicationSession, operationId: string) {
   const op = await app.operations.get(operationId)
+  if (!op) throw new Error('missing operation ' + operationId)
   const done = await op.finalized({ signal: AbortSignal.timeout(60_000) })
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }

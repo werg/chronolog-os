@@ -14,22 +14,31 @@
 //! Every decision comes from a seeded PRNG: a failing seed is replayable with `CHAOS_SEEDS=<seed>`.
 
 import { LOG_SERVICE_METHODS, LogApplicationSession } from '@chronolog/peer-session'
-import type { LogServiceApi } from '@chronolog/peer-session'
+import type { LogService, LogServiceApi } from '@chronolog/peer-session'
+import type { BytesStore } from '@chronolog/records'
 import { rangeBytes } from '../../packages/wasm-os/src/bytes.ts'
 import { present } from '../present.ts'
 
-export function mulberry32(seed) {
+export interface SeededRng {
+  (): number
+  int(n: number): number
+  pick<T>(arr: readonly T[]): T
+  chance(p: number): boolean
+  shuffle<T>(arr: readonly T[]): T[]
+}
+
+export function mulberry32(seed: number): SeededRng {
   let a = seed >>> 0
-  const next = () => {
+  const next = (() => {
     a = (a + 0x6d2b79f5) | 0
     let t = Math.imul(a ^ (a >>> 15), 1 | a)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-  next.int = n => Math.floor(next() * n)
-  next.pick = arr => arr[Math.floor(next() * arr.length)]
-  next.chance = p => next() < p
-  next.shuffle = arr => {
+  }) as SeededRng
+  next.int = (n: number) => Math.floor(next() * n)
+  next.pick = <T>(arr: readonly T[]) => arr[Math.floor(next() * arr.length)]
+  next.chance = (p: number) => next() < p
+  next.shuffle = <T>(arr: readonly T[]) => {
     const out = arr.slice()
     for (let i = out.length - 1; i > 0; i--) {
       const j = Math.floor(next() * (i + 1))
@@ -42,15 +51,16 @@ export function mulberry32(seed) {
 
 export class ChaosFault extends Error {
   chaos: boolean
-  constructor(kind, method) {
+  constructor(kind: string, method: string) {
     super(`CHAOS_${kind}:${method}`)
     this.chaos = true
   }
 }
 
-const isChaos = err => Boolean(err?.chaos) || /CHAOS_|CRASHED_DEVICE/.test(String(err?.message ?? err))
+const isChaos = (err: unknown): boolean =>
+  Boolean((err as { chaos?: unknown } | null | undefined)?.chaos) || /CHAOS_|CRASHED_DEVICE/.test(String((err as { message?: unknown } | null | undefined)?.message ?? err))
 
-const yieldTurns = async n => {
+const yieldTurns = async (n: number) => {
   for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve))
 }
 
@@ -60,13 +70,15 @@ const MUTATING = new Set([
   'putContent', 'relaySignalFrame', 'reconcileUnsequenced',
 ])
 
+type ChaosLink = { name: string, partitioned: boolean, fenced: boolean, loseNextSubmitReply: boolean }
+
 export class ChaosNet {
-  service: any
-  rng: ReturnType<typeof mulberry32>
+  service: LogService
+  rng: SeededRng
   rates: { dropBefore: number, dropAfter: number, duplicate: number, maxYields: number }
   enabled: boolean
   stats: { calls: number, droppedBefore: number, droppedAfter: number, duplicated: number, partitioned: number }
-  constructor(service, rng, { dropBefore = 0.06, dropAfter = 0.04, duplicate = 0.04, maxYields = 4 } = {}) {
+  constructor(service: LogService, rng: SeededRng, { dropBefore = 0.06, dropAfter = 0.04, duplicate = 0.04, maxYields = 4 } = {}) {
     this.service = service
     this.rng = rng
     this.rates = { dropBefore, dropAfter, duplicate, maxYields }
@@ -75,17 +87,18 @@ export class ChaosNet {
   }
 
   /** A per-peer endpoint; `link.partitioned` / `link.fenced` cut it off. */
-  endpoint(name) {
-    const link = { name, partitioned: false, fenced: false, loseNextSubmitReply: false }
-    const api: Record<string, any> = { address: this.service.address }
+  endpoint(name: string) {
+    const link: ChaosLink = { name, partitioned: false, fenced: false, loseNextSubmitReply: false }
+    const api: Record<string, unknown> = { address: this.service.address }
+    const svc = this.service as unknown as Record<string, unknown>
     for (const method of LOG_SERVICE_METHODS) {
-      if (typeof this.service[method] !== 'function') continue
-      api[method] = async (...args) => this.#call(link, method, args)
+      if (typeof svc[method] !== 'function') continue
+      api[method] = async (...args: unknown[]) => this.#call(link, method, args)
     }
     return { api, link }
   }
 
-  async #call(link, method, args) {
+  async #call(link: ChaosLink, method: string, args: unknown[]) {
     this.stats.calls++
     if (link.fenced) throw new ChaosFault('CRASHED_DEVICE', method)
     const r = this.rng
@@ -99,7 +112,8 @@ export class ChaosNet {
       this.stats.droppedBefore++
       throw new ChaosFault('DROP_REQUEST', method)
     }
-    const invoke = () => this.service[method](...args)
+    const svc = this.service as unknown as Record<string, (...a: unknown[]) => unknown>
+    const invoke = () => svc[method](...args)
     let result = await invoke()
     // Deterministically cut a writer off after the host commits its batch.
     // Block automatic retries until the test heals or restarts that writer.
@@ -124,13 +138,13 @@ export class ChaosNet {
 }
 
 /** A device store a crash can cut off: the dead session's calls throw, the bytes survive. */
-function fencedStore(base) {
+function fencedStore(base: BytesStore) {
   const fence = { dead: false }
   const proxy = new Proxy(base, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver)
       if (typeof value !== 'function') return value
-      return (...args) => {
+      return (...args: unknown[]) => {
         if (fence.dead) throw new ChaosFault('CRASHED_DEVICE', `store.${String(prop)}`)
         return value.apply(target, args)
       }
@@ -139,19 +153,21 @@ function fencedStore(base) {
   return { proxy, fence }
 }
 
+type ChaosOpenOptions = Parameters<typeof LogApplicationSession.open>[0]
+
 export class ChaosPeer {
   name: string
   syncIntervalMs: number
-  identity: any
-  genesis: any
+  identity: ChaosOpenOptions['identity']
+  genesis: ChaosOpenOptions['genesis']
   net: ChaosNet
-  baseStore: any
+  baseStore: BytesStore
   app: LogApplicationSession | null
   crashes: number
   offline: boolean
   fence: { dead: boolean } | undefined
-  link: { name: string, partitioned: boolean, fenced: boolean, loseNextSubmitReply: boolean } | undefined
-  constructor({ name, identity, genesis, net, store, syncIntervalMs = 0 }: { name?: any, identity?: any, genesis?: any, net?: any, store?: any, syncIntervalMs?: number }) {
+  link: ChaosLink | undefined
+  constructor({ name, identity, genesis, net, store, syncIntervalMs = 0 }: { name: string, identity: ChaosOpenOptions['identity'], genesis: ChaosOpenOptions['genesis'], net: ChaosNet, store: BytesStore, syncIntervalMs?: number }) {
     this.name = name
     this.syncIntervalMs = syncIntervalMs
     this.identity = identity
@@ -198,12 +214,12 @@ export class ChaosPeer {
     await this.open()
   }
 
-  setOffline(offline) {
+  setOffline(offline: boolean) {
     this.offline = offline
     present(this.app).setOnline(!offline)
   }
 
-  setPartitioned(partitioned) {
+  setPartitioned(partitioned: boolean) {
     present(this.link).partitioned = partitioned
   }
 
@@ -222,7 +238,10 @@ export class ChaosPeer {
   }
 }
 
-async function query(view, topic, q, args = {}) {
+type ReadView = Awaited<ReturnType<LogApplicationSession['readView']>>
+type VfsWalkEntry = { kind: 'dir' | 'symlink' | 'file', path: string, target?: string, mode?: number, opId?: string, size?: number }
+
+async function query(view: ReadView, topic: string, q: string, args: Record<string, unknown> = {}) {
   return view.query(topic, { query: q, arguments: args })
 }
 
@@ -232,25 +251,25 @@ export type VfsSnapshotEntry =
   | { kind: 'symlink', target: string }
   | { kind: 'file', mode: number, opId: string, text: string }
 
-export async function vfsSnapshot(app, topic = 'vfs') {
-  const view = await app.readView()
+export async function vfsSnapshot(app: LogApplicationSession | null, topic = 'vfs') {
+  const view = await present(app).readView()
   try {
-    const treeRoot = (await query(view, topic, 'treeRoot')) ?? null
+    const treeRoot = (await query(view, topic, 'treeRoot') as string | null | undefined) ?? null
     const entries: Record<string, VfsSnapshotEntry> = {}
-    const walk = async dir => {
-      const list = (await query(view, topic, 'readdir', { path: dir })) ?? []
+    const walk = async (dir: string) => {
+      const list = (await query(view, topic, 'readdir', { path: dir }) as VfsWalkEntry[] | null | undefined) ?? []
       for (const e of list) {
         if (e.kind === 'dir') {
           entries[e.path] = { kind: 'dir' }
           await walk(e.path)
         } else if (e.kind === 'symlink') {
-          entries[e.path] = { kind: 'symlink', target: e.target }
+          entries[e.path] = { kind: 'symlink', target: e.target ?? '' }
         } else {
-          const rr = await query(view, topic, 'readRange', { path: e.path, offset: 0, length: Number(e.size ?? 0) })
+          const rr = await query(view, topic, 'readRange', { path: e.path, offset: 0, length: Number(e.size ?? 0) }) as Parameters<typeof rangeBytes>[0]
           entries[e.path] = {
             kind: 'file',
-            mode: e.mode,
-            opId: e.opId,
+            mode: e.mode ?? 0,
+            opId: e.opId ?? '',
             text: Buffer.from(rangeBytes(rr)).toString('utf8'),
           }
         }
@@ -270,7 +289,7 @@ export async function vfsSnapshot(app, topic = 'vfs') {
  * A device keeps its writes back while an earlier one that came too late is with its signers, who decide by the
  * clock (`LogSession.#heldBackTimes`), so rounds with writes still pending are a moment apart: `patienceMs` in all.
  */
-export async function healAndConverge(peers: readonly ChaosPeer[], net, rng, { topic = 'vfs', maxRounds = 40, patienceMs = 60_000 } = {}) {
+export async function healAndConverge(peers: readonly ChaosPeer[], net: ChaosNet, rng: SeededRng, { topic = 'vfs', maxRounds = 40, patienceMs = 60_000 } = {}) {
   net.enabled = false
   for (const p of peers) {
     p.setPartitioned(false)
@@ -286,7 +305,7 @@ export async function healAndConverge(peers: readonly ChaosPeer[], net, rng, { t
     for (const p of peers) {
       const view = await present(p.app).readView()
       try {
-        roots.push((await query(view, topic, 'treeRoot')) ?? null)
+        roots.push((await query(view, topic, 'treeRoot') as string | null | undefined) ?? null)
       } finally {
         view.release()
       }
@@ -310,7 +329,7 @@ export async function healAndConverge(peers: readonly ChaosPeer[], net, rng, { t
 export function trapStrayRejections() {
   const stray: unknown[] = []
   let injected = 0
-  const onRejection = err => {
+  const onRejection = (err: unknown) => {
     if (isChaos(err)) injected++
     else stray.push(err)
   }

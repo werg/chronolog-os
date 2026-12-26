@@ -64,28 +64,37 @@ const build = createHash('sha256').update(binary).digest('hex')
 
 // Stands in for Emscripten glue: wall-clock and crypto imports, the
 // instantiateWasm hook, preRun and main().
-async function fakeGlue(Module) {
+interface FakeGlueModule {
+  refreshes?: number
+  preRun?: ((m: FakeGlueModule) => void) | ((m: FakeGlueModule) => void)[]
+  instantiateWasm(
+    imports: WebAssembly.Imports,
+    callback: (instance: WebAssembly.Instance) => void,
+  ): void
+}
+
+async function fakeGlue(Module: FakeGlueModule) {
   const nondeterministic = {
     emscripten_get_now: () => performance.now(),
-    random_get: (pointer, length) => { crypto.getRandomValues(new Uint8Array(exports.memory.buffer, pointer, length)); return 0 },
+    random_get: (pointer: number, length: number) => { crypto.getRandomValues(new Uint8Array(exports.memory.buffer, pointer, length)); return 0 },
     emscripten_set_main_loop: () => { throw new Error('the browser main loop must not run') },
     emscripten_resize_heap: () => 0,
     launch_missiles: () => {},
   }
    // the instance's exports, set by instantiateWasm below
-  let exports: any
+  let exports: { memory: WebAssembly.Memory, main(): void }
   Module.refreshes = 0
   await new Promise((resolve: (value?: unknown) => void) => Module.instantiateWasm({ env: nondeterministic, wasi_snapshot_preview1: nondeterministic },
-    instance => { exports = instance.exports; Module.refreshes++; resolve() }))
+    (instance: WebAssembly.Instance) => { exports = instance.exports as { memory: WebAssembly.Memory, main(): void }; Module.refreshes = (Module.refreshes ?? 0) + 1; resolve() }))
   for (const hook of [Module.preRun ?? []].flat()) hook(Module)
-  try { exports.main() } catch (error) { if (error !== 'unwind') throw error }
+  try { present(exports!).main() } catch (error) { if (error !== 'unwind') throw error }
   return Module
 }
 
 async function boot({ seed = 7, plan = report.plan } = {}) {
-  const capture = emscriptenCapture({ build, binary, globals, plan, seed, frameMs: 20, callStepMs: 0.5 })
-  const Module = await capture.start(fakeGlue)
-  return { capture, Module, memory: () => new DataView(capture.exports.memory.buffer) }
+  const capture = emscriptenCapture({ build, binary, globals: globals as [string, 'i32' | 'i64' | 'f32' | 'f64'][], plan, seed, frameMs: 20, callStepMs: 0.5 })
+  const Module = await capture.start(fakeGlue as unknown as Parameters<typeof capture.start>[0])
+  return { capture, Module, memory: () => new DataView((capture.exports.memory as WebAssembly.Memory).buffer) }
 }
 const script = [
   [{ type: 'keydown', code: 'KeyA', key: 'a' }],
@@ -96,7 +105,8 @@ const script = [
 
 test('a captured module replays its tape and resumes from a checkpoint in a fresh instance', async () => {
   const a = await boot()
-  let early, late
+  let early: Uint8Array | undefined
+  let late: Uint8Array | undefined
   for (const [index, events] of script.entries()) {
     if (index === 3) early = a.capture.save()
     if (index === 6) late = a.capture.save()
@@ -114,15 +124,15 @@ test('a captured module replays its tape and resumes from a checkpoint in a fres
   assert.equal(await replayed.capture.stateDigest(), final, 'the input tape reproduces the state')
 
   const resumed = await boot()
-  assert.equal(resumed.capture.restore(early), null)
+  assert.equal(resumed.capture.restore(present(early)), null)
   assert.equal(resumed.capture.frameNumber, 3)
   for (const events of script.slice(3)) resumed.capture.frame(events)
   assert.equal(await resumed.capture.stateDigest(), final, 'a fresh instance resumes from the checkpoint')
 
   const grown = await boot()
-  const refreshes = grown.Module.refreshes
-  grown.capture.restore(late)
-  assert.equal(grown.capture.exports.memory.buffer.byteLength, 2 * 65536)
+  const refreshes = grown.Module.refreshes as number
+  grown.capture.restore(present(late))
+  assert.equal((grown.capture.exports.memory as WebAssembly.Memory).buffer.byteLength, 2 * 65536)
   assert.equal(grown.Module.refreshes, refreshes + 1, 'the glue refreshes its heap views after growth')
   assert.equal(grown.memory().getUint32(65540, true), 77)
   assert.deepEqual(grown.capture.save(), late)
@@ -152,7 +162,7 @@ test('a refused checkpoint or event and a trapped frame leave a recoverable inst
   assert.throws(() => a.capture.frame([], () => a.capture.save()), /inside a frame/)
   assert.throws(() => a.capture.frame([]), /earlier frame failed/, 'a failed frame stops the instance')
   assert.deepEqual(a.capture.restore(saved), { note: 'first' })
-  assert.throws(() => a.capture.frame([], () => a.capture.exports.missiles()), /env\.launch_missiles \(unknown\) was called/,
+  assert.throws(() => a.capture.frame([], () => (a.capture.exports.missiles as () => void)()), /env\.launch_missiles \(unknown\) was called/,
     'an unclassified import traps when called')
   assert.throws(() => a.capture.save(), /earlier frame failed/)
   a.capture.restore(saved)
@@ -189,7 +199,7 @@ test('replay experiments open fresh captured instances that rest without effects
     build, surface: 'emport-fixture',
     open: emscriptenInstances(async () => {
       const instance = await boot()
-      return { capture: instance.capture }
+      return { capture: instance.capture as unknown as Awaited<ReturnType<Parameters<typeof emscriptenInstances>[0]>>['capture'] }
     }, { maxFrames: 10 }),
   })
   const start = await boot()
@@ -206,26 +216,26 @@ test('replay experiments open fresh captured instances that rest without effects
 test('a restored window shows its point and runs frames again only after local input', async () => {
   const listeners: Record<string, (event: unknown) => void> = {}
   const canvas = { width: 320, height: 200, after() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 200 }),
-    addEventListener: (type, fn) => { listeners[type] = fn } }
+    addEventListener: (type: string, fn: (event: unknown) => void) => { listeners[type] = fn } }
   let clock = 0, callbacks: FrameRequestCallback[] = []
   const tick = (ms = 1000 / 60) => { clock += ms; const due = callbacks; callbacks = []; for (const fn of due) fn(clock) }
   const frames: string[][] = []
   const capture = { frameNumber: 0, exited: null, start: async () => {}, save: () => new Uint8Array([1]),
-    frame(events) { capture.frameNumber++; frames.push(events.map(e => e.type)) },
-    restore(bytes) { capture.frameNumber = 100 + bytes[0] } }
+    frame(events: { type: string }[]) { capture.frameNumber++; frames.push(events.map(e => e.type)) },
+    restore(bytes: Uint8Array) { capture.frameNumber = 100 + bytes[0] } }
    // the page's host, set by register below
-  let registered: any
-  const saved = { document: globalThis.document, raf: globalThis.requestAnimationFrame, now: performance.now, desktop: globalThis.chronologDesktop }
-  globalThis.document = ({ createElement: () => ({ setAttribute() {}, textContent: '' }) } as any) // a stub: only createElement
+  let registered: { restore(bytes: Uint8Array): Promise<unknown> } | undefined
+  const saved = { document: globalThis.document, raf: globalThis.requestAnimationFrame, now: performance.now, desktop: (globalThis as Record<string, unknown>).chronologDesktop }
+  globalThis.document = { createElement: () => ({ setAttribute() {}, textContent: '' }) } as unknown as Document // a stub: only createElement
   globalThis.requestAnimationFrame = fn => callbacks.push(fn)
   performance.now = () => clock
-  globalThis.chronologDesktop = { register: host => { registered = host }, changed() {} }
+  ;(globalThis as Record<string, unknown>).chronologDesktop = { register: (host: { restore(bytes: Uint8Array): Promise<unknown> }) => { registered = host }, changed() {} }
   try {
-    await runCapturedPage({ capture, factory: null, canvas, label: 'test' })
+    await runCapturedPage({ capture: capture as unknown as Parameters<typeof runCapturedPage>[0]['capture'], factory: null, canvas: canvas as unknown as HTMLCanvasElement, label: 'test' })
     for (let i = 0; i < 3; i++) tick()
     assert.equal(frames.length, 3, 'the program runs for the device that opened it')
     const deflated = new Uint8Array(await new Response(new Blob([new Uint8Array([7])]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer())
-    await registered.restore(deflated)
+    await present(registered).restore(deflated)
     assert.equal(capture.frameNumber, 107)
     for (let i = 0; i < 30; i++) tick()
     assert.equal(frames.length, 3, 'a restored point is shown, not run')
@@ -245,6 +255,6 @@ test('a restored window shows its point and runs frames again only after local i
     globalThis.document = saved.document
     globalThis.requestAnimationFrame = saved.raf
     performance.now = saved.now
-    globalThis.chronologDesktop = saved.desktop
+    ;(globalThis as Record<string, unknown>).chronologDesktop = saved.desktop
   }
 })

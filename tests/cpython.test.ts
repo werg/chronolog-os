@@ -14,20 +14,21 @@ import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.ts'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.ts'
 import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { quickSettlement } from './helpers.ts'
+import type { WasiRunOutput } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 const PYTHON_VERSION = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
 
-const newCas: () => any = () => new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
+const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as unknown as Parameters<typeof preinstalledPython>[0]
 
 test('the image\'s Python puts the libraries its environment names on its path, last, and a command package\'s lib is never named', async () => {
-  const cas = newCas()
-  const { packages: image } = await preinstalledPython(cas)
-  const demo = await importLibraryTreeToCas(cas, { name: 'demo', files: { 'demo.py': 'answer = sum(range(100))\n' } })
-  const tool = await putWasiToolPackage(cas, { name: 'tool', wasmBytes: Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), libFiles: { 'shadow.py': 'x = 1\n' } })
+  const cas = newCas() as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
+  const { packages: image } = await preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0])
+  const demo = await importLibraryTreeToCas(cas as unknown as Parameters<typeof importLibraryTreeToCas>[0], { name: 'demo', files: { 'demo.py': 'answer = sum(range(100))\n' } })
+  const tool = await putWasiToolPackage(cas as unknown as Parameters<typeof putWasiToolPackage>[0], { name: 'tool', wasmBytes: Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), libFiles: { 'shadow.py': 'x = 1\n' } })
   const packages = { python3: image.python3, demo: demo.ref, tool: tool.ref }
   // What a lock names (lockEnv): the library, not the package with a command
-  const libdirs = await pythonLibraryDirs(cas, packages)
+  const libdirs = await pythonLibraryDirs(cas as unknown as Parameters<typeof pythonLibraryDirs>[0], packages)
   assert.equal(libdirs, '/pkg/demo/lib')
   const code = [
     'import sys, json, chronolog, demo',
@@ -37,14 +38,14 @@ test('the image\'s Python puts the libraries its environment names on its path, 
     'print(sys.path[-1], "/pkg/tool/lib" in sys.path)',
   ].join('\n')
    // `output` is open JSON, read by field
-  const run: (env: any) => Promise<{ output: any }> = env => executeWasiProcV3({
-    cas, partition: 'public', context: {}, inputs: { args: ['python3', '-c', code], env },
+  const run = (env: Record<string, string>) => executeWasiProcV3({
+    cas: cas as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['python3', '-c', code], env },
     descriptor: {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: image.python3,
       packages,
       maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000,
     },
-  })
+  }) as Promise<{ output: WasiRunOutput }>
   const result = await run({ CHRONOLOG_PYTHON_LIBDIRS: libdirs })
   assert.equal(result.output.exitCode, 0, JSON.stringify(result.output))
   assert.equal(result.output.stdout, '{"total": 4950}\n/pkg/demo/lib False\n')
@@ -52,11 +53,11 @@ test('the image\'s Python puts the libraries its environment names on its path, 
   assert.deepEqual(await run({ CHRONOLOG_PYTHON_LIBDIRS: libdirs }), result)
   // A mounted library the environment does not name is not on the path: Python never looks
   const unnamed = await run({})
-  assert.match(unnamed.output.stderr, /ModuleNotFoundError: No module named 'demo'/u)
+  assert.match(unnamed.output.stderr ?? '', /ModuleNotFoundError: No module named 'demo'/u)
 })
 
 /** A log with an OS `dev` and its drive. */
-async function openOs(t) {
+async function openOs(t: { after(run: () => unknown): void }) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -79,16 +80,16 @@ async function openOs(t) {
 
 // The real shell's ceiling and the durable drive.
 test('the image\'s Python starts from bytecode alone, and ours is of the source it ships', async () => {
-  const cas = newCas()
-  const { packages: { python3 } } = await preinstalledPython(cas)
+  const cas = newCas() as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
+  const { packages: { python3 } } = await preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0])
   const python: (args: string[]) => Promise<{ exitCode: number, stdout: string, stderr: string }> = async args => ((await executeWasiProcV3({
-    cas, partition: 'public', context: {}, inputs: { args: ['python3', ...args], env: {} },
+    cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['python3', ...args], env: {} },
     descriptor: {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python3,
       packages: { python3 },
       maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000,
     },
-  }) as { output: any })).output
+  })) as unknown as { output: { exitCode: number, stdout: string, stderr: string } }).output
   const start = await python(['-v', '-c', 'pass'])
   assert.equal(start.exitCode, 0, start.stderr)
   assert.match(start.stderr, /code object from '\/pkg\/python3\/lib\/python3\.13\/__pycache__\/sitecustomize\.cpython-313\.pyc'/u)
@@ -135,8 +136,8 @@ const wheelCache = process.env.CHRONOLOG_WHEEL_CACHE
 test('the python preset mounts its pinned libraries, and a command imports them and runs pytest with no pip', { timeout: 600_000 }, async t => {
   const { readFile } = await import('node:fs/promises')
   const app = await openOs(t)
-  const fetchFn = async (url, init) => wheelCache
-    ? new Response(await readFile(wheelCache + '/' + new URL(url).pathname.split('/').at(-1)))
+  const fetchFn = async (url: string | URL | Request, init?: RequestInit) => wheelCache
+    ? new Response(await readFile(wheelCache + '/' + new URL(String(url)).pathname.split('/').at(-1)))
     : fetch(url, init)
   const lock = await lockEnv({ ...ENV_PRESETS.python, seeds: { '/mnt/check.py': [
     'import yaml, jinja2, pytest, sympy',
@@ -154,17 +155,17 @@ test('the python preset mounts its pinned libraries, and a command imports them 
 })
 
 /** One-shot runs of the image's Python with its libraries (IPython's) mounted. */
-async function imageIPython(): Promise<(args: string[], stdin?: string, intentId?: string) => Promise<{ output: any }>> {
-  const cas = newCas()
-  const { packages } = await preinstalledPython(cas)
+async function imageIPython(): Promise<(args: string[], stdin?: string, intentId?: string) => Promise<{ output: WasiRunOutput }>> {
+  const cas = newCas() as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
+  const { packages } = await preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0])
   return (args, stdin = '', intentId = 'a'.repeat(64)) => executeWasiProcV3({
-    cas, partition: 'public', context: {},
+    cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {},
     inputs: { args, stdin, intentId, timeMs: 1_765_720_000_000, env: { HOME: '/tmp', NO_COLOR: '1' } },
     descriptor: {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', processes: 'posix-processes-v1', program: packages.python3,
       packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 12_000_000_000,
     },
-  })
+  }) as Promise<{ output: WasiRunOutput }>
 }
 const ipythonGate = { timeout: 240000 }
 
@@ -176,7 +177,7 @@ test('an IPython session keeps state across cells, recovers from an error and st
   ].join('\n') + '\n'
   const { output } = await run(['python3', '-m', 'chronolog_ipython'], input)
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
-  const out = output.stdout
+  const out = output.stdout ?? ''
   assert.ok(out.startsWith(`Python ${PYTHON_VERSION}\nIPython 9.19.1 on Chronolog OS`), out.slice(0, 200))
   assert.match(out, /In \[2\]: Out\[2\]: 42\n/u, 'the second cell sees the first cell\'s variable')
   assert.match(out, /\.\.\.: 0\n42\n/u, 'a block runs once its blank line completes it')
@@ -188,7 +189,7 @@ test('an IPython session keeps state across cells, recovers from an error and st
   const again = await run(['python3', '-m', 'chronolog_ipython'], input)
   assert.equal(again.output.stdout, out, 'the same operation replays the same session')
   const other = await run(['python3', '-m', 'chronolog_ipython'], input, 'b'.repeat(64))
-  assert.notEqual(other.output.stdout.match(/Out\[\d+\]: (0\.\d+)/u)[1], out.match(/Out\[\d+\]: (0\.\d+)/u)[1],
+  assert.notEqual(other.output.stdout?.match(/Out\[\d+\]: (0\.\d+)/u)?.[1], out.match(/Out\[\d+\]: (0\.\d+)/u)?.[1],
     'randomness comes from the operation')
 })
 
@@ -200,8 +201,8 @@ test('IPython cells return notebook MIME bundles', ipythonGate, async () => {
     'print(json.dumps(cells))',
   ].join('\n')
   const { output } = await run(['python3', '-c', code])
-  assert.equal(output.exitCode, 0, output.stderr)
-  const [first, second, failed] = JSON.parse(output.stdout)
+  assert.equal(output.exitCode, 0, output.stderr ?? '')
+  const [first, second, failed] = JSON.parse(output.stdout ?? '') as { status: string, execution_count: number, stdout: string, stderr: string, outputs: { type: string, data: Record<string, string> }[], error?: unknown }[]
   assert.deepEqual(first, { status: 'ok', execution_count: 1, stdout: '', stderr: '', outputs: [] })
   assert.equal(second.stdout, 'out\n', 'the Out[n] line becomes the execute_result bundle')
   assert.deepEqual(second.outputs.map(o => [o.type, o.data['text/html'] ?? o.data['text/plain']]),

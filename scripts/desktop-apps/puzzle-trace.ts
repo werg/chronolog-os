@@ -2,22 +2,40 @@
 // Serialized into the upstream frontend. Native save and text-format readers
 // supply the state. This adapter does not implement puzzle move rules.
 export interface PuzzleTraceOptions {
-  name?: any
-  ready?: any
-  read?: any
-  click?: any
-  menu?: any
-  key?: any
+  name: string
+  ready: () => boolean
+  read: (fifteen: boolean) => { save: string, text: string }
+  click: (x: number, y: number, button: number, width?: number, height?: number) => void
+  menu: (action: string) => void
+  key: (key: string, location: number, shift: boolean, ctrl: boolean) => void
 }
+interface PuzzleBoard {
+  width: number
+  height: number
+  tiles: number[]
+}
+interface PuzzlePosition {
+  canonical: string
+  board: PuzzleBoard | null
+  statepos: number
+}
+type PuzzleHint =
+  | { kind: 'menu', action: keyof typeof menus }
+  | { kind: 'settings', summary: string, command: string }
+  | { kind: 'key', key: string, location: number, shift: boolean, ctrl: boolean }
+  | { kind: 'pointer', x: number, y: number, button: number, drag: boolean }
+  | { kind: 'move' }
+
+const menus = {
+  new: 'Start a new game', restart: 'Restart the game', undo: 'Undo the last move',
+  redo: 'Redo the next move', solve: 'Solve the puzzle',
+}
+
 export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTraceOptions) {
-  const menus = {
-    new: 'Start a new game', restart: 'Restart the game', undo: 'Undo the last move',
-    redo: 'Redo the next move', solve: 'Solve the puzzle',
-  }
   const pointers = ['left', 'middle', 'right']
   const fifteen = name === 'Fifteen'
   const scope = name + ' board'
-  const boardAction = {
+  const boardActions: Record<string, string> = {
     'Black Box': 'Probe the black box', Bridges: 'Adjust the bridges', Cube: 'Roll the cube',
     Dominosa: 'Change a domino placement', Fifteen: 'Slide a tile', Filling: 'Mark a region',
     Flip: 'Flip a group of tiles', Flood: 'Flood the board', Galaxies: 'Edit a galaxy boundary',
@@ -31,11 +49,12 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
     Solo: 'Edit a square', Tents: 'Mark a tent or grass square', Towers: 'Edit a tower height',
     Tracks: 'Edit a track', Twiddle: 'Rotate a group of tiles', Undead: 'Edit a monster placement',
     Unequal: 'Edit a number', Unruly: 'Mark a colour', Untangle: 'Move a vertex',
-  }[name] ?? `Play ${name}`
-  let current, heard = ''
-  let description = { summary: 'Open ' + name, scope, command: 'open' }
+  }
+  const boardAction = boardActions[name] ?? `Play ${name}`
+  let current!: PuzzlePosition, heard = ''
+  let description: { summary: string, scope: string, command: string | (string | number | boolean)[] } = { summary: 'Open ' + name, scope, command: 'open' }
 
-  function board(save, text) {
+  function board(save: string, text: string): PuzzleBoard | null {
     if (!fifteen || !text) return null
     const shape = /^CPARAMS *:\d+:(\d+)x(\d+)$/m.exec(save)
     if (!shape) return null
@@ -57,7 +76,7 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
     }
   }
 
-  function slide(previous, next, move) {
+  function slide(previous: PuzzleBoard | null, next: PuzzleBoard | null, move: string) {
     if (!previous || !next || previous.width !== next.width || previous.height !== next.height) return null
     const target = /^M(\d+),(\d+)$/.exec(move)
     if (!target) return null
@@ -76,7 +95,7 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
     }
   }
 
-  function describeChange(hint, previous, next) {
+  function describeChange(hint: PuzzleHint, previous: PuzzlePosition, next: PuzzlePosition) {
     if (hint.kind === 'menu') return { summary: menus[hint.action], command: ['menu', hint.action] }
     if (hint.kind === 'settings') return { summary: hint.summary, command: hint.command }
     const transition = [...next.canonical.matchAll(/^(MOVE|SOLVE|RESTART) *:\d+:(.*)$/gm)][next.statepos - 2]
@@ -115,7 +134,7 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
       current = position()
       if (restored) description = { summary: 'Restore ' + name + ' checkpoint', scope, command: 'restore' }
     },
-    commit(hint) {
+    commit(hint: PuzzleHint) {
       const next = position()
       if (current.canonical === next.canonical && hint.kind !== 'settings') return false
       description = { ...describeChange(hint, current, next), scope }
@@ -132,8 +151,8 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
     // For screen readers, once per committed change: what changed, unless it only names the key
     // pressed, and the status bar when its words change (a count, "COMPLETED!"). `hear` sets the
     // status already on screen (after opening or restoring) so it is not read as news.
-    hear(status) { heard = String(status ?? '').trim() },
-    spoken(status) {
+    hear(status: unknown) { heard = String(status ?? '').trim() },
+    spoken(status: unknown) {
       const words: string[] = []
       const keyOnly = Array.isArray(description.command) && description.command[0] === 'key' && description.summary.startsWith('Play ')
       if (!keyOnly) words.push(description.summary)
@@ -142,7 +161,7 @@ export function puzzleTrace({ name, ready, read, click, menu, key }: PuzzleTrace
       heard = now
       return words.join('. ')
     },
-    perform(command) {
+    perform(command: unknown) {
       if (!ready()) throw new Error('Finish the current puzzle interaction before playing')
       if (!Array.isArray(command)) throw new Error('This puzzle command cannot be replayed')
       const [kind, value, arg2, arg3, arg4] = command

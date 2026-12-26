@@ -29,7 +29,7 @@ const QUANTUM = 2_000_000
 
 test('a runaway program compiled to stop at fuel checks runs in quanta, and SIGKILL ends it between two', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, await compileWasmContinuation(LOOP, { maxMemoryBytes: 1 << 20, allowWasi: true })) }))
-  const descriptorRef = osDevConfig(g.app).jobs.loop
+  const descriptorRef = present(osDevConfig(g.app).jobs).loop as string
   let proc = present(await spawnProc(g.app, { pid: 'loop', descriptorRef, argv: ['loop'], permissions,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 40_000_000_000, quantumFuel: QUANTUM } }))
   for (let i = 0; i < 3; i++) {
@@ -46,15 +46,16 @@ test('a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the
   assert.equal(program.profile.polls, 'io+fuel', 'a job program also stops after its quantum of fuel')
   const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, program) }))
   const started = Date.now()
-   let proc: any
+  let proc: Partial<import('../packages/wasm-os/src/shapes.ts').ProcRecord> | null = null
   await assert.doesNotReject(async () => {
     proc = await g.exec(['loop'], 'loop', { permissions })
   }, 'a job step ends before its whole fuel')
-  assert.equal(proc.status, 'yielded', `a job step ends before its whole fuel: ${JSON.stringify(proc).slice(0, 400)}`)
+  const startedProc = present(proc as Partial<import('../packages/wasm-os/src/shapes.ts').ProcRecord> | null)
+  assert.equal(startedProc.status, 'yielded', `a job step ends before its whole fuel: ${JSON.stringify(startedProc).slice(0, 400)}`)
   assert.ok(Date.now() - started < 10_000, 'the first slice returns promptly')
   // The device that shows it runs its next slice, fenced to the continuation the first one left.
-  const next = await g.step('loop')
-  assert.deepEqual([next.status, next.step], ['yielded', proc.step + 1], 'a woken job runs one more slice')
+  const next = present(await g.step('loop'))
+  assert.deepEqual([next.status, next.step], ['yielded', present(startedProc.step) + 1], 'a woken job runs one more slice')
   const stopped = await g.send('loop', '\x03')
   assert.deepEqual([stopped.status, stopped.exitCode], ['exited', 130], 'Ctrl-C (SIGINT) terminates a program without a handler')
 })

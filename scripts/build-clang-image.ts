@@ -19,19 +19,30 @@ const repo = resolve(import.meta.dirname, '..')
 const root = join(repo, 'packages/nix-autoport')
 const DIR = 'clang'
 
-function walk(dir) {
-  return readdirSync(dir).sort().flatMap(name => {
+function walk(dir: string): string[] {
+  return readdirSync(dir).sort().flatMap((name): string[] => {
     const path = join(dir, name)
     return statSync(path).isDirectory() ? walk(path) : [path]
   })
 }
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+interface ImageIndex {
+  format?: string
+  llvm?: string
+  rev?: string
+  wasiSdk?: string
+  dir?: string
+  limits?: unknown
+  files?: Record<string, string>
+  [key: string]: unknown
+}
 
 /** The index and files of the toolchain in `tree`. */
-export function buildClangImage(tree) {
-  const meta = JSON.parse(readFileSync(join(tree, 'clang.json'), 'utf8'))
-  const files = new Map()
+export function buildClangImage(tree: string) {
+  const meta = JSON.parse(readFileSync(join(tree, 'clang.json'), 'utf8')) as { llvm: string; rev: string; wasiSdk: string }
+  const files = new Map<string, Uint8Array>()
   for (const path of walk(tree)) {
     const rel = relative(tree, path)
     if (rel === 'clang.json') continue
@@ -54,7 +65,7 @@ export function buildClangImage(tree) {
 }
 
 /** The first field or file whose committed and rebuilt values differ, with both, for the CI log. */
-export function firstIndexDifference(committed, rebuilt) {
+export function firstIndexDifference(committed: ImageIndex, rebuilt: ImageIndex) {
   for (const key of new Set([...Object.keys(committed), ...Object.keys(rebuilt)])) {
     if (key === 'files') continue
     const [a, b] = [JSON.stringify(committed[key]), JSON.stringify(rebuilt[key])]
@@ -80,7 +91,7 @@ async function main() {
   if (values.check) {
     const committed = readFileSync(join(root, 'clang.json'), 'utf8')
     if (committed !== text) throw new Error('CLANG_IMAGE_INDEX_DRIFT:' + firstIndexDifference(JSON.parse(committed), index))
-    const extra = walk(out).map(path => relative(out, path)).filter(path => !files.has(path))
+    const extra = walk(out).map((path: string) => relative(out, path)).filter((path: string) => !files.has(path))
     if (extra.length) throw new Error(`CLANG_IMAGE_EXTRA_FILE:${extra[0]}`)
     for (const [path, data] of files) {
       if (!readFileSync(join(out, path)).equals(Buffer.from(data))) throw new Error(`CLANG_IMAGE_FILE_DRIFT:${path}`)

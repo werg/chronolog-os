@@ -20,7 +20,7 @@ import { privateTmpdir } from './owned-temp-dir.ts'
 
 export const RUN_PREFIX = 'chronolog-os-run-'
 
-async function main(argv) {
+async function main(argv: string[]): Promise<number> {
   const strict = argv[0] === '--strict'
   const command = strict ? argv.slice(1) : argv
   if (command.length === 0) {

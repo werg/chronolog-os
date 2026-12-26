@@ -28,8 +28,8 @@ const DESKTOP = Object.freeze({ policy: { mode: ('trust' as const), trustedSigne
 const MARK = '\x1echronolog-kernel/1 '
 const FILLER = { from: 4 * 65536, to: 20 * 65536 }
 
-const hex = bytes => [...bytes].map(b => '\\' + b.toString(16).padStart(2, '0')).join('')
-const utf8 = text => new TextEncoder().encode(text)
+const hex = (bytes: Uint8Array) => [...bytes].map(b => '\\' + b.toString(16).padStart(2, '0')).join('')
+const utf8 = (text: string) => new TextEncoder().encode(text)
 
 /**
  * A kernel with chronolog_kernel's protocol and none of Python: it prints its ready frame, fills a
@@ -82,12 +82,13 @@ function stubKernelWasm() {
 }
 
 /** Every Wasm instance this process creates while `fn` runs, as the imports and exports it has. */
-async function countInstances(fn) {
-  const made: ({ imports: string[]; start: boolean; } | { imports: never[]; start: boolean; })[] = []
-  const record = module => {
+async function countInstances<T>(fn: () => Promise<T>) {
+  const made: { imports: string[], start: boolean }[] = []
+  const record = (module: unknown) => {
     try {
-      made.push({ imports: [...new Set(WebAssembly.Module.imports(module).map(i => i.module))].sort(),
-        start: WebAssembly.Module.exports(module).some(e => e.name === '_start') })
+      const m = module as WebAssembly.Module
+      made.push({ imports: [...new Set(WebAssembly.Module.imports(m).map(i => i.module))].sort(),
+        start: WebAssembly.Module.exports(m).some(e => e.name === '_start') })
     } catch { made.push({ imports: [], start: false }) }
   }
   const { Instance, instantiate } = WebAssembly
@@ -95,8 +96,8 @@ async function countInstances(fn) {
     record(args[0])
     return Reflect.construct(target, args, newTarget)
   } })
-  WebAssembly.instantiate = ((async function (this: unknown, source, imports) {
-    const result = await instantiate.call(this, source, imports)
+  WebAssembly.instantiate = ((async function (this: unknown, source: BufferSource | WebAssembly.Module, imports?: WebAssembly.Imports) {
+    const result = await instantiate.call(this, source as WebAssembly.Module, imports)
     record((result as { module?: unknown }).module ?? source)
     return result
   } as unknown) as typeof WebAssembly.instantiate)
@@ -106,36 +107,36 @@ async function countInstances(fn) {
   }
 }
 /** A guest program: one that starts at `_start` (a command, a job or a kernel), not a reducer sandbox. */
-const guests = made => made.filter(m => m.start)
+const guests = (made: { imports: string[], start: boolean }[]) => made.filter(m => m.start)
 
 /** The content `ref` names and everything it links, as `cas` holds it. */
-async function closure(cas, refs) {
-  const seen = new Set()
-  const queue = refs.filter(Boolean).map(ref => String(ref).replace(/^cas:sha256-/u, ''))
+async function closure(cas: LogApplicationSession['cas'], refs: readonly (string | null | undefined)[]) {
+  const seen = new Set<string>()
+  const queue = refs.filter((r): r is string => Boolean(r)).map(ref => String(ref).replace(/^cas:sha256-/u, ''))
   while (queue.length) {
     const hash = queue.pop()
-    if (seen.has(hash)) continue
+    if (!hash || seen.has(hash)) continue
     seen.add(hash)
     const node = await cas.get(hash, 'public')
     if (node) queue.push(...node.links)
   }
   return seen
 }
-const held = async (cas, hashes) => {
-  const out = new Set()
+const held = async (cas: LogApplicationSession['cas'], hashes: Set<string>) => {
+  const out = new Set<string>()
   for (const hash of hashes) if (await cas.get(hash, 'public')) out.add(hash)
   return out
 }
 
 /** A log service that counts the content each replica asks it for. */
-function countingHost(host) {
-  const fetched = { nodes: new Set(), bytes: 0 }
+function countingHost(host: LogService) {
+  const fetched = { nodes: new Set<string>(), bytes: 0 }
   const proxy = new Proxy(host, { get(target, key) {
     const value = Reflect.get(target, key, target)
     if (typeof value !== 'function') return value
     if (key !== 'getContent') return value.bind(target)
-    return async (...args) => {
-      const answer = await value.apply(target, args)
+    return async (...args: unknown[]) => {
+      const answer = await value.apply(target, args) as { nodes?: { hash: string, encoded?: Uint8Array }[] } | undefined
       for (const node of answer?.nodes ?? []) {
         fetched.nodes.add(node.hash)
         fetched.bytes += node.encoded?.byteLength ?? 0
@@ -153,7 +154,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
-  const open = (identity, { via = host, store = new MemoryBytesStore(), derive = DESKTOP }: { via?: typeof host, store?: MemoryBytesStore, derive?: Parameters<typeof LogApplicationSession.open>[0]['derive'] } = {}) => LogApplicationSession.open({
+  const open = (identity: ReturnType<typeof createLogIdentity>, { via = host, store = new MemoryBytesStore(), derive = DESKTOP }: { via?: typeof host, store?: MemoryBytesStore, derive?: Parameters<typeof LogApplicationSession.open>[0]['derive'] } = {}) => LogApplicationSession.open({
     genesis, identity, host: via, store, syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const sessions: LogApplicationSession[] = []
   t.after(() => Promise.all(sessions.map(s => s.close().catch(() => {}))))
@@ -167,7 +168,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const kernelRef = await putJobProgram(a.cas, await buildJobProgram(stubKernelWasm()))
   await createOs(a, { name: 'dev', packages: {}, jobs: { kern: kernelRef } })
   // A binding's config is JSON
-  const osConfig = (present(a.session.authority.latest().registers.bindings.get('os/dev')).config as any)
+  const osConfig = present(a.session.authority.latest().registers.bindings.get('os/dev')).config as import('../packages/wasm-os/src/shapes.ts').OsConfig
   await bindProcTree(a, { descriptors: jobDescriptors(osConfig) })
   await a.sync()
 
@@ -180,7 +181,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   assert.equal(typed.outcome, 'accepted', typed.rejectionCode ?? undefined)
 
   // A runs three notebook cells on one kernel process.
-  const kernelOf = app => createKernelSession({ transport: procTreeKernelTransport(app, { simulate: s => app.simulate(s) }),
+  const kernelOf = (app: LogApplicationSession) => createKernelSession({ transport: procTreeKernelTransport(app, { simulate: s => app.simulate(s) }),
     window: 'win-nb', descriptorRef: kernelRef })
   let named: import('../packages/wasm-os/src/notebook-kernel.ts').KernelName | null = null
   for (const cell of ['load', 'regions', 'walk', 'walk']) {
@@ -200,12 +201,12 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   // programs (the kernel's and the shell's), as A holds them. The drive is everyone's to read.
   const driveState = await a.query('vfs', null)
   const shared = await closure(a.cas, JSON.stringify(driveState).match(/cas:sha256-[0-9a-f]{64}/gu) ?? [])
-  const minus = set => new Set([...set].filter(h => !shared.has(h)))
-  const linksOf = async ref => (await a.cas.get(ref.slice('cas:sha256-'.length), 'public'))?.links ?? []
+  const minus = (set: Set<string>) => new Set([...set].filter(h => !shared.has(h)))
+  const linksOf = async (ref: string) => (await a.cas.get(ref.slice('cas:sha256-'.length), 'public'))?.links ?? []
   const heavy = {
-    checkpoints: minus(await closure(a.cas, [job, kernel].flatMap(p => [p.checkpointRoot, ...(p.stepHistory ?? []).map(s => s.checkpointRoot)]))),
-    memory: minus(await closure(a.cas, [job.ramRoot, kernel.ramRoot])),
-    programs: minus(await closure(a.cas, [...await linksOf(kernelRef), ...await linksOf(osConfig.derive.descriptors[0])])),
+    checkpoints: minus(await closure(a.cas, [job, kernel].flatMap(p => [p.checkpointRoot as string | null | undefined, ...((p.stepHistory ?? []) as { checkpointRoot?: string | null }[]).map(s => s.checkpointRoot)]))),
+    memory: minus(await closure(a.cas, [job.ramRoot as string | null | undefined, kernel.ramRoot as string | null | undefined])),
+    programs: minus(await closure(a.cas, [...await linksOf(kernelRef), ...await linksOf(present(osConfig.derive).descriptors[0])])),
   }
   for (const [name, set] of Object.entries(heavy)) assert.ok(set.size > 0, `A holds the ${name} it ran`)
 
@@ -218,7 +219,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   for (const [name, set] of Object.entries(heavy)) {
     assert.deepEqual([...await held(b.cas, set)], [], `a background replica fetches none of the ${name}`)
   }
-  const activity = (await b.query('os/dev', null)).results
+  const activity = (await b.query('os/dev', null)).results as { principal: string, command: { cmd?: string }, result: { exitCode: number | null, job?: { pid: string } } }[]
   assert.ok(activity.some(r => r.principal === 'alice' && r.command.cmd?.includes('from-alice') && r.result.exitCode === 0),
     'the visitor sees the command A ran and its result')
   assert.ok(activity.some(r => r.principal === 'alice' && r.result.job?.pid === 'job-1'), 'the visitor sees the job A started')
@@ -233,7 +234,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   // B opens the notebook: the latest outputs come from the folded kernel state.
   const beforeOpen = counted.fetched.nodes.size
   const opening = await countInstances(async () => kernelOutputs(await b.query('procs', { query: 'get', arguments: { pid: present(named).pid } })))
-  const view = opening.value
+  const view = opening.value as { runs: { cell: string, executionCount: number }[], cells: Record<string, { executionCount: number, outputs: unknown[] }> }
   assert.deepEqual(view.runs.map(r => [r.cell, r.executionCount]), [['load', 1], ['regions', 2], ['walk', 3], ['walk', 4]],
     'the notebook shows which cell ran, in order')
   assert.equal(view.cells.walk.executionCount, 4, 'the notebook shows each cell\'s latest run')
@@ -244,7 +245,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   // The nearest refusal: a run against a kernel state that moved on is refused before B runs or
   // fetches anything.
   const stale = await countInstances(() => assert.rejects(kernelOf(b).execute({ named: ({ ...named, step: present(present(named).step) - 1 } as import('../packages/wasm-os/src/notebook-kernel.ts').KernelName), cell: 'walk', source: 'walk' }),
-    (error: any) => error.code === 'kernel:stale'))
+    (error: unknown) => (error as { code?: string })?.code === 'kernel:stale'))
   assert.deepEqual(guests(stale.made), [], 'a stale run executes nothing')
   assert.equal(counted.fetched.nodes.size, beforeOpen, 'a stale run fetches nothing')
 
@@ -252,7 +253,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   // Close A first so its process-wide warm continuation instances are cleared (B is a separate device).
   await a.close()
   const acted = await countInstances(() => kernelOf(b).execute({ named, cell: 'next', source: 'next' }))
-  assert.equal(acted.value.reply.executionCount, 5, 'B continues the kernel A left')
+  assert.equal(present(acted.value.reply).executionCount, 5, 'B continues the kernel A left')
   assert.ok(guests(acted.made).length > 0, 'running a cell instantiates the kernel')
   const programs = await held(b.cas, heavy.programs)
   const pages = await held(b.cas, heavy.memory)

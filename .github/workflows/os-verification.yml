@@ -90,7 +90,7 @@ jobs:
         working-directory: chronolog
         run: |
           rustup toolchain install
-          node tools/protocol-cargo.mjs fetch --locked --manifest-path protocols/Cargo.toml
+          node tools/protocol-cargo.ts fetch --locked --manifest-path protocols/Cargo.toml
       - uses: ./os/.github/actions/os-image
       - name: Verify against a clean build of the upstream packages
         working-directory: os

@@ -11,7 +11,7 @@ test('a typed move finds the legal move, in any common spelling, and nothing els
     { san: 'O-O', lan: 'e1g1' }, { san: 'e8=Q#', lan: 'e7e8q' }, { san: 'e8=N', lan: 'e7e8n' },
     { san: 'Bc4', lan: 'f1c4' }, { san: 'bxc4', lan: 'b3c4' },
   ]
-  const lan = typed => findMove(moves, typed)?.lan ?? null
+  const lan = (typed: string) => findMove(moves, typed)?.lan ?? null
   assert.equal(lan('e4'), 'e2e4')
   assert.equal(lan(' nf3 '), 'g1f3')
   assert.equal(lan('Ne5'), 'f3e5', 'without the capture sign and check')

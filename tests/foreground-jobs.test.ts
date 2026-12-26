@@ -14,10 +14,10 @@ import { buildJobProgram } from '../scripts/build-job-programs.ts'
 import { continuationProgram, openJobOs as openOs, plain, TTY } from './job-helpers.ts'
 import { present } from './present.ts'
 
-const binary = (attr, name) => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', attr, 'bin', name)))
+const binary = (attr: string, name: string) => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', attr, 'bin', name)))
 // Exercise the actual shipped jobs. The independent job rebuild checks the
 // compiler, which otherwise takes minutes for SQLite in each mutation copy.
-const program = (attr, name) => {
+const program = (attr: string, name: string) => {
   const { file, source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs[name]
   assert.equal(createHash('sha256').update(binary(attr, name)).digest('hex'), source)
   const program = continuationProgram(join(PREINSTALLED_DIR, file.replace(/\.wasm$/u, '')))
@@ -25,8 +25,12 @@ const program = (attr, name) => {
   return program
 }
 // Each job descriptor pins `packages`, the image's /pkg mounts.
-const openJobOs: (t: any, jobPrograms: Record<string, any>, packages?: (cas: any) => Promise<Record<string, string>>) => Promise<any> = (t, jobPrograms, packages = async () => ({})) => openOs(t, async cas => {
-  const jobs = {}
+const openJobOs = (
+  t: { after(run: () => unknown): void },
+  jobPrograms: Record<string, Parameters<typeof putJobProgram>[1]>,
+  packages: (cas: import('./job-helpers.ts').Cas) => Promise<Record<string, string>> = async () => ({}),
+) => openOs(t, async cas => {
+  const jobs: Record<string, string> = {}
   for (const [name, compiled] of Object.entries(jobPrograms)) jobs[name] = await putJobProgram(cas, compiled, { packages: await packages(cas) })
   return jobs
 })
@@ -40,13 +44,14 @@ test('a plain command line is a foreground command; shell syntax is not', () => 
 
 test('nano runs as a foreground job: it edits, saves and exits, and a new replica sees the file and the exit', { timeout: 240_000 }, async t => {
   const g = await openJobOs(t, { nano: program('nano', 'nano') })
-  const started = await g.exec(['nano', 'note.txt'], 'nano-1')
+  const started = present(await g.exec(['nano', 'note.txt'], 'nano-1'))
   assert.equal(started.status, 'waiting')
   assert.equal(started.waitReason, 'stdin')
   assert.deepEqual(started.argv, ['nano', 'note.txt'])
-  assert.equal(started.env.USER, (await g.app.query('os/dev', null)).results.at(-1).user, 'the job runs as the caller')
+  const osResults = () => g.app.query<import('../packages/wasm-os/src/shapes.ts').OsSummary>('os/dev', null)
+  assert.equal(started.env?.USER, present((await osResults()).results.at(-1)).user, 'the job runs as the caller')
   assert.match(plain(started.stdout), /\^X Exit/u)
-  const exec = (await g.app.query('os/dev', null)).results.at(-1)
+  const exec = present((await osResults()).results.at(-1))
   assert.deepEqual(exec.result.job, { topic: 'procs', pid: 'nano-1' })
   assert.deepEqual(exec.command, { argv: ['nano', 'note.txt'], cwd: '/mnt' })
 
@@ -59,7 +64,7 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
   assert.equal(exited.exitCode, 0)
 
   // Opening a previously saved file must see the same writable drive as creation.
-  const reopened = await g.exec(['nano', 'note.txt'], 'nano-2')
+  const reopened = present(await g.exec(['nano', 'note.txt'], 'nano-2'))
   assert.match(plain(reopened.stdout), /hello from nano/u)
   assert.doesNotMatch(plain(reopened.stdout), /meant to be read-only|unwritable/u)
   const edited = await g.send('nano-2', 'again ')
@@ -71,8 +76,8 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
 
   // Retained and restored execution agree: a replica that executes every step and one that
   // trusts the signed claims end with the same file, exit and terminal output.
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
+  for (const derive of ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }] as import('./helpers.ts').DeriveOptions[])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -100,16 +105,17 @@ test('exec refuses a program with no job build, a write that does not start it a
   assert.equal(await g.proc('ls-1'), null)
   assert.equal(await g.proc('alone'), null)
   // A job given writes may stage them (`chronolog.execute`), and its files still apply.
-  const writer = await g.exec(['nano'], 'writer', { writes: ['db'] })
+  const writer = present(await g.exec(['nano'], 'writer', { writes: ['db'] }))
   assert.deepEqual(writer.capabilities?.topicWrites, ['db', 'vfs'], 'the writes become the process topicWrites, with the drive')
-  assert.equal((await g.exec(['nano'], 'plain')).capabilities?.topicWrites, undefined, 'a job without writes keeps the tree ceiling')
+  assert.equal(present(await g.exec(['nano'], 'plain')).capabilities?.topicWrites, undefined, 'a job without writes keeps the tree ceiling')
   // A retried exec with the same operation ID is the same operation: one process, one record.
-  const once = await g.exec(['nano'], 'retry', { operationId: 'exec.retry' })
-  const records = (await g.app.query('os/dev', null)).results.filter(r => r.operationId === 'exec.retry').length
+  const once = present(await g.exec(['nano'], 'retry', { operationId: 'exec.retry' }))
+  const osSummary = await g.app.query<import('../packages/wasm-os/src/shapes.ts').OsSummary>('os/dev', null)
+  const records = osSummary.results.filter(r => r.operationId === 'exec.retry').length
   assert.equal(records, 1)
-  const again = await g.exec(['nano'], 'retry', { operationId: 'exec.retry' })
+  const again = present(await g.exec(['nano'], 'retry', { operationId: 'exec.retry' }))
   assert.equal(again.stateRoot, once.stateRoot)
-  assert.equal((await g.app.query('os/dev', null)).results.filter(r => r.operationId === 'exec.retry').length, records, 'a retried exec runs once')
+  assert.equal((await g.app.query<import('../packages/wasm-os/src/shapes.ts').OsSummary>('os/dev', null)).results.filter(r => r.operationId === 'exec.retry').length, records, 'a retried exec runs once')
   // A process starts only from what an OS topic sent with the same write: nobody signs that themselves, and nothing is left to start again
   const sent = await (await g.app.submit({ updates: [{ topic: 'procs', command: 'applyFrom',
     input: { command: 'applyFrom', arguments: { commands: [{ command: 'spawn', arguments: { pid: 'forged' } }] } } }] })).materialized()
@@ -125,9 +131,9 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   const g = await openJobOs(t, { sqlite3: program('sqlite', 'sqlite3') }, async cas => ({ hello: (await preinstalledPackages(cas)).hello }))
   const tree = (await preinstalledPackages(g.app.cas)).tree
   const installed = await (await g.app.submit({ attest: true, updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
-  assert.equal(installed.outcome, 'accepted', installed.rejectionCode)
+  assert.equal(installed.outcome, 'accepted', installed.rejectionCode ?? undefined)
   await g.app.sync()
-  const started = await g.exec(['sqlite3'], 'sql', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
+  const started = present(await g.exec(['sqlite3'], 'sql', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }))
   assert.equal(started.status, 'waiting')
   assert.match(plain(started.stdout), /memory -> $/u)
   assert.deepEqual(started.packages, { tree }, 'exec mounts the packages installed in the OS')
@@ -163,7 +169,7 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
 
 // A program that exports libc `raise` gets its signals where it waits: the read is interrupted
 // (EINTR), and `raise` ran first. This one prints the signal number it caught, and what it read.
-const signalProgram = async ({ raise }: { raise?: any }) => {
+const signalProgram = async ({ raise }: { raise?: boolean }) => {
   const { default: binaryen } = await import('binaryen')
   const module = binaryen.parseText(`(module
   (import "wasi_snapshot_preview1" "fd_read" (func $fd_read (param i32 i32 i32 i32) (result i32)))
@@ -202,22 +208,22 @@ const signalProgram = async ({ raise }: { raise?: any }) => {
 
 test('Ctrl-C interrupts a waiting job through its own raise; a program without one ends, as SIGINT does by default', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, { catcher: await signalProgram({ raise: true }), plain: await signalProgram({ raise: false }) })
-  const started = await g.exec(['catcher'], 'catch', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
+  const started = present(await g.exec(['catcher'], 'catch', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }))
   assert.equal(started.status, 'waiting')
   await g.send('catch', 'ab')
   const interrupted = await g.send('catch', '\x03')
   assert.equal(interrupted.status, 'waiting')
-  assert.match(interrupted.stdoutDelta, /\^C/u)
-  assert.match(interrupted.stdoutDelta, /caught 02\r?\n/u, 'Ctrl-C runs the handler and interrupts the read')
-  assert.match((await g.send('catch', 'hi\r')).stdoutDelta, /got hi\r?\n/u, 'the interrupted line is gone')
+  assert.match(interrupted.stdoutDelta as string, /\^C/u)
+  assert.match(interrupted.stdoutDelta as string, /caught 02\r?\n/u, 'Ctrl-C runs the handler and interrupts the read')
+  assert.match((await g.send('catch', 'hi\r')).stdoutDelta as string, /got hi\r?\n/u, 'the interrupted line is gone')
   // A queued signal interrupts the wait in the same way, by its number.
   const usr1 = present(await signalProc(g.app, { pid: 'catch', signal: 'SIGUSR1', step: true }))
   assert.match(usr1.stdout, /caught 10\r?\n$/u)
   assert.equal(usr1.status, 'waiting')
 
   // Retained and restored execution agree on the interrupted process.
-  for (const derive of [{ policy: { mode: 'execute' } },
-    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
+  for (const derive of ([{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }] as import('./helpers.ts').DeriveOptions[])) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
@@ -237,15 +243,15 @@ test('Ctrl-C interrupts a waiting job through its own raise; a program without o
   // action at the step's boundary, as a terminal's Ctrl-C ends such a program
   const ended = await g.send('plain', '\x03')
   assert.deepEqual([ended.status, ended.exitCode], ['exited', 128 + 2], 'SIGINT ends a program without a handler')
-  assert.doesNotMatch(ended.stdoutDelta, /caught/u, 'without raise the program never sees the signal')
+  assert.doesNotMatch(ended.stdoutDelta as string, /caught/u, 'without raise the program never sees the signal')
 })
 
 test('one guarded conversation saves and exits atomically, mismatched prompts and writes roll back', { timeout: 240_000 }, async t => {
   const g = await openJobOs(t, { nano: program('nano', 'nano') })
   const pid = 'edit'
-  const start = await g.exec(['nano', 'note.txt'], pid, { protectFile: '/note.txt' })
-  const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
-  const steps = (prompt, path, tail = 'Write to File: note.txt') => [
+  const start = present(await g.exec(['nano', 'note.txt'], pid, { protectFile: '/note.txt' }))
+  const update = (topic: string, command: string, args: Record<string, unknown>) => ({ topic, command, input: { command, arguments: args } })
+  const steps = (prompt: string, path: string, tail = 'Write to File: note.txt') => [
     update('procs', 'interact', {
       pid, expectedProcess: { incarnation: start.incarnation, stateRoot: start.stateRoot },
       inputAfter: start.lastInput ?? null,
@@ -267,7 +273,7 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
     assert.ok(bad.outcomes.some(o => o.reason === 'proc:prompt_changed'), 'unexpected transition must be refused ' + i)
   }
   const long = steps(save, '/note.txt')
-  const sequence = long[0].input.arguments.steps
+  const sequence = long[0].input.arguments.steps as unknown[]
   sequence.unshift(...Array(13).fill(sequence[0]))
   const oversized = await g.app.simulate({ ...spec, operationId: 'too.long', updates: long })
   assert.equal(oversized.outcomes[0].reason, 'proc:prompt_changed', 'a conversation must not exceed sixteen deliveries')
@@ -278,13 +284,13 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   assert.equal((await g.proc(pid)).stateRoot, start.stateRoot)
   await g.writeFile('/unrelated', 'still here')
   const result = await (await g.app.submit(spec)).materialized()
-  assert.equal(result.outcome, 'accepted', result.rejectionCode)
+  assert.equal(result.outcome, 'accepted', result.rejectionCode ?? undefined)
   await g.app.sync()
   const end = await g.proc(pid)
   assert.equal(end.status, 'exited')
   assert.equal(end.exitCode, 0)
   assert.equal((await g.file('/note.txt')).text, 'hello\n')
-  const again = await g.exec(['nano', 'note.txt'], 'stale', { protectFile: '/note.txt' })
+  const again = present(await g.exec(['nano', 'note.txt'], 'stale', { protectFile: '/note.txt' }))
   await g.writeFile('/note.txt', 'peer')
   const stale = steps(save, '/note.txt')
   for (const u of stale) u.input.arguments.pid = 'stale'
@@ -294,7 +300,7 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   assert.equal(conflict.rejectionCode, 'proc:file_changed', 'concurrent destination changes abort the entire save')
   await g.app.sync()
   assert.equal((await g.proc('stale')).stateRoot, again.stateRoot)
-  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
+  for (const derive of [{ policy: { mode: 'execute' as const } }, { policy: { mode: 'trust' as const, trustedSigners: new Set([g.identity.id]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()

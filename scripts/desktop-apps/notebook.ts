@@ -25,7 +25,7 @@ const inputs = join(here, 'notebook')
 // No network, no workers, no frames. Images are data: URIs from cell outputs.
 export const notebookPolicy = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; " +
   "img-src data:; font-src 'none'; connect-src 'none'; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
-const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 const style = `
 :root{color-scheme:light dark;--bg:light-dark(#fdfdfb,#14191b);--fg:light-dark(#1d2327,#e3e7ea);--muted:light-dark(#5d6870,#97a3ab);
@@ -126,7 +126,7 @@ const markup = `<div id="toolbar" role="toolbar" aria-label="Notebook">
 <div id="banner" role="alert" hidden></div>
 <main id="cells" aria-label="Cells"></main>`
 
-export function notebookPage({ script, notices }: { script?: any, notices?: any }) {
+export function notebookPage({ script, notices }: { script: string, notices: string }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${notebookPolicy}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -140,7 +140,7 @@ export function notebookPage({ script, notices }: { script?: any, notices?: any 
 </body></html>`
 }
 
-async function notices(staging, inputsUsed) {
+async function notices(staging: string, inputsUsed: string[]) {
   const modules = join(staging, 'node_modules')
   const packages = new Set<string>()
   for (const input of inputsUsed) {
@@ -162,7 +162,7 @@ async function notices(staging, inputsUsed) {
   return { text: sections.join('\n'), packages: packages.size }
 }
 
-export async function buildNotebook(tendriller, artifacts = resolve(here, '../../artifacts/desktop')) {
+export async function buildNotebook(tendriller: string, artifacts = resolve(here, '../../artifacts/desktop')) {
   const helpers = join(tendriller, 'docs/tutorial/shared/helpers')
   const destination = join(tendriller, 'docs/tutorial/templates/desktop')
   await mkdir(artifacts, { recursive: true })
@@ -172,7 +172,12 @@ export async function buildNotebook(tendriller, artifacts = resolve(here, '../..
     // The lockfile pins every package by integrity hash.
     await promisify(execFile)('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'],
       { cwd: staging, maxBuffer: 16 * 1024 * 1024 })
-    const { build } = createRequire(join(staging, 'package.json'))('esbuild')
+    const { build } = createRequire(join(staging, 'package.json'))('esbuild') as {
+      build: (options: Record<string, unknown>) => Promise<{
+        outputFiles: { path: string, text: string }[]
+        metafile: { inputs: Record<string, unknown> }
+      }>
+    }
     const result = await build({
       entryPoints: [join(here, 'notebook-view.ts')],
       absWorkingDir: staging, nodePaths: [join(staging, 'node_modules')],

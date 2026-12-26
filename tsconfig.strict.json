@@ -1,7 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noImplicitAny": true,
     "tsBuildInfoFile": ".cache/typecheck/strict.tsbuildinfo"
   },
   "include": ["packages/*/src", "packages/nix-autoport/*.ts", "packages/nix-autoport/clang/*.ts", "packages/nix-eval/*.ts", "packages/core", "types/*.d.ts"],

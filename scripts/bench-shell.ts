@@ -30,7 +30,7 @@ try {
   const imports = await seedStandardModules(app.cas)
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
-  const samples = {}
+  const samples: Record<string, { millis: number[], sha256: string, usage?: unknown }> = {}
   for (const name of names) {
     const shellWasmBytes = readFileSync(programs[name])
     await createOs(app, { name, shellWasmBytes })

@@ -12,7 +12,7 @@ import { quickSettlement } from './helpers.ts'
 const domain = 'registry'
 
 /** A registry page with one release and a checkpoint past it, and a new device of its publisher. */
-async function checkpointedRegistry(t) {
+async function checkpointedRegistry(t: { after(run: () => unknown): void }) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const publisher = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: publisher, creatorAccountId: 'publisher',
@@ -47,8 +47,8 @@ test('a new device searches the registry only once its checkpoint is installed',
   }
   const timer = setTimeout(release, 500)
   t.after(() => clearTimeout(timer))
-  const hits = await searchRegistry(device, { query: 'jq' })
+  const hits = await searchRegistry(device, { query: 'jq' }) as unknown as { name: string }[]
   assert.ok(reads() > 0, 'the checkpoint was read through the held store')
-  assert.deepEqual(hits.map(h => h.name), ['jq'])
+  assert.deepEqual(hits.map((h: { name: string }) => h.name), ['jq'])
   assert.ok(device.session.checkpointBaseOf(domain), 'the device started from the checkpoint')
 })

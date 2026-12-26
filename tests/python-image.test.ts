@@ -17,9 +17,9 @@ const sideFixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures
  * the imported name; with `stub`, its function is named as wasm-ld names a call through a mismatched
  * declaration of `stub`.
  */
-function sideModuleImporting(module, name, { define = false, params = [], results = [], stub = null }: { define?: boolean, params?: number[], results?: number[], stub?: string | null } = {}) {
-  const str = t => [t.length, ...Buffer.from(t)]
-  const section = (id, body) => [id, body.length, ...body]
+function sideModuleImporting(module: string, name: string, { define = false, params = [], results = [], stub = null }: { define?: boolean, params?: number[], results?: number[], stub?: string | null } = {}) {
+  const str = (t: string) => [t.length, ...Buffer.from(t)]
+  const section = (id: number, body: number[]) => [id, body.length, ...body]
   const dylink = [...str('dylink.0'), 1, 4, 0, 0, 0, 0]
   const types = [2, 0x60, params.length, ...params, results.length, ...results, 0x60, 0, 0]
   const imports = [1, ...str(module), ...str(name), 0, 0]
@@ -57,7 +57,7 @@ test('a wheel importing a function with another type than the global wheel expor
   const provider = sideModuleInfo(sideModuleImporting('env', 'malloc', { define: true }))
   assert.deepEqual(provider.provideTypes, { malloc: '()->()' })
   const blas = { file: 'blas.whl', global: true, provides: ['dgetrf_'], needs: [], modules: [], provideTypes: { dgetrf_: '(i32)->()' } }
-  const numpy = needTypes => ({ file: 'numpy.whl', needs: ['dgetrf_'], modules: [{ path: 'numpy/linalg/_umath_linalg.so', needTypes }] })
+  const numpy = (needTypes: Record<string, string>) => ({ file: 'numpy.whl', needs: ['dgetrf_'], modules: [{ path: 'numpy/linalg/_umath_linalg.so', needTypes }] })
   assert.deepEqual(mistyped([blas, numpy(getrf.needTypes)]),
     { 'numpy.whl': ['numpy/linalg/_umath_linalg.so: dgetrf_ (i32)->(i32), blas.whl has (i32)->()'] },
     'an import of another type than the global wheel exports is refused')

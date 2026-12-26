@@ -18,7 +18,7 @@ import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 const MIB = 1024 * 1024
-const wasm = wat => {
+const wasm = (wat: string) => {
   const module = binaryen.parseText(wat)
   const bytes = module.emitBinary()
   module.dispose()
@@ -37,7 +37,7 @@ const SPIN = wasm(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $e
     (call $exit (i32.const 0))))`)
 // Starts /pkg/<target> as make starts cc (posix_spawn, then waitpid) and exits with its exit
 // status, or 100 plus the signal that ended it.
-const runner = target => {
+const runner = (target: string) => {
   const path = `/pkg/${target}`
   return wasm(`(module
   (import "wasi_ext" "posix_spawn" (func $spawn (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
@@ -67,11 +67,11 @@ test('a prebuilt tool build is pinned under its build key, and a program that ca
 
 test('the image gives a command its index\'s limits, else 1 GiB and, when it cannot start others, a fuel budget', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const files = { 'leaf/bin/grow': GROW, 'spawner/bin/make': runner('cc'), 'big/bin/spin': SPIN }
-  const pkg = (attr, name, limits?) => ({ attr, pname: attr, version: '1', data: [], commands: [{ name, ...(limits ? { limits } : {}) }] })
+  const files: Record<string, Uint8Array<ArrayBuffer>> = { 'leaf/bin/grow': GROW, 'spawner/bin/make': runner('cc'), 'big/bin/spin': SPIN }
+  const pkg = (attr: string, name: string, limits?: { maxMemoryBytes?: number, maxFuel?: number }) => ({ attr, pname: attr, version: '1', data: [], commands: [{ name, ...(limits ? { limits } : {}) }] })
   const index = { format: PREINSTALLED_FORMAT, packages: [pkg('leaf', 'grow'), pkg('spawner', 'make'), pkg('big', 'spin', { maxFuel: 7 })] }
-  const map = await imagePackages(cas, { index, readFile: async path => files[path] ?? null })
-  const expected = async (attr, name, bytes, limits) => (await putWasiToolPackage(cas, { name, version: '1', wasmBytes: bytes, binName: name,
+  const map = await imagePackages(cas, { index, readFile: async (path: string) => files[path] ?? null })
+  const expected = async (attr: string, name: string, bytes: Uint8Array<ArrayBuffer>, limits: { maxMemoryBytes?: number, maxFuel?: number }) => (await putWasiToolPackage(cas, { name, version: '1', wasmBytes: bytes, binName: name,
     description: `${attr} 1 (nixpkgs ${attr})`, limits })).ref
   assert.equal(map.grow, await expected('leaf', 'grow', GROW, { maxMemoryBytes: COMMAND_MEMORY_BYTES, maxFuel: LEAF_COMMAND_FUEL }))
   assert.equal(map.make, await expected('spawner', 'make', runner('cc'), { maxMemoryBytes: COMMAND_MEMORY_BYTES }),
@@ -91,7 +91,7 @@ test('each program runs within its package\'s limits wherever it starts, clamped
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
-  const ref = async (name, wasmBytes, limits: { maxFuel?: number, maxMemoryBytes?: number } | null = null) => (await putWasiToolPackage(app.cas, { name, wasmBytes, limits })).ref
+  const ref = async (name: string, wasmBytes: Uint8Array<ArrayBuffer>, limits: { maxFuel?: number, maxMemoryBytes?: number } | null = null) => (await putWasiToolPackage(app.cas, { name, wasmBytes, limits })).ref
   const packages = {
     grow: await ref('grow', GROW),
     'grow-small': await ref('grow-small', GROW, { maxMemoryBytes: 64 * MIB }),
@@ -105,11 +105,11 @@ test('each program runs within its package\'s limits wherever it starts, clamped
   }
   await createOs(app, { name: 'dev', packages })
   await createOs(app, { name: 'small', packages, maxMemoryBytes: 80 * MIB })
-  const run = async (cmd, { name = 'dev', maxFuel = null }: { name?: string, maxFuel?: number | null } = {}) => {
+  const run = async (cmd: string, { name = 'dev', maxFuel = null }: { name?: string, maxFuel?: number | null } = {}) => {
     const ran = await runOnOs(app, { name, cmd, ...(maxFuel !== null ? { maxFuel } : {}) })
     return ((ran.result ?? { code: ran.code }) as Exclude<typeof ran.result, null | undefined>)
   }
-  const status = async (cmd, options?) => (await run(`${cmd}; echo "status=$?"`, options)).stdout
+  const status = async (cmd: string, options?: { name?: string, maxFuel?: number | null }) => (await run(`${cmd}; echo "status=$?"`, options)).stdout
 
   // Memory: the package's own maximum, wherever the program starts; the OS's cap without one.
   assert.equal(await status('grow'), 'status=0\n')

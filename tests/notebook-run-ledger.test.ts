@@ -14,39 +14,41 @@ import { encodeKernelRequest } from '../packages/wasm-os/src/notebook-kernel.ts'
 import { externalizeOutputs, inlineOutputs } from '../packages/wasm-os/src/notebook-outputs.ts'
 import { present } from './present.ts'
 
-const sha256 = text => createHash('sha256').update(text).digest('hex')
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
-const href = name => pathToFileURL(resolve(src, name)).href
-const frame = body => '\x1echronolog-kernel/1 ' + JSON.stringify(body) + '\n'
+const href = (name: string) => pathToFileURL(resolve(src, name)).href
+const frame = (body: unknown) => '\x1echronolog-kernel/1 ' + JSON.stringify(body) + '\n'
 const ADA = 'a'.repeat(64), BO = 'b'.repeat(64)
 const F1 = '1'.repeat(64), F2 = '2'.repeat(64)
 
 // The reducer with its builtins stubbed: a component whose `deliver` of a request line prints the
 // reply at once, unless the source is `slow` (it yields; the next `step` prints it)
-globalThis.__procTreeStubs = {
-  sha256,
-  component: {
-    reduce(state, tx) {
-      const { action, pid } = tx.payload
-      const procs = { ...(state?.procs ?? {}) }
-      if (action === 'spawn') procs[pid] = { pid, status: 'waiting', stdout: '' }
-      else if (action === 'deliver' || action === 'step') {
-        const proc = { ...procs[pid], deltaFact: tx.factId, stdoutDelta: '' }
-        const request = action === 'deliver' ? JSON.parse(tx.payload.data) : proc.yielded
-        if (request && (request.source !== 'slow' || action === 'step')) {
-          const outputs = [{ output_type: 'stream', name: 'stdout', text: request.source.toUpperCase() + '\n' }]
-          proc.stdoutDelta = frame({ type: 'execute_reply', id: request.id, cell: request.cell, status: 'ok', execution_count: 1, outputs })
-          proc.yielded = null
-        } else proc.yielded = request
-        proc.stdout += proc.stdoutDelta
-        procs[pid] = proc
-      }
-      return { ok: true, state: { ...state, procs }, events: [] }
+Object.assign(globalThis, {
+  __procTreeStubs: {
+    sha256,
+    component: {
+      reduce(state: { procs?: Record<string, { pid: string, status: string, stdout: string, deltaFact?: string, stdoutDelta?: string, yielded?: { id: string, cell: string, source: string } | null }> } | null, tx: { factId: string, payload: { action: string, pid: string, data?: string } }) {
+        const { action, pid } = tx.payload
+        const procs = { ...(state?.procs ?? {}) }
+        if (action === 'spawn') procs[pid] = { pid, status: 'waiting', stdout: '' }
+        else if (action === 'deliver' || action === 'step') {
+          const proc = { ...procs[pid], deltaFact: tx.factId, stdoutDelta: '' }
+          const request = action === 'deliver' ? JSON.parse(tx.payload.data!) as { id: string, cell: string, source: string } : proc.yielded
+          if (request && (request.source !== 'slow' || action === 'step')) {
+            const outputs = [{ output_type: 'stream', name: 'stdout', text: request.source.toUpperCase() + '\n' }]
+            proc.stdoutDelta = frame({ type: 'execute_reply', id: request.id, cell: request.cell, status: 'ok', execution_count: 1, outputs })
+            proc.yielded = null
+          } else proc.yielded = request
+          proc.stdout += proc.stdoutDelta
+          procs[pid] = proc
+        }
+        return { ok: true, state: { ...state, procs }, events: [] }
+      },
+      query: () => null,
+      describe: () => ({ commands: [], queries: [] }),
     },
-    query: () => null,
-    describe: () => ({ commands: [], queries: [] }),
   },
-}
+})
 const source = stripTypeScriptTypes(readFileSync(resolve(src, 'proc-tree-topic.ts'), 'utf8'), { mode: 'strip' })
   .replace("import { procTreeComponent as component } from 'chronolog/proc-tree'", 'const { component } = globalThis.__procTreeStubs')
   .replace("import { componentProgram } from 'chronolog/reducer'", 'const componentProgram = program => program')
@@ -59,16 +61,16 @@ const { default: procTree } = await import(`data:text/javascript,${encodeURIComp
 
 const ctx = { can: () => true, config: {}, topic: () => null }
 let op = 0
-function fold(state, payload, { author = ADA, factId = 'fact-' + (op + 1) }: { author?: string, factId?: string } = {}) {
+function fold(state: Record<string, unknown>, payload: Record<string, unknown>, { author = ADA, factId = 'fact-' + (op + 1) }: { author?: string, factId?: string } = {}) {
   op += 1
   const result = procTree.reduce(state, { opId: 'op-' + op, factId, author, authorTimestampMs: 1000 + op, operationId: 'kernel.' + op,
     payload, updates: [{ topic: 'proc-tree/nb-1' }], updateIndex: 0 }, ctx)
   assert.equal(result.ok, true, JSON.stringify(result))
   return result.state
 }
-const run = (state, id, cell, text, who) => fold(state, { action: 'deliver', pid: 'nb-1', kind: 'stdin', step: true,
+const run = (state: Record<string, unknown>, id: string, cell: string, text: string, who?: { author?: string, factId?: string }) => fold(state, { action: 'deliver', pid: 'nb-1', kind: 'stdin', step: true,
   data: encodeKernelRequest({ id, cell, source: text }) }, who)
-const reply = text => sha256(replyText([{ output_type: 'stream', name: 'stdout', text }]))
+const reply = (text: string) => sha256(replyText([{ output_type: 'stream', name: 'stdout', text }]))
 
 test('the process tree records each cell run: its fact, signer, source and reply digest, from the signed facts alone', () => {
   let state = fold({}, { action: 'spawn', pid: 'nb-1' })

@@ -20,14 +20,14 @@ const inputs = join(here, 'excalidraw')
 const policy = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; style-src 'unsafe-inline' data:; " +
   "img-src data: blob:; font-src data:; connect-src data: blob:; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
 export const partSize = 3 * 1024 * 1024
-const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 // Excalidraw names each font file as "./fonts/<Family>/<file>.woff2" and uses
 // a data: URI as is. Xiaolai (CJK, 13 MB) is left out: an empty data URI fails
 // at once and the browser falls back to a system font, with no request.
-export function inlineFonts(js, read) {
-  const used = new Set()
-  const out = js.replace(/(["'`])\.\/fonts\/([A-Za-z]+)\/([\w.-]+\.woff2)\1/g, (_match, quote, family, file) => {
+export function inlineFonts(js: string, read: (path: string) => Uint8Array | null | undefined) {
+  const used = new Set<string>()
+  const out = js.replace(/(["'`])\.\/fonts\/([A-Za-z]+)\/([\w.-]+\.woff2)\1/g, (_match, quote: string, family: string, file: string) => {
     used.add(family)
     if (family === 'Xiaolai') return quote + 'data:font/woff2;base64,' + quote
     const bytes = read(family + '/' + file)
@@ -37,7 +37,7 @@ export function inlineFonts(js, read) {
   return { js: out, families: [...used].sort() }
 }
 
-const mit = holder => `MIT License
+const mit = (holder: string) => `MIT License
 
 Copyright (c) ${holder}
 
@@ -59,7 +59,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `
-const isc = holder => `ISC License
+const isc = (holder: string) => `ISC License
 
 Copyright (c) ${holder}
 
@@ -76,9 +76,21 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `
 
+interface PackageManifest {
+  name: string
+  version: string
+  author?: string | { name?: string }
+  license?: string
+  licenses?: { type?: string }[]
+}
+interface FontsTracker {
+  families: Set<string>
+  read: (file: string) => Uint8Array
+}
+
 // The license shipped for one bundled package: its own license file, or the
 // standard MIT/ISC text with its declared author. Anything else stops the build.
-export function packageNotice(manifest, files) {
+export function packageNotice(manifest: PackageManifest, files: { name: string, text: string }[]) {
   const name = manifest.name + ' ' + manifest.version
   const file = files.find(entry => /^(licen[sc]e|copying)(\.|$)/i.test(entry.name))
   if (file) return name + '\n' + file.text.trim() + '\n'
@@ -91,8 +103,8 @@ export function packageNotice(manifest, files) {
   throw Error('No license text for ' + name + ' (' + lic + ')')
 }
 
-export function fontNotice(families, ofl) {
-  const known = {
+export function fontNotice(families: string[], ofl: string) {
+  const known: Record<string, string | null> = {
     Assistant: 'Assistant, The Assistant Project Authors (SIL OFL 1.1)',
     Cascadia: 'Cascadia Code, Microsoft Corporation (SIL OFL 1.1)',
     ComicShanns: 'Comic Shanns, Shannon Miwa (MIT)',
@@ -106,12 +118,12 @@ export function fontNotice(families, ofl) {
   const lines = families.map(family => {
     if (!Object.hasOwn(known, family)) throw Error('Unreviewed Excalidraw font ' + family)
     return known[family]
-  }).filter(Boolean)
+  }).filter((line): line is string => Boolean(line))
   return 'Fonts embedded from @excalidraw/excalidraw (Xiaolai, the CJK fallback, is not included):\n' +
     lines.map(line => '- ' + line).join('\n') + '\n\n' + ofl.trim() + '\n'
 }
 
-export function excalidrawPage({ script, css, notices }: { script?: any, css?: any, notices?: any }) {
+export function excalidrawPage({ script, css, notices }: { script: string, css: string, notices: string }) {
   if (/["'`]\.\/fonts\//.test(script)) throw Error('A font still points to a network path.')
   const style = css.replace(/<\/style/gi, '<\\/style')
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -130,7 +142,7 @@ export function excalidrawPage({ script, css, notices }: { script?: any, css?: a
 }
 
 // The Desktop loader checks the SHA-256 of the decompressed page.
-export function packDocument(page, split = partSize) {
+export function packDocument(page: string, split = partSize) {
   const digest = createHash('sha256').update(page).digest('hex')
   const data = gzipSync(page, { level: 9 }).toString('base64')
   if (data.length <= split) return { manifest: { digest, data }, parts: [] }
@@ -139,10 +151,14 @@ export function packDocument(page, split = partSize) {
   return { manifest: { digest, parts: parts.length }, parts }
 }
 
-function offline(fonts) {
+interface EsbuildPluginBuild {
+  onResolve: (opts: { filter: RegExp }, cb: (args: { path: string, importer: string }) => unknown) => void
+  onLoad: (opts: { filter: RegExp, namespace?: string }, cb: (args: { path: string }) => unknown) => void
+}
+function offline(fonts: FontsTracker) {
   return {
     name: 'chronolog-offline',
-    setup(build) {
+    setup(build: EsbuildPluginBuild) {
       // Mermaid import is the only part that needs a large parser; leave it out.
       build.onResolve({ filter: /^@excalidraw\/mermaid-to-excalidraw$/ }, () => ({ path: 'mermaid', namespace: 'offline' }))
       build.onLoad({ filter: /.*/, namespace: 'offline' }, ({ path }) => ({
@@ -164,7 +180,7 @@ function offline(fonts) {
   }
 }
 
-async function notices(staging, inputsUsed, fonts) {
+async function notices(staging: string, inputsUsed: string[], fonts: FontsTracker) {
   const modules = join(staging, 'node_modules')
   const packages = new Set<string>()
   for (const input of inputsUsed) {
@@ -190,7 +206,7 @@ async function notices(staging, inputsUsed, fonts) {
 
 // The bundle goes to the page's external assets directory (templateDirs): Tendriller's build pins what
 // is there by sha256, and a bundle written beside the page's modules is never loaded.
-export async function buildExcalidraw(tendriller, artifacts = resolve(here, '../../artifacts/desktop'),
+export async function buildExcalidraw(tendriller: string, artifacts = resolve(here, '../../artifacts/desktop'),
   destination = templateDirs(tendriller).external) {
   const helpers = join(tendriller, 'docs/tutorial/shared/helpers')
   await mkdir(artifacts, { recursive: true })
@@ -201,8 +217,13 @@ export async function buildExcalidraw(tendriller, artifacts = resolve(here, '../
     await promisify(execFile)('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'],
       { cwd: staging, maxBuffer: 16 * 1024 * 1024 })
     const fontsDir = join(staging, 'node_modules/@excalidraw/excalidraw/dist/prod/fonts')
-    const fonts = { families: new Set(), read: file => readFileSync(join(fontsDir, file)) }
-    const { build } = createRequire(join(staging, 'package.json'))('esbuild')
+    const fonts: FontsTracker = { families: new Set<string>(), read: (file: string) => readFileSync(join(fontsDir, file)) }
+    const { build } = createRequire(join(staging, 'package.json'))('esbuild') as {
+      build: (options: Record<string, unknown>) => Promise<{
+        outputFiles: { path: string, text: string }[]
+        metafile: { inputs: Record<string, unknown> }
+      }>
+    }
     const result = await build({
       entryPoints: [join(here, 'excalidraw-view.ts')],
       absWorkingDir: staging, nodePaths: [join(staging, 'node_modules')],

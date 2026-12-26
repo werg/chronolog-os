@@ -26,7 +26,7 @@ test('node alone is a prompt that keeps its state, waits for promises and timers
   await installStarterPackages(g.app, { name: 'dev', packages: ['js'] })
   const pid = 'prompt'
   const type = async (data: string) => plain(present(await g.settle(pid, await g.send(pid, data))).stdoutDelta)
-  const first = present(await g.settle(pid, await g.exec(['node'], pid)))
+  const first = present(await g.settle(pid, await g.exec(['node'], pid) as Awaited<ReturnType<typeof g.proc>> | null)) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.match(plain(first.stdoutDelta), /^Welcome to Node\.js v24\S+ \n.*\n> $/u)
   assert.equal(first.status, 'waiting')
 
@@ -60,17 +60,17 @@ test('node alone is a prompt that keeps its state, waits for promises and timers
 
   await type("process.stdout.on('resize', () => console.log('now', process.stdout.columns)); 0\r")
   await resizeProc(g.app, { pid, cols: 101, rows: 30 })
-  assert.match(plain((await g.settle(pid))?.stdout), /now 101 \n$/u)
+  assert.match(plain((await g.settle(pid) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord)?.stdout), /now 101 \n$/u)
 
   // Ctrl-D ends it, and then it takes no more
-  const last = present(await g.settle(pid, await g.send(pid, '\x04')))
+  const last = present(await g.settle(pid, await g.send(pid, '\x04'))) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([last.status, last.exitCode], ['exited', 0])
   assert.notEqual((await g.preview(pid, '1\r'))[0].outcome, 'accepted')
 
   const replica = await g.open({ policy: { mode: 'execute' } })
   try {
     await replica.caughtUp()
-    const again = await g.proc(pid, replica)
+    const again = await g.proc(pid, replica) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
     assert.deepEqual([again.stateRoot, again.stdout, again.exitCode], [last.stateRoot, last.stdout, 0])
   } finally { await replica.close() }
 })
@@ -81,7 +81,7 @@ test('a program nests as deep at the prompt as in a run, and too deep is a Range
     globalThis.kinds = { ${Object.entries({ ...KINDS, ...MORE_KINDS }).map(([name, code]) => `${JSON.stringify(name)}: ${code}`).join(',\n')} }
     globalThis.deep = (name, n) => { try { kinds[name](n); return 'ok' } catch (e) { return e.name } }`)
   const pid = 'deep'
-  await g.settle(pid, await g.exec(['node'], pid))
+  await g.settle(pid, await g.exec(['node'], pid) as Awaited<ReturnType<typeof g.proc>> | null)
   const type = async (data: string) => present(await g.settle(pid, await g.send(pid, data)))
   await type("globalThis.require = require; require('/mnt/kinds.js'); 0\r")
   for (const name of Object.keys({ ...KINDS, ...MORE_KINDS })) {
@@ -101,7 +101,7 @@ test('a program nests as deep at the prompt as in a run, and too deep is a Range
 test('a script runs at once until it turns to its input, and only then starts again as a job', { timeout: 240_000 }, async t => {
   // The image, with its /pkg/node and the job the OS makes of it
   const g = await openJobOs(t, async () => ({}), { os: {} })
-  const jobs = Object.keys(osDevConfig(g.app).jobs)
+  const jobs = Object.keys(present(osDevConfig(g.app).jobs))
   assert.equal(classifyEffectCommand('node', jobs).mode, 'job')
   assert.equal(classifyEffectCommand('node -i', jobs).mode, 'job')
   const { mode, terminal, argv } = classifyEffectCommand('node ask.js -i', jobs)
@@ -130,16 +130,16 @@ test('a script runs at once until it turns to its input, and only then starts ag
   const asked = await run('ask.js')
   assert.deepEqual([asked.result, asked.code], [null, 'os:needs_terminal'])
   assert.equal(await g.file('/runs.txt').then(f => f?.text ?? null, () => null), null, 'nothing of the refused run applies')
-  const waiting = present(await g.settle('ask', await g.exec(['node', 'ask.js'], 'ask')))
+  const waiting = present(await g.settle('ask', await g.exec(['node', 'ask.js'], 'ask') as Awaited<ReturnType<typeof g.proc>> | null)) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([waiting.status, plain(waiting.stdoutDelta)], ['waiting', 'Name? '])
-  const answered = present(await g.settle('ask', await g.send('ask', 'Ada\r')))
+  const answered = present(await g.settle('ask', await g.send('ask', 'Ada\r'))) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([answered.exitCode, plain(answered.stdoutDelta)], [0, 'Ada \nHello Ada \n'])
   assert.equal((await g.file('/runs.txt')).text, 'run\n')
 
   assert.equal((await run('pick.mjs')).code, 'os:needs_terminal')
-  await g.settle('pick', await g.exec(['node', 'pick.mjs'], 'pick'))
+  await g.settle('pick', await g.exec(['node', 'pick.mjs'], 'pick') as Awaited<ReturnType<typeof g.proc>> | null)
   await g.settle('pick', await g.send('pick', '\x1b[B'))
-  const picked = present(await g.settle('pick', await g.send('pick', '\r')))
+  const picked = present(await g.settle('pick', await g.send('pick', '\r'))) as unknown as import('../packages/wasm-os/src/shapes.ts').ProcRecord
   assert.deepEqual([picked.exitCode, plain(picked.stdoutDelta)], [1, ' blue \n'])
 
   // Without a person at it, a run reads to the end of the input it has; a line for the shell cannot be a job

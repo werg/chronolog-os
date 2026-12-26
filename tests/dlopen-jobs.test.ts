@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runPromptJob } from './dlopen-helpers.ts'
 
-const fixture = name => new Uint8Array(readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url)))
+const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url)))
 
 test('a C job loads a library written after it started, waits inside it, forks there, and both copies resume', { timeout: 300_000 }, async t => {
   await runPromptJob(t, { main: fixture('main.wasm'), lib: fixture('libprompt.so') })

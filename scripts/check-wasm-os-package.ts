@@ -26,8 +26,8 @@ const packageArtifacts = {
 // Never include the matched bytes in diagnostics.
 const buildEnv = /(?:CHRONOLOG_BUILD_ENV_SENTINEL|ANTIGRAVITY_CSRF_TOKEN|OPENAI_API_KEY|AWS_SECRET_ACCESS_KEY|NPM_TOKEN)/u
 const credential = /(?:sk-[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|npm_[A-Za-z0-9]{30,}|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)/u
-export function assertCleanWasm(bytes, artifact) {
-  if (!WebAssembly.validate(bytes)) throw new Error(`INVALID_PACKAGED_WASM:${artifact}`)
+export function assertCleanWasm(bytes: Uint8Array, artifact: string) {
+  if (!WebAssembly.validate(new Uint8Array(bytes))) throw new Error(`INVALID_PACKAGED_WASM:${artifact}`)
   const text = Buffer.from(bytes).toString('latin1')
   if (buildEnv.test(text) || credential.test(text)) throw new Error(`PACKAGED_WASM_BUILD_ENV_OR_CREDENTIAL:${artifact}`)
   if (!artifact.endsWith('.continuation.wasm') && (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact))) {
@@ -157,7 +157,7 @@ function imageFiles() {
 
 // Release jobs retain exactly the archives exercised by the external consumer.
 // An interrupted copy cannot be mistaken for a completed directory on retry.
-export function retainArchives(cwd, packs, destination) {
+export function retainArchives(cwd: string, packs: readonly { filename: string; integrity: string }[], destination: string) {
   mkdirSync(destination)
   try {
     for (const { filename, integrity } of packs) {
@@ -171,11 +171,11 @@ export function retainArchives(cwd, packs, destination) {
   }
 }
 
-function runConsumer(cwd, code) {
+function runConsumer(cwd: string, code: string) {
   execFileSync(process.execPath, ['--input-type=module', '-e', code], { cwd, stdio: 'inherit' })
 }
 
-export function checkInstalled(cwd) {
+export function checkInstalled(cwd: string) {
   runConsumer(cwd, `
     import assert from 'node:assert/strict'
     import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
@@ -206,7 +206,7 @@ export function checkInstalled(cwd) {
  * A strict TypeScript consumer must resolve every export's declarations and find them sound: a type
  * they name but the package does not ship (or its peer does not export) is an error here.
  */
-export function checkDeclarations(cwd) {
+export function checkDeclarations(cwd: string) {
   const { exports } = JSON.parse(readFileSync(join(cwd, 'node_modules/@chronolog/wasm-os/package.json'), 'utf8'))
   writeFileSync(join(cwd, 'consumer.mts'), Object.keys(exports)
     .map((key, i) => `import * as m${i} from '@chronolog/wasm-os${key.slice(1)}'\nvoid m${i}\n`).join(''))
@@ -229,13 +229,13 @@ function checkPackages(destination?: string) {
     const peer = join(cwd, peerPack[0].filename)
     const packs = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd,
       ...Object.keys(packageArtifacts).map(name => `./packages/${name}`), './packages/nix-autoport',
-    ], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))
+    ], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })) as { name: string; version: string; size: number; unpackedSize: number; filename: string; integrity: string; files: { path: string }[] }[]
     assert.equal(packs.length, 4)
-    const image = packs.pop()
+    const image = packs.pop()!
     assert.equal(image.name, '@chronolog/wasm-os-nixpkgs')
     assert.deepEqual(image.files.map(f => f.path).filter(path => !/^(LICENSE|README)[^/]*$/u.test(path)).sort(), imageFiles(), 'image drift')
     for (const pack of packs) {
-      const files = packageArtifacts[pack.name.replace('@chronolog/', '')]
+      const files = packageArtifacts[pack.name.replace('@chronolog/', '') as keyof typeof packageArtifacts]
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
         files.map(file => `artifacts/${file}`).sort(), pack.name)
       assert.ok(!pack.files.some(f => /specialty|\.node$|(?<!\/wcc)\.lib\.zip$/u.test(f.path)))
@@ -244,9 +244,9 @@ function checkPackages(destination?: string) {
         assertCleanWasm(bytes, file)
       }
     }
-    const install = archives => execFileSync('npm', ['install', '--ignore-scripts', '--prefer-offline', '--no-fund', '--no-audit',
+    const install = (archives: readonly { filename: string }[]) => execFileSync('npm', ['install', '--ignore-scripts', '--prefer-offline', '--no-fund', '--no-audit',
       ...archives.map(pack => join(cwd, pack.filename)), peer], { cwd, stdio: 'inherit' })
-    const smoke = code => runConsumer(cwd, code)
+    const smoke = (code: string) => runConsumer(cwd, code)
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }))
     const [core, ...companions] = packs
     assert.equal(core.name, '@chronolog/wasm-os')

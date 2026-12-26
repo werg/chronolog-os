@@ -10,11 +10,11 @@ import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-async function snapshot(app) {
-  const os = await app.query('os/dev', null)
-  const root = await app.query('vfs', { query: 'treeRoot', arguments: {} })
-  const file = await app.query('vfs', { query: 'readRange', arguments: { path: '/status', encoding: 'utf8' } })
-  const db = await app.query('db', { query: 'sql', arguments: { sql: 'SELECT id FROM jobs ORDER BY id', params: [] } })
+async function snapshot(app: import('../packages/wasm-os/src/shapes.ts').Session) {
+  const os = await app.query<import('../packages/wasm-os/src/shapes.ts').OsSummary>('os/dev', null)
+  const root = await app.query<string | null>('vfs', { query: 'treeRoot', arguments: {} })
+  const file = await app.query<import('../packages/wasm-os/src/shapes.ts').VfsRange>('vfs', { query: 'readRange', arguments: { path: '/status', encoding: 'utf8' } })
+  const db = await app.query<{ rows: unknown[][] }>('db', { query: 'sql', arguments: { sql: 'SELECT id FROM jobs ORDER BY id', params: [] } })
   return { os, root, file, rows: db.rows }
 }
 
@@ -23,7 +23,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db'] }] })
-  async function open(identity) {
+  async function open(identity: ReturnType<typeof createLogIdentity>) {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
     t.after(() => app.close())
@@ -57,7 +57,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   assert.deepEqual(before.rows, [[1]])
 
   // The drive applies first, then SQL inserts 2 before hitting the duplicate.
-  const command = lastId => [
+  const command = (lastId: number) => [
     'echo done > /mnt/status',
     'chronolog sql "INSERT INTO jobs VALUES (2)"',
     'chronolog sql "INSERT INTO jobs VALUES (' + lastId + ')"',
@@ -82,8 +82,8 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   assert.equal(corrected.outcome, 'accepted')
   const after = await snapshot(app)
   assert.equal(after.os.results.length, Math.min(before.os.results.length + 1, RESULTS_KEPT))
-  assert.equal(after.os.results.at(-1).operationId, 'corrected')
-  assert.equal(after.os.results.at(-1).result.exitCode, 0)
+  assert.equal(after.os.results.at(-1)?.operationId, 'corrected')
+  assert.equal(after.os.results.at(-1)?.result.exitCode, 0)
   assert.notEqual(after.root, before.root)
   assert.equal(after.file.text, 'done\n')
   assert.deepEqual(after.rows, [[1], [2], [3]])

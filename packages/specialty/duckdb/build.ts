@@ -18,13 +18,13 @@ if (!(linking ? archive && /^[a-f0-9]{64}$/u.test(digest)
   throw new Error('Usage: node build.ts --test-native | --object | --link libduckdb.a SHA256 | --qualify duckdb.wasm [SHA256]')
 }
 
-function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex') }
-function checked(file, expected) {
+function sha256(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex') }
+function checked(file: string, expected: string): Buffer {
   const bytes = readFileSync(file)
   assert.equal(sha256(bytes), expected, 'SHA-256 mismatch for ' + file)
   return bytes
 }
-function fetchInput(local, url, name, expected) {
+function fetchInput(local: string | undefined, url: string, name: string, expected: string): string {
   const file = join(work, name)
   if (local) copyFileSync(local, file)
   else execFileSync('curl', ['-fsSL', '--max-time', '180', '--retry', '2', url, '-o', file])
@@ -45,24 +45,24 @@ function testNative() {
   execFileSync('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-Os', '-I.',
     '-DCHRONOLOG_DUCKDB_NATIVE_TEST="' + dir + '/"', 'main.c', '-L.', '-lduckdb', '-Wl,-rpath,$ORIGIN', '-o', 'cli'],
   { cwd: work, stdio: 'inherit' })
-  return checkQueries(dir, (args, input) => {
+  return checkQueries(dir, (args: string[], input: string) => {
     const { status, stdout, stderr, error } = spawnSync(join(work, 'cli'), args,
       { input, encoding: 'utf8', cwd: dir, timeout: 30000, maxBuffer: 8 * 1024 * 1024 })
     if (error) throw error
-    return { exitCode: status, stdout, stderr }
+    return { exitCode: status ?? -1, stdout, stderr }
   })
 }
 
 async function compile() {
   const { WASI } = await import('node:wasi')
-  const llvm = new WebAssembly.Module(checked(join(artifacts, 'llvm.wasm'),
-    '543493113384141ee3a5a0007ed1064b9bce7e2db9636d0286c601d7d2c6af60'))
+  const llvm = new WebAssembly.Module(new Uint8Array(checked(join(artifacts, 'llvm.wasm'),
+    '543493113384141ee3a5a0007ed1064b9bce7e2db9636d0286c601d7d2c6af60')))
   const sysroot = join(work, 'sysroot')
   const sdk = join(artifacts, 'cc.lib.zip')
   // CI supplies the independently verified SDK digest across zlib versions.
   checked(sdk, process.env.DUCKDB_SDK_SHA256 ?? '50e04cfc32b73e822b47da42d94658dd32b130526bcba7ec36097adbaa842e3b')
   execFileSync('unzip', ['-q', sdk, '-d', sysroot])
-  function invoke(args) {
+  function invoke(args: string[]): void {
     const wasi = new WASI({ version: 'preview1', returnOnExit: true, args, env: { PWD: '/mnt' },
       preopens: { '/mnt': work, '/sdk': sysroot } })
     assert.equal(wasi.start(new WebAssembly.Instance(llvm, (wasi.getImportObject() as WebAssembly.Imports))), 0, args[0] + ' failed')

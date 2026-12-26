@@ -78,26 +78,26 @@ test('a control sequence cut in two does not reach the screen', () => {
 
 test('a step cut short is read from its blob', async () => {
   const bytes = new TextEncoder().encode('all of it'), ref = (`cas:sha256-${'a'.repeat(64)}` as const)
-  const app = { content: { get: async (hash: string) => hash === 'a'.repeat(64) ? bytes : null } }
-  assert.equal(await readStepOutput((app as any), { stdoutDelta: 'of it', stdoutDeltaRef: ref }), 'all of it')
-  assert.equal(await readStepOutput((app as any), { stdoutDelta: 'short' }), 'short')
+  const app = { content: { get: async (hash: string) => hash === 'a'.repeat(64) ? bytes : null } } as unknown as Parameters<typeof readStepOutput>[0]
+  assert.equal(await readStepOutput(app, { stdoutDelta: 'of it', stdoutDeltaRef: ref }), 'all of it')
+  assert.equal(await readStepOutput(app, { stdoutDelta: 'short' }), 'short')
   // An attached session does not say whether content is sealed: the domains of its log do
   const asked = ([] as unknown[])
   const attached = { genesis: { domains: [{ domain: 'os', isDefaultDomain: true, privacy: { content: { group: 'g' } } }, { domain: 'open', privacy: { content: 'public' } }] },
-    content: { get: async (target: unknown) => { asked.push(target); return bytes } } }
-  for (const domain of ['os', 'open', undefined]) await readStepOutput((attached as any), { stdoutDeltaRef: ref }, { domain })
+    content: { get: async (target: unknown) => { asked.push(target); return bytes } } } as unknown as Parameters<typeof readStepOutput>[0]
+  for (const domain of ['os', 'open', undefined]) await readStepOutput(attached, { stdoutDeltaRef: ref }, { domain })
   const sealed = { visibility: 'private', hash: 'a'.repeat(64) }
   assert.deepEqual(asked, [sealed, 'a'.repeat(64), sealed])
 })
 
 test('a kernel that printed more than its record keeps still answers', () => {
   const frame = (value: object) => `\x1echronolog-kernel/1 ${JSON.stringify(value)}\n`
-  const waiting = ({ pid: 'k', status: 'waiting', waitReason: 'stdin' } as const)
+  const waiting = { pid: 'k', status: 'waiting' as const, waitReason: 'stdin' as const }
   const reply = frame({ type: 'execute_reply', id: 'r', cell: 'c', status: 'ok', execution_count: 9, outputs: [] })
-  const kernel = ({ ...waiting, stdout: reply, stdoutBytes: 90_000, stdoutDelta: reply } as any)
+  const kernel = { ...waiting, stdout: reply, stdoutBytes: 90_000, stdoutDelta: reply }
   assert.ok(kernelReady(kernel), 'its ready line is no longer in the record')
   assert.equal(isCleanKernelTemplate(kernel), false)
-  assert.equal(kernelReply(kernel, 'r').executionCount, 9)
-  assert.equal(kernelReady(({ ...waiting, stdout: 'booting' } as any)), null)
-  assert.throws(() => kernelReply(({ ...kernel, stdoutDelta: 'AAAA"}\n', stdoutDeltaRef: 'cas:sha256-' + 'a'.repeat(64) } as any), 'r'), { code: 'kernel:long_reply' })
+  assert.equal(kernelReply(kernel, 'r')?.executionCount, 9)
+  assert.equal(kernelReady({ ...waiting, stdout: 'booting' }), null)
+  assert.throws(() => kernelReply({ ...kernel, stdoutDelta: 'AAAA"}\n', stdoutDeltaRef: 'cas:sha256-' + 'a'.repeat(64) }, 'r'), { code: 'kernel:long_reply' })
 })

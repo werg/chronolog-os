@@ -4,7 +4,7 @@ import test from 'node:test'
 import { assertCleanWasm } from '../scripts/check-wasm-os-package.ts'
 
 // A valid empty Wasm module with a custom section. The fixture contains no real secrets.
-function wasmWithMarker(text) {
+function wasmWithMarker(text: string) {
   const marker = Buffer.from(text)
   assert.ok(marker.length < 126)
   return Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0, marker.length + 2, 1, 120]), marker])

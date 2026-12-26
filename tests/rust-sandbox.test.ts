@@ -28,7 +28,7 @@ assert.ok(
   'the image has no Rust 1.90.0 toolchain: run scripts/build-rust-image.ts before running rust-sandbox tests',
 )
 
-let image, sharedContent, sharedOs
+let image: string, sharedContent: ReturnType<typeof contentInStore>, sharedOs: { app: LogApplicationSession, sh: (cmd: string, options?: { files?: Record<string, string | Uint8Array> }) => Promise<import('../packages/wasm-os/src/shapes.ts').RunResult> }
 test.before(async () => {
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
@@ -54,7 +54,7 @@ test.before(async () => {
   })).ok)
   await app.sync()
   await createOs(app, { name: 'dev', image })
-  const sh = async (cmd, { files = {} as Record<string, string | Uint8Array> } = {}) => {
+  const sh = async (cmd: string, { files = {} as Record<string, string | Uint8Array> } = {}) => {
     const put = Object.entries(files).map(([path, text]) =>
       `mkdir -p "$(dirname '${path}')" && printf '%s' '${Buffer.from(text).toString('base64')}' | base64 -d > '${path}'`,
     )
@@ -69,12 +69,12 @@ test.after(async () => {
   if (sharedOs?.app) await sharedOs.app.close()
 })
 
-async function openOs(_t) {
+async function openOs(_t: test.TestContext) {
   return sharedOs
 }
 
 /** Read a real crates.io crate's Cargo.toml and src/ from local $CARGO_HOME/registry/src. */
-function loadRealCratesIoCrate(crateName) {
+function loadRealCratesIoCrate(crateName: string) {
   const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo')
   const regSrc = join(cargoHome, 'registry', 'src')
   assert.ok(existsSync(regSrc), `missing cargo registry cache at ${regSrc}`)
@@ -97,7 +97,7 @@ function loadRealCratesIoCrate(crateName) {
   assert.ok(foundDir && foundVer, `real crates.io crate ${crateName} not found in ${regSrc}`)
   const files: Record<string, string> = {}
   files[`/mnt/.cargo/registry/src/${crateName}-${foundVer}/Cargo.toml`] = readFileSync(join(foundDir, 'Cargo.toml'), 'utf8')
-  const walkSrc = dir => {
+  const walkSrc = (dir: string) => {
     for (const name of readdirSync(dir).sort()) {
       const full = join(dir, name)
       if (statSync(full).isDirectory()) walkSrc(full)

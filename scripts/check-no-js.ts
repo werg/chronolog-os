@@ -4,7 +4,7 @@
 // glue allowlist. All authored TypeScript runs natively on Node 24 (erasableSyntaxOnly) or compiles
 // via tsc for published packages.
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -65,5 +65,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1
   } else {
     console.log(`check-no-js OK: 0 disallowed JS files (${allowed.length} explicit glue files allowlisted)`)
+  }
+
+  // TypeScript hygiene check: forbid `@ts-ignore`, `@ts-nocheck`, and explicit `any`.
+  const tsTracked = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', '*.ts', '*.tsx', '*.mts', '*.cts', '*.d.ts', '*.d.mts'], { cwd: root, encoding: 'utf8' })
+    .split('\n').filter(f => f && existsSync(join(root, f)) && !f.startsWith('dist/'))
+  const anyRe = new RegExp(`(?::\\s*a` + `ny\\b|\\bas\\s+a` + `ny\\b|<a` + `ny>|Array<\\s*a` + `ny\\s*>|Record<[^,>\\n]+,\\s*a` + `ny\\s*>|\\ba` + `ny\\s*\\[\\])`, 'g')
+  const suppressRe = /^\s*\/\/\s*(@ts-ignore|@ts-nocheck)\b/gm
+  const stripCode = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, ' ')
+  const hygieneErrors: string[] = []
+  for (const file of tsTracked) {
+    const raw = readFileSync(join(root, file), 'utf8')
+    for (const m of raw.matchAll(suppressRe)) hygieneErrors.push(`${file}: forbidden ${m[1]}`)
+    const count = stripCode(raw).match(anyRe)?.length ?? 0
+    if (count > 0) hygieneErrors.push(`${file}: ${count} explicit \`any\` usage(s)`)
+  }
+  if (hygieneErrors.length > 0) {
+    console.error(`TS_HYGIENE: found ${hygieneErrors.length} violation(s):\n` + hygieneErrors.map(e => `  - ${e}`).join('\n'))
+    process.exitCode = 1
   }
 }

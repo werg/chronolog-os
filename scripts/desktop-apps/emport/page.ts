@@ -4,33 +4,43 @@
 // time only decides when the next frame runs, never what it computes.
 // Lazy: a restored point shows as saved (its author ran it). Frames run here
 // again only after local input.
+import type { DesktopBridgeApi } from '../bridge.ts'
+
+interface PageCapture {
+  start: (factory: unknown) => Promise<unknown>
+  frame: (events: Record<string, unknown>[]) => unknown
+  save: () => Uint8Array<ArrayBuffer>
+  restore: (bytes: Uint8Array) => unknown
+  frameNumber: number
+  exited: number | null
+}
 export interface RunCapturedPageOptions {
-  capture?: any
-  factory?: any
-  canvas?: any
-  label?: any
-  frameMs?: any
+  capture: PageCapture
+  factory: unknown
+  canvas: HTMLCanvasElement
+  label: string
+  frameMs?: number
 }
 export async function runCapturedPage({ capture, factory, canvas, label, frameMs = 1000 / 60 }: RunCapturedPageOptions) {
   const queue: Record<string, unknown>[] = []
   let paused = false
   // Input wakes a paused program; frames then continue from the restored one.
-  const input = event => {
+  const input = (event: Record<string, unknown>) => {
     queue.push(event)
     // Half a frame back, so the next animation frame runs exactly one frame
     if (paused && !failed) { paused = false; origin = performance.now() - (done + 0.5) * frameMs; schedule() }
   }
-  const desktop = globalThis.chronologDesktop
+  const desktop = (globalThis as typeof globalThis & { chronologDesktop?: DesktopBridgeApi }).chronologDesktop
   const status = document.createElement('p')
   status.setAttribute('role', 'status')
   canvas.after(status)
-  const at = event => {
+  const at = (event: MouseEvent) => {
     const box = canvas.getBoundingClientRect()
-    const clamp = (value, size) => Math.max(0, Math.min(size - 1, Math.round(value)))
+    const clamp = (value: number, size: number) => Math.max(0, Math.min(size - 1, Math.round(value)))
     return { x: clamp((event.clientX - box.left) * canvas.width / box.width, canvas.width),
       y: clamp((event.clientY - box.top) * canvas.height / box.height, canvas.height) }
   }
-  const key = event => ({ code: event.code, key: new TextEncoder().encode(event.key).length < 32 ? event.key : '',
+  const key = (event: KeyboardEvent) => ({ code: event.code, key: new TextEncoder().encode(event.key).length < 32 ? event.key : '',
     keyCode: event.keyCode, location: event.location })
   canvas.addEventListener('keydown', event => {
     input({ type: 'keydown', ...key(event) })
@@ -38,8 +48,8 @@ export async function runCapturedPage({ capture, factory, canvas, label, frameMs
     event.preventDefault()
   })
   canvas.addEventListener('keyup', event => { input({ type: 'keyup', ...key(event) }); event.preventDefault() })
-  for (const type of ['mousedown', 'mouseup']) {
-    canvas.addEventListener(type, event => {
+  for (const type of ['mousedown', 'mouseup'] as const) {
+    canvas.addEventListener(type, (event: MouseEvent) => {
       if (type === 'mousedown') canvas.focus()
       input({ type, ...at(event), button: Math.min(4, event.button) })
     })
@@ -61,7 +71,7 @@ export async function runCapturedPage({ capture, factory, canvas, label, frameMs
     scheduled = true
     requestAnimationFrame(now => { scheduled = false; step(now) })
   }
-  function step(now) {
+  function step(now: number) {
     if (failed || paused) return
     try {
       const due = Math.min(done + 4, Math.floor((now - origin) / frameMs))
@@ -84,7 +94,7 @@ export async function runCapturedPage({ capture, factory, canvas, label, frameMs
   }
   schedule()
 
-  async function through(bytes, transform) {
+  async function through(bytes: Uint8Array<ArrayBuffer>, transform: CompressionStream | DecompressionStream) {
     return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer())
   }
   desktop?.register({
@@ -92,8 +102,8 @@ export async function runCapturedPage({ capture, factory, canvas, label, frameMs
     label: () => label,
     // The snapshot is taken synchronously between frames.
     save: () => through(capture.save(), new CompressionStream('deflate')),
-    async restore(bytes) {
-      capture.restore(await through(bytes, new DecompressionStream('deflate')))
+    async restore(bytes: Uint8Array) {
+      capture.restore(await through(new Uint8Array(bytes), new DecompressionStream('deflate')))
       origin = performance.now() - capture.frameNumber * frameMs
       done = capture.frameNumber
       queue.length = 0

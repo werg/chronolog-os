@@ -15,8 +15,8 @@ import { ownedTempDir, tempDir } from './temp-dir.ts'
 import { present } from './present.ts'
 
 const facts = JSON.parse(readFileSync(new URL('./nix-autoport-fixtures/check-facts.json', import.meta.url), 'utf8')).attrs
-const verdictOf = (attr, extra = {}) => classify({ attr, ...facts[attr], ...extra })
-const kinds = list => list.map(b => b.kind)
+const verdictOf = (attr: string, extra: Record<string, unknown> = {}) => classify({ attr, ...facts[attr], ...extra })
+const kinds = (list: { kind: string }[]) => list.map(b => b.kind)
 
 test('check verdicts from real nixpkgs eval output and source scans', () => {
   const hello = verdictOf('hello')
@@ -34,16 +34,16 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   assert.equal(verdictOf('cowsay', { posix: true }).verdict, 'rv64-static', 'a script needs its interpreter, not the POSIX layer')
   assert.equal(verdictOf('figlet').verdict, 'wasi-A', 'ioctl window-size code behind #ifdef is not a terminal dependency')
 
-  const unevaluated = classify({ attr: 'nope', wasi: ({ error: 'attribute missing' } as any), rv64: ({ error: 'attribute missing' } as any) })
+  const unevaluated = classify({ attr: 'nope', wasi: { error: 'attribute missing' }, rv64: { error: 'attribute missing' } } as Parameters<typeof classify>[0])
   assert.equal(unevaluated.verdict, 'no')
   assert.equal(classify({ attr: 'x', wasi: { ...facts.hello.wasi, broken: true }, rv64: { ...facts.hello.rv64, available: false }, scan: facts.hello.scan }).verdict,
     'no', 'broken and platform-excluded packages convert to nothing')
 })
 
 // Hand-encoded modules: a valid command, then one each with SIMD, relaxed SIMD, shared memory and legacy EH.
-const section = (id, payload) => [id, payload.length, ...payload]
-const string = value => [value.length, ...Buffer.from(value)]
-function command({ body = [0x0b], memory = [0, 1], tag = false } = {}) {
+const section = (id: number, payload: number[]) => [id, payload.length, ...payload]
+const string = (value: string) => [value.length, ...Buffer.from(value)]
+function command({ body = [0x0b], memory = [0, 1], tag = false }: { body?: number[], memory?: number[], tag?: boolean } = {}) {
   const code = [0, ...body]
   return Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0,
     ...section(1, [1, 0x60, 0, 0]),
@@ -54,7 +54,7 @@ function command({ body = [0x0b], memory = [0, 1], tag = false } = {}) {
     ...section(10, [1, code.length, ...code]))
 }
 const VECTOR = [0xfd, 0x0c, ...new Array(16).fill(0)]
-const MODULES = {
+const MODULES: Record<string, Uint8Array> = {
   good: command(),
   simd: command({ body: [...VECTOR, 0x1a, 0x0b] }),
   // i8x16.relaxed_swizzle: what it answers for an index past the end is the machine's choice
@@ -62,13 +62,13 @@ const MODULES = {
   threads: command({ memory: [0x03, 1, 1], body: [0x41, 0, 0xfe, 0x10, 2, 0, 0x1a, 0x0b] }),
   legacyEh: command({ tag: true, body: [0x06, 0x40, 0x07, 0, 0x0b, 0x0b] }),
 }
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
-function outputDir(files, { target = 'wasi' } = {}) {
+function outputDir(files: Record<string, Uint8Array>, { target = 'wasi' } = {}) {
   const dir = ownedTempDir('autoport-out-')
   mkdirSync(join(dir, 'bin'))
   const binaries: { name: string, file: string, sha256: string, bytes: number }[] = []
-  for (const [name, bytes] of Object.entries(files) as [string, Uint8Array][]) {
+  for (const [name, bytes] of Object.entries(files)) {
     writeFileSync(join(dir, 'bin', name), bytes)
     binaries.push({ name, file: `bin/${name}`, sha256: sha256(bytes), bytes: bytes.length })
   }
@@ -78,7 +78,7 @@ function outputDir(files, { target = 'wasi' } = {}) {
 }
 
 test('validation admits a Preview 1 command with SIMD and either exception form, and rejects relaxed SIMD, scripts, and threads without the POSIX layer', t => {
-  const check = (files, opts?) => {
+  const check = (files: Record<string, Uint8Array>, opts?: { target?: string }) => {
     const dir = outputDir(files, opts)
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     return validateOutput(dir)

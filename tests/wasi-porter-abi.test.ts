@@ -13,14 +13,14 @@ import { assertCleanWasm } from '../scripts/check-wasm-os-package.ts'
 import { expectedFiles, verifyWasiBuilds } from '../scripts/verify-wasi-builds.ts'
 import { tempDir } from './temp-dir.ts'
 
-function guest({ host, name, start = '_start', memory = 'memory' }: { host?: any, name?: any, start?: string, memory?: string } = {}) {
+function guest({ host, name, start = '_start', memory = 'memory' }: { host?: string, name?: string, start?: string, memory?: string } = {}) {
   const mod = binaryen.parseText(`(module
     ${host ? `(import "${host}" "${name}" (func $import (param i32)))` : ''}
     (memory (export "${memory}") 1) (func (export "${start}")))`)
   try { return Buffer.from(mod.emitBinary()) } finally { mod.dispose() }
 }
 const valid = guest({ host: 'wasi_snapshot_preview1', name: 'proc_exit' })
-const sha256 = value => createHash('sha256').update(value).digest('hex')
+const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
 
 test('wasi-proc-v3 requires both exports and rejects unknown host capabilities', () => {
   validateWasiAbi(valid)
@@ -47,10 +47,10 @@ test('package, derivation and read-only library match the canonical CAS DAG and 
   const data = Buffer.alloc(512 * 1024, 17)
   writeFileSync(join(lib, 'nested/data'), data)
   const out = join(dir, 'out')
-  const cli = (...args) => spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/validate-wasi-abi.ts'), ...args], { encoding: 'utf8' })
+  const cli = (...args: string[]) => spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/validate-wasi-abi.ts'), ...args], { encoding: 'utf8' })
   const built = cli(path, '--emit', out, '--name', 'tool', '--version', '1.2.3', '--recipe', 'recipe-1', '--lib-root', lib)
   assert.equal(built.status, 0, built.stderr)
-  const read = file => readFileSync(join(out, file))
+  const read = (file: string) => readFileSync(join(out, file))
   const pkg = JSON.parse(read('pkg.json').toString('utf8'))
   assert.ok(pkg.wasm)
   const drv = JSON.parse(read('drv.json').toString('utf8'))

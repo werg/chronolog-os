@@ -17,7 +17,7 @@ export type OsApp = Awaited<ReturnType<typeof LogApplicationSession.open>>
  * or `rejected` where the run was refused.
  */
 export type WasiRunOutput = { exitCode?: number, stdout?: string, stderr?: string, stdoutRef?: string, stderrRef?: string, cwd?: string,
-   rejected?: string, commands?: { command: string, arguments: any }[], writes?: Record<string, any[]>, usage?: any }
+   rejected?: string, commands?: { command: string, arguments: Record<string, unknown> }[], writes?: Record<string, unknown[]>, usage?: Record<string, number> }
 
 /** The drive and a database, bound as an OS binds them; `os/dev` names the drive policy's accounts. */
 const TEST_TOPICS = ['vfs', 'db', 'os/dev']
@@ -66,7 +66,15 @@ export async function promptly<T>(promise: T | PromiseLike<T>, witness: string, 
   }
 }
 
-export async function createOsTestSession({ host: existingHost, identity: existingIdentity, genesis: existingGenesis }: { host?: any, identity?: any, genesis?: any } = {}) {
+export async function createOsTestSession({
+  host: existingHost,
+  identity: existingIdentity,
+  genesis: existingGenesis,
+}: {
+  host?: LogService
+  identity?: ReturnType<typeof createLogIdentity>
+  genesis?: Awaited<ReturnType<typeof createLog>>
+} = {}) {
   const host = existingHost ?? new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = existingIdentity ?? createLogIdentity()
   const genesis = existingGenesis ?? await createLog(host, { finality: quickSettlement(host),

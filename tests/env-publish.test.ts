@@ -32,14 +32,14 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const file = join(dir, 'reviewed.lock.json')
   const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
   const name = 'filter'
-  const prepare = source => lockEnv({ format, packages: { [name]: source } }, { cas: newCas() })
+  const prepare = (source: string) => lockEnv({ format, packages: { [name]: source } }, { cas: newCas() })
   const lock = await prepare('starter:jq')
   const { ref, version } = lock.packages[name]
-  const publish = lock => publishLockedStarter(app, { name, topic, lock })
+  const publish = (lock: Parameters<typeof publishLockedStarter>[1]['lock']) => publishLockedStarter(app, { name, topic, lock })
   await assert.rejects(publish({ ...lock, packages: { [name]: { ...lock.packages[name], version: '9.0.0' } } }), /STARTER_MISMATCH/)
   await writeFile(file, JSON.stringify(lock))
   const channels = { core: { app, topic } }
-  const owner = { openSession: async () => ({ channels } as any) }
+  const owner = { openSession: async () => ({ channels } as unknown as import('../packages/wasm-os/src/shapes.ts').Session) }
   const args = ['pkg', 'publish', '--channel', 'core', '--name', name, '--lock', file]
   const result = await runCli(args, owner)
   assert.deepEqual(result, { changed: true, logId: app.logId, publisher: app.id, topic, name, version, ref })
@@ -102,7 +102,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   assert.equal(present(first.release).pkgRef, ref)
   assert.deepEqual(settled.map(r => r.status), ['confirmed'], 'onSettled reports the outcome once')
   assert.equal((await queued.inspect()).finalized, true)
-  const final = (await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } }) as { kind: string, value: any })
+  const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } }) as { kind: string, value: { pkgRef: string } }
   assert.equal(final.kind, 'final')
   assert.equal(final.value.pkgRef, ref)
   const publishes = (await app.history({ topics: [topic] })).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
@@ -117,7 +117,7 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   const topic = 'releases'
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, creatorAccountId: 'maintainer',
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
-  const open = async identity => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
     t.after(() => app.close())
     await app.sync()
@@ -128,7 +128,7 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   await a.admitMember({ principalHex: rival.publicKeyHex, role: 'writer', accountId: 'rival' })
   await a.sync()
   const b = await open(rival)
-  const lockOf = source => lockEnv({ format, packages: { filter: source } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
+  const lockOf = (source: string) => lockEnv({ format, packages: { filter: source } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
   const mine = await lockOf('starter:jq')
   const theirs = await lockOf('starter:jq')
   // Neither sees the other's claim: both are pending and usable on their own replica.
@@ -148,7 +148,7 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   assert.equal((loser as { by?: string | null }).by, winner.id, 'the losing publisher must learn who took the name')
   for (const replica of [a, b]) {
     await replica.sync()
-    const final = (await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } }) as { kind: string, value: any })
+    const final = await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } }) as { kind: string, value: { publisher: string } }
     assert.equal(final.value.publisher, winner.id, 'every replica must agree on the winner')
   }
 })

@@ -21,7 +21,7 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
-  const open = async (who, derive) => {
+  const open = async (who: ReturnType<typeof createLogIdentity>, derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>) => {
     const app = await LogApplicationSession.open({ genesis, identity: who, host, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive })
     t.after(() => app.close())
     await app.sync()
@@ -57,7 +57,7 @@ test('zk verify in the shell accepts a real process proof and refuses a changed 
   assert.equal(await verify('changed.json', 'refused.txt'), 'exit 1\nzk: SP1 receipt does not verify\n')
   await app.sync()
   const state = await app.query('os/dev', null)
-  const verdicts = async a => Promise.all(['/accepted.txt', '/refused.txt'].map(path => a.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })))
+  const verdicts = async (a: LogApplicationSession) => Promise.all(['/accepted.txt', '/refused.txt'].map(path => a.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })))
 
   // Another replica that executes the runs itself, opened like the first with no proof option, folds the same.
   const peer = await open(createLogIdentity(), { policy: { mode: 'execute' } })

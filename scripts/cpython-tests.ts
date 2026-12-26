@@ -172,7 +172,10 @@ emit('done')
 requireImageFiles()
 const version = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
 const lib = await libTest(version)
-const cas = (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 512 * 1024 * 1024 }) as any)
+const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 512 * 1024 * 1024 }) as unknown as Parameters<typeof preinstalledPackages>[0] & Parameters<typeof putTreeDag>[0] & Parameters<typeof putPackageDag>[0] & Parameters<typeof readBlobDag>[0] & {
+  get(hash: string, partition: string): Promise<{ bytes?: Uint8Array }>
+  put(bytes: Uint8Array, links: readonly string[], partition: string): Promise<string>
+}
 const packages = await preinstalledPackages(cas)
 // As an OS does: `sh` is the installed bash
 packages.sh ??= packages.bash
@@ -194,9 +197,9 @@ packages.cpytest = (await putPackageDag(cas, {
 // Also mount test/ directly at /pkg/python3/lib/pythonX.Y/test so child processes started with
 // -E -S (ignoring PYTHONPATH and site.py, e.g. TestFlags.test_flags) find the test package.
 {
-  const testTree = decodeTreeNode(((await cas.get(testTreeRef.slice(11), 'public')).bytes as Uint8Array))
-  const pyPkg = decodePackageNode(((await cas.get(packages.python3.slice(11), 'public')).bytes as Uint8Array))
-  const pyLib = decodeTreeNode(((await cas.get((pyPkg.tool?.libRoot as string).slice(11), 'public')).bytes as Uint8Array))
+  const testTree = decodeTreeNode(((await cas.get(testTreeRef.slice(11), 'public'))!.bytes as Uint8Array))
+  const pyPkg = decodePackageNode(((await cas.get(packages.python3.slice(11), 'public'))!.bytes as Uint8Array))
+  const pyLib = decodeTreeNode(((await cas.get((pyPkg.tool?.libRoot as string).slice(11), 'public'))!.bytes as Uint8Array))
   const pyDir = `python${version.split('.').slice(0, 2).join('.')}`
   const mergedEntries = { ...pyLib.entries }
   for (const [path, ref] of Object.entries(testTree.entries)) mergedEntries[`${pyDir}/${path}`] = ref
@@ -215,17 +218,17 @@ const fuel = Number(options.fuel ?? PYTHON_FUEL)
 /** One sandboxed process: its records, or why the runtime refused it. */
 async function run(module: string, mode: 'run' | 'list', names: string[]) {
   const started = performance.now()
-  const result = (await executeWasiProcV3({
-    cas, partition: 'public', context: {},
+  const result = await executeWasiProcV3({
+    cas: cas as unknown as Parameters<(typeof import('@chronolog/materializer'))['executeWasiProcV3']>[0]['cas'], partition: 'public', context: {},
     inputs: { args: [PYTHON_EXECUTABLE, '-c', RUNNER, module, mode, ...names], env, timeMs: 1_765_720_000_000 },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
       packages, processes: 'posix-processes-v1', maxMemoryBytes: 2 * 1024 ** 3, maxFuel: fuel },
-  }) as any)
-  const output = result.output ?? result
+  }) as unknown as { output?: Record<string, unknown> } & Record<string, unknown>
+  const output = (result.output ?? result) as Record<string, unknown> & { usage?: { wasmOps?: number }; rejected?: unknown; exitCode?: number }
   const seconds = (performance.now() - started) / 1000
   const used = Number(output.usage?.wasmOps ?? 0)
   const stream = async (name: string) => output[name + 'Ref']
-    ? Buffer.from((await readBlobDag(cas, output[name + 'Ref'].slice(11), 'public') as Uint8Array)).toString()
+    ? Buffer.from((await readBlobDag(cas as unknown as Parameters<typeof readBlobDag>[0], String(output[name + 'Ref']).slice(11), 'public') as Uint8Array)).toString()
     : String(output[name] ?? '')
   if (output.rejected !== undefined) return { refused: String(output.rejected), records: [], seconds, fuel: used }
   const records = (await stream('stdout')).split('\n').filter(line => line.startsWith('\x1e')).map(line => JSON.parse(line.slice(1)))

@@ -8,16 +8,18 @@ import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
   KERNEL_PROTOCOL, createKernelSession, kernelPending, kernelPointAt, kernelProgress, kernelReply, summarizeProgress,
+  type KernelError, type KernelProc, type KernelTransport, type KernelUpdate,
 } from '../packages/wasm-os/src/notebook-kernel.ts'
-import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue } from '../packages/wasm-os/src/notebook-outputs.ts'
+import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue, type NotebookOutput } from '../packages/wasm-os/src/notebook-outputs.ts'
+import type { ProcHalt, ProcWaitReason } from '../packages/wasm-os/src/shapes.ts'
 import { notebookPageHtml, PUBLISHED_POLICY } from '../scripts/desktop-apps/notebook-publish.ts'
 import { imagePython } from './image-python.ts'
 import { present } from './present.ts'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
-const frame = value => MARK + JSON.stringify(value) + '\n'
-const sha = bytes => createHash('sha256').update(bytes).digest('hex')
-const root = n => 'cas:sha256-' + sha(String(n))
+const frame = (value: unknown) => MARK + JSON.stringify(value) + '\n'
+const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const root = (n: number) => 'cas:sha256-' + sha(String(n))
 
 test('a large plot moves to the drive by its sha256 and comes back only as it was', async () => {
   const png = randomBytes(INLINE_OUTPUT_BYTES)
@@ -44,9 +46,9 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
   assert.equal(await outputValue(mime, ref, new Uint8Array(png)), png.toString('base64'))
   const tampered = Buffer.from(png)
   tampered[0] ^= 1
-  await assert.rejects(outputValue(mime, ref, new Uint8Array(tampered)), (error: any) => error.code === 'output:mismatch',
+  await assert.rejects(outputValue(mime, ref, new Uint8Array(tampered)), (error: KernelError) => error.code === 'output:mismatch',
     'a stored output that does not match its reference is refused')
-  assert.deepEqual(outputFiles(({ metadata: { [OUTPUT_FILES]: { 'image/png': { ...ref, path: '/shared/../x' } } } } as any)), [], 'a path stays on the drive')
+  assert.deepEqual(outputFiles({ output_type: 'display_data', data: {}, metadata: { [OUTPUT_FILES]: { 'image/png': { ...ref, path: '/shared/../x' } } } } as NotebookOutput), [], 'a path stays on the drive')
 
   const drive = new Map(files.map(file => [file.path, file.bytes]))
   assert.deepEqual(await inlineOutputs(kept, async path => drive.get(path) ?? null), outputs.map(output =>
@@ -57,9 +59,9 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
 
 test('a cell\'s progress is the requests the kernel reported, and the reply is still its last frame', async () => {
   const id = 'r1'
-  const proc = (stdout, waitReason) => ({ status: 'waiting', waitReason, step: 3, stdout, stdoutDelta: stdout } as any)
-  const fetch = url => frame({ type: 'progress', id, cell: 'c', event: 'fetch', url })
-  const fetched = (url, bytes) => frame({ type: 'progress', id, cell: 'c', event: 'fetched', url, status: 200, bytes })
+  const proc = (stdout: string, waitReason: ProcWaitReason): KernelProc => ({ status: 'waiting', waitReason, step: 3, stdout, stdoutDelta: stdout })
+  const fetch = (url: string) => frame({ type: 'progress', id, cell: 'c', event: 'fetch', url })
+  const fetched = (url: string, bytes: number) => frame({ type: 'progress', id, cell: 'c', event: 'fetched', url, status: 200, bytes })
   const index = 'https://pypi.org/simple/tinyhello/'
   const wheel = 'https://files.pythonhosted.org/packages/x/tinyhello-1.0-py3-none-any.whl#sha256=ab'
   const waiting = proc(fetch(index) + fetched(index, 512) + fetch(wheel) + frame({ type: 'progress', id: 'other', event: 'fetch', url: 'x' }), 'http:2')
@@ -71,22 +73,22 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
     outputs: [{ output_type: 'stream', name: 'stdout', text: 'Successfully installed tinyhello-1.0\n' }] }
   const done = proc(waiting.stdout + fetched(wheel, 2048) + frame(reply), 'stdin')
   done.stdoutDelta = fetched(wheel, 2048) + frame(reply)
-  assert.equal(kernelReply(done, id).executionCount, 4)
+  assert.equal(present(kernelReply(done, id)).executionCount, 4)
   const summary = summarizeProgress(kernelProgress(done, id))
   assert.deepEqual(summary.wheels, [{ file: 'tinyhello-1.0-py3-none-any.whl', bytes: 2048 }])
   // The session reports each new step while the cell waits for its receipts, then the summary.
   const heard: (string | number | null)[][] = []
-  const transport = {
+  const transport: KernelTransport = {
     get: async () => ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1, stdout: '' }),
-    async apply(updates, { check }: { check?: any }) { const after = { ...waiting, pid: 'k' }; check({ k: after }); return { k: after } },
-    async settled(pid, { onStep, fromStep }: { onStep?: any, fromStep?: any }) {
+    async apply(_updates: KernelUpdate[], { check }) { const after = { ...waiting, pid: 'k' }; check({ k: after }); return { k: after } },
+    async settled(_pid, { onStep, fromStep } = {}) {
       assert.equal(fromStep, 3)
-      onStep({ ...waiting, step: 4, stdout: waiting.stdout + fetched(wheel, 2048) })
-      onStep({ ...done, step: 5 })
+      onStep?.({ ...waiting, step: 4, stdout: waiting.stdout + fetched(wheel, 2048) })
+      onStep?.({ ...done, step: 5 })
       return { ...done, step: 5 }
     },
   }
-  const session = createKernelSession({ transport: (transport as any), window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+  const session = createKernelSession({ transport, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
   const named = { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 }
   const result = await session.execute({ named, cell: 'c', source: '%pip install tinyhello', requestId: id,
     onProgress: progress => heard.push([(progress as Extract<typeof progress, { requests: unknown }>).requests, (progress as Extract<typeof progress, { requests: unknown }>).wheels.length, (progress as Extract<typeof progress, { requests: unknown }>).waiting]) })
@@ -97,38 +99,37 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
 
 test('a cell whose processes have more to do is committed and answered by the step that finishes it', async () => {
   // Yielded by a step that used the cell's whole budget, it is not on its way (refused as kernel:budget)
-  const halt = ({ mode: 'quantum', quantumFuel: 1000 } as any)
+  const halt: Required<ProcHalt> = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 1000, quantumFuel: 1000, onSuspend: 'checkpoint' }
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '12' }), true)
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '1000' }), false)
   const id = 'r1'
   const reply = frame({ type: 'execute_reply', id, cell: 'c', status: 'ok', execution_count: 2,
     outputs: [{ output_type: 'stream', name: 'stdout', text: 'a.txt\n' }] })
-  const waiting = { pid: 'k', status: 'yielded', waitReason: 'quantum', step: 3, stdout: '', stdoutDelta: '' }
+  const waiting: KernelProc = { pid: 'k', status: 'yielded', waitReason: 'quantum', step: 3, stdout: '', stdoutDelta: '' }
   const settledCalls: [string, unknown][] = []
-  const transport = {
+  const transport: KernelTransport = {
     get: async () => ({ pid: 'k', status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1, stdout: '' }),
-    async apply(updates, { check }: { check?: any }) { check({ k: waiting }); return { k: waiting } },
+    async apply(_updates: KernelUpdate[], { check }) { check({ k: waiting }); return { k: waiting } },
     async settled(pid, options) {
-      settledCalls.push([pid, options.fromStep])
+      settledCalls.push([pid, options?.fromStep])
       return { pid: 'k', status: 'waiting', waitReason: 'stdin', step: 6, checkpointRoot: root(6), incarnation: 1, stdout: reply, stdoutDelta: reply }
     },
   }
-  const session = createKernelSession({ transport: (transport as any), window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+  const session = createKernelSession({ transport, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
   const result = await session.execute({ named: { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 },
-    cell: 'c', source: 'import subprocess; print(subprocess.run(["ls"], capture_output=True).stdout.decode())', requestId: id }).catch(error => error)
-  assert.equal(result.code, undefined, 'a cell that waits on its processes is not refused')
+    cell: 'c', source: 'import subprocess; print(subprocess.run(["ls"], capture_output=True).stdout.decode())', requestId: id })
   assert.deepEqual(settledCalls, [['k', 3]], 'committed, then it waits for the processes to finish')
-  assert.equal(result.reply.executionCount, 2)
+  assert.equal(result.reply?.executionCount, 2)
   assert.equal(result.kernel.step, 6)
-  const { settled, ...without } = transport
-  await assert.rejects(createKernelSession({ transport: (without as any), window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+  const { settled: _settled, ...without } = transport
+  await assert.rejects(createKernelSession({ transport: without, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
     .execute({ named: { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 }, cell: 'c', source: 'x', requestId: id }),
-  (error: any) => error.code === 'kernel:http', 'a transport that cannot wait says so')
+  (error: KernelError) => error.code === 'kernel:http', 'a transport that cannot wait says so')
 })
 
 test('as of a time names the last state between cells, never a cell waiting mid-way', () => {
   const ready = frame({ type: 'ready', implementation: 'ipython', python: '3.13.17' })
-  const reply = n => frame({ type: 'execute_reply', id: 'r' + n, cell: 'c', status: 'ok', execution_count: n, outputs: [] })
+  const reply = (n: number) => frame({ type: 'execute_reply', id: 'r' + n, cell: 'c', status: 'ok', execution_count: n, outputs: [] })
   const waitingFetch = frame({ type: 'progress', id: 'r3', event: 'fetch', url: 'https://pypi.org/simple/x/' })
   const proc = { pid: 'k', incarnation: 2, step: 5, stepHistory: [
     { step: 1, timeMs: 1000, checkpointRoot: root(1), stdout: ready },
@@ -145,13 +146,13 @@ test('as of a time names the last state between cells, never a cell waiting mid-
 })
 
 test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an ended kernel is left alone', async () => {
-  const applied = ([] as { command: string, input: { arguments: unknown } }[][])
-  const tree = { 'nb-w-asof-1': { pid: 'nb-w-asof-1', status: 'waiting' }, 'nb-w-asof-2': { pid: 'nb-w-asof-2', status: 'killed' } }
+  const applied: KernelUpdate[][] = []
+  const tree: Record<string, KernelProc> = { 'nb-w-asof-1': { pid: 'nb-w-asof-1', status: 'waiting' }, 'nb-w-asof-2': { pid: 'nb-w-asof-2', status: 'killed' } }
   let kills = true
-  const transport = {
-    get: async pid => tree[pid] ?? null,
-    async apply(updates, { check }: { check?: any }) {
-      const pid = updates[0].input.arguments.pid
+  const transport: KernelTransport = {
+    get: async (pid: string) => tree[pid] ?? null,
+    async apply(updates: KernelUpdate[], { check }) {
+      const pid = updates[0].input.arguments.pid as string
       check({ [pid]: { ...tree[pid], status: kills ? 'killed' : tree[pid].status } })
       applied.push(updates)
       tree[pid] = { ...tree[pid], status: 'killed' }
@@ -160,7 +161,7 @@ test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an 
   }
   const session = createKernelSession({ transport, window: 'w-asof', descriptorRef: null })
   kills = false
-  await assert.rejects(session.end('nb-w-asof-1'), (error: any) => error.code === 'kernel:end', 'a signal that does not end it is not signed')
+  await assert.rejects(session.end('nb-w-asof-1'), (error: KernelError) => error.code === 'kernel:end', 'a signal that does not end it is not signed')
   assert.deepEqual(applied, ([] as typeof applied))
   kills = true
   assert.equal(await session.end('nb-w-asof-1'), true)
@@ -187,7 +188,7 @@ test('a published page shows the cells and their outputs and runs nothing', () =
     ],
   }
   const page = notebookPageHtml(doc, { title: 'Sales', publishedAt: Date.UTC(2026, 11, 14, 10, 0), by: 'Ana', signers: { b: 'Ana' },
-    markdown: text => '<p>' + text + '</p>', sanitize: html => html.replace(/<script>.*?<\/script>/gu, '').replace(/ on\w+="[^"]*"/gu, '') })
+    markdown: (text: string) => '<p>' + text + '</p>', sanitize: (html: string) => html.replace(/<script>.*?<\/script>/gu, '').replace(/ on\w+="[^"]*"/gu, '') })
   assert.ok(page.includes(`content="${PUBLISHED_POLICY}"`))
   assert.match(PUBLISHED_POLICY, /^default-src 'none';/u)
   assert.doesNotMatch(page, /<script/u, 'nothing on the page runs')
@@ -248,7 +249,7 @@ print(json.dumps({'written': out.getvalue(), 'first': first, 'second': second, '
   assert.deepEqual(JSON.parse(result.written.slice(MARK.length)), { event: 'fetch', url: 'https://pypi.org/simple/x/', type: 'progress', id: 'r1', cell: 'c1' })
   assert.equal(result.reporter_cleared, true, 'the reporter belongs to one cell')
   assert.deepEqual(result.first.outputs, [{ output_type: 'stream', name: 'stdout', text: 'after\n' }], 'progress is not a cell output')
-  assert.deepEqual(result.second.outputs.filter(item => item.output_type === 'display_data').map(item => item.data),
+  assert.deepEqual(result.second.outputs.filter((item: { output_type: string }) => item.output_type === 'display_data').map((item: { data: unknown }) => item.data),
     [{ 'image/png': Buffer.from('PNG-1').toString('base64'), 'text/plain': '<Figure 1>' },
       { 'image/png': Buffer.from('PNG-2').toString('base64'), 'text/plain': '<Figure 2>' }], 'each open figure, in order')
   assert.equal(result.open, 0, 'and then closed')

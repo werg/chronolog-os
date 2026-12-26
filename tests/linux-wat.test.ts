@@ -28,7 +28,7 @@ test('compile, inspect, verify and install a WASI command from WAT in the sandbo
   await createOs(app, { name: 'dev' })
   const wasmBytes = readFileSync(new URL('../packages/wasm-os-tools/artifacts/wasm-tools.wasm', import.meta.url))
   await installOsPackage(app, { name: 'dev', pkgName: 'wasm-tools', wasmBytes })
-  const run = async (cmd, stdin: string | null = null, code = 0) => {
+  const run = async (cmd: string, stdin: string | null = null, code = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin })
     assert.equal(op.result?.exitCode, code, [cmd, op.code, op.result?.stderr].join(' '))
     return op.result

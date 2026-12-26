@@ -14,9 +14,11 @@ import { createProcessCoprocessor } from '../packages/wasm-os/src/proc-coprocess
 import { createEgressGateway } from '../packages/wasm-os/src/http.ts'
 import { explainFailure } from '../packages/wasm-os/src/friendly-errors.ts'
 import type { CodedError } from '../packages/wasm-os/src/proc-coprocessor.ts'
+import type { OsApp, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 import { stepRefusals } from '../packages/wasm-os/src/step-refusals.ts'
 import { quickSettlement } from './helpers.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
+import { present } from './present.ts'
 
 const REQUEST = { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' }
 // Each waits, and with what it waits for traps: every device refuses that step.
@@ -28,7 +30,7 @@ const TRAPS_ON_HTTP = `(module ${IMPORTS} (memory (export "memory") 1 4) (data (
   (func (export "_start") (loop $w (br_if $w (i32.eqz (call $http (i32.const 128) (i32.const ${JSON.stringify(REQUEST).length}))))) (unreachable)))`
 const ENDS_ON_INPUT = TRAPS_ON_INPUT.replace('(unreachable)', '')
 
-function wasm(text) {
+function wasm(text: string) {
   const module = binaryen.parseText(text)
   module.setFeatures(binaryen.Features.All)
   const bytes = module.emitBinary()
@@ -36,7 +38,7 @@ function wasm(text) {
   return bytes
 }
 
-async function page(t, programs) {
+async function page(t: test.TestContext, programs: Record<string, string>) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
@@ -50,22 +52,23 @@ async function page(t, programs) {
   await app.sync()
   const bound = await bindProcTree(app, { maxMemoryBytes: 262144,
     programs: Object.entries(programs).map(([name, text]) => ({ name, wasmBytes: wasm(text), maxMemoryBytes: 262144 })) })
-  const spawn = name => spawnProc(app, { pid: name, descriptorRef: bound.programs[name].descriptorRef })
-  const get = pid => app.query('procs', { query: 'get', arguments: { pid } })
+  const spawn = (name: string) => spawnProc(app, { pid: name, descriptorRef: bound.programs[name].descriptorRef })
+  const get = (pid: string) => app.query('procs', { query: 'get', arguments: { pid } }) as Promise<ProcRecord>
   let writes = 0
   return { app, spawn, get, /** Another write of the page. */ update: () => app.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/note', text: String(writes++) } }) }
 }
 
 /** The processes stepped by a fact the log holds, refused facts among them. */
-const stepFacts = app => app.session.heldEntries('os').flatMap(held => held.said.commands).map(command => command.input)
-  .filter(input => input?.command === 'step' || input?.arguments?.step === true).map(input => input.arguments.pid).sort()
+const stepFacts = (app: LogApplicationSession) => (present(app.session).heldEntries('os') ?? []).flatMap(held => held.said.commands).map(command => command.input as { command?: string, arguments?: { step?: boolean, pid?: string } } | undefined)
+  .filter((input: { command?: string, arguments?: { step?: boolean, pid?: string } } | undefined): input is { command?: string, arguments: { step?: boolean, pid: string } } => input?.command === 'step' || input?.arguments?.step === true)
+  .map((input: { command?: string, arguments: { step?: boolean, pid: string } }) => input.arguments.pid).sort()
 
 test('a driver submits a step its program makes fail once, however often the page updates, and steps the others', { timeout: 120_000 }, async t => {
   const { app, spawn, get, update } = await page(t, { bad: TRAPS_ON_INPUT, good: ENDS_ON_INPUT })
   await spawn('bad')
   await spawn('good')
   const errors: unknown[] = []
-  const driver = createProcTreeDriver(app, { onError: error => errors.push(error) })
+  const driver = createProcTreeDriver(app as OsApp & { caughtUp: () => Promise<void> }, { onError: error => errors.push(error) })
   t.after(() => driver.stop())
   driver.start()
   for (const pid of ['bad', 'good']) await deliverToProc(app, { pid, kind: 'stdin', data: 'x', step: false })
@@ -83,23 +86,23 @@ test('a driver submits a step its program makes fail once, however often the pag
 })
 
 test('a program whose step the page can never record is ended once, with a message that names the setting', async () => {
-  const procs = {
+  const procs: Record<string, { pid: string, status: string, step: number, incarnation: number, stateRoot: string | null, inbox: unknown[] }> = {
     much: { pid: 'much', status: 'yielded', step: 3, incarnation: 1, stateRoot: 'cas:sha256-' + 'a'.repeat(64), inbox: [] },
     good: { pid: 'good', status: 'yielded', step: 0, incarnation: 1, stateRoot: null, inbox: [] },
   }
   const sent: [string, string][] = [], errors: unknown[] = []
-  const app = ({ // a page that can't pay for what `much` wrote
+  const app = { // a page that can't pay for what `much` wrote
     caughtUp: async () => {},
     query: async (_topic: string, { query, arguments: { pid } }: { query: string, arguments: { pid: string } }) => query === 'list' ? { procs } : procs[pid],
-    submit: async ({ updates: [{ input: { command, arguments: args } }] }: { updates: any[] }) => {
+    submit: async ({ updates: [{ input: { command, arguments: args } }] }: { updates: { input: { command: string, arguments: { pid: string } } }[] }) => {
       sent.push([command, args.pid])
       if (command === 'step' && args.pid === 'much') return { accepted: false, outcomes: [{ status: 'rejected', reason: 'vm:fuel_exhausted: budget 1000000 exceeded (totalFuel=1000000)' }] }
       if (command === 'signal') assert.deepEqual(args, { pid: 'much', signal: 'SIGKILL', step: false, expectedProcess: { incarnation: 1, stateRoot: procs.much.stateRoot } })
       procs[args.pid].status = command === 'signal' ? 'killed' : 'exited'
       return { accepted: true }
     },
-  } as any)
-  const driver = createProcTreeDriver(app, { onError: error => errors.push(error) })
+  } as unknown as OsApp
+  const driver = createProcTreeDriver(app as OsApp & { caughtUp: () => Promise<void> }, { onError: error => errors.push(error) })
   for (let i = 0; i < 4; i++) await driver.tick()
   assert.deepEqual(sent, [['step', 'much'], ['signal', 'much'], ['step', 'good']])
   assert.equal(errors.length, 1, errors.map(String).join())
@@ -125,9 +128,9 @@ const answers = (text: string) => {
 test('an answer the program can never take in ends its request with an error, and the program goes on', { timeout: 120_000 }, async t => {
   const { app, spawn, get, update } = await page(t, { large: PRINTS_SHORT, small: PRINTS_SHORT })
   await spawn('large')
-  const errors = ([] as any[])
+  const errors: CodedError[] = []
   const { calls, fetchFn } = answers('x'.repeat(4000))
-  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error) })
+  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error as CodedError) })
   t.after(() => gateway.stop())
   gateway.start()
   for (let i = 0; i < 6; i++) { await update(); await sleep(150) }
@@ -137,7 +140,7 @@ test('an answer the program can never take in ends its request with an error, an
   const receipt = JSON.parse(done.stdout)
   assert.deepEqual([receipt.error, receipt.approval, receipt.via, receipt.status], ['undeliverable', 'origin', 'direct', undefined])
   assert.deepEqual([stepFacts(app), calls.length, errors.length], [['large', 'large'], 1, 1], 'the answer once, the error once, one fetch')
-  assert.match(errors[0].reason, /^proc:wasi:/u)
+  assert.match(String(errors[0].reason ?? ''), /^proc:wasi:/u)
   assert.equal(explainFailure('curl: http:undeliverable')?.title, 'The program could not take in the answer.')
   // Nearest success: an answer it can take
   gateway.stop()
@@ -151,9 +154,9 @@ test('an answer the program can never take in ends its request with an error, an
 test('a program that fails on every answer is killed, however often the page updates', { timeout: 120_000 }, async t => {
   const { app, spawn, get, update } = await page(t, { fetcher: TRAPS_ON_HTTP })
   await spawn('fetcher')
-  const errors = ([] as any[])
+  const errors: CodedError[] = []
   const { calls, fetchFn } = answers('ok')
-  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error) })
+  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error as CodedError) })
   t.after(() => gateway.stop())
   gateway.start()
   for (let i = 0; i < 8; i++) { await update(); await sleep(150) }
@@ -167,23 +170,23 @@ test('a refused answer that may pass later goes in again as a new write, once, w
   const { app, spawn, get } = await page(t, { small: PRINTS_SHORT })
   await spawn('small')
   const { calls, fetchFn } = answers('ok')
-  const errors = ([] as any[])
-  const submitted = ([] as string[])
+  const errors: CodedError[] = []
+  const submitted: string[] = []
   const submit = app.submit.bind(app)
   // The page has another write of the same fact refused at first, as a full drive refuses a file
-  app.submit = ((async submission => {
+  app.submit = (async submission => {
     submitted.push(String(submission.operationId))
     return submit(submitted.length > 1 ? submission : { ...submission, updates: [...submission.updates,
       { topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/', text: 'x' } } }] })
-  }) as typeof app.submit)
-  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error) })
+  }) as typeof app.submit
+  const gateway = createEgressGateway(app, { ...allow, fetchFn, onError: error => errors.push(error as CodedError) })
   t.after(() => gateway.stop())
   gateway.start()
   for (let i = 0; i < 100 && (await get('small')).status !== 'exited'; i++) await sleep(100)
   await gateway.idle()
   assert.equal(JSON.parse((await get('small')).stdout).base64, 'b2s=', 'the answer itself, not an error')
   assert.deepEqual([errors.length, submitted.length, new Set(submitted).size, calls.length], [1, 2, 2, 1])
-  assert.match(errors[0].reason, /^vfs:/u)
+  assert.match(String(errors[0].reason ?? ''), /^vfs:/u)
 })
 
 test('a coprocessor stops at a step that always fails until the process moves, and goes on at one that may pass', async () => {
@@ -234,7 +237,7 @@ test('a coprocessor stops at a step that always fails until the process moves, a
 
 test('a step that writes more than one write may is not run again, one refused for another reason is', () => {
   const refused = stepRefusals({ now: () => 0 })
-  const says = reason => refused.note('py', 's', Object.assign(new Error(`PROC_TREE_REFUSED:${reason}`), { outcome: 'rejected' }))
+  const says = (reason: string) => refused.note('py', 's', Object.assign(new Error(`PROC_TREE_REFUSED:${reason}`), { outcome: 'rejected' }))
   assert.equal(says('vm:fuel_exhausted: budget 1000000 exceeded (totalFuel=1000000)'), Infinity)
   assert.equal(refused.waits('py', 's'), Infinity)
   assert.notEqual(refused.waits('py', 'the next state'), Infinity, 'it runs again once the process has moved')

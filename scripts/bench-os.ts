@@ -24,17 +24,17 @@ const ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_BUDGETS = resolve(import.meta.dirname, 'bench-os-budgets.json')
 const OP_TIMEOUT_MS = 120_000
 
-const median = xs => {
+const median = (xs: readonly number[]): number | null => {
   const s = xs.toSorted((a, b) => a - b)
   return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null
 }
-const round2 = x => Math.round(x * 100) / 100
+const round2 = (x: number) => Math.round(x * 100) / 100
 
 /** `promise`, or a failure naming `what` once it has been pending `ms`: a wait for finality never ends here. */
-async function bounded(promise, what, ms = OP_TIMEOUT_MS) {
-  let timer
+async function bounded<T>(promise: Promise<T>, what: string, ms = OP_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return await Promise.race([promise, new Promise((_, reject) => {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`BENCH_UNBOUNDED:${what} still pending after ${ms} ms (a finality wait?)`)), ms)
     })])
   } finally {
@@ -61,7 +61,7 @@ export function perfReport(counted: Record<string, number>) {
 // OS scenarios (one process: cold creation first, then the warm paths)
 // ---------------------------------------------------------------------------------------------
 
-export async function osGroup({ rounds, shared = false, shellOnly = false }: { rounds?: any, shared?: boolean, shellOnly?: boolean }) {
+export async function osGroup({ rounds = 9, shared = false, shellOnly = false }: { rounds?: number, shared?: boolean, shellOnly?: boolean }) {
   const tImport = performance.now()
   const [{ LogApplicationSession, LogService, createLog, createLogIdentity, notaryPolicy, perfCounters, resetPerfCounters },
     { contentInStore }, { MemoryBytesStore, ContentAddressedStore }, { bindOsTopic }, os, pkgs, procTree] = await Promise.all([
@@ -72,36 +72,46 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
   const importMs = performance.now() - tImport
 
   /** A byte store that counts what the session reads and writes. */
+  type MemStore = InstanceType<typeof MemoryBytesStore>
   class CountingStore extends MemoryBytesStore {
     c: { gets: number, getBytes: number, puts: number, putBytes: number }
     constructor() { super(); this.c = { gets: 0, getBytes: 0, puts: 0, putBytes: 0 } }
-    async get(key) { const v = await super.get(key); this.c.gets++; this.c.getBytes += v?.byteLength ?? 0; return v }
-    async put(key, bytes) { this.c.puts++; this.c.putBytes += bytes.byteLength; return super.put(key, bytes) }
-    async putMany(entries) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putMany(entries) }
-    async conditionalBatch(cond, changes, o) {
+    async get(key: string) { const v = await super.get(key); this.c.gets++; this.c.getBytes += v?.byteLength ?? 0; return v }
+    async put(key: string, bytes: Uint8Array) { this.c.puts++; this.c.putBytes += bytes.byteLength; return super.put(key, bytes) }
+    async putMany(entries: Parameters<MemStore['putMany']>[0]) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putMany(entries) }
+    async conditionalBatch(
+      cond: Parameters<MemStore['conditionalBatch']>[0],
+      changes: Parameters<MemStore['conditionalBatch']>[1],
+      o?: Parameters<MemStore['conditionalBatch']>[2],
+    ) {
       for (const ch of changes) if (ch.value) { this.c.puts++; this.c.putBytes += ch.value.byteLength }
       return super.conditionalBatch(cond, changes, o)
     }
-    async compareAndSwap(key, expected, next, o) { this.c.puts++; this.c.putBytes += next?.byteLength ?? 0; return super.compareAndSwap(key, expected, next, o) }
-    async putAllIfEmpty(entries) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putAllIfEmpty(entries) }
+    async compareAndSwap(
+      key: Parameters<MemStore['compareAndSwap']>[0],
+      expected: Parameters<MemStore['compareAndSwap']>[1],
+      next: Parameters<MemStore['compareAndSwap']>[2],
+      o?: Parameters<MemStore['compareAndSwap']>[3],
+    ) { this.c.puts++; this.c.putBytes += next?.byteLength ?? 0; return super.compareAndSwap(key, expected, next, o) }
+    async putAllIfEmpty(entries: Parameters<MemStore['putAllIfEmpty']>[0]) { for (const e of entries) { this.c.puts++; this.c.putBytes += e.value?.byteLength ?? 0 } return super.putAllIfEmpty(entries) }
     snapshot() { return { ...this.c } }
   }
 
   const finality = { waits: 0 }
   /** Count every finality wait an OS flow makes through the app or an operation handle. */
-  function countFinality(app) {
-    const submit = app.submit.bind(app)
-    app.submit = async (...args) => {
+  function countFinality<T extends { submit: (submission: never) => Promise<unknown> }>(app: T): T {
+    const submit = (app.submit as (...args: unknown[]) => Promise<unknown>).bind(app)
+    ;(app as unknown as { submit: (...args: unknown[]) => Promise<unknown> }).submit = async (...args: unknown[]) => {
       const op = await submit(...args)
-      if (op && typeof op.finalized === 'function') {
+      if (op && typeof op === 'object' && 'finalized' in op && typeof op.finalized === 'function') {
         const f = op.finalized.bind(op)
-        op.finalized = (...a) => { finality.waits++; return f(...a) }
+        ;(op as { finalized: (...a: unknown[]) => unknown }).finalized = (...a: unknown[]) => { finality.waits++; return f(...a) }
       }
       return op
     }
-    if (typeof app.finalized === 'function') {
-      const f = app.finalized.bind(app)
-      app.finalized = (...a) => { finality.waits++; return f(...a) }
+    if ('finalized' in app && typeof app.finalized === 'function') {
+      const f = (app.finalized as (...a: unknown[]) => unknown).bind(app)
+      ;(app as { finalized?: (...a: unknown[]) => unknown }).finalized = (...a: unknown[]) => { finality.waits++; return f(...a) }
     }
     return app
   }
@@ -110,7 +120,7 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
   const hostStore = new CountingStore()
   const identity = createLogIdentity()
   const neverAnchors = notaryPolicy(createLogIdentity().id)
-  const results = {}
+  const results: Record<string, Record<string, unknown>> = {}
   let scenarioStart: { store: ReturnType<CountingStore['snapshot']>, host: ReturnType<CountingStore['snapshot']> } | null = null
   // --profile-dir: one CPU profile per scenario (open in Chrome DevTools or summarise by self time)
   const profileDir = process.env.BENCH_PROFILE_DIR || null
@@ -122,7 +132,7 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
     await inspector.post('Profiler.enable')
     await inspector.post('Profiler.setSamplingInterval', { interval: 200 })
   }
-  async function begin(name) {
+  async function begin(name: string) {
     resetPerfCounters()
     finality.waits = 0
     scenarioStart = { store: store.snapshot(), host: hostStore.snapshot() }
@@ -134,7 +144,7 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
       writeFileSync(resolve((profileDir as string), profiling + '.cpuprofile'), JSON.stringify(profile))
       profiling = null
     }
-    const d = (a, b) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] - b[k]]))
+    const d = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] - b[k]]))
     const pick = perfReport(perfCounters())
     return {
       finalityWaits: finality.waits,
@@ -151,10 +161,10 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
     await begin('prepare-os-image')
     const start = performance.now()
     const cas = new ContentAddressedStore({ store })
-    const root = await os.osImageRoot((cas as any))
+    const root = await os.osImageRoot(cas as unknown as Parameters<typeof os.osImageRoot>[0])
     image = root.ref
     // It serves the builds the image pins too, so that no device makes them
-    const builds = await os.storeOsImageBuilds((cas as any))
+    const builds = await os.storeOsImageBuilds(cas as unknown as Parameters<typeof os.storeOsImageBuilds>[0])
     const held = await cas.reachable([image, ...builds].map(ref => ref.replace(/^cas:sha256-/u, '')))
     sharedContent = contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
     results['prepare-os-image'] = { wallMs: round2(performance.now() - start), counters: await counters() }
@@ -212,9 +222,9 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
   results['create-os-warm'] = { wallMs: round2(performance.now() - tw), counters: await counters() }
 
   // --- shell round trips: read-only commands answer from a simulation (no log write)
-  const shellCases = {
+  const shellCases: Record<string, { cmd: string; stdout: string } | { cmd: string; check: (out: string) => void }> = {
     'shell-echo': { cmd: 'echo hello', stdout: 'hello\n' },
-    'shell-ls': { cmd: 'ls /mnt', check: out => assert.match(out, /\bd\b/u) },
+    'shell-ls': { cmd: 'ls /mnt', check: (out: string) => assert.match(out, /\bd\b/u) },
     'shell-pipeline': { cmd: 'printf "b\\na\\nc\\n" | sort | head -n 2 | wc -l', stdout: '2\n' },
   }
   // A directory for ls (a committed write)
@@ -238,7 +248,7 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
       if (r > 0) millis.push(ms)
     }
     c = await counters()
-    results[name] = { wallMs: round2(median(millis)), samples: millis.length, usage, counters: perRound(c, rounds) }
+    results[name] = { wallMs: round2(median(millis) ?? 0), samples: millis.length, usage, counters: perRound(c, rounds) }
   }
 
   // --- a committed shell write (sign, fold, sync), the drive changes
@@ -255,7 +265,7 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
       usage ??= op.result.usage
       if (r > 0) millis.push(ms)
     }
-    results['shell-write'] = { wallMs: round2(median(millis)), samples: millis.length, usage, counters: perRound(await counters(), rounds) }
+    results['shell-write'] = { wallMs: round2(median(millis) ?? 0), samples: millis.length, usage, counters: perRound(await counters(), rounds) }
   }
 
   // --- package install: hot-install jq into os/inst, then its first run
@@ -285,12 +295,13 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
     const { descriptorRef: desc } = await procTree.bindProcTree(app, {
       programs: [{ name: 'pi', compiledProgram: tuiProg, maxMemoryBytes: tuiProg.maxMemoryBytes, maxFuel: 30_000_000 }],
     })
-    const spawn = pid => procTree.spawnProc(app, {
+    const spawn = (pid: string) => procTree.spawnProc(app, {
       pid, descriptorRef: desc, argv: ['pi', '/mnt/shared'], tty: { cols: 80, rows: 24, raw: true },
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
       permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
     })
     const first = await bounded(spawn('win-0'), 'spawnProc')
+    assert.ok(first)
     assert.match(first.stdout, /80x24/u)
     const opens: number[] = []
     await begin('window-open')
@@ -298,22 +309,24 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
       const t = performance.now()
       const p = await bounded(spawn('win-' + r), 'spawnProc')
       opens.push(performance.now() - t)
+      assert.ok(p)
       assert.equal(p.status, 'waiting')
       assert.match(p.stdout, /80x24/u)
     }
-    results['window-open'] = { wallMs: round2(median(opens)), samples: opens.length, counters: perRound(await counters(), rounds) }
+    results['window-open'] = { wallMs: round2(median(opens) ?? 0), samples: opens.length, counters: perRound(await counters(), rounds) }
     const keys: number[] = []
     await begin('window-keystroke')
     for (let r = 0; r < rounds; r++) {
       const t = performance.now()
       const k = await bounded(procTree.deliverToProc(app, { pid: 'win-0', kind: 'stdin', data: '/model alpha\r', step: true }), 'deliverToProc')
       keys.push(performance.now() - t)
+      assert.ok(k)
       assert.equal(k.status, 'waiting')
       assert.match(k.stdoutDelta.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, ''), /Switched model to alpha/u)
     }
     const procs = await app.query('procs', null)
     results['window-keystroke'] = {
-      wallMs: round2(median(keys)), samples: keys.length, openWindows: rounds + 1,
+      wallMs: round2(median(keys) ?? 0), samples: keys.length, openWindows: rounds + 1,
       procsStateBytes: JSON.stringify(procs).length, counters: perRound(await counters(), rounds),
     }
   }
@@ -323,8 +336,9 @@ export async function osGroup({ rounds, shared = false, shellOnly = false }: { r
 }
 
 /** Divide counters measured over `n` rounds by `n` (they are per-round deterministic). */
-function perRound(c, n) {
-  const div = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? round2(v / n) : div(v)]))
+function perRound(c: Record<string, unknown>, n: number) {
+  const div = (o: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? round2(v / n) : div(v as Record<string, unknown>)]))
   return { ...div(c), finalityWaits: c.finalityWaits }
 }
 
@@ -334,7 +348,7 @@ function perRound(c, n) {
 
 /** One image pack cache per run, empty at its start: a pack left by earlier work would make the cold OS a warm one. */
 let imageCache = ''
-function runChild(group, args, env = {}) {
+function runChild(group: string, args: string[], env: Record<string, string> = {}) {
   imageCache ||= ownedTempDir('bench-os-images-')
   const r = spawnSync(process.execPath, [process.argv[1], '--child', group, ...args], {
     cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20,
@@ -362,19 +376,22 @@ function environment() {
 }
 
 /** Walk `budget` against `actual`: `{ max }`, `{ min }`, `{ equal }` leaves; returns failure strings. */
-export function checkBudgets(budgets, results) {
+export function checkBudgets(budgets: { scenarios: Record<string, unknown> }, results: Record<string, unknown>) {
   const failures: string[] = []
-  const walk = (b, a, path) => {
+  const walk = (b: unknown, a: unknown, path: string) => {
     if (b && typeof b === 'object' && ('max' in b || 'min' in b || 'equal' in b)) {
+      const rule = b as { max?: number; min?: number; equal?: unknown }
       if (a === undefined || a === null) { failures.push(`${path}: missing (budget ${JSON.stringify(b)})`); return }
-      if ('max' in b && !(a <= b.max)) failures.push(`${path}: ${a} > max ${b.max}`)
-      if ('min' in b && !(a >= b.min)) failures.push(`${path}: ${a} < min ${b.min}`)
-      if ('equal' in b && JSON.stringify(a) !== JSON.stringify(b.equal)) failures.push(`${path}: ${JSON.stringify(a)} != ${JSON.stringify(b.equal)}`)
+      if ('max' in rule && rule.max !== undefined && !((a as number) <= rule.max)) failures.push(`${path}: ${a} > max ${rule.max}`)
+      if ('min' in rule && rule.min !== undefined && !((a as number) >= rule.min)) failures.push(`${path}: ${a} < min ${rule.min}`)
+      if ('equal' in rule && JSON.stringify(a) !== JSON.stringify(rule.equal)) failures.push(`${path}: ${JSON.stringify(a)} != ${JSON.stringify(rule.equal)}`)
       return
     }
+    if (!b || typeof b !== 'object') return
+    const actualObj = (a && typeof a === 'object') ? (a as Record<string, unknown>) : undefined
     for (const [k, v] of Object.entries(b)) {
       if (k.startsWith('$')) continue
-      walk(v, a?.[k], path ? `${path}.${k}` : k)
+      walk(v, actualObj?.[k], path ? `${path}.${k}` : k)
     }
   }
   for (const [name, b] of Object.entries(budgets.scenarios)) if (results[name] !== undefined) walk(b, results[name], name)
@@ -383,21 +400,39 @@ export function checkBudgets(budgets, results) {
   return failures
 }
 
-const headroom = (v, f = 1.5) => Math.ceil(v * f)
+const headroom = (v: number, f = 1.5) => Math.ceil(v * f)
+
+interface BenchScenarioResult {
+  wallMs?: number
+  sinceDeviceStartMs?: number
+  usage?: { wasmOps?: number }
+  counters?: {
+    finalityWaits?: number
+    perf?: Record<string, number>
+    store?: { putBytes?: number }
+    hostStore?: { putBytes?: number }
+  }
+  procsStateBytes?: number
+}
 
 /** Budgets from a run: counters +50 %, so that a step up shows and ordinary growth doesn't; wall times a loose 3x ceiling. */
-export function makeBudgets(results) {
+export function makeBudgets(results: Record<string, BenchScenarioResult>) {
   const scenarios: Record<string, Record<string, unknown>> = {}
-  for (const [name, r] of Object.entries(results) as [string, Record<string, any>][]) {
-    const b: Record<string, any> = {}
+  for (const [name, r] of Object.entries(results)) {
+    const b: Record<string, unknown> = {}
     if (typeof r.wallMs === 'number') b.wallMs = { max: Math.max(200, headroom(r.wallMs, 3)) }
     if (typeof r.sinceDeviceStartMs === 'number') b.sinceDeviceStartMs = { max: headroom(r.sinceDeviceStartMs, 3) }
     if (typeof r.usage?.wasmOps === 'number') b.usage = { wasmOps: { max: headroom(r.usage.wasmOps) } }
     if (r.counters?.finalityWaits !== undefined) {
-      b.counters = { finalityWaits: { equal: 0 }, perf: {} }
+      const perf: Record<string, { max: number }> = {}
+      const counters: Record<string, unknown> = { finalityWaits: { equal: 0 }, perf }
       // A counter that stayed 0 gets no budget: a warm image pack must not forbid a cold one's work
-      for (const k of COUNTER_KEYS) if (r.counters.perf?.[k] > 0) b.counters.perf[k] = { max: headroom(r.counters.perf[k]) }
-      for (const s of ['store', 'hostStore']) if (typeof r.counters[s]?.putBytes === 'number') b.counters[s] = { putBytes: { max: headroom(r.counters[s].putBytes) } }
+      for (const k of COUNTER_KEYS) if ((r.counters.perf?.[k] ?? 0) > 0) perf[k] = { max: headroom(r.counters.perf![k]) }
+      for (const s of ['store', 'hostStore'] as const) {
+        const putBytes = r.counters[s]?.putBytes
+        if (typeof putBytes === 'number') counters[s] = { putBytes: { max: headroom(putBytes) } }
+      }
+      b.counters = counters
     }
     if (typeof r.procsStateBytes === 'number') b.procsStateBytes = { max: headroom(r.procsStateBytes) }
     scenarios[name] = b

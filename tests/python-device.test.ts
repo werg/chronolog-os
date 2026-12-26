@@ -23,17 +23,17 @@ test('python3, python and py are the image CPython, whose chronolog module write
   const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'os/dev'] }] })
-  const open = (derive) => LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
+  const open = (derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>) => LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })
   try {
     await app.sync()
-    const std = await seedStandardModules((app.cas as any)) // each vendored package declares its own copy of the class
+    const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
     for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
       assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: std[name], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     }
     await app.sync()
     await createOs(app, { name: 'dev' })
-    const run = async (cmd, extra = {}) => {
+    const run = async (cmd: string, extra: Partial<Parameters<typeof runOnOs>[1]> = {}) => {
       const { result } = await runOnOs(app, { name: 'dev', cmd, ...extra })
       assert.equal(result?.exitCode, 0, result?.stderr)
       return result.stdout.trim()

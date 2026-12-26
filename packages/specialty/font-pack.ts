@@ -18,7 +18,9 @@ const dir = resolve(import.meta.dirname, 'artifacts/typst-lib')
 export function buildTypstLibrary({ check = false } = {}) {
   const metadata = JSON.parse(execFileSync('cargo', [
     'metadata', '--locked', '--format-version', '1', '--filter-platform', 'wasm32-wasip1',
-  ], { cwd: import.meta.dirname, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
+  ], { cwd: import.meta.dirname, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })) as {
+    packages: { name: string; version: string; manifest_path: string }[]
+  }
   const assets = metadata.packages.find(p => p.name === 'typst-assets' && p.version === '0.13.1')
   if (!assets) throw new Error('Missing locked Typst font source')
   if (!check) mkdirSync(resolve(dir, 'fonts'), { recursive: true })

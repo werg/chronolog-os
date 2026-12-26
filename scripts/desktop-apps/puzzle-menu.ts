@@ -43,7 +43,7 @@ function replaceOnce(text: string, marker: string, replacement: string, id: stri
 }
 
 /** The same for the script's bytes: only the marker's bytes change. */
-function replaceBytesOnce(bytes, marker, replacement, id) {
+function replaceBytesOnce(bytes: Buffer, marker: string, replacement: string, id: string) {
   const find = Buffer.from(marker)
   const first = bytes.indexOf(find)
   if (first < 0 || bytes.indexOf(find, first + find.length) >= 0) {

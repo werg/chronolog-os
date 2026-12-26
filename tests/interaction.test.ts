@@ -5,18 +5,19 @@ import { createHash } from 'node:crypto'
 import { replayableProcess, interaction, observe, reconcileInteractions, reconcileHistory } from '../packages/wasm-os/src/interaction.ts'
 import { present } from './present.ts'
 
-const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const initial = { n: 1, hidden: 0 }
-const observer = state => observe({ exact:digest(state), visual:digest(state.n) })
-const task = (id, intent) => interaction({ id, scope:'room', build:'build1', basis:observer(initial).exact, intent })
+type ToyState = { n: number, hidden: number }
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const initial: ToyState = { n: 1, hidden: 0 }
+const observer = (state: ToyState) => observe({ exact:digest(state), visual:digest(state.n) })
+const task = (id: string, intent: string) => interaction({ id, scope:'room', build:'build1', basis:observer(initial).exact, intent })
 const left = task('A','add'), right = task('B','inc')
 const input = { initial, observer, left, right, step }
-function step(state, command) {
+function step(state: ToyState, command: unknown) {
   if (command === 'double') state.n *= 2
   else if (command === 'hide') state.hidden = state.n
   else if (command === 'show') state.n = state.hidden
   else state.n++
-  return { state, effects:[], fuel:1, rest:true }
+  return { state, effects:[] as string[], fuel:1, rest:true }
 }
 
 test('disposable order probes distinguish full state, projections and future behavior', async () => {
@@ -48,10 +49,10 @@ test('speculative inputs require the same build and basis, rest, no effects and 
 })
 
 test('history admission checks every predecessor, intermediate result and total charge', async () => {
-  const entry = (n, intent, end) => ({ state:{n,hidden:0}, digest:digest({n:end,hidden:0}),
+  const entry = (n: number, intent: string, end: number) => ({ state:{n,hidden:0}, digest:digest({n:end,hidden:0}),
     operation:{...left, basis:digest({n,hidden:0}), intent, id:'edit'+n} })
   const history = [entry(1,'inc',2),entry(2,'inc',3)]
-  const opts = { history, load:e=>e.state, observer, proposal:right, step }
+  const opts = { history, load:(e: ReturnType<typeof entry>) => e.state, observer, proposal:right, step }
   const ok = await reconcileHistory(opts)
   assert.equal(ok.forward.exact, digest({n:4,hidden:0}))
   assert.equal(ok.cost, 8)
@@ -63,19 +64,20 @@ test('history admission checks every predecessor, intermediate result and total 
     return step(state,command)
   }}), /reproduce/, 'adjacent swaps must agree on their shared result')
   const conflict = await reconcileHistory({...opts,history:[...history,{...entry(3,'hide',3),digest:digest({n:3,hidden:3})},((null as unknown) as ReturnType<typeof entry>)],
-    probes:()=>['inc','show'],load:e=>e.state})
+    probes:()=>['inc','show'],load:(e: ReturnType<typeof entry>) => e.state})
   assert.equal(conflict.exact,false)
   assert.deepEqual(present(conflict.swaps.at(-1)).witness,['inc','show'])
 })
 
 test('replay processes restore isolated copies, validate traces and dispose interrupted probes',async()=>{
-  let closed=0, controller
-  const runtime=(patch={},maxCost=8)=>replayableProcess({build:'b',surface:'visible',maxCost,
+  let closed=0
+  let controller: AbortController | undefined
+  const runtime=(patch: Record<string, unknown>={},maxCost=8)=>replayableProcess({build:'b',surface:'visible',maxCost,
     discover:()=>['show'],open:async()=>{
-      let state
+      let state: ToyState = { n: 0, hidden: 0 }
       return {
-        restore:s=>{state=s;return {rest:true,effects:[],cost:0}},
-        apply:cmd=>{step(state,cmd);return {rest:true,effects:[],cost:1,...patch}},
+        restore:(s: ToyState)=>{state=s;return {rest:true,effects:[],cost:0}},
+        apply:(cmd: unknown)=>{step(state,cmd);return {rest:true,effects:[],cost:1,...patch}},
         observe:()=>digest(state.n),checkpoint:()=>state,
         close(){closed++;controller?.abort()},
       }

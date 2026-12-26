@@ -21,8 +21,8 @@ test('Core CPython renders YAML, runs pytest and factors an integer without nati
   timeout: 240000,
 }, async () => {
   // Each vendored package declares its own copy of the class
-  const cas = (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as any)
-  const releases = await buildPython(cas, present(process.env.CORE_PYTHON_DIR))
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
+  const releases = await buildPython(cas as unknown as Parameters<typeof buildPython>[0], present(process.env.CORE_PYTHON_DIR))
   const packages = Object.fromEntries(Object.entries(releases).map(([name, p]) => [name, p.ref]))
   packages.python3 = packages.cpython
   const descriptor = {
@@ -31,17 +31,17 @@ test('Core CPython renders YAML, runs pytest and factors an integer without nati
   }
   // The environment a preset's lock gives every run: its libraries' /pkg/<name>/lib, which the
   // image's Python appends to its path (it no longer looks for them)
-  const env = { CHRONOLOG_PYTHON_LIBDIRS: await pythonLibraryDirs(cas, packages) }
+  const env = { CHRONOLOG_PYTHON_LIBDIRS: await pythonLibraryDirs(cas as unknown as Parameters<typeof pythonLibraryDirs>[0], packages) }
   for (const [code, expected] of ([
     ["import yaml, jinja2; print(jinja2.Template('{{ n }}').render(yaml.safe_load('n: 7')))", /^7\n$/u],
     ["import pytest; open('/tmp/test_demo.py','w').write('def test_sum(): assert sum([3,4]) == 7'); raise SystemExit(pytest.main(['-q', '/tmp/test_demo.py']))", /1 passed/u],
     ['import sympy; print(sympy.factorint(77))', /7: 1, 11: 1/u],
   ] as [string, RegExp][])) {
      // open JSON, read by field
-    const { output }: { output: any } = await executeWasiProcV3({
+    const { output } = await executeWasiProcV3({
       descriptor, cas, inputs: { args: ['python3', '-c', code], env }, partition: 'public', context: {},
-    })
+    }) as { output: import('./helpers.ts').WasiRunOutput }
     assert.equal(output.exitCode, 0, output.stderr)
-    assert.match(output.stdout, expected)
+    assert.match(output.stdout ?? '', expected)
   }
 })

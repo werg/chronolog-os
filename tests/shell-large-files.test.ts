@@ -11,19 +11,20 @@ import { createOs, osImageRoot, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { openSandbox } from '../packages/wasm-os/src/sandbox.ts'
 import { openScratchLog } from '../packages/wasm-os/src/nix/smoke.ts'
 import { readDriveFile, readDriveRange } from '../packages/wasm-os/src/drive-read.ts'
+import type { OsApp, VfsEntry, VfsRangeRequest } from '../packages/wasm-os/src/shapes.ts'
 import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 // A 300-byte line doubled ten times: 307,200 bytes.
 const seed = 'chronolog '.repeat(29) + 'large-fil'
 const big = Buffer.from((seed + '\n').repeat(1024))
 const doubling = ['echo ' + seed + ' > /tmp/a', ...Array.from({ length: 10 }, (_, i) => i % 2 === 0 ? 'cat /tmp/a /tmp/a > /tmp/b' : 'cat /tmp/b /tmp/b > /tmp/a')].join(' && ')
 const five = Buffer.concat(Array(17).fill(big))
 
-const hostRange = (app, args) => readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', args)
-async function hostRead(app, path) {
+const hostRange = (app: OsApp, args: VfsRangeRequest) => readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', args)
+async function hostRead(app: OsApp, path: string) {
   const res = present(await hostRange(app, { path }))
   assert.equal(typeof res?.base64, 'string', 'a file stored by reference reads on the host')
   return Buffer.from(present(res.base64), 'base64')
@@ -35,7 +36,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: owner, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
-  const open = async (identity, derive, store = new MemoryBytesStore()) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, derive: NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store, syncIntervalMs: 0, prefetch: false, derive })
     t.after(() => app.close())
     await app.sync()
@@ -47,7 +48,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   await app.sync()
   const name = 'dev'
   await createOs(app, { name, packages: {} })
-  const sh = async cmd => {
+  const sh = async (cmd: string) => {
     const r = await runOnOs(app, { name, cmd })
     assert.equal(r.result?.exitCode, 0, `${cmd}: ${r.code ?? r.result?.stderr}`)
     return r.result.stdout
@@ -90,7 +91,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   const content = app.content
   let held = false
   Object.defineProperty(app, 'content', { configurable: true, value: {
-    get: async (id, options) => !held && present(teed.result).stdoutRef === 'cas:sha256-' + id ? null : content.get(id, options),
+    get: async (id: string, options?: Parameters<typeof content.get>[1]) => !held && present(teed.result).stdoutRef === 'cas:sha256-' + id ? null : content.get(id, options),
     put: (...args: Parameters<typeof content.put>) => content.put(...args),
   } })
   const late = { name, cmd: 'cat /mnt/big.txt | tee /mnt/tee2.txt', operationId: 'os.late-blob' }
@@ -136,7 +137,7 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok)
   await app.sync()
-  const write = async args => {
+  const write = async (args: Record<string, unknown>) => {
     const done = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
   }
@@ -146,11 +147,11 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   await write({ path: '/byref.txt', casRef: casRef(hash) })
   await write({ path: '/empty.txt', text: '' })
 
-  const query = (topic, input) => app.query(topic, input)
+  const query = (topic: string, input?: unknown) => app.query(topic, input)
   // Count blob fetches; each answers with the real blob, fetched once here.
   const blob = await app.content.get(hash)
   const fetched: string[] = []
-  const counting = { content: { get: async id => { fetched.push(id); return blob } } }
+  const counting = { content: { get: async (id: string) => { fetched.push(id); return blob } } }
   assert.deepEqual(await readDriveFile(counting, query, 'vfs', '/paged.txt'), new Uint8Array(paged), 'a paged file reads in parts')
   assert.equal(fetched.length, 0, 'a paged file needs no blob')
   assert.deepEqual(await readDriveFile(counting, query, 'vfs', '/byref.txt'), new Uint8Array(five), 'a file stored by reference reads as its blob')
@@ -169,7 +170,7 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   arrived = true
   assert.deepEqual(await readDriveFile(late, query, 'vfs', '/byref.txt', { blobs }), new Uint8Array(five))
 
-  const stat = await query('vfs', { query: 'stat', arguments: { path: '/paged.txt' } })
+  const stat = await query('vfs', { query: 'stat', arguments: { path: '/paged.txt' } }) as unknown as VfsEntry
   assert.deepEqual(await readDriveFile(app, query, 'vfs', '/paged.txt', { expect: stat }), new Uint8Array(paged))
   await assert.rejects(readDriveFile(app, query, 'vfs', '/paged.txt', { expect: { size: paged.length + 1 } }), /OS_DRIVE_FILE_CHANGED/u,
     'a file of another size than expected is refused')
@@ -186,7 +187,7 @@ test('installed programs pass any amount on: through pipes, into a file, into a 
   await createOs(app, { name: 'dev', image: (await osImageRoot(app.cas)).ref })
   const sandbox = await openSandbox(app, { name: 'dev' })
   await sandbox.fs.write('/mnt/five.txt', five)
-  const sh = async cmd => {
+  const sh = async (cmd: string) => {
     const ran = await sandbox.exec(`cd /mnt; ${cmd}`)
     assert.equal(ran.code ?? null, null, cmd)
     return ran.stdout.trim()

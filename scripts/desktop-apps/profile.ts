@@ -15,22 +15,32 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { profileCommutation, replayableProcess, reportCard } from '../../packages/wasm-os/src/interaction.ts'
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+export interface PortablePackageDoc {
+  format: string
+  width: number
+  height: number
+  stateBytes: number
+  buttons: string[]
+  wasm: string
+  profile?: unknown
+}
 
 // The build a profile names: the package exactly as package.ts writes it,
 // without a profile. Another module, display or button list changes it.
-export function profileBuild(doc) {
-  const { profile, ...rest } = doc
+export function profileBuild(doc: PortablePackageDoc) {
+  const { profile: _profile, ...rest } = doc
   return sha256(JSON.stringify(rest) + '\n')
 }
 
 // The portable ABI's inputs: a tap at a pixel and each declared button.
 // Taps try the centre and edges first, then seeded pixels.
-export function portableVocabulary({ width, height, buttons }: { width?: any, height?: any, buttons?: any }) {
-  const classes = [{ name:'Tap', when:[-1, null, null], args:['x', 'y'] },
-    ...buttons.map((name, i) => ({ name, when:[i + 1, 0, 0] }))]
+export function portableVocabulary({ width, height, buttons }: { width: number, height: number, buttons: string[] }) {
+  const classes = [{ name:'Tap', when:[-1, null, null] as (number | null)[], args:['x', 'y'] },
+    ...buttons.map((name, i) => ({ name, when:[i + 1, 0, 0] as (number | null)[] }))]
   const edges = [[width >> 1, height >> 1], [0, 0], [width - 1, height - 1], [width >> 1, 0], [0, height >> 1]]
-  const generate = (index, rand, t) => index ? classes[index].when.slice()
+  const generate = (index: number, rand: (n: number) => number, t: number) => index ? classes[index].when.slice()
     : [-1, ...(t < edges.length ? edges[t] : [rand(width), rand(height)])]
   return { classes, generate }
 }
@@ -39,7 +49,7 @@ export function portableVocabulary({ width, height, buttons }: { width?: any, he
 // over one 64 KiB page holding the previous image. A trap refuses the input.
 // The observation is the SHA-256 of the whole image, state and pixels. Cost
 // counts steps. The real charge comes from the metered derivation.
-export async function portableProcess(doc, { maxCost = 100_000 } = {}) {
+export async function portableProcess(doc: PortablePackageDoc, { maxCost = 100_000 } = {}) {
   const { format, width, height, stateBytes, buttons, wasm } = doc
   if (format !== 'chronolog/rgba-wasm/v1' || !Array.isArray(buttons) || typeof wasm !== 'string')
     throw Error('Expected a chronolog/rgba-wasm/v1 package.')
@@ -49,9 +59,9 @@ export async function portableProcess(doc, { maxCost = 100_000 } = {}) {
   const replay = replayableProcess({
     build, surface:'state and pixels', maxCost,
     open: async () => {
-      let state
+      let state!: Uint8Array
       return {
-        restore(bytes) {
+        restore(bytes: Uint8Array) {
           if (bytes.length !== length) throw Error('Unexpected image size.')
           state = Uint8Array.from(bytes)
           return { rest:true, effects:[], cost:0 }
@@ -60,7 +70,7 @@ export async function portableProcess(doc, { maxCost = 100_000 } = {}) {
           const [action, x, y] = input as [number, number, number]
           const memory = new WebAssembly.Memory({ initial:1, maximum:1 })
           new Uint8Array(memory.buffer).set(state)
-          const { exports } = (await WebAssembly.instantiate(module, { env:{ memory } }) as { exports: any })
+          const { exports } = await WebAssembly.instantiate(module, { env:{ memory } }) as { exports: { step: (action: number, x: number, y: number) => void } }
           exports.step(action, x, y)
           state = new Uint8Array(memory.buffer.slice(0, length))
           return { rest:true, effects:[], cost:1 }
@@ -76,29 +86,35 @@ export async function portableProcess(doc, { maxCost = 100_000 } = {}) {
   return { process:replay, build, start:{ build, state:forward.state }, ...portableVocabulary(doc) }
 }
 
-export async function profilePackage(doc, options = {}) {
+export async function profilePackage(doc: PortablePackageDoc, options: Record<string, unknown> = {}) {
   const { process, build, start, classes, generate } = await portableProcess(doc)
   return profileCommutation({ process, build, start, classes, generate, ...options })
 }
 
 // The profile goes last so that removing it restores the profiled bytes.
-export function withProfile(doc, profile) {
-  const { profile:_, ...rest } = doc
+export function withProfile(doc: PortablePackageDoc, profile: unknown) {
+  const { profile: _, ...rest } = doc
   return JSON.stringify({ ...rest, profile }) + '\n'
 }
 
-function summary(profile) {
-  const name = i => profile.classes[i].name
+interface CommutationProfile {
+  build: string
+  classes: { name: string }[]
+  pairs: { a: number, b: number, outcome: string, when?: unknown, samples: { same: number, different: number, identical: number, skipped: number } }[]
+}
+
+function summary(profile: CommutationProfile) {
+  const name = (i: number) => profile.classes[i].name
   for (const row of profile.pairs) {
     const { same, different, identical, skipped } = row.samples
     console.log([name(row.a) + ' · ' + name(row.b), row.outcome, ...(row.when ? [JSON.stringify(row.when)] : []),
       `${same} same, ${different} different, ${identical} identical, ${skipped} refused`].join('  '))
   }
-  console.log(reportCard({ build:profile.build, profile }).commutation)
+  console.log(reportCard({ build:profile.build, profile: profile as unknown as Parameters<typeof reportCard>[0]['profile'] }).commutation)
 }
 
-async function main(argv) {
-  const flag = name => {
+async function main(argv: string[]) {
+  const flag = (name: string) => {
     const i = argv.indexOf(name)
     return i < 0 ? undefined : argv.splice(i, 2)[1]
   }

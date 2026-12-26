@@ -2,8 +2,8 @@
 
 // Hand-encoded so the fixture uses standardized try_table, independent of WAT tools.
 export function wasmEhGuest({ exportTag = false, uncaught = false } = {}) {
-  const section = (id, payload) => [id, payload.length, ...payload]
-  const string = value => [value.length, ...Buffer.from(value)]
+  const section = (id: number, payload: number[]) => [id, payload.length, ...payload]
+  const string = (value: string) => [value.length, ...Buffer.from(value)]
   const recursiveThrow = [
     0, // locals
     0x20, 0, 0x45, 0x04, 0x40, // if the counter is zero

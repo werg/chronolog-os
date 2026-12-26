@@ -16,7 +16,7 @@ import { verifyProcessProof } from '../packages/wasm-os/src/zk.ts'
 
 /** A run of the program at `file` as a prover gets it, in a store of its own. */
 async function recorded({ name, file, args = [], stdin, maxFuel }: { name: string, file: string, args?: string[], stdin: string, maxFuel: number }) {
-  const cas: any = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() }) as unknown as Parameters<typeof runWasiProcessForProof>[0]['cas'] & Parameters<typeof putBlobDag>[0]
   const put = async (bytes: Uint8Array) => casRef((await putBlobDag(cas, bytes, 'public')).hash)
   const bytes = new Uint8Array(readFileSync(file))
   const program = await put(bytes), module = await put(wasiProcessProofModule(bytes).bytes)

@@ -22,9 +22,9 @@ import { tempDir } from './temp-dir.ts'
 import { present } from './present.ts'
 
 const base = tempDir(test, 'tool-builds-')
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const utf8 = text => new TextEncoder().encode(text)
-const newCas = () => (new ContentAddressedStore({ store: new MemoryBytesStore() }) as any) // each vendored package declares its own copy of the class
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const utf8 = (text: string) => new TextEncoder().encode(text)
+const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() }) as unknown as Parameters<typeof installOsHost>[0] // each vendored package declares its own copy of the class
 
 const MEMORY = 256 * 1024 * 1024
 const TOOL = utf8('\0asm tool')
@@ -37,7 +37,7 @@ const image = (name: string) => {
 /** A stand-in for `wasiProcV3Build`: distinct bytes per program, and the programs it was called for. */
 function stand() {
   const calls: string[] = []
-  const build = (bytes, { maxMemoryBytes }: { maxMemoryBytes?: any }) => {
+  const build = (bytes: Uint8Array, { maxMemoryBytes }: { maxMemoryBytes?: number }) => {
     calls.push(sha256(bytes))
     return utf8(`built:${maxMemoryBytes}:${sha256(bytes)}`.repeat(64))
   }

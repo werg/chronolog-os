@@ -6,7 +6,7 @@ const valueTypes = new Map([[0x7f, 'i32'], [0x7e, 'i64'], [0x7d, 'f32'], [0x7c, 
   [0x70, 'funcref'], [0x6f, 'externref']])
 const kinds = ['function', 'table', 'memory', 'global', 'tag']
 
-function reader(wasm) {
+function reader(wasm: Uint8Array) {
   let offset = 0
   const r = {
     get offset() { return offset },
@@ -48,7 +48,7 @@ function reader(wasm) {
 }
 
 // Lists the module's types, imports with their signatures, globals and exports.
-export function parseWasm(wasm) {
+export function parseWasm(wasm: Uint8Array) {
   wasm = Uint8Array.from(wasm)
   if (wasm.length < 8 || wasm[0] !== 0 || wasm[1] !== 0x61 || wasm[2] !== 0x73 || wasm[3] !== 0x6d) {
     throw new Error('Not a Wasm module')
@@ -119,9 +119,9 @@ export function parseWasm(wasm) {
 
 // The pinned toolchain emits a sealed module with internally defined numeric
 // globals. Export the mutable globals without changing their indices or code.
-export function exposeWasmGlobals(wasm) {
-  wasm = Buffer.from(wasm)
-  const parsed = parseWasm(wasm)
+export function exposeWasmGlobals(wasm: Uint8Array) {
+  const buf = Buffer.from(wasm)
+  const parsed = parseWasm(buf)
   if (parsed.imports.some(({ kind }) => kind !== 'function')) {
     throw new Error('Checkpoint requires internally defined Wasm memory, globals and table')
   }
@@ -129,7 +129,7 @@ export function exposeWasmGlobals(wasm) {
     if (!['i32', 'i64', 'f32', 'f64'].includes(type)) throw new Error('Unsupported Wasm global declaration')
     return mutable
   }).map(({ index, type }) => ({ name: `__chronolog_global_${index}`, type, index }))
-  const leb = value => {
+  const leb = (value: number) => {
     const bytes: number[] = []
     do {
       const digit = value & 127
@@ -138,11 +138,11 @@ export function exposeWasmGlobals(wasm) {
     } while (value)
     return Buffer.from(bytes)
   }
-  const r = reader(wasm)
+  const r = reader(buf)
   r.offset = 8
-  const sections = [wasm.subarray(0, 8)]
+  const sections = [buf.subarray(0, 8)]
   let exported = false
-  while (r.offset < wasm.length) {
+  while (r.offset < buf.length) {
     const start = r.offset
     const section = r.byte()
     const length = r.u32()
@@ -150,11 +150,11 @@ export function exposeWasmGlobals(wasm) {
     if (section === 7) {
       const count = r.u32()
       const additions = globals.flatMap(({ name, index }) => [leb(name.length), Buffer.from(name), Buffer.from([3]), leb(index)])
-      const payload = Buffer.concat([leb(count + globals.length), wasm.subarray(r.offset, end), ...additions])
+      const payload = Buffer.concat([leb(count + globals.length), buf.subarray(r.offset, end), ...additions])
       sections.push(Buffer.from([7]), leb(payload.length), payload)
       exported = true
     } else {
-      sections.push(wasm.subarray(start, end))
+      sections.push(buf.subarray(start, end))
     }
     r.offset = end
   }
@@ -171,24 +171,36 @@ export function exposeWasmGlobals(wasm) {
 
 // Embedded into each game. Save bytes and typed mutable globals separately so
 // an adapter can add host resources without using game-level serialization.
-export function wasmCheckpoint(memory, exports, descriptors, refreshViews) {
-  const types = {
+type WasmGlobalType = 'i32' | 'i64' | 'f32' | 'f64'
+type DataViewGetter = 'getInt32' | 'getBigInt64' | 'getFloat32' | 'getFloat64'
+type DataViewSetter = 'setInt32' | 'setBigInt64' | 'setFloat32' | 'setFloat64'
+
+export function wasmCheckpoint(
+  memory: WebAssembly.Memory,
+  exports: Record<string, WebAssembly.Global>,
+  descriptors: [string, WasmGlobalType][],
+  refreshViews: () => void,
+) {
+  const types: Record<WasmGlobalType, [DataViewGetter, DataViewSetter]> = {
     i32: ['getInt32', 'setInt32'], i64: ['getBigInt64', 'setBigInt64'],
     f32: ['getFloat32', 'setFloat32'], f64: ['getFloat64', 'setFloat64'],
   }
-  const globals = descriptors.map(([name, type]) => [exports[name], ...types[type]])
+  const globals: [WebAssembly.Global, DataViewGetter, DataViewSetter][] = descriptors.map(([name, type]) => [exports[name], ...types[type]])
   return {
     save() {
       const values = new Uint8Array(globals.length * 8)
       const view = new DataView(values.buffer)
-      globals.forEach(([global, , set], index) => view[set](index * 8, global.value, true))
+      globals.forEach(([global, , set], index) => {
+        if (set === 'setBigInt64') view.setBigInt64(index * 8, global.value as bigint, true)
+        else view[set](index * 8, global.value as number, true)
+      })
       return { memory: new Uint8Array(memory.buffer).slice(), globals: values }
     },
-    validate(bytes, values) {
+    validate(bytes: Uint8Array, values: Uint8Array) {
       return bytes.byteLength >= memory.buffer.byteLength && bytes.byteLength % 65536 === 0 &&
         values.byteLength === globals.length * 8
     },
-    restore(bytes, values) {
+    restore(bytes: Uint8Array, values: Uint8Array) {
       if (!this.validate(bytes, values)) throw new Error('Invalid Wasm memory or global state')
       const growth = (bytes.byteLength - memory.buffer.byteLength) / 65536
       if (growth) {

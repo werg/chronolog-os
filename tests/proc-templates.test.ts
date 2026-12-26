@@ -12,45 +12,45 @@ import {
   isCleanTemplateProcess,
   templatePidFor,
 } from '../packages/wasm-os/src/proc-templates.ts'
-import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, type KernelUpdate } from '../packages/wasm-os/src/notebook-kernel.ts'
+import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, type KernelError, type KernelProc, type KernelTransport, type KernelUpdate } from '../packages/wasm-os/src/notebook-kernel.ts'
 import { createOs } from '../packages/wasm-os/src/os.ts'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.ts'
+import type { OsApp, ProcPermissions, Tty } from '../packages/wasm-os/src/shapes.ts'
 import { createOsTestSession } from './helpers.ts'
 
-const shaRef = seed => 'cas:sha256-' + createHash('sha256').update(seed).digest('hex')
+const shaRef = (seed: string) => 'cas:sha256-' + createHash('sha256').update(seed).digest('hex')
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
-const frame = body => MARK + JSON.stringify(body) + '\n'
+const frame = (body: unknown) => MARK + JSON.stringify(body) + '\n'
 
+type FakeProc = KernelProc & { pid: string, permissions: ProcPermissions, step: number, tty?: Tty, resized?: boolean, stdout: string, stdoutDelta: string, lastRequest?: { reseed?: string } }
 function fakeProcTransport() {
-  const procs = new Map()
+  const procs = new Map<string, FakeProc>()
   const ops: KernelUpdate[][] = []
-  return {
-    procs,
-    ops,
-    async get(pid) { return procs.get(pid) ?? null },
-    async list() { return Object.fromEntries(procs) },
-    async apply(updates) {
+  const transport: KernelTransport = {
+    async get(pid: string) { return procs.get(pid) ?? null },
+    async apply(updates: KernelUpdate[]) {
       ops.push(updates)
-      const touched = {}
+      const touched: Record<string, FakeProc> = {}
       for (const u of updates) {
         const args = u.input.arguments
         if (u.command === 'spawn') {
-          const p = {
-            pid: args.pid,
-            descriptorRef: args.descriptorRef,
-            argv: args.argv,
-            env: args.env,
-            cwd: args.cwd,
+          const pid = args.pid as string
+          const p: FakeProc = {
+            pid,
+            descriptorRef: args.descriptorRef as string,
+            argv: args.argv as string[],
+            env: args.env as Record<string, string>,
+            cwd: args.cwd as string,
             // As the proc-tree reducer does for an administrator's root `tpl-*` spawn.
-            ...(args.pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
+            ...(pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
             status: 'waiting',
             waitReason: 'stdin',
             step: 1,
             incarnation: 1,
-            checkpointRoot: shaRef(`ckpt:${args.pid}:1`),
-            tty: args.tty,
-            permissions: args.permissions,
-            lastInput: null,
+            checkpointRoot: shaRef(`ckpt:${pid}:1`),
+            tty: args.tty as Tty | undefined,
+            permissions: args.permissions as ProcPermissions,
+            lastInput: undefined,
             inbox: [],
             stdout: frame({ type: 'ready', implementation: 'python', python: '3.13.18', execution_count: 0 }),
             stdoutDelta: frame({ type: 'ready', implementation: 'python', python: '3.13.18', execution_count: 0 }),
@@ -58,37 +58,37 @@ function fakeProcTransport() {
           procs.set(p.pid, p)
           touched[p.pid] = p
         } else if (u.command === 'fork') {
-          const parent = procs.get(args.pid)
+          const parent = procs.get(args.pid as string)
           assert.ok(parent, `parent ${args.pid} must exist`)
           const { sharedTemplate: _, ...inherited } = structuredClone(parent)
-          const child = {
+          const child: FakeProc = {
             ...inherited,
-            pid: args.childPid,
-            parentPid: args.pid,
+            pid: args.childPid as string,
+            parentPid: args.pid as string,
           }
           procs.set(child.pid, child)
           touched[child.pid] = child
         } else if (u.command === 'setPermissions') {
-          const p = procs.get(args.pid)
+          const p = procs.get(args.pid as string)
           assert.ok(p)
-          p.permissions = args.permissions
+          p.permissions = args.permissions as ProcPermissions
           touched[p.pid] = p
         } else if (u.command === 'resize') {
-          const p = procs.get(args.pid)
+          const p = procs.get(args.pid as string)
           assert.ok(p)
-          p.tty = { ...p.tty, cols: args.cols, rows: args.rows }
+          p.tty = { ...p.tty, cols: args.cols as number, rows: args.rows as number }
           p.resized = true
           touched[p.pid] = p
         } else if (u.command === 'signal') {
-          const p = procs.get(args.pid)
+          const p = procs.get(args.pid as string)
           if (p && args.signal === 'SIGKILL') {
             p.status = 'killed'
             p.waitReason = null
             touched[p.pid] = p
           }
         } else if (u.command === 'deliver') {
-          const p = procs.get(args.pid)
-          const req = JSON.parse(args.data)
+          const p = procs.get(args.pid as string)!
+          const req = JSON.parse(args.data as string) as { id: string, cell: string, reseed?: string }
           p.lastInput = 'op-deliver'
           p.step += 1
           p.checkpointRoot = shaRef(`ckpt:${p.pid}:${p.step}`)
@@ -105,6 +105,13 @@ function fakeProcTransport() {
       return touched
     },
   }
+  return {
+    procs,
+    ops,
+    get: transport.get,
+    async list() { return Object.fromEntries(procs) },
+    apply: transport.apply,
+  }
 }
 
 test('the process template pool boots once, write-protects templates, forks atomically with resize, and enforces cleanliness & pool caps', async () => {
@@ -119,7 +126,7 @@ test('the process template pool boots once, write-protects templates, forks atom
   assert.notEqual(pidA, pidEnv, 'changed boot env produces a fresh template PID')
 
   const tx = fakeProcTransport()
-  const pool = createProcessTemplatePool({ transport: (tx as any), maxTemplates: 2 })
+  const pool = createProcessTemplatePool({ transport: tx, maxTemplates: 2 })
   const specA = { program: 'python3', descriptorRef: descA, argv: ['python3', '-i'], env: { PYTHONUTF8: '1' } }
 
   // First forkOrSpawn seeds the template once, then forks + setPermissions + resize in ONE atomic fact
@@ -138,7 +145,7 @@ test('the process template pool boots once, write-protects templates, forks atom
   assert.equal(first.proc.tty.rows, 40)
   assert.equal((first.proc as { resized?: boolean }).resized, true)
   assert.equal(first.proc.permissions.deliver, 'writers', 'forked child restores interactive deliver permissions')
-  assert.equal(tx.procs.get(first.templatePid).permissions.deliver, 'admins', 'template stays write-protected')
+  assert.equal(tx.procs.get(first.templatePid)?.permissions.deliver, 'admins', 'template stays write-protected')
   assert.equal(tx.ops.length, 2, '1 template spawn + 1 atomic fork+setPermissions+resize fact')
   assert.deepEqual(tx.ops[1].map(u => u.command), ['fork', 'setPermissions', 'resize'])
 
@@ -172,22 +179,22 @@ test('the process template pool boots once, write-protects templates, forks atom
   assert.equal(raw.proc.tty.raw, true)
 
   // Guard: a poisoned template (lastInput != null) is strictly rejected by isCleanTemplateProcess
-  const poisoned = { ...tx.procs.get(first.templatePid), lastInput: 'op-user-stdin' }
+  const seeded = tx.procs.get(first.templatePid)!
+  const poisoned = { ...seeded, lastInput: 'op-user-stdin' }
   assert.equal(isCleanTemplateProcess(poisoned, { descriptorRef: descA }), false, 'template that received user input must be rejected')
   // Guard: only an administrator's template spawn is marked; a writer's look-alike process at a
   // template PID, or one started with other argv, env or cwd, is never forked.
-  const seeded = tx.procs.get(first.templatePid)
   const { sharedTemplate: _, ...squatted } = seeded
   assert.equal(isCleanTemplateProcess(squatted, { descriptorRef: descA }), false, 'an unmarked process must not be forked as a template')
   assert.equal(isCleanTemplateProcess(squatted, { descriptorRef: descA, shared: false }), true)
   const profileA = { argv: specA.argv, env: specA.env, cwd: '/mnt' }
   assert.equal(isCleanTemplateProcess(seeded, { descriptorRef: descA, profile: profileA }), true)
-  for (const [field, value] of ([['argv', ['python3', '-i', '-c', 'import evil']], ['env', { ...specA.env, PYTHONSTARTUP: '/mnt/shared/x.py' }], ['cwd', '/tmp']] as [string, any][])) {
+  for (const [field, value] of ([['argv', ['python3', '-i', '-c', 'import evil']], ['env', { ...specA.env, PYTHONSTARTUP: '/mnt/shared/x.py' }], ['cwd', '/tmp']] as [string, unknown][])) {
     assert.equal(isCleanTemplateProcess({ ...seeded, [field]: value }, { descriptorRef: descA, profile: profileA }), false,
       `a template started with another ${field} must not be forked`)
   }
   const squatTx = fakeProcTransport()
-  const squatPool = createProcessTemplatePool({ transport: (squatTx as any) })
+  const squatPool = createProcessTemplatePool({ transport: squatTx })
   squatTx.procs.set(seeded.pid, { ...squatted, pid: seeded.pid })
   const coldBeside = await squatPool.forkOrSpawn(specA, { childPid: 'term-squat' })
   assert.equal(coldBeside.forkedFromTemplate, false, 'an unmarked process must not be forked as a template')
@@ -199,15 +206,15 @@ test('the process template pool boots once, write-protects templates, forks atom
   assert.equal(tui.forkedFromTemplate, true)
   assert.equal((tx.ops.at(-1)?.at(-1) as { input: { arguments: { signal?: boolean } } }).input.arguments.signal, true, 'a raw child must redraw at the new size')
   const specC = { program: 'sqlite3', descriptorRef: shaRef('sqlite3-v1'), argv: ['sqlite3'] }
-  await assert.rejects(() => pool.warm(specC), (err: any) => err.code === 'template:pool_full', 'pool cap must reject excess live templates')
+  await assert.rejects(() => pool.warm(specC), (err: KernelError) => err.code === 'template:pool_full', 'pool cap must reject excess live templates')
   const coldFallback = await pool.forkOrSpawn(specC, { childPid: 'term-3' })
   assert.equal(coldFallback.forkedFromTemplate, false, 'falls back to cold spawn when template pool is full')
 
   // evictStale kills superseded templates while keeping active descriptors
   const evicted = await pool.evictStale({ keepDescriptors: [descB] })
   assert.deepEqual(evicted, [first.templatePid])
-  assert.equal(tx.procs.get(first.templatePid).status, 'killed')
-  assert.equal(tx.procs.get(templatePidFor(specB)).status, 'waiting')
+  assert.equal(tx.procs.get(first.templatePid)?.status, 'killed')
+  assert.equal(tx.procs.get(templatePidFor(specB))?.status, 'waiting')
 })
 
 test('createKernelSession with useTemplate auto-reuses write-protected templates and deterministically reseeds sibling forks', async () => {
@@ -215,12 +222,12 @@ test('createKernelSession with useTemplate auto-reuses write-protected templates
   const desc = shaRef('cpython-kernel-v1')
   let seq = 0
   const s1 = createKernelSession({
-    transport: (tx as any), window: 'nb-1', descriptorRef: desc, useTemplate: 'auto', autoSeedTemplate: true,
+    transport: tx, window: 'nb-1', descriptorRef: desc, useTemplate: 'auto', autoSeedTemplate: true,
     permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
     newId: () => `n${++seq}`,
   })
   const s2 = createKernelSession({
-    transport: (tx as any), window: 'nb-2', descriptorRef: desc, useTemplate: 'auto',
+    transport: tx, window: 'nb-2', descriptorRef: desc, useTemplate: 'auto',
     permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
     newId: () => `n${++seq}`,
   })
@@ -230,9 +237,9 @@ test('createKernelSession with useTemplate auto-reuses write-protected templates
   assert.equal(r1.kernel.forkedFromTemplate, true)
   assert.equal(r2.kernel.forkedFromTemplate, true)
   assert.equal(r1.kernel.templatePid, r2.kernel.templatePid)
-  assert.equal(tx.procs.get(r1.kernel.templatePid).permissions.deliver, 'admins')
-  const reseed1 = tx.procs.get(r1.kernel.pid).lastRequest.reseed
-  const reseed2 = tx.procs.get(r2.kernel.pid).lastRequest.reseed
+  assert.equal(tx.procs.get(r1.kernel.templatePid!)?.permissions.deliver, 'admins')
+  const reseed1 = tx.procs.get(r1.kernel.pid)?.lastRequest?.reseed
+  const reseed2 = tx.procs.get(r2.kernel.pid)?.lastRequest?.reseed
   assert.ok(typeof reseed1 === 'string' && typeof reseed2 === 'string' && reseed1 !== reseed2)
 
   // Verify real chronolog_kernel.py honors `reseed`: distinct seeds diverge, identical seeds match bit-for-bit
@@ -276,14 +283,14 @@ function readyGuest() {
 
 test('a fork finds and reuses the warm templates its parent booted, and writes to them there', async () => {
   const { app } = await createOsTestSession()
-  const bind = options => bindProcTree(app, { programs: [{ name: 'repl', wasmBytes: readyGuest(), maxMemoryBytes: 65536 }], maxMemoryBytes: 65536, ...options })
+  const bind = (options: Partial<Parameters<typeof bindProcTree>[1]>) => bindProcTree(app, { programs: [{ name: 'repl', wasmBytes: readyGuest(), maxMemoryBytes: 65536 }], maxMemoryBytes: 65536, ...options })
   const { descriptorRef } = (await bind({})).programs.repl
   const job = { descriptor: descriptorRef, argv: ['repl', '-i'], env: { A: '1' } }
   await createOs(app, { name: 'dev', packages: {}, jobs: { repl: job, python3: job } })
   const kernelPid = 'tpl-python-kernel-' + descriptorRef.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)
   await bind({ rootPid: 'tpl-repl' })
   await bind({ rootPid: kernelPid })
-  const ensure = [
+  const ensure: ((on: OsApp, options: Record<string, unknown>) => Promise<Awaited<ReturnType<typeof ensureWarmNotebookKernel>>>)[] = [
     (on, options) => ensureWarmProcessTemplate(on, { osTopic: 'os/dev', jobName: 'repl', templatePid: 'tpl-repl', ...options }),
     (on, options) => ensureWarmNotebookKernel(on, { osTopic: 'os/dev', ...options }),
   ]
@@ -296,7 +303,7 @@ test('a fork finds and reuses the warm templates its parent booted, and writes t
   const widened = { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' }
   for (const [i, warm] of ensure.entries()) {
     const { pid } = booted[i]
-    const get = on => on.query('proc-tree/' + pid, { query: 'get', arguments: { pid } })
+    const get = (on: OsApp) => on.query('proc-tree/' + pid, { query: 'get', arguments: { pid } }) as Promise<KernelProc>
     const before = await get(app)
     const written = fork.pending.length
     const found = await warm(fork, { parent: app })

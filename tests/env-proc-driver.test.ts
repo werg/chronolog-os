@@ -6,11 +6,12 @@ import { createProcTreeDriver } from '../packages/wasm-os/src/proc-tree.ts'
 import { present } from './present.ts'
 
 // The driver over a fake app, which has only what the case reads.
-const driveFake = (createProcTreeDriver as (app: any, options?: Parameters<typeof createProcTreeDriver>[1]) => ReturnType<typeof createProcTreeDriver>)
+const driveFake = (app: unknown, options?: Parameters<typeof createProcTreeDriver>[1]) =>
+  createProcTreeDriver(app as Parameters<typeof createProcTreeDriver>[0], options)
 
-function clock(t) {
+function clock(t: { mock: { timers: { enable(o: unknown): void, tick(ms: number): void } } }) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
-  return async ms => {
+  return async (ms: number) => {
     t.mock.timers.tick(ms)
     await setImmediate()
   }
@@ -19,25 +20,25 @@ function clock(t) {
 test('a live driver arms only the earliest deadline and skips HTTP waits', async t => {
   const advance = clock(t)
   const bot: { pid: string, status: string, nextDeadlineMs: number | null, inbox: string[], step?: number } = { pid: 'bot', status: 'waiting', nextDeadlineMs: 9000, inbox: [] }
-  const procs = {
+  const procs: Record<string, { pid: string, status: string, waitReason?: string, nextDeadlineMs?: number | null, httpRequest?: { id: string }, inbox: string[], step?: number }> = {
     bot,
     gateway: { pid: 'gateway', status: 'waiting', waitReason: 'http:x', nextDeadlineMs: 1100, httpRequest: { id: 'x' }, inbox: ['message'] },
-    idle: { pid: 'idle', status: 'waiting' },
+    idle: { pid: 'idle', status: 'waiting', inbox: [] },
   }
    // the driver's change listener, set by `onChange`
   let notify: ((change?: { changedTopics?: string[] }) => void) | undefined
   const steps: Record<string, unknown>[] = []
   const driver = driveFake({
     async caughtUp() {},
-    onChange(fn) {
+    onChange(fn: (change?: { changedTopics?: string[] }) => void) {
       assert.equal(notify, undefined)
       notify = fn
       return () => { notify = undefined }
     },
-    async query(topic, { query, arguments: { pid } }: { query?: any, arguments?: any }) {
+    async query(_topic: string, { query, arguments: { pid } }: { query?: string, arguments: { pid: string } }) {
       return query === 'list' ? { procs } : procs[pid]
     },
-    async submit({ updates: [{ input }] }: { updates?: any }) {
+    async submit({ updates: [{ input }] }: { updates: { input: { arguments: Record<string, unknown> } }[] }) {
       steps.push(input.arguments)
       bot.nextDeadlineMs = null
       bot.inbox = []
@@ -79,7 +80,7 @@ test('a materialization racing an idle query is rechecked exactly once', async t
   const pending = Promise.withResolvers()
   const driver = driveFake({
     async caughtUp() {},
-    onChange(fn) { notify = fn },
+    onChange(fn: (change?: { changedTopics?: string[] }) => void) { notify = fn },
     query: () => pending.promise,
   })
   driver.start()
@@ -102,12 +103,12 @@ test('a reopened watch cursor retains a missed change and a lost reply enqueues 
   const proc = { pid: 'indexer', incarnation: 'process-a', stateRoot: 'before', status: 'waiting' }
   const app = {
     async caughtUp() {},
-    async query(topic, input) {
+    async query(topic: string, input: { query?: string }) {
       if (topic === 'vfs') return { version }
       if (input.query === 'watchCursor') return cursor
       return { procs: { indexer: proc } }
     },
-    async submit({ operationId, updates: [{ input }] }: { operationId?: any, updates?: any }) {
+    async submit({ operationId, updates: [{ input }] }: { operationId: string, updates: { input: { command: string, arguments: { sequence: number, incarnation: string, digest: string } } }[] }) {
       assert.equal(input.command, 'watch')
       assert.match(operationId, /^watch\.[a-f0-9]{64}$/u)
       const a = input.arguments
@@ -144,12 +145,12 @@ test('a watch wakes on provisional state, without a final read', async () => {
       // Nothing on this log is final yet; an OS watch must not need it to be
       queryFinal: async () => assert.fail('a watch must not wait for a final read'),
     },
-    async query(topic, input) {
+    async query(topic: string, input: { query?: string }) {
       if (topic === 'vfs') return { provisional: true }
       if (input.query === 'watchCursor') return null
       return { procs: { indexer: proc } }
     },
-    async submit({ updates: [{ input }] }: { updates?: any }) {
+    async submit({ updates: [{ input }] }: { updates: { input: { arguments: { digest: string } } }[] }) {
       wakes.push(input.arguments.digest)
       return { materialized: async () => ({ outcome: 'accepted' }) }
     },
@@ -169,8 +170,8 @@ test('a step that leaves another process ready has the driver step that one next
   const driver = driveFake({
     async caughtUp() {},
     onChange() { return () => {} },
-    async query(topic, { query, arguments: { pid } }: { query?: any, arguments?: any }) { return query === 'list' ? { procs } : procs[pid] },
-    async submit({ updates: [{ input }] }: { updates?: any }) {
+    async query(_topic: string, { query, arguments: { pid } }: { query?: string, arguments: { pid: string } }) { return query === 'list' ? { procs } : procs[pid] },
+    async submit({ updates: [{ input }] }: { updates: { input: { arguments: { pid: string } } }[] }) {
       const { pid } = input.arguments
       steps.push(pid)
       if (pid === 'writer') {

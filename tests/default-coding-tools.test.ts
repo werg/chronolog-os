@@ -22,7 +22,7 @@ import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
 /** `code` on the image's Python, with `modules` of the OS's sources and `files` beside them. */
 function runPy(code: string, { modules = [], files = {} }: { modules?: string[], files?: Record<string, string> } = {}) {
-  const source = name => readFileSync(join(import.meta.dirname, '..', 'packages', 'wasm-os', 'src', name))
+  const source = (name: string) => readFileSync(join(import.meta.dirname, '..', 'packages', 'wasm-os', 'src', name))
   return imagePython(code, { files: { ...files, ...Object.fromEntries(modules.map(name => [name, source(name)])) } })
 }
 
@@ -274,11 +274,11 @@ test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stas
   assert.match(r2Clone.result.stdout, /main-only/u)
   assert.equal(r2Clone.result.stdout.trim().split('\n').at(-1), mergeSha)
 
-  const mainResolved = await submitter.query('source', { kind: 'resolve', ref: 'main' })
+  const mainResolved = await submitter.query<{ sha?: string }>('source', { kind: 'resolve', ref: 'main' })
   assert.equal(mainResolved.sha, mergeSha)
-  const tagResolved = await submitter.query('source', { kind: 'resolve', ref: 'refs/tags/v1.0' })
+  const tagResolved = await submitter.query<{ sha?: string }>('source', { kind: 'resolve', ref: 'refs/tags/v1.0' })
   assert.match(tagResolved.sha ?? '', /^[0-9a-f]{40}$/u)
-  const mergeLog = await submitter.query('source', { kind: 'log', ref: mergeSha, limit: 1 })
+  const mergeLog = await submitter.query<{ commits?: { parents?: string[] }[] }>('source', { kind: 'log', ref: mergeSha, limit: 1 })
   assert.equal(mergeLog?.commits?.[0]?.parents?.length, 2, 'merge commit preserves both parents in chronolog/source')
 
   await truster.sync()

@@ -12,14 +12,14 @@ import { quickSettlement } from './helpers.ts'
 
 const GROUP = 'a1'.repeat(32)
 
-async function privatePage(t) {
+async function privatePage(t: test.TestContext) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const ann = createLogIdentity(), bob = createLogIdentity(), key = generateEpochKey()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: ann, creatorAccountId: 'ann',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'], privacy: { content: { group: GROUP } } }],
     initialGroups: [groupEpoch(GROUP, key)] })
   await admitPrincipal(host, genesis.logId, { admitter: ann, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
-  const open = async identity => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
       derive: { policy: { mode: 'execute' }, attest: false } })
     t.after(() => app.close())

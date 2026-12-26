@@ -23,7 +23,7 @@ test('refresh stays on the owner\'s device and only selected scalar fields enter
     resolve: () => ({ accessToken: 'expired', expiresAtMs: 0 }), refresh: () => ({ accessToken: 'fresh' }),
   }, host)
   assert.equal(b.headers.get('x-api-key'), 'fresh')
-  const encode = value => new TextEncoder().encode(JSON.stringify(value))
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
   assert.equal(new TextDecoder().decode(await b.project(encode({ item: { name: 'a', private: 'fresh' }, ok: true }), 200)), '{"item":{"name":"a"},"ok":true}')
   for (const name of ['fresh', { token: 'bad' }]) {
     await assert.rejects(b.project(encode({ item: { name }, ok: true }), 200), /PROJECTION_DENIED/)

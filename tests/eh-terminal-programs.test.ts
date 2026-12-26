@@ -19,16 +19,19 @@ const EH_JOBS = ['awk', 'ed', 'gawk', 'less']
  * job, run until it waits; any other line is a shell run. `key` types into a job and runs it until
  * it waits again.
  */
-function terminal(g) {
-  const jobs = () => g.app.query('os/dev', { query: 'jobs' })
+function terminal(g: Awaited<ReturnType<typeof openJobOs>>) {
+  const jobs = () => g.app.query('os/dev', { query: 'jobs' }) as Promise<string[]>
   return {
     jobs,
-    async line(text, pid?) {
+    async line(text: string, pid?: string) {
       const argv = foregroundArgv(text)
-      if (argv && (await jobs()).includes(argv[0].replace(/^\/pkg\//u, ''))) return { job: await g.settle(pid, await g.exec(argv, pid)) }
+      if (argv && (await jobs()).includes(argv[0].replace(/^\/pkg\//u, ''))) {
+        const id = present(pid)
+        return { job: present(await g.settle(id, await g.exec(argv, id) as Awaited<ReturnType<typeof g.proc>> | null)) }
+      }
       return { run: (await runOnOs(g.app, { name: 'dev', cwd: '/mnt', cmd: text })).result }
     },
-    key: async (pid, data, options?) => g.settle(pid, await g.send(pid, data, options)),
+    key: async (pid: string, data: unknown, options?: { operationId?: string }) => present(await g.settle(pid, await g.send(pid, data, options))),
   }
 }
 
@@ -41,7 +44,7 @@ test('the terminal runs less (pages, searches, forks at its prompt, quits), ed (
   await g.writeFile('/pages.txt', PAGES)
 
   // less pages: the first screen is the file's first 23 lines and its prompt.
-  const { job: less } = await term.line('less pages.txt', 'less-1')
+  const less = present((await term.line('less pages.txt', 'less-1')).job)
   assert.equal(less.status, 'waiting', JSON.stringify({ status: less.status, stderr: less.stderr }))
   assert.deepEqual(less.argv, ['less', 'pages.txt'])
   const first = plain(less.stdout)
@@ -77,7 +80,7 @@ test('the terminal runs less (pages, searches, forks at its prompt, quits), ed (
   assert.equal(present(back).stdout, 'back at the prompt\n')
 
   // ed appends, writes and quits: the file is on the drive.
-  const { job: ed } = await term.line('ed notes.txt', 'ed-1')
+  const ed = present((await term.line('ed notes.txt', 'ed-1')).job)
   assert.equal(ed.status, 'waiting', JSON.stringify({ status: ed.status, stderr: ed.stderr }))
   for (const line of ['a', 'hello from ed', 'written in the terminal', '.']) assert.equal((await term.key('ed-1', line + '\r')).status, 'waiting', line)
   assert.equal((await g.file('/notes.txt'))?.text ?? null, null, 'nothing is on the drive before w')
@@ -103,7 +106,7 @@ test('the terminal runs less (pages, searches, forks at its prompt, quits), ed (
 
   // Retained and restored execution agree: a new replica that executes every step and one that
   // trusts the signed claims hold the same file and the same processes.
-  const procs = {}
+  const procs: Record<string, { stdout: string, stateRoot: string }> = {}
   for (const pid of ['less-1', 'less-fork', 'ed-1']) procs[pid] = await g.proc(pid)
   for (const derive of ([{ policy: { mode: 'execute' } },
     { policy: { mode: 'trust', trustedSigners: new Set([g.identity.id]), threshold: 1 } }] as import('./helpers.ts').DeriveOptions[])) {
@@ -111,7 +114,7 @@ test('the terminal runs less (pages, searches, forks at its prompt, quits), ed (
     try {
       await replica.caughtUp()
       assert.equal((await g.file('/notes.txt', replica)).text, 'hello from ed\nwritten in the terminal\n', derive.policy.mode)
-      for (const [pid, retained] of Object.entries(procs) as [string, { stdout: string, stateRoot: string }][]) {
+      for (const [pid, retained] of Object.entries(procs)) {
         const restored = await g.proc(pid, replica)
         assert.equal(restored.exitCode, 0, `${derive.policy.mode} ${pid}`)
         assert.equal(restored.stdout, retained.stdout, `${derive.policy.mode} ${pid}`)

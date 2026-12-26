@@ -20,20 +20,54 @@
 // The builders are imported when they run, so reading this list costs nothing.
 import { copyFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { SourceInputsSpec } from './provenance.ts'
+
+export interface StageNeeds {
+  tools?: string[]
+  emscripten?: () => Promise<string>
+}
+
+export interface BuildContext {
+  repo: string
+  tendriller: string
+  artifacts: string
+  dirs: Readonly<{ inline: string, external: string, manifest: string }>
+}
+
+export interface CompileStage {
+  artifact: string
+  inputs: SourceInputsSpec
+  needs?: StageNeeds
+  build: (ctx: BuildContext) => Promise<void>
+}
+
+export interface AppEntry {
+  id: string
+  title: string
+  dir: 'inline' | 'external'
+  bundle: { match: RegExp, count: number }
+  parts?: RegExp
+  extra?: string[]
+  generated?: string[]
+  compile?: string
+  inputs: SourceInputsSpec
+  needs?: StageNeeds
+  build: (ctx: BuildContext) => Promise<void>
+}
 
 const here = import.meta.dirname
 const D = 'scripts/desktop-apps/'
 const T = 'docs/tutorial/'
-const helper = name => `${T}shared/helpers/${name}`
+const helper = (name: string) => `${T}shared/helpers/${name}`
 const desktopDesign = `${T}templates/desktop/desktop-design.mjs`
-const pin = (file, name) => async () => (await import(file))[name]
+const pin = (file: string, name: string) => async () => ((await import(file)) as Record<string, string>)[name]
 
 /**
  * The slow first half of an app, built into artifacts/desktop/<artifact> and reused while its inputs
  * are unchanged: a bridge or design change repacks the puzzles in seconds, and only a change to the
  * C patches recompiles them. The artifact records what it was built from in `.source.json`.
  */
-export const compiles = {
+export const compiles: Record<string, CompileStage> = {
   puzzles: {
     artifact: 'puzzles',
     inputs: { modules: [D + 'puzzles.ts'] },
@@ -62,7 +96,7 @@ export const compiles = {
   },
 }
 
-export const apps = [
+export const apps: AppEntry[] = [
   {
     id: 'life',
     title: 'Game of Life',

@@ -4,13 +4,68 @@
 import assert from 'node:assert/strict'
 import {inflateSync} from 'node:zlib'
 
-export async function checkBuiltin(page, screenshot) {
+// Minimal structural types for Playwright Page/Browser/Locator passed into these check helpers.
+interface PwLocator {
+  first: () => PwLocator
+  nth: (index: number) => PwLocator
+  locator: (selector: string) => PwLocator
+  frameLocator: (selector: string) => PwLocator
+  getByText: (text: string | RegExp, options?: { exact?: boolean }) => PwLocator
+  filter: (options: { hasText?: string | RegExp }) => PwLocator
+  click: (options?: { position?: { x: number, y: number } }) => Promise<void>
+  waitFor: () => Promise<void>
+  count: () => Promise<number>
+  innerText: () => Promise<string>
+  allTextContents: () => Promise<string[]>
+  boundingBox: () => Promise<{ width: number, height: number }>
+  getAttribute: (name: string) => Promise<string | null>
+  isVisible: () => Promise<boolean>
+  evaluate: <R>(fn: (el: HTMLCanvasElement) => R) => Promise<R>
+  evaluateAll: <R>(fn: (els: HTMLAnchorElement[]) => R) => Promise<R>
+}
+interface PwContext {
+  grantPermissions: (permissions: string[], options?: { origin?: string }) => Promise<void>
+  on: (event: string, handler: (arg: { error: () => { stack: string }, url: () => string }) => void) => void
+  newPage: (options?: { viewport?: { width: number, height: number } }) => Promise<PwPage>
+  browser: () => PwBrowser
+  close: () => Promise<void>
+}
+interface PwPage {
+  locator: (selector: string) => PwLocator
+  frameLocator: (selector: string) => PwLocator
+  waitForFunction: <R>(fn: () => R) => Promise<R>
+  screenshot: (options: { path: string }) => Promise<void>
+  reload: () => Promise<void>
+  goto: (url: string) => Promise<void>
+  url: () => string
+  context: () => PwContext
+  close: () => Promise<void>
+  evaluate: <R, A = undefined>(fn: (arg: A) => R | Promise<R>, arg?: A) => Promise<R>
+}
+interface PwBrowser {
+  newContext: (options?: { offline?: boolean, viewport?: { width: number, height: number } }) => Promise<PwContext>
+  newPage: (options?: { viewport?: { width: number, height: number } }) => Promise<PwPage>
+}
+type TestHooks = {
+  save: () => Uint8Array | Promise<Uint8Array>
+  restore: (bytes: Uint8Array) => void | Promise<void>
+  observe: () => string
+  perform: (cmd: unknown[]) => void
+  describe: () => Record<string, unknown>
+}
+type TestGlobal = typeof globalThis & {
+  changes?: number
+  testHooks?: TestHooks
+  chronologDesktop?: { connected: boolean, register: (hooks: TestHooks) => void, changed: () => void }
+}
+
+export async function checkBuiltin(page: PwPage, screenshot?: string) {
   const games = page.locator('[data-local-app="fifteen"]')
   const original = games.first()
   const fork = games.nth(1)
-  const button = (game, step) => game.locator('[data-step="' + step + '"]:enabled')
-  const status = game => game.frameLocator('iframe').locator('#statusbar').innerText()
-  async function move(game, col, row) {
+  const button = (game: PwLocator, step: string) => game.locator('[data-step="' + step + '"]:enabled')
+  const status = (game: PwLocator) => game.frameLocator('iframe').locator('#statusbar').innerText()
+  async function move(game: PwLocator, col: number, row: number) {
     const canvas = game.frameLocator('iframe').locator('#puzzlecanvas')
     const {width, height} = await canvas.boundingBox()
     await canvas.click({position:{x:width*(col+.5)/4, y:height*(row+.5)/4}})
@@ -31,7 +86,7 @@ export async function checkBuiltin(page, screenshot) {
   await button(original, 'latest').click()
   await button(original, 'back').waitFor()
   assert.equal(await status(original), 'Moves: 1')
-  const pixels = game => game.frameLocator('iframe').locator('#puzzlecanvas').evaluate(el => el.toDataURL())
+  const pixels = (game: PwLocator) => game.frameLocator('iframe').locator('#puzzlecanvas').evaluate(el => el.toDataURL())
   const one = await pixels(original), two = await pixels(fork)
   assert.ok(one !== two)
   if (screenshot) await page.screenshot({path:screenshot})
@@ -47,17 +102,17 @@ export async function checkBuiltin(page, screenshot) {
 
   // In this disposable context, damage only the fork's older point.
   const id = await copies.locator('[data-resume]').filter({hasText:'fork'}).getAttribute('data-resume')
-  await page.evaluate(async id => {
+  await page.evaluate(async (id: string | null) => {
     const databases = await indexedDB.databases()
     const matches = databases.filter(db => db.name?.startsWith('chronolog.desktop.checkpoints.v1.'))
     if (matches.length !== 1) throw Error('Run the check with a clean storage partition.')
-    const read = request => new Promise((resolve, reject) => {
+    const read = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
     const db = await read(indexedDB.open((matches[0].name as string))) as IDBDatabase
     const tx = db.transaction(['branches','frames'],'readwrite')
-    const branch = await read(tx.objectStore('branches').get(id)) as { entries: { id: string, size: number }[] }
+    const branch = await read(tx.objectStore('branches').get(id!)) as { entries: { id: string, size: number }[] }
     const older = branch.entries[0]
     await read(tx.objectStore('frames').put(new Blob([new Uint8Array(older.size)]), older.id))
     db.close()
@@ -69,18 +124,19 @@ export async function checkBuiltin(page, screenshot) {
 }
 
 // Pass a Playwright Browser. Verify independent Wasm instances without a server.
-export async function checkPuzzleCollection(browser) {
+export async function checkPuzzleCollection(browser: PwBrowser) {
   const base = new URL('../../artifacts/desktop/puzzles/', import.meta.url)
   const context = await browser.newContext({offline: true, viewport: {width: 860, height: 660}})
-  await context.addInitScript(() => {
-    globalThis.changes = 0
-    globalThis.chronologDesktop = {connected: true, register: hooks => {globalThis.testHooks = hooks}, changed() { globalThis.changes++ }}
+  await (context as unknown as { addInitScript: (fn: () => void) => Promise<void> }).addInitScript(() => {
+    const g = globalThis as TestGlobal
+    g.changes = 0
+    g.chronologDesktop = {connected: true, register: hooks => {g.testHooks = hooks}, changed() { g.changes = (g.changes ?? 0) + 1 }}
   })
   const errors: string[] = [], outbound: string[] = []
   context.on('weberror', event => errors.push(event.error().stack))
   context.on('request', request => { if (!request.url().startsWith('file:')) outbound.push(request.url()) })
   const library = await context.newPage()
-  function state(bytes) {
+  function state(bytes: number[]) {
     const packed = Buffer.from(bytes)
     const offset = packed.indexOf(10) + 1
     const raw = inflateSync(packed.subarray(offset))
@@ -99,26 +155,27 @@ export async function checkPuzzleCollection(browser) {
     const fresh = await context.newPage()
     for (const link of links) {
       await retained.goto(link)
-      await retained.waitForFunction(() => globalThis.testHooks)
-      const saved = await retained.evaluate(async () => Array.from(await globalThis.testHooks.save()))
+      await retained.waitForFunction(() => (globalThis as TestGlobal).testHooks)
+      const saved = await retained.evaluate(async () => Array.from(await (globalThis as TestGlobal).testHooks!.save()))
       const before = state(saved)
       await fresh.goto(link)
-      await fresh.waitForFunction(() => globalThis.testHooks)
-      const reopened = await fresh.evaluate(async bytes => {
-        await globalThis.testHooks.restore(Uint8Array.from(bytes))
-        return Array.from(await globalThis.testHooks.save())
+      await fresh.waitForFunction(() => (globalThis as TestGlobal).testHooks)
+      const reopened = await fresh.evaluate(async (bytes: number[]) => {
+        await (globalThis as TestGlobal).testHooks!.restore(Uint8Array.from(bytes))
+        return Array.from(await (globalThis as TestGlobal).testHooks!.save())
       }, saved)
       const after = state(reopened)
       assert.ok(before.machine.equals(after.machine), new URL(link).pathname + ' machine state')
       assert.ok(before.pixels.equals(after.pixels), new URL(link).pathname + ' drawing state')
       assert.equal(before.meta.display.desc, after.meta.display.desc)
-      assert.equal(await retained.evaluate(() => globalThis.testHooks.observe()),await fresh.evaluate(() => globalThis.testHooks.observe()),link)
+      assert.equal(await retained.evaluate(() => (globalThis as TestGlobal).testHooks!.observe()),await fresh.evaluate(() => (globalThis as TestGlobal).testHooks!.observe()),link)
       const action = await retained.evaluate(async () => {
-        const hooks = globalThis.testHooks
+        const g = globalThis as TestGlobal
+        const hooks = g.testHooks!
         const previous = hooks.observe()
         hooks.perform(['menu','new'])
         await Promise.resolve()
-        return {changed:previous !== hooks.observe(), count:globalThis.changes, ...hooks.describe()}
+        return { changed: previous !== hooks.observe(), count: g.changes, ...(hooks.describe() as { summary?: string; command?: unknown }) }
       })
       assert.equal(action.changed,true,link)
       assert.equal(action.count,1,link)
@@ -135,7 +192,7 @@ export async function checkPuzzleCollection(browser) {
 
 // Requires a fresh Desktop context. Exercise the real Wasm action path and
 // replay the resulting URL in another browser partition with empty IndexedDB.
-export async function checkActionHistory(page, screenshot) {
+export async function checkActionHistory(page: PwPage, screenshot?: string) {
   const games = page.locator('[data-local-app="fifteen"]')
   const game = games.first()
   const board = game.frameLocator('iframe[title="Fifteen"]')
@@ -180,7 +237,7 @@ export async function checkActionHistory(page, screenshot) {
 export async function checkProjectEdits(directory = new URL('../../../tendriller/docs/tutorial/templates/desktop/',import.meta.url)) {
   const {planAction,reconstruct,tilePath} = await import(new URL('app-actions.mjs',directory).href)
   const {fingerprint} = await import(new URL('app-saves.mjs',directory).href)
-  const encode = obj => new TextEncoder().encode(JSON.stringify(obj))
+  const encode = (obj: unknown) => new TextEncoder().encode(JSON.stringify(obj))
   const base = {active:0,version:1,documents:[{text:'A'.repeat(500),cursor:500,anchor:500,modified:true}]}
   const typed = structuredClone(base)
   typed.documents[0].text += '🌱'
@@ -205,11 +262,11 @@ export async function checkProjectEdits(directory = new URL('../../../tendriller
 }
 
 // Two independently signed-in pages in a clean room, with Shared selected.
-export async function checkSharedGui(a,b,screenshot) {
-  const game = page => page.locator('[data-shared-app=fifteen]').first()
-  const board = win => win.frameLocator('iframe[title=Fifteen]')
-  const expectMoves = (win,n) => board(win).getByText('Moves: '+n,{exact:true}).waitFor()
-  const slide = async (page,col,row) => {
+export async function checkSharedGui(a: PwPage, b: PwPage, screenshot?: string) {
+  const game = (page: PwPage) => page.locator('[data-shared-app=fifteen]').first()
+  const board = (win: PwPage | PwLocator) => win.frameLocator('iframe[title=Fifteen]')
+  const expectMoves = (win: PwPage | PwLocator, n: number) => board(win).getByText('Moves: '+n,{exact:true}).waitFor()
+  const slide = async (page: PwPage, col: number, row: number) => {
     const canvas = board(game(page)).locator('#puzzlecanvas')
     const {width,height} = await canvas.boundingBox()
     await canvas.click({position:{x:width*(col+.5)/4,y:height*(row+.5)/4}})

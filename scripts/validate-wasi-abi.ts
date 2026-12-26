@@ -42,7 +42,7 @@ export async function wasiPackageFiles(bytes: Buffer<ArrayBuffer>, { name, versi
   const entry = `bin/${name}.wasm`
   const files: Record<string, Buffer<ArrayBuffer>> = { [entry]: bytes }
   // Use the canonical CAS chunking and tree encoders, without persisting a second copy.
-  const cas: any = { put: computeCasHash }
+  const cas = { put: computeCasHash } as unknown as Parameters<typeof putTreeDag>[0] & Parameters<typeof putPackageDag>[0]
   const tool: { bin: Record<string, string>, libRoot?: string } = { bin: { [name]: entry } }
   if (Object.keys(libFiles).length) {
     tool.libRoot = (await putTreeDag(cas, libFiles)).ref

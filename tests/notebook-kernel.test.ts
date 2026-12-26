@@ -11,28 +11,29 @@ import { readFile } from 'node:fs/promises'
 import {
   KERNEL_ARGS, KERNEL_PROTOCOL, KERNEL_TEMPLATE_PID, createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, kernelBasis,
   kernelLiveStatus, kernelProgress, kernelUpdates, kernelReply, procTreeKernelTransport, summarizeProgress,
-  type KernelFetches, type KernelQuantum, type KernelUpdate,
+  type KernelError, type KernelFetches, type KernelName, type KernelProc, type KernelProcs, type KernelQuantum, type KernelReply,
+  type KernelState, type KernelTransport, type KernelUpdate,
 } from '../packages/wasm-os/src/notebook-kernel.ts'
 import type { NotebookOutput } from '../packages/wasm-os/src/notebook-outputs.ts'
 import type { CoprocessorEvent } from '../packages/wasm-os/src/proc-coprocessor.ts'
-import type { OsSubmission } from '../packages/wasm-os/src/shapes.ts'
+import type { OsApp, OsSubmission, ProcPermissions, ProcWaitReason } from '../packages/wasm-os/src/shapes.ts'
 import { imagePython } from './image-python.ts'
 import { present } from './present.ts'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
-const frame = value => MARK + JSON.stringify(value) + '\n'
-const root = value => 'cas:sha256-' + createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const frame = (value: unknown) => MARK + JSON.stringify(value) + '\n'
+const root = (value: unknown) => 'cas:sha256-' + createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 // A tiny interpreter with the driver's reply shape: `name = expr`, `print(expr)`,
 // a final expression as the result, `loop` never finishes, `exit` ends the process.
-function runCell(vars, count, source) {
+function runCell(vars: Record<string, number>, count: number, source: string) {
   const outputs: NotebookOutput[] = []
-  const value = expr => expr.split('+').map(term => {
+  const value = (expr: string) => expr.split('+').map((term: string) => {
     term = term.trim()
     if (/^-?\d+$/u.test(term)) return Number(term)
     if (!Object.hasOwn(vars, term)) throw Object.assign(Error(`name '${term}' is not defined`), { ename: 'NameError' })
     return vars[term]
-  }).reduce((a, b) => a + b)
+  }).reduce((a: number, b: number) => a + b)
   const lines = source.split('\n').filter(Boolean)
   try {
     for (const [i, line] of lines.entries()) {
@@ -52,11 +53,25 @@ function runCell(vars, count, source) {
 
 // The process tree, as the kernel sees it: spawn, deliver+step, step, fork from
 // a retained step, and a commit that only happens when `check` accepts.
+type StubHistoryEntry = { step: number, checkpointRoot: string, vars: Record<string, number>, count: number }
+type StubProc = KernelProc & {
+  pid: string
+  permissions: ProcPermissions
+  step: number
+  stdout: string
+  stdoutDelta: string
+  vars: Record<string, number>
+  count: number
+  history: StubHistoryEntry[]
+  halt: { quantumFuel: number, [key: string]: unknown }
+  fetching?: { id: string, cell: string, source: string }
+  pendingWork?: { request: { id: string, cell: string, source: string }, remaining: number }
+}
 function stubTree() {
-  const procs = new Map()
+  const procs = new Map<string, StubProc>()
   const commits: string[][] = []
-  const snapshot = proc => ({ ...proc, vars: { ...proc.vars }, history: proc.history })
-  const settle = (proc, stdoutDelta, status = 'waiting') => {
+  const snapshot = (proc: StubProc): StubProc => ({ ...proc, vars: { ...proc.vars }, history: proc.history })
+  const settle = (proc: StubProc, stdoutDelta: string, status: KernelProc['status'] = 'waiting') => {
     proc.step += 1
     proc.status = status
     proc.waitReason = status === 'waiting' ? 'stdin' : null
@@ -65,25 +80,34 @@ function stubTree() {
     proc.checkpointRoot = root([proc.pid, proc.step, proc.vars, proc.count])
     proc.history = [...proc.history, { step: proc.step, checkpointRoot: proc.checkpointRoot, vars: { ...proc.vars }, count: proc.count }].slice(-64)
   }
-  function apply(state, { command, input: { arguments: args } }: { command?: any, input?: any }) {
-    const proc = state.get(args.pid)
+  function apply(state: Map<string, StubProc>, { command, input: { arguments: args } }: KernelUpdate) {
+    const pid = args.pid as string
+    const proc = state.get(pid)
     if (command === 'spawn') {
       assert.deepEqual(args.args, KERNEL_ARGS)
-      const fresh = { pid: args.pid, permissions: args.permissions, descriptorRef: args.descriptorRef, argv: args.argv, env: args.env, cwd: args.cwd,
+      const fresh: StubProc = {
+        pid,
+        permissions: args.permissions as ProcPermissions,
+        descriptorRef: args.descriptorRef as string,
+        argv: args.argv as string[],
+        env: args.env as Record<string, string>,
+        cwd: args.cwd as string,
         // As the proc-tree reducer does for an administrator's root `tpl-*` spawn.
-        ...(args.pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
-        incarnation: 1, step: -1, stdout: '', vars: {}, count: 0, history: [], halt: args.halt }
+        ...(pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
+        incarnation: 1, step: -1, stdout: '', stdoutDelta: '', vars: {}, count: 0, history: [],
+        halt: args.halt as StubProc['halt'],
+      }
       settle(fresh, frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 0 }))
-      state.set(args.pid, fresh)
+      state.set(pid, fresh)
     } else if (command === 'deliver') {
-      const next = snapshot(proc)
-      const request = JSON.parse(args.data)
+      const next = snapshot(present(proc))
+      const request = JSON.parse(args.data as string) as { id: string, cell: string, source: string }
       // A step that uses its whole quantum yields, as Chronolog's proc tree records it
       if (request.source === 'loop') { Object.assign(next, { status: 'yielded', waitReason: 'quantum', step: next.step + 1, stdoutDelta: '', fuelUsed: String(next.halt.quantumFuel) }); state.set(next.pid, next); return }
       if (request.source === 'exit') { next.status = 'exited'; next.exitCode = 3; next.step += 1; state.set(next.pid, next); return }
       // `fetch: <cell>` waits for an HTTP receipt mid-cell; the delivery (`receipt`) runs the rest.
       if (request.source.startsWith('fetch:')) {
-        Object.assign(next, { status: 'waiting', waitReason: 'http:r' + next.step, step: next.step + 1, stdoutDelta: '', fetching: request })
+        Object.assign(next, { status: 'waiting', waitReason: ('http:r' + next.step) as ProcWaitReason, step: next.step + 1, stdoutDelta: '', fetching: request })
         state.set(next.pid, next)
         return
       }
@@ -107,8 +131,8 @@ function stubTree() {
       settle(next, frame({ type: 'execute_reply', id: request.id, cell: request.cell, execution_count: next.count, ...ran }))
       state.set(next.pid, next)
     } else if (command === 'step') {
-      if (proc.status === 'waiting') return
-      const next = snapshot(proc)
+      if (present(proc).status === 'waiting') return
+      const next = snapshot(present(proc))
       if (next.pendingWork) {
         const { request, remaining } = next.pendingWork
         if (remaining > 1) {
@@ -132,21 +156,24 @@ function stubTree() {
       settle(next, '')
       state.set(next.pid, next)
     } else if (command === 'setPermissions') {
-      state.set(args.pid, { ...proc, permissions: { ...proc.permissions, ...args.permissions } })
+      const cur = present(proc)
+      state.set(pid, { ...cur, permissions: { ...cur.permissions, ...(args.permissions as Partial<ProcPermissions>) } })
     } else if (command === 'fork') {
-      const from = proc.history.findLast(item => item.step === args.fromStep && item.checkpointRoot === args.fromCheckpointRoot)
+      const cur = present(proc)
+      const from = cur.history.findLast((item: StubHistoryEntry) => item.step === args.fromStep && item.checkpointRoot === args.fromCheckpointRoot)
       if (!from) throw Error('proc:unknown_checkpoint')
-      const { sharedTemplate: _, ...inherited } = proc
-      const child = { ...inherited, pid: args.childPid, vars: { ...from.vars }, count: from.count, step: from.step,
+      const { sharedTemplate: _, ...inherited } = cur
+      const childPid = args.childPid as string
+      const child: StubProc = { ...inherited, pid: childPid, vars: { ...from.vars }, count: from.count, step: from.step,
         checkpointRoot: from.checkpointRoot, history: [from], stdoutDelta: '',
-        status: from.step === proc.step ? proc.status : 'yielded', waitReason: from.step === proc.step ? proc.waitReason : null }
-      state.set(args.childPid, child)
+        status: from.step === cur.step ? cur.status : 'yielded', waitReason: from.step === cur.step ? cur.waitReason : null }
+      state.set(childPid, child)
     } else throw Error('unknown command ' + command)
   }
   // The owner's device delivering a receipt: the waiting cell finishes in that step.
-  const receipt = pid => {
-    const next = snapshot(procs.get(pid))
-    const request = next.fetching
+  const receipt = (pid: string) => {
+    const next = snapshot(present(procs.get(pid)))
+    const request = present(next.fetching)
     delete next.fetching
     next.count += 1
     const ran = runCell(next.vars, next.count, request.source.slice(6))
@@ -155,9 +182,9 @@ function stubTree() {
     commits.push(['deliver http'])
     return snapshot(next)
   }
-  const transport = {
-    async get(pid) { return procs.has(pid) ? snapshot(procs.get(pid)) : null },
-    async apply(updates, { check, expected, signal }: { check?: any, expected?: any, signal?: any }) {
+  const transport: KernelTransport = {
+    async get(pid: string) { return procs.has(pid) ? snapshot(present(procs.get(pid))) : null },
+    async apply(updates: KernelUpdate[], { check, expected, signal }) {
       if (signal?.aborted) throw Object.assign(Error('interrupted'), { code: 'kernel:interrupted' })
       const draft = new Map(procs)
       if (expected && root([expected.step, expected.checkpointRoot]) !== root([draft.get(expected.pid)?.step, draft.get(expected.pid)?.checkpointRoot]))
@@ -174,10 +201,14 @@ function stubTree() {
 }
 
 let ids = 0
-const session = (tree, window) => createKernelSession({
+const session = (tree: Pick<ReturnType<typeof stubTree>, 'transport'>, window: string) => createKernelSession({
   transport: tree.transport, window, descriptorRef: 'cas:sha256-' + 'd'.repeat(64), newId: () => 'id' + ++ids,
 })
-const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? out.evalue).join('')
+const text = (reply: KernelReply | null | undefined) => (reply?.outputs ?? []).map(out => {
+  if (out.output_type === 'stream') return out.text
+  if (out.output_type === 'error') return out.evalue
+  return String(out.data?.['text/plain'] ?? '')
+}).join('')
 
 test('cells run in one kernel in order; a stale run is refused and run anyway requeues it at the head', async () => {
   const tree = stubTree()
@@ -194,7 +225,7 @@ test('cells run in one kernel in order; a stale run is refused and run anyway re
   const stale = await bo.execute({ named, cell: 'c3', source: 'x' }).then(() => null, error => error)
   assert.equal(stale?.code, 'kernel:stale', 'a run naming an older kernel state is refused')
   assert.equal(stale.head.step, second.kernel.step)
-  assert.equal(tree.procs.get(named.pid).step, second.kernel.step, 'the stale run changed nothing')
+  assert.equal(present(tree.procs.get(named.pid)).step, second.kernel.step, 'the stale run changed nothing')
   const anyway = await bo.execute({ named, cell: 'c3', source: 'x', intent: 'run-anyway' })
   assert.equal(anyway.requeued, true)
   assert.equal(text(anyway.reply), '42', 'requeued at the head, after Ada\'s cell')
@@ -217,7 +248,7 @@ test('a cell over budget or ending the process commits nothing; the kernel keeps
     const refused = await nb.execute({ named: kernel, cell: 'c2', source }).then(() => null, error => error)
     assert.equal(refused?.code, code, 'a cell that does not finish is refused and commits nothing')
     assert.equal(tree.commits.length, commits)
-    assert.equal(tree.procs.get(kernel.pid).checkpointRoot, kernel.checkpointRoot)
+    assert.equal(present(tree.procs.get(kernel.pid)).checkpointRoot, kernel.checkpointRoot)
   }
   const stop = new AbortController()
   stop.abort()
@@ -250,7 +281,7 @@ test('restoring an earlier notebook point forks the kernel state it names', asyn
   const nb = session(tree, 'win-1')
   const a = await nb.execute({ cell: 'c1', source: 'n = 1' })
   const b = await nb.execute({ named: a.kernel, cell: 'c2', source: 'n = n + 100' })
-  await assert.rejects(nb.execute({ named: a.kernel, cell: 'c3', source: 'n' }), (error: any) => error.code === 'kernel:stale')
+  await assert.rejects(nb.execute({ named: a.kernel, cell: 'c3', source: 'n' }), (error: KernelError) => error.code === 'kernel:stale')
   const restored = await nb.execute({ named: a.kernel, cell: 'c3', source: 'n', intent: 'restore' })
   assert.equal(restored.decision, 'fork')
   assert.equal(text(restored.reply), '1', 'the rewound kernel has the variables of that point')
@@ -259,20 +290,23 @@ test('restoring an earlier notebook point forks the kernel state it names', asyn
 
 test('the process tree transport previews first and signs only an accepted run', async () => {
   const submitted: OsSubmission[] = []
-  const proc = ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 } as any)
+  const proc: KernelProc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
   const app = {
-    async query(topic, { arguments: { pid } }: { arguments?: any }) { return { ...proc, pid } },
-    async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
+    async query(_topic: string, input?: unknown) {
+      const { arguments: { pid } } = input as { arguments: { pid: string } }
+      return { ...proc, pid }
+    },
+    async submit(op: OsSubmission) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
   const simulate = async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: { ...proc, status: 'yielded' } } } } })
-  const transport = procTreeKernelTransport((app as any), { simulate })
+  const transport = procTreeKernelTransport(app as unknown as OsApp, { simulate })
   const updates = kernelUpdates.execute({ pid: 'k', line: 'x\n' })
   const refused = Error('over budget')
   const outcome = await transport.apply(updates, { check: () => { throw refused } }).then(() => null, error => error)
   assert.equal(submitted.length, 0, 'nothing is signed after a refused preview')
   assert.equal(outcome, refused)
   await assert.rejects(transport.apply(updates, { check() {}, expected: { pid: 'k', step: 1, checkpointRoot: root(1), incarnation: 1 } }),
-    (error: any) => error.code === 'kernel:stale')
+    (error: KernelError) => error.code === 'kernel:stale')
   const stop = new AbortController()
   stop.abort()
   const abandoned = await transport.apply(updates, { check() {}, signal: stop.signal }).then(() => null, error => error)
@@ -286,31 +320,33 @@ test('a cell that waits for its owner\'s HTTP receipt is committed, and the deli
   const tree = stubTree()
   const waiting: (string | null | undefined)[] = []
   const kernel = createKernelSession({
-    transport: { ...tree.transport, async settled(pid) { waiting.push((await tree.transport.get(pid)).waitReason); return tree.receipt(pid) } },
+    transport: { ...tree.transport, async settled(pid) { waiting.push((await tree.transport.get(pid))?.waitReason); return tree.receipt(pid) } },
     window: 'w-http', descriptorRef: 'cas:sha256-' + 'd'.repeat(64), newId: () => 'id' + ++ids,
   })
   const first = await kernel.execute({ cell: 'c1', source: 'n = 40' })
-  const fetched = await kernel.execute({ named: first.kernel, cell: 'c2', source: 'fetch:n = n + 2\nn' }).catch(error => ({ error } as any))
+  const fetched = await kernel.execute({ named: first.kernel, cell: 'c2', source: 'fetch:n = n + 2\nn' })
   assert.deepEqual(waiting, ['http:r1'], 'the cell waits at its HTTP request, after it was committed')
-  assert.equal(fetched.error, undefined)
   assert.equal(text(fetched.reply), '42', 'the reply comes from the step that delivered the receipt')
   assert.deepEqual(tree.commits.slice(-2), [['deliver'], ['deliver http']])
   assert.equal(text((await kernel.execute({ named: fetched.kernel, cell: 'c3', source: 'n' })).reply), '42', 'the next cell runs after it')
   // A transport that cannot wait for the receipt says so; the committed cell waits for its delivery.
   const plain = session(stubTree(), 'w-plain')
   const ready = await plain.execute({ cell: 'c1', source: 'n = 1' })
-  await assert.rejects(plain.execute({ named: ready.kernel, cell: 'c2', source: 'fetch:n' }), (error: any) => error.code === 'kernel:http')
+  await assert.rejects(plain.execute({ named: ready.kernel, cell: 'c2', source: 'fetch:n' }), (error: KernelError) => error.code === 'kernel:http')
 })
 
 test('the process tree transport submits a cell under the identity of its preview', async () => {
   const submitted: OsSubmission[] = []
-  const proc = ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 } as any)
+  const proc: KernelProc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
   const app = {
-    async query(topic, { arguments: { pid } }: { arguments?: any }) { return { ...proc, pid } },
-    async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
+    async query(_topic: string, input?: unknown) {
+      const { arguments: { pid } } = input as { arguments: { pid: string } }
+      return { ...proc, pid }
+    },
+    async submit(op: OsSubmission) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
   const staged = { procs: { k: proc } }
-  const transport = procTreeKernelTransport((app as any), { simulate: async () => ({ operationId: 'kernel.file', authorTimeMs: 12345, outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
+  const transport = procTreeKernelTransport(app as unknown as OsApp, { simulate: async () => ({ operationId: 'kernel.file', authorTimeMs: 12345, outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
   const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
   assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver']], 'the process tree names the drive that takes its files')
   assert.equal(submitted[0].operationId, 'kernel.file')
@@ -319,45 +355,48 @@ test('the process tree transport submits a cell under the identity of its previe
 })
 
 test('a cell whose run the log refuses after this device accepted it fails with the log\'s reason', async () => {
-  const proc = ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 } as any)
+  const proc: KernelProc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
   /** An app that accepts a write at once; its sync brings what the log decided. */
   const appWith = (decided: object) => {
-    let outcome = ({ outcome: 'accepted' } as object)
-    return ({
-      async query(topic: string, { arguments: { pid } }: { arguments?: any }) { return { ...proc, pid } },
+    let outcome: object = { outcome: 'accepted' }
+    return {
+      async query(_topic: string, input?: unknown) {
+        const { arguments: { pid } } = input as { arguments: { pid: string } }
+        return { ...proc, pid }
+      },
       async submit() { return { materialized: async () => outcome } },
       async sync() { outcome = decided },
-    } as any)
+    } as unknown as OsApp
   }
   const run = (decided: object) => procTreeKernelTransport(appWith(decided)).apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
-  await assert.rejects(run({ outcome: 'rejected', rejectionCode: 'late' }), (error: any) => error.code === 'kernel:refused' && error.reason === 'late')
+  await assert.rejects(run({ outcome: 'rejected', rejectionCode: 'late' }), (error: KernelError) => error.code === 'kernel:refused' && error.reason === 'late')
   assert.deepEqual(Object.keys(present(await run({ outcome: 'accepted' }))), ['k'])
 })
 
 test('a preview answers for a kernel that went on past the run, never for one that does not have it', async () => {
-  const at = (step: number) => (proc: any) => ({ ...proc, step, checkpointRoot: root(step), stdoutDelta: '' })
+  const at = (step: number) => (proc: KernelProc) => ({ ...proc, step, checkpointRoot: root(step), stdoutDelta: '' })
   /** Run `n` where the committed kernel reads back as `seen` leaves it, though the preview had the reply. */
-  const runSeenAs = async (seen: (proc: any, before: any) => any) => {
+  const runSeenAs = async (seen: (proc: KernelProc, before: KernelProc) => KernelProc) => {
     const tree = stubTree(), first = await session(tree, 'w-kept').execute({ cell: 'c1', source: 'n = 7' })
-    const before = await tree.transport.get(first.kernel.pid)
-    const transport = { ...tree.transport, apply: async (updates: any, options: any) => {
-      const procs = await tree.transport.apply(updates, options), pid = first.kernel.pid
-      return { ...procs, [pid]: seen(present(procs)[pid], before) }
+    const before = present(await tree.transport.get(first.kernel.pid))
+    const transport: KernelTransport = { ...tree.transport, apply: async (updates, options) => {
+      const procs = present(await tree.transport.apply(updates, options)), pid = first.kernel.pid
+      return { ...procs, [pid]: seen(procs[pid], before) }
     } }
-    return session({ ...tree, transport }, 'w-kept').execute({ named: first.kernel, cell: 'c2', source: 'n' })
+    return session({ transport }, 'w-kept').execute({ named: first.kernel, cell: 'c2', source: 'n' })
   }
-  await assert.rejects(runSeenAs((_, before) => before), (error: any) => error.code === 'kernel:not_kept')
+  await assert.rejects(runSeenAs((_, before) => before), (error: KernelError) => error.code === 'kernel:not_kept')
   assert.equal(text((await runSeenAs(at(90))).reply), '7', 'someone else ran a cell meanwhile: this one ran, and says what it said')
 })
 
 test('a pending cell waits for delivery without polling and releases its listener on completion or abort', async () => {
   const listeners = new Set<() => void>()
-  let proc = { status: 'waiting', waitReason: 'http:r', step: 1 }
-  const transport = procTreeKernelTransport(({
-    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+  let proc: KernelProc = { status: 'waiting', waitReason: 'http:r', step: 1 }
+  const transport = procTreeKernelTransport({
+    onChange(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn) },
     async query() { return proc },
     async sync() { assert.fail('a wait must not drive another sync') },
-  } as any))
+  } as unknown as OsApp)
   assert.ok(transport.settled)
   const controller = new AbortController()
   const pending = transport.settled('k', { signal: controller.signal })
@@ -389,7 +428,7 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
   })
   assert.equal(kicked.yielded, true)
   assert.equal(kicked.reply, null)
-  assert.equal(tree.procs.get(kicked.kernel.pid).status, 'yielded')
+  assert.equal(present(tree.procs.get(kicked.kernel.pid)).status, 'yielded')
 
   // Peer B attaches to the same live shared kernel PID and cooperatively finishes quanta 2 & 3
   const progress: (KernelFetches | KernelQuantum)[] = []
@@ -412,7 +451,7 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
   assert.equal(text(finished.reply), '42')
 
   // Peer A can now run the next cell on top of Peer B's finished checkpoint seamlessly
-  const next = await peerA.execute({ named: (finished.kernel as import('../packages/wasm-os/src/notebook-kernel.ts').KernelName), cell: 'c3', source: 'base + 8' })
+  const next = await peerA.execute({ named: finished.kernel as KernelName, cell: 'c3', source: 'base + 8' })
   assert.equal(text(next.reply), '50')
 
   // Single-call multi-quantum execution also works end-to-end when yieldAfterFirst is false
@@ -471,7 +510,7 @@ test('createKernelCoprocessor avoids duplicate work via baton leases and takes o
   cpB2.stop()
   assert.equal(cpB2.stepsTaken, 3, 'Peer B deterministically finished all 3 remaining quanta')
   const proc = await tree.transport.get(kicked.kernel.pid)
-  assert.equal(proc.status, 'waiting')
+  assert.equal(present(proc).status, 'waiting')
   assert.equal(text(kernelReply(proc, kicked.requestId)), '15')
 })
 
@@ -516,15 +555,15 @@ test('a coprocessor sees another participant\'s lease over signals and does not 
   const held = new Promise(resolve => { release = () => resolve(undefined) })
   const steps = { ada: 0, bo: 0 }
   const events: CoprocessorEvent[] = []
-  const peer = (name, kernel, wait, onStatus) => createKernelCoprocessor({
+  const peer = (name: 'ada' | 'bo', kernel: ReturnType<typeof session>, wait: Promise<unknown> | undefined, onStatus: ((event: CoprocessorEvent) => void) | undefined) => createKernelCoprocessor({
     session: { stepOnce: async (pid, options) => { steps[name] += 1; await wait; return kernel.stepOnce(pid, options) } },
     transport: tree.transport, pid: kicked.kernel.pid, peerId: name, by: name, signals, now: () => 10_000, onStatus,
   })
   let heard = () => {}
   const lease = new Promise(resolve => { heard = () => resolve(undefined) })
-  const second = peer('bo', bo, undefined, event => { events.push(event); if (event.event === 'peer-stepping') heard() })
+  const second = peer('bo', bo, undefined, (event: CoprocessorEvent) => { events.push(event); if (event.event === 'peer-stepping') heard() })
   // Bo listens before Ada claims; its first look is at a kernel with nothing to step.
-  const process = tree.procs.get(kicked.kernel.pid)
+  const process = present(tree.procs.get(kicked.kernel.pid))
   const yielded = process.status
   process.status = 'waiting'
   second.start()
@@ -550,7 +589,7 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   const descB = root('program-b')
   let spawns = 0
   let forks = 0
-  const countingTransport = {
+  const countingTransport: KernelTransport = {
     ...tree.transport,
     apply(updates, opts) {
       for (const u of updates) {
@@ -571,9 +610,9 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   assert.equal(spawns, 1, 'template booted exactly once')
   assert.equal(forks, 1, 'first notebook forked from template in O(1)')
   assert.equal(first.kernel.forkedFromTemplate, true)
-  assert.equal(tree.procs.get(KERNEL_TEMPLATE_PID).permissions.deliver, 'admins', 'explicit template must stay protected')
+  assert.equal(present(tree.procs.get(KERNEL_TEMPLATE_PID)).permissions.deliver, 'admins', 'explicit template must stay protected')
   assert.deepEqual(tree.commits.find(c => c.includes('fork')), ['fork', 'setPermissions', 'deliver'], 'child permissions and initial cell execute atomically in one fact')
-  assert.equal(tree.procs.get(first.kernel.pid).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
+  assert.equal(present(tree.procs.get(first.kernel.pid)).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
   assert.equal(text(first.reply), '10')
 
   // Second notebook in another window reuses the exact same template with ZERO spawns
@@ -596,7 +635,7 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   const spawned = await s2.spawn()
   assert.equal(spawned.forkedFromTemplate, true)
   assert.deepEqual(tree.commits.at(-1), ['fork', 'setPermissions'], 'child permissions must be restored atomically')
-  assert.equal(tree.procs.get(spawned.pid).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
+  assert.equal(present(tree.procs.get(spawned.pid)).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
 
   // Guard 1: a template with a DIFFERENT descriptorRef (e.g. after Python upgrade) is rejected
   const tplProc = await countingTransport.get(KERNEL_TEMPLATE_PID)
@@ -608,7 +647,7 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   })
   await assert.rejects(
     sUpgraded.warmTemplate(KERNEL_TEMPLATE_PID),
-    (err: any) => err.code === 'kernel:template_dirty',
+    (err: KernelError) => err.code === 'kernel:template_dirty',
     'warmTemplate refuses an existing mismatched template',
   )
   // spawn() falls back cleanly to a cold spawn on mismatch
@@ -619,7 +658,7 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   // Guard 2: a template that already ran a cell (even if a fake ready frame followed) is rejected
   const dirty = {
     ...tplProc,
-    stdout: tplProc.stdout +
+    stdout: present(tplProc).stdout +
       frame({ type: 'execute_reply', id: 'r1', cell: 'c1', status: 'ok', execution_count: 1, outputs: [] }) +
       frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 1 }),
   }
@@ -653,7 +692,7 @@ print(json.dumps({'streamed_raw': streamed_raw, 'reply_stream': reply_stream, 'p
   assert.deepEqual(parsed.reply_plain.outputs, [{ output_type: 'stream', name: 'stdout', text: 'quiet\n' }])
 
   // With stream: true, incremental progress frames arrive in order and summarize cleanly
-  const fakeProc = ({ status: 'yielded', step: 2, checkpointRoot: root(2), stdout: parsed.streamed_raw } as any)
+  const fakeProc: KernelProc = { status: 'yielded', step: 2, checkpointRoot: root(2), stdout: parsed.streamed_raw }
   const events = kernelProgress(fakeProc, 's1')
   assert.equal(events.length, 3)
   const summary = summarizeProgress(events)
@@ -676,22 +715,25 @@ print(json.dumps({'streamed_raw': streamed_raw, 'reply_stream': reply_stream, 'p
 })
 
 test('kernel callers receive the failing update reason when earlier updates rolled back', async () => {
-  const transport = procTreeKernelTransport(({} as any), { simulate: async () => ({ outcomes: [
+  const transport = procTreeKernelTransport({} as unknown as OsApp, { simulate: async () => ({ outcomes: [
     { outcome: 'rejected', reason: 'ATOMIC_FACT_ROLLED_BACK' },
     { outcome: 'rejected', reason: 'proc:compute_denied' },
   ] }) })
-  await assert.rejects(transport.apply(([{}, {}] as any), { check() {} }),
-    (error: any) => error.code === 'kernel:refused' && error.reason === 'proc:compute_denied')
+  await assert.rejects(transport.apply([
+    { topic: 'procs', command: 'step', input: { command: 'step', arguments: {} } },
+    { topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: {} } },
+  ], { check() {} }),
+    (error: KernelError) => error.code === 'kernel:refused' && error.reason === 'proc:compute_denied')
 })
 
 test('coprocessor reserves the read and stops before stepping a late checkpoint', async () => {
-  const { promise: checkpoint, resolve: release }: PromiseWithResolvers<unknown> = Promise.withResolvers()
+  const { promise: checkpoint, resolve: release }: PromiseWithResolvers<KernelProc> = Promise.withResolvers()
   let reads = 0
   let steps = 0
   const runner = createKernelCoprocessor({
     pid: 'late', peerId: 'reader',
-    transport: ({ get() { reads++; return checkpoint } } as any),
-    session: ({ stepOnce() { steps++; return { stepped: true } } } as any),
+    transport: { get() { reads++; return checkpoint } } as unknown as KernelTransport,
+    session: { async stepOnce() { steps++; return { proc: null, basis: null, stepped: true, waiting: false, yielded: false } } },
   })
   const pending = runner.tick()
   const overlap = runner.tick()

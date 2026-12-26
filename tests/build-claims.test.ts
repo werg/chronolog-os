@@ -8,13 +8,13 @@ import test from 'node:test'
 import { ccBuildSpec } from '../packages/wasm-os/src/build-claims.ts'
 import { present } from './present.ts'
 
-const file = (hex, size = 10) => ({ kind: 'file', contentRef: `cas:sha256-${hex.repeat(64)}`, size })
+const file = (hex: string, size = 10) => ({ kind: 'file', contentRef: `cas:sha256-${hex.repeat(64)}`, size })
 const A = file('a'), B = file('b'), H = file('c')
 const IMAGE = 'image-1'
 const DIR = { kind: 'dir', contentRef: null, size: 0 }
 const EMPTY = { kind: 'file', contentRef: null, size: 0 }
-const link = target => ({ kind: 'symlink', contentRef: null, size: target.length, target })
-const compile = (cwd, reads, extra = {}) => ccBuildSpec({ argv: ['cc', 'hello.c', '-o', 'hello'], cwd, image: IMAGE, reads, output: `${cwd}/hello`, ...extra })
+const link = (target: string) => ({ kind: 'symlink', contentRef: null, size: target.length, target })
+const compile = (cwd: string, reads: Record<string, unknown>, extra: Record<string, unknown> = {}) => ccBuildSpec({ argv: ['cc', 'hello.c', '-o', 'hello'], cwd, image: IMAGE, reads: reads as Parameters<typeof ccBuildSpec>[0]['reads'], output: `${cwd}/hello`, ...extra })
 
 test('the same inputs in another folder are the same build; the output is not an input', async () => {
   const ada = present(await compile('/mnt/home/ada/p', { '/mnt/home/ada/p/hello.c': A, '/mnt/home/ada/p/greet.h': H, '/mnt/home/ada/p/hello': B }))

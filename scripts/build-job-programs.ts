@@ -124,7 +124,14 @@ function pythonInterpreter() {
  * with its package, binary and bytes (`readBinary(attr, binary)`). A name two packages provide is
  * the first one's, as in the image.
  */
-export function terminalCommands(image: any, readBinary: (attr: string, binary: string) => Uint8Array<ArrayBuffer>) {
+export interface TerminalCommandImage {
+  packages: {
+    attr: string
+    commands: { name: string; aliasOf?: string }[]
+  }[]
+}
+
+export function terminalCommands(image: TerminalCommandImage, readBinary: (attr: string, binary: string) => Uint8Array<ArrayBuffer>) {
   const seen = new Set()
   const out: { name: string, attr: string, binary: string, bytes: Uint8Array }[] = []
   for (const pkg of image.packages) {

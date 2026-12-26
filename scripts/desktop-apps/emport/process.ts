@@ -4,18 +4,31 @@
 // { frames, events }: the events enter the first frame and every frame ends
 // at an idle stack. Effectful imports trap, so a finished command has no
 // external effects. Cost counts frames; the capture does not meter instructions.
-export function emscriptenInstances(open, { maxFrames = 3600, observe = capture => capture.stateDigest() } = {}) {
+interface CapturedInstance {
+  restore: (state: Uint8Array) => void
+  frame: (events: unknown[]) => void
+  save: () => Uint8Array
+  stateDigest: () => string
+}
+interface InstanceCommand {
+  frames?: number
+  events?: unknown[]
+}
+export function emscriptenInstances<TOptions = unknown>(
+  open: (options: TOptions) => Promise<{ capture: CapturedInstance, close?: () => void | Promise<void> }>,
+  { maxFrames = 3600, observe = (capture: CapturedInstance) => capture.stateDigest() } = {},
+) {
   if (typeof open !== 'function' || !Number.isSafeInteger(maxFrames) || maxFrames < 1 || typeof observe !== 'function') {
     throw new Error('emport: invalid process')
   }
-  return async options => {
+  return async (options: TOptions) => {
     const { capture, close } = await open(options)
     return {
-      async restore(state) {
+      async restore(state: Uint8Array) {
         capture.restore(state)
         return { rest: true, effects: [], cost: 0 }
       },
-      async apply(command, { signal, remaining = maxFrames }: { signal?: any, remaining?: any } = {}) {
+      async apply(command: InstanceCommand, { signal, remaining = maxFrames }: { signal?: AbortSignal, remaining?: number } = {}) {
         const frames = command?.frames ?? 1
         const events = command?.events ?? []
         if (!command || typeof command !== 'object' || !Number.isSafeInteger(frames) || frames < 1 || frames > maxFrames ||

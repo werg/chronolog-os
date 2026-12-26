@@ -24,9 +24,9 @@ const fileBufferLimit = 32 * 1024 * 1024
 const mapLumps = ['THINGS', 'LINEDEFS', 'SIDEDEFS', 'VERTEXES', 'SEGS',
   'SSECTORS', 'NODES', 'SECTORS', 'REJECT', 'BLOCKMAP']
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
-function inspectWad(wad) {
+function inspectWad(wad: Buffer) {
   if (sha256(wad) !== wadDigest) throw new Error('Freedoom Phase 2 WAD SHA-256 mismatch')
   if (wad.length < 12 || wad.toString('ascii', 0, 4) !== 'IWAD') {
     throw new Error('Expected the upstream Freedoom Phase 2 IWAD')
@@ -69,7 +69,7 @@ function inspectWad(wad) {
   return { map: 'MAP01', playerStarts }
 }
 
-export async function build(out) {
+export async function build(out: string) {
   const scratch = ownedTempDir('chronolog-freedoom-')
   const destination = resolve(out, 'doom-data')
   try {
@@ -82,7 +82,7 @@ export async function build(out) {
     if (sha256(await readFile(archive)) !== archiveDigest) {
       throw new Error('Freedoom release archive SHA-256 mismatch')
     }
-    async function extract(file) {
+    async function extract(file: string): Promise<Buffer> {
       const {stdout} = await run('unzip', ['-p', archive, release + '/' + file],
         {encoding: 'buffer', maxBuffer: fileBufferLimit})
       return stdout
@@ -110,13 +110,13 @@ export async function build(out) {
   }
 }
 
-export async function embed(directory, destination) {
+export async function embed(directory: string, destination: string) {
   const wad = await readFile(join(directory, wadFile))
   inspectWad(wad)
   const compressed = gzipSync(wad, {level: 9})
   const encoded = compressed.toString('base64')
   const parts = Math.ceil(encoded.length / pieceSize)
-  const licenses = { release: version, source: `${upstream}/tag/v${version}`, files: {} }
+  const licenses: { release: string, source: string, files: Record<string, string> } = { release: version, source: `${upstream}/tag/v${version}`, files: {} }
   for (const file of notices) licenses.files[file] = await readFile(join(directory, file), 'utf8')
   await mkdir(destination, {recursive: true})
   for (let i = 0; i < parts; i++) {

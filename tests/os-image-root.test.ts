@@ -13,11 +13,12 @@ import { createLogIdentity, LogService } from '@chronolog/peer-session'
 import { contentInStore } from '@chronolog/peer-session/log-service'
 import { ContentAddressedStore, MemoryBytesStore, readWasiImage } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.ts'
+import type { OsConfig } from '../packages/wasm-os/src/shapes.ts'
 import { createOsTestSession } from './helpers.ts'
 import { tempDir } from './temp-dir.ts'
 import { present } from './present.ts'
 
-const hashOf = ref => ref.slice('cas:sha256-'.length)
+const hashOf = (ref: string) => ref.slice('cas:sha256-'.length)
 
 test('the files npm packs (the image tarball) give the same image root as the checkout', { timeout: 300_000 }, async t => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -32,7 +33,7 @@ test('the files npm packs (the image tarball) give the same image root as the ch
       writeFileSync(join(names, path), entry.name === 'package.json' || entry.name.endsWith('ignore') ? readFileSync(join(PREINSTALLED_DIR, path)) : '')
     }
   }
-  const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: names, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))[0].files.map(f => f.path)
+  const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: names, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))[0].files.map((f: { path: string }) => f.path)
   const copy = tempDir(t, 'os-image-root-')
   for (const path of packed) {
     mkdirSync(dirname(join(copy, path)), { recursive: true })
@@ -42,19 +43,20 @@ test('the files npm packs (the image tarball) give the same image root as the ch
 })
 
 /** A host's log service: its pages' own store, plus one shared copy of the image (as a Tendriller host keeps). */
-function watched(host, traffic) {
+type Traffic = { put: string[], putBytes: number, got: string[], gotBytes: number }
+function watched(host: LogService, traffic: Traffic) {
   return new Proxy(host, {
     get(target, prop) {
-      if (prop === 'putContent') return async request => {
+      if (prop === 'putContent') return async (request: Parameters<LogService['putContent']>[0]) => {
         for (const node of request.body.nodes) { traffic.put.push(node.hash); traffic.putBytes += node.encoded.byteLength }
         return target.putContent(request)
       }
       // Small fresh diffs ride inline on submitEntries instead of a separate putContent
-      if (prop === 'submitEntries') return async (logId, params) => {
+      if (prop === 'submitEntries') return async (logId: Parameters<LogService['submitEntries']>[0], params: Parameters<LogService['submitEntries']>[1]) => {
         for (const node of params.content?.body.nodes ?? []) { traffic.put.push(node.hash); traffic.putBytes += node.encoded.byteLength }
         return target.submitEntries(logId, params)
       }
-      if (prop === 'getContent') return async (...args) => {
+      if (prop === 'getContent') return async (...args: Parameters<LogService['getContent']>) => {
         const got = await target.getContent(...args)
         for (const node of got.nodes) { traffic.got.push(node.hash); traffic.gotBytes += node.encoded.byteLength }
         return got
@@ -64,7 +66,7 @@ function watched(host, traffic) {
     },
   })
 }
-const traffic = () => ({ put: ([] as string[]), putBytes: 0, got: ([] as string[]), gotBytes: 0 })
+const traffic = (): Traffic => ({ put: [], putBytes: 0, got: [], gotBytes: 0 })
 
 test('a device without the image creates an OS from the root alone, uploading only the descriptor it made; a second page likewise; a run fetches only its command', { timeout: 300_000 }, async t => {
   const shared = new MemoryBytesStore()
@@ -93,9 +95,9 @@ test('a device without the image creates an OS from the root alone, uploading on
     const created = await createOs(page.app, { name: 'dev', image: root.ref })
     session.fetchContent = fetchContent
     assert.equal(created.descriptor, root.descriptor, `${name}: the default limits give the root's own descriptor`)
-    const bound = (page.app.session.authority.latest().registers.bindings.get('os/dev') as any) // its config is a JSON value
-    assert.equal(bound.config.osImage, root.ref, `${name}: the binding names the image root`)
-    assert.deepEqual(JSON.parse(JSON.stringify(bound.config.jobs)), root.jobs)
+    const boundConfig = present(page.app.session.authority.latest().registers.bindings.get('os/dev')).config as OsConfig
+    assert.equal(boundConfig.osImage, root.ref, `${name}: the binding names the image root`)
+    assert.deepEqual(JSON.parse(JSON.stringify(boundConfig.jobs)), root.jobs)
     // It builds the descriptor itself and holds nothing below it, so Chronolog sends so small a graph
     // without asking what the host holds: that one node, and no other of the image.
     assert.deepEqual(seen.put.filter(hash => imageNodes.has(hash)), [hashOf(root.descriptor)], `${name}: of the image the page uploads only its descriptor`)

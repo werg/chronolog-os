@@ -9,7 +9,7 @@ import { fixPuzzleMenu } from './puzzle-menu.ts'
 import { installPuzzleTheme } from './puzzle-theme.ts'
 import { installDesktopBridge } from './bridge.ts'
 
-export async function embed(directory, destination) {
+export async function embed(directory: string, destination: string) {
   const script = await readFile(join(directory, 'play/fifteen.js'))
   if (!script.includes('chronologDesktop')) throw Error('Rebuild puzzles with checkpoint support first.')
   // A consistent opening gives the demo a repeatable first move (9 slides left).
@@ -20,7 +20,7 @@ export async function embed(directory, destination) {
     Buffer.from('"#4x4:8,11,3,6,14,13,4,2,0,9,12,10,5,1,7,15"'),
     script.subarray(start + argument.length)])
   const notices = await readFile(join(directory, 'licenses.txt'), 'utf8')
-  const escape = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+  const escape = (s: string) => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
   // The menu bar becomes a valid list (puzzle-menu.ts); the page and its script change together
   const menu = fixPuzzleMenu(await readFile(join(directory, 'play/fifteen.html'), 'utf8'), demo, 'fifteen')
   const page = menu.html

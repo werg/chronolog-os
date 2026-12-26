@@ -20,11 +20,11 @@ const gun = [[24, 0], [22, 1], [24, 1], [12, 2], [13, 2], [20, 2], [21, 2], [34,
   [17, 5], [22, 5], [24, 5], [10, 6], [16, 6], [24, 6], [11, 7], [15, 7], [12, 8], [13, 8]]
 
 // The reference: the same header, cells and op semantics, written for clarity.
-function model(width, height) {
+function model(width: number, height: number) {
   const cells = new Uint8Array(width * height)
   const h = { generation: 0, paused: 0, tick: 0, period: 2, phase: 0 }
   let stepping = false
-  const plot = (x, y, alive) => {
+  const plot = (x: number, y: number, alive: boolean) => {
     const i = (y % height) * width + (x % width)
     cells[i] = alive ? (cells[i] || 1) : 0
   }
@@ -41,7 +41,7 @@ function model(width, height) {
     h.generation++
   }
   return {
-    apply(op, x, y, a, b) {
+    apply(op: number, x: number, y: number, a: number, b: number) {
       x %= width; y %= height
       if (op === 1 || op === 2) {
         let x1 = a % width, y1 = b % height
@@ -85,18 +85,18 @@ function model(width, height) {
   }
 }
 
-function fnv(bytes) {
+function fnv(bytes: Uint8Array) {
   let hash = 0xcbf29ce484222325n
   for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
   return hash.toString(16).padStart(16, '0')
 }
 
-function random(seed) {
+function random(seed: number) {
   let s = seed >>> 0 || 1
-  return n => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s % n }
+  return (n: number) => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s % n }
 }
 
-async function engineModule(t) {
+async function engineModule(t: { after(run: () => unknown): void }) {
   const directory = tempDir(t, 'chronolog-life-')
   const built = await buildLifeEngine(directory)
   const life = await import(pathToFileURL(join(directory, 'life-engine.mjs')).href)

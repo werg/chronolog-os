@@ -10,15 +10,16 @@ import { LogApplicationSession, LogService, admitPrincipal, createLog, createLog
 import { MemoryBytesStore } from '@chronolog/records'
 import { claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.ts'
 import { fileHistory, pathProvenance } from '../packages/wasm-os/src/provenance.ts'
-import { quickSettlement } from './helpers.ts'
+import { quickSettlement, type DeriveOptions } from './helpers.ts'
+import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 import { present } from './present.ts'
 
-async function openRoom(t) {
+async function openRoom(t: test.TestContext) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
-  const open = async (identity, derive: import('./helpers.ts').DeriveOptions = { policy: { mode: 'execute' }, attest: true }, store = new MemoryBytesStore()) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, derive: DeriveOptions = { policy: { mode: 'execute' }, attest: true }, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0, prefetch: false, derive })
     t.after(() => app.close())
     await app.sync()
@@ -33,24 +34,24 @@ async function openRoom(t) {
   await claimOsAccount(bob, { name: 'dev', accountName: 'bob' })
   await ada.sync()
   return { ada, bob, keys: { ada: creator.id, bob: bobId.id }, open,
-    trusting: (identity, store) => open(identity, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }, store) }
+    trusting: (identity: ReturnType<typeof createLogIdentity>, store: MemoryBytesStore) => open(identity, { policy: { mode: 'trust', trustedSigners: '*', threshold: 1 } }, store) }
 }
 
-const asks = app => (topic, input) => app.query(topic, input)
+const asks = (app: OsApp) => (topic: string, input?: unknown) => app.query(topic, input)
 const OS = { os: 'os/dev' }
 
 test('a file written by a command resolves to that command, its author and time, on every replica', async t => {
   const { ada, bob, keys, trusting } = await openRoom(t)
   const first = await runOnOs(ada, { name: 'dev', cmd: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', operationId: 'write-notes' })
   assert.equal(first.result?.exitCode, 0, first.code ?? first.result?.stderr)
-  const row = await ada.query('os/dev', { query: 'result', operationId: 'write-notes' })
+  const row = await ada.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'write-notes' })
   assert.equal(row.operationId, 'write-notes', 'a run keeps the id it was submitted with')
   assert.match(row.opId, /^[0-9a-f]{64}$/u, 'and has one that no other command shares')
   assert.deepEqual(row.wrote, ['/shared', '/shared/notes.txt'])
   assert.deepEqual(await ada.query('os/dev', { query: 'result', opId: row.opId }), row, 'that id finds the same run')
   // The run also names the signed fact that carried it, as history and a moment link name it
   const runs = (await ada.history({ topics: ['os/dev'] })).commands
-    .filter(c => c.parts.some(p => p.topic === 'os/dev' && (p.command ?? (p.input as any)?.command) === 'run' && p.outcome === 'accepted'))
+    .filter(c => c.parts.some(p => p.topic === 'os/dev' && (p.command ?? (p.input as { command?: string } | undefined)?.command) === 'run' && p.outcome === 'accepted'))
   assert.equal(row.factId, runs[0].factId, 'a run names the fact that ran it')
   assert.notEqual(row.factId, row.opId, "the fact's id is not the write's id")
 
@@ -68,7 +69,7 @@ test('a file written by a command resolves to that command, its author and time,
   const second = await runOnOs(bob, { name: 'dev', cmd: 'echo more >> notes.txt', cwd: '/mnt/shared', operationId: 'append-notes' })
   assert.equal(second.result?.exitCode, 0, second.code ?? second.result?.stderr)
   await ada.sync()
-  const appended = await ada.query('os/dev', { query: 'result', operationId: 'append-notes' })
+  const appended = await ada.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'append-notes' })
   const now = present(await pathProvenance(asks(ada), '/shared/notes.txt', OS))
   assert.deepEqual([now.version, now.author, now.createdBy, now.user, now.command, now.cwd, now.atMs, now.opId, now.factId],
     [2, keys.bob, keys.ada, 'bob', 'echo more >> notes.txt', '/mnt/shared', appended.timeMs, appended.opId, appended.factId])
@@ -76,8 +77,8 @@ test('a file written by a command resolves to that command, its author and time,
   const bobRead = appended.result.reads
   assert.ok(bobRead && typeof bobRead === 'object', 'a run keeps its drive read set')
   assert.deepEqual(Object.keys(bobRead['/mnt/shared/notes.txt'] ?? {}).sort(), ['contentRef', 'kind', 'size'])
-  assert.deepEqual([bobRead['/mnt/shared/notes.txt'].kind, bobRead['/mnt/shared/notes.txt'].size], ['file', 6])
-  assert.equal(typeof bobRead['/mnt/shared/notes.txt'].contentRef, 'string')
+  assert.deepEqual([bobRead['/mnt/shared/notes.txt']?.kind, bobRead['/mnt/shared/notes.txt']?.size], ['file', 6])
+  assert.equal(typeof bobRead['/mnt/shared/notes.txt']?.contentRef, 'string')
   assert.deepEqual(second.result.reads, bobRead, 'the OS bridge returns the same reads the topic kept')
   assert.deepEqual(present((await pathProvenance(asks(ada), '/shared/notes.txt', OS))).reads, bobRead, "a file's provenance names what its command read")
   assert.ok(Object.keys(bobRead).every(path => path === '/mnt' || path.startsWith('/mnt/')), 'reads are named by their path in the OS')
@@ -115,7 +116,7 @@ test('a file written by a command resolves to that command, its author and time,
     await replica.caughtUp()
     assert.deepEqual(await pathProvenance(asks(replica), '/shared/notes.txt', OS), now)
     assert.deepEqual(await fileHistory(asks(replica), '/shared/notes.txt', OS), history)
-    assert.deepEqual((await replica.query('os/dev', { query: 'result', operationId: 'append-notes' })).result.reads, bobRead, 'every replica keeps the same reads')
+    assert.deepEqual((await replica.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'append-notes' })).result.reads, bobRead, 'every replica keeps the same reads')
   }
   await visitor.close()
   const reopened = await trusting(reader, store)

@@ -21,40 +21,53 @@ import type { ProgramLimits } from '../packages/wasm-os/src/shapes.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const AUTOPORT = join(ROOT, 'packages/nix-autoport')
-const json = value => JSON.stringify(value, null, 2) + '\n'
+const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 /** The eval-only verdict first; a pinned target without a source scan goes straight to its build. */
-const predicted = (scan, target = (undefined as string | undefined)) => !scan && target !== undefined ? null : attr => check(attr, { cwd: ROOT, scan })
+const predicted = (scan: boolean, target: string | undefined = undefined) => !scan && target !== undefined ? null : (attr: string) => check(attr, { cwd: ROOT, scan })
 
-function category(row) {
+interface AutoportRow {
+  attr: string
+  verdict?: string
+  target: string | null
+  predicted?: { wasi?: { blockers?: { kind: string }[] } }
+  build?: { ok: false; failure: BuildFailure; outPath?: string } | { ok: true; outPath: string; narHash?: string | null }
+  built?: unknown
+  validation?: { ok: boolean; errors: string[]; binaries: { bytes: number; errors: string[] }[] }
+  smoke?: { pass: boolean; commands: Record<string, { tries: { firstLine?: string; reason?: string }[]; pass?: boolean }> }
+  output?: { nixpkgsRev?: string; overlaySha256?: string; primary?: string; data?: { bytes?: number }; binaries?: { compatStubs?: string[] }[] | number; dropped?: unknown; storePaths?: unknown; compatStubs?: string[] }
+  pkg?: unknown
+}
+
+function category(row: AutoportRow) {
   if (row.target === null) {
     const w = row.predicted?.wasi?.blockers?.[0]
     return w ? `predicted:${w.kind}` : 'predicted:other'
   }
-  if (!row.build?.ok) return row.build.failure.category
+  if (!row.build?.ok) return row.build?.failure.category ?? 'build'
   if (!row.validation?.ok) {
-    const forbidden = row.validation.binaries.flatMap(b => b.errors).join(' ').match(/import_forbidden:(\S+)/u)
+    const forbidden = row.validation?.binaries.flatMap(b => b.errors).join(' ').match(/import_forbidden:(\S+)/u)
     return forbidden ? `runtime-lacks:${forbidden[1]}` : 'validation'
   }
   if (!row.smoke?.pass) return 'smoke'
   return 'ok'
 }
 
-export function coverageTable(rows) {
+export function coverageTable(rows: readonly AutoportRow[]) {
   const lines = ['| attr | verdict | built | validated | smoke | category | detail |', '| --- | --- | --- | --- | --- | --- | --- |']
   for (const r of rows) {
     const detail = r.build?.ok === false ? `${r.build.failure.kind}: ${r.build.failure.detail ?? ''}${r.build.failure.dependency ? ` (in ${r.build.failure.dependency})` : ''}`
       : r.validation && !r.validation.ok ? JSON.stringify(r.validation.binaries.flatMap(b => b.errors)).slice(0, 120)
         : r.smoke ? (Object.entries(r.smoke.commands) as [string, { tries: { firstLine?: string, reason?: string }[] }][]).map(([n, s]) => `${n}: ${s.tries.at(-1)?.firstLine ?? s.tries.at(-1)?.reason ?? ''}`).join('; ').slice(0, 120)
-          : r.target === null ? (r.predicted.wasi.blockers.map(b => b.kind).join(', ') || '') : ''
-    const mark = v => v === undefined ? '-' : v ? 'yes' : 'no'
+          : r.target === null ? (r.predicted?.wasi?.blockers?.map(b => b.kind).join(', ') || '') : ''
+    const mark = (v: boolean | undefined) => v === undefined ? '-' : v ? 'yes' : 'no'
     lines.push(`| ${r.attr} | ${r.verdict} | ${mark(r.build?.ok)} | ${mark(r.validation?.ok)} | ${mark(r.smoke?.pass)} | ${category(r)} | ${detail.replace(/\|/gu, '\\|').replace(/\n/gu, ' ')} |`)
   }
   return lines.join('\n') + '\n'
 }
 
-export function summarize(rows) {
-  const count = f => rows.filter(f).length
-  const categories = {}
+export function summarize(rows: readonly AutoportRow[]) {
+  const count = (f: (r: AutoportRow) => unknown) => rows.filter(f).length
+  const categories: Record<string, number> = {}
   for (const r of rows) categories[category(r)] = (categories[category(r)] ?? 0) + 1
   return {
     total: rows.length,
@@ -67,7 +80,7 @@ export function summarize(rows) {
   }
 }
 
-async function main(argv) {
+async function main(argv: string[]) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     target: { type: 'string' }, rebuild: { type: 'boolean' }, 'no-smoke': { type: 'boolean' }, 'no-scan': { type: 'boolean' },
     corpus: { type: 'string', default: join(AUTOPORT, 'corpus.json') }, jobs: { type: 'string', default: '1' },
@@ -75,7 +88,7 @@ async function main(argv) {
     'all-wasi': { type: 'boolean' },
   } })
   const [command, ...attrs] = positionals
-  const log = message => process.stderr.write(`# ${message}\n`)
+  const log = (message: string) => process.stderr.write(`# ${message}\n`)
   if (command === 'check') {
     const out = await checkMany(attrs, { cwd: ROOT, scan: !values['no-scan'] })
     process.stdout.write(json(out.length === 1 ? out[0] : out))
@@ -116,7 +129,7 @@ async function main(argv) {
       return row
     })
     if (!values['no-smoke']) await smokeRows(rows)
-    for (const r of rows) { delete r.built; delete r.pkg; if (r.output) r.output = { nixpkgsRev: r.output.nixpkgsRev, overlaySha256: r.output.overlaySha256, primary: r.output.primary, binaries: r.output.binaries.length, dropped: r.output.dropped, storePaths: r.output.storePaths, compatStubs: [...new Set(r.output.binaries.flatMap(b => b.compatStubs ?? []))] } }
+    for (const r of rows) { delete r.built; delete r.pkg; if (r.output) r.output = { nixpkgsRev: r.output.nixpkgsRev, overlaySha256: r.output.overlaySha256, primary: r.output.primary, binaries: r.output.binaries.length, dropped: r.output.dropped, storePaths: r.output.storePaths, compatStubs: [...new Set(r.output.binaries.flatMap((b: { compatStubs?: string[] }) => b.compatStubs ?? []))] } }
     const recipe = rows.find(r => r.output)?.output ?? null
     const doc = { format: 'chronolog-autoport-coverage/v1', corpus: list.length, summary: summarize(rows),
       recipe: recipe && { nixpkgsRev: recipe.nixpkgsRev, overlaySha256: recipe.overlaySha256 }, rows }
@@ -132,7 +145,7 @@ async function main(argv) {
 }
 
 /** Copy a store tree as plain files (symlinks resolved), writable by the owner, executables 0755. */
-function copyTree(from, to) {
+function copyTree(from: string, to: string) {
   const st = statSync(from)
   if (st.isDirectory()) {
     mkdirSync(to, { recursive: true })
@@ -140,16 +153,37 @@ function copyTree(from, to) {
   } else writeFileSync(to, readFileSync(from), { mode: st.mode & 0o111 ? 0o755 : 0o644 })
 }
 
+interface PreinstalledPackageEntry {
+  attr: string
+  target: string | null
+  pname: string
+  version: string
+  primary: string | null
+  narHash: string | null
+  data: string[]
+  commands: { name: string; sha256: string; bytes: number; aliasOf?: string; limits?: ProgramLimits }[]
+  [key: string]: unknown
+}
+
+interface PreinstalledSkippedEntry {
+  attr: string
+  target: string | null
+  reason: string | string[] | BuildFailure | { kind: string; detail: string }
+}
+
 // A partial rebuild may replace only one target. Derive each recipe from
 // the output actually copied, and claim one overlay only for a uniform set.
-export function preinstalledIndex(dir, { bytes, packages, skipped }: { bytes?: any, packages?: any, skipped?: any }) {
-  const overlays = new Set()
-  let nixpkgsRev
+export function preinstalledIndex(
+  dir: string,
+  { bytes, packages, skipped }: { bytes?: number; packages: PreinstalledPackageEntry[]; skipped?: PreinstalledSkippedEntry[] },
+) {
+  const overlays = new Set<string>()
+  let nixpkgsRev: string | undefined
   const indexed = packages.map(entry => {
     const output = JSON.parse(readFileSync(join(dir, entry.attr, 'autoport.json'), 'utf8'))
     nixpkgsRev ??= output.nixpkgsRev
     if (output.format !== 'chronolog-autoport-output/v1' || output.nixpkgsRev !== nixpkgsRev ||
-        !/^[0-9a-f]{40}$/u.test(nixpkgsRev) || !/^[0-9a-f]{64}$/u.test(output.overlaySha256) ||
+        !nixpkgsRev || !/^[0-9a-f]{40}$/u.test(nixpkgsRev) || !/^[0-9a-f]{64}$/u.test(output.overlaySha256) ||
         ['attr', 'target', 'pname', 'version', 'primary'].some(key => output[key] !== entry[key])) {
       throw new Error(`AUTOPORT_PREINSTALL_RECIPE:${entry.attr}`)
     }
@@ -168,8 +202,8 @@ export function preinstalledIndex(dir, { bytes, packages, skipped }: { bytes?: a
  * write the index the OS image reads (preinstalled.json).
  */
 async function preinstall(jobsCount = 1) {
-  const curated = JSON.parse(readFileSync(join(AUTOPORT, 'preinstall.json'), 'utf8'))
-  const log = message => process.stderr.write(`# ${message}\n`)
+  const curated = JSON.parse(readFileSync(join(AUTOPORT, 'preinstall.json'), 'utf8')) as Record<string, string[]>
+  const log = (message: string) => process.stderr.write(`# ${message}\n`)
   // Per-target lists, plain wasi first; an attribute appears in one list only (artifacts/<attr>).
   const jobs = ['wasi', 'wasi-posix'].flatMap(target => (curated[target] ?? []).map(attr => ({ attr, target })))
   const dup = jobs.find((j, i) => jobs.findIndex(k => k.attr === j.attr) !== i)
@@ -190,7 +224,7 @@ async function preinstall(jobsCount = 1) {
   const dir = join(AUTOPORT, 'artifacts')
   mkdirSync(dir, { recursive: true })
   const indexPath = join(AUTOPORT, 'preinstalled.json')
-  const previous = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, 'utf8')).packages : []
+  const previous = existsSync(indexPath) ? (JSON.parse(readFileSync(indexPath, 'utf8')).packages as { attr: string }[]) : []
   for (const attr of new Set([...previous.map(p => p.attr), ...jobs.map(j => j.attr)])) rmSync(join(dir, attr), { recursive: true, force: true })
   const packages: { attr: string, target: string | null, pname: string, version: string, primary: string | null, narHash: string | null, data: string[], commands: { name: string, sha256: string, bytes: number, aliasOf?: string, limits?: ProgramLimits }[] }[] = []
   const skipped: { attr: string, target: string | null, reason: string | string[] | BuildFailure | { kind: string, detail: string } }[] = []

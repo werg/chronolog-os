@@ -9,21 +9,25 @@ import { stripTypeScriptTypes } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
-import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService, type LogSubmission } from '@chronolog/peer-session'
+type LogSubmissionUpdate = LogSubmission['updates'][number]
 import { casRef, putBlobDag, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, claimOsAccount, createOs, prepareOsServiceBindings, runOnOs, setSudoRules, upgradeOsServices } from '../packages/wasm-os/src/os.ts'
 import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.ts'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS, type SudoRequest } from '../packages/wasm-os/src/accounts.ts'
+import type { OsApp } from '../packages/wasm-os/src/shapes.ts'
 import { openGuestWrites, quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
-const href = file => pathToFileURL(resolve(src, file)).href
-globalThis.__sudoTopicStubs = {
-  sha256: text => createHash('sha256').update(text).digest('hex'),
-  componentProgram: component => component,
-}
+const href = (file: string) => pathToFileURL(resolve(src, file)).href
+Object.assign(globalThis, {
+  __sudoTopicStubs: {
+    sha256: (text: string) => createHash('sha256').update(text).digest('hex'),
+    componentProgram: (component: unknown) => component,
+  },
+})
 const stubbed = stripTypeScriptTypes(readFileSync(resolve(src, 'os-services-topic.ts'), 'utf8'), { mode: 'strip' })
   .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__sudoTopicStubs')
   .replace("import { componentProgram } from 'chronolog/reducer'", 'const { componentProgram } = globalThis.__sudoTopicStubs')
@@ -36,39 +40,42 @@ const accounts = { ann: { user: 'ann', uid: 1001 }, bob: { user: 'bob', uid: 100
 const argv = ['chronolog', 'pkg', 'install', 'hello', `cas:sha256-${'1'.repeat(64)}`]
 
 // A unit harness: `os` is the OS topic state the sudo reducer reads in the same fact.
-function harness({ minQuorum, voters }: { minQuorum?: any, voters?: any } = {}) {
-  let state: { requests: Record<string, SudoRequest & { id: string, quorum?: number, [key: string]: unknown }> } | null = null
+type HarnessExtra = { opId?: string, operationId?: string, at?: number, tx?: Record<string, unknown> }
+type HarnessUpdate = { topic: string, input: Record<string, unknown> }
+type HarnessState = { requests: Record<string, SudoRequest & { id: string, quorum?: number, [key: string]: unknown }> }
+function harness({ minQuorum, voters }: { minQuorum?: number, voters?: string } = {}) {
+  let state: HarnessState | null = null
   const os = { accounts }
-  let ran: any = null
+  let ran: Record<string, unknown> | null = null
   const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
   /** The deadlines this topic named, as the fold keeps them */
   const deadlines: Set<number> = new Set()
-  const ctx = (at: number) => ({ config, topic: name => name === 'os/dev' ? os : null, resultOf: i => i === 0 ? ran : null,
+  const ctx = (at: number) => ({ config, topic: (name: string) => name === 'os/dev' ? os : null, resultOf: (i: number) => i === 0 ? ran : null,
     deadline: (time: number) => { deadlines.add(time); return time },
     before: (time: number) => {
       assert.ok(deadlines.has(time), 'a rule goes only by a deadline the topic named')
       return at < time
     } })
-  const act = (account, action, args, extra: { opId?: string, operationId?: string, at?: number, tx?: Record<string, unknown> } = {}) => {
+  const act = (account: string, action: string, args: Record<string, unknown>, extra: HarnessExtra = {}) => {
     const tx = { author: 'k'.repeat(64), account, opId: extra.opId ?? `op-${account}-${action}`, operationId: extra.operationId ?? 'o',
       authorTimestampMs: extra.at ?? T0, clockMs: T0, updateIndex: 0, payload: { action, ...args }, ...extra.tx }
     const result = sudo.reduce(state, tx, ctx(tx.authorTimestampMs))
     if (result.ok) state = result.state
     return result.ok ? 'ok' : result.code
   }
-  const request = (account, quorum, extra?) => {
+  const request = (account: string, quorum: number, extra?: HarnessExtra) => {
     assert.equal(act(account, 'request', { argv, cwd: '/mnt', quorum }, extra), 'ok')
     return Object.values(present(state).requests).at(-1)!.id
   }
   // The fact a requester's tab submits: [os/dev run, sudo execute]. `row` is the
   // OS topic's record of that run, as a granted root run answers it.
-  const execute = (account, id, { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index }: { row?: Record<string, any>, at?: any, opId?: string, updates?: any, index?: any } = {}) => {
+  const execute = (account: string, id: string, { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index }: { row?: Record<string, unknown>, at?: number, opId?: string, updates?: HarnessUpdate[], index?: number } = {}) => {
     const root = { opId, principal: account, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
     ran = root
     updates ??= [{ topic: 'os/dev', input: { command: root.command } }, { topic: 'sudo', input: { command: 'execute', arguments: { id } } }]
     return act(account, 'execute', { id }, { opId, operationId: opId, at, tx: { updates, updateIndex: index ?? updates.length - 1 } })
   }
-  return { act, request, execute, get: id => present(state).requests[id] }
+  return { act, request, execute, get: (id: string) => present(state).requests[id] }
 }
 
 test('a sudo vote closes at its deadline, and the bound minimum quorum raises a low one', () => {
@@ -87,7 +94,7 @@ test('an anonymous guest neither asks for root nor votes unless the binding lets
   // The runtime marks a guest's fact with tx.guest: account null when it carries no sign-in
   const anon = { tx: { guest: { account: null } } }
   const signedIn = { tx: { guest: { account: 'github:cat' } } }
-  const ask = (h, account, quorum, extra?) => h.act(account, 'request', { argv, cwd: '/mnt', quorum }, extra)
+  const ask = (h: ReturnType<typeof harness>, account: string, quorum: number, extra?: HarnessExtra) => h.act(account, 'request', { argv, cwd: '/mnt', quorum }, extra)
 
   // Default (signed-in): alone and anonymous, quorum 1 was instant root; now it is refused
   const h = harness()
@@ -132,14 +139,14 @@ test('an approval executes only at the end of its own root run, and only for a b
 
 // ---- The whole path on a real log ----
 
-const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+const update = (topic: string, command: string, args: Record<string, unknown>) => ({ topic, command, input: { command, arguments: args } })
 
-async function openRoom(t, now = Date.now): Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }> {
+async function openRoom(t: test.TestContext, now = Date.now): Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }> {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
-  const open = async (identity, policy: import('./helpers.ts').DerivePolicy = { mode: 'execute' }) => {
+  const open = async (identity: ReturnType<typeof createLogIdentity>, policy: import('./helpers.ts').DerivePolicy = { mode: 'execute' }) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, prefetch: false, now, derive: { policy } })
     t.after(() => app.close())
@@ -150,7 +157,7 @@ async function openRoom(t, now = Date.now): Promise<{ admin: LogApplicationSessi
   await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
   await bindOsServices(admin, { name: 'dev', mail: null })
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
-  const peers = ({} as Record<string, any>) // bob and cat
+  const peers: Record<string, LogApplicationSession> = {} // bob and cat
   const keys: Record<string, string> = {}
   for (const name of ['bob', 'cat']) {
     const identity = createLogIdentity()
@@ -161,8 +168,8 @@ async function openRoom(t, now = Date.now): Promise<{ admin: LogApplicationSessi
   }
   for (const app of [admin, ...Object.values(peers)]) await app.sync()
   // A replica that re-executes every command, and one that trusts bob's signed execution claims.
-  return ({ admin, ...peers, open: () => open(creator), stranger: () => open(createLogIdentity()),
-    trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) } as any)
+  return { admin, bob: peers.bob, cat: peers.cat, open: () => open(creator), stranger: () => open(createLogIdentity()),
+    trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) }
 }
 
 test('a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', async t => {
@@ -180,19 +187,19 @@ test('a fresh OS and its pending account services share one binding batch and pr
   const module = casRef(await admin.cas.put(new TextEncoder().encode(
     'export default { reduce(state) { return { ok: true, state }; }, query(state) { return state; } }'
   ), [], 'public'))
-  const options = { minQuorum: 2, voters: 'members', pendingAccounts: true }
+  const options = { minQuorum: 2, voters: 'members' as const, pendingAccounts: true }
   const batches: (string | readonly string[])[][] = []
   const bindTopics = admin.session.bindTopics.bind(admin.session)
   admin.session.bindTopics = async list => {
     batches.push(list.map(binding => binding.topic))
     return bindTopics(list)
   }
-  await bindInstalledOs(admin, ({ topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
-    alsoBind: () => prepareOsServiceBindings(admin, options) } as any))
+  await bindInstalledOs(admin, { topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
+    alsoBind: () => prepareOsServiceBindings(admin, options) } as unknown as Parameters<typeof bindInstalledOs>[1])
   assert.deepEqual(batches, [['os/dev', 'mail', 'sudo']])
   await assert.rejects(() => prepareOsServiceBindings(admin, options), /OS_SERVICE_TOPICS_INVALID/)
-  const read = app => [...app.session.authority.latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
-    .map(([topic, { config }]) => [topic, { ...config }])
+  const read = (app: LogApplicationSession) => [...present(app.session.authority).latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
+    .map(([topic, { config }]) => [topic, { ...(config as Record<string, unknown>) }])
   const expected = [
     ['mail', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], clockBehindMs: 86_400_000 }], ['sudo', { accountsTopic: 'os/dev', takesFrom: ['os/dev'], clockBehindMs: 86_400_000, minQuorum: 2, voters: 'members' }],
   ]
@@ -203,14 +210,14 @@ test('a fresh OS and its pending account services share one binding batch and pr
   assert.deepEqual(read(reopened), expected)
 })
 
-async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
+async function settle(app: LogApplicationSession, updates: LogSubmissionUpdate[], operationId = `op.${globalThis.crypto.randomUUID()}`) {
   const done = await (await app.submit({ operationId, updates, attest: true })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }
 
 // The fact the requester's tab submits once the vote passes.
-const rootRun = (app, request, { argv = request.argv, cwd = request.cwd, id = request.id } = {}, operationId?) => settle(app, [
+const rootRun = (app: LogApplicationSession, request: SudoRequest & { id: string }, { argv = request.argv, cwd = request.cwd, id = request.id } = {}, operationId?: string) => settle(app, [
   { topic: 'os/dev', command: 'run', input: { command: { argv, cwd } } },
   update('sudo', 'execute', { id }),
 ], operationId)
@@ -235,28 +242,28 @@ test('a passed vote lets its requester run the voted command as root once, which
   assert.equal(asked.result.stdout, `sudo: asked 2 other people present to approve \`sh -c ${script}\`; waiting for votes (2 of 3 needed, yours included)\n`)
   await admin.sync()
   await cat.sync()
-  const [request] = await admin.query('sudo', { query: 'recent', arguments: {} })
-  assert.deepEqual([request.argv, request.cwd, request.quorum, request.status, request.requestedBy.user], [['sh', '-c', script], '/mnt', 2, 'voting', 'bob'])
+  const [request] = await admin.query<(Omit<SudoRequest, 'requestedBy'> & { id: string, cwd?: string, quorum?: number, status?: string, requestedBy?: { principal?: string, user?: string } })[]>('sudo', { query: 'recent', arguments: {} })
+  assert.deepEqual([request.argv, request.cwd, request.quorum, request.status, request.requestedBy?.user], [['sh', '-c', script], '/mnt', 2, 'voting', 'bob'])
 
   assert.equal(await rootRun(bob, request), 'os:sudo_not_approved', 'no root run before approval')
   assert.equal(await settle(cat, [update('sudo', 'vote', { id: request.id, approve: true })]), 'accepted')
   await bob.sync()
-  assert.equal((await bob.query('sudo', { query: 'get', arguments: { id: request.id } })).status, 'approved')
+  assert.equal((await bob.query<{ status: string }>('sudo', { query: 'get', arguments: { id: request.id } })).status, 'approved')
 
   assert.equal(await rootRun(cat, request), 'os:sudo_not_requester', 'a voter cannot use the approval')
   assert.equal(await rootRun(bob, request, { argv: ['sh', '-c', 'whoami'] }), 'os:sudo_command_mismatch', 'only the voted argv runs as root')
   assert.equal(await rootRun(bob, request, { cwd: '/tmp' }), 'os:sudo_command_mismatch')
-  assert.equal((await admin.query('os/dev', null)).packages.hello, undefined)
+  assert.equal((await admin.query<{ packages: Record<string, unknown> }>('os/dev', null)).packages.hello, undefined)
 
   assert.equal(await rootRun(bob, request, {}, 'root-run'), 'accepted', 'the voted root run commits')
-  const ran = await bob.query('os/dev', { query: 'result', operationId: 'root-run' })
+  const ran = await bob.query<import('../packages/wasm-os/src/shapes.ts').KeptRun>('os/dev', { query: 'result', operationId: 'root-run' })
   assert.equal(ran.result.exitCode, 0, ran.result.stderr)
   assert.equal(ran.result.stdout, 'root\nuid=0(root) gid=0(root) groups=0(root)\n/root bob\nroot installs hello when this command commits\n')
   assert.deepEqual([ran.user, ran.result.user, ran.sudo], ['root', 'root', request.id])
-  const installed = (await bob.query('os/dev', null)).packages.hello
+  const installed = (await bob.query<{ packages: { hello: Record<string, unknown> } }>('os/dev', null)).packages.hello
   assert.deepEqual({ ...installed, addedBy: undefined, addedAtMs: undefined },
     { ref, description: 'greeter', sudo: request.id, addedBy: undefined, addedAtMs: undefined }, 'the root run installed the package')
-  assert.equal((await bob.query('sudo', { query: 'get', arguments: { id: request.id } })).executed.operationId, 'root-run')
+  assert.equal((await bob.query<{ executed: { operationId: string } }>('sudo', { query: 'get', arguments: { id: request.id } })).executed.operationId, 'root-run')
 
   const before = await bob.query('os/dev', null)
   assert.equal(await rootRun(bob, request, {}, 'root-run'), 'accepted', 'a retry with the same operation ID returns the original outcome')
@@ -282,25 +289,25 @@ test('where anyone may write, an anonymous guest cannot ask for root on any repl
   // Its first run gives it an anon-* account, as on the Desktop
   const ran = await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
   assert.match(ran.result?.stdout ?? '', /^anon-[a-z]+-[a-z]+\n$/u, ran.code ?? ran.result?.stderr)
-  const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
+  const ask = (app: LogApplicationSession, cmd: string) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
   assert.equal(await ask(anon, 'anon-root'), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root on the log')
   assert.equal(await ask(bob, 'member-root'), 'accepted')
   for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) {
     await replica.caughtUp()
-    const requests = await replica.query('sudo', { query: 'recent', arguments: {} })
-    assert.deepEqual(requests.map(r => [r.argv[0], r.requestedBy.identity]), [['member-root', 'member']])
+    const requests = await replica.query('sudo', { query: 'recent', arguments: {} }) as SudoRequest[]
+    assert.deepEqual(requests.map(r => [r.argv[0], (r.requestedBy as { identity?: string } | undefined)?.identity]), [['member-root', 'member']])
   }
 })
 
 test('a denied or expired request never runs as root, and shell votes are signed by the voter', async t => {
   const { admin, bob, cat } = await openRoom(t)
-  const ask = async cmd => {
+  const ask = async (cmd: string) => {
     const asked = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: `sudo ${cmd}` })
     assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
     await Promise.all([admin.sync(), cat.sync()])
-    return (await admin.query('sudo', { query: 'recent', arguments: {} })).find(request => request.argv.join(' ') === cmd)
+    return (await admin.query('sudo', { query: 'recent', arguments: {} }) as (SudoRequest & { id: string })[]).find(request => request.argv.join(' ') === cmd)!
   }
-  const vote = (app, id, verdict) => runOnOs(app, { name: 'dev', writes: ['sudo'], cmd: `sudo --vote ${id} ${verdict}` })
+  const vote = (app: LogApplicationSession, id: string, verdict: string) => runOnOs(app, { name: 'dev', writes: ['sudo'], cmd: `sudo --vote ${id} ${verdict}` })
 
   const denied = await ask('chronolog pkg remove hello')
   const shellVote = await vote(cat, denied.id, 'no')
@@ -309,10 +316,10 @@ test('a denied or expired request never runs as root, and shell votes are signed
   assert.equal((await vote(cat, denied.id, 'yes')).code, 'sudo:already_voted: topic sudo', 'one ballot per account, also from the shell')
   assert.equal((await vote(admin, denied.id, 'no')).result?.exitCode, 0)
   await bob.sync()
-  const settled = await bob.query('sudo', { query: 'get', arguments: { id: denied.id } })
+  const settled = await bob.query<SudoRequest & { id: string, status: string, no: number, ballots: Record<string, { approve: boolean, user: string }>, requestedBy: { principal: string } }>('sudo', { query: 'get', arguments: { id: denied.id } })
   assert.deepEqual([settled.status, settled.ballots[settled.requestedBy.principal].approve, settled.no],
     ['denied', true, 2])
-  assert.deepEqual((Object.values(settled.ballots) as { user: string }[]).map(b => b.user).sort(), ['ann', 'bob', 'cat'])
+  assert.deepEqual(Object.values(settled.ballots).map(b => b.user).sort(), ['ann', 'bob', 'cat'])
   assert.equal(await rootRun(bob, settled), 'os:sudo_not_approved', 'a denied request never runs as root')
 
   // A live request expires for every replica once its period passes, and then never runs as root.
@@ -325,8 +332,8 @@ test('when only the approval refuses, nothing of the finished root run stays', a
   const room = await openRoom(t)
   const { admin, bob } = room
   // An approval whose time limits its program never named: such a run could still be dated back into them
-  const { domain, exportName, imports, builtins, config } = (admin.session.authority?.latest().registers.bindings.get('sudo') as any)
-  const read = file => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
+  const { domain, exportName, imports, builtins, config } = present(admin.session.authority?.latest().registers.bindings.get('sudo'))
+  const read = (file: string) => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
     .replace(/(from\s+['"]\.\/[^'"]+)\.ts(['"])/gu, '$1.mjs$2')
   const unnamed = read('os-services-topic.mjs').replaceAll('ctx.deadline(', 'Number(')
   assert.notEqual(unnamed, read('os-services-topic.mjs'))
@@ -340,11 +347,11 @@ test('when only the approval refuses, nothing of the finished root run stays', a
   await admin.sync()
   assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
   await bob.sync()
-  const [request] = await bob.query('sudo', { query: 'recent', arguments: {} })
+  const [request] = await bob.query<(SudoRequest & { id: string, status: string })[]>('sudo', { query: 'recent', arguments: {} })
   assert.equal(request.status, 'approved')
   const before = await bob.query('os/dev', null)
 
-  assert.match(await rootRun(bob, request, {}, 'refused-root'), /DEADLINE_NOT_SET:sudo/u)
+  assert.match(present(await rootRun(bob, request, {}, 'refused-root')), /DEADLINE_NOT_SET:sudo/u)
   await admin.sync()
   for (const replica of [bob, admin, await room.trusting()]) {
     assert.deepEqual(await replica.query('os/dev', null), before, 'no packages, account or run of it')
@@ -376,7 +383,7 @@ test('an approval that runs out during its root run leaves nothing of the run; o
   const run = async (cmd: string, beforeEnd: number) => {
     clock.ms += 1000
     assert.equal(await settle(bob, [update('sudo', 'request', { argv: ['sh', '-c', cmd], cwd: '/mnt', quorum: 1 })]), 'accepted')
-    const request = (await bob.query('sudo', { query: 'recent', arguments: {} })).find(r => r.argv[2] === cmd)
+    const request = (await bob.query('sudo', { query: 'recent', arguments: {} }) as (SudoRequest & { id: string, deadlineMs: number })[]).find(r => r.argv[2] === cmd)!
     assert.equal(request.status, 'approved')
     during = request.deadlineMs + SUDO_EXECUTE_MS - beforeEnd
     begun = 0
@@ -387,13 +394,13 @@ test('an approval that runs out during its root run leaves nothing of the run; o
     await admin.sync()
     return { outcome, request, operationId }
   }
-  const file = async (replica, path) => (await replica.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }))?.text ?? null
+  const file = async (replica: OsApp, path: string) => ((await replica.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })) as { text?: string } | null)?.text ?? null
 
   const intime = await run('echo root > /mnt/intime', 1000)
   assert.equal(intime.outcome, 'accepted')
   const before = await bob.query('os/dev', null)
   const late = await run('echo root > /mnt/late', 0)
-  assert.match(late.outcome, /sudo[:_]expired/u)
+  assert.match(present(late.outcome), /sudo[:_]expired/u)
   for (const replica of [bob, admin, await room.trusting()]) {
     assert.equal(await file(replica, '/intime'), 'root\n')
     assert.equal(await file(replica, '/late'), null)
@@ -405,9 +412,9 @@ test('an approval that runs out during its root run leaves nothing of the run; o
 
 test('upgradeOsServices binds an earlier sudo program again and keeps its requests and its rules', async t => {
   const { admin } = await openRoom(t)
-  const bound = () => (admin.session.authority?.latest().registers.bindings.get('sudo') as any)
+  const bound = () => present(admin.session.authority?.latest().registers.bindings.get('sudo'))
   const { domain, module: current, exportName, imports, builtins, config } = bound()
-  const read = file => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
+  const read = (file: string) => stripTypeScriptTypes(readFileSync(resolve(src, file.replace(/\.mjs$/u, '.ts')), 'utf8'), { mode: 'strip' })
     .replace(/(from\s+['"]\.\/[^'"]+)\.ts(['"])/gu, '$1.mjs$2')
   const { ref: earlier } = await putPackageDag(admin.cas, { name: 'chronolog-os/services-topic', version: '0.9.0', runtime: 'esm-quickjs',
     files: { 'index.mjs': read('os-services-topic.mjs') + '\n// earlier\n', 'accounts.mjs': read('accounts.mjs'), 'staged-topic.mjs': read('staged-topic.mjs') },
@@ -421,9 +428,9 @@ test('upgradeOsServices binds an earlier sudo program again and keeps its reques
   await assert.rejects(setSudoRules(admin, { voters: 'nobody' }), /OS_SUDO_VOTERS_INVALID/u)
   assert.equal(bound().module, earlier, 'the rules change, and not the program')
   assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: ['sudo'] })
-  assert.deepEqual([bound().config.minQuorum, bound().config.voters], [2, undefined], 'an update keeps the rules')
+  assert.deepEqual([(bound().config as Record<string, unknown>).minQuorum, (bound().config as Record<string, unknown>).voters], [2, undefined], 'an update keeps the rules')
   assert.deepEqual(await upgradeOsServices(admin, { name: 'dev', mail: null }), { upgraded: [] })
   assert.notEqual(bound().module, earlier)
   assert.equal(bound().module, current)
-  assert.deepEqual((await admin.query('sudo', { query: 'recent', arguments: {} })).map(r => r.argv[0]), ['kept'])
+  assert.deepEqual((await admin.query('sudo', { query: 'recent', arguments: {} }) as SudoRequest[]).map(r => r.argv[0]), ['kept'])
 })

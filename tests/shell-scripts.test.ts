@@ -88,9 +88,9 @@ test('test -r, -w and -x follow the mode on the drive, a command in /pkg is exec
   assert.deepEqual(await run(app, cmd, 'bits'), expected)
   // A replica that runs it itself, and the writer again after reopening with a retry
   const query = { query: 'result', operationId: 'bits' }
-  const { result } = (await app.query('os/dev', query) as any)
+  const { result } = await app.query('os/dev', query) as { result: unknown }
   const cold = await open(new MemoryBytesStore())
-  assert.deepEqual((await cold.query('os/dev', query) as any).result, result)
+  assert.deepEqual((await cold.query('os/dev', query) as { result: unknown }).result, result)
   await app.close()
   assert.deepEqual(await run(await open(store), cmd, 'bits'), expected)
 })
@@ -104,9 +104,9 @@ test('$RANDOM, $SECONDS and the time a command took are the same on every replic
   assert.notEqual((await run(app, cmd, 'others')).stdout.split('\n')[0], expected.stdout.split('\n')[0])
 
   const query = { query: 'result', operationId: 'numbers' }
-  const { result } = (await app.query('os/dev', query) as any)
+  const { result } = await app.query('os/dev', query) as { result: unknown }
   const cold = await open(new MemoryBytesStore())
-  assert.deepEqual((await cold.query('os/dev', query) as any).result, result)
+  assert.deepEqual((await cold.query('os/dev', query) as { result: unknown }).result, result)
   await app.close()
   assert.deepEqual(await run(await open(store), cmd, 'numbers'), expected)
 })
@@ -129,7 +129,7 @@ test('chmod changes the mode on the drive for later runs, ./script follows it, a
   const { app, put, store, open } = await openOs(t)
   await put('/build.sh', '#!/bin/sh -e\necho "built $1"\nfalse\necho never\n', 0o644)
   await put('/old', 'x', 0o755)
-  const mode = async (path: string, on = app) => (await on.query('vfs', { query: 'stat', arguments: { path } }) as any).mode
+  const mode = async (path: string, on = app) => (await on.query('vfs', { query: 'stat', arguments: { path } }) as { mode: number }).mode
   // Without the bit it is refused, by name and through a path
   const refused = { exitCode: 126, stdout: '', stderr: 'sh: ./build.sh: Permission denied (chmod +x makes it executable)\n' }
   assert.deepEqual(await run(app, './build.sh a'), refused)
@@ -152,9 +152,9 @@ chmod: changing permissions of '/pkg/sh': Read-only file system
 `])
   // A replica that runs it itself, and the writer again after reopening with a retry
   const query = { query: 'result', operationId: 'modes' }
-  const { result } = (await app.query('os/dev', query) as any)
+  const { result } = await app.query('os/dev', query) as { result: unknown }
   const cold = await open(new MemoryBytesStore())
-  assert.deepEqual((await cold.query('os/dev', query) as any).result, result)
+  assert.deepEqual((await cold.query('os/dev', query) as { result: unknown }).result, result)
   assert.deepEqual([await mode('/build.sh', cold), await mode('/new', cold), await mode('/copy', cold)], [0o600, 0o600, 0o755])
   await app.close()
   assert.deepEqual(await run(await open(store), cmd, 'modes'), expected)
@@ -222,9 +222,9 @@ test('a run that looks up too much to say what keeps that fact, and its modes fo
   const cmd = `${many}; chmod 700 kept; echo x > made; chmod 750 made; echo x > gone; chmod 755 gone; rm gone`
   assert.deepEqual(await run(app, cmd, 'many'), { exitCode: 0, stdout: '', stderr: '' })
   for (const device of [app, await open(new MemoryBytesStore())]) {
-    const mode = async (path: string) => (await device.query('vfs', { query: 'stat', arguments: { path } }) as any)?.mode
+    const mode = async (path: string) => (await device.query('vfs', { query: 'stat', arguments: { path } }) as { mode?: number } | null)?.mode
     assert.deepEqual([await mode('/kept'), await mode('/made'), await mode('/gone')], [0o700, 0o750, undefined])
-    const kept = (await device.query('os/dev', { query: 'result', operationId: 'many' }) as any)
+    const kept = await device.query('os/dev', { query: 'result', operationId: 'many' }) as import('../packages/wasm-os/src/shapes.ts').RunRecord
     assert.deepEqual([kept.result.reads, kept.result.readsOver], [undefined, true])
     assert.equal(runProvenance(kept)?.readsOver, true)
   }

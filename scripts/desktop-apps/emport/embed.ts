@@ -4,16 +4,17 @@
 import { createHash } from 'node:crypto'
 import { emscriptenCapture } from './capture.ts'
 import { classifyModule, formatReport } from './classify.ts'
+import type { AdapterProfile } from './classify.ts'
 import { exposeWasmGlobals } from './wasm.ts'
 
 // runtimes: self-contained adapter factories embedded by source text.
 // profiles: their build-time classification rules.
 export interface CaptureModuleOptions {
-  glue?: any
-  wasm?: any
+  glue: string
+  wasm: Uint8Array
   name?: string
-  runtimes?: any[]
-  profiles?: any[]
+  runtimes?: { name: string, toString: () => string }[]
+  profiles?: AdapterProfile[]
   allowTraps?: boolean
 }
 export function captureModule({ glue, wasm, name = 'capturedModule', runtimes = [], profiles = [], allowTraps = false }: CaptureModuleOptions) {

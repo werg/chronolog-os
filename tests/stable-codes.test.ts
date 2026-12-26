@@ -15,10 +15,11 @@ import { osTopicConfig, osTopicState } from '../packages/wasm-os/src/os-browser.
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
 let answer: { output: { rejected: unknown }, reads: null } | null = null
-globalThis.__osTopicStubs = {
-  derive: () => answer,
-  sha256: text => createHash('sha256').update(text).digest('hex'),
+const stubs = {
+  derive: (_request?: unknown): { output: { rejected: unknown }, reads: null } | null => answer,
+  sha256: (text: string) => createHash('sha256').update(text).digest('hex'),
 }
+Object.assign(globalThis, { __osTopicStubs: stubs })
 const stubbed = stripTypeScriptTypes(readFileSync(resolve(src, 'os-topic.ts'), 'utf8'), { mode: 'strip' })
   .replace("import { derive } from 'chronolog:derive'", 'const derive = (...args) => globalThis.__osTopicStubs.derive(...args)')
   .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__osTopicStubs')
@@ -27,7 +28,7 @@ const { default: os } = await import(`data:text/javascript,${encodeURIComponent(
 
 const config = osTopicConfig('cas:sha256-' + '1'.repeat(64))
 const ctx = { config, topic: () => ({}) }
-const run = rejected => {
+const run = (rejected: unknown) => {
   answer = { output: { rejected }, reads: null }
   const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0, intent: 'run',
     payload: { command: { cmd: 'python3 deep.py' } }, updates: [], updateIndex: 0 }
@@ -68,10 +69,10 @@ test('job descriptors are opt-in and follow installed package overrides', () => 
 })
 
 test('a run\'s fuel goes by who signed it, unless the page or its policy names a number', () => {
-  let asked = null
+  let asked: number | null = null
   const member = {}, signedIn = { guest: { account: 'visitor' } }, anonymous = { guest: { account: null } }
   const fuelOf = (who: object, { maxFuel = 0, config: own = 0, policy = 0 } = {}) => {
-    globalThis.__osTopicStubs.derive = request => { asked = request.inputs.maxFuel; return { output: { rejected: 'wasi:fuel_exhausted' }, reads: null } }
+    stubs.derive = request => { asked = (request as { inputs: { maxFuel: number } }).inputs.maxFuel; return { output: { rejected: 'wasi:fuel_exhausted' }, reads: null } }
     const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, clockMs: 0, intent: 'run', ...who,
       payload: { command: { cmd: 'make' }, ...(maxFuel ? { maxFuel } : {}) }, updates: [], updateIndex: 0 }
     os.reduce({ ...osTopicState(), ...(policy ? { policy: { maxFuel: policy } } : {}) }, tx, { ...ctx, config: osTopicConfig('cas:sha256-' + '1'.repeat(64), own ? { maxFuel: own } : {}) })

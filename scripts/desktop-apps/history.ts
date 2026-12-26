@@ -2,11 +2,11 @@
 // Used by standalone puzzles. Desktop-connected puzzles register their
 // Wasm checkpoint adapter directly and leave history to the Desktop.
 export interface MountHistoryOptions {
-  container?: any
-  save?: any
-  restore?: any
-  identity?: any
-  ready?: any
+  container: Element
+  save: () => string
+  restore: (state: string) => void
+  identity: (state: string) => string | number
+  ready: () => boolean
 }
 export function mountHistory({ container, save, restore, identity, ready }: MountHistoryOptions) {
   const bar = document.createElement('div')
@@ -55,7 +55,7 @@ export function mountHistory({ container, save, restore, identity, ready }: Moun
       render()
     })
   }
-  function seek(target) {
+  function seek(target: number) {
     if (!ready() || target === index || !entries[target]) return render()
     restoring = true
     try {

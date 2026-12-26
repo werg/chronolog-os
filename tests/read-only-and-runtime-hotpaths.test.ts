@@ -12,6 +12,7 @@ import {
   slimStepHistory,
 } from '../packages/wasm-os/src/proc-interactions.ts'
 import { followOutput } from '../packages/wasm-os/src/run-output.ts'
+import type { OsApp, ProcMap, ProcRecord } from '../packages/wasm-os/src/shapes.ts'
 
 test('likelyReadOnlyShellCommand accepts common read-only dev commands and pipelines', () => {
   const positive = [
@@ -156,13 +157,13 @@ test('likelyReadOnlyShellCommand strictly rejects writes, redirects, mutating fl
 
 test('slimProcessTree and slimStepHistory preserve references when unchanged and strip bulky payloads cleanly', () => {
   const cleanHistory = [{ step: 1, stepId: 's1', checkpointRoot: 'cas:sha256-' + 'a'.repeat(64) }]
-  const cleanProc = ({ pid: 'p1', stdout: 'live', stepHistory: cleanHistory } as any)
-  const cleanTree = { p1: cleanProc }
+  const cleanProc = { pid: 'p1', stdout: 'live', stepHistory: cleanHistory } as unknown as ProcRecord
+  const cleanTree: ProcMap = { p1: cleanProc }
   assert.equal(slimStepHistory(cleanHistory), cleanHistory)
   assert.equal(slimProcessRecord(cleanProc), cleanProc)
   assert.equal(slimProcessTree(cleanTree), cleanTree)
 
-  const dirtyTree = ({
+  const dirtyTree = {
     p1: cleanProc,
     p2: {
       pid: 'p2',
@@ -172,7 +173,7 @@ test('slimProcessTree and slimStepHistory preserve references when unchanged and
         { step: 2, checkpointRoot: 'cas:sha256-' + 'b'.repeat(64), ramRoot: 'cas:sha256-' + 'c'.repeat(64) },
       ],
     },
-  } as any)
+  } as unknown as ProcMap
   const slimmed = slimProcessTree(dirtyTree)
   assert.notEqual(slimmed, dirtyTree)
   assert.equal(slimmed.p1, cleanProc, 'unchanged sibling keeps reference identity')
@@ -202,7 +203,7 @@ test('readRunOutput fetches stdoutRef and stderrRef in parallel', async () => {
   const errRef = `cas:sha256-${'2'.repeat(64)}`
   let inFlight = 0
   let maxInFlight = 0
-  const app: any = {
+  const app = {
     content: {
       async get(hash: string) {
         inFlight += 1
@@ -212,7 +213,7 @@ test('readRunOutput fetches stdoutRef and stderrRef in parallel', async () => {
         return new TextEncoder().encode(hash.startsWith('1') ? 'OUT' : 'ERR')
       },
     },
-  }
+  } as unknown as OsApp
   const result = await readRunOutput(app, { stdoutRef: outRef, stderrRef: errRef, stdout: '', stderr: '' })
   assert.equal(maxInFlight, 2, 'stdoutRef and stderrRef must be fetched concurrently')
   assert.equal(result.stdout, 'OUT')
@@ -222,11 +223,11 @@ test('readRunOutput fetches stdoutRef and stderrRef in parallel', async () => {
 test('runOnOs overlaps osWriteCapability and accountCount queries before simulating read-only commands', async () => {
   let inFlight = 0
   let maxInFlight = 0
-  const app: any = {
+  const app = {
     genesis: { domains: [{ domain: 'os', topics: ['os/dev', 'vfs', 'db'] }] },
     sync() {},
     async caughtUp() {},
-    async query(_topic, input) {
+    async query(_topic: string, input?: { query?: string }) {
       if (input?.query === 'environment' || input?.query === 'accountCount') {
         inFlight += 1
         maxInFlight = Math.max(maxInFlight, inFlight)
@@ -242,7 +243,7 @@ test('runOnOs overlaps osWriteCapability and accountCount queries before simulat
         states: { 'os/dev': { accounts: { p1: {} } } },
       }
     },
-  }
+  } as unknown as OsApp
   const run = await runOnOs(app, { name: 'dev', cmd: 'git status' })
   assert.equal(maxInFlight, 2, 'environment and accountCount queries should overlap in parallel')
   assert.equal(run.ephemeral, true)

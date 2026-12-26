@@ -28,11 +28,11 @@ function sideModule() {
   return new Uint8Array([...wasm.subarray(0, 8), 0, section.length, ...section, ...wasm.subarray(8)])
 }
 const MODULE = sideModule()
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
-const newCas = () => (new ContentAddressedStore({ store: new MemoryBytesStore() }) as any)
-const main = ({ maxMemoryBytes: 64 << 20, stackMemoryBytes: 1 << 20, maxCounterBytes: 32,
-  profile: { compiler: WASM_CONTINUATION_COMPILER, polls: 'io+fuel' } } as any)
-const job = manifest => writeFileSync(join(dir, 'jobs/python.json'), JSON.stringify(manifest))
+const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
+const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() }) as unknown as Parameters<typeof storeImageBuilds>[0] & Parameters<typeof pythonInterpreterPackage>[0] & ContentAddressedStore
+const main = { maxMemoryBytes: 64 << 20, stackMemoryBytes: 1 << 20, maxCounterBytes: 32,
+  profile: { compiler: WASM_CONTINUATION_COMPILER, polls: 'io+fuel' } } as unknown as Parameters<typeof compileWasmContinuationSide>[0]
+const job = (manifest: unknown) => writeFileSync(join(dir, 'jobs/python.json'), JSON.stringify(manifest))
 const readIndex = () => JSON.parse(readFileSync(join(dir, 'python.json'), 'utf8'))
 
 for (const path of ['jobs', 'artifacts/python3/bin', 'artifacts/python3/lib']) mkdirSync(join(dir, path), { recursive: true })
@@ -49,7 +49,7 @@ test('the image\'s build of an extension module is the one a job would make; the
   const key = sideBuildKey(main, sha256(MODULE))
   assert.deepEqual(programs, { [key]: { source: 'python3/lib/hello.so', sourceSha256: sha256(MODULE), root: parseCasRef(own) } })
 
-  const cas = newCas(), readFile = async path => new Uint8Array(readFileSync(join(dir, 'artifacts', path)))
+  const cas = newCas(), readFile = async (path: string) => new Uint8Array(readFileSync(join(dir, 'artifacts', path)))
   const ref = await pythonInterpreterPackage(cas, { index: readIndex(), readFile })
   assert.deepEqual(decodePackageNode(present(await cas.get(parseCasRef(ref), 'public')).bytes).tool?.builds, { [key]: own })
   assert.equal(await cas.get(parseCasRef(own), 'public'), null, 'preparing the image stores no job build')

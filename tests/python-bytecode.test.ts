@@ -12,7 +12,7 @@ const PYC = '__pycache__/demo.cpython-313.pyc'
 const DEEP = 'a = 1\ntotal = ' + 'a + '.repeat(2000) + 'a\n'
 
 /** The bytecode kept in a directory of this test's own, so that every file is compiled. */
-function ownCache(t) {
+function ownCache(t: test.TestContext) {
   const before = process.env.XDG_CACHE_HOME
   process.env.XDG_CACHE_HOME = tempDir(t, 'python-bytecode-')
   t.after(() => { if (before === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = before })

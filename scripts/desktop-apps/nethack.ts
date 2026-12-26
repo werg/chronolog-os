@@ -14,7 +14,7 @@ const frontendUrl = `https://codeload.github.com/guillaumebrunerie/nethackweb/ta
 const engineUrl = `https://codeload.github.com/NetHack/NetHack/tar.gz/${engine}`
 const luaUrl = 'https://www.lua.org/ftp/lua-5.4.8.tar.gz'
 
-async function download(dir, name, url, expected) {
+async function download(dir: string, name: string, url: string, expected: string) {
   const path = join(dir, name)
   if (process.env.DESKTOP_SOURCE_CACHE) await cp(join(process.env.DESKTOP_SOURCE_CACHE,name), path)
   else await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', '--silent', '--show-error', '--output', path, url])
@@ -25,7 +25,7 @@ async function download(dir, name, url, expected) {
   return path
 }
 
-export async function build(out) {
+export async function build(out: string) {
   const work = ownedTempDir('chronolog-desktop-nethack-')
   try {
     const frontendArchive = await download(work, 'nethackweb.tar.gz', frontendUrl, 'b6b7bd1fa6a7183bd72e862fde1ae821dd72d94b18e57c78b2a891bcb5cc618b')

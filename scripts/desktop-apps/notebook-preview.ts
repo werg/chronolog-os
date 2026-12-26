@@ -8,22 +8,48 @@ import { outputFiles } from '../../packages/wasm-os/src/notebook-outputs.ts'
 export const PREVIEW_WIDTH = 384
 export const PREVIEW_HEIGHT = 240
 const IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml']
-const text = value => (Array.isArray(value) ? value.join('') : String(value ?? '')).replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, '')
-const lines = (value, count) => text(value).replace(/\s+$/u, '').split('\n').slice(0, count)
+const text = (value: unknown) => (Array.isArray(value) ? value.join('') : String(value ?? '')).replace(/\x1b\[[0-9;?]*[A-Za-z]/gu, '')
+const lines = (value: unknown, count: number) => text(value).replace(/\s+$/u, '').split('\n').slice(0, count)
+
+export interface NotebookOutputLike {
+  output_type?: string
+  name?: string
+  text?: string | string[]
+  ename?: string
+  evalue?: string
+  traceback?: string[]
+  data?: Record<string, unknown>
+  metadata?: Record<string, unknown>
+}
+export interface NotebookCellLike {
+  id?: string
+  cell_type: string
+  source?: string | string[]
+  execution_count?: number | null
+  outputs?: NotebookOutputLike[]
+  run?: { at?: number, request?: string | null, by?: string, state?: string, of?: string }
+}
+export interface NotebookDocLike {
+  cells?: NotebookCellLike[]
+  kernel?: { pid?: string, step?: number, python?: string, implementation?: string, count?: number, forkedFrom?: { pid?: string, step?: number }, forkedFromTemplate?: boolean }
+}
+export type PreviewModel =
+  | { kind: 'plot', count: number, mime: string, value: string }
+  | { kind: 'cell', count: number, source: string[], output: string[], error: boolean }
 
 /**
  * What to draw for `doc`: the code cell with the highest execution count. Returns null when no
  * cell has run, `{ kind: 'plot', count, mime, value }` when that cell drew an image (`stored(sha256)`
  * gives a stored plot's value if this window has read it), or `{ kind: 'cell', count, source, output, error }`.
  */
-export function previewModel(doc, stored: (sha256: string) => any = () => undefined) {
-  const ran = (doc?.cells ?? []).filter(cell => cell.cell_type === 'code' && Number.isSafeInteger(cell.execution_count))
+export function previewModel(doc: NotebookDocLike | null | undefined, stored: (sha256: string) => unknown = () => undefined): PreviewModel | null {
+  const ran = (doc?.cells ?? []).filter((cell): cell is NotebookCellLike & { execution_count: number } => cell.cell_type === 'code' && Number.isSafeInteger(cell.execution_count))
   if (ran.length === 0) return null
   const cell = ran.reduce((last, item) => item.execution_count > last.execution_count ? item : last)
   const outputs = cell.outputs ?? []
   for (const output of [...outputs].reverse()) {
     for (const mime of IMAGES) {
-      const value = output.data?.[mime] ?? outputFiles(output).filter(([name]) => name === mime).map(([, ref]) => stored(ref.sha256))[0]
+      const value = output.data?.[mime] ?? outputFiles(output as Parameters<typeof outputFiles>[0]).filter(([name]) => name === mime).map(([, ref]) => stored(ref.sha256))[0]
       if (typeof value === 'string' || Array.isArray(value)) return { kind: 'plot', count: cell.execution_count, mime, value: text(value) }
     }
   }
@@ -35,7 +61,7 @@ export function previewModel(doc, stored: (sha256: string) => any = () => undefi
 }
 
 /** The data: URL of a plot model's image. */
-export const plotUrl = model => model.mime === 'image/svg+xml'
+export const plotUrl = (model: Extract<PreviewModel, { kind: 'plot' }>) => model.mime === 'image/svg+xml'
   ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(model.value)
   : 'data:' + model.mime + ';base64,' + model.value.replace(/\s/gu, '')
 
@@ -43,7 +69,7 @@ export const plotUrl = model => model.mime === 'image/svg+xml'
  * Draw `model` on a 2D context of PREVIEW_WIDTH x PREVIEW_HEIGHT. A plot model needs `image`, the
  * decoded image (any CanvasImageSource), drawn to fit with its aspect ratio.
  */
-export function drawPreview(context, model, image: (CanvasImageSource & { width: number, height: number }) | null = null) {
+export function drawPreview(context: CanvasRenderingContext2D, model: PreviewModel, image: (CanvasImageSource & { width: number, height: number }) | null = null) {
   const W = PREVIEW_WIDTH, H = PREVIEW_HEIGHT
   context.fillStyle = '#ffffff'
   context.fillRect(0, 0, W, H)
@@ -58,7 +84,7 @@ export function drawPreview(context, model, image: (CanvasImageSource & { width:
     context.drawImage(image, Math.round((W - w) / 2), 26 + Math.round((H - 32 - h) / 2), w, h)
     return
   }
-  const clip = line => line.length > 52 ? line.slice(0, 51) + '…' : line
+  const clip = (line: string) => line.length > 52 ? line.slice(0, 51) + '…' : line
   let y = 26
   context.fillStyle = '#f2f2f2'
   context.fillRect(6, y - 4, W - 12, model.source.length * 16 + 8)

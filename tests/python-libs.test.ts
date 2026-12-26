@@ -10,7 +10,7 @@ import { putPythonLibraries } from '../packages/wasm-os/src/python-libs.ts'
 import { lockEnv, ENV_MANIFEST_FORMAT } from '../packages/wasm-os/src/env.ts'
 import { present } from './present.ts'
 
-function compile(wat, layout) {
+function compile(wat: string, layout?: number[]) {
   const mod = binaryen.parseText(wat)
   try {
     if (layout) mod.addCustomSection('dylink.0', Uint8Array.of(1, 4, ...layout))
@@ -31,8 +31,8 @@ const pic = compile(`(module
   (func (export "PyInit_demo") (result i32) (global.get $base))
   (func (export "stack") (result i32) (global.get $sp)))`, [12, 4, 1, 0])
 
-function wheel(path, bytes) {
-  const files = [[path, bytes], ['demo-1.dist-info/WHEEL', Buffer.from('Root-Is-Purelib: false\n')]]
+function wheel(path: string, bytes: Uint8Array) {
+  const files: [string, Uint8Array][] = [[path, bytes], ['demo-1.dist-info/WHEEL', Buffer.from('Root-Is-Purelib: false\n')]]
   const local: Buffer[] = [], central: Buffer[] = [], end = Buffer.alloc(22)
   let offset = 0
   for (const [member, data] of files) {
@@ -44,7 +44,7 @@ function wheel(path, bytes) {
     cd.writeUInt32LE(data.length, 24)
     cd.writeUInt16LE(name.length, 28)
     cd.writeUInt32LE(offset, 42)
-    local.push(header, name, data)
+    local.push(header, name, Buffer.from(data))
     central.push(cd, name)
     offset += header.length + name.length + data.length
   }
@@ -56,7 +56,7 @@ function wheel(path, bytes) {
   return Buffer.concat([...local, ...central, end])
 }
 
-function elf(machine) {
+function elf(machine: number) {
   const bytes = Buffer.alloc(64)
   bytes.set([127, 69, 76, 70, 2, 1, 1])
   bytes.writeUInt16LE(machine, 18)
@@ -67,12 +67,12 @@ test('putPythonLibraries locks loadable Wasm PIC members and rejects native whee
   const store = new MemoryBytesStore()
   const cas = new ContentAddressedStore({ store })
   const path = 'demo/demo.cpython-313-wasm32-wasi-threads.so'
-  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
   const pin = ({ name: 'demo', version: '1', url: 'https://example.test/demo.whl' } as (typeof pins)[number]) // `install` sets its sha256
   const spec = 'python-lib:1'
-  const install = async archive => {
+  const install = async (archive: Uint8Array) => {
     pin.sha256 = digest(archive)
-    return putPythonLibraries(cas, [[pin.name, spec]], async () => new Response(archive), false)
+    return putPythonLibraries(cas, [[pin.name, spec]], async () => new Response(new Uint8Array(archive)), false)
       .then(libraries => libraries[pin.name])
   }
   pins.push(pin)

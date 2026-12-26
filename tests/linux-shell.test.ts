@@ -25,7 +25,7 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
-  const run = async (cmd, stdin?, exit = 0) => {
+  const run = async (cmd: string, stdin?: string, exit = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin: stdin ?? null })
     assert.equal(op.result?.exitCode, exit, [cmd, op.code, op.result?.stderr].join(' '))
     return op.result.stdout

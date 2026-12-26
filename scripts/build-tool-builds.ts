@@ -18,23 +18,39 @@ import { imageToolBuildSources, TOOL_BUILDS_DIR } from '../packages/wasm-os/src/
 import { TOOL_BUILDS_FORMAT, toolBuildKey, toolBuildsIndex, toolLowering } from '../packages/wasm-os/src/wasi-package.ts'
 import { IMAGE_DIR } from './fetch-os-image.ts'
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+interface ToolBuildSource {
+  name: string
+  bytes: Uint8Array
+  maxMemoryBytes?: number
+}
 
 /**
  * Build every program `sources` lists (`imageToolBuildSources`), write the
  * builds below `dir`/artifacts/tool-builds/ (removing builds no longer made) and their index to
  * `dir`/tool-builds.json; returns the index. `build` is the kernel's.
  */
-export async function buildToolBuilds({ dir = IMAGE_DIR, sources, build = wasiProcV3Build, log = () => {} }: { dir?: any, sources?: any, build?: any, log?: any } = {}) {
+export async function buildToolBuilds({
+  dir = IMAGE_DIR,
+  sources,
+  build = wasiProcV3Build,
+  log = () => {},
+}: {
+  dir?: string
+  sources?: ToolBuildSource[]
+  build?: typeof wasiProcV3Build
+  log?: (line: string) => void
+} = {}) {
   sources ??= imageToolBuildSources()
   const out = join(dir, 'artifacts', TOOL_BUILDS_DIR)
   mkdirSync(out, { recursive: true })
-  const programs: Record<string, { tool: string, sourceHash: string, maxMemoryBytes: number | undefined, bytes: number, root: string }> = {}
+  const programs: Record<string, { tool: string, sourceHash: string, maxMemoryBytes?: number, bytes: number, root: string }> = {}
   for (const { name, bytes, maxMemoryBytes } of sources) {
-    const key = toolBuildKey(bytes, maxMemoryBytes)
+    const key = toolBuildKey(bytes, maxMemoryBytes ?? 0)
     if (Object.hasOwn(programs, key)) continue
     let built
-    try { built = build(bytes, { maxMemoryBytes, lowering: toolLowering(bytes) }) }
+    try { built = build(bytes, { maxMemoryBytes: maxMemoryBytes ?? 0, lowering: toolLowering(bytes) }) }
     catch (cause) { throw new Error(`TOOL_BUILD_FAILED:${name}: ${(cause as { message?: string } | null | undefined)?.message ?? cause}`, { cause }) }
     // The root a device reads the build by, as `putBlobDag` stores it anywhere
     const { hash: root } = await putBlobDag(new ContentAddressedStore({ store: new MemoryBytesStore() }), built, 'public')
@@ -54,6 +70,6 @@ export async function buildToolBuilds({ dir = IMAGE_DIR, sources, build = wasiPr
 
 if (process.argv[1] === import.meta.filename) {
   if (!existsSync(join(IMAGE_DIR, 'preinstalled.json'))) throw new Error(`TOOL_BUILDS_NO_IMAGE:${IMAGE_DIR}`)
-  const index = await buildToolBuilds({ log: line => console.log(line) })
+  const index = await buildToolBuilds({ log: (line: string) => console.log(line) })
   console.log(`wrote ${Object.keys(index.programs).length} builds and packages/nix-autoport/tool-builds.json`)
 }

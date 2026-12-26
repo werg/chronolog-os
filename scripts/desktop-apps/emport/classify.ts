@@ -84,16 +84,40 @@ const rules: [RegExp, string][] = [
   [/dlopen|dlsym|_dlinit|_emscripten_dlopen/, 'dynamic-link'],
 ]
 
+export interface AdapterProfile {
+  name: string
+  provides?: string[]
+  keep?: [RegExp, string][]
+  disable?: [RegExp, string][]
+  asm?: (body: string) => string | null | undefined
+}
+export interface ClassifiedImport {
+  name: string
+  category: string
+  action: string
+  reason: string
+  signature?: string | null
+}
+export interface ClassifyReport {
+  verdict: 'convertible' | 'guarded' | 'not convertible'
+  blockers: string[]
+  requirements: string[]
+  guarded: ClassifiedImport[]
+  imports: ClassifiedImport[]
+  blocks: { code: number, verdict: string, body: string }[]
+  plan: Record<string, string>
+}
+
 // Name-based category for one import before adapters apply.
-export function classifyImport(name) {
+export function classifyImport(name: string): string {
   if (html5Events.test(name)) return 'html5'
   return byName.get(name) ?? rules.find(([pattern]) => pattern.test(name))?.[1] ?? 'unknown'
 }
 
 // Maps import fields to Emscripten library names. Optimized builds rename
 // imports (a.a, a.b, ...); the glue's wasmImports table keeps the real names.
-export function importNames(glue) {
-  const names = {}
+export function importNames(glue: string): Record<string, string> {
+  const names: Record<string, string> = {}
   const table = /var\s+wasmImports\s*=\s*\{([^}]*)\}/.exec(glue)
   if (!table) return names
   for (const entry of table[1].split(',')) {
@@ -120,7 +144,7 @@ export function asmConsts(glue: string): Record<string, string> {
   const start = /var\s+ASM_CONSTS\s*=\s*\{/.exec(glue)
   if (!start) return found
   let at = start.index + start[0].length
-  const skipString = (quote) => {
+  const skipString = (quote: string) => {
     for (at++; at < glue.length; at++) {
       if (glue[at] === '\\') at++
       else if (glue[at] === quote) return
@@ -153,7 +177,7 @@ const drawing = /putImageData|createImageData|getContext|\.style\.cursor|documen
 const ambient = /\b(document|window|globalThis|self|eval|Function)\b/
 
 // Classifies one inline JavaScript block, adapters first.
-export function classifyAsm(body: string, adapters: readonly { asm?: (body: string) => string | null | undefined }[] = []) {
+export function classifyAsm(body: string, adapters: readonly AdapterProfile[] = []) {
   for (const adapter of adapters) {
     const verdict = adapter.asm?.(body)
     if (verdict) return verdict
@@ -167,7 +191,7 @@ export function classifyAsm(body: string, adapters: readonly { asm?: (body: stri
 // Adapter profiles: { name, provides: [import names], keep: [[RegExp, reason]],
 // disable: [[RegExp, reason]], asm(body) }. keep marks an application's own
 // JavaScript library; disable marks imports the adapter configuration avoids.
-export function classifyModule({ wasm, glue = '', adapters = [] }: { wasm?: any, glue?: string, adapters?: any[] }) {
+export function classifyModule({ wasm, glue = '', adapters = [] }: { wasm: Uint8Array, glue?: string, adapters?: AdapterProfile[] }): ClassifyReport {
   const parsed = parseWasm(wasm)
   const blockers: string[] = []
   const fields = exportNames(glue)
@@ -187,21 +211,22 @@ export function classifyModule({ wasm, glue = '', adapters = [] }: { wasm?: any,
   if (parsed.globals.some(({ mutable, type }) => mutable && !['i32', 'i64', 'f32', 'f64'].includes(type))) {
     blockers.push('a mutable reference or vector global cannot be checkpointed')
   }
-  const plan = {}
-  const imports: { name: string, category: string, action: string, reason: string, signature?: string | null }[] = []
+  const plan: Record<string, string> = {}
+  const imports: ClassifiedImport[] = []
   const real = importNames(glue)
+  const categoryTable = categories as unknown as Record<string, [string, string]>
   for (const entry of parsed.imports.filter(({ kind }) => kind === 'function')) {
     const name = real[entry.name] ?? entry.name
     const qualified = `${entry.module}.${entry.name}`
     if (name !== entry.name) plan[`name:${qualified}`] = name
     let category = classifyImport(name)
-    let reason = categories[category][1]
-    const match = field => adapters.map(adapter => adapter[field]?.find(([pattern]) => pattern.test(name))).find(Boolean)
+    let reason = categoryTable[category][1]
+    const match = (field: 'keep' | 'disable') => adapters.map(adapter => adapter[field]?.find(([pattern]) => pattern.test(name))).find(Boolean)
     const provider = adapters.find(adapter => adapter.provides?.includes(name))
     const kept = match('keep'), disabled = match('disable')
     if (provider) { category = 'adapter'; reason = `${provider.name}: ${categories.adapter[1]}` }
     else if (kept && category === 'unknown') { category = 'frontend'; reason = kept[1] }
-    else if (disabled && categories[category][0] === 'trap') { category = 'disabled'; reason = disabled[1] }
+    else if (disabled && categoryTable[category][0] === 'trap') { category = 'disabled'; reason = disabled[1] }
     // Without BigInt integration, i64 time values are split and the shims would misread them.
     const fnType = typeof entry.type === 'object' ? entry.type : null
     if (category === 'clock' && /^_(mktime|timegm)_js$/.test(name) && fnType?.results[0] !== 'i64') {
@@ -209,7 +234,7 @@ export function classifyModule({ wasm, glue = '', adapters = [] }: { wasm?: any,
       reason = 'Build with -sWASM_BIGINT so 64-bit times cross the boundary intact'
     }
     plan[qualified] = category
-    imports.push({ name: name === entry.name ? qualified : `${qualified} (${name})`, category, action: categories[category][0], reason,
+    imports.push({ name: name === entry.name ? qualified : `${qualified} (${name})`, category, action: categoryTable[category][0], reason,
       signature: fnType ? `(${fnType.params.join(',')})->(${fnType.results.join(',')})` : null })
   }
   const blocks = Object.entries(asmConsts(glue)).map(([code, body]) => {
@@ -240,7 +265,7 @@ export function classifyModule({ wasm, glue = '', adapters = [] }: { wasm?: any,
   return { verdict, blockers, requirements, guarded, imports, blocks, plan }
 }
 
-export function formatReport(report) {
+export function formatReport(report: ClassifyReport) {
   const lines: string[] = []
   const width = Math.max(...report.imports.map(({ name }) => name.length), 10)
   for (const { name, category, action, reason } of report.imports) {

@@ -75,7 +75,7 @@ test('biome formats JS, TS, JSON and CSS and rejects lint and syntax errors', t 
     assert.match(formatted.toString(), pattern)
     assert.deepEqual(run(args, formatted), formatted)
   }
-  const lint = file => ['lint', '--stdin-file-path', file]
+  const lint = (file: string) => ['lint', '--stdin-file-path', file]
   run(lint('a.js'), 'debugger;', 1)
   run(lint('a.ts'), 'export const ok = 42;')
   run(lint('a.json'), '{"a":1,"a":2}', 1)

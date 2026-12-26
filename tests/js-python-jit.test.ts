@@ -12,14 +12,15 @@ import { pythonJobs } from '../scripts/build-job-programs.ts'
 import { imagePython } from './image-python.ts'
 import { imagePythonPackages, openJobOs, plain, pythonJobProgram } from './job-helpers.ts'
 import { present } from './present.ts'
+import type { WasiRunOutput } from './helpers.ts'
 
 const JS_WASM = new Uint8Array(readFileSync(new URL('../packages/wasm-os-tools/artifacts/js.wasm', import.meta.url)))
 
 async function runJs(script: string, { args = ['node', '-e', script], env = { PWD: '/tmp' } }: { args?: string[], env?: Record<string, string> } = {}) {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef((await putBlobDag(cas, JS_WASM, 'public')).hash)
-  const { output } = (await executeWasiProcV3({
-    cas: (cas as any),
+  const { output } = await executeWasiProcV3({
+    cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'],
     partition: 'public',
     context: {},
     inputs: { args, env, timeMs: 1_765_720_000_000 },
@@ -30,23 +31,23 @@ async function runJs(script: string, { args = ['node', '-e', script], env = { PW
       maxMemoryBytes: 256 * 1024 * 1024,
       maxFuel: 20_000_000_000,
     },
-  }) as { output: any })
+  }) as { output: WasiRunOutput }
   assert.equal(output.exitCode, 0, output.rejected ?? output.stderr)
   return output
 }
 
-let pyImage: Promise<{ cas: any, packages: Record<string, string> }> | undefined
+let pyImage: Promise<{ cas: Parameters<typeof executeWasiProcV3>[0]['cas'], packages: Record<string, string> }> | undefined
 function getPyImage() {
   if (!pyImage) {
-    const cas = (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as any)
-    pyImage = preinstalledPython(cas).then(({ packages }) => ({ cas, packages }))
+    const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }) as unknown as Parameters<typeof executeWasiProcV3>[0]['cas']
+    pyImage = preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0]).then(({ packages }) => ({ cas, packages }))
   }
   return pyImage
 }
 
 async function runPyProc(code: string, { env = { HOME: '/tmp' } }: { env?: Record<string, string> } = {}) {
   const { cas, packages } = await getPyImage()
-  const { output } = (await executeWasiProcV3({
+  const { output } = await executeWasiProcV3({
     cas,
     partition: 'public',
     context: {},
@@ -59,7 +60,7 @@ async function runPyProc(code: string, { env = { HOME: '/tmp' } }: { env?: Recor
       maxMemoryBytes: 256 * 1024 * 1024,
       maxFuel: 20_000_000_000,
     },
-  }) as { output: any })
+  }) as { output: WasiRunOutput }
   assert.equal(output.exitCode, 0, output.rejected ?? output.stderr)
   return output
 }
@@ -142,8 +143,8 @@ test('a compiled JavaScript function gives what the interpreter gives', { timeou
       tiers[${JSON.stringify(name)}] = stats().slice(before).filter(s => s.name === 'f').map(s => s.tier).join('')
     }`).join('\n')}
     console.log(JSON.stringify({ results, tiers }))`
-  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout)
-  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout)
+  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout ?? '')
+  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout ?? '')
   assert.deepEqual(compiled.results, interpreted.results)
   assert.deepEqual(compiled.tiers, Object.fromEntries(Object.entries(SAME).map(([name, { tier }]) => [name, tier])))
   assert.deepEqual(new Set(Object.values(interpreted.tiers)), new Set(['']))
@@ -167,13 +168,13 @@ test('JavaScript loops compile by themselves and take less than a tenth of the f
     console.log(JSON.stringify({ out, compiled: chronolog.jit.stats().functions.map(f => f.name + ' ' + f.tier) }))`
   const on = await runJs(script), again = await runJs(script)
   const off = await runJs(script, { args: ['node', '--no-jit', '-e', script] })
-  assert.deepEqual([again.stdout, again.usage.wasmOps], [on.stdout, on.usage.wasmOps], 'every device compiles at the same call')
-  const compiled = JSON.parse(on.stdout), interpreted = JSON.parse(off.stdout)
+  assert.deepEqual([again.stdout, present(again.usage).wasmOps], [on.stdout, present(on.usage).wasmOps], 'every device compiles at the same call')
+  const compiled = JSON.parse(on.stdout ?? ''), interpreted = JSON.parse(off.stdout ?? '')
   assert.deepEqual(compiled.out, interpreted.out)
   // `small` has not run often enough to be worth it
   assert.deepEqual(compiled.compiled, ['sum 1', 'dot 1', 'fib 1', 'names 2'])
   assert.deepEqual(interpreted.compiled, [])
-  assert.ok(off.usage.wasmOps > 10 * on.usage.wasmOps, `${on.usage.wasmOps} compiled, ${off.usage.wasmOps} interpreted`)
+  assert.ok(present(off.usage).wasmOps > 10 * present(on.usage).wasmOps, `${present(on.usage).wasmOps} compiled, ${present(off.usage).wasmOps} interpreted`)
 })
 
 test('a JavaScript program with more hot functions than a process loads libraries runs to its end', { timeout: 120_000 }, async () => {
@@ -184,8 +185,8 @@ test('a JavaScript program with more hot functions than a process loads librarie
       for (let i = 0; i < 4; i++) x = (x + f(i)) % 1000003
     }
     console.log(JSON.stringify([x, chronolog.jit.stats().functions.length]))`
-  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout)
-  assert.deepEqual(JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout), [interpreted[0], 512])
+  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout ?? '')
+  assert.deepEqual(JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout ?? ''), [interpreted[0], 512])
   assert.equal(interpreted[1], 0)
 })
 
@@ -227,8 +228,8 @@ test('compiled JavaScript functions stay themselves and call what their names me
     Array.prototype.map = map
     log(calls)
     console.log(JSON.stringify({ out, compiled: require('node:jit').stats().functions.map(f => f.name + ' ' + f.tier) }))`
-  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout)
-  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout)
+  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout ?? '')
+  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout ?? '')
   assert.deepEqual(compiled.out, interpreted.out)
   assert.deepEqual([...interpreted.out.slice(5, 6), ...interpreted.out.slice(14, 18), interpreted.out.at(-1)], [
     'boolean true,string root,number 1,number 0,boolean true,number 3', 'number 1001', 'string other41', 'number -8', 'number 12', 'number 0',
@@ -248,13 +249,13 @@ test('compiled JavaScript functions stay themselves and call what their names me
     const refused = f => { try { jit.compile(f); return 'compiled' } catch (e) { return e.message.split(':')[0] } }
     console.log(JSON.stringify([m.chain(200, 42) === x, show(read(t, 1)), show(read(t, 2)), show(add(1, 2)), show(add('a', 1)), show(add(1)),
       refused(a => { const c = 1; c = a; return c }), refused(o => o.x), refused(a => a ? a : 'none')]))`)
-  assert.deepEqual(JSON.parse(explicit.stdout), [true, 'number 8', 'undefined undefined', 'number 3', 'string a1', 'number NaN',
+  assert.deepEqual(JSON.parse(explicit.stdout ?? ''), [true, 'number 8', 'undefined undefined', 'number 3', 'string a1', 'number NaN',
     'JS_JIT_UNSUPPORTED', 'JS_JIT_UNSUPPORTED', 'JS_JIT_UNSUPPORTED'])
 })
 
 test('Python compiles hot functions by itself, with the same results and a tenth of the work', { timeout: 180_000 }, async () => {
   const cold = await runPyProc('import sys; print([n for n in ("chronolog_jit", "chronolog_kernels", "dis") if n in sys.modules])')
-  assert.equal(cold.stdout.trim(), '[]', 'the compiler is loaded with the first hot function')
+  assert.equal((cold.stdout ?? '').trim(), '[]', 'the compiler is loaded with the first hot function')
 
   const program = `
 import json, math
@@ -297,14 +298,14 @@ print(json.dumps({"out": out, "stats": jit and jit.stats()}))
 `
   const [on, again, off] = [await runPyProc(program), await runPyProc(program), await runPyProc(program, { env: { HOME: '/tmp', CHRONOLOG_JIT: '0' } })]
   assert.equal(on.stdout, again.stdout)
-  assert.equal(on.usage.wasmOps, again.usage.wasmOps)
-  const compiled = JSON.parse(on.stdout), interpreted = JSON.parse(off.stdout)
+  assert.equal(present(on.usage).wasmOps, present(again.usage).wasmOps)
+  const compiled = JSON.parse(on.stdout ?? ''), interpreted = JSON.parse(off.stdout ?? '')
   assert.deepEqual(compiled.out, interpreted.out)
   assert.equal(interpreted.stats, null, 'CHRONOLOG_JIT=0 loads no compiler')
   assert.deepEqual(Object.keys(compiled.stats.functions).sort(), ['Tally.triangle', 'fib', 'total'], 'wave is called too seldom, and boom never returns')
   assert.ok(compiled.stats.runs >= 4, `calls that ran compiled to their end: ${compiled.stats.runs}`)
-  const ratio = off.usage.wasmOps / on.usage.wasmOps
-  assert.ok(ratio > 10, `${off.usage.wasmOps} instructions interpreted, ${on.usage.wasmOps} compiled (${ratio.toFixed(1)}x)`)
+  const ratio = present(off.usage).wasmOps / present(on.usage).wasmOps
+  assert.ok(ratio > 10, `${present(off.usage).wasmOps} instructions interpreted, ${present(on.usage).wasmOps} compiled (${ratio.toFixed(1)}x)`)
 })
 
 // Every function runs once interpreted and three times compiled, with every combination of its arguments: value and type of the result or
@@ -469,7 +470,7 @@ test('a Python prompt compiles a hot function; the next inputs, a reopened proce
   const enter = async (line: string) => {
     const state = present(await g.send('py', line + '\r'))
     assert.equal(state.status, 'waiting', JSON.stringify(state).slice(-1500))
-    return { said: plain(state.stdoutDelta), fuel: Number(state.usage?.wasmOps ?? 0) }
+    return { said: plain(state.stdoutDelta), fuel: Number((state as { usage?: { wasmOps?: number } }).usage?.wasmOps ?? 0) }
   }
   assert.equal(present(await g.exec(['python'], 'py', { permissions: { compute: 'writers', deliver: 'writers' } })).status, 'waiting')
   await enter('exec("def total(n):\\n s = 0\\n for i in range(n): s += i * 3\\n return s")')
@@ -551,7 +552,7 @@ print(json.dumps({"results": results, "count": ledger.count, "identity": identit
 `
   const on = await runPyProc(program)
   const off = await runPyProc(program, { env: { HOME: '/tmp', CHRONOLOG_JIT: '0' } })
-  const compiled = JSON.parse(on.stdout), interpreted = JSON.parse(off.stdout)
+  const compiled = JSON.parse(on.stdout ?? ''), interpreted = JSON.parse(off.stdout ?? '')
   assert.deepEqual(compiled.results, interpreted.results)
   assert.equal(compiled.count, interpreted.count)
   assert.equal(compiled.identity, true)
@@ -587,8 +588,8 @@ test('general dynamic JavaScript functions compile via Tier 2 with objects, stri
     const tiers = require('node:jit').stats().functions.filter(f => f.name === 'buildSummary').map(f => f.tier)
     console.log(JSON.stringify({ results, sameToString: buildSummary.toString() === origToString, tiers }))
   `
-  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout)
-  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout)
+  const compiled = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: 'eager' } })).stdout ?? '')
+  const interpreted = JSON.parse((await runJs(script, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } })).stdout ?? '')
   assert.deepEqual(compiled.results, interpreted.results)
   assert.equal(compiled.sameToString, true)
   assert.deepEqual(compiled.tiers, [2])
@@ -614,15 +615,15 @@ print(json.dumps({"s": s, "i": i, "w": w, "k": k, "osr": st and st["osr"], "osr_
     await runPyProc(topLevelScript),
     await runPyProc(topLevelScript, { env: { HOME: '/tmp', CHRONOLOG_JIT: '0' } }),
   ]
-  const topCompiled = JSON.parse(topOn.stdout), topInterp = JSON.parse(topOff.stdout)
+  const topCompiled = JSON.parse(topOn.stdout ?? ''), topInterp = JSON.parse(topOff.stdout ?? '')
   assert.deepEqual(
     [topCompiled.s, topCompiled.i, topCompiled.w, topCompiled.k],
     [topInterp.s, topInterp.i, topInterp.w, topInterp.k],
   )
   assert.ok(topCompiled.osr >= 2 && topCompiled.osr_runs >= 2, `expected top-level OSR: ${topOn.stdout}`)
   assert.equal(topInterp.osr, null)
-  const topRatio = topOff.usage.wasmOps / topOn.usage.wasmOps
-  assert.ok(topRatio > 5, `Python top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${topOn.usage.wasmOps} vs ${topOff.usage.wasmOps})`)
+  const topRatio = present(topOff.usage).wasmOps / present(topOn.usage).wasmOps
+  assert.ok(topRatio > 5, `Python top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${present(topOn.usage).wasmOps} vs ${present(topOff.usage).wasmOps})`)
 
   const singleCallScript = `
 import json, sys
@@ -645,11 +646,11 @@ print(json.dumps({"res": list(res), "osr": st and st["osr"], "osr_runs": st and 
     await runPyProc(singleCallScript),
     await runPyProc(singleCallScript, { env: { HOME: '/tmp', CHRONOLOG_JIT: '0' } }),
   ]
-  const fnCompiled = JSON.parse(fnOn.stdout), fnInterp = JSON.parse(fnOff.stdout)
+  const fnCompiled = JSON.parse(fnOn.stdout ?? ''), fnInterp = JSON.parse(fnOff.stdout ?? '')
   assert.deepEqual(fnCompiled.res, fnInterp.res)
   assert.ok(fnCompiled.osr >= 2 && fnCompiled.osr_runs >= 2, `expected 1-call function OSR: ${fnOn.stdout}`)
-  const fnRatio = fnOff.usage.wasmOps / fnOn.usage.wasmOps
-  assert.ok(fnRatio > 5, `Python 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${fnOn.usage.wasmOps} vs ${fnOff.usage.wasmOps})`)
+  const fnRatio = present(fnOff.usage).wasmOps / present(fnOn.usage).wasmOps
+  assert.ok(fnRatio > 5, `Python 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${present(fnOn.usage).wasmOps} vs ${present(fnOff.usage).wasmOps})`)
 })
 
 // A loop that is compiled while it runs shares its variables with the rest of the program
@@ -717,7 +718,7 @@ print(seen, again, s)` },
 }
 for (const [name, { source, says }] of Object.entries(PY_LOOPS)) {
   test(`Python loops compiled while they run: ${name}`, { timeout: 120_000 }, async () => {
-    for (const env of [{ HOME: '/tmp' }, { HOME: '/tmp', CHRONOLOG_JIT: '0' }] as Record<string, string>[]) assert.equal((await runPyProc(source, { env })).stdout.trim(), says, JSON.stringify(env))
+    for (const env of [{ HOME: '/tmp' }, { HOME: '/tmp', CHRONOLOG_JIT: '0' }] as Record<string, string>[]) assert.equal(present((await runPyProc(source, { env })).stdout).trim(), says, JSON.stringify(env))
   })
 }
 
@@ -737,7 +738,7 @@ setTimeout(() => { globalThis.gc?.(); console.log(thrown, refs.filter(r => r.der
 }
 for (const [name, { source, says }] of Object.entries(JS_LOOPS)) {
   test(`JavaScript compiled while it runs: ${name}`, { timeout: 120_000 }, async () => {
-    for (const CHRONOLOG_JIT of ['1', 'eager', '0']) assert.equal((await runJs(source, { env: { PWD: '/tmp', CHRONOLOG_JIT } })).stdout.trim(), says, CHRONOLOG_JIT)
+    for (const CHRONOLOG_JIT of ['1', 'eager', '0']) assert.equal(present((await runJs(source, { env: { PWD: '/tmp', CHRONOLOG_JIT } })).stdout).trim(), says, CHRONOLOG_JIT)
   })
 }
 
@@ -754,12 +755,12 @@ test('JavaScript OSR accelerates a single top-level loop and a 1-call function l
     await runJs(topLevelScript),
     await runJs(topLevelScript, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } }),
   ]
-  const topCompiled = JSON.parse(topOn.stdout), topInterp = JSON.parse(topOff.stdout)
+  const topCompiled = JSON.parse(topOn.stdout ?? ''), topInterp = JSON.parse(topOff.stdout ?? '')
   assert.deepEqual([topCompiled.s, topCompiled.w, topCompiled.k], [topInterp.s, topInterp.w, topInterp.k])
   assert.ok(topCompiled.osr >= 2, `expected JS top-level OSR: ${topOn.stdout}`)
   assert.equal(topInterp.osr, 0)
-  const topRatio = topOff.usage.wasmOps / topOn.usage.wasmOps
-  assert.ok(topRatio > 5, `JS top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${topOn.usage.wasmOps} vs ${topOff.usage.wasmOps})`)
+  const topRatio = present(topOff.usage).wasmOps / present(topOn.usage).wasmOps
+  assert.ok(topRatio > 5, `JS top-level OSR fuel ratio ${topRatio.toFixed(1)}x (${present(topOn.usage).wasmOps} vs ${present(topOff.usage).wasmOps})`)
 
   const singleCallScript = `
     function computeOnce(n) {
@@ -777,12 +778,12 @@ test('JavaScript OSR accelerates a single top-level loop and a 1-call function l
     await runJs(singleCallScript),
     await runJs(singleCallScript, { env: { PWD: '/tmp', CHRONOLOG_JIT: '0' } }),
   ]
-  const fnCompiled = JSON.parse(fnOn.stdout), fnInterp = JSON.parse(fnOff.stdout)
+  const fnCompiled = JSON.parse(fnOn.stdout ?? ''), fnInterp = JSON.parse(fnOff.stdout ?? '')
   assert.deepEqual(fnCompiled.res, fnInterp.res)
   assert.ok(fnCompiled.osr >= 2, `expected JS 1-call function OSR: ${fnOn.stdout}`)
   assert.equal(fnInterp.osr, 0)
-  const fnRatio = fnOff.usage.wasmOps / fnOn.usage.wasmOps
-  assert.ok(fnRatio > 5, `JS 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${fnOn.usage.wasmOps} vs ${fnOff.usage.wasmOps})`)
+  const fnRatio = present(fnOff.usage).wasmOps / present(fnOn.usage).wasmOps
+  assert.ok(fnRatio > 5, `JS 1-call OSR fuel ratio ${fnRatio.toFixed(1)}x (${present(fnOn.usage).wasmOps} vs ${present(fnOff.usage).wasmOps})`)
 })
 
 test('CHRONOLOG_PROVING=1 disables JIT and runs both Python and JS cleanly without dlopen or warnings', { timeout: 120_000 }, async () => {
@@ -801,7 +802,7 @@ print(json.dumps({"out": out, "s": s, "jit_loaded": "chronolog_jit" in sys.modul
 `
   const pyRes = await runPyProc(pyCode, { env: { HOME: '/tmp', CHRONOLOG_PROVING: '1' } })
   assert.equal(pyRes.stderr, '', 'CHRONOLOG_PROVING=1 must emit zero Python stderr warnings')
-  assert.deepEqual(JSON.parse(pyRes.stdout), { out: [25, 100, 250000], s: 124750, jit_loaded: false })
+  assert.deepEqual(JSON.parse(pyRes.stdout ?? ''), { out: [25, 100, 250000], s: 124750, jit_loaded: false })
 
   const jsCode = `
     function sum(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 2 + 1; return s }
@@ -813,5 +814,5 @@ print(json.dumps({"out": out, "s": s, "jit_loaded": "chronolog_jit" in sys.modul
   `
   const jsRes = await runJs(jsCode, { env: { PWD: '/tmp', CHRONOLOG_PROVING: '1', CHRONOLOG_JIT: 'eager' } })
   assert.equal(jsRes.stderr, '', 'CHRONOLOG_PROVING=1 must emit zero JS stderr warnings')
-  assert.deepEqual(JSON.parse(jsRes.stdout), { out: [25, 100, 250000, 124750], enabled: false, compiled: 0, osr: 0 })
+  assert.deepEqual(JSON.parse(jsRes.stdout ?? ''), { out: [25, 100, 250000, 124750], enabled: false, compiled: 0, osr: 0 })
 })

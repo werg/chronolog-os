@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 
 /** The first `command` on `path`, or null. */
-export function which(command, path = process.env.PATH ?? '') {
+export function which(command: string, path: string = process.env.PATH ?? ''): string | null {
   for (const dir of path.split(delimiter).filter(Boolean)) {
     try { accessSync(join(dir, command), constants.X_OK); return join(dir, command) } catch { /* next directory */ }
   }
@@ -25,7 +25,7 @@ const INSTALL_EMSDK = 'Install the pinned SDK: git clone https://github.com/emsc
  * (its environment is merged into `env`). Stops with what to install when neither exists, or when the
  * compiler is not the version the builders pin (`pin`, as `emcc --version` prints it after its name).
  */
-export async function activateEmscripten({ env = process.env, home = homedir(), pin, exec = run }: { env?: NodeJS.ProcessEnv, home?: string, pin?: string, exec?: (file: string, args: string[], options?: any) => Promise<{ stdout: string, stderr?: string }> } = {}) {
+export async function activateEmscripten({ env = process.env, home = homedir(), pin, exec = run }: { env?: NodeJS.ProcessEnv, home?: string, pin?: string, exec?: (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv, encoding?: 'utf8', maxBuffer?: number }) => Promise<{ stdout: string, stderr?: string }> } = {}) {
   let via = 'PATH'
   if (!which('emcc', env.PATH)) {
     const script = join(home, 'emsdk/emsdk_env.sh')
@@ -52,6 +52,6 @@ export async function activateEmscripten({ env = process.env, home = homedir(), 
 }
 
 /** Tools every selected stage needs, missing ones named together. */
-export function missingTools(tools, path = process.env.PATH) {
+export function missingTools(tools: Iterable<string>, path: string = process.env.PATH ?? ''): string[] {
   return [...new Set(tools)].filter(tool => !which(tool, path))
 }

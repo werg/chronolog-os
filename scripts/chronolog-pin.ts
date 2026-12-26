@@ -16,7 +16,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -38,11 +38,11 @@ export const PACKAGES = Object.freeze({
   '@chronolog/records': { slug: 'chronolog-records', unscoped: 'records' },
 })
 
-function run(cmd, args, opts = {}) {
+function run(cmd: string, args: string[], opts: Partial<ExecFileSyncOptionsWithStringEncoding> = {}) {
   return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', ...opts })
 }
 
-export function pinFromNpm(version) {
+export function pinFromNpm(version: string) {
   assert(EXACT_VERSION.test(version), `INVALID_VERSION:${version}`)
   const pkgPath = join(ROOT, 'package.json')
   const pkgJson = JSON.parse(readFileSync(pkgPath, 'utf8'))
@@ -82,7 +82,7 @@ export function pinFromNpm(version) {
  * Installs the packages of the commit `rev` of the Chronolog repository `repo` into `into`, whose package.json and lock
  * stay as they are. Answers the commit.
  */
-export function installFromLocal(repo, rev = 'HEAD', into = ROOT) {
+export function installFromLocal(repo: string, rev = 'HEAD', into = ROOT) {
   const from = resolve(repo)
   const commit = run('git', ['rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`], { cwd: from }).trim()
   const dir = ownedTempDir('chronolog-local-')

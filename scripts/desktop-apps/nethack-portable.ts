@@ -2,7 +2,9 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export async function adaptPortableNetHack(project, edit) {
+import type { TextEditFn } from './nethack-checkpoint.ts'
+
+export async function adaptPortableNetHack(project: string, edit: TextEditFn) {
   // The pinned guest calls these Emscripten imports only from get_nhuuid()
   // (sys/libnh/libnhmain.c). Bind those two calls without evaluating scripts.
   await edit(project, 'build/nethack.js', '_emscripten_run_script_int=ptr=>eval(UTF8ToString(ptr))|0',

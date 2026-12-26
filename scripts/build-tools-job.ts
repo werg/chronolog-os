@@ -24,7 +24,7 @@ export const TOOL_JOBS = {
 }
 
 /** Build the job program of a tool in TOOL_JOBS, or compare it with the one that is there (`check`). */
-export async function buildToolJob(name, { check = false } = {}) {
+export async function buildToolJob(name: keyof typeof TOOL_JOBS, { check = false } = {}) {
   const { source, memoryBytes } = TOOL_JOBS[name]
   const wasm = resolve(ARTIFACTS, `${name}.continuation.wasm`), json = resolve(ARTIFACTS, `${name}.continuation.json`)
   if (!existsSync(source)) throw new Error(`TOOLS_WASM_MISSING:${source}`)
@@ -52,6 +52,6 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const names = process.argv.slice(2).filter(arg => !arg.startsWith('--'))
   for (const name of names.length ? names : Object.keys(TOOL_JOBS)) {
     if (!Object.hasOwn(TOOL_JOBS, name)) throw new Error(`Unknown tool ${name}: ${Object.keys(TOOL_JOBS).join(', ')}`)
-    console.log(JSON.stringify(await buildToolJob(name, { check: process.argv.includes('--check') })))
+    console.log(JSON.stringify(await buildToolJob(name as keyof typeof TOOL_JOBS, { check: process.argv.includes('--check') })))
   }
 }

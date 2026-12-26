@@ -43,7 +43,7 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   assert.equal(result.result?.exitCode, 7, result.code ?? result.result?.stderr)
 
   // libchronolog-posix's process imports are admitted; any other host import is not.
-  const stage = async (wat, file) => {
+  const stage = async (wat: string, file: string) => {
     const mod = binaryen.parseText(wat)
     const bin = mod.emitBinary()
     mod.dispose()
@@ -51,7 +51,7 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
     assert.equal(staged.result?.exitCode, 0, staged.code ?? staged.result?.stderr)
     return { path: '/mnt/' + file, sha256: createHash('sha256').update(bin).digest('hex') }
   }
-  const guest = (module, field) => `(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+  const guest = (module: string, field: string) => `(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
     (import "${module}" "${field}" (func $ids (param i32) (result i32)))
     (memory (export "memory") 1)
     (func (export "_start") (drop (call $ids (i32.const 8))) (call $exit (i32.add (i32.load (i32.const 8)) (i32.const 40)))))`
@@ -91,7 +91,7 @@ test('install a module larger than a run records inline, which the drive keeps b
   assert.equal(staged.result?.exitCode, 0, staged.code ?? staged.result?.stderr)
   const stat = await app.query('vfs', { query: 'stat', arguments: { path: '/large.wasm' } })
   assert.equal(stat.pageRoot, null)
-  assert.match(stat.ref, /^cas:sha256-[a-f0-9]{64}$/u)
+  assert.match(stat.ref as string, /^cas:sha256-[a-f0-9]{64}$/u)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   await installOsPackageFromVfs(app, { pkgName: 'nine', path: '/mnt/large.wasm', sha256 })
     .catch(error => assert.fail('a module stored by reference must install: ' + error.message))
@@ -129,7 +129,7 @@ test('a command named c++ installs and runs, and the shell runs a program file b
       (call $exit (i32.load (i32.const 16)))))`)
   const bytes = module.emitBinary()
   module.dispose()
-  const sh = async cmd => {
+  const sh = async (cmd: string) => {
     const run = await runOnOs(app, { name, cmd })
     assert.ok(run.result, run.code)
     return run.result
@@ -164,7 +164,7 @@ test('a private environment cannot export its build into a public package DAG', 
     domains: [{ domain: 'os', privacy: { content: { group: 'team' } } }], domainOfTopic: () => 'os',
     queryFinal: () => assert.fail('private input read'),
   } }
-  await assert.rejects(installOsPackageFromVfs((app as any), {
+  await assert.rejects(installOsPackageFromVfs(app as unknown as import('../packages/wasm-os/src/shapes.ts').Session, {
     pkgName: 'test', path: '/mnt/test.wasm', sha256: '0'.repeat(64),
   }), /OS_BUILD_PRIVATE/)
 })
@@ -190,7 +190,7 @@ test('install-built admits a program with exceptions, whether or not it shares i
   await createOs(app, { name: 'dev' })
 
   const { wasmEhGuest } = await import('./wasm-eh-fixture.ts')
-  async function stage(bytes, file) {
+  async function stage(bytes: Uint8Array, file: string) {
     const path = '/mnt/' + file
     const built = await runOnOs(app, { name: 'dev', cmd: 'base64 -d > ' + path, stdin: Buffer.from(bytes).toString('base64') })
     assert.equal(built.result?.exitCode, 0, built.code ?? built.result?.stderr)

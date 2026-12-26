@@ -25,11 +25,11 @@ const styles = `<style>
   pre { font-size:12px; overflow-wrap:anywhere; white-space:pre-wrap; }
 </style>`
 
-const entities = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
-const unescapeHtml = text => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => entities[name])
-const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
+const unescapeHtml = (text: string) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name: string) => entities[name])
+const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
-function replaceOnce(text, marker, replacement, id) {
+function replaceOnce(text: string, marker: string, replacement: string, id: string) {
   const first = text.indexOf(marker)
   if (first < 0 || text.indexOf(marker, first + marker.length) >= 0) {
     throw new Error(`Unexpected ${id} puzzle template marker ${marker}`)
@@ -39,7 +39,7 @@ function replaceOnce(text, marker, replacement, id) {
 
 // The bundles go to the page's external assets directory (`destination`); the catalog the page
 // imports goes beside the page's modules (`pageDirectory`: its sibling desktop/ by default).
-export async function bundlePuzzles(directory, destination, pageDirectory = join(destination, '../desktop')) {
+export async function bundlePuzzles(directory: string, destination: string, pageDirectory = join(destination, '../desktop')) {
   const [index, manual, notices] = await Promise.all(['index.html', 'manual.html', 'licenses.txt']
     .map(name => readFile(join(directory, name), 'utf8')))
   const games = [...index.matchAll(/<a href="play\/([a-z]+)\.html"><strong>([^<]+)<\/strong><span>([^<]+)<\/span>/g)]

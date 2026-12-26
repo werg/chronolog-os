@@ -43,7 +43,7 @@ import { quickSettlement } from './helpers.ts'
 import { present } from './present.ts'
 import { COMMAND_SENDERS } from '../packages/wasm-os/src/jobs.ts'
 
-function wasmFromWat(wat) {
+function wasmFromWat(wat: string) {
   const m = binaryen.parseText(wat)
   try {
     m.setFeatures(binaryen.Features.All)
@@ -153,7 +153,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   })
   try {
     await app.sync()
-    const std = await seedStandardModules((app.cas as any)) // each vendored package declares its own copy of the class
+    const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
@@ -238,7 +238,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     assert.equal(parentFile.result?.stdout, 'forked-v2\n')
     const parentSqlAfter = await runOnOs(app, { name: 'dev', cmd: `chronolog sql "SELECT COUNT(*) AS n FROM items"` })
     assert.ok(parentSqlAfter.result?.stdout.includes('2'))
-    const parentBranch = await app.query('source', { kind: 'resolve', ref: 'feature' })
+    const parentBranch = await app.query<{ sha?: string }>('source', { kind: 'resolve', ref: 'feature' })
     assert.match(parentBranch?.sha ?? '', /^[0-9a-f]{40}$/u)
     const parentDaemonAfter = await app.query('procs', { query: 'get', arguments: { pid: 'daemon' } })
     assert.equal(parentDaemonAfter.step, 2)
@@ -317,7 +317,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI daemon driven by createProcTree
     const wakeSig = await driver.tick()
     assert.equal(wakeSig.stepped.length, 1)
     assert.equal(wakeSig.stepped[0].status, 'exited')
-    const exited = await app.query('procs', { query: 'get', arguments: { pid: 'agent-1' } })
+    const exited = await app.query<{ exitCode: number | null, stdout: string }>('procs', { query: 'get', arguments: { pid: 'agent-1' } })
     assert.equal(exited.exitCode, 0)
     assert.ok(exited.stdout.includes('SIGUSR1'))
 
@@ -353,7 +353,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
   })
 
   // Helper: spin up a completely independent user workspace log (separate host, identity, CAS, logId)
-  const openWorkspace = async (accountId) => {
+  const openWorkspace = async (accountId: string) => {
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
     const id = createLogIdentity()
     const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -369,7 +369,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
       derive: { policy: { mode: 'execute' }, attest: false },
     })
     await app.sync()
-    const std = await seedStandardModules((app.cas as any)) // each vendored package declares its own copy of the class
+    const std = await seedStandardModules(app.cas as unknown as Parameters<typeof seedStandardModules>[0]) // each vendored package declares its own copy of the class
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { takesFrom: COMMAND_SENDERS } })).ok, true)
     await app.sync()
     await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })

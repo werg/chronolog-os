@@ -67,11 +67,11 @@ test('each installed source file of a wheel gets hash-based bytecode in the whee
     'demo/__pycache__/own.cpython-313.pyc': 'kept',
     'demo-1.0.data/purelib/__pycache__/extra.cpython-313.pyc': compiled,
   }, 'sources outside tests, below site-packages; a shipped .pyc is kept; no scripts')
-  const rows = Object.fromEntries(run.record.map(([path, hash, size]) => [path, [hash, size]]))
+  const rows: Record<string, [string, string]> = Object.fromEntries((run.record as [string, string, string][]).map(([path, hash, size]) => [path, [hash, size]]))
   for (const path of Object.keys(run.pyc)) assert.ok(path in rows, `RECORD lists ${path}`)
   assert.match(rows['demo/__pycache__/__init__.cpython-313.pyc'][0], /^sha256=[A-Za-z0-9_-]{43}$/u)
   assert.equal(run.record.at(-1)[0], 'demo-1.0.dist-info/RECORD', 'RECORD names itself last')
-  assert.equal(run.record.filter(([path]) => path === 'demo-1.0.dist-info/RECORD').length, 1)
+  assert.equal((run.record as [string][]).filter(([path]) => path === 'demo-1.0.dist-info/RECORD').length, 1)
   assert.deepEqual(run.times, [[1980, 1, 1, 0, 0, 0]])
   assert.equal(run.entry.bytecode, 2)
   assert.match(run.compiler, /^3\.13\./u)

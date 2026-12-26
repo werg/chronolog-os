@@ -12,16 +12,19 @@ import { forkComputer } from '../packages/wasm-os/src/fork.ts'
 import { createOsTestSession } from './helpers.ts'
 import { present } from './present.ts'
 
-const vfs = (name, args) => ({ topic: 'vfs', input: { command: name, arguments: args } })
-const b64 = text => Buffer.from(text).toString('base64')
-const settle = async op => {
-  const done = await op.materialized()
-  assert.equal(done.outcome, 'accepted', done.rejectionCode)
+type Session = import('../packages/wasm-os/src/shapes.ts').Session
+type TopicReader = import('../packages/wasm-os/src/shapes.ts').TopicReader
+
+const vfs = (name: string, args: Record<string, unknown>) => ({ topic: 'vfs', input: { command: name, arguments: args } })
+const b64 = (text: string) => Buffer.from(text).toString('base64')
+const settle = async (op: import('../packages/wasm-os/src/shapes.ts').Submitted) => {
+  const done = await present(op.materialized)()
+  assert.equal(done.outcome, 'accepted', done.rejectionCode ?? undefined)
   return done
 }
-const run = (app, ...updates) => app.submit({ updates }).then(settle)
-const read = async (target, path) => (await target.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }))?.text ?? null
-const project = async app => {
+const run = (app: Session, ...updates: import('../packages/wasm-os/src/shapes.ts').LogTopicUpdate[]) => app.submit({ updates }).then(settle)
+const read = async (target: TopicReader, path: string) => (await target.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }) as { text?: string } | null)?.text ?? null
+const project = async (app: Session) => {
   await run(app, vfs('mkdir', { path: '/project/src', parents: true }))
   await run(app, vfs('writeFile', { path: '/project/README.md', base64: b64('# Project\n') }))
   await run(app, vfs('writeFile', { path: '/project/src/main.py', base64: b64('print("hi")\n') }))
@@ -67,8 +70,8 @@ test('a deleted folder comes back from an earlier machine byte for byte, once, a
     const before = (await machineMoments(app)).moments.length
     // Two tabs (or a retry) restore at once with the one operation id: it happens once
     const [restored, twin] = await Promise.all([1, 2].map(() => restoreFromPast(app, past, '/project', { operationId })))
-    await settle(restored.operation)
-    await settle(twin.operation)
+    await settle(present(restored.operation))
+    await settle(present(twin.operation))
     assert.deepEqual(twin.created, restored.created)
     assert.deepEqual(restored.created, ['/project', '/project/README.md', '/project/src', '/project/src/main.py'], 'only the chosen folder is restored')
     assert.deepEqual([restored.replaced, restored.kept], [[], []])
@@ -96,27 +99,30 @@ test('a restore never overwrites what changed since unless asked, and a change i
     await run(app, vfs('delete', { path: '/project/src' }))
     await run(app, vfs('writeFile', { path: '/project/README.md', base64: b64('# Rewritten\n') }))
     // Refused: README.md holds something else now
-    await assert.rejects(restoreFromPast(app, past, '/project'), (e: any) => e.code === 'RESTORE_CONFLICT' && e.paths.join() === '/project/README.md',
+    await assert.rejects(restoreFromPast(app, past, '/project'), (e: unknown) => {
+      const err = e as { code?: string, paths?: string[] }
+      return err.code === 'RESTORE_CONFLICT' && err.paths?.join() === '/project/README.md'
+    },
       'a path changed since then is not overwritten unless asked')
     assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/project/src' } }), null, 'nothing restored')
     await assert.rejects(restoreFromPast(app, past, '/elsewhere'), { code: 'RESTORE_NOT_FOUND' })
     await assert.rejects(restoreFromPast(app, past, '/'), { code: 'RESTORE_INVALID_PATH' })
     // Keep both: the old README lands beside the new one
     const kept = await restoreFromPast(app, past, '/project', { onConflict: 'keep-both', label: '14.03' })
-    await settle(kept.operation)
+    await settle(present(kept.operation))
     assert.deepEqual(kept.kept, ['/project/README (restored 14.03).md'])
     assert.equal(await read(app, '/project/README.md'), '# Rewritten\n')
     assert.equal(await read(app, '/project/README (restored 14.03).md'), '# Project\n')
     assert.equal(await read(app, '/project/src/main.py'), 'print("hi")\n')
     // Replace: written over the version this device saw
     const replaced = await restoreFromPast(app, past, '/project/README.md', { onConflict: 'replace' })
-    await settle(replaced.operation)
+    await settle(present(replaced.operation))
     assert.deepEqual(replaced.replaced, ['/project/README.md'])
     assert.equal(await read(app, '/project/README.md'), '# Project\n')
 
     // Someone writes the folder's file between the plan and the operation: the whole restore is refused
     await run(app, vfs('delete', { path: '/project/src' }))
-    const racing = Object.create(app, { submit: { value: async submission => {
+    const racing = Object.create(app, { submit: { value: async (submission: Parameters<Session['submit']>[0]) => {
       await run(app, vfs('mkdir', { path: '/project/src', parents: true }), vfs('writeFile', { path: '/project/src/main.py', base64: b64('print("theirs")\n') }))
       return app.submit(submission)
     } } })
@@ -150,7 +156,7 @@ test('two machines differ in files, processes and windows, and a machine does no
     await fork.discard()
   }
   // Windows and processes, from any two machines that answer the queries
-  const machine = (windows, procs) => ({ query: async (topic, input) => topic === 'wm' ? { windows } : topic === 'procs' ? procs : input.query === 'treeRoot' ? 'cas:sha256-' + '0'.repeat(64) : { entries: [] } })
+  const machine = (windows: Record<string, unknown>, procs: unknown[]) => ({ query: async (topic: string, input?: { query?: string }) => topic === 'wm' ? { windows } : topic === 'procs' ? procs : input?.query === 'treeRoot' ? 'cas:sha256-' + '0'.repeat(64) : { entries: [] } })
   const left = machine({ a: { title: 'A', points: [{ id: 1 }] }, b: { title: 'B' }, c: { title: 'C', pid: 'p1' } },
     [{ pid: 'p1', status: 'waiting', step: 3, checkpointRoot: 'r3' }, { pid: 'p2', status: 'waiting', step: 1 }])
   const right = machine({ a: { title: 'A', points: [{ id: 1 }, { id: 2 }] }, c: { title: 'C', pid: 'p1' }, d: { title: 'D' } },

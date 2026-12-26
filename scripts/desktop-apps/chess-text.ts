@@ -2,14 +2,14 @@
 // The Chess board and moves in words, for screen readers: where every piece stands (read from the
 // FEN the board shows) and what the last move did (from its SAN and UCI).
 
-const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' }
-const PLURAL = { k: 'kings', q: 'queens', r: 'rooks', b: 'bishops', n: 'knights', p: 'pawns' }
+const NAMES: Record<string, string> = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' }
+const PLURAL: Record<string, string> = { k: 'kings', q: 'queens', r: 'rooks', b: 'bishops', n: 'knights', p: 'pawns' }
 const ORDER = 'kqrbnp'
-const list = items => items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1)
+const list = (items: string[]) => items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1)
 
 /** Squares of each piece from the FEN's placement field: `{ w: { k: ['e1'], … }, b: { … } }`. */
-export function piecesOf(fen) {
-  const out = { w: {}, b: {} }
+export function piecesOf(fen: string): { w: Record<string, string[]>, b: Record<string, string[]> } {
+  const out: { w: Record<string, string[]>, b: Record<string, string[]> } = { w: {}, b: {} }
   const ranks = String(fen).split(' ')[0].split('/')
   if (ranks.length !== 8) throw new TypeError('Not a FEN position: ' + fen)
   ranks.forEach((row, r) => {
@@ -22,14 +22,14 @@ export function piecesOf(fen) {
       file++
     }
   })
-  for (const side of Object.values(out)) for (const squares of Object.values(side) as string[][]) squares.sort()
+  for (const side of Object.values(out)) for (const squares of Object.values(side)) squares.sort()
   return out
 }
 
 /** "White: king g1, queen d1, rooks a1 and f1, …. Black: …." */
-export function boardText(fen) {
+export function boardText(fen: string) {
   const pieces = piecesOf(fen)
-  return [['w', 'White'], ['b', 'Black']].map(([color, name]) => {
+  return ([['w', 'White'], ['b', 'Black']] as const).map(([color, name]) => {
     const parts = [...ORDER].filter(type => pieces[color][type]).map(type => {
       const squares = pieces[color][type]
       return (squares.length > 1 ? PLURAL[type] : NAMES[type]) + ' ' + list(squares)
@@ -39,7 +39,7 @@ export function boardText(fen) {
 }
 
 /** "White pawn e2 to e4." · "Black knight takes on f6, check." · "White castles kingside." */
-export function moveText(move, color) {
+export function moveText(move: { san?: unknown, uci?: unknown } | null | undefined, color: string) {
   const side = color === 'w' ? 'White' : 'Black'
   const san = String(move?.san ?? '')
   const uci = String(move?.uci ?? '')
@@ -54,14 +54,14 @@ export function moveText(move, color) {
 }
 
 /** The side that made ply `index` (0-based) of a game starting with `startColor` to move. */
-export const plyColor = (startColor, index) => (index % 2 === 0) === (startColor === 'w') ? 'w' : 'b'
+export const plyColor = (startColor: string, index: number) => (index % 2 === 0) === (startColor === 'w') ? 'w' : 'b'
 
 /**
  * The legal move a typed move names: SAN with or without check marks and capture signs (e4,
  * Nf3, Nxf3+, O-O, 0-0, e8=Q) or coordinates (e2e4, e7e8q). `moves`: chess.js verbose moves.
  */
-export function findMove(moves, typed) {
-  const clean = text => String(text ?? '').trim().replace(/0/g, 'O').replace(/[+#!?x=]/g, '')
+export function findMove<T extends { lan: string, san: string }>(moves: T[], typed: unknown): T | null {
+  const clean = (text: unknown) => String(text ?? '').trim().replace(/0/g, 'O').replace(/[+#!?x=]/g, '')
   const want = clean(typed)
   if (!want) return null
   const exact = moves.find(move => move.lan === want.toLowerCase() || clean(move.san) === want)

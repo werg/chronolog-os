@@ -69,7 +69,8 @@ async function interpret({ args, dirs, interpreter: { home, wasm }, stderr }: Py
     new Uint8Array(memory.buffer, out, count).fill(255)
     return (instance.exports.__indirect_function_table as WebAssembly.Table).length - from
   }
-  const imports: Record<string, Record<string, any>> = { wasi_snapshot_preview1: preview1, env: { dl_param_counts: paramCounts, memory: importedMemory(wasm) } }
+  const mem = importedMemory(wasm)
+  const imports: Record<string, Record<string, WebAssembly.ImportValue>> = { wasi_snapshot_preview1: preview1 as Record<string, WebAssembly.ImportValue>, env: { dl_param_counts: paramCounts, ...(mem ? { memory: mem } : {}) } }
   // Nothing else of the port is called by a build's script: ENOSYS
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {
     (imports[from] ??= {})[name] ??= from === 'wasi_ext' && name in posix ? posix[(name as keyof typeof posix)] : () => 52

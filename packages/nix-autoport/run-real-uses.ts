@@ -122,20 +122,20 @@ export async function runRealUses(cas: Cas, attr: string, commands: Record<strin
         if (exitCode !== 0) return `before: exit ${exitCode}, ${stderr}`
       }
       const pid = `use-${i}`
-      let proc = present(await os.settle(pid, await os.exec([...use.argv], pid)))
-      let screen = proc.stdoutDelta
+      let proc = present(await os.settle(pid, await os.exec([...use.argv], pid) as Parameters<typeof os.settle>[1])) as { status?: string; exitCode?: number; nextDeadlineMs?: number; stdoutDelta?: string }
+      let screen = String(proc.stdoutDelta ?? '')
       // A program that only waits for the time to pass is due again without a key.
       const idle = async () => {
         while (proc.status === 'waiting' && Number.isSafeInteger(proc.nextDeadlineMs)) {
-          const next = present(await os.settle(pid, await os.step(pid)))
-          screen += next.stdoutDelta
+          const next = present(await os.settle(pid, await os.step(pid))) as { status?: string; exitCode?: number; nextDeadlineMs?: number; stdoutDelta?: string }
+          screen += String(next.stdoutDelta ?? '')
           proc = next
         }
       }
       for (const key of use.keys) {
         if (proc.status !== 'waiting') return `${proc.status} before ${JSON.stringify(key)}: ${plain(screen).slice(-400)}`
-        proc = present(await os.settle(pid, await os.send(pid, key)))
-        screen += proc.stdoutDelta
+        proc = present(await os.settle(pid, await os.send(pid, key))) as { status?: string; exitCode?: number; nextDeadlineMs?: number; stdoutDelta?: string }
+        screen += String(proc.stdoutDelta ?? '')
       }
       if (!use.keys.length) await idle()
       const shown = plain(screen)

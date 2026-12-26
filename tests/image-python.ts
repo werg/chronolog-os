@@ -8,6 +8,8 @@ import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/ma
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { preinstalledPython } from '../packages/wasm-os/src/os.ts'
 
+import type { WasiRunOutput } from './helpers.ts'
+
 const RUN = `
 import base64, io, json, os, sys, types
 job = json.load(sys.stdin)
@@ -32,7 +34,7 @@ let image: Promise<{ cas: ContentAddressedStore, packages: Record<string, string
 function load() {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
   // the casts: each vendored package declares its own copy of the class
-  return preinstalledPython((cas as any)).then(({ packages }) => ({ cas, packages }))
+  return preinstalledPython(cas as unknown as Parameters<typeof preinstalledPython>[0]).then(({ packages }) => ({ cas, packages }))
 }
 
 /**
@@ -43,16 +45,19 @@ export async function imagePython(script: string, { files = {}, args = [], stdin
   const { cas, packages } = await (image ??= load())
   const base64 = (data: string | Uint8Array) => Buffer.from(data).toString('base64')
   const job = { script, args, stdin: base64(stdin), files: Object.fromEntries(Object.entries(files).map(([path, data]) => [path, base64(data)])) }
-  const { output } = (await executeWasiProcV3({
-    cas: (cas as any), partition: 'public', context: {}, inputs: { args: ['python3', '-S', '-B', '-c', RUN], env: { HOME: '/tmp' }, stdin: JSON.stringify(job), timeMs: 1_765_720_000_000 },
+  const { output } = await executeWasiProcV3({
+    cas: cas as unknown as Parameters<typeof executeWasiProcV3>[0]['cas'], partition: 'public', context: {}, inputs: { args: ['python3', '-S', '-B', '-c', RUN], env: { HOME: '/tmp' }, stdin: JSON.stringify(job), timeMs: 1_765_720_000_000 },
     descriptor: {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
       packages, processes: 'posix-processes-v1', maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 20_000_000_000,
     },
-  }) as { output: any })
-  const stream = async (name: 'stdout' | 'stderr') => output[name + 'Ref']
-    ? Buffer.from((await readBlobDag((cas as any), output[name + 'Ref'].slice(11), 'public') as Uint8Array)).toString()
-    : output[name]
+  }) as { output: WasiRunOutput }
+  const stream = async (name: 'stdout' | 'stderr') => {
+    const ref = name === 'stdout' ? output.stdoutRef : output.stderrRef
+    return ref
+      ? Buffer.from(await readBlobDag(cas as unknown as Parameters<typeof readBlobDag>[0], ref.slice(11), 'public') as Uint8Array).toString()
+      : (output[name] ?? '')
+  }
   assert.equal(output.exitCode, 0, output.rejected ?? await stream('stderr'))
   return stream('stdout')
 }
