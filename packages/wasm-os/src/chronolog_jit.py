@@ -1598,7 +1598,7 @@ def find_function(code: types.CodeType, frame: types.FrameType) -> types.Functio
 
 
 def tier_up(code: types.CodeType, frame: types.FrameType) -> bool:
-    """Compile the function that `frame` calls, at Tier 1 (fast unboxed) or Tier 2 (general dynamic)."""
+    """Compile the function that `frame` calls, in the fast tier."""
     if _is_proving() or _DLOPEN_BROKEN or _CACHE_DIR_BROKEN:
         return False
     fn = find_function(code, frame) if _STATS["compiled"] < _MAX_UNASKED else None
@@ -1621,16 +1621,9 @@ def tier_up(code: types.CodeType, frame: types.FrameType) -> bool:
         try:
             chronolog_kernels.compile_kernels([fn], [kinds])
             return True
-        except CompileError as err:
-            # Pure-numeric infinite recursion (`never returns`, e.g. `boom`) stays in the interpreter
-            if str(err) == "never returns":
-                return False
-    # Tier 2: general dynamic CPython 3.13 bytecode compilation via PyFunction_SetVectorcall
-    try:
-        _compile_general(fn)
-        return True
-    except CompileError:
-        return False
+        except CompileError:
+            pass
+    return False
 
 
 # ---------------------------------------------------------------------------
