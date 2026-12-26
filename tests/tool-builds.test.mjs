@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The coding tools' one-shot builds are made once, when the image is packed
 // (scripts/build-tool-builds.mjs: artifacts/tool-builds/ and tool-builds.json). Preparing an image
-// pins them (`tool.builds`) and neither builds nor stores one, so preparation writes what it wrote
-// before the builds existed (bench-os); a host stores them (`storeOsImageBuilds`) and a device's
+// pins them (`tool.builds`) and neither builds nor stores one, but for the shell's, which every OS runs; a host stores them (`storeOsImageBuilds`) and a device's
 // first run fetches the build it takes (python-pinned-builds.test.mjs has the real image). Two
 // synthetic programs and a stand-in build function stand for the tools and Chronolog's `wasiProcV3Build`.
 import assert from 'node:assert/strict'
@@ -116,7 +115,7 @@ test('an image cache pack is kept when the root pins a build the store does not 
   assert.equal(existsSync(join(cacheDir, `${'2'.repeat(64)}.cimg`)), true)
 })
 
-test("the shell's build is made with the image and pinned; another shell's is made by the device that runs it", async () => {
+test("the shell's build is made with the image, pinned and stored with the OS; another shell's is made by the device that runs it", async () => {
   const shell = present(imageToolBuildSources().find(s => s.name === 'sh'))
   assert.equal(shell.maxMemoryBytes, SHELL_LIMITS.maxMemoryBytes)
   /** What the shell of an OS pins */
@@ -126,10 +125,13 @@ test("the shell's build is made with the image and pinned; another shell's is ma
   const key = toolBuildKey(shell.bytes, shell.maxMemoryBytes), cas = newCas()
   const host = await installOsHost(cas, { packages: {} })
   assert.deepEqual(await pins(cas, host.shell), { [key]: `cas:sha256-${present(programs[key]).root}` })
-  assert.equal(await cas.get(programs[key].root, 'public'), null, 'pinned, and stored by the host alone')
+  assert.notEqual(await cas.get(programs[key].root, 'public'), null, 'the first command finds it')
+  const others = Object.values(programs).filter(program => program.root !== programs[key].root)
+  for (const { root } of others) assert.equal(await cas.get(root, 'public'), null, 'pinned, and stored by the host alone')
 
-  const other = await installOsHost(cas, { packages: {}, shellWasmBytes: utf8('\0asm another shell') })
-  assert.equal(await pins(cas, other.shell), undefined)
+  const elsewhere = newCas(), other = await installOsHost(elsewhere, { packages: {}, shellWasmBytes: utf8('\0asm another shell') })
+  assert.equal(await pins(elsewhere, other.shell), undefined)
+  assert.equal(await elsewhere.get(programs[key].root, 'public'), null, "another shell's OS holds none")
 })
 
 test('imagePackages pins prebuilt tool builds on converted nixpkgs commands when indexed, and preserves refs when omitted', async () => {

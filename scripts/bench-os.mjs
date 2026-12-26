@@ -150,8 +150,11 @@ export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shell
     await begin('prepare-os-image')
     const start = performance.now()
     const cas = new ContentAddressedStore({ store })
-    image = (await os.osImageRoot(/** @type {any} each vendored package declares its own copy of the class */ (cas))).ref
-    const held = await cas.reachable([image.slice('cas:sha256-'.length)])
+    const root = await os.osImageRoot(/** @type {any} each vendored package declares its own copy of the class */ (cas))
+    image = root.ref
+    // It serves the builds the image pins too, so that no device makes them
+    const builds = await os.storeOsImageBuilds(/** @type {any} */ (cas))
+    const held = await cas.reachable([image, ...builds].map(ref => ref.replace(/^cas:sha256-/u, '')))
     sharedContent = contentInStore({ store, whole: async hashes => hashes.map(hash => held.has(hash)) })
     results['prepare-os-image'] = { wallMs: round2(performance.now() - start), counters: await counters() }
     store = new CountingStore()

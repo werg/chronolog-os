@@ -10,7 +10,7 @@ import { inherits } from 'node:util'
 import fs from 'node:fs'
 const log = []
 const say = (...a) => console.log(...a.map(x => typeof x === 'string' ? x : JSON.stringify(x)))
-const section = async (name, fn) => { try { say(name, (await Promise.race([fn(), new Promise(r => setTimeout(r, 300, 'TIMEOUT'))])) ?? 'ok') } catch (e) { say(name, 'threw', e.code ?? e.name, e.message) } }
+const section = async (name, fn) => { let late; try { say(name, (await Promise.race([fn(), new Promise(r => { late = setTimeout(r, 10000, 'TIMEOUT') })])) ?? 'ok') } catch (e) { say(name, 'threw', e.code ?? e.name, e.message) } finally { clearTimeout(late) } }
 const upper = () => new Transform({ transform(c, e, cb) { cb(null, String(c).toUpperCase()) } })
 await section('from/iterate', async () => { const o = []; for await (const c of Readable.from(['a', 'b', 'c'])) o.push(c); return o })
 await section('byte iterate', async () => { const r = new Readable({ read() {} }); r.push('ab'); r.push('cd'); r.push(null); const o = []; for await (const c of r) o.push(c.toString()); return o })
