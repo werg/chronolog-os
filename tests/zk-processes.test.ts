@@ -19,7 +19,7 @@ const path = (name: string) => new URL(`fixtures/zk/${name}`, import.meta.url).p
 const proof = JSON.parse(fixture('base64.reference.bundle.json'))
 const earlier = JSON.parse(fixture('pipeline.reference.bundle.json'))
 const jet = JSON.parse(fixture('notes.jet.bundle.json'))
-const JET_IMAGE = '12bf71e8eee40e847b9ee8a2c1b04670b6eb3e3d0c771e05bbea87fe2981f6da'
+const JET_IMAGE = '3a3f329ecabd14304e3dcefa1689560244e480d1ba1b76c9730ff2d0cf56f7be'
 /** The program the bundle is about, and what it printed for "proved in the full image". */
 const MODULE = proof.certificate.executables[0].module
 const STDOUT = 'cHJvdmVkIGluIHRoZSBmdWxsIGltYWdl\n'
