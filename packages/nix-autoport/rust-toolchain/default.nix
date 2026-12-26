@@ -175,6 +175,9 @@ let
       EOF
       chmod +x cc-wasm32-wasip1
 
+      # The metadata keeps the library directories: name them as a sandboxed build sees them
+      export MRUSTC_PATH_PREFIX_MAP="$PWD=/build"
+
       MRUSTC_TARGET_VER=1.90 \
       MRUSTC_PATH=${mrustcHost}/bin/mrustc \
       CC_wasm32_wasip1=$PWD/cc-wasm32-wasip1 \

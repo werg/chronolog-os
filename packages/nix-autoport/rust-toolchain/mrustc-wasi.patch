@@ -863,3 +863,27 @@ index 2a5eafb..a8d88a6 100644
  // - Unknown
  #else
  # warning "Unable to detect a suitable default target"
+diff --git a/src/main.cpp b/src/main.cpp
+index 1a580ebd..7af96487 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -745,7 +745,18 @@ int main(int argc, char *argv[])
+         trans_opt.panic_crate = params.codegen.panic_type == "" ? "panic_abort" : "panic_"+params.codegen.panic_type;
+         for(const char* libdir : params.lib_search_dirs ) {
+             // Store these paths for use in final linking.
+-            hir_crate->m_link_paths.push_back( libdir );
++            // MRUSTC_PATH_PREFIX_MAP=<old>=<new> (as `-ffile-prefix-map`): the metadata of a library
++            // must not name the directory it happened to be built in.
++            ::std::string   path = libdir;
++            if( const char* map = getenv("MRUSTC_PATH_PREFIX_MAP") ) {
++                if( const char* eq = ::std::strchr(map, '=') ) {
++                    ::std::string   from(map, eq);
++                    if( !from.empty() && path.compare(0, from.size(), from) == 0 && (path.size() == from.size() || path[from.size()] == '/') ) {
++                        path = eq+1 + path.substr(from.size());
++                    }
++                }
++            }
++            hir_crate->m_link_paths.push_back( path );
+         }
+         for(const char* libname : params.libraries ) {
+             hir_crate->m_ext_libs.push_back(::HIR::ExternLibrary { libname });
