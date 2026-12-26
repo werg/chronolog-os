@@ -546,3 +546,49 @@ test('chaos: concurrent multi-peer directory moves, conflict-forks, and trusting
   assert.deepEqual(await vfsSnapshot(execReader), canonical, 'executing late-joiner matches canonical VFS state')
   assert.deepEqual(await vfsSnapshot(trustReader), canonical, 'trusting late-joiner matches canonical VFS state')
 })
+
+test('writes kept back behind one that came too late go out once its signers decided', { timeout: 120_000 }, async t => {
+  // Two of bob's writes get lost on the way, and the signers close a period that ends between them. The first is too
+  // late then. The second may be with somebody, for all he knows, so it and what he writes after it wait for the signers' word.
+  const { host, genesis, app, identity: aliceId } = await createOsTestSession(), bobId = createLogIdentity()
+  await app.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
+  await app.sync()
+  await app.close()
+  let lost = 0, losing = false
+  const service = /** @type {any} */ ({ address: host.address })
+  for (const m of LOG_SERVICE_METHODS) {
+    if (typeof host[m] !== 'function') continue
+    service[m] = async (...args) => {
+      if (losing && (m === 'submitEntries' || m === 'submitTogether')) { lost++; throw new Error('REQUEST_LOST') }
+      return host[m](...args)
+    }
+  }
+  const rng = mulberry32(5), net = new ChaosNet(host, rng), bobNet = new ChaosNet(service, rng)
+  net.enabled = bobNet.enabled = false
+  const open = (name, identity, net) => new ChaosPeer({ name, identity, genesis, net, store: new MemoryBytesStore() }).open()
+  const alice = await open('alice', aliceId, net), bob = await open('bob', bobId, bobNet)
+  t.after(() => Promise.all([alice.close(), bob.close()]))
+  const write = (peer, path, text) => present(peer.app).submit({ updates: [vfsUpdate('writeFile', { path, text, concurrency: 'lww' })] })
+  const moment = () => new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(await alice.trySync() && await bob.trySync())
+
+  losing = true
+  const late = await write(bob, '/doc', 'first')
+  await moment()
+  const between = await write(alice, '/other', 'alice')
+  await moment()
+  const second = await write(bob, '/doc', 'second')
+  await moment()
+  assert.equal((await between.finalized()).outcome, 'accepted')
+  assert.ok(lost >= 2, 'both were sent, and lost')
+  losing = false
+  await bob.trySync()
+  assert.deepEqual((await late.inspect()).pending, { reason: 'voters' })
+  for (let i = 0; i < 5; i++) await write(bob, `/after${i}`, `${i}`)
+
+  const { snapshots: [atAlice, atBob] } = await healAndConverge([alice, bob], net, rng)
+  assert.deepEqual(atBob, atAlice)
+  for (let i = 0; i < 5; i++) assert.equal(atAlice.entries[`/after${i}`].text, `${i}`)
+  assert.equal(atAlice.entries['/doc'].text, 'second')
+  for (const op of [late, second]) assert.equal((await op.finalized()).outcome, 'accepted')
+})

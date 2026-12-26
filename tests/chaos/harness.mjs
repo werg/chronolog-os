@@ -243,8 +243,11 @@ export async function vfsSnapshot(app, topic = 'vfs') {
 /**
  * Heal every fault and sync peers in random order until all replicas agree on the tree root with
  * no pending operations for two consecutive rounds. Returns the converged snapshots.
+ *
+ * A device keeps its writes back while an earlier one that came too late is with its signers, who decide by the
+ * clock (`LogSession.#heldBackTimes`), so rounds with writes still pending are a moment apart: `patienceMs` in all.
  */
-export async function healAndConverge(peers, net, rng, { topic = 'vfs', maxRounds = 40 } = {}) {
+export async function healAndConverge(peers, net, rng, { topic = 'vfs', maxRounds = 40, patienceMs = 60_000 } = {}) {
   net.enabled = false
   for (const p of peers) {
     p.setPartitioned(false)
@@ -252,7 +255,8 @@ export async function healAndConverge(peers, net, rng, { topic = 'vfs', maxRound
   }
   let stableRounds = 0
   let last = null
-  for (let round = 0; round < maxRounds; round++) {
+  const start = performance.now()
+  for (let round = 0; round < maxRounds || performance.now() - start < patienceMs; round++) {
     for (const p of rng.shuffle(peers)) await p.trySync()
     const roots = []
     let pending = 0
@@ -268,6 +272,7 @@ export async function healAndConverge(peers, net, rng, { topic = 'vfs', maxRound
     const agreed = pending === 0 && roots.every(r => r === roots[0])
     stableRounds = agreed && roots[0] === last ? stableRounds + 1 : agreed ? 1 : 0
     last = roots[0]
+    if (pending > 0) await new Promise(resolve => setTimeout(resolve, 100))
     if (stableRounds >= 2) {
       return { rounds: round + 1, snapshots: await Promise.all(peers.map(p => vfsSnapshot(p.app, topic))) }
     }
@@ -275,7 +280,7 @@ export async function healAndConverge(peers, net, rng, { topic = 'vfs', maxRound
   const detail = await Promise.all(
     peers.map(async p => `${p.name}: root=${(await vfsSnapshot(p.app, topic)).treeRoot} status=${JSON.stringify(p.app.status)}`),
   )
-  throw new Error(`CHAOS_NO_CONVERGENCE after ${maxRounds} rounds\n  ${detail.join('\n  ')}`)
+  throw new Error(`CHAOS_NO_CONVERGENCE after ${maxRounds} rounds and ${patienceMs} ms\n  ${detail.join('\n  ')}`)
 }
 
 /** Collect unhandled rejections during a chaos run: injected faults are expected noise, others fail. */
