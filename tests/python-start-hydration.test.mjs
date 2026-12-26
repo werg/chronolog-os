@@ -47,11 +47,16 @@ function watch(store) {
 }
 for (const Store of [kernel.ContentAddressedStore, records.ContentAddressedStore]) watch(Store.prototype)
 
-/** The image's packages each node belongs to: a start may read a package node by node, never its root alone. */
+/** Each package's root: its manifest. A run that meets a package it does not hold gets all of them, alone, in one request. */
+const manifests = new Set()
+/** The image's packages each node belongs to. */
 async function packagesByNode(cas, image) {
   const names = new Map()
-  for (const [name, ref] of Object.entries(await kernel.readWasiImage(cas, image)))
-    for (const node of await cas.reachable([ref.slice('cas:sha256-'.length)])) names.set(node, [...(names.get(node) ?? []), name])
+  for (const [name, ref] of Object.entries(await kernel.readWasiImage(cas, image))) {
+    const root = ref.slice('cas:sha256-'.length)
+    manifests.add(root)
+    for (const node of await cas.reachable([root])) names.set(node, [...(names.get(node) ?? []), name])
+  }
   return names
 }
 /** @type {Promise<Map<string, string[]>> | null} The same image in every test here. */
@@ -75,7 +80,7 @@ async function imageOs(t) {
 /**
  * What `run` loaded of the image's packages: per load, the packages it belongs to and how often it was asked for in one
  * way. A node read alone and its tree loaded after it are two ways, and in each the device asks its own store first and
- * again when the log has given it: so 2 is once.
+ * again when the log has given it: so 2 is once. `manifest`: the package's root, which came with the others and without what it names.
  */
 async function packagesHydrated(names, run) {
   const seen = hydrated = new Map()
@@ -84,13 +89,14 @@ async function packagesHydrated(names, run) {
   } finally {
     hydrated = null
   }
-  return [...seen].filter(([node]) => names.has(node)).map(([node, ways]) => ({ packages: names.get(node), count: Math.max(...Object.values(ways)) }))
+  return [...seen].filter(([node]) => names.has(node)).map(([node, ways]) => ({ packages: names.get(node), count: Math.max(...Object.values(ways)),
+    ...(manifests.has(node) && Object.keys(ways).every(way => way === 'ensureLoadedMany') ? { manifest: true } : {}) }))
 }
 
 const gate = { timeout: 600_000 }
 /** What a start may touch besides python3: the image's own libraries, on its path by its .pth. */
 const imageLibraries = () => JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8')).libraries.map(lib => lib.name)
-const others = (touched, allowed) => touched.filter(load => !load.packages.some(name => name === 'python3' || allowed.includes(name)))
+const others = (touched, allowed) => touched.filter(load => !(load.manifest && load.count <= 2) && !load.packages.some(name => name === 'python3' || allowed.includes(name)))
 const ofPython = touched => touched.filter(load => load.packages.includes('python3'))
 
 test('a Python job starts on the image\'s python3 and the library its lock names, and touches no other package', gate, async t => {
