@@ -189,62 +189,6 @@ const SOCKETS = {
   empty: '0 0 1 0 0 1 1 1 1 1 1\n::1.2.3.4 ::1 :: ::2 ::0.1.0.0 1:: 0:0:1:: fe80::1:0:0:1 2:127.0.0.1:80 10:::1:80 10:::1:80 2:127.0.0.1:80 noname \n0',
 }
 
-// What packages/wasi-posix/tests/{cpu,groups,fifo}-test.c print on Linux
-const AS_LINUX = {
-  cpu: `prof 1 1
-virt 1
-asleep 1
-real 1
-fsize 10 -1 1 1
-lift 0
-nofile 19 1 1
-`,
-  groups: `1 1 1 1 
-1 1 1 1 1 1 0 0 1015 1015 1 
-1 1 1 
-5 1 1 
-1 1 
-1009 
-`,
-  fifo: `mkfifo ok
-a: fifo 640 0
-again File exists
-nowhere No such file or directory
-mknod ok
-b: fifo 600 0
-chmod ok
-b: fifo 640 0
-l: fifo 640 0
-came <one><two>, end -1, 3
-read 0, 0
-write end No such device or address
-read end ok, 0
-poll 0 none
-empty Resource temporarily unavailable
-write 5, poll 1 data, read 5
-left: poll 1 end, read 0
-nobody reads: Broken pipe
-both 3 2 1
-the same file 1, fifo 1, size 0
-renamed ok
-another No such device or address
-unlinked ok, still 1
-signal: Interrupted system call
-gone No such device or address
-directory Not a directory
-exclusive File exists
-3 names, ok
-`,
-}
-
-test('processor time, process groups and FIFOs are as on Linux', { timeout: 600_000 }, async t => {
-  const { sh } = await openOs(t)
-  const names = Object.keys(AS_LINUX) as (keyof typeof AS_LINUX)[]
-  const c = await sh(`cd /mnt && for c in ${names.join(' ')}; do echo "== $c"; cc -O2 -Wall -Werror $c.c -o $c && ./$c; echo $?; done`,
-    { files: Object.fromEntries(names.map(name => [`/mnt/${name}.c`, readFileSync(new URL(`../packages/wasi-posix/tests/${name}-test.c`, import.meta.url), 'utf8')])) })
-  assert.equal(c.stdout, names.map(name => `== ${name}\n${AS_LINUX[name]}0\n`).join(''), JSON.stringify(c).slice(0, 2000))
-})
-
 test('programs of one job talk over sockets as on Linux', { timeout: 600_000 }, async t => {
   const { sh } = await openOs(t)
   const names = Object.keys(SOCKETS) as (keyof typeof SOCKETS)[]

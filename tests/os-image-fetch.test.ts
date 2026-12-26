@@ -69,7 +69,7 @@ test('a file that an index of the image names and image-files.json lacks is an e
   await refused(/^Error: OS_IMAGE_FILE_NOWHERE:artifacts\/hello\/autoport\.json: .*neither in image-files\.json nor here/u)
   mkdirSync(join(dir, 'artifacts/hello/bin'), { recursive: true })
   writeFileSync(join(dir, 'artifacts/hello/autoport.json'), '{}')
-  await refused(/^Error: OS_IMAGE_NOT_PACKED:artifacts\/hello\/autoport\.json: .*pack-os-image\.mjs$/u)
+  await refused(/^Error: OS_IMAGE_NOT_PACKED:artifacts\/hello\/autoport\.json: .*pack-os-image\.ts$/u)
   const index = readImageIndex(dir)
   index.files['artifacts/hello/autoport.json'] = sha256(utf8('{}'))
   assert.match(imageGap(dir, index) ?? '', /^OS_IMAGE_FILE_NOWHERE:artifacts\/hello\/bin\/added:/u)
@@ -98,7 +98,7 @@ test('a new index replaces what the last one brought, and still no local rebuild
 
 test('a checked archive installs every indexed file, keeps modes, and is served from the cache afterwards', async () => {
   const { dir, archivePath, cacheDir } = image('fetch')
-  assert.throws(() => requireImageFiles(dir), /^Error: OS_IMAGE_NOT_FETCHED:artifacts\/hello\/bin\/hello: run node scripts\/fetch-os-image\.mjs, or /u)
+  assert.throws(() => requireImageFiles(dir), /^Error: OS_IMAGE_NOT_FETCHED:artifacts\/hello\/bin\/hello: run node scripts\/fetch-os-image\.ts, or /u)
   const result = await fetchOsImage({ dir, archive: archivePath, cacheDir })
   assert.equal(result.fetched, true)
   assert.equal(result.files, FILES.length)

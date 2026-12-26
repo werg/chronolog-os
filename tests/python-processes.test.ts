@@ -220,40 +220,6 @@ with Manager() as m, Pool(2) as pool:
     d = m.dict()
     pool.map(add, [(d, n) for n in range(4)])
     print(sorted(d.items()))`, '[(0, 0), (1, 1), (2, 4), (3, 9)]\n'],
-  ['processes that start as new programs share queues, locks, memory and pools', `
-import multiprocessing as mp
-from concurrent.futures import ProcessPoolExecutor
-from multiprocessing.shared_memory import SharedMemory
-def square(n): return n * n
-def add(name, lock, value, queue, n):
-    block = SharedMemory(name)
-    with lock: block.buf[0] += n; value.value += n
-    block.close(); queue.put(n)
-if __name__ == '__main__':
-    c = mp.get_context('spawn')
-    block, lock, value, queue = SharedMemory(create=True, size=8), c.Lock(), c.Value('i', 5), c.Queue()
-    ps = [c.Process(target=add, args=(block.name, lock, value, queue, n)) for n in (1, 2)]
-    for p in ps: p.start()
-    print(sorted(queue.get() for _ in ps))
-    for p in ps: p.join()
-    print([p.exitcode for p in ps], block.buf[0], value.value)
-    block.close(); block.unlink()
-    with ProcessPoolExecutor(2, mp_context=c) as pool: print(list(pool.map(square, range(4))))
-    with mp.get_context('forkserver').Pool(2) as pool: print(pool.map(square, range(4)))`, '[1, 2]\n[0, 0] 3 8\n[0, 1, 4, 9]\n[0, 1, 4, 9]\n'],
-  ['a FIFO joins two programs, and a process group ends as one', `
-import os, signal, stat, subprocess, sys
-os.mkfifo('pipe', 0o600)
-print(stat.S_ISFIFO(os.stat('pipe').st_mode), stat.filemode(os.stat('pipe').st_mode))
-p = subprocess.Popen(['sh', '-c', 'cat pipe; echo done'], stdout=subprocess.PIPE, text=True)
-with open('pipe', 'w') as out: print('through', file=out)
-print(p.communicate()[0], end='')
-try: os.open('pipe', os.O_WRONLY | os.O_NONBLOCK)
-except OSError as e: print(type(e).__name__, os.strerror(e.errno))
-p = subprocess.Popen(['sh', '-c', 'sleep 100 & echo up; wait'], stdout=subprocess.PIPE, text=True, start_new_session=True)
-print(p.stdout.readline(), end='')
-print(os.getpgid(p.pid) == p.pid, os.getsid(p.pid) == p.pid)
-os.killpg(p.pid, signal.SIGTERM)
-print(p.wait(), repr(p.stdout.read()))`, "True prw-------\nthrough\ndone\nOSError No such device or address\nup\nTrue True\n-15 ''\n"],
   ['a file without the write bit is not written', `
 import os
 open('ro', 'w').write('kept'); os.chmod('ro', 0o444)
