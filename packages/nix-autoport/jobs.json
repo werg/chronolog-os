@@ -3,7 +3,7 @@
   "programs": {
     "awk": {
       "file": "jobs/gawk-gawk.continuation.wasm",
-      "source": "f6133d00e16e77684b0266f867a1e4d03345f1ef441fc823aa9ca8afe6574e33"
+      "source": "75ca9913b75f2e31a52cf2e4c05bdd86c7e9db640025011ceae53909cdc069e1"
     },
     "bc": {
       "file": "jobs/bc-bc.continuation.wasm",
@@ -11,7 +11,7 @@
     },
     "bison": {
       "file": "jobs/bison-bison.continuation.wasm",
-      "source": "c9f8ffc70da34b8bb716d3c6af405d4f90c4726f0bbdbc2f0d86870bf95273d0"
+      "source": "2df1d001b3d369462ae07c758de3c0a50dacaa8668075b3055ca8cf7ff2821ca"
     },
     "dc": {
       "file": "jobs/bc-dc.continuation.wasm",
@@ -27,7 +27,7 @@
     },
     "gawk": {
       "file": "jobs/gawk-gawk.continuation.wasm",
-      "source": "f6133d00e16e77684b0266f867a1e4d03345f1ef441fc823aa9ca8afe6574e33"
+      "source": "75ca9913b75f2e31a52cf2e4c05bdd86c7e9db640025011ceae53909cdc069e1"
     },
     "ipython": {
       "aliasOf": "python3",
@@ -53,23 +53,23 @@
     },
     "less": {
       "file": "jobs/less-less.continuation.wasm",
-      "source": "4f9cb6b7ac61c9b62b6cbeecb1a6f268e6585ea02f63658dfd8897f1c12b3ab2"
+      "source": "71ae2ccb18a11c5b72ca6fe65c287db9ec096d9a51ea72a97ec553daf57c58d4"
     },
     "make": {
       "file": "jobs/gnumake-make.continuation.wasm",
-      "source": "ceec30596f15ae4a33a74c5a04d6c40209834d7263a3958d75a1e1282c58476f"
+      "source": "379fd78176331b1ea75c8527edc30148ea66585453e45dc2ad89cf53b5feaa4e"
     },
     "mpg123": {
       "file": "jobs/mpg123-mpg123.continuation.wasm",
-      "source": "d24525e5f30567cbda884930849ecc84849b86b8aafdc2ebd44f865f71d4c2ba"
+      "source": "606e8e1948302be19628592d06dc6e1ea3cd399f95ece28c03ef9b2f3a3f1352"
     },
     "nano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "efa7d660c78ea734f0f2ee20f57190d4f92b2faefe6a96eae793e4c9ec341440"
+      "source": "8f5ebf87cc7e522d3646e0aa90d0c914053386929583f4816dbd6144a29bde84"
     },
     "perl": {
       "file": "jobs/perl-perl.continuation.wasm",
-      "source": "21ac1c504eb58370f3d68714ea5d67c56f797b57cbeb19ba44c075d3e247ba6b"
+      "source": "362e2cb7a946ad31501e58ee87731b7279a71fec5a8a4ee39f1d1c43228cea13"
     },
     "pip": {
       "aliasOf": "python3",
@@ -158,7 +158,7 @@
     },
     "rnano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "efa7d660c78ea734f0f2ee20f57190d4f92b2faefe6a96eae793e4c9ec341440"
+      "source": "8f5ebf87cc7e522d3646e0aa90d0c914053386929583f4816dbd6144a29bde84"
     },
     "sqlite3": {
       "file": "jobs/sqlite-sqlite3.continuation.wasm",

@@ -9,19 +9,12 @@
    "bytes": 6479759,
    "root": "5c1dfae595686f90ffdd914523bd5f8037b110a13315f9c3e1f728b6e8c57374"
   },
-  "3305a5b4ebe540bced4625e2bf168a1cb29728ed6318445e9741fdfa5e62dcc7": {
-   "tool": "nano",
-   "sourceHash": "efa7d660c78ea734f0f2ee20f57190d4f92b2faefe6a96eae793e4c9ec341440",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 2212791,
-   "root": "6a9e4e82fd55f8cf3794e4acce1398c8b05aedb6247e692addbaa284da6fa4db"
-  },
-  "4d7f2fd9aeccab2c91c1d2dd0c3684cf93e062dbdd89d1ee7a7072b3ca91a569": {
+  "2f89c5776bd1df801c750f9311c50ae73efa8ba03bcd7b74dafee9f7af5fd037": {
    "tool": "js",
-   "sourceHash": "a9bdc857eec33c75da170e4d7d9d3498f695940679e13d36ce798501c2bbd489",
+   "sourceHash": "6604cd03cb142913b2b902f1343fab9262df3de0b497f631c8f38b05fbb9e5ed",
    "maxMemoryBytes": 2147483648,
-   "bytes": 5683375,
-   "root": "6cd048d3073fc1bfb6c7bc5b97395e5ed9e15e949a8fee0b85521f08ea4982b7"
+   "bytes": 4442136,
+   "root": "b6c7f21d803e611f86bc8bdebfa08b7e971efd61ee5a36ad99f7eaac14f9df97"
   },
   "5af7a37dbce62fd91c2a8e016d4d6b7ebbd93c6999f7c3900d062f1c72b53556": {
    "tool": "wasm-tools",
@@ -30,13 +23,6 @@
    "bytes": 3394052,
    "root": "87f6e5db8188ae1abe825fcbabc615d73833565cd3ef0bd4ad1a12f839587d25"
   },
-  "62d730a009116a81467c8f7c3fdb318491395ce583f2cf82aabd18487896654a": {
-   "tool": "sh",
-   "sourceHash": "aa3d7fae3de0ccc2e8c8274046571fb8783759c213e78499205bf12d73a43b18",
-   "maxMemoryBytes": 1073741824,
-   "bytes": 11233103,
-   "root": "b5f3fc03b435a5fa6ccfba9d866b42fcbcb0d7953f2450bb011a89df62897428"
-  },
   "640768917fce8114c465e4a2c79f955868aa551d532b35e6b5c4f95fc4a1eded": {
    "tool": "sqlite3",
    "sourceHash": "183dc1263e85d8852e81da47e0f80df24f367304546f9441d76503b835e450eb",
@@ -44,12 +30,26 @@
    "bytes": 5846372,
    "root": "2fd5b82c2ed9135da7e16984bd7d35e7274ad38b7f7947ceb474154cf17c8a6b"
   },
+  "8e59ab4e91c9104cec3718f387eca7f7c17ed1c5726f1c182dd373017b5a9629": {
+   "tool": "sh",
+   "sourceHash": "790dfb01e273f507f7068e94f54731bc8a6658b8ce397e2e801b2bace5cd05d1",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 11237163,
+   "root": "b323974760a23f4dcde68c01805cb3df8444457eea49ffd45a781ad0b6298a50"
+  },
   "90e5274c15b26b9b99a25398aee511af9d9b7ea946c2ba42333498f35e6f0a33": {
    "tool": "rg",
    "sourceHash": "3016c3a7abcb3932021993617a4bb0db8b1632db594d705c48c97c66ab64fb5a",
    "maxMemoryBytes": 1073741824,
    "bytes": 1845426,
    "root": "396af48393c563c513a3f2b33a324b19c5972c25012f1edc0c3759c8ae86dbfc"
+  },
+  "975a1056535f93eda063b1ad3304ed6853834d75cd47b482fb79b430f5ff7f9c": {
+   "tool": "rustc",
+   "sourceHash": "0b2c63ef038c0dd4e232d9c842ae4d233d0f00f458fcde14632494fc39bd684c",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 1559280,
+   "root": "39875abcea9e279f323eb571d56c6597317dcc0a2bd54541303701207ab28fe2"
   },
   "a7126ed0ca03c0d926b67b49882c0fefb885e335fde9578d50075eaca4739e11": {
    "tool": "jq",
@@ -78,6 +78,13 @@
    "maxMemoryBytes": 1073741824,
    "bytes": 9111701,
    "root": "ca0582407a007de5d4a2b486af7dff6d2524f9b5569616b2c1fa3092b1f3a5b4"
+  },
+  "f9610ff4c45cd4769b12b2da228c40f95aafbc99496cbc4b443a4db39d4e6595": {
+   "tool": "nano",
+   "sourceHash": "8f5ebf87cc7e522d3646e0aa90d0c914053386929583f4816dbd6144a29bde84",
+   "maxMemoryBytes": 1073741824,
+   "bytes": 2215832,
+   "root": "cddc25453b7a90064fbe6c5c44b5ce97d088a80f48da11a94ae049b4258e9c62"
   }
  }
 }
