@@ -250,6 +250,12 @@ console.log(result.stdout)
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
 | `starter:sqlite3` | Batch and interactive SQL, JSON, CSV, FTS5 and RTree. Opening `/db/main.sqlite` (or writing to `/db/exec`) forwards committed transactions directly to the bound `chronolog/sql` topic while discarding rolled-back transactions. They are applied when the command ends, so a second `sqlite3` in the same command line does not see them yet: put the statements in one call, or in two commands; opening ordinary `.sqlite` files under `/mnt` operates on drive files up to 8 MiB separately from the SQL topic. |
 | `starter:wasm-tools` | Parse WAT, print and validate core Wasm. |
+| `starter:rg`, `starter:fd` | Search text and find files, leaving out what `.gitignore` names. |
+| `starter:rustc`, `starter:cargo` | Rust 1.90.0 with its real standard library: `cargo new`, `build`, `run`, `test` and packages from `crates.io`. They need the image's `mrustc` and `cc`. |
+| `starter:wcc` | A small C99 compiler with its own libc, for a page without the image's `cc`. |
+| `starter:chronolog-tools` | `curl`, `wget`, `npm`, `npx`, `zip`, `unzip` and Git over HTTPS, each request through the owner's approval. |
+| `starter:pkg-build` | `pkg build`: builds a package from the plan that `nix build --plan` writes, with the programs of this OS. |
+| `starter:zk` | Verifies process proofs. Proving is done outside the sandbox. |
 | `nixpkgs:<attribute>` | Every command of a nixpkgs package, each under its own name; the name in the manifest is a label. See [packages from nixpkgs](NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs). |
 | `cas:sha256-…` | An existing WASI package root. Its graph must be available at apply time. |
 
@@ -261,8 +267,9 @@ Programs compiled with `cc`/`c++` (including multi-file builds) and the image's
 CPython 3.13 share a full single-job POSIX layer backed by a faster allocator:
 `fork`, `exec*`, `kill`, `flock` (between processes of one run; separate runs do
 not see each other's locks), `fchdir`, `mmap`/`MAP_SHARED`, POSIX/C11/C++
-threads (`wasm32-wasip1-threads`), and local sockets (`AF_UNIX` and loopback
-TCP/UDP within the job). See [POSIX programs on Chronolog OS](POSIX_ON_WASM.md).
+threads (`wasm32-wasip1-threads`), local sockets (`AF_UNIX` and loopback
+TCP/UDP within the job) that also pass open files (`SCM_RIGHTS`), and `setrlimit` for file size,
+open files and CPU time. A started program inherits the signal mask and the ignored signals. See [POSIX programs on Chronolog OS](POSIX_ON_WASM.md).
 
 For a signed channel, supply `channels` in the host session and use
 `env lock --session ./host.mjs`. Declare channels in lookup order with

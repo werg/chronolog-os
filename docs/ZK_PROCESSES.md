@@ -115,7 +115,8 @@ anonymous and file-backed `MAP_SHARED` memory with cross-process futexes, `fork`
 `posix_spawn`/`proc_exec`/`waitpid`, `chronolog_proc.spawn` children, `poll_oneoff`, and
 `posix-processes-v1` signals (`proc_kill`/`sig_catch`/`sig_next`) and file modes (`chmod`/`stat`);
 recorded log, SQL and account reads and staged topic writes; the exit code, `fuel_exhausted` or
-`stack_exhausted`; and the fuel used. Output and fuel equal the runtime's except in the
+`stack_exhausted`; and the fuel used. Sockets, shared memory, signals between processes and file modes
+need Chronolog 0.7.0. Output and fuel equal the runtime's except in the
 [known cases](#what-verified-means). A receipt can also say `trapped` or `module_rejected`; those
 are not covered, because the runtime may answer otherwise. CAS reads and writes, compression calls,
 `zk_verify` itself, steps of resident programs and dynamically linked programs (the image's `python3`)

@@ -30,7 +30,7 @@ Traditional POSIX assumes a mutable local machine with ambient clocks, entropy, 
 - Time is what the run did and slept, not what the computer took, so `time` and `$SECONDS` are the same wherever it is run again.
 - The commands beside it (`cat`, `sort`, `date`, `tar`, `awk` and so on) answer as GNU's do. What one of them does not support it refuses, and the installed program of that name runs instead: `gawk` for `print | cmd`, `diffutils` for `diff -r`, `grep` for a pattern that refers back.
 - `uname` says `Linux` and `wasm32`: scripts ask it which commands and files they may count on.
-- `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode (`path_stat`, `path_chmod`). A run that does so cannot be proved until the proof host answers these calls.
+- `ls -l`, `ls -F`, `stat -c %a`, `test -r|-w|-x`, `chmod`, `cp` of a program or script and packing with `tar` ask the runtime for a file's mode (`path_stat`, `path_chmod`). Runs that do so can be proved from Chronolog 0.7.0 on.
 
 Many commands (`diff`, `sort`, `sed`, `awk`, `tar`, `jq`, …) are built into the shell, because that is faster than starting a program.
 
