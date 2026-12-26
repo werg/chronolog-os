@@ -5,12 +5,14 @@
 // 2. Every STARTER_PACKAGES artifact (wasm, libZip, continuation job) exists and is valid Wasm.
 // 3. Barrel modules (procs.ts, notebook.ts, verify.ts) re-export valid modules, browser-safe
 //    barrels import zero `node:*` modules, and package.json subpath exports match README.md.
+// 4. The Python modules of this source are those of the image: one that changed needs a new image.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PREBUILT_NIX_TOOLS, PREINSTALLED_DIR, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.ts'
+import { PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.ts'
 import { STARTER_PACKAGES } from '../packages/wasm-os/src/starter-packages.ts'
 import { toolJobFiles } from '../packages/wasm-os/src/optional-artifacts.ts'
 
@@ -29,6 +31,7 @@ function findNodeImports(entryFile: string, visited = new Set()) {
   const hits: string[] = []
   for (const match of text.matchAll(/(?:import|export)\s+[^'"]*?\bfrom\s+['"]([^'"]+)['"]/gu)) {
     const spec = match[1]
+    if (!spec) continue
     if (spec.startsWith('node:')) hits.push(`${abs}: ${spec}`)
     else if (spec.startsWith('./') || spec.startsWith('../')) {
       hits.push(...findNodeImports(resolve(dirname(abs), spec), visited))
@@ -109,7 +112,9 @@ export async function checkBarrelsAndDocs() {
   for (const { file, subpath, browserSafe } of barrels) {
     const abs = join(SRC, file)
     const text = readFileSync(abs, 'utf8')
-    const reexports = [...text.matchAll(/^export\s+\*\s+from\s+'\.\/([^']+)'/gmu)].map(m => m[1])
+    const reexports = [...text.matchAll(/^export\s+\*\s+from\s+'\.\/([^']+)'/gmu)]
+      .map(m => m[1])
+      .filter((m): m is string => m !== undefined)
     assert.ok(reexports.length > 0, `${file} must re-export sibling modules`)
     for (const target of reexports) {
       assert.ok(existsSync(join(SRC, target)), `${file} re-exports missing module: ./${target}`)
@@ -129,11 +134,19 @@ export async function checkBarrelsAndDocs() {
   return { exports: declaredExports.size, barrels: barrels.length }
 }
 
+/** The image's index has each Python module that this source adds to it as it is here. */
+export function checkPythonDrivers(drivers: Readonly<Record<string, Uint8Array>> = PYTHON_DRIVERS) {
+  const { files } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python
+  const stale = Object.entries(drivers).filter(([path, bytes]) => files['lib/' + path] !== sha256Hex(bytes)).map(([path]) => path)
+  assert.deepEqual(stale, [], `the image has another ${stale.join(', ')}: run scripts/build-python-image.ts --drivers, then scripts/pack-os-image.ts`)
+  return { pythonModules: Object.keys(drivers).length }
+}
+
 export async function checkImageConsistency() {
   const prebuilt = checkPrebuiltNixTools()
   const starters = checkStarterMetadata()
   const barrels = await checkBarrelsAndDocs()
-  return { prebuilt, starters, barrels }
+  return { prebuilt, starters, barrels, python: checkPythonDrivers() }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

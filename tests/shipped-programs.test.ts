@@ -28,3 +28,9 @@ test('the pin check names each committed program and example proof that another 
   // The proof by an earlier guest, of another profile, is there to be refused
   assert.deepEqual(proofs, ['tests/fixtures/zk/base64.reference.bundle.json', 'tests/fixtures/zk/cxx.reference.bundle.json'])
 })
+
+test('a Python module that changed since the image was made is named', async () => {
+  const { checkPythonDrivers } = await import('../scripts/check-image-consistency.ts')
+  const path = 'python3.13/chronolog_hot.py', bytes = new TextEncoder().encode('# another')
+  assert.throws(() => checkPythonDrivers({ [path]: bytes }), /the image has another python3\.13\/chronolog_hot\.py: run scripts\/build-python-image\.ts --drivers/u)
+})
